@@ -90,11 +90,11 @@ declare global {
 
 // Audit KEIKO-0113: the type was pinned to the literal "agents", so every perf scenario measured a
 // homogeneous fixture of the product's LIGHTEST window. The heavy windows a real desktop actually
-// holds — the Coding Workbench, the connector picker, the container-status surface — were
+// holds — the Coding Workbench, the connector picker — were
 // structurally unmeasurable. Widened to the subset of WindowType the mixed scenario seeds; each one
 // mounts through the real dynamic widget registry (packages/keiko-ui/.../widgets/index.tsx), not as
 // an inert cfg placeholder, or the new scenario would be exactly as tautological as the old one.
-type SeedWindowType = "agents" | "coding" | "connector" | "containerStatus";
+type SeedWindowType = "agents" | "coding" | "connector";
 
 interface SeedWindow {
   readonly id: string;
@@ -693,21 +693,17 @@ function seedWindowsN(count: number): readonly SeedWindow[] {
 // the first three slots hold the product's genuinely expensive surfaces instead of another agents
 // card. Sizes are large enough that each heavy widget actually lays out its content rather than
 // rendering into a box too small to exercise it.
-// `containerStatus` is deliberately NOT seeded: it re-probes the host container engine on every
-// mount, and under this harness (packaged CLI, no engine) it never reaches the canvas — the window
-// is dropped rather than rendering its unavailable state, so seeding it only makes the scenario
-// fail to start. `coding` and `connector` both mount through the real registry and are verified to
-// do so below, which is what makes this fixture non-tautological. Adding the container surface is
-// follow-up work on the widget, not on this gate.
+// `coding` and `connector` both mount through the real registry and are verified to do so below,
+// which is what makes this fixture non-tautological.
 const MIXED_HEAVY_TYPES: readonly SeedWindowType[] = ["coding", "connector"];
 
 function mixedWindowType(index: number): SeedWindowType {
   return MIXED_HEAVY_TYPES[index] ?? "agents";
 }
 
-// `coding` ignores cfg (it is a singleton driven by server projections); `connector` and
-// `containerStatus` read theirs, so they are seeded with the shape their registry entry expects —
-// an unset root/selection renders the surface's real empty state, which is still the real widget.
+// `coding` ignores cfg (it is a singleton driven by server projections); `connector` reads its own,
+// so it is seeded with the shape its registry entry expects: an unset selection renders the
+// surface's real empty state, which is still the real widget.
 function mixedWindowCfg(type: SeedWindowType, index: number): Record<string, unknown> {
   if (type === "connector") return { presentation: "picker" };
   if (type === "agents") return { runId: `run-perf-${String(index)}`, workflow: "verify" };

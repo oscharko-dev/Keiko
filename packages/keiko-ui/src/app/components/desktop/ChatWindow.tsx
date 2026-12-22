@@ -4423,7 +4423,7 @@ function ComposerCoreImpl({
                 session={session}
                 selectedModelCapability={selectedModelCapability}
               />
-              {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
+              {/* Inline rejection notice above the draft; it is announced politely (AC #2) */}
               <AttachRejectionAlert
                 {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
               />

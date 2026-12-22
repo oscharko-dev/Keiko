@@ -8,13 +8,17 @@ const MODEL_CHECK_NOTICE =
 
 test.afterEach(cleanupEditorWorkspaces);
 
-async function registerCheckout(page: Page, name = "Workbench frame fixture"): Promise<void> {
+/** One server serves every retry and repeat, so each registers a checkout under its own name. */
+async function registerCheckout(page: Page, label: string): Promise<string> {
+  const { retry, repeatEachIndex } = test.info();
+  const name = `${label} ${String(repeatEachIndex)}-${String(retry)}`;
   const { root } = createGitEditorWorkspace();
   const project = await page.request.post("/api/projects", {
     headers: { "X-Keiko-CSRF": "1" },
     data: { path: root, name },
   });
   expect(project.ok(), await project.text()).toBe(true);
+  return name;
 }
 
 function waitForLocalBinding(page: Page): ReturnType<Page["waitForResponse"]> {
@@ -47,7 +51,7 @@ function composerSpacing(input: Locator): Promise<{
 test("the first Workbench keeps its checkout controls and history reachable @smoke", async ({
   page,
 }) => {
-  await registerCheckout(page);
+  const checkout = await registerCheckout(page, "Workbench frame fixture");
   await page.addInitScript(() => {
     localStorage.setItem("keiko.locale", "en");
   });
@@ -65,14 +69,14 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   const form = window.getByRole("form");
   const taskInstructions = form.getByRole("textbox", { name: "Task instructions" });
   const repo = form.getByRole("combobox", { name: "Choose coding repository" });
-  await expect(repo).toContainText("Workbench frame fixture");
+  await expect(repo).toContainText(checkout);
   await expect(form.getByRole("combobox", { name: "Choose coding branch" })).toContainText("main");
   await expect(form.getByRole("combobox", { name: "Work in" })).toContainText("Local");
   await expect(repo).toBeInViewport({ ratio: 1 });
   await expect(window.getByText(/The selected checkout could not be opened/u)).toHaveCount(0);
   await repo.click();
   const repositories = page.getByRole("listbox", { name: "Choose coding repository" });
-  await expect(repositories.getByRole("option", { name: "Workbench frame fixture" })).toBeVisible();
+  await expect(repositories.getByRole("option", { name: checkout })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(repositories).toBeHidden();
 
@@ -111,7 +115,7 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
 test("keeps the empty Workbench input to one visible line on a narrow window @smoke", async ({
   page,
 }) => {
-  await registerCheckout(page, "Keyboard checkout");
+  const checkout = await registerCheckout(page, "Keyboard checkout");
   await page.addInitScript(() => {
     localStorage.setItem("keiko.locale", "de");
   });
@@ -131,11 +135,11 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
     "Verlauf",
   );
   const repository = window.getByRole("combobox", { name: "Coding-Repository auswählen" });
-  await expect(repository).toHaveText("Keyboard checkout");
+  await expect(repository).toHaveText(checkout);
   await expect(repository).toBeEnabled();
   await repository.press("Enter");
   const menu = page.getByRole("listbox", { name: "Coding-Repository auswählen" });
-  await expect(menu.getByRole("option", { name: /Keyboard checkout/u })).toBeVisible();
+  await expect(menu.getByRole("option", { name: checkout })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(repository).toBeFocused();
 
