@@ -223,11 +223,17 @@ export function mergedPullHead(pull, sha) {
  * D2). A `workflow_dispatch` or `push` run on the same head reports the same check names, but some
  * of its jobs check out another ref (the coverage jobs on dispatch), so it proves nothing about
  * this tree. A check run is admitted only when its check suite belongs to such a run.
+ *
+ * An edit of the merged pull request leaves a skipped `workflow hygiene` job on the head, under its
+ * unevaluated name expression, which normalizeSkippedJobName reads as the required check. It judged
+ * nothing, so it must not outvote the result the merge relied on. A check skipped before the merge
+ * stays: there the job was skipped for a reason, for example because a job it needs had failed.
  * @param {unknown} checkRuns the head's check runs
  * @param {unknown} workflowRuns the head's workflow runs (`actions/runs?head_sha=…&event=pull_request`)
  * @param {string} headSha the merged pull request's head
+ * @param {unknown} [mergedAt] when it was merged; without a usable time every skipped check stays
  */
-export function pullRequestEventCheckRuns(checkRuns, workflowRuns, headSha) {
+export function pullRequestEventCheckRuns(checkRuns, workflowRuns, headSha, mergedAt) {
   const suites = new Set(
     (Array.isArray(workflowRuns) ? workflowRuns : [])
       .filter((run) => run?.event === "pull_request" && run?.head_sha === headSha)
@@ -236,13 +242,21 @@ export function pullRequestEventCheckRuns(checkRuns, workflowRuns, headSha) {
   );
   if (suites.size === 0) return [];
   return (Array.isArray(checkRuns) ? checkRuns : []).filter(
-    (run) => run?.app?.slug === ACTIONS_APP_SLUG && suites.has(run?.check_suite?.id),
+    (run) =>
+      run?.app?.slug === ACTIONS_APP_SLUG &&
+      suites.has(run?.check_suite?.id) &&
+      !skippedAfter(run, mergedAt),
   );
 }
 
 function startedAt(run) {
   const value = Date.parse(String(run?.started_at ?? run?.created_at ?? ""));
   return Number.isNaN(value) ? 0 : value;
+}
+
+function skippedAfter(run, mergedAt) {
+  // An unreadable merge time is NaN, and no comparison with it is true.
+  return run?.conclusion === "skipped" && startedAt(run) > Date.parse(String(mergedAt));
 }
 
 /** Newer by start, then id: a later attempt supersedes an earlier one however long either ran. */
@@ -529,13 +543,16 @@ export async function fetchTreeIdenticalCheckRuns({ owner, repo, sha, token }) {
     const headSha = mergedPullHead(pull, sha);
     if (headSha === undefined) continue;
     const runs = await checkRunsForIdenticalTree({ headSha, owner, repo, token, treeSha });
-    if (runs.length > 0) return pullRequestEventEvidence({ headSha, owner, repo, runs, token });
+    if (runs.length > 0) {
+      const mergedAt = pull.merged_at;
+      return pullRequestEventEvidence({ headSha, mergedAt, owner, repo, runs, token });
+    }
   }
   return [];
 }
 
 /** The head's check runs that a `pull_request` run produced; none when that cannot be read. */
-async function pullRequestEventEvidence({ headSha, owner, repo, runs, token }) {
+async function pullRequestEventEvidence({ headSha, mergedAt, owner, repo, runs, token }) {
   try {
     const payload = await githubJson(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs?head_sha=${encodeURIComponent(
@@ -543,7 +560,7 @@ async function pullRequestEventEvidence({ headSha, owner, repo, runs, token }) {
       )}&event=pull_request&per_page=100`,
       token,
     );
-    return pullRequestEventCheckRuns(runs, payload?.workflow_runs, headSha);
+    return pullRequestEventCheckRuns(runs, payload?.workflow_runs, headSha, mergedAt);
   } catch {
     return [];
   }

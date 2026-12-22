@@ -1,5 +1,11 @@
 name: CI
 
+# A CI run does not say which pull request started it or which base it measured, and both can change
+# later. `scripts/check-pull-request-base.mjs` reads them back from this name (ADR-0178 D6). Every
+# other event keeps GitHub's own run name.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('PR {0} into {1}: {2}', github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}
+
 on:
   push:
     branches:
@@ -7,11 +13,12 @@ on:
       - epic/updater-reliability
       - "release/**"
   pull_request:
-    # Metadata is merge-relevant evidence: the review-suppression gate reads the PR title/body, and
-    # a base retarget changes the candidate boundary. `edited` therefore must produce a fresh
-    # required verdict even though it does not change repository bytes. Closed metadata events
-    # have no live merge candidate; every candidate job rejects them before checkout.
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+    # Not `edited`: a title or a description changes no byte this matrix measures, and a run started
+    # for one would replace the real verdict of the head (ADR-0178 D6). `workflow hygiene` checks
+    # the text, and refuses a base this workflow has not measured until a push or a reopen starts it.
+    # Not `ready_for_review` either: a draft is measured like every pull request, so leaving the
+    # draft state would only cancel or repeat the matrix on the same head (ADR-0159 D2).
+    types: [opened, reopened, synchronize]
     branches:
       - dev
       - epic/updater-reliability
@@ -38,14 +45,10 @@ permissions: {}
 # indistinguishable from a real defect, and that evidence binds an integration commit nothing else
 # re-measures (Issue #2704).
 concurrency:
-  # One group per pull request (ADR-0157 D5, amended 2026-11-21). A push or a base retarget cancels
-  # the run in flight, whose candidate it replaced. A title or body edit cancels nothing: it waits
-  # as the pending run until the run in flight finishes and then reuses that run's evidence when the
-  # candidate merge tree is unchanged (ADR-0178 D6), so an edit right after a push costs one short
-  # run instead of a second full matrix. Every pull-request run checks the title and body it carries,
-  # so a run that replaces a pending one loses no metadata verdict. Non-PR runs remain groups of one.
+  # One group per pull request (ADR-0157 D5). A push cancels the run in flight, whose candidate it
+  # replaced. Non-PR runs remain groups of one.
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   protected-branch-gate:
@@ -88,7 +91,6 @@ jobs:
       cross-platform-os: ${{ steps.select.outputs.cross-platform-os || steps.classify.outputs.cross-platform-os }}
       browser-engines-relevant: ${{ steps.select.outputs.browser-engines-relevant || steps.classify.outputs.browser-engines-relevant }}
       test-packages: ${{ steps.select.outputs.test-packages }}
-      test-scope: ${{ steps.select.outputs.test-scope || 'full' }}
       test-ui: ${{ steps.select.outputs.test-ui }}
       # docs/qa/hotfix-lane.md: `true` only for an admitted same-repository `hotfix/` pull request.
       hotfix-lane: ${{ steps.hotfix.outputs.hotfix-lane || 'false' }}
@@ -274,50 +276,13 @@ jobs:
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
-      # The review-bot suppression gate reads only the title and body of this event, so it runs
-      # here, before the resolver: a title- or body-only edit that reuses the earlier evidence of
-      # its candidate merge tree (ADR-0178 D6) still has its metadata checked. This is the gate's
-      # only execution (#4810).
-      - name: Reject review-bot suppression in the pull-request metadata
-        if: ${{ github.event_name == 'pull_request' }}
-        run: node scripts/check-review-bot-suppression.mjs
-      # The name of this artifact records the candidate merge tree this run measures and the base it
-      # was built on. A later title- or body-only edit reuses this run's evidence only when it would
-      # measure exactly the same tree on the same base; a moved `dev` changes both.
-      - name: Record the candidate merge tree
-        id: candidate
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          KEIKO_CANDIDATE_SHA: ${{ github.sha }}
-        run: |
-          if [ "$(git rev-parse HEAD)" != "${KEIKO_CANDIDATE_SHA}" ]; then
-            echo "The checkout is not the candidate merge commit of this event."
-            exit 1
-          fi
-          tree="$(git rev-parse 'HEAD^{tree}')"
-          mkdir -p "${RUNNER_TEMP}/candidate-tree"
-          printf '%s\n' "${tree}" > "${RUNNER_TEMP}/candidate-tree/tree.txt"
-          echo "tree=${tree}" >> "${GITHUB_OUTPUT}"
-      - name: Bind this run's evidence to its candidate merge tree
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-candidate-tree-${{ steps.candidate.outputs.tree }}-base-${{ github.event.pull_request.base.sha }}
-          path: ${{ runner.temp }}/candidate-tree/tree.txt
-          if-no-files-found: error
-          # A re-run of every job uploads the same name in the same run; the tree is the same.
-          overwrite: true
-          retention-days: 30
       - id: resolve
         env:
-          KEIKO_CANDIDATE_TREE_SHA: ${{ steps.candidate.outputs.tree }}
           KEIKO_EVENT_NAME: ${{ github.event_name }}
           KEIKO_HEAD_SHA: ${{ github.sha }}
           KEIKO_REPOSITORY: ${{ github.repository }}
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_WORKFLOW_FILE: ci.yml
-          KEIKO_TEST_SCOPE: ${{ needs.change-scope.outputs.test-scope }}
-          KEIKO_TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
         run: node scripts/resolve-verified-tree-evidence.mjs
       # ADR-0178 D1 (#4796): a proven tree on `dev` merges the proving run's coverage instead of
       # re-running the ten coverage suites. For scoped evidence (#4900), re-measure only the
@@ -473,10 +438,9 @@ jobs:
     needs: verified-tree
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
-    # Bounded per .coderabbit.yaml's workflow policy. Since lint runs its partitions one after
-    # another the job takes 30m-46m (lint alone 16m-25m, #4581), so 60 minutes keeps headroom
-    # against runner variance and is still a bound that turns a hung step into a failure.
-    timeout-minutes: 60
+    # Bounded per .coderabbit.yaml's workflow policy. Without the whole-repository lint, which has a
+    # job of its own, the steps take about 17 minutes; the bound turns a hung step into a failure.
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -547,18 +511,11 @@ jobs:
       - run: npm run check:knip
       - run: npm run check:browser-baseline
       - run: npm run check:external-quality-config
-      # Review-bot suppression is judged once, by verified-tree, on the pull-request event that
+      # Review-bot suppression is judged once, by `workflow hygiene`, on the pull-request event that
       # carries the metadata (#4810); on any other event the check has nothing to read.
       - run: npm run check:release-required-workflows
       - run: npm run check:portable-approvals
       - run: npm run check:git-client-evidence
-      # docs/qa/hotfix-lane.md: an admitted hotfix lints its changed files in the Hotfix lane job
-      # instead; the whole-repository lint is the one step of this job a hotfix skips.
-      - name: Lint the repository
-        if: ${{ needs.verified-tree.outputs.hotfix-lane != 'true' }}
-        run: npm run lint
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
       - run: npm run format:check
       # ADR-0131 amendment (2026-11-21): the full SonarCloud analysis left the pull-request path, so
       # the SonarJS rule engine runs here over the files this pull request changed. Unlike the
@@ -689,10 +646,46 @@ jobs:
       # smokes and the prepack-only release gates) is judged once, in `build-scan-sbom-smoke`, on
       # the payload that job builds (#4810).
 
+  # The whole-repository lint took 19 to 27 of Core quality's 34 to 47 minutes and made it the job
+  # every pull request waited for last (#4931). It shares nothing with the other gates, so it runs
+  # beside them. Its partitions stay sequential: two type-aware heaps do not fit one runner (#4182).
+  # docs/qa/hotfix-lane.md: an admitted hotfix lints its changed files in the Hotfix lane job.
+  repository-lint:
+    name: Repository lint
+    needs: verified-tree
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Lint the repository
+        run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
   # A change to the SonarJS rule engine (its packages, the quality profile or the gate itself) can
   # turn untouched code into findings, so such a pull request is checked over every source file
-  # (#4667). That analysis outlasted Core quality's bound behind lint (27 minutes when cancelled at
-  # 60), so it runs here, beside it. Without an engine change it answers once the packages are built.
+  # (#4667). Behind the lint in Core quality it outlasted the bound of that job, so it runs
+  # here, beside it. Without an engine change it answers once the packages are built.
   # The groups run one after another, each in a process with a 12 GB heap, so only one holds
   # memory at a time on the 16 GB runner; a nested TypeScript project is a group of its own. The
   # whole tree took 23 minutes here up to its last group; the bound leaves more than twice that.
@@ -758,9 +751,9 @@ jobs:
           # Unchanged from the serial job: package tests read real repository history.
           fetch-depth: 0
           persist-credentials: false
-          # PR/push runs use their immutable commit. Manual Sonar runs bind this producer to `dev`
-          # so its coverage cannot be mixed with a scanner checkout from another revision.
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
+          # Every run, a dispatched one included, measures its own immutable commit, so its coverage
+          # cannot be mixed with a checkout of another revision.
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -888,9 +881,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          # PR/push runs use their immutable commit. Manual Sonar runs bind this producer to `dev`
-          # so its coverage cannot be mixed with a scanner checkout from another revision.
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
+          # Every run, a dispatched one included, measures its own immutable commit, so its coverage
+          # cannot be mixed with a checkout of another revision.
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -975,9 +968,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          # PR/push runs use their immutable commit. Manual Sonar runs bind this producer to `dev`
-          # so its coverage cannot be mixed with a scanner checkout from another revision.
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
+          # Every run, a dispatched one included, measures its own immutable commit, so its coverage
+          # cannot be mixed with a checkout of another revision.
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -1112,7 +1105,7 @@ jobs:
           # use: the measuring checkouts feed one merged verdict, and `refs/pull/N/merge` is rewritten
           # whenever the head or base moves. Skew would have the shards measure one tree while the
           # gates and the scanner judge another, with nothing to detect it (Issue #2704).
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -1592,7 +1585,7 @@ jobs:
         run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
 
   # docs/qa/hotfix-lane.md: the lean proof of an admitted hotfix. It lints the changed files in
-  # place of Core quality's whole-repository lint and runs the tests related to them in place of the
+  # place of the Repository lint job and runs the tests related to them in place of the
   # coverage, Firefox and WebKit jobs, which the lane skips. Core quality's other gates, every
   # security gate (secret scan, Build/scan/SBOM, CodeQL, Dependency Review, Socket) and ui still run.
   hotfix-lane:
@@ -1672,6 +1665,7 @@ jobs:
       - verified-tree
       - build-scan-sbom-smoke
       - core-quality
+      - repository-lint
       - sonar-rules-engine
       - coverage-sonar
       - cross-platform-smoke
@@ -1692,6 +1686,7 @@ jobs:
           BUILD_SCAN_SBOM_SMOKE_RESULT: ${{ needs.build-scan-sbom-smoke.result }}
           CHANGE_SCOPE_RESULT: ${{ needs.change-scope.result }}
           CORE_QUALITY_RESULT: ${{ needs.core-quality.result }}
+          REPOSITORY_LINT_RESULT: ${{ needs.repository-lint.result }}
           COVERAGE_SONAR_RESULT: ${{ needs.coverage-sonar.result }}
           CROSS_PLATFORM_RESULT: ${{ needs.cross-platform-smoke.result }}
           DOCUMENTATION_ONLY: ${{ needs.change-scope.outputs.documentation-only }}
@@ -1738,6 +1733,7 @@ jobs:
             # else — failure, cancelled, an empty result, an unknown state — fails closed.
             for named in "CHANGE_SCOPE:${CHANGE_SCOPE_RESULT:-}" "PROTECTED_BRANCH:${PROTECTED_BRANCH_RESULT:-}" \
                          "CORE_QUALITY:${CORE_QUALITY_RESULT:-}" "COVERAGE_SONAR:${COVERAGE_SONAR_RESULT:-}" \
+                         "REPOSITORY_LINT:${REPOSITORY_LINT_RESULT:-}" \
                          "SECRET_SCAN:${SECRET_SCAN_RESULT:-}" "SEMANTIC_DUPLICATION:${SEMANTIC_DUPLICATION_RESULT:-}" \
                          "SONAR_RULES_ENGINE:${SONAR_RULES_ENGINE_RESULT:-}" \
                          "UI:${UI_RESULT:-}" "BUILD_SCAN_SBOM_SMOKE:${BUILD_SCAN_SBOM_SMOKE_RESULT:-}" \
@@ -1756,8 +1752,8 @@ jobs:
             echo "All required CI dependencies satisfied by that run's evidence."
             exit 0
           fi
-          # docs/qa/hotfix-lane.md: an admitted hotfix pull request replaces the coverage, Firefox and
-          # WebKit jobs with the Hotfix lane job. Those three must have skipped
+          # docs/qa/hotfix-lane.md: an admitted hotfix pull request replaces the whole-repository
+          # lint, coverage, Firefox and WebKit jobs with the Hotfix lane job. Those must have skipped
           # and every other gate, the security gates included, must have passed.
           if [ "${HOTFIX_LANE:-}" = "true" ]; then
             if [ "${CI_EVENT_NAME:-}" != "pull_request" ] || [ "${HOTFIX_LANE_RESULT:-}" != "$SUCCESS" ]; then
@@ -1785,6 +1781,7 @@ jobs:
               fi
             done
             for named in "COVERAGE_SONAR:${COVERAGE_SONAR_RESULT:-}" \
+                         "REPOSITORY_LINT:${REPOSITORY_LINT_RESULT:-}" \
                          "FIREFOX:${FIREFOX_RESULT:-}" "WEBKIT:${WEBKIT_RESULT:-}"; do
               if [ "${named#*:}" != "$SKIPPED" ]; then
                 echo "A job the hotfix lane replaces did not skip: ${named%%:*} (${named#*:})"
@@ -1798,7 +1795,7 @@ jobs:
             echo "Trusted push SBOM provenance did not succeed (${SBOM_PROVENANCE_RESULT:-unset})."
             exit 1
           fi
-          for result in "$CHANGE_SCOPE_RESULT" "$PROTECTED_BRANCH_RESULT" "$CORE_QUALITY_RESULT" "$COVERAGE_SONAR_RESULT" "$SECRET_SCAN_RESULT" "$SEMANTIC_DUPLICATION_RESULT" "$SONAR_RULES_ENGINE_RESULT" "$UI_RESULT"; do
+          for result in "$CHANGE_SCOPE_RESULT" "$PROTECTED_BRANCH_RESULT" "$CORE_QUALITY_RESULT" "$REPOSITORY_LINT_RESULT" "$COVERAGE_SONAR_RESULT" "$SECRET_SCAN_RESULT" "$SEMANTIC_DUPLICATION_RESULT" "$SONAR_RULES_ENGINE_RESULT" "$UI_RESULT"; do
             if [ "$result" != "$SUCCESS" ]; then
               echo "Required CI dependency did not succeed: $result"
               exit 1
@@ -2150,6 +2147,14 @@ jobs:
       - name: Prepare trusted Corepack from the locked dependency tree
         shell: bash
         run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
+      - name: Put the Windows install smoke on the fast drive
+        # The smoke installs the package three times into the temp folder. That is drive C: by default,
+        # which is far slower than the workspace drive on hosted runners (actions/runner-images#8755):
+        # `npm ci` of this whole monorepo took 28-52 s on D:, one global install of the package up to
+        # its 600 s limit on C: (run 50977734021). This and every later step of the leg use RUNNER_TEMP.
+        if: runner.os == 'Windows' && matrix.leg != 'full'
+        shell: bash
+        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)
         # The only step in the smoke flow that may reach the package-manager host. The child call
         # is already bounded inside the script; this bounds anything outside it.
@@ -2471,7 +2476,7 @@ jobs:
         # Same shipped-graph scope as the audit in the build job; the UI's dev toolchain (eslint,
         # next lint plugins) is not part of the static export this job builds.
         run: node scripts/run-npm-audit-with-retry.mjs --audit-level=moderate --omit=dev --workspace=@oscharko-dev/keiko-ui
-      # The UI lint runs once, inside Core quality's `npm run lint` (#4810).
+      # The UI lint runs once, inside the Repository lint job's `npm run lint` (#4810).
       - name: Typecheck UI
         run: npm run typecheck --workspace @oscharko-dev/keiko-ui
       - name: Verify UI source compatibility with TypeScript 7
@@ -2569,42 +2574,6 @@ jobs:
           name: ui-sbom-cyclonedx
           path: ui-sbom.cdx.json
           retention-days: 90
-
-  # ADR-0178 D6: a title- or body-only edit reuses the evidence of an earlier green run on the same
-  # candidate merge tree, so `ui` and `build-scan-sbom-smoke` are skipped. GitHub does not evaluate a
-  # skipped job's name expression, so their checks carry that raw expression instead of the
-  # protected names, and branch protection waits for `ui` and `Build, scan, SBOM, smoke` forever.
-  # This job reports those two protected names for exactly that reuse, and fails closed unless the
-  # resolver verified the tree and named the run whose evidence it reuses.
-  reused-required-checks:
-    name: ${{ matrix.check }}
-    needs: verified-tree
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && needs.verified-tree.outputs.tree-verified == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    strategy:
-      fail-fast: false
-      matrix:
-        check: ["Build, scan, SBOM, smoke", "ui"]
-    steps:
-      - name: Require the verified evidence this check reuses
-        env:
-          VERIFIED_TREE_RESULT: ${{ needs.verified-tree.result }}
-          TREE_VERIFIED: ${{ needs.verified-tree.outputs.tree-verified }}
-          EVIDENCE_RUN_ID: ${{ needs.verified-tree.outputs.evidence-run-id }}
-          EVIDENCE_TREE_SHA: ${{ needs.verified-tree.outputs.evidence-tree-sha }}
-          CHECK_NAME: ${{ matrix.check }}
-        run: |
-          if [ "$VERIFIED_TREE_RESULT" != "success" ] || [ "$TREE_VERIFIED" != "true" ]; then
-            echo "Verified-tree resolution did not verify this candidate tree."
-            exit 1
-          fi
-          if ! printf '%s' "$EVIDENCE_RUN_ID" | grep -Eq '^[0-9]+$' || ! printf '%s' "$EVIDENCE_TREE_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "Verified-tree resolution named no evidence run or tree."
-            exit 1
-          fi
-          echo "${CHECK_NAME}: reused from run ${EVIDENCE_RUN_ID}, which proved tree ${EVIDENCE_TREE_SHA}."
 
   sbom-provenance:
     name: Attest trusted SBOM provenance

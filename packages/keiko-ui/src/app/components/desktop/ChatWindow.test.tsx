@@ -298,6 +298,7 @@ function renderWindow(
     readonly openEditorFile?: ComponentProps<typeof ChatWindow>["openEditorFile"];
     readonly onOpenRunResult?: ((message: ChatMessage) => void) | undefined;
     readonly previewWindows?: ComponentProps<typeof ChatWindow>["previewWindows"];
+    readonly onOpenModelSettings?: (() => void) | undefined;
   } = {},
 ): void {
   const chatWindowProps: ComponentProps<typeof ChatWindow> = {
@@ -306,6 +307,9 @@ function renderWindow(
     ...(props.openEditorFile === undefined ? {} : { openEditorFile: props.openEditorFile }),
     ...(props.onOpenRunResult === undefined ? {} : { onOpenRunResult: props.onOpenRunResult }),
     ...(props.previewWindows === undefined ? {} : { previewWindows: props.previewWindows }),
+    ...(props.onOpenModelSettings === undefined
+      ? {}
+      : { onOpenModelSettings: props.onOpenModelSettings }),
   };
   render(
     <ChatSessionProvider value={session}>
@@ -3490,6 +3494,34 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         "No conversation model is currently available. Check gateway and model status in Settings.",
       ),
     ).toHaveAttribute("role", "alert");
+  });
+
+  it("offers the way to the model settings beside a failed check and an unchecked model", async () => {
+    const user = userEvent.setup();
+    const onOpenModelSettings = vi.fn();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        configuredModelsAvailable: true,
+        modelCatalogStatus: "ready",
+        noEligibleModels: true,
+        selectedModel: undefined,
+        modelCatalogRead: {
+          capabilities: [
+            { ...chatModelCapability("failed-chat"), conversationReady: false },
+            { ...chatModelCapability("unchecked-chat"), conversationReady: undefined },
+          ],
+          source: "foreground",
+          correlationId: "corr-catalog",
+        },
+      }),
+      { onOpenModelSettings },
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No conversation model is currently available.",
+    );
+    await user.click(screen.getByRole("button", { name: "Activate a model" }));
+    expect(onOpenModelSettings).toHaveBeenCalledOnce();
   });
 
   it("renders every chat-eligible model id in the Model dropdown options", async () => {

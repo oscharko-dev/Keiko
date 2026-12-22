@@ -248,6 +248,10 @@ describe("browser notice authentication lifecycle", () => {
     const button = await screen.findByRole("button", { name: "Connect browser" });
     vi.useFakeTimers();
     fireEvent.click(button);
+    // The answer "opened" arrives first; the wait for the connection starts with it.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
@@ -262,6 +266,91 @@ describe("browser notice authentication lifecycle", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("keeps waiting while a slow opener has not answered yet", async () => {
+    active = false;
+    let answer: () => void = () => undefined;
+    vi.mocked(openLauncherBrowser).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(<BrowserApprovalNotice compact />);
+    const button = await screen.findByRole("button", { name: "Connect browser" });
+    vi.useFakeTimers();
+    fireEvent.click(button);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    // A cold script host on a managed computer is slow, not failed.
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("opened the connection in a new browser");
+  });
+
+  it("forgets an opener failure that arrives after the browser was connected", async () => {
+    active = false;
+    let fail: (error: Error) => void = () => undefined;
+    vi.mocked(openLauncherBrowser).mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    render(<BrowserApprovalNotice compact />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+    active = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    await act(async () => fail(new TypeError("late")));
+    // A later, unrelated loss of the session offers the connection, not the old failure.
+    active = false;
+    fireEvent.focus(window);
+    expect(await screen.findByRole("button", { name: "Connect browser" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(["fails", "opens"] as const)(
+    "does not apply the late answer of an earlier attempt that %s to the running one",
+    async (late) => {
+      active = false;
+      const answers: { resolve: () => void; reject: (error: Error) => void }[] = [];
+      vi.mocked(openLauncherBrowser).mockImplementation(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            answers.push({ resolve, reject });
+          }),
+      );
+      render(<BrowserApprovalNotice compact />);
+      fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+      // Connected another way, then lost again, then a second attempt.
+      active = true;
+      fireEvent.focus(window);
+      await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+      active = false;
+      fireEvent.focus(window);
+      fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+      await waitFor(() => expect(answers).toHaveLength(2));
+      vi.useFakeTimers();
+      await act(async () => {
+        if (late === "fails") answers[0]?.reject(new TypeError("late"));
+        else answers[0]?.resolve();
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+      // The second attempt's own answer still counts.
+      await act(async () => {
+        answers[1]?.reject(new TypeError("unavailable"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent("reopen Keiko from its launcher");
+    },
+  );
 
   it("keeps the launcher text when the opener itself failed, and names no browser", async () => {
     active = false;

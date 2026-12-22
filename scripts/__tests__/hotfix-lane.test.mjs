@@ -386,6 +386,7 @@ describe("ci.yml hotfix wiring", () => {
       "coverage-sonar",
       "coverage-ui",
       "firefox-smoke",
+      "repository-lint",
       "webkit-smoke",
     ]);
     for (const id of skipping) {
@@ -421,12 +422,15 @@ describe("ci.yml hotfix wiring", () => {
     }
   });
 
-  it("skips only the whole-repository lint inside Core quality", () => {
-    const conditional = jobs["core-quality"].steps.filter((step) =>
-      String(step.if ?? "").includes("hotfix-lane"),
+  it("runs Core quality unchanged and replaces only the whole-repository lint job", () => {
+    expect(JSON.stringify(jobs["core-quality"])).not.toContain("hotfix-lane");
+    expect(jobs["repository-lint"].if).toContain(
+      "needs.verified-tree.outputs.hotfix-lane != 'true'",
     );
-    expect(conditional.map((step) => step.run)).toEqual(["npm run lint"]);
-    expect(jobs["core-quality"].if).not.toContain("hotfix-lane");
+    const lintJobs = Object.entries(jobs).filter(([, job]) =>
+      (job.steps ?? []).some((step) => step.run === "npm run lint"),
+    );
+    expect(lintJobs.map(([id]) => id)).toEqual(["repository-lint"]);
   });
 
   it("aggregates the lane fail closed", () => {
@@ -450,6 +454,7 @@ describe("the ci aggregate under the hotfix lane", () => {
     BUILD_SCAN_SBOM_SMOKE_RESULT: "success",
     CROSS_PLATFORM_RESULT: "success",
     PORTABLE_SECURE_READ_RESULT: "success",
+    REPOSITORY_LINT_RESULT: "skipped",
     COVERAGE_SONAR_RESULT: "skipped",
     FIREFOX_RESULT: "skipped",
     WEBKIT_RESULT: "skipped",
@@ -484,6 +489,7 @@ describe("the ci aggregate under the hotfix lane", () => {
     ["the build and SBOM gate skipped", { BUILD_SCAN_SBOM_SMOKE_RESULT: "skipped" }],
     ["the install smokes failed", { CROSS_PLATFORM_RESULT: "failure" }],
     ["Firefox ran and failed", { FIREFOX_RESULT: "failure" }],
+    ["the whole-repository lint ran", { REPOSITORY_LINT_RESULT: "success" }],
     ["coverage ran", { COVERAGE_SONAR_RESULT: "success" }],
     ["the event is no pull request", { CI_EVENT_NAME: "push" }],
     ["the install smokes skipped without a docs-only change", { CROSS_PLATFORM_RESULT: "skipped" }],
@@ -505,6 +511,7 @@ describe("the ci aggregate under the hotfix lane", () => {
     expect(
       aggregate({
         HOTFIX_LANE: "false",
+        REPOSITORY_LINT_RESULT: "success",
         COVERAGE_SONAR_RESULT: "success",
         FIREFOX_RESULT: "success",
         WEBKIT_RESULT: "success",
@@ -514,6 +521,7 @@ describe("the ci aggregate under the hotfix lane", () => {
     expect(
       aggregate({
         HOTFIX_LANE: "false",
+        REPOSITORY_LINT_RESULT: "success",
         COVERAGE_SONAR_RESULT: "success",
         FIREFOX_RESULT: "success",
         WEBKIT_RESULT: "success",
@@ -546,8 +554,8 @@ describe("dev reuse of hotfix evidence", () => {
 
   it("accepts a hotfix run only on a dev push", async () => {
     stubJobs(hotfixRun);
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", [], true)).resolves.toBe(true);
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", [], false)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(true);
+    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", false)).resolves.toBe(false);
   });
 
   it("names the lane of the proving run", async () => {
@@ -565,8 +573,8 @@ describe("dev reuse of hotfix evidence", () => {
 
   it("refuses a run without the lane job or with a further skipped gate", async () => {
     stubJobs(hotfixRun.filter((name) => name !== HOTFIX_LANE_JOB_NAME));
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", [], true)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(false);
     stubJobs(hotfixRun.filter((name) => name !== "Build, scan, SBOM, smoke"));
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", [], true)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(false);
   });
 });

@@ -1236,6 +1236,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Entwurf wird geladen, damit du jeden Vorgang vor der Freigabe prüfen kannst…",
   "chat.jira.draft.unavailable":
     "Dieser Entwurf ist nicht mehr verfügbar und kann deshalb nicht freigegeben werden. Bitte Keiko, ihn erneut vorzubereiten.",
+  "chat.jira.draft.loadFailed":
+    "Der Entwurf konnte nicht geladen werden und kann deshalb noch nicht freigegeben werden. Lade ihn erneut.",
   "chat.jira.fact.issue": "Vorgang",
   "chat.jira.field.summary": "Zusammenfassung",
   "chat.jira.field.description": "Beschreibung",
@@ -3454,6 +3456,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.scopeAddMissing": "Dieser GitHub-Pod wurde gelöscht.",
   "githubResults.scopeAddDisconnected":
     "Bestätige die Verbindung dieses GitHub-Pods in den Knowledge Pods, bevor du das Repository erneut anforderst.",
+  "githubResults.scopeAddUnconfirmed":
+    "Keiko konnte nicht bestätigen, ob das Repository hinzugefügt wurde. Wähle erneut Hinzufügen, um es zu prüfen.",
   "githubResults.scopeAddFailed":
     "Das Repository konnte nicht hinzugefügt werden. Prüfe den GitHub-Pod und seine Verbindung und wiederhole die Anfrage.",
   "chat.connectors.jiraAdministration": "Jira-Instanz administrieren",
@@ -6504,6 +6508,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Confluence- und Jira-Connectoren registrieren, Bereiche synchronisieren und gesteuerte Schreibaktionen prüfen.",
   "atlassianConnectors.section.connectors": "Connectoren",
   "atlassianConnectors.loading": "Connectoren werden geladen…",
+  "atlassianConnectors.loadFailed": "Connectoren konnten nicht geladen werden.",
   "atlassianConnectors.retry": "Erneut versuchen",
   "atlassianConnectors.empty":
     "Noch keine Connectoren. Fügen Sie einen hinzu, um Confluence-Bereiche oder Jira-Projekte zu synchronisieren.",
@@ -7400,7 +7405,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "searchResults.ui.workspaceSearchResults": "Suchergebnisse im Arbeitsbereich",
   "voiceDialog.ui.stopVoiceDialogue": "Sprachdialog beenden",
   "voiceDialog.ui.leaveVoiceDialogue": "Sprachdialog verlassen",
-  "voiceDialog.ui.interruptTheAssistant": "Assistenten unterbrechen",
   "chatWindow.ui.whenMutedKeikoCannotHear":
     "Bei Stummschaltung kann Keiko Ihr Mikrofon nicht hören, bis Sie die Stummschaltung aufheben.",
   "workflowHandoff.ui.workflowResultActions": "Aktionen für das Workflow-Ergebnis",
@@ -7426,6 +7430,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationshipPanel.ui.focusModeOn": "Fokusmodus: an",
   "relationshipPanel.ui.focusModeOff": "Fokusmodus: aus",
   "voiceDialog.ui.voiceProfile": "Sprachprofil: {profile}",
+  "voiceDialog.ui.voiceProfileTitle": "Sprachprofil",
+  "voiceDialog.ui.mode": "Sprachdialogmodus",
+  "voiceDialog.ui.speak": "Sprechen",
+  "voiceDialog.ui.startSpeaking": "Sprechen starten",
+  "voiceDialog.ui.stopSpeakingAndSend": "Sprechen beenden und senden",
   "workflowHandoff.ui.run": "Workflow-Lauf {label} – {status}",
   "governedDelivery.ui.confirmHighRisk": "Ich bestätige diesen Merge mit hohem Risiko",
   "governedDelivery.ui.createPr": "Pull Request erstellen",
@@ -7449,7 +7458,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.run": "Sync ausführen: {state}",
   "gitClientWindow.sync.syncing": "synchronisiert",
   "projectPanel.ui.projects": "Projekte",
-  "voiceDialog.ui.interrupt": "Unterbrechen",
   "voiceDialog.ui.stop": "Stopp",
   "workflowHandoff.ui.evidence": "Nachweis",
   "relationshipDialog.ui.cancel": "Abbrechen",

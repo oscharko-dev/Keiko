@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -5,6 +6,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "../../packages/keiko-contracts/src/coding-app-session.ts";
 
 // Default seams must never observe or stop the developer's running application.
 const stateDirectory = mkdtempSync(join(tmpdir(), "keiko-dev-start-test-"));
@@ -24,6 +27,7 @@ const {
   maybeOpenPairedBrowser,
   reopenDevBrowser,
   npmCommand,
+  openExternal,
   pairedDevBrowserUrl,
   prepareRunnerCriticalSection,
   resolveOpenBrowserRequested,
@@ -477,11 +481,15 @@ describe("dev-start npm process wrapper", () => {
     const program = Buffer.from(encoded, "base64").toString("utf16le");
     expect(`${win.args.join(" ")} ${program}`).not.toContain("keiko-app-session");
     expect(program.split("\n")).toEqual([
-      "$keikoUrl = [Console]::In.ReadLine()",
-      "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+      "$keikoUrl = ''",
+      "foreach ($line in $input) { $keikoUrl = $line; break }",
+      "if ($keikoUrl -eq '') { exit 3 }",
       "Start-Process -FilePath $keikoUrl",
     ]);
-    expect(resolveExternalOpener(url, "darwin")).toEqual({ command: "open", args: [url] });
+    const mac = resolveExternalOpener(url, "darwin");
+    expect(mac.command).toBe("/usr/bin/osascript");
+    expect(mac.stdin).toBe(`${url}\n`);
+    expect(mac.args.join(" ")).not.toContain("keiko-app-session");
     expect(resolveExternalOpener(url, "linux")).toEqual({ command: "xdg-open", args: [url] });
   });
 
@@ -626,16 +634,18 @@ describe("dev-start app-session pairing launcher", () => {
       expect(readFileSync(fileURLToPath(opened), "utf8")).toContain(
         "http://localhost:1983/#keiko-app-session=x",
       );
-      // Windows: the opener reads the loopback URL from its standard input; no page is written.
-      const windowsDirectory = join(handoffRoot, "windows-handoff");
-      await expect(
-        devBrowserHandoffPage(
-          "http://localhost:1983/#keiko-app-session=x",
-          windowsDirectory,
-          "win32",
-        ),
-      ).resolves.toBe("http://localhost:1983/#keiko-app-session=x");
-      expect(existsSync(windowsDirectory)).toBe(false);
+      // macOS and Windows: the opener reads the loopback URL from standard input; no page is written.
+      const unusedDirectory = join(handoffRoot, "stdin-handoff");
+      for (const platform of ["win32", "darwin"]) {
+        await expect(
+          devBrowserHandoffPage(
+            "http://localhost:1983/#keiko-app-session=x",
+            unusedDirectory,
+            platform,
+          ),
+        ).resolves.toBe("http://localhost:1983/#keiko-app-session=x");
+      }
+      expect(existsSync(unusedDirectory)).toBe(false);
     } finally {
       rmSync(handoffRoot, { recursive: true, force: true });
     }
@@ -649,6 +659,106 @@ describe("dev-start app-session pairing launcher", () => {
     expect(error).toHaveBeenCalledWith(
       "[dev:start] could not open a paired browser window: dist missing",
     );
+  });
+
+  // The opener answers through events; what the terminal says has to follow them.
+  const kill = vi.fn();
+  function openerProcess(answer) {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: Object.assign(new EventEmitter(), { end: vi.fn() }),
+      unref: vi.fn(),
+      kill,
+    });
+    // An opener that ends before reading breaks the pipe; unhandled, that would end dev:start.
+    child.stdin.end.mockImplementation(() => {
+      process.nextTick(() => child.stdin.emit("error", new Error("write EPIPE")));
+    });
+    if (answer !== undefined) process.nextTick(() => child.emit(...answer));
+    return child;
+  }
+
+  async function reported(answer, platform) {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    log.mockClear();
+    error.mockClear();
+    kill.mockClear();
+    const spawnImpl = vi.fn(() => openerProcess(answer));
+    await maybeOpenPairedBrowser("secret", {
+      requested: true,
+      buildUrl: () => Promise.resolve("http://localhost:1983/#keiko-app-session=x"),
+      handoff: (url) => Promise.resolve(url),
+      open: (url) => openExternal(url, { platform, spawnImpl }),
+    });
+    return {
+      log: log.mock.calls.flat(),
+      error: error.mock.calls.flat(),
+      options: spawnImpl.mock.calls[0]?.[2],
+    };
+  }
+
+  const OPENED = "[dev:start] opened a paired browser window (single-use app-session pairing).";
+  const FAILED = "[dev:start] could not open a paired browser window: the browser opener";
+
+  it.each(["darwin", "win32", "linux"])(
+    "says that a window opened only after the opener succeeded (%s)",
+    async (platform) => {
+      expect(await reported(["close", 0, null], platform)).toMatchObject({
+        log: [OPENED],
+        error: [],
+      });
+      expect(await reported(["close", 3, null], platform)).toMatchObject({
+        log: [],
+        error: [`${FAILED} ended with 3`],
+      });
+      expect(await reported(["close", null, "SIGKILL"], platform)).toMatchObject({
+        log: [],
+        error: [`${FAILED} ended with SIGKILL`],
+      });
+      const refused = Object.assign(new Error("spawn"), { code: "ENOENT" });
+      expect(await reported(["error", refused], platform)).toMatchObject({
+        log: [],
+        error: [`${FAILED} could not start (ENOENT)`],
+      });
+    },
+  );
+
+  it("keeps a console for the Windows opener and detaches the others", async () => {
+    expect((await reported(["close", 0, null], "win32")).options.detached).toBe(false);
+    expect((await reported(["close", 0, null], "darwin")).options.detached).toBe(true);
+  });
+
+  it.each([
+    ["win32", 65_000],
+    ["darwin", 20_000],
+  ])("ends a hung %s opener after %i ms and reports it as failed", async (platform, limitMs) => {
+    vi.useFakeTimers();
+    try {
+      const pending = reported(undefined, platform);
+      await vi.advanceTimersByTimeAsync(limitMs - 1);
+      expect(kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toMatchObject({ log: [], error: [`${FAILED} did not finish in time`] });
+      expect(kill).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("claims neither success nor failure while the opener is still running", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = reported(undefined, "linux");
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await pending).toMatchObject({
+        log: [
+          "[dev:start] asked for a paired browser window; the browser opener is still running.",
+        ],
+        error: [],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -848,6 +958,15 @@ describe("reopening the running dev browser", () => {
         headers: expect.objectContaining({ Origin: "http://localhost:1983", "X-Keiko-CSRF": "1" }),
       }),
     );
+  });
+  it("waits longer than the server lets the opener run", async () => {
+    const timeout = vi.spyOn(globalThis.AbortSignal, "timeout");
+    try {
+      await reopenDevBrowser(1983, async () => ({ ok: true, json: async () => ({}) }));
+      expect(timeout).toHaveBeenCalledWith(CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS);
+    } finally {
+      timeout.mockRestore();
+    }
   });
   it.each(["busy", "unavailable", "failed"])("keeps a %s outcome unsuccessful", async (state) => {
     expect(

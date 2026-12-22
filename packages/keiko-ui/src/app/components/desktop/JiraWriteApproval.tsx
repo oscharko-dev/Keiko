@@ -44,7 +44,8 @@ import { jiraDraftExcluded, jiraDraftTree } from "./jiraDraftTree";
 import { JiraNamesContext, withApprovalProjects, type JiraNames } from "./jiraNames";
 import { jiraNamesBinding } from "./jiraFieldChoices";
 import { useJiraDecision } from "./useJiraDecision";
-import { jiraFailureKey } from "./jiraFailureText";
+import { jiraConnectorFailureCode, jiraFailureKey } from "./jiraFailureText";
+import { useFocusHandOver } from "./useFocusHandOver";
 import { useStagedJiraDraft, type StagedJiraDraft } from "./useStagedJiraDraft";
 import styles from "./JiraChatTools.module.css";
 
@@ -308,19 +309,46 @@ function useRevealWhileDecidable(decidable: boolean): RefObject<HTMLElement | nu
 
 /** A staged draft that is not shown cannot be approved: the human would not see what it covers. */
 function StagedDraftNote({
-  status,
-  code,
+  staged,
+  focusCard,
 }: {
-  readonly status: "loading" | "unavailable";
-  readonly code?: string | undefined;
+  readonly staged: Extract<StagedJiraDraft, { readonly status: "loading" | "unavailable" }>;
+  readonly focusCard: () => void;
 }): ReactNode {
   const t = useTranslate();
-  if (status === "loading")
+  if (staged.status === "loading")
     return <output className={styles.cmpDraftNote}>{t("chat.jira.draft.loading")}</output>;
-  return (
+  const { code, retry } = staged;
+  const note = (
     <p role="alert" className={styles.cmpDraftNote}>
-      {t(jiraFailureKey(code, "chat.jira.draft.unavailable"))}
+      {t(jiraFailureKey(jiraConnectorFailureCode(code), "chat.jira.draft.loadFailed"))}
     </p>
+  );
+  if (retry === undefined) return note;
+  return (
+    <>
+      {note}
+      <div className={styles.cmpActions}>
+        <ReadDraftAgain retry={retry} focusCard={focusCard} />
+      </div>
+    </>
+  );
+}
+
+/** Leaves with the failure it answers, or with the decision: the card takes the focus it holds. */
+function ReadDraftAgain({
+  retry,
+  focusCard,
+}: {
+  readonly retry: () => void;
+  readonly focusCard: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  const button = useFocusHandOver(focusCard);
+  return (
+    <button ref={button} type="button" className="lk-btn" onClick={retry}>
+      {t("chat.connectors.reloadList")}
+    </button>
   );
 }
 
@@ -618,8 +646,10 @@ function ApprovalContent({
   decidable,
   editable,
   toggle,
+  focusCard,
 }: {
   readonly approval: ChatToolWriteApprovalView;
+  readonly focusCard: () => void;
   readonly staged: StagedJiraDraft;
   readonly draft: ReturnType<typeof useDraftSelection>;
   readonly decidable: boolean;
@@ -633,12 +663,7 @@ function ApprovalContent({
   // A settled draft is deleted; saying it cannot be approved any more would only confuse its outcome.
   if (staged.status === "unavailable" && !decidable) return null;
   if (staged.status === "loading" || staged.status === "unavailable")
-    return (
-      <StagedDraftNote
-        status={staged.status}
-        code={staged.status === "unavailable" ? staged.code : undefined}
-      />
-    );
+    return <StagedDraftNote staged={staged} focusCard={focusCard} />;
   if (draft.tree !== undefined)
     return (
       <JiraDraftPreview
@@ -849,10 +874,14 @@ export function JiraWriteApproval({
     deselection,
   });
   const { status, hint } = approvalPresentation(state, result, turnState);
-  const boundNames = useApprovalNames(approval);
   return (
-    <JiraNamesContext.Provider value={boundNames}>
-      <section ref={card} className={styles.cmpCard} aria-label={t(approvalTitleKey(approval))}>
+    <JiraNamesContext.Provider value={useApprovalNames(approval)}>
+      <section
+        ref={card}
+        tabIndex={-1}
+        className={styles.cmpCard}
+        aria-label={t(approvalTitleKey(approval))}
+      >
         <ApprovalHeader approval={approval} call={call} />
         <ApprovalContent
           approval={approval}
@@ -861,6 +890,7 @@ export function JiraWriteApproval({
           decidable={decidable}
           editable={decidable && !state.busy}
           toggle={toggle}
+          focusCard={() => card.current?.focus({ preventScroll: true })}
         />
         <JiraAttachmentReview approval={approval} />
         <ApprovalStatus

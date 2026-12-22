@@ -25,8 +25,10 @@ function useBrowserConnection(): BrowserConnection {
   const [launchFailed, setLaunchFailed] = useState(false);
   const [launchOpened, setLaunchOpened] = useState(false);
   const inventory = useBrowserApprovalInventory(working);
+  // The request that opens the browser has its own limit; this one starts once it was answered.
+  const awaitingConnection = working && launchOpened;
   useEffect(() => {
-    if (!working) return;
+    if (!awaitingConnection) return;
     const timer = setTimeout(() => {
       reportClientDiagnostic("Native browser connection was not confirmed.", {
         errorKind: "unavailable",
@@ -35,24 +37,31 @@ function useBrowserConnection(): BrowserConnection {
       setLaunchFailed(true);
     }, 15_000);
     return (): void => clearTimeout(timer);
-  }, [working]);
+  }, [awaitingConnection]);
+  // Also when the opener fails after the browser was connected: that failure no longer matters.
   useEffect(() => {
     if (inventory.result?.state === "active") {
       setWorking(false);
       setLaunchFailed(false);
     }
-  }, [inventory.result?.state]);
+  }, [inventory.result?.state, launchFailed]);
+  // An opener may answer long after its connection came and went; only the last click may be answered.
+  const lastAttempt = useRef(0);
   const connect = async (): Promise<void> => {
+    lastAttempt.current += 1;
+    const attempt = lastAttempt.current;
     setWorking(true);
     setLaunchFailed(false);
     setLaunchOpened(false);
     try {
       await openLauncherBrowser();
-      setLaunchOpened(true);
+      if (attempt === lastAttempt.current) setLaunchOpened(true);
       inventory.refresh();
     } catch (error) {
-      setWorking(false);
-      setLaunchFailed(true);
+      if (attempt === lastAttempt.current) {
+        setWorking(false);
+        setLaunchFailed(true);
+      }
       reportClientDiagnostic("Native browser connection failed.", {
         errorKind: bffRequestErrorKind(error),
         errorEvidence: clientErrorEvidence(error),

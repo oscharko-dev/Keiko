@@ -12,7 +12,11 @@ import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   resolveWindowsUrlOpener,
   BROWSER_HANDOFF_DIRECTORY_NAME,
-  browserHandoffUrl,
+  BrowserOpenerError,
+  startBrowserOpener,
+  browserOpenerExitFailure,
+  deliverBrowserHandoff,
+  resolveMacUrlOpener,
   securityErrorKind,
   bindSecurityLogCorrelation,
   unwiredSecurityLogSink,
@@ -117,8 +121,8 @@ type HealthProbeFn = (url: string, timeoutMs?: number) => Promise<HealthProbeRes
 type SleepFn = (ms: number) => Promise<void>;
 type ProcessKiller = (pid: number, signal?: NodeJS.Signals | 0) => void;
 /**
- * `handoffDirectory`, given with a pairing URL, is where the real opener writes the one-shot page
- * it opens instead (ADR-0141); an injected opener may ignore it.
+ * `handoffDirectory`, given with a pairing URL, is where the real opener writes a one-shot page when
+ * the platform needs one (ADR-0141, `deliverBrowserHandoff`); an injected opener may ignore it.
  */
 type BrowserOpener = (url: string, handoffDirectory?: string) => void | Promise<void>;
 type PortAvailabilityFn = (host: string, port: number) => Promise<boolean>;
@@ -672,9 +676,10 @@ function runningPid(
 // #2478 (ADR-0141 W1.5): `keiko start` is the trusted launcher of the UI process. It provisions a
 // process-scoped pairing secret to the spawned BFF over its standard input, or an owner-only file
 // the BFF reads once and removes — never its environment, never a URL (#4673) — and, unless
-// `--no-open`, hands the browser one single-use, freshness-bounded pairing attestation through a
-// one-shot owner-only handoff page. An operator-provisioned secret in the caller's environment is
-// respected so external supervision setups keep working; it is still passed on the same way.
+// `--no-open`, hands the browser one single-use, freshness-bounded pairing attestation, which never
+// enters an opener's arguments (`deliverBrowserHandoff`). An operator-provisioned secret in the
+// caller's environment is respected so external supervision setups keep working; it is still passed
+// on the same way.
 function resolveLauncherPairingSecret(env: EnvSource): string {
   // The same acceptance the BFF applies on every channel, so it never verifies a different value.
   return (
@@ -733,8 +738,9 @@ const EXTERNAL_OPENER_RESULT_TIMEOUT_MS = 5_000;
 /**
  * Resolve the platform opener for an external URL without routing it through a shell parser.
  * `cmd /c start` percent-expands its argument, which corrupts a percent-encoded pairing fragment
- * (#2478), so on Windows the URL travels only inside a Base64-encoded PowerShell command — no
- * cmd.exe interpolation ever sees it. The Windows opener carries its own result window (#4358): the
+ * (#2478), and an argument list is readable by every process of the user (ADR-0141), so on macOS and
+ * Windows a fixed program reads the URL from standard input. Both openers carry their own result
+ * window; the Windows one is wide (#4358): the
  * inbox PowerShell host may need far longer to start than `Start-Process` needs to run, and the two
  * are bounded separately by the shared owner in keiko-security.
  */
@@ -745,11 +751,11 @@ export function resolveExternalOpener(
 ): {
   readonly command: string;
   readonly args: readonly string[];
-  /** Written to the opener's standard input, then closed: the Windows opener reads the URL there. */
+  /** Written to the opener's standard input, then closed: the macOS and Windows openers read it. */
   readonly stdin?: string;
   readonly timeoutMs?: number;
 } {
-  if (platform === "darwin") return { command: "open", args: [url] };
+  if (platform === "darwin") return resolveMacUrlOpener(url);
   if (platform === "win32") return resolveWindowsUrlOpener(url, env);
   return { command: "xdg-open", args: [url] };
 }
@@ -781,7 +787,15 @@ const BROWSER_OPENER_ENVIRONMENT = [
   "LC_ALL",
 ] as const;
 
-function waitForExternalOpener(child: ChildProcess, timeoutMs: number): Promise<void> {
+/**
+ * Waits for the opener's result. With `endOnTimeout` an opener that ran out of time is ended, so
+ * none is left behind in a running Keiko. `xdg-open` is not: it may be the browser it started.
+ */
+function waitForExternalOpener(
+  child: ChildProcess,
+  timeoutMs: number,
+  endOnTimeout: boolean,
+): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const finish = (error?: Error): void => {
       clearTimeout(timer);
@@ -790,14 +804,16 @@ function waitForExternalOpener(child: ChildProcess, timeoutMs: number): Promise<
       if (error === undefined) resolve();
       else reject(error);
     };
-    const onError = (error: Error): void => {
-      finish(error);
+    const onError = (error: NodeJS.ErrnoException): void => {
+      finish(new BrowserOpenerError("not-started", error));
     };
     const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
-      finish(code === 0 && signal === null ? undefined : new Error("Browser opener failed"));
+      if (code === 0) finish();
+      else finish(new BrowserOpenerError(browserOpenerExitFailure(code, signal)));
     };
     const timer = setTimeout(() => {
-      finish(new Error("Browser opener result timed out"));
+      if (endOnTimeout) child.kill();
+      finish(new BrowserOpenerError("timeout"));
     }, timeoutMs);
     child.once("error", onError);
     child.once("close", onClose);
@@ -844,27 +860,32 @@ export async function defaultOpenExternal(
   securityLogSink?: SecurityLogSink,
 ): Promise<void> {
   const { buildSandboxEnv } = await import("@oscharko-dev/keiko-tools");
+  const openerEnv = buildSandboxEnv(env, BROWSER_OPENER_ENVIRONMENT);
+  const open = async (target: string): Promise<void> => {
+    const opener = resolveExternalOpener(target, platform, env);
+    const child = startBrowserOpener(() =>
+      spawn(
+        opener.command,
+        [...opener.args],
+        browserOpenerSpawnOptions(platform, openerEnv, opener.stdin !== undefined),
+      ),
+    );
+    writeOpenerInput(child, opener.stdin);
+    await waitForExternalOpener(
+      child,
+      opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS,
+      opener.timeoutMs !== undefined,
+    );
+  };
   // A pairing URL never goes into an opener's argument list: what the opener gets instead is
-  // decided in one place, `browserHandoffUrl` (ADR-0141).
-  const opened =
-    handoffDirectory === undefined
-      ? url
-      : browserHandoffUrl(handoffDirectory, url, {
-          platform,
-          securityLogSink: securityLogSink ?? unwiredSecurityLogSink(),
-        });
-  const opener = resolveExternalOpener(opened, platform, env);
-  const child = spawn(
-    opener.command,
-    [...opener.args],
-    browserOpenerSpawnOptions(
+  // decided in one place, `deliverBrowserHandoff` (ADR-0141).
+  if (handoffDirectory === undefined) await open(url);
+  else {
+    await deliverBrowserHandoff(handoffDirectory, url, open, {
       platform,
-      buildSandboxEnv(env, BROWSER_OPENER_ENVIRONMENT),
-      opener.stdin !== undefined,
-    ),
-  );
-  writeOpenerInput(child, opener.stdin);
-  await waitForExternalOpener(child, opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS);
+      securityLogSink: securityLogSink ?? unwiredSecurityLogSink(),
+    });
+  }
 }
 
 async function maybeOpenBrowser(

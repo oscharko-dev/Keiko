@@ -28,6 +28,10 @@ Suites, abbreviated below:
 - **C**: `packages/keiko-tools/src/exec.darwin-custody.test.ts`, a governed check step on the real
   kernel.
 
+The lane also runs `packages/keiko-security/src/macos-url-opener.darwin.real.test.ts`, the browser
+opener against the system's osascript (ADR-0141, Opener delivery). It is no statement about the
+coding boundary.
+
 Governed checks (type check, tests, lint, build) run on this Mac without a container runtime under
 Seatbelt with the step's sandbox member, and a step settles only once the member proves that no
 process it started remains (ADR-0043 D22, #4878). Proof: C, "ends a detached descendant before the

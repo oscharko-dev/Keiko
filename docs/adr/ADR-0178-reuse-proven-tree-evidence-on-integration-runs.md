@@ -8,9 +8,8 @@ Amended 2026-12-17 (owner order, #4796): on a proven `dev` tree the analysis mer
 pull-request run's coverage instead of re-running the coverage suites, while that coverage is still
 downloadable — see the second D1 amendment. Since 2026-12-19 (#4812, ADR-0131) the analysis itself
 runs after CI in `sonar-dev-analysis.yml`; `coverage-sonar` on `dev` only merges its coverage.
-Amended 2026-11-21 (owner order to stop paying for runs that cannot tell anything, PR #4513): a
-pull-request run of a title- or body-only edit reuses the evidence of an earlier run that measured
-the same candidate merge tree — see D6.
+Amended 2026-11-21 (owner order to stop paying for runs that cannot tell anything, PR #4513) and
+2026-12-22 (#4931): an edit of a pull request's title or description starts no CI run — see D6.
 
 ## Amends
 
@@ -60,8 +59,12 @@ against code that was already proven.
 An integration run (`push` to a protected integration branch, or `merge_group`) resolves, before any
 gate starts, whether this commit's tree is already bound to complete green evidence. When it is, the
 jobs whose verdict that evidence carries do not run: `semantic-duplication`, `core-quality`,
-`coverage-packages`, `coverage-ui`, `coverage-scripts`, `coverage-sonar`, `build-scan-sbom-smoke`,
+`repository-lint`, `coverage-packages`, `coverage-ui`, `coverage-scripts`, `coverage-sonar`, `build-scan-sbom-smoke`,
 `cross-platform-smoke`, `portable-secure-read`, `firefox-smoke`, `webkit-smoke`, and `ui`.
+
+`repository-lint` left `core-quality` on 2026-12-22 (#4931): the whole-repository lint took 19 to 27
+of that job's 34 to 47 minutes and depends on nothing in it. It is the same required proof in a job of
+its own, and an admitted hotfix skips it as it skipped the step.
 
 With Node 26 as the sole baseline (owner decision, 2026-11-15), the duplicate
 `node-26-compatibility` matrix is retired. The six package-coverage shards run the complete
@@ -170,50 +173,48 @@ Workflow files live inside the tree, so any edit to `ci.yml`, to the resolver, o
 gate invokes changes the tree sha and forecloses reuse for that commit. This decision cannot outlive
 the evidence it cites, and needs no expiry, allowlist, or manual invalidation.
 
-### D6 — A title- or body-only edit reuses the evidence of its unchanged merge candidate
+### D6 — An edit of the title or the description starts no CI run
 
-A `pull_request` `edited` event whose `changes` name only `title` and `body` changes no byte a gate
-reads except the metadata `check:review-bot-suppression` checks. Before this amendment every such
-edit started the whole matrix again on the unchanged head; measured 2026-11-18 to 2026-11-21, 86 of
-173 head commits were run more than once.
+Replaced 2026-12-22 (#4931). A title and a description change no byte the matrix measures, and only
+two checks read what such an edit can change. Until then an edit started `ci.yml`, which reused an
+earlier green run of the same candidate merge tree. Without a green run it measured everything again:
+the edit on #4941 (run `50964411597`, 2026-12-22) started a second full matrix on an unchanged head
+whose first run was waiting for macOS runners.
 
-The binding is the candidate merge tree, the same binding D1 uses, never the head commit alone: a
-pull-request run measures `refs/pull/<n>/merge`, and `dev` may have moved since the earlier run.
-Every pull-request run therefore records the tree of the commit it checked out, and the event's base
-sha, as the name of an artifact, `ci-candidate-tree-<tree sha>-base-<base sha>`, after confirming
-that the checkout is the event's merge commit. The base is part of the binding because some gates
-read it directly (the changed-file ranges), so an identical tree on another base is a different
-measurement. The resolver reuses an earlier run only when all of these hold:
+`ci.yml` therefore does not listen to `edited`. It does not listen to `ready_for_review` either: a
+draft is measured like every other pull request, so leaving the draft state would cancel or repeat
+the matrix on the same head (ADR-0159 D2). The required checks of a head keep the result its own
+run gave them, green, red or still running, and an edit cannot cancel, repeat or replace that run.
+Skipping the jobs of an edit run instead would not do: on #4513 auto-merge stayed blocked while an
+older green `ui` and a newer run that had skipped it stood on the same head.
 
-- the event is `edited` and its `changes` keys are a non-empty subset of `title` and `body`; a base
-  retarget, any other key, an empty or malformed payload, or any other pull-request action runs the
-  full matrix before any lookup;
-- a completed, successful `pull_request` run of `ci.yml` on the edited head executed every reused
-  job (D2 unchanged, so a run that itself reused evidence never qualifies);
-- that same run recorded exactly this run's candidate merge tree, base and test plan (#4900).
-  On a scope-matched edit only, coverage jobs omitted by that plan need no previous success.
-  On a byte-identical `dev` push, a complete scoped receipt supplies the measured coverage.
-  The dev run measures the complement and combines both inputs before the full branch evaluation.
-  Unavailable or incomplete evidence selects a full run.
+The two checks run in the required `workflow hygiene` context, which listens to `edited` and takes
+less than a minute. An edit runs the whole job again, so its verdict never hides an earlier red one:
 
-The `Verified tree` job runs `check:review-bot-suppression` on every pull-request event before the
-resolver, so the edited metadata is checked whether or not the matrix is reused. The `ci`
-aggregate's D4 checks apply unchanged.
+- `check:review-bot-suppression` reads the title and the body of the event.
+- `scripts/check-pull-request-base.mjs` refuses a base branch that CI has not measured. GitHub
+  reports a new base as the same `edited` event, and a workflow trigger cannot tell them apart. It
+  also does not say which pull request started a CI run, or against which base. `ci.yml` therefore
+  writes both into its `run-name`, and the newest CI run of this pull request on its head must name
+  the base the pull request has now. So must the run that started last, if somebody re-ran an older
+  one: a re-run replaces the CI results alone, while CodeQL and the dependency review keep the base of
+  the newest run. A push or a reopen always starts a run that settles it; without one the check turns
+  green again when the base goes back to the one those runs name. The time of the base change is not
+  compared: GitHub may create the run of a push after a base change that followed the push. An event
+  that starts CI cannot find its run yet, so on the first attempt the base it names must be the
+  current one; a re-run keeps its old event and is judged by the recorded runs. An unreadable answer
+  fails the check, and so does a head whose CI ran before `ci.yml` had this name: that pull request
+  needs a push or a reopen before an edit of its text is green.
 
-On a pull request, unlike on `dev`, the skipped jobs' names are protected checks. GitHub does not
-evaluate a skipped job's name expression, so a skipped `ui` or `build-scan-sbom-smoke` reports its
-raw expression and branch protection waits for `ui` and `Build, scan, SBOM, smoke` without end
-(observed on #4513, 2026-11-22). The `reused-required-checks` job therefore reports exactly those
-two protected names, for an open pull request's verified reuse only, and fails closed unless
-`Verified tree` succeeded, verified the tree and named the evidence run and tree it reuses.
+  Two limits. The check runs only for a base in the workflow's branch list; a pull request moved to
+  another branch is outside these gates. And it reads the runs of `ci.yml` only, so a person who
+  re-runs an old CodeQL or dependency-review run from before a base change replaces that result alone.
 
-An edit cancels nothing (ADR-0157 D5, amended 2026-11-21): it waits as the pending run of the pull
-request's one concurrency group until the run in flight finishes, and then resolves against it. An
-edit right after a push therefore costs one short run once that push's run is green, instead of a
-second full matrix next to it. When the earlier run failed, was cancelled or measured another tree,
-the edit run measures the full matrix itself. GitHub keeps one pending run per group, so an edit
-that arrives while a push's run is still pending replaces it; the edit run carries the same new
-head, finds no green run for it, and measures the full matrix in the push run's place.
+An edit of a closed or merged pull request runs neither (ADR-0139 D4). The skipped job it leaves on
+the merged head judged nothing, so D8 does not let it outvote the result the merge relied on.
+
+The resolver now serves `push` and `merge_group` only. The artifact that recorded the candidate merge
+tree and the `reused-required-checks` job served the old rule and are gone.
 
 ### D7 — The release reuses the pull request's macOS qualifications of the same tree (#4804)
 
@@ -248,7 +249,8 @@ GitHub Actions job. The evidence comes only from the pull request merged as that
 `merge_commit_sha` equal to it), only from the jobs of a `pull_request` run on its head (a
 `workflow_dispatch` run there checks some jobs out at another ref), and only the newest run of each
 check name and app on its head counts, ordered by start, so an older success never outvotes a newer
-failure. The manual public evaluation publisher promises that every check passed on the exact
+failure; a run skipped after the merge is not counted, because it judged nothing (D6), while a job
+skipped before the merge, for example because one it needs had failed, still counts as the newest. The manual public evaluation publisher promises that every check passed on the exact
 commit; it lets the tree resolve only a skipped check (`RELEASE_TREE_EVIDENCE=skipped-only`). A check that ran and failed on the commit before the
 verdict stays failed; one that fails on `dev` after the publish started does not stop it, the same
 as a check that `dev` reused and never ran. Before this, only
@@ -268,9 +270,9 @@ merges the moment the required checks succeed on the exact head.
   proving run's coverage while it is downloadable and over freshly run coverage suites otherwise
   (amendment of 2026-12-17), and the reused gates cannot be turned red by infrastructure
   flake against code that is already proven.
-- The pull-request run remains the complete arbiter. A title- or body-only edit run reuses it only
-  for the identical candidate merge tree (D6). The quality bar is untouched: the same gates decide,
-  once, on the bytes they actually judge.
+- The pull-request run remains the complete arbiter, and an edit of the title or the description does
+  not repeat it (D6). The quality bar is untouched: the same gates decide, once, on the bytes they
+  actually judge.
 - The packaging job's attestations are not re-emitted for an identical tree; they remain reachable
   on demand via `workflow_dispatch`, which never reuses evidence. SonarCloud's `dev` branch analysis
   IS re-emitted on every push to `dev` (amendment of 2026-09-25), because an analysis filed under a

@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecException } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
@@ -6,8 +6,14 @@ import { join } from "node:path";
 import {
   resolveWindowsUrlOpener,
   BROWSER_HANDOFF_DIRECTORY_NAME,
-  browserHandoffUrl,
+  BrowserOpenerError,
+  securityErrorKind,
+  startBrowserOpener,
+  browserOpenerExitFailure,
+  deliverBrowserHandoff,
+  resolveMacUrlOpener,
   startBrowserHandoffSweeper,
+  type MacBrowserApp,
   type WindowsBrowserApp,
 } from "@oscharko-dev/keiko-security";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session-pairing";
@@ -15,15 +21,27 @@ import {
   mintLauncherPairingAttestation,
   SESSION_PAIRING_LAUNCHER_SECRET_ENV,
 } from "./launcherSessionPairingPort.js";
-import { processServerLogSink } from "../process-log-sink.js";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { processServerLogSink, processServerLogSinkFor } from "../process-log-sink.js";
 
 const BROWSERS = new Set(["default", "chrome", "firefox", "edge", "safari"] as const);
 export type LauncherBrowserTarget = "default" | "chrome" | "firefox" | "edge" | "safari";
 export type LauncherBrowserOutcome = "opened" | "busy" | "unavailable" | "failed";
 export interface LauncherBrowser {
-  readonly open: (target: LauncherBrowserTarget, origin: string) => Promise<LauncherBrowserOutcome>;
+  readonly open: (
+    target: LauncherBrowserTarget,
+    origin: string,
+    correlationId?: string,
+  ) => Promise<LauncherBrowserOutcome>;
   /** Stops the owner's handoff-page sweeper at shutdown. */
   readonly close?: (() => void) | undefined;
+}
+/** A failed launch: a fixed message and the failure kind the log names, never the native error. */
+export class LauncherBrowserError extends TypeError {
+  public constructor(public readonly failureKind: string) {
+    super("Browser launcher failed");
+    this.name = "LauncherBrowserError";
+  }
 }
 export function isLauncherBrowserTarget(value: unknown): value is LauncherBrowserTarget {
   return typeof value === "string" && BROWSERS.has(value as LauncherBrowserTarget);
@@ -37,14 +55,18 @@ function ownsOrigin(origin: string, port: number): boolean {
 export function createLauncherBrowser(input: {
   readonly secret: string;
   readonly port: number;
-  readonly open: (target: LauncherBrowserTarget, url: string) => Promise<void>;
+  readonly open: (
+    target: LauncherBrowserTarget,
+    url: string,
+    correlationId?: string,
+  ) => Promise<void>;
   readonly now?: () => number;
 }): LauncherBrowser {
   const now = input.now ?? ((): number => performance.now());
   let nextOpen = Number.NEGATIVE_INFINITY;
   let opening = false;
   return {
-    async open(target, origin): Promise<LauncherBrowserOutcome> {
+    async open(target, origin, correlationId): Promise<LauncherBrowserOutcome> {
       if (!isLauncherBrowserTarget(target) || !ownsOrigin(origin, input.port)) return "unavailable";
       const time = now();
       if (opening || time < nextOpen) return "busy";
@@ -56,11 +78,15 @@ export function createLauncherBrowser(input: {
           requestId: `req_open-${randomUUID()}`,
           issuedAtMs: Date.now(),
         });
-        await input.open(target, `${origin}/${encodeCodingAppSessionPairingFragment(proof)}`);
+        await input.open(
+          target,
+          `${origin}/${encodeCodingAppSessionPairingFragment(proof)}`,
+          correlationId,
+        );
         return "opened";
-      } catch {
-        // Native errors may include the proof-bearing URL. Only a closed outcome leaves this port.
-        throw new TypeError("Browser launcher failed");
+      } catch (error) {
+        // Native errors may include the proof-bearing URL. Only a closed failure kind leaves this port.
+        throw new LauncherBrowserError(securityErrorKind(error));
       } finally {
         opening = false;
       }
@@ -75,16 +101,15 @@ export function nativeBrowserCommand(
   platform: NodeJS.Platform,
 ): { command: string; args: string[]; stdin?: string; timeoutMs?: number } | undefined {
   if (platform === "darwin") {
-    const ids = {
+    const apps: Record<LauncherBrowserTarget, MacBrowserApp | undefined> = {
+      default: undefined,
       chrome: "com.google.Chrome",
       firefox: "org.mozilla.firefox",
       edge: "com.microsoft.edgemac",
       safari: "com.apple.Safari",
     };
-    return {
-      command: "/usr/bin/open",
-      args: target === "default" ? [url] : ["-b", ids[target], url],
-    };
+    const opener = resolveMacUrlOpener(url, apps[target]);
+    return { ...opener, args: [...opener.args] };
   }
   if (platform === "win32") {
     if (target === "safari") return undefined;
@@ -138,66 +163,93 @@ function desktopEnvironment(): NodeJS.ProcessEnv {
   );
 }
 
-function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<void> {
+/**
+ * What an opener may print before it is ended. Its output is never read: a few warnings of the
+ * system's own libraries or PowerShell's progress records must not end one that works.
+ */
+const OPENER_OUTPUT_MAX_BYTES = 1024 * 1024;
+
+/**
+ * `killed` is this process ending the opener at its time limit, and too much output ends it as well;
+ * both leave undecided whether the window opens. Any other string code is a failed start.
+ */
+function nativeOpenerError(error: ExecException): BrowserOpenerError {
+  if (error.killed === true) return new BrowserOpenerError("timeout");
+  if (String(error.code) === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+    return new BrowserOpenerError("timeout", { code: "opener-output-limit" });
+  if (typeof error.code === "string") return new BrowserOpenerError("not-started", error);
+  return new BrowserOpenerError(browserOpenerExitFailure(error.code ?? null, error.signal));
+}
+
+interface NativeBrowserCommand {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly stdin?: string;
+  readonly timeoutMs?: number;
+}
+
+/**
+ * A browser binary may own its window for hours. Bound the spawn acknowledgement, never kill the
+ * launched browser when the short handoff budget ends.
+ */
+function spawnLinuxBrowser(command: NativeBrowserCommand, env: NodeJS.ProcessEnv): Promise<void> {
   return new Promise((resolve, reject) => {
-    const command = nativeBrowserCommand(target, url, process.platform);
-    if (command === undefined) {
-      reject(new TypeError("Browser opener unavailable"));
-      return;
-    }
-    const env = desktopEnvironment();
-    if (process.platform === "linux") {
-      // A browser binary may own its window for hours. Bound the spawn acknowledgement, never kill
-      // the launched browser when the short handoff budget ends.
-      const child = spawn(command.command, command.args, {
-        shell: false,
-        detached: true,
-        stdio: "ignore",
-        env,
-      });
-      const timer = setTimeout(() => {
-        child.kill();
-        reject(new TypeError("Browser opener timed out"));
-      }, 5_000);
-      child.once("error", () => {
-        clearTimeout(timer);
-        reject(new TypeError("Browser opener failed"));
-      });
-      child.once("spawn", () => {
-        clearTimeout(timer);
-        child.unref();
-        resolve();
-      });
-      return;
-    }
-    // The server owns no console on Windows, so an opener started without `windowsHide` would get
-    // a console window of its own on every "Connect browser" click (#4621).
-    const child = execFile(
-      command.command,
-      command.args,
-      {
-        shell: false,
-        timeout: command.timeoutMs ?? 5_000,
-        maxBuffer: 1024,
-        env,
-        windowsHide: true,
-      },
-      (error) => {
-        if (error === null) resolve();
-        else reject(new TypeError("Browser opener failed"));
-      },
+    const child = startBrowserOpener(() =>
+      spawn(command.command, command.args, { shell: false, detached: true, stdio: "ignore", env }),
     );
-    // The Windows opener reads its URL from standard input, never from its arguments (ADR-0141).
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new BrowserOpenerError("timeout"));
+    }, 5_000);
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(new BrowserOpenerError("not-started", { code: securityErrorKind(error) }));
+    });
+    child.once("spawn", () => {
+      clearTimeout(timer);
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+/**
+ * The macOS and Windows openers read the URL from standard input, never from their arguments
+ * (ADR-0141). The server owns no console on Windows, so an opener started without `windowsHide`
+ * would get a console window of its own on every "Connect browser" click (#4621).
+ */
+function runOpener(command: NativeBrowserCommand, env: NodeJS.ProcessEnv): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const options = {
+      shell: false,
+      timeout: command.timeoutMs ?? 5_000,
+      maxBuffer: OPENER_OUTPUT_MAX_BYTES,
+      env,
+      windowsHide: true,
+    };
+    const child = startBrowserOpener(() =>
+      execFile(command.command, command.args, options, (error) => {
+        if (error === null) resolve();
+        else reject(nativeOpenerError(error));
+      }),
+    );
     // An opener that exits before reading reports its own failure through the callback above.
     child.stdin?.on("error", () => undefined);
     child.stdin?.end(command.stdin ?? "");
   });
 }
 
+function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<void> {
+  const command = nativeBrowserCommand(target, url, process.platform);
+  if (command === undefined) return Promise.reject(new TypeError("Browser opener unavailable"));
+  const env = desktopEnvironment();
+  return process.platform === "linux" ? spawnLinuxBrowser(command, env) : runOpener(command, env);
+}
+
 /**
- * `stateRoot` is Keiko's own runtime state, which a native run cannot read. What the opener gets in
- * place of the pairing URL is decided by `browserHandoffUrl` (ADR-0141): a one-shot page there on
- * macOS and Linux, the loopback URL on the Windows opener's standard input.
+ * `stateRoot` is Keiko's own runtime state, which a native run cannot read. What the opener gets is
+ * decided by `deliverBrowserHandoff` (ADR-0141): the loopback URL on the macOS or Windows opener's
+ * standard input, a one-shot page in that state on Linux or where macOS refuses the opener.
  */
 export function resolveLauncherBrowser(
   env: EnvSource,
@@ -226,11 +278,10 @@ export function resolveLauncherBrowser(
   const browser = createLauncherBrowser({
     secret,
     port,
-    open: (target, url) =>
-      openNativeBrowser(
-        target,
-        browserHandoffUrl(handoffDirectory, url, { securityLogSink: processServerLogSink() }),
-      ),
+    open: (target, url, correlationId) =>
+      deliverBrowserHandoff(handoffDirectory, url, (opened) => openNativeBrowser(target, opened), {
+        securityLogSink: processServerLogSinkFor(correlationId ?? UNKNOWN_CORRELATION_ID),
+      }),
   });
   return { ...browser, close: stopSweeper };
 }

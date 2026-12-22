@@ -104,6 +104,11 @@ export const CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS = 32;
  * redeems the attestation and the handoff page that carries it both read this one value.
  */
 export const CODING_APP_SESSION_PAIRING_MAX_AGE_MS = 120_000;
+/**
+ * How long a page waits for the server's answer to "Connect browser". It is longer than any bound the
+ * server puts on its platform openers, so the page never gives up before the server has answered.
+ */
+export const CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS = 90_000;
 /** Maximum launcher-secret size, in UTF-8 bytes, on every channel and at both ends. */
 export const CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES = 512;
 

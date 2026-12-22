@@ -357,7 +357,7 @@ describe("pairedReviewHandoff", () => {
   });
 });
 
-describe("pairedReviewHandoff on Windows", () => {
+describe.each(["win32", "darwin"])("pairedReviewHandoff on %s", (platform) => {
   it("returns the loopback pairing URL itself and writes no page", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-pairing-"));
     tmpRoots.push(stateDir);
@@ -365,7 +365,7 @@ describe("pairedReviewHandoff on Windows", () => {
       "http://127.0.0.1:4173",
       "f".repeat(64),
       stateDir,
-      "win32",
+      platform,
     );
     expect(url.startsWith("http://127.0.0.1:4173/#keiko-app-session=")).toBe(true);
     expect(existsSync(join(stateDir, "browser-handoff"))).toBe(false);
@@ -380,7 +380,7 @@ describe("browserOpener", () => {
     expect(opener.input).toBe(`${url}\n`);
     const program = Buffer.from(opener.args.at(-1) ?? "", "base64").toString("utf16le");
     expect(`${opener.args.join(" ")} ${program}`).not.toContain("keiko-app-session");
-    expect(program).toContain("[Console]::In.ReadLine()");
+    expect(program).toContain("foreach ($line in $input)");
   });
 
   it("passes the URL as the only argument elsewhere", () => {
@@ -393,7 +393,7 @@ describe("browserOpener", () => {
 
 describe("browserOpenCommand", () => {
   it("uses the macOS opener on darwin", () => {
-    expect(browserOpenCommand("darwin")).toBe("/usr/bin/open");
+    expect(browserOpenCommand("darwin")).toBe("/usr/bin/osascript");
   });
 
   it("uses the Windows opener on win32", () => {
@@ -437,6 +437,23 @@ describe("openBrowserIfRequested", () => {
     expect(() => {
       openBrowserIfRequested("http://127.0.0.1:19830", true);
     }).toThrow(/browser opener failed \(.+, exit 3\)/u);
+  });
+
+  it("bounds an opener that reads its URL, and names one that ran out of time", () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      vi.mocked(spawnSync).mockImplementationOnce(() => ({
+        status: null,
+        signal: "SIGTERM",
+        error: Object.assign(new Error("spawnSync ETIMEDOUT"), { code: "ETIMEDOUT" }),
+      }));
+      expect(() => {
+        openBrowserIfRequested("http://127.0.0.1:19830", true);
+      }).toThrow(/browser opener did not finish in time/u);
+      expect(vi.mocked(spawnSync).mock.calls[0][2].timeout).toBe(65_000);
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("raises a clear failure when the opener cannot start", () => {

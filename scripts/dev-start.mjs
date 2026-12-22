@@ -23,6 +23,7 @@ import {
   stageDevCodingRuntime,
 } from "./stage-dev-coding-runtime.mjs";
 import { probePortFree } from "./lib/port-probe.mjs";
+import { macosStdinOpener } from "./lib/macos-stdin-opener.mjs";
 import { windowsStdinOpener } from "./lib/windows-stdin-opener.mjs";
 import {
   LAUNCHER_SECRET_CHANNEL_ENV,
@@ -114,31 +115,59 @@ export async function pairedDevBrowserUrl(pairingSecret, baseUrl = publicBrowser
 }
 
 export function resolveExternalOpener(url, platform = process.platform) {
-  if (platform === "darwin") return { command: "open", args: [url] };
+  if (platform === "darwin") return macosStdinOpener(url);
   if (platform === "win32") {
     return { command: "powershell.exe", ...windowsStdinOpener(url) };
   }
   return { command: "xdg-open", args: [url] };
 }
 
-function openExternal(url) {
-  const opener = resolveExternalOpener(url);
+// `xdg-open` may live as long as the browser it started, so one that still runs after this time is
+// reported as such, neither as opened nor as failed. The other openers name their own limit.
+const XDG_OPEN_ANSWER_LIMIT_MS = 15_000;
+
+/** Resolves to "opened" or "running"; rejects when the opener does not start or fails. */
+export function openExternal(url, seams = {}) {
+  const platform = seams.platform ?? process.platform;
+  const opener = resolveExternalOpener(url, platform);
   const readsStdin = opener.stdin !== undefined;
-  const child = spawn(opener.command, [...opener.args], {
-    detached: true,
-    stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
+  return new Promise((resolveOpened, reject) => {
+    const child = (seams.spawnImpl ?? spawn)(opener.command, [...opener.args], {
+      // A detached PowerShell host owns no console and opens no window (#4358).
+      detached: platform !== "win32",
+      windowsHide: true,
+      stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
+    });
+    const timer = globalThis.setTimeout(() => {
+      if (opener.timeoutMs === undefined) {
+        resolveOpened("running");
+        return;
+      }
+      child.kill();
+      reject(new Error("the browser opener did not finish in time"));
+    }, opener.timeoutMs ?? XDG_OPEN_ANSWER_LIMIT_MS);
+    child.once("error", (error) => {
+      globalThis.clearTimeout(timer);
+      reject(new Error(`the browser opener could not start (${error.code ?? "unknown"})`));
+    });
+    child.once("close", (code, signal) => {
+      globalThis.clearTimeout(timer);
+      if (code === 0) resolveOpened("opened");
+      else reject(new Error(`the browser opener ended with ${String(signal ?? code)}`));
+    });
+    if (readsStdin) {
+      // An opener that ends before reading reports itself through its exit code.
+      child.stdin.on("error", () => undefined);
+      child.stdin.end(opener.stdin);
+    }
+    child.unref();
   });
-  if (readsStdin) {
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(opener.stdin);
-  }
-  child.unref();
 }
 
 // A pairing URL never goes into an opener's argument list. What the opener gets instead is decided
-// by the installed launcher's own rule, `browserHandoffUrl` (ADR-0141): the `file:` URL of a one-shot
-// owner-only page in the dev state on macOS and Linux (the dev BFF sweeps it), the loopback URL
-// itself on Windows, whose opener reads it from standard input.
+// by the installed launcher's own rule, `browserHandoffUrl` (ADR-0141): the loopback URL itself on
+// macOS and Windows, whose opener reads it from standard input, and the `file:` URL of a one-shot
+// owner-only page in the dev state on Linux (the dev BFF sweeps it).
 export async function devBrowserHandoffPage(
   url,
   directory = join(stateDir, "browser-handoff"),
@@ -160,8 +189,12 @@ export async function maybeOpenPairedBrowser(pairingSecret, seams = {}) {
   const open = seams.open ?? openExternal;
   if (!requested) return;
   try {
-    open(await handoff(await buildUrl(pairingSecret)));
-    console.log("[dev:start] opened a paired browser window (single-use app-session pairing).");
+    const answer = await open(await handoff(await buildUrl(pairingSecret)));
+    console.log(
+      answer === "running"
+        ? "[dev:start] asked for a paired browser window; the browser opener is still running."
+        : "[dev:start] opened a paired browser window (single-use app-session pairing).",
+    );
   } catch (error) {
     console.error(
       `[dev:start] could not open a paired browser window: ${
@@ -532,6 +565,9 @@ function validatePublicPort() {
 
 // Ask the running launcher to deliver proof directly through the OS opener. The response is
 // content-free and contains no launcher secret, attestation, or session cookie.
+// The product's CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS: longer than the server lets an opener run.
+const REOPEN_WAIT_MS = 90_000;
+
 export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
   const origin = publicBrowserUrl(port);
   try {
@@ -540,7 +576,7 @@ export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
       cache: "no-store",
       headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1", Origin: origin },
       body: JSON.stringify({ origin }),
-      signal: globalThis.AbortSignal.timeout(10_000),
+      signal: globalThis.AbortSignal.timeout(REOPEN_WAIT_MS),
     });
     return response.ok && (await response.json())?.state === "opened";
   } catch {

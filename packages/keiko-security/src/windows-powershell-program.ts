@@ -223,6 +223,24 @@ $null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action
 ${source}`;
 }
 
+/**
+ * The same framing for a program that must also run where application control enforces script rules.
+ * PowerShell then runs it in Constrained Language Mode, which refuses the .NET methods the marker
+ * and the watchdog are made of. There both are skipped and only the caller's outer limit bounds the
+ * program: the caller must end it then. The `source` may use cmdlets and language elements only, and
+ * a caller must not rely on the start marker.
+ */
+export function boundedConstrainedPowerShellProgram(
+  source: string,
+  workTimeoutMs: number,
+  preparation: string,
+): string {
+  return `${preparation}
+if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {
+${boundedPowerShellProgram("}", workTimeoutMs)}
+${source}`;
+}
+
 /** The outer limit a bounded program runs under: host start allowance plus its own work limit. */
 export function boundedPowerShellTimeoutMs(workTimeoutMs: number): number {
   return WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS + workTimeoutMs;
@@ -327,7 +345,7 @@ function startedOutput(stdout: string): string | undefined {
 }
 
 // Node reports the watchdog's exit code -1 unsigned; the signed form is accepted as well.
-function endedByWatchdog(status: number | null): boolean {
+export function endedByWatchdog(status: number | null): boolean {
   return status === WATCHDOG_EXIT_STATUS || status === -1;
 }
 
