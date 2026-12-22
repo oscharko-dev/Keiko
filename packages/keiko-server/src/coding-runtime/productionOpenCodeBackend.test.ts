@@ -235,6 +235,7 @@ describe("production OpenCode backend composition", () => {
     async (kind) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-service-roots-")));
       const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      const sandboxFactory = vi.spyOn(gatewayBackend, "createDevLaneRuntimeProcessBackend");
       const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
       try {
         const portable = {
@@ -243,7 +244,7 @@ describe("production OpenCode backend composition", () => {
           qualification: {
             platform: "darwin" as const,
             arch: "arm64" as const,
-            backend: "macos-app-sandbox" as const,
+            backend: "macos-endpoint-security" as const,
             releaseReceipt: `sha256:${"a".repeat(64)}`,
           },
         };
@@ -254,7 +255,10 @@ describe("production OpenCode backend composition", () => {
           ...backendInput(root, portable),
           runtimeStateRoot: selectedStateRoot,
         }).createRun(input);
-        expect(factory.mock.calls[0]?.[0].gatewayConfinement?.filesystem).toEqual({
+        const confinement = factory.mock.calls[0]?.[0].gatewayConfinement;
+        expect(sandboxFactory).toHaveBeenCalledTimes(1);
+        expect(sandboxFactory.mock.calls[0]?.[0].gatewayConfinement).toBe(confinement);
+        expect(confinement?.filesystem).toEqual({
           workspaceRoot: input.context.workspaceRoot,
           workspaceAccess: "read-only",
           privateStateRoot: join(
@@ -267,7 +271,7 @@ describe("production OpenCode backend composition", () => {
         });
         expect(
           join(compose.mock.calls[0]?.[0].stateBaseRoot ?? "", input.minted.authorityRef.runId),
-        ).toBe(factory.mock.calls[0]?.[0].gatewayConfinement?.filesystem?.privateStateRoot);
+        ).toBe(confinement?.filesystem?.privateStateRoot);
         await run.dispose?.();
       } finally {
         rmSync(root, { recursive: true, force: true });

@@ -4392,6 +4392,7 @@
     "LspRpcDisposedError",
     "LspRpcTimeoutError",
     "LspServerRequestError",
+    "MacosSupervisorProfileTooLarge",
     "MalformedJsonBodyError",
     "MalformedToolCallError",
     "ManagedMcpError",

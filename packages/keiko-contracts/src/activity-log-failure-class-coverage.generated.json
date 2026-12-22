@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 452,
-  "completeClassCount": 452,
+  "supportedClassCount": 453,
+  "completeClassCount": 453,
   "completeness": "complete",
   "classes": [
     {
@@ -55059,6 +55059,56 @@
             "causeChain": true
           },
           "proofIds": ["git.runtime-identity.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "runtime-process-guard-unavailable",
+      "requirementContract": "runtime-process-guard-unavailable",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["runtime.process-guard.seatbelt-fallback"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "runtime.process-guard.seatbelt-fallback",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["runtime.process-guard.seatbelt-fallback"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "runtime.process-guard.seatbelt-fallback",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.process-guard.seatbelt-fallback.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }

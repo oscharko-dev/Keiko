@@ -2,12 +2,18 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadServer } from "./lazy-modules.js";
 import { activateMacosPortableRuntime } from "./portable-macos-activation.js";
 import { layoutFor } from "./portable-shared.js";
 
 const roots: string[] = [];
+const execFile = vi.hoisted(() => vi.fn());
+
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  execFile,
+}));
 
 function activationFixture(): {
   readonly root: string;
@@ -40,6 +46,43 @@ afterEach(() => {
 });
 
 describe("activateMacosPortableRuntime", () => {
+  it("ends the availability wait without terminating the manager that owns the permission flow", async () => {
+    vi.useFakeTimers();
+    const fixture = activationFixture();
+    const child = {
+      kill: vi.fn(),
+      unref: vi.fn(),
+      stdout: { unref: vi.fn() },
+      stderr: { unref: vi.fn() },
+    };
+    execFile.mockReturnValue(child);
+    try {
+      const activation = activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
+        carriesReleaseSignature: () => true,
+        verifyImmutableOwnership: () => true,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(execFile).toHaveBeenCalledExactlyOnceWith(
+        fixture.manager,
+        ["--activate"],
+        expect.objectContaining({ shell: false }),
+        expect.any(Function),
+      );
+      const options = execFile.mock.calls[0]?.[2] as Record<string, unknown>;
+      expect(options).not.toHaveProperty("signal");
+      expect(options).not.toHaveProperty("killSignal");
+      await vi.advanceTimersByTimeAsync(8_000);
+      await expect(activation).resolves.toBe("guard-unavailable");
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(child.unref).toHaveBeenCalledOnce();
+      expect(child.stdout.unref).toHaveBeenCalledOnce();
+      expect(child.stderr.unref).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      execFile.mockReset();
+    }
+  });
+
   it("accepts only the manager's closed active result on a release-signed install", async () => {
     const fixture = activationFixture();
     const calls: string[][] = [];
@@ -132,17 +175,20 @@ describe("activateMacosPortableRuntime", () => {
     [{ ok: false, stdout: "active\n", stderr: "" }],
     [{ ok: true, stdout: "needs-full-disk-access\n", stderr: "" }],
     [{ ok: true, stdout: "active\n", stderr: "unexpected" }],
-  ] as const)("fails closed for a non-active manager result", async (result) => {
-    const fixture = activationFixture();
+  ] as const)(
+    "reports the optional guard as unavailable for a non-active manager result",
+    async (result) => {
+      const fixture = activationFixture();
 
-    await expect(
-      activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
-        carriesReleaseSignature: () => true,
-        verifyImmutableOwnership: () => true,
-        runManager: () => Promise.resolve(result),
-      }),
-    ).resolves.toBe("unavailable");
-  });
+      await expect(
+        activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
+          carriesReleaseSignature: () => true,
+          verifyImmutableOwnership: () => true,
+          runManager: () => Promise.resolve(result),
+        }),
+      ).resolves.toBe("guard-unavailable");
+    },
+  );
 
   it("rejects a linked activation manager before execution", async () => {
     const fixture = activationFixture();
@@ -178,7 +224,7 @@ describe("activateMacosPortableRuntime", () => {
       },
     });
 
-    expect(activation).toBe("unavailable");
+    expect(activation).toBe("guard-unavailable");
     expect(executed).toBe(false);
   });
 
@@ -194,7 +240,7 @@ describe("activateMacosPortableRuntime", () => {
       },
     });
 
-    expect(activation).toBe("unavailable");
+    expect(activation).toBe("guard-unavailable");
     expect(executed).toBe(false);
   });
 });
