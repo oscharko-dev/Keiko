@@ -129,27 +129,48 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     coordinator.dispose();
   });
 
-  it("latches incomplete rollback across the broker and an already claimed success", async () => {
+  it.each([
+    ["legacy", "rollback-incomplete"],
+    ["typed", { refused: "EDIT_ROLLBACK_INCOMPLETE" }],
+  ] as const)(
+    "latches %s incomplete rollback across the broker and an already claimed success",
+    async (_kind, failure) => {
+      const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+        invocationRegistry: createCodingToolInvocationRegistry(),
+        cancelPendingByAuthorityRun: () => 0,
+      });
+      const broker = createCodingRuntimeEditorMutationLeaseBroker();
+      broker.attach(coordinator.lease);
+      const second = { ...registration(), actionId: "edit-2", idempotencyKey: "key-2" };
+      coordinator.register(registration());
+      coordinator.register(second);
+      const signal = new AbortController().signal;
+      const firstResult = coordinator.waitForMutation(request(), signal);
+      const secondResult = coordinator.waitForMutation(second, signal);
+      expect(broker.claim(request())).toBe(true);
+      expect(broker.claim(second)).toBe(true);
+      expect(broker.complete(request(), false, failure)).toBe(true);
+      expect(broker.complete(second, true)).toBe(true);
+      await expect(firstResult).resolves.toBe("rollback-incomplete");
+      await expect(secondResult).resolves.toBe("succeeded");
+      await expect(coordinator.waitForIdle(signal)).resolves.toBe("idle-failed");
+      expect(coordinator.register(registration())).toBe(false);
+      coordinator.dispose();
+    },
+  );
+
+  it("counts failed browser review separately from a preclaim refusal", async () => {
     const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
       invocationRegistry: createCodingToolInvocationRegistry(),
       cancelPendingByAuthorityRun: () => 0,
     });
-    const broker = createCodingRuntimeEditorMutationLeaseBroker();
-    broker.attach(coordinator.lease);
-    const second = { ...registration(), actionId: "edit-2", idempotencyKey: "key-2" };
-    coordinator.register(registration());
-    coordinator.register(second);
     const signal = new AbortController().signal;
-    const firstResult = coordinator.waitForMutation(request(), signal);
-    const secondResult = coordinator.waitForMutation(second, signal);
-    expect(broker.claim(request())).toBe(true);
-    expect(broker.claim(second)).toBe(true);
-    expect(broker.complete(request(), false, "rollback-incomplete")).toBe(true);
-    expect(broker.complete(second, true)).toBe(true);
-    await expect(firstResult).resolves.toBe("rollback-incomplete");
-    await expect(secondResult).resolves.toBe("succeeded");
+    expect(coordinator.register(registration())).toBe(true);
+    expect(coordinator.lease.complete(request(), false, { refused: "EDIT_WRITE_BUSY" })).toBe(true);
+    await expect(coordinator.waitForIdle(signal)).resolves.toBe("idle-succeeded");
+    expect(coordinator.register({ ...registration(), requiresReview: true })).toBe(true);
+    expect(coordinator.lease.complete(request(), false)).toBe(true);
     await expect(coordinator.waitForIdle(signal)).resolves.toBe("idle-failed");
-    expect(coordinator.register(registration())).toBe(false);
     coordinator.dispose();
   });
 

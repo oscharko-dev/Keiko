@@ -359,9 +359,12 @@ Workbench review session for the run and its selected root, even when another Wo
 the same checkout open. Native OpenCode sessions have their own run and parent checks.
 
 The server returns the cause of a refused edit to the tool and the person via a closed reason
-code. A refusal before a claim settles that request without marking the run as having failed a
-write. An attempted write still counts toward the final outcome. Incomplete rollback blocks
-further edits. Neither a missing result nor a lost connection authorizes a repeat write.
+code. A typed refusal before claim or a person's rejection leaves the prior mutation outcome
+unchanged. A browser review that fails to load or returns an invalid result counts as a failure
+even before claim (#3625). A claimed edit reports whether Keiko wrote no file, restored the files,
+or could not confirm restoration. A lost permission and a cancellation each retain their own
+reason after restoration. Incomplete rollback blocks further edits even when another in-flight
+edit succeeds. Neither a missing result nor a lost connection authorizes a repeat write.
 
 The ordinary Editor remains a human-operated editor and its safety-only publications never make
 it discoverable or executable by agents. Pane-scoped sessions retained by active browser consumers

@@ -145,6 +145,21 @@ it.each(["en", "de"] as const)(
         "Eine andere Änderung wird noch gespeichert",
       ],
       [
+        { refusalReason: "EDIT_WRITE_NOT_APPLIED", failureOrigin: "tool-error" },
+        "Keiko could not write any files",
+        "Keiko konnte keine Datei schreiben",
+      ],
+      [
+        { refusalReason: "EDIT_LEASE_ROLLED_BACK", failureOrigin: "keiko-refused" },
+        "Write permission ended. Keiko restored the files",
+        "Die Schreibfreigabe endete. Keiko hat die Dateien wiederhergestellt",
+      ],
+      [
+        { refusalReason: "EDIT_CANCELLED_ROLLED_BACK", failureOrigin: "cancelled" },
+        "Edit cancelled. Keiko restored the files",
+        "Änderung abgebrochen. Keiko hat die Dateien wiederhergestellt",
+      ],
+      [
         { refusalReason: "EDIT_WRITE_ROLLED_BACK", failureOrigin: "tool-error" },
         "restored the previous files",
         "die Dateien wiederhergestellt",

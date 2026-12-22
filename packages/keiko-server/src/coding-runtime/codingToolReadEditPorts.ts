@@ -1194,6 +1194,9 @@ const EDIT_REFUSAL_REASONS = [
   "EDIT_REVIEW_REQUIRED",
   "EDIT_WRITE_BUSY",
   "EDIT_VALIDATION_FAILED",
+  "EDIT_WRITE_NOT_APPLIED",
+  "EDIT_LEASE_ROLLED_BACK",
+  "EDIT_CANCELLED_ROLLED_BACK",
   "EDIT_WRITE_ROLLED_BACK",
   "EDIT_COMMIT_FAILED",
   "EDIT_RESULT_UNAVAILABLE",
@@ -1298,6 +1301,9 @@ const EDIT_REFUSAL_ERROR_KINDS: Readonly<Record<EditRefusalReason, ActivityLogEr
   EDIT_REVIEW_REQUIRED: "authority-denied",
   EDIT_WRITE_BUSY: "conflict",
   EDIT_VALIDATION_FAILED: "validation-failed",
+  EDIT_WRITE_NOT_APPLIED: "internal",
+  EDIT_LEASE_ROLLED_BACK: "authority-denied",
+  EDIT_CANCELLED_ROLLED_BACK: "cancelled",
   EDIT_WRITE_ROLLED_BACK: "internal",
   EDIT_COMMIT_FAILED: "internal",
   EDIT_RESULT_UNAVAILABLE: "unavailable",
@@ -1897,22 +1903,21 @@ async function executeServerPreparedEdit(
   if (result.status === "succeeded")
     return completedEdit(deps, correlationId, completion, evidence);
   discardMutationLease(deps, input.leaseRequest);
-  if (result.message === ROLLBACK_INCOMPLETE_MESSAGE)
-    return editRefused(deps, correlationId, "EDIT_ROLLBACK_INCOMPLETE", evidence);
-  if (input.signal.aborted) return editRefused(deps, correlationId, "CANCELLED", evidence);
-  return editRefused(deps, correlationId, serverEditFailure(result), {
+  return editRefused(deps, correlationId, serverEditFailure(result, input.signal), {
     ...(result.message === undefined ? {} : { message: result.message }),
     ...evidence,
   });
 }
 
-function serverEditFailure(result: Awaited<ReturnType<RuntimeChangesetApplyPort>>): string {
-  return (
-    editCause(result)?.refused ??
-    result.conflict?.code ??
-    result.failure?.code ??
-    "EDIT_RESULT_UNAVAILABLE"
-  );
+function serverEditFailure(
+  result: Awaited<ReturnType<RuntimeChangesetApplyPort>>,
+  signal: AbortSignal,
+): string {
+  const cause = editCause(result);
+  if (cause) return cause.refused;
+  if (result.message === ROLLBACK_INCOMPLETE_MESSAGE) return "EDIT_ROLLBACK_INCOMPLETE";
+  if (signal.aborted) return "CANCELLED";
+  return result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE";
 }
 
 function settlementFailure(outcome: CodingRuntimeMutationOutcome): ActivityLogErrorKind {
@@ -2040,6 +2045,8 @@ function editFailureReasonCode(
 ): string | undefined {
   if (!result.ok) return editRefusalReason(result.error.code);
   const outcome = result.value.result;
+  const cause = editCause(outcome);
+  if (cause) return cause.refused;
   if (outcome.message === ROLLBACK_INCOMPLETE_MESSAGE) return "EDIT_ROLLBACK_INCOMPLETE";
   return outcome.conflict?.code ?? outcome.failure?.code ?? "EDIT_RESULT_UNAVAILABLE";
 }

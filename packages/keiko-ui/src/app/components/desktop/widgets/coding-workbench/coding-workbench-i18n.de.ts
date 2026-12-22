@@ -1852,6 +1852,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Eine andere Änderung wird noch gespeichert. Warte, bis sie fertig ist.",
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "Die letzte Prüfung vor dem Schreiben hat die Änderung abgelehnt.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
+    "Keiko konnte keine Datei schreiben. Prüfe den Ordnerzugriff.",
+  "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":
+    "Die Schreibfreigabe endete. Keiko hat die Dateien wiederhergestellt. Prüfe den Zugriff.",
+  "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK":
+    "Änderung abgebrochen. Keiko hat die Dateien wiederhergestellt. Prüfe die Dateien.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_ROLLED_BACK":
     "Das Schreiben ist fehlgeschlagen. Keiko hat die Dateien wiederhergestellt.",
   "codingWorkbench.activity.editRefusal.EDIT_COMMIT_FAILED":

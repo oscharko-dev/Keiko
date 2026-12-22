@@ -1321,6 +1321,34 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
     },
   );
 
+  it.each([false, true])(
+    "reports a completed rollback only after publication and survives a throwing observer (%s)",
+    (published) => {
+      write("src/x.txt", "one\ntwo\n");
+      const writer = createContainedNodeWorkspaceWriter(root);
+      const reports: string[] = [];
+      expect(() =>
+        applyPatch(info, MODIFY_DIFF, {
+          applyEnabled: true,
+          signal: liveSignal(),
+          writer: {
+            ...writer,
+            writeFileUtf8(...args): void {
+              if (published) writer.writeFileUtf8(...args);
+              throw new TypeError("write failed");
+            },
+          },
+          onRollback: (status): never => {
+            reports.push(status);
+            throw new RangeError("observer failed");
+          },
+        }),
+      ).toThrow(PatchApplyError);
+      expect(reports).toEqual([published ? "restored" : "not-written"]);
+      expect(read("src/x.txt")).toBe("one\ntwo\n");
+    },
+  );
+
   it("rolls back after live authority revocation without guarding remediation", () => {
     write("src/a.txt", "A0\n");
     write("src/b.txt", "B0\n");

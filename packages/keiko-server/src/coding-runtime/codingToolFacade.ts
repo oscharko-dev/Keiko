@@ -1662,6 +1662,18 @@ const EDIT_FAILURE_ADVICE: Readonly<Record<CodingSafeActivityEditRefusalReason, 
     guidance:
       "The final check rejected the edit. Review the current files and requirements before proposing another change.",
   },
+  EDIT_WRITE_NOT_APPLIED: {
+    origin: "tool-error",
+    guidance: "Keiko could not write any files. Check folder access and read the files again.",
+  },
+  EDIT_LEASE_ROLLED_BACK: {
+    origin: "keiko-refused",
+    guidance: "Write permission ended. Keiko restored the files. Ask the user to check access.",
+  },
+  EDIT_CANCELLED_ROLLED_BACK: {
+    origin: "cancelled",
+    guidance: "The edit was cancelled. Keiko restored the files. Wait for the user to continue.",
+  },
   EDIT_WRITE_ROLLED_BACK: {
     origin: "tool-error",
     guidance:

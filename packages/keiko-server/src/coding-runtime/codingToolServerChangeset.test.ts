@@ -1,4 +1,5 @@
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
+import { createCodingToolAuthorityPort } from "./codingToolAuthorityPort.js";
 import { runNativeWorkspaceWrite } from "./nativeWriteGate.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { DatabaseSync } from "node:sqlite";
@@ -96,7 +97,7 @@ import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/in
 import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "../store/index.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 
-const RUN_ID = "run-server-changeset";
+const RUN_ID = "run-4933";
 const ENVELOPE_DIGEST = "a".repeat(64);
 const roots: string[] = [];
 const disposers: (() => void)[] = [];
@@ -190,20 +191,31 @@ interface FixtureOptions {
   readonly rewriteInput?: (input: RuntimeChangesetApplyInput) => RuntimeChangesetApplyInput;
 }
 
+function admittedBinding(fixture: EditCheckout): ProducerBinding {
+  const { authority, trusted, minted, input } = mintEditRun(fixture, RUN_ID);
+  const port = createCodingToolAuthorityPort(
+    authority,
+    () => ({
+      ...minted.authorityRef,
+      adapterKind: "model-gateway-sidecar",
+      liveFacts: productionRuntimeAuthorityFacts(input, trusted),
+      workspaceRoot: fixture.root,
+      deploymentCeiling: input.deploymentCeiling,
+      nowIso: new Date().toISOString(),
+      authorityExpiresAt: trusted.expiresAt,
+    }),
+    { requireProducerBinding: true, reserveEditDelegation: true },
+  );
+  const admitted = port.admit(minted.toolFacadeCapability, editRequest());
+  if (!admitted.ok || !admitted.binding) throw new Error("Missing admitted edit binding");
+  return admitted.binding;
+}
+
 function portFixture(options: FixtureOptions = {}): PortFixture {
   const fixture = managedFixture();
   const events: ServerLogEvent[] = [];
   const diagnosticRecords: ServerDiagnosticRecord[] = [];
-  const binding = {
-    runId: RUN_ID,
-    envelopeDigest: ENVELOPE_DIGEST,
-    workspaceId: projectRuntimeAuthorityValue(
-      "workspace",
-      privateWorkspaceId("ws_0123456789abcdef01234567"),
-    ),
-    workspaceRootDigest: editorAgentWorkspaceRootDigest(fixture.root),
-    expiresAt: "2099-01-01T00:00:00.000Z",
-  };
+  const binding = admittedBinding(fixture);
   const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
     invocationRegistry: { revokeRun: vi.fn() },
     cancelPendingByAuthorityRun: (runId): number =>
@@ -294,7 +306,7 @@ function createFixturePorts({
       CodingToolReadEditPortDeps["resolveEditorActionContext"]
     > => ({
       sessionId: runtimeEditSession(RUN_ID),
-      authorityRef: { runId: RUN_ID, envelopeDigest: ENVELOPE_DIGEST },
+      authorityRef: { runId: binding.runId, envelopeDigest: binding.envelopeDigest },
       origin: "agent" as const,
       workspaceRoot: fixture.root,
       workspaceId: binding.workspaceId,
@@ -666,6 +678,57 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     };
   }
 
+  it.each(["mkdir", "replaced"] as const)(
+    "reports no file written when the first target cannot be published (%s)",
+    async (failure) => {
+      const session = editSession(managedFixture());
+      const name = "component.tsx";
+      const file = await projectFile(session, name);
+      const target = join(session.root, name);
+      const writer = createContainedNodeWorkspaceWriter(session.root);
+      const write = vi.fn(writer.writeFileUtf8);
+      editorRoutes._setEditorAgentPatchWriterForTests({
+        ...writer,
+        mkdirp: (): void => {
+          if (failure === "mkdir") throw new Error("PRIVATE_mkdir");
+          renameSync(target, target + ".old");
+          writeFileSync(target, "concurrent\n");
+        },
+        writeFileUtf8: write,
+      });
+      const result = await change(session, [file], [replace(name, "before", "after")]);
+      expect(result).toMatchObject({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code: "EDIT_WRITE_NOT_APPLIED" }],
+      });
+      expect(write).not.toHaveBeenCalled();
+      expect(disk(session, name)).toBe(failure === "mkdir" ? "before\n" : "concurrent\n");
+      const refusal = session.events.find((event) => event.op === "coding-runtime.edit.refused");
+      expect(refusal).toMatchObject({
+        correlationId: "run-4931",
+        errorKind: "internal",
+        extra: { reasonCode: "EDIT_WRITE_NOT_APPLIED" },
+      });
+      expect(JSON.stringify([result, refusal])).not.toContain("PRIVATE_");
+    },
+  );
+
+  it("reports expired permission before the first write without claiming a restore", async () => {
+    const fixture = portFixture();
+    let live = true;
+    const writer = createContainedNodeWorkspaceWriter(fixture.root);
+    editorRoutes._setEditorAgentPatchWriterForTests({
+      ...writer,
+      mkdirp: (): void => {
+        live = false;
+      },
+    });
+    const result = await runEdit(fixture, undefined, () => live);
+    expect(result).toMatchObject({ status: "failed", reasonCode: "EDIT_LEASE_REFUSED" });
+    expect(fixture.diagnosticRecords[0]?.message).not.toContain("restored");
+    expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
+  });
+
   it("stops a claimed edit when its guard expires between files, retaining rollback authority", async () => {
     const fixture = portFixture();
     const first = join(fixture.root, "component.tsx");
@@ -680,7 +743,13 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
       binding: fixture.binding,
     });
     expect(expired).toBe(true);
-    expect(result.status).toBe("failed");
+    expect(result).toMatchObject({ status: "failed", reasonCode: "EDIT_LEASE_ROLLED_BACK" });
+    const refusal = fixture.events.find((event) => event.op === "coding-runtime.edit.refused");
+    expect(refusal).toMatchObject({
+      correlationId: RUN_ID,
+      errorKind: "authority-denied",
+      extra: { reasonCode: "EDIT_LEASE_ROLLED_BACK" },
+    });
     expect(readFileSync(first, "utf8")).toBe("before\n");
     expect(readFileSync(second, "utf8")).toBe("second-before\n");
   });
@@ -805,7 +874,7 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
         check: (): true => true,
         binding: fixture.binding,
       }),
-    ).toMatchObject({ status: "failed" });
+    ).toMatchObject({ status: "failed", reasonCode: "EDIT_WRITE_ROLLED_BACK" });
     expect(fixture.diagnosticRecords).toContainEqual(
       expect.objectContaining({
         correlationId: RUN_ID,
@@ -879,7 +948,13 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
         check: (): true => true,
         binding: fixture.binding,
       }),
-    ).toMatchObject({ status: "failed", reasonCode: "CANCELLED" });
+    ).toMatchObject({ status: "failed", reasonCode: "EDIT_CANCELLED_ROLLED_BACK" });
+    const refusal = fixture.events.find((event) => event.op === "coding-runtime.edit.refused");
+    expect(refusal).toMatchObject({
+      correlationId: RUN_ID,
+      errorKind: "cancelled",
+      extra: { reasonCode: "EDIT_CANCELLED_ROLLED_BACK" },
+    });
     expect(contents).toEqual(["after\n", "before\n"]);
     expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
     expect(readFileSync(join(fixture.root, "second.tsx"), "utf8")).toBe("second-before\n");

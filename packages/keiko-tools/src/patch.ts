@@ -1023,7 +1023,11 @@ export function buildRestorePatch(
   return invertPatch(validation.normalizedDiff ?? diff);
 }
 
+type RollbackOutcome = "not-written" | "restored" | "incomplete";
+
 export interface ApplyDeps {
+  /** Invoked after all restoration attempts, only on a failed commit. */
+  readonly onRollback?: ((outcome: RollbackOutcome) => void) | undefined;
   readonly cleanupStore?: PatchCleanupStore | undefined;
   readonly onCleanup?: PatchCleanupReporter | undefined;
   /** Trusted live admission check for forward effects; rollback is required remediation. */
@@ -1199,8 +1203,8 @@ function applyOne(
   if (done.length === before) done.push(completionWithoutReceipt(writer, fs, plan));
 }
 
-function rollback(done: readonly CompletedWrite[]): boolean {
-  let complete = true;
+function rollback(done: readonly CompletedWrite[], error: unknown): RollbackOutcome {
+  let complete = !(error instanceof IncompleteWriteError);
   for (const { retained } of [...done].reverse()) {
     try {
       if (retained === undefined) complete = false;
@@ -1210,7 +1214,8 @@ function rollback(done: readonly CompletedWrite[]): boolean {
       complete = false;
     }
   }
-  return complete;
+  if (!complete) return "incomplete";
+  return done.length === 0 ? "not-written" : "restored";
 }
 
 function commit(
@@ -1218,6 +1223,7 @@ function commit(
   fs: WorkspaceFs,
   plans: readonly PlannedWrite[],
   requireEffect: () => void,
+  onRollback: ApplyDeps["onRollback"],
 ): readonly CompletedWrite[] {
   const done: CompletedWrite[] = [];
   let path = "";
@@ -1230,14 +1236,25 @@ function commit(
     return done;
   } catch (error) {
     // Restoration must remain possible after authority expiry or cancellation.
-    const restored = rollback(done) && !(error instanceof IncompleteWriteError);
-    if (restored && error instanceof CommandCancelledError) throw error;
-    const message = restored ? "apply failed, rolled back" : "apply failed, rollback incomplete";
-    throw new PatchApplyError(message, path, [], {
-      cause: error,
-      rollbackIncomplete: !restored,
-    });
+    const outcome = rollback(done, error);
+    const failed = rollbackError(error, path, outcome);
+    try {
+      onRollback?.(outcome);
+    } catch {
+      // Reporting runs last. Even a faulty observer cannot replace the original failure.
+      throw failed;
+    }
+    throw failed;
   }
+}
+
+function rollbackError(error: unknown, path: string, outcome: RollbackOutcome): Error {
+  const rollbackIncomplete = outcome === "incomplete";
+  if (!rollbackIncomplete && error instanceof CommandCancelledError) return error;
+  const message = rollbackIncomplete
+    ? "apply failed, rollback incomplete"
+    : "apply failed, rolled back";
+  return new PatchApplyError(message, path, [], { cause: error, rollbackIncomplete });
 }
 
 function patchEffectGuard(signal: AbortSignal, beforeEffect?: () => boolean): () => void {
@@ -1288,7 +1305,7 @@ export function applyPatch(
     throw new CommandCancelledError("apply cancelled before write phase");
   }
   const plans = planWrites(workspace, fs, signal, validation.files, allowOverwrite);
-  const done = commit(writer, fs, plans, requireEffect);
+  const done = commit(writer, fs, plans, requireEffect, deps.onRollback);
   // Past the final guard every effect has committed. A discard may already have destroyed
   // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
   const cleanup = discardCommittedWrites(workspace.root, writer, done, requireEffect, deps);

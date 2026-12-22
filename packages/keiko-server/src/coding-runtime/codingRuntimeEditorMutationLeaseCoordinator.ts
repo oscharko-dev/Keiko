@@ -50,11 +50,11 @@ export interface CodingRuntimeEditorMutationLeaseRegistration extends Registered
 
 /**
  * The result of waiting for every mutation lease registered against one run to settle:
- *  - "idle-succeeded": no lease is outstanding, and none of the CLAIMED mutations among them
- *    failed. A lease that was discarded before it was ever claimed (a refusal that never reached
- *    the commit boundary -- see `discard` below) does not count against this.
- *  - "idle-failed": no lease is outstanding, but at least one CLAIMED mutation did not succeed --
- *    a real, attempted change to the tree that failed.
+ *  - "idle-succeeded": no lease is outstanding and there is no outstanding mutation failure.
+ *    A typed refusal before claim, the coordinator's own discard of an unclaimed lease and a
+ *    human rejection preserve the previous outcome.
+ *  - "idle-failed": no lease is outstanding and a mutation or browser review failed. A later
+ *    success can clear that failure, except when the previous rollback was incomplete.
  *  - "not-idle": the wait was abandoned (aborted or disposed) while a lease was still
  *    outstanding.
  */
@@ -79,6 +79,8 @@ function commitOutcome(
   succeeded: boolean,
   failure?: "rollback-incomplete" | EditRefusal,
 ): CodingRuntimeMutationCompletion {
+  if (typeof failure === "object" && failure.refused === "EDIT_ROLLBACK_INCOMPLETE")
+    return "rollback-incomplete";
   return failure ?? (succeeded ? "succeeded" : "failed");
 }
 

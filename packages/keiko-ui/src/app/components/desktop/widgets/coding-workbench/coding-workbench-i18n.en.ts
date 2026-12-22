@@ -1790,6 +1790,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Another change is still being written. Wait for it to finish.",
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "The edit failed the final check before writing.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
+    "Keiko could not write any files. Check folder access.",
+  "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":
+    "Write permission ended. Keiko restored the files. Check access.",
+  "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK":
+    "Edit cancelled. Keiko restored the files. Check them before continuing.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_ROLLED_BACK":
     "Writing failed. Keiko restored the previous files.",
   "codingWorkbench.activity.editRefusal.EDIT_COMMIT_FAILED":

@@ -94,6 +94,7 @@ import {
 import { validateGitRepositoryStatusResponse } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
   type ApplyDeps,
+  CommandCancelledError,
   PatchApplyError,
   PatchValidationError,
   applyPatch,
@@ -146,6 +147,7 @@ import {
 import type {
   CodingRuntimeEditorMutationLeaseRequest,
   CodingRuntimeMutationCompletion as RuntimeMutationCompletion,
+  EditRefusal,
 } from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
 import { recordChangesetByteOrderMarks } from "./changesetByteOrderMarkEvidence.js";
 import {
@@ -2055,28 +2057,65 @@ function projectChangeset(
   }
 }
 
-// Exported for direct regression coverage (Issue #2723): pure, no closures, otherwise only reachable
-// by forcing applyPatch to fail deep inside a queued changeset commit.
-export function applyChangesetErrorMessage(error: unknown): string {
-  if (error instanceof PatchApplyError) {
-    return error.rollbackIncomplete ? ROLLBACK_INCOMPLETE_MESSAGE : WRITE_ROLLED_BACK_MESSAGE;
-  }
-  if (error instanceof PatchValidationError) {
-    return "The selected changeset no longer passes patch validation.";
-  }
-  return "The changeset could not be applied atomically.";
+interface RuntimeWrite {
+  leaseRefused?: boolean;
+  rollback?: Parameters<NonNullable<ApplyDeps["onRollback"]>>[0];
 }
 
-// Timers cannot interrupt synchronous planning or a multi-file commit. Recheck
-// the live guard at every forward effect without consuming another lease.
-function changesetEffectGuard(
+type CommitFailure = readonly [EditRefusal["refused"], string];
+
+function interruptedWrite(write: RuntimeWrite): CommitFailure {
+  if (write.leaseRefused) {
+    return write.rollback === "restored"
+      ? ["EDIT_LEASE_ROLLED_BACK", "Write permission ended. Keiko restored the files."]
+      : ["EDIT_LEASE_REFUSED", "Write permission ended before Keiko wrote any files."];
+  }
+  return write.rollback === "restored"
+    ? ["EDIT_CANCELLED_ROLLED_BACK", "The edit was cancelled. Keiko restored the files."]
+    : ["CANCELLED", "The edit was cancelled."];
+}
+
+function commitFailure(error: unknown, write?: RuntimeWrite): CommitFailure {
+  if (error instanceof CommandCancelledError && write) return interruptedWrite(write);
+  if (error instanceof PatchApplyError) {
+    if (error.rollbackIncomplete) return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
+    if (write?.rollback === "not-written")
+      return ["EDIT_WRITE_NOT_APPLIED", "Keiko could not write any files."];
+    if (!write || write.rollback === "restored")
+      return ["EDIT_WRITE_ROLLED_BACK", WRITE_ROLLED_BACK_MESSAGE];
+  }
+  if (error instanceof PatchValidationError)
+    return ["EDIT_VALIDATION_FAILED", "The selected changeset no longer passes patch validation."];
+  return ["EDIT_COMMIT_FAILED", "The changeset could not be applied atomically."];
+}
+
+// The ordinary Editor has no runtime lease. Keep its existing message contract.
+export function applyChangesetErrorMessage(error: unknown): string {
+  return commitFailure(error)[1];
+}
+
+// Timers cannot interrupt synchronous planning or a multi-file commit. Capture the guard
+// that actually refused the write, without consulting the lease again during restoration.
+function changesetGuards(
   mutation: RuntimeMutationClassification,
   deps: EditorAgentRouteDeps | undefined,
-): (() => boolean) | undefined {
-  if (mutation.kind === "local") return undefined;
-  return (): boolean =>
-    mutation.kind === "runtime" &&
-    deps?.runtimeMutationLease?.allowsEffect(mutation.request) === true;
+  write: RuntimeWrite | undefined,
+): Pick<ApplyDeps, "beforeEffect" | "onRollback"> {
+  if (!write) return {};
+  return {
+    beforeEffect: (): boolean => {
+      if (
+        mutation.kind === "runtime" &&
+        deps?.runtimeMutationLease?.allowsEffect(mutation.request) === true
+      )
+        return true;
+      write.leaseRefused = true;
+      return false;
+    },
+    onRollback: (outcome): void => {
+      write.rollback = outcome;
+    },
+  };
 }
 
 function changesetCleanup(
@@ -2112,12 +2151,13 @@ function applyChangeset(
   if (claim !== "claimed") return runtimeMutationLeaseDeniedResult(action, claim);
   const fs = changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
   if (!fs.ok) return runtimeMutationLeaseDeniedResult(action, fs.reason);
+  const write: RuntimeWrite | undefined = runtimeMutation.kind === "local" ? undefined : {};
   try {
     applyPatch(workspaceInfoFromRoot(snapshot.workspaceRoot), projection.diff, {
       applyEnabled: true,
       signal: signal ?? new AbortController().signal,
       fs: fs.fs,
-      beforeEffect: changesetEffectGuard(runtimeMutation, deps),
+      ...changesetGuards(runtimeMutation, deps, write),
       ...changesetCleanup(action, runtimeMutation, deps),
       lineBreakMarkers: projection.lineBreakMarkers,
       limits: EDITOR_AGENT_CHANGESET_PROJECTION_PATCH_LIMITS,
@@ -2125,7 +2165,7 @@ function applyChangeset(
     });
     return changesetTerminalResult(action, projection.selectedPaths, "succeeded");
   } catch (error) {
-    const message = applyChangesetErrorMessage(error);
+    const [reason, message] = commitFailure(error, write);
     emitChangesetDiagnostic(
       action,
       "editor.agent.commitChangeset",
@@ -2134,20 +2174,8 @@ function applyChangeset(
       deps?.diagnostics,
     );
     const result = changesetTerminalResult(action, projection.selectedPaths, "failed", message);
-    return failedCommit(result, error);
+    return withEditCause(result, reason);
   }
-}
-
-function failedCommit(result: EditorAgentActionResult, error: unknown): EditorAgentActionResult {
-  if (error instanceof PatchApplyError)
-    return withEditCause(
-      result,
-      error.rollbackIncomplete ? "EDIT_ROLLBACK_INCOMPLETE" : "EDIT_WRITE_ROLLED_BACK",
-    );
-  return withEditCause(
-    result,
-    error instanceof PatchValidationError ? "EDIT_VALIDATION_FAILED" : "EDIT_COMMIT_FAILED",
-  );
 }
 
 type ChangesetWorkspaceFs =
@@ -2645,12 +2673,10 @@ function runtimeChangesetRoot(
 
 function runtimeCommitOutcome(result: EditorAgentActionResult): RuntimeMutationCompletion {
   if (result.status === "succeeded") return "succeeded";
+  const cause = editCause(result);
+  if (cause) return cause;
   if (result.message === ROLLBACK_INCOMPLETE_MESSAGE) return "rollback-incomplete";
-  return (
-    editCause(result) ?? {
-      refused: result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE",
-    }
-  );
+  return { refused: result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE" };
 }
 
 function finishRuntimeChangeset(

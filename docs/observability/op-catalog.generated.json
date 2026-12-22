@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3baeece8bdfe60ef15cb3810d4a42b37320237104a5e4f2dd4206a605b4ae878",
+    "catalogDigest": "5d0817dcfd91b68638b3ab89858735a2a8d77c8c47b0819c3626d8ce86f722e3",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12765,6 +12765,9 @@
               "EDIT_REVIEW_REQUIRED",
               "EDIT_WRITE_BUSY",
               "EDIT_VALIDATION_FAILED",
+              "EDIT_WRITE_NOT_APPLIED",
+              "EDIT_LEASE_ROLLED_BACK",
+              "EDIT_CANCELLED_ROLLED_BACK",
               "EDIT_WRITE_ROLLED_BACK",
               "EDIT_COMMIT_FAILED",
               "EDIT_RESULT_UNAVAILABLE",
@@ -12873,8 +12876,8 @@
         "failureClasses": ["coding-editor-mutation"],
         "proofIds": ["coding-runtime.edit.refused.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1225",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:2111"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1228",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:2118"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12936,7 +12939,7 @@
         "proofIds": ["coding-runtime.editor-mutation.settled.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1123",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1947"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1952"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -18864,6 +18867,9 @@
               "EDIT_REVIEW_REQUIRED",
               "EDIT_WRITE_BUSY",
               "EDIT_VALIDATION_FAILED",
+              "EDIT_WRITE_NOT_APPLIED",
+              "EDIT_LEASE_ROLLED_BACK",
+              "EDIT_CANCELLED_ROLLED_BACK",
               "EDIT_WRITE_ROLLED_BACK",
               "EDIT_COMMIT_FAILED",
               "EDIT_RESULT_UNAVAILABLE",
@@ -18966,9 +18972,9 @@
         "failureClasses": ["coding-runtime-run-settlement"],
         "proofIds": ["coding-runtime.run.refusal-escalated.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.ts:382",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.ts:388",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.ts:455"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.ts:461"
         ]
       },
       {
@@ -19151,6 +19157,9 @@
               "EDIT_REVIEW_REQUIRED",
               "EDIT_WRITE_BUSY",
               "EDIT_VALIDATION_FAILED",
+              "EDIT_WRITE_NOT_APPLIED",
+              "EDIT_LEASE_ROLLED_BACK",
+              "EDIT_CANCELLED_ROLLED_BACK",
               "EDIT_WRITE_ROLLED_BACK",
               "EDIT_COMMIT_FAILED",
               "EDIT_RESULT_UNAVAILABLE",
@@ -22186,8 +22195,8 @@
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:805",
           "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:993",
-          "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1407",
-          "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1464"
+          "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1413",
+          "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1470"
         ]
       },
       {
@@ -146428,14 +146437,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3550",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3576",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3648",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3674",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147984,13 +147993,13 @@
     {
       "op": "coding-runtime.edit.refused",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1228",
+      "site": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1231",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.editor-changeset",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:2087",
+      "site": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:2094",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148625,7 +148634,7 @@
     {
       "op": "coding-runtime.run.refusal-escalated",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.ts:385",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.ts:391",
       "package": "keiko-server"
     },
     {
@@ -148994,7 +149003,7 @@
     {
       "op": "coding-runtime.workspace-read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1490",
+      "site": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts:1496",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149261,21 +149270,21 @@
     {
       "op": "editor.agent.applyChangeset",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:1990",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:1992",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "editor.agent.applyChangeset",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:834",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:836",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "editor.agent.applyPatch",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:956",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:958",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
