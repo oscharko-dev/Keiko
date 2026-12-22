@@ -34,8 +34,13 @@ function environmentRegistryLines(env: PackageSourceEnv): readonly string[] {
  * npm's configuration as one text in npm's precedence: the global file, then the user file, then
  * the environment. The ini reader keeps the last occurrence of a key, so a later layer wins.
  */
-export function mergedNpmConfig(files: NpmConfigFiles, env: PackageSourceEnv = {}): string {
-  return [files.global ?? "", files.user ?? "", ...environmentRegistryLines(env)].join("\n");
+export function mergedNpmConfig(
+  files: Pick<NpmConfigFiles, "global" | "user">,
+  env: PackageSourceEnv = {},
+): string {
+  return [files.global, files.user, ...environmentRegistryLines(env)]
+    .filter((layer) => layer !== undefined)
+    .join("\n");
 }
 
 export type NpmPackageSource =
