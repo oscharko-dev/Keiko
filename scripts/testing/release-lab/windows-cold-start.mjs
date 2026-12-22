@@ -118,20 +118,20 @@ export function launchDefect(answer) {
   return `refused with ${answer.length < HEADER_BYTES ? "nothing" : answer.readUInt16LE(12)}`;
 }
 
-/** Status 0 brings the file; anything else is a closed refusal. */
+/** Status 0 brings the file, 1 says that the lab's own request was wrong, the others refuse. */
 export const readDefect = (present) => (answer) => {
   if (!hasHeader(answer, "KSS1")) return "another answer";
   const status = answer.readUInt16LE(6);
-  return (status === 0) === present ? undefined : `answered with status ${status}`;
+  return status !== 1 && (status === 0) === present ? undefined : `answered with status ${status}`;
 };
 
 async function coldStarts(programs, repository) {
   const { encodeLaunchPacket } =
     await import("../../../packages/keiko-server/dist/coding-runtime/nativeRuntimeProcessProtocol.js");
-  const { encodeSecureWorkspaceReadRequest } =
+  const { encodeSecureWorkspaceReadRequest, SECURE_WORKSPACE_TEXT_READ_MAX_BYTES: byteCap } =
     await import("../../../packages/keiko-server/dist/coding-runtime/secureWorkspaceTextReadProtocol.js");
   const readRequest = (relativePath) =>
-    encodeSecureWorkspaceReadRequest({ root: repository, relativePath, byteCap: 65_536 });
+    encodeSecureWorkspaceReadRequest({ root: repository, relativePath, byteCap });
   const read = async (relativePath) =>
     judged(
       await firstAnswer(programs[READER], [], {

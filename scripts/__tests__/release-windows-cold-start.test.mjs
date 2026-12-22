@@ -44,6 +44,8 @@ describe("cold starts", () => {
     expect(time(header("KSS1", 0), readDefect(true))).toEqual({ answeredMs: 5 });
     expect(time(header("KSS1", 4), readDefect(true)).failed).toBe("answered with status 4");
     expect(time(header("KSS1", 0), readDefect(false)).failed).toBe("answered with status 0");
+    expect(time(header("KSS1", 9), readDefect(false))).toEqual({ answeredMs: 5 });
+    expect(time(header("KSS1", 1), readDefect(false)).failed).toBe("answered with status 1");
     expect(judged({ failed: "UNKNOWN" }, probeDefect)).toEqual({ failed: "UNKNOWN" });
   });
 
