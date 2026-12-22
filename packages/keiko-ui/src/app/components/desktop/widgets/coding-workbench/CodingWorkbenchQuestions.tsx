@@ -8,7 +8,6 @@ import {
   useState,
   type ChangeEvent,
   type Dispatch,
-  type KeyboardEvent,
   type SubmitEvent,
   type ReactNode,
   type RefObject,
@@ -36,7 +35,7 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import { actionFailureAlert } from "./codingWorkbenchLabels";
-import { unmodifiedDecisionKey } from "./CodingWorkbenchFrameActions";
+import { activateDecisionKey } from "./CodingWorkbenchFrameActions";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const TERMINAL_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
@@ -293,20 +292,13 @@ function QuestionRequestForm({
     setValidationVisible(!valid);
     if (valid && !busy) void onAnswer(request.id, answers);
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
-    if (busy || !unmodifiedDecisionKey(event)) return;
-    const option = direct?.options[Number(event.key) - 1]?.label;
-    if (option === undefined) return;
-    event.preventDefault();
-    choose(option);
-  };
   return (
     // The form scopes shortcuts to its native fields and buttons.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <form
       className={styles.questionRequest}
       onSubmit={submit}
-      onKeyDown={onKeyDown}
+      onKeyDown={activateDecisionKey}
       data-question-request-id={request.id}
       aria-busy={busy}
     >
@@ -383,6 +375,7 @@ function DirectQuestionChoices({
           className={`${styles.button} ${styles.cmpQuestionChoice}`}
           type="button"
           disabled={disabled}
+          data-decision-key={index < 4 ? index + 1 : undefined}
           onClick={() => choose(label)}
         >
           <span className={styles.questionOptionText}>

@@ -313,6 +313,9 @@
   font-size: var(--text-caption);
   color: var(--text-secondary);
 }
+.cmpSchedules[data-in-panel="true"] {
+  padding: 0;
+}
 .cmpSchedules > ul {
   display: grid;
   gap: var(--space-1);

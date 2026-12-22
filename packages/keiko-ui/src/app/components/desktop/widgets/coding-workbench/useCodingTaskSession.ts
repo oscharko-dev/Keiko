@@ -1292,17 +1292,23 @@ async function provisionNewTask(current: SessionInput): Promise<boolean | undefi
   });
 }
 
+interface SelectionSteps {
+  readonly load: LoadTask;
+  readonly switchTo: LoadTask;
+  readonly newTask: () => Promise<void>;
+}
+
+/** The slot's run a pick leaves behind; opening the task on screen again keeps that task's own run. */
+function runLeftBy(
+  selection: string | undefined,
+  snapshot: CodingWorkbenchRuntimeSnapshot | null,
+): string | undefined {
+  return snapshot?.conversationId === selection ? undefined : snapshot?.runId;
+}
+
 function useSessionSelection(
   input: SessionInput,
-  {
-    load,
-    switchTo,
-    newTask,
-  }: {
-    readonly load: LoadTask;
-    readonly switchTo: LoadTask;
-    readonly newTask: () => Promise<void>;
-  },
+  { load, switchTo, newTask }: SelectionSteps,
   ignoredRun: { current: string | undefined },
   awaitingRun: { current: AwaitedRun },
   scopeTasks: ScopeTasks,
@@ -1310,12 +1316,13 @@ function useSessionSelection(
   const [resolvedRun, setResolvedRun] = useState<string | undefined>(undefined);
   const { selection, snapshot, active, waitingForDraft } = input;
   const statusRead = snapshot !== null;
+  const leftRun = runLeftBy(selection, snapshot);
   const selectionHandled = useRef(input.onSelectionHandled);
   selectionHandled.current = input.onSelectionHandled;
   const lastSelection = useRemountedSelection();
   useEffect(() => {
     // #3631: the host consumes a selection by clearing it, so picking the same task again is a new
-    // pick — a failed activation can be retried from Coding History without choosing another task.
+    // pick: a failed activation can be retried from Coding History.
     if (selection === undefined) {
       lastSelection.current = undefined;
       return;
@@ -1325,7 +1332,7 @@ function useSessionSelection(
     selectionHandled.current?.();
     if (selection.startsWith("new:")) void newTask();
     else {
-      ignoredRun.current = snapshot?.runId;
+      ignoredRun.current = leftRun;
       awaitingRun.current = statusRead ? undefined : { taskId: selection };
       void switchTo(selection, true);
     }
@@ -1334,7 +1341,7 @@ function useSessionSelection(
     active,
     waitingForDraft,
     statusRead,
-    snapshot?.runId,
+    leftRun,
     switchTo,
     newTask,
     ignoredRun,

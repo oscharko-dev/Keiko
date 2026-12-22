@@ -918,6 +918,29 @@ describe("coding task selection", () => {
     await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
   });
 
+  // Seen in the running app: opening the task on screen from Coding History turned its own run into
+  // another task's, so its summary and tools vanished.
+  it("keeps the shown task's run in view when that task is opened again", async () => {
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection: string | undefined }) =>
+        useCodingTaskSession({
+          snapshot: { ...snapshot("chat-one"), runId: "run-one" },
+          active: false,
+          root: "/repo",
+          workspace: activeWorkspace(),
+          selection,
+        }),
+      { initialProps: { selection: undefined as string | undefined } },
+    );
+    await waitFor(() => expect(result.current.visibleRun).toBe(true));
+    const reads = read.mock.calls.length;
+    rerender({ selection: "chat-one" });
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.visibleRun).toBe(true);
+    expect(result.current.conversationId).toBe("chat-one");
+  });
+
   // #4271: the runtime status is the process's latest run, whatever task the window shows. A new
   // window opened from Coding History reads it only after the pick, and that settled run of
   // another task replaced the opened one ("opening loads the wrong session").

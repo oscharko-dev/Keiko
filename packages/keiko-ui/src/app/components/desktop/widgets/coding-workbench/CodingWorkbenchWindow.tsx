@@ -39,6 +39,7 @@ import {
   useWorkbenchFrameActions,
   useWorkbenchMenuActions,
   activateDecisionKey,
+  withQuestionKeys,
   WorkbenchCurrentRequest,
   WorkbenchShortcuts,
   type FramePanel,
@@ -3121,7 +3122,7 @@ function useWorkbenchSessionStream(
 
 type SummaryActions = Pick<
   ComponentProps<typeof CodingWorkbenchTurnSummary>,
-  "onPrepareCommit" | "onRequestCheck"
+  "onPrepareCommit" | "onRequestCheck" | "draftBlocked" | "commitOpensGit"
 >;
 
 function SettledTurnSummary({
@@ -3162,14 +3163,9 @@ function settledTurnSummaryActions({
   };
   return {
     onPrepareCommit:
-      scopedActions &&
-      changes.status === "ready" &&
-      changes.files.length > 0 &&
-      (opensGit || canOfferDraft)
-        ? prepare
-        : undefined,
+      scopedActions && changes.status === "ready" && changes.files.length > 0 ? prepare : undefined,
     onRequestCheck:
-      draftOwned || !scopedActions || !canOfferDraft
+      draftOwned || !scopedActions
         ? undefined
         : (verifier): void =>
             insert(
@@ -3177,6 +3173,8 @@ function settledTurnSummaryActions({
                 verifier: t(`codingWorkbench.verification.verifier.${verifier}`),
               }),
             ),
+    draftBlocked: !canOfferDraft,
+    commitOpensGit: opensGit,
   };
 }
 
@@ -3731,7 +3729,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     <CodingWorkbenchLineCommentProvider value={addLineReference}>
       {/* Keyboard events from the transcript and composer stay in this session. */}
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-      <div className={styles.session} onKeyDown={stop.onKeyDown}>
+      <div className={styles.session} onKeyDown={withQuestionKeys(stop.onKeyDown)}>
         {stop.confirmation}
         <WorkbenchReviewLayer
           scope={reviewScope}

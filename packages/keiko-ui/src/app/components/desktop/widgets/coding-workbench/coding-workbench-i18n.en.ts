@@ -67,8 +67,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.shortcuts.review": "Review changes",
   "codingWorkbench.shortcuts.send": "Send the message or start the run",
   "codingWorkbench.shortcuts.queue": "Queue the message while a run is working",
-  "codingWorkbench.shortcuts.answer":
-    "Answer a single-choice question; 1 and 2 also approve or deny a request",
+  "codingWorkbench.shortcuts.answer": "Answer a single-choice question, outside text fields",
+  "codingWorkbench.shortcuts.decide": "Approve or deny, while the approval has focus",
   "codingWorkbench.shortcuts.line": "Insert a line break",
   "codingWorkbench.shortcuts.confirmStop": "File changes may be in progress. Stop this run?",
   "codingWorkbench.shortcuts.cancelStop": "Keep running",
@@ -83,6 +83,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Prepare a commit proposal for these changes. Stop for my review before committing.",
   "codingWorkbench.turnSummary.temporaryDraft":
     "This request belongs to this repository and branch. Clear it to return to your saved draft.",
+  "codingWorkbench.turnSummary.draftBlocked": "Send or clear the text in the message field first.",
+  "codingWorkbench.turnSummary.check": "Check",
+  "codingWorkbench.turnSummary.checkPassed": "passed",
+  "codingWorkbench.turnSummary.checkFailed": "failed",
   "codingWorkbench.turnSummary.checks":
     "{passed} passed · {failed} failed · {unchecked} not checked",
   "codingWorkbench.verification.incomplete": "Done, not fully verified",

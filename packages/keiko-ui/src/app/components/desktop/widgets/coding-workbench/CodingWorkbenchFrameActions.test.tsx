@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type {
   AvailableCodingSafeActivityFeed,
@@ -7,6 +8,7 @@ import type {
 
 import {
   activateDecisionKey,
+  withQuestionKeys,
   WorkbenchCurrentRequest,
   WorkbenchShortcuts,
 } from "./CodingWorkbenchFrameActions";
@@ -141,6 +143,53 @@ describe("the number keys of an open request", () => {
   );
 });
 
+// Seen in the running app: the numbers worked only while focus was still inside the question's card.
+describe("number keys for an open question", () => {
+  const mount = (extra?: ReactElement): { answer: () => void; approve: () => void } => {
+    const actions = { answer: vi.fn(), approve: vi.fn() };
+    render(
+      <div role="presentation" onKeyDown={withQuestionKeys(vi.fn())}>
+        <div role="log" aria-label="Transcript" tabIndex={-1} />
+        <textarea aria-label="Task" />
+        <dialog open aria-label="Find">
+          <button type="button">Close</button>
+        </dialog>
+        <form data-question-request-id="que_1">
+          <button type="button" data-decision-key="1" onClick={actions.answer}>
+            Proceed
+          </button>
+        </form>
+        {extra === undefined ? null : (
+          <button type="button" data-decision-key="1" onClick={actions.approve}>
+            Approve once
+          </button>
+        )}
+      </div>,
+    );
+    return actions;
+  };
+
+  it("answer it from the transcript", () => {
+    const { answer } = mount();
+    fireEvent.keyDown(screen.getByRole("log"), { key: "1" });
+    expect(answer).toHaveBeenCalledOnce();
+  });
+
+  it("stay with a text field and an open dialog", () => {
+    const { answer } = mount();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Task" }), { key: "1" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Close" }), { key: "1" });
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it("never decide while an approval waits as well", () => {
+    const { answer, approve } = mount(<span />);
+    fireEvent.keyDown(screen.getByRole("log"), { key: "1" });
+    expect(answer).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+  });
+});
+
 it("lists what each key does in every state of the Workbench", () => {
   render(<WorkbenchShortcuts onClose={vi.fn()} />);
   const dialog = within(screen.getByRole("dialog", { name: "Keyboard shortcuts" }));
@@ -148,5 +197,6 @@ it("lists what each key does in every state of the Workbench", () => {
     dialog.getByText(keys).closest("div")?.querySelector("dd")?.textContent;
   expect(action("Enter")).toBe("Send the message or start the run");
   expect(action("Ctrl / ⌘ + Enter")).toBe("Queue the message while a run is working");
-  expect(action("1–4")).toContain("approve or deny");
+  expect(action("1–4")).toBe("Answer a single-choice question, outside text fields");
+  expect(action("1 / 2")).toBe("Approve or deny, while the approval has focus");
 });

@@ -82,6 +82,15 @@ export function CodingWorkbenchSchedules({
   );
 }
 
+function NoSchedules({ loading }: { readonly loading: boolean }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <output>
+      {t(loading ? "codingWorkbench.schedules.loading" : "codingWorkbench.schedules.empty")}
+    </output>
+  );
+}
+
 function ScheduleList({
   view,
   runActive,
@@ -95,13 +104,13 @@ function ScheduleList({
   const t = useCodingWorkbenchTranslate();
   const locale = useLocale();
   return (
-    <section className={styles.cmpSchedules} aria-label={t("codingWorkbench.schedules.title")}>
+    <section
+      className={styles.cmpSchedules}
+      data-in-panel={!labelled}
+      aria-label={t("codingWorkbench.schedules.title")}
+    >
       {labelled ? <strong>{t("codingWorkbench.schedules.title")}</strong> : null}
-      {!failed && schedules.length === 0 ? (
-        <output>
-          {t(loading ? "codingWorkbench.schedules.loading" : "codingWorkbench.schedules.empty")}
-        </output>
-      ) : null}
+      {!failed && schedules.length === 0 ? <NoSchedules loading={loading} /> : null}
       <ul>
         {schedules.map((schedule) => (
           <li key={schedule.id}>

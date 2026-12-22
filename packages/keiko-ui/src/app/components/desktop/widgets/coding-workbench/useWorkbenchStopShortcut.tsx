@@ -77,6 +77,7 @@ function StopConfirmation({
       title={t("codingWorkbench.controls.stop")}
       closeLabel={t("codingWorkbench.shortcuts.cancelStop")}
       onClose={cancel}
+      compact
     >
       <div className={styles.cmpStopConfirmation}>
         <p>{t("codingWorkbench.shortcuts.confirmStop")}</p>

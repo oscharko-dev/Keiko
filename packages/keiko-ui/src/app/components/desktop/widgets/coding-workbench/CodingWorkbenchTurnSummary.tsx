@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import type {
   CodingWorkbenchRuntimeRevertState,
   CodingWorkbenchRuntimeSnapshot,
@@ -33,6 +33,8 @@ interface TurnVerification {
   readonly key: string;
   readonly verifierId: Verification["verifierId"] | undefined;
   readonly reason?: CodingSafeActivityVerificationOutcome;
+  /** Known from its tool call alone, which says how it ended but not how many steps it had. */
+  readonly recalled?: true;
   readonly passed: number;
   readonly failed: number;
   readonly unchecked: number;
@@ -69,65 +71,81 @@ function uncheckedTool(tool: CodingSafeActivityTool): TurnVerification | undefin
 }
 
 function recalledCounts(
-  outcome: CodingSafeActivityVerificationOutcome,
-): Pick<TurnVerification, "reason" | "passed" | "failed" | "unchecked"> {
-  if (outcome === "passed") return { passed: 1, failed: 0, unchecked: 0 };
-  if (outcome === "failed-check") return { passed: 0, failed: 1, unchecked: 0 };
-  return { reason: outcome, passed: 0, failed: 0, unchecked: 1 };
-}
-
-/**
- * After a reload the server sends the turn's tool calls but no longer its check reports. A settled
- * call still says how its check ended, so the summary does not lose a result the person saw before.
- */
-function recalledCheck(
-  tool: CodingSafeActivityTool,
-  reported: ReadonlySet<TurnVerification["verifierId"]>,
-): TurnVerification | undefined {
-  const outcome = tool.presentation?.verificationOutcome;
-  if (tool.tool !== "keiko_verification" || outcome === undefined) return undefined;
-  const subject = toolArgumentSubject(tool);
-  if (!isVerificationKind(subject) || reported.has(subject)) return undefined;
+  outcome: CodingSafeActivityVerificationOutcome | undefined,
+): Pick<TurnVerification, "reason" | "recalled" | "passed" | "failed" | "unchecked"> {
+  if (outcome === "passed") return { recalled: true, passed: 1, failed: 0, unchecked: 0 };
+  if (outcome === "failed-check") return { recalled: true, passed: 0, failed: 1, unchecked: 0 };
   return {
-    key: `tool-${tool.callId}`,
-    verifierId: subject,
-    ...recalledCounts(outcome),
+    ...(outcome === undefined ? {} : { reason: outcome }),
+    passed: 0,
+    failed: 0,
+    unchecked: 1,
   };
 }
 
+function settledCheckCall(tool: CodingSafeActivityTool): boolean {
+  return tool.tool === "keiko_verification" && tool.state !== "pending" && tool.state !== "running";
+}
+
 /**
- * Why a reported check did not run: the cause its own tool call names, when it names one. A check may
- * run more than once in a turn; a call settles after its report, so it is the one that settled next. A call that was refused or still runs has no report and lends its cause to none.
+ * What a settled call without a report says: after a reload the server sends the turn's tool calls
+ * but no longer its check reports, and a check that timed out or was refused never had one. The
+ * call says how its check ended, never how many steps it had. A call that names no outcome checked
+ * nothing, so an earlier pass of the same check no longer stands.
  */
-function reportedReason(
-  verifierId: Verification["verifierId"],
+function recalledCheck(tool: CodingSafeActivityTool): TurnVerification | undefined {
+  const subject = toolArgumentSubject(tool);
+  if (subject !== undefined && !isVerificationKind(subject)) return undefined;
+  return {
+    key: `tool-${tool.callId}`,
+    verifierId: subject,
+    ...recalledCounts(tool.presentation?.verificationOutcome),
+  };
+}
+
+type CheckReport = SummaryEvent & { readonly verificationSummary: Verification };
+
+/**
+ * The call each report came from. A check may run more than once in a turn; a call settles after its
+ * report, so it is the one that settled next. A call that was refused or still runs has no report.
+ */
+function reportingCalls(
+  reports: readonly CheckReport[],
   tools: readonly CodingSafeActivityTool[],
-  reportedAt: string,
-): CodingSafeActivityVerificationOutcome | undefined {
-  const [call] = tools
-    .filter(
+): ReadonlyMap<CheckReport, CodingSafeActivityTool> {
+  const open = tools
+    .filter((tool) => settledCheckCall(tool) && uncheckedTool(tool) === undefined)
+    .toSorted((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
+  const calls = new Map<CheckReport, CodingSafeActivityTool>();
+  for (const report of reports.toSorted((a, b) => a.sequence - b.sequence)) {
+    const { verifierId } = report.verificationSummary;
+    const index = open.findIndex(
       (tool) =>
-        tool.tool === "keiko_verification" &&
-        tool.state !== "pending" &&
-        tool.state !== "running" &&
-        Date.parse(tool.occurredAt) >= Date.parse(reportedAt) &&
-        uncheckedTool(tool) === undefined &&
+        Date.parse(tool.occurredAt) >= Date.parse(report.occurredAt) &&
         (toolArgumentSubject(tool) ?? verifierId) === verifierId,
-    )
-    .sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
+    );
+    const [call] = index < 0 ? [] : open.splice(index, 1);
+    if (call !== undefined) calls.set(report, call);
+  }
+  return calls;
+}
+
+/** Why a reported check did not run: the cause its own tool call names, when it names one. */
+function reportedReason(
+  call: CodingSafeActivityTool | undefined,
+): CodingSafeActivityVerificationOutcome | undefined {
   const outcome = call?.presentation?.verificationOutcome;
   return outcome === "passed" || outcome === "failed-check" ? undefined : outcome;
 }
 
 function reportedCheck(
-  event: SummaryEvent & { readonly verificationSummary: Verification },
-  tools: readonly CodingSafeActivityTool[],
+  event: CheckReport,
+  call: CodingSafeActivityTool | undefined,
 ): TurnVerification {
   const report = event.verificationSummary;
   const { failed, unrun } = verificationCounts(report);
   const unchecked = unrun + report.skippedCount;
-  const reason =
-    unchecked > 0 ? reportedReason(report.verifierId, tools, event.occurredAt) : undefined;
+  const reason = unchecked > 0 ? reportedReason(call) : undefined;
   return {
     key: `check-${String(event.sequence)}`,
     verifierId: report.verifierId,
@@ -145,7 +163,10 @@ function reportedCheck(
  */
 function supersedes(later: TurnVerification, earlier: TurnVerification): boolean {
   return later.verifierId === undefined
-    ? earlier.verifierId === undefined && later.reason === earlier.reason
+    ? earlier.verifierId === undefined &&
+        later.reason === earlier.reason &&
+        later.passed === earlier.passed &&
+        later.failed === earlier.failed
     : later.verifierId === earlier.verifierId && later.verifierId !== "targeted-test";
 }
 
@@ -153,12 +174,16 @@ function measuredChecks(
   events: readonly CodingWorkbenchRuntimeSseEvent[],
   tools: readonly CodingSafeActivityTool[],
 ): readonly TurnVerification[] {
-  const reports = events
-    .filter(isVerificationSummary)
-    .map((event) => ({ at: Date.parse(event.occurredAt), check: reportedCheck(event, tools) }));
-  const reported = new Set(reports.map(({ check }) => check.verifierId));
+  const summaries = events.filter(isVerificationSummary);
+  const callOf = reportingCalls(summaries, tools);
+  const reports = summaries.map((event) => ({
+    at: Date.parse(event.occurredAt),
+    check: reportedCheck(event, callOf.get(event)),
+  }));
+  const reported = new Set(callOf.values());
   const calls = tools.flatMap((tool) => {
-    const check = uncheckedTool(tool) ?? recalledCheck(tool, reported);
+    if (!settledCheckCall(tool) || reported.has(tool)) return [];
+    const check = uncheckedTool(tool) ?? recalledCheck(tool);
     return check === undefined ? [] : [{ at: Date.parse(tool.occurredAt), check }];
   });
   const checks = [...reports, ...calls].toSorted((a, b) => a.at - b.at).map(({ check }) => check);
@@ -227,6 +252,10 @@ interface TurnSummaryProps {
   readonly onReview: () => void;
   readonly onPrepareCommit: (() => void) | undefined;
   readonly onRequestCheck: CheckRequest | undefined;
+  /** The message field holds text of the person's own, so no request can be drafted into it. */
+  readonly draftBlocked?: boolean;
+  /** Prepare commit opens the Git window and needs no message field. */
+  readonly commitOpensGit?: boolean;
   readonly actions: ReactNode;
 }
 
@@ -253,78 +282,155 @@ function TurnFileCounts({
 export function CodingWorkbenchTurnSummary({
   facts,
   revert,
-  onReview,
-  onPrepareCommit,
-  onRequestCheck,
   actions,
+  ...offers
 }: TurnSummaryProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { durationMs, checks } = facts;
-  const fileChanged = revert !== null && revert.fileCount > 0;
+  const blockedId = useId();
+  const drafts: DraftActions = {
+    request: offers.onRequestCheck,
+    blockedId: offers.draftBlocked === true ? blockedId : undefined,
+  };
   return (
     <section className={styles.cmpTurnSummary} aria-label={t("codingWorkbench.turnSummary.title")}>
       <header className={styles.cmpTurnSummaryHeader}>
         <h3>{t("codingWorkbench.turnSummary.title")}</h3>
         {durationMs === null ? null : <span>{formatRunDuration(durationMs, t)}</span>}
       </header>
-      {revert !== null && fileChanged ? <TurnFileCounts revert={revert} /> : null}
+      {revert !== null && revert.fileCount > 0 ? <TurnFileCounts revert={revert} /> : null}
       {checks.length === 0 ? null : (
         <ul className={styles.cmpTurnChecks}>
           {checks.map((check) => (
-            <TurnCheck key={check.key} check={check} onRequestCheck={onRequestCheck} />
+            <TurnCheck key={check.key} check={check} drafts={drafts} />
           ))}
         </ul>
       )}
-      {fileChanged || onPrepareCommit !== undefined ? (
-        <div className={styles.cmpTurnSummaryActions}>
-          <button type="button" className={styles.button} onClick={onReview}>
-            {t("codingWorkbench.turnSummary.review")}
-          </button>
-          {onPrepareCommit === undefined ? null : (
-            <button type="button" className={styles.button} onClick={onPrepareCommit}>
-              {t("codingWorkbench.turnSummary.prepareCommit")}
-            </button>
-          )}
-        </div>
+      <TurnActions {...offers} fileCount={revert?.fileCount ?? 0} blockedId={drafts.blockedId} />
+      {drafts.blockedId !== undefined && offersDraft(checks, offers) ? (
+        <p id={blockedId} className={styles.helpText}>
+          {t("codingWorkbench.turnSummary.draftBlocked")}
+        </p>
       ) : null}
       {actions}
     </section>
   );
 }
 
+interface DraftActions {
+  readonly request: CheckRequest | undefined;
+  /** The sentence that says why nothing can be drafted now; absent while it can. */
+  readonly blockedId: string | undefined;
+}
+
+/** Whether the summary shows an action that would write into the message field. */
+function offersDraft(
+  checks: readonly TurnVerification[],
+  actions: Pick<TurnSummaryProps, "onPrepareCommit" | "commitOpensGit" | "onRequestCheck">,
+): boolean {
+  if (actions.onPrepareCommit !== undefined && actions.commitOpensGit !== true) return true;
+  return (
+    actions.onRequestCheck !== undefined &&
+    checks.some(({ unchecked, verifierId }) => unchecked > 0 && verifierId !== undefined)
+  );
+}
+
+function TurnActions({
+  onReview,
+  onPrepareCommit,
+  commitOpensGit,
+  fileCount,
+  blockedId,
+}: Pick<TurnSummaryProps, "onReview" | "onPrepareCommit" | "commitOpensGit"> & {
+  readonly fileCount: number;
+  readonly blockedId: string | undefined;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (fileCount === 0 && onPrepareCommit === undefined) return null;
+  return (
+    <div className={styles.cmpTurnSummaryActions}>
+      <button type="button" className={styles.button} onClick={onReview}>
+        {t("codingWorkbench.turnSummary.review")}
+      </button>
+      {onPrepareCommit === undefined ? null : (
+        <DraftButton
+          blockedId={commitOpensGit === true ? undefined : blockedId}
+          onClick={onPrepareCommit}
+        >
+          {t("codingWorkbench.turnSummary.prepareCommit")}
+        </DraftButton>
+      )}
+    </div>
+  );
+}
+
+/**
+ * An action that writes a request into the message field. While the person's own text is there it
+ * stays in place and says why it waits: it neither vanishes at the first key nor replaces the text.
+ */
+function DraftButton({
+  blockedId,
+  title,
+  onClick,
+  children,
+}: {
+  readonly blockedId: string | undefined;
+  readonly title?: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}): ReactNode {
+  const blocked = blockedId !== undefined;
+  return (
+    <button
+      type="button"
+      className={styles.button}
+      title={title}
+      aria-disabled={blocked}
+      aria-describedby={blockedId}
+      onClick={blocked ? undefined : onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
 function TurnCheck({
   check,
-  onRequestCheck,
+  drafts,
 }: {
   readonly check: TurnVerification;
-  readonly onRequestCheck: CheckRequest | undefined;
+  readonly drafts: DraftActions;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { passed, failed, unchecked, verifierId } = check;
   const nonFailureTone = unchecked > 0 ? "warning" : "success";
   const tone = failed > 0 ? "failure" : nonFailureTone;
   if (tone === "warning" && passed === 0) {
-    return <UncheckedTurnCheck check={check} onRequestCheck={onRequestCheck} />;
+    return <UncheckedTurnCheck check={check} drafts={drafts} />;
   }
   const Mark = { warning: Icons.warning, success: Icons.check, failure: Icons.error }[tone];
   return (
     <li data-tone={tone}>
       <Mark size={16} aria-hidden="true" />
-      {verifierId === undefined ? null : (
-        <span>{t(`codingWorkbench.verification.verifier.${verifierId}`)}</span>
-      )}
-      {t("codingWorkbench.turnSummary.checks", { passed, failed, unchecked })}
-      {unchecked === 0 ? null : <CheckFollowUp check={check} request={onRequestCheck} />}
+      <span>
+        {verifierId === undefined
+          ? t("codingWorkbench.turnSummary.check")
+          : t(`codingWorkbench.verification.verifier.${verifierId}`)}
+      </span>
+      {check.recalled === true
+        ? t(`codingWorkbench.turnSummary.${failed > 0 ? "checkFailed" : "checkPassed"}`)
+        : t("codingWorkbench.turnSummary.checks", { passed, failed, unchecked })}
+      {unchecked === 0 ? null : <CheckFollowUp check={check} drafts={drafts} />}
     </li>
   );
 }
 
 function UncheckedTurnCheck({
   check,
-  onRequestCheck,
+  drafts,
 }: {
   readonly check: TurnVerification;
-  readonly onRequestCheck: CheckRequest | undefined;
+  readonly drafts: DraftActions;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { verifierId } = check;
@@ -338,20 +444,21 @@ function UncheckedTurnCheck({
               verifier: t(`codingWorkbench.verification.verifier.${verifierId}`),
             })}
       </span>
-      <CheckFollowUp check={check} request={onRequestCheck} />
+      <CheckFollowUp check={check} drafts={drafts} />
     </li>
   );
 }
 
 function CheckFollowUp({
   check,
-  request,
+  drafts,
 }: {
   readonly check: TurnVerification;
-  readonly request: CheckRequest | undefined;
+  readonly drafts: DraftActions;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { verifierId } = check;
+  const { request, blockedId } = drafts;
   return (
     <>
       <details>
@@ -359,14 +466,13 @@ function CheckFollowUp({
         <p>{t(`codingWorkbench.activity.verification.${check.reason ?? "not-run"}`)}</p>
       </details>
       {verifierId === undefined || request === undefined ? null : (
-        <button
-          type="button"
-          className={styles.button}
+        <DraftButton
+          blockedId={blockedId}
           title={t("codingWorkbench.verification.recheckDraft")}
           onClick={() => request(verifierId)}
         >
           {t("codingWorkbench.verification.recheck")}
-        </button>
+        </DraftButton>
       )}
     </>
   );

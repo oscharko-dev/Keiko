@@ -181,6 +181,11 @@
   padding: 0;
 }
 
+/* Opened from the actions menu, the information stays beside that menu's button. */
+.cmpInfoBar[data-task-actions] > .cmpInfoPopover {
+  inset-inline: auto var(--space-4);
+}
+
 .questionOptionText kbd,
 .permission [data-decision-key] kbd {
   margin-inline-end: var(--space-2);
@@ -774,6 +779,11 @@ output.summary {
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.cmpTurnSummaryHeader > span {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
 }
 
 .cmpTurnSummaryHeader h3,
@@ -2371,6 +2381,8 @@ fieldset.questionOptions {
 
 .cmpQuestionChoice {
   justify-content: flex-start;
+  height: auto;
+  padding-block: var(--space-2);
   text-align: start;
   white-space: normal;
 }
@@ -2536,6 +2548,11 @@ fieldset.questionOptions {
   overflow: auto;
   min-block-size: 0;
   color: var(--text-primary);
+}
+
+.cmpReadPanelBody {
+  composes: cmpDiffViewerBody;
+  padding: var(--space-4) var(--space-5);
 }
 
 .cmpReviewViewerBody {

@@ -72,7 +72,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.shortcuts.send": "Nachricht senden oder Lauf starten",
   "codingWorkbench.shortcuts.queue": "Nachricht einreihen, während ein Lauf arbeitet",
   "codingWorkbench.shortcuts.answer":
-    "Eine Frage mit Einzelauswahl beantworten; 1 und 2 genehmigen oder verweigern auch eine Anfrage",
+    "Eine Frage mit Einzelauswahl beantworten, außerhalb von Textfeldern",
+  "codingWorkbench.shortcuts.decide":
+    "Genehmigen oder ablehnen, solange die Freigabe den Fokus hat",
   "codingWorkbench.shortcuts.line": "Zeilenumbruch einfügen",
   "codingWorkbench.shortcuts.confirmStop":
     "Dateien werden möglicherweise gerade geändert. Diesen Lauf anhalten?",
@@ -89,6 +91,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
   "codingWorkbench.turnSummary.temporaryDraft":
     "Diese Anfrage gehört zu diesem Repository und Branch. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
+  "codingWorkbench.turnSummary.draftBlocked": "Sende oder leere zuerst den Text im Eingabefeld.",
+  "codingWorkbench.turnSummary.check": "Prüfung",
+  "codingWorkbench.turnSummary.checkPassed": "bestanden",
+  "codingWorkbench.turnSummary.checkFailed": "fehlgeschlagen",
   "codingWorkbench.turnSummary.checks":
     "{passed} bestanden · {failed} fehlgeschlagen · {unchecked} nicht geprüft",
   "codingWorkbench.verification.incomplete": "Fertig, nicht vollständig geprüft",

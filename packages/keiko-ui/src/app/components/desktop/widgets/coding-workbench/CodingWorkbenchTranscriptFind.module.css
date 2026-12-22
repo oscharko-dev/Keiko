@@ -30,15 +30,19 @@
 
 .cmpShortcutList {
   margin: 0;
-  padding: var(--space-4);
+  padding: var(--space-4) var(--space-5);
   display: grid;
-  gap: var(--space-2);
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+}
+
+/* The list takes the focus so the keys scroll it; nothing in it can be operated. */
+.cmpShortcutList:focus {
+  outline: none;
 }
 
 .cmpShortcutList > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
+  display: contents;
 }
 
 .cmpShortcutList dd {

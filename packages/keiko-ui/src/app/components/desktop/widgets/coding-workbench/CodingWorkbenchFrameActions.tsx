@@ -9,6 +9,7 @@ import type {
 import { Icons } from "../../Icons";
 import type { ActionsMenuItem } from "../shared/ActionsMenu";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { isTextInputTarget } from "../../interactionGuards";
 import styles from "./CodingWorkbenchTranscriptFind.module.css";
 
 const ActivityIcon = Icons.activity;
@@ -95,7 +96,7 @@ function scopedKey(event: KeyboardEvent<HTMLElement>): boolean {
   );
 }
 
-export function unmodifiedDecisionKey(event: KeyboardEvent<HTMLElement>): boolean {
+function unmodifiedDecisionKey(event: KeyboardEvent<HTMLElement>): boolean {
   return (
     scopedKey(event) &&
     !event.altKey &&
@@ -162,6 +163,7 @@ export function WorkbenchShortcuts({ onClose }: { readonly onClose: () => void }
     ["Shift + Enter", t("codingWorkbench.shortcuts.line")],
     ["Esc", t("codingWorkbench.controls.stop")],
     ["1–4", t("codingWorkbench.shortcuts.answer")],
+    ["1 / 2", t("codingWorkbench.shortcuts.decide")],
     ["Ctrl / ⌘ + Shift + D", t("codingWorkbench.shortcuts.review")],
     ["Ctrl / ⌘ + F", t("codingWorkbench.find.label")],
   ];
@@ -169,6 +171,7 @@ export function WorkbenchShortcuts({ onClose }: { readonly onClose: () => void }
     <ViewerDialog
       title={t("codingWorkbench.shortcuts.label")}
       closeLabel={t("codingWorkbench.shortcuts.close")}
+      compact
       onClose={onClose}
     >
       <dl {...VIEWER_SCROLL_REGION} tabIndex={-1} className={styles.cmpShortcutList}>
@@ -222,14 +225,34 @@ function newestPersonRequest(
 }
 
 export function activateDecisionKey(event: KeyboardEvent<HTMLElement>): void {
-  const target = event.target;
-  if (
-    !unmodifiedDecisionKey(event) ||
-    !(target instanceof HTMLElement) ||
-    target.closest("input, textarea, select, [contenteditable=true]") !== null
-  )
-    return;
-  const button = event.currentTarget.querySelector<HTMLButtonElement>(
+  pressDecisionKey(event, event.currentTarget);
+}
+
+/**
+ * The number keys answer the open question from anywhere in the session, not only once focus is in
+ * its card. Text fields and open dialogs keep their keys. An approval grants authority, so it never
+ * takes a key from outside its own card, and next to one a number is ambiguous and answers nothing.
+ */
+export function withQuestionKeys<E extends HTMLElement>(
+  onKeyDown: (event: KeyboardEvent<E>) => void,
+): (event: KeyboardEvent<E>) => void {
+  return (event): void => {
+    onKeyDown(event);
+    const choices = event.currentTarget.querySelectorAll("button[data-decision-key]");
+    const forms = new Set([...choices].map((choice) => choice.closest(QUESTION_FORM)));
+    const [form] = forms;
+    if (forms.size !== 1 || !(form instanceof HTMLElement)) return;
+    if (event.target instanceof Element && event.target.closest("dialog, [role=menu]") !== null)
+      return;
+    pressDecisionKey(event, form);
+  };
+}
+
+const QUESTION_FORM = "form[data-question-request-id]";
+
+function pressDecisionKey(event: KeyboardEvent<HTMLElement>, card: HTMLElement): void {
+  if (!unmodifiedDecisionKey(event) || isTextInputTarget(event.target)) return;
+  const button = card.querySelector<HTMLButtonElement>(
     `button[data-decision-key="${event.key}"]:enabled`,
   );
   if (button === null || button.getAttribute("aria-disabled") === "true") return;

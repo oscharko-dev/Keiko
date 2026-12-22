@@ -226,13 +226,35 @@ describe("Workbench turn summary", () => {
       // Two calls at once: the one launched first may settle last.
       expect(reasons([call("slow", endedAt, "passed"), ran], [first])).toEqual([
         "isolation-unavailable",
+        undefined,
       ]);
       expect(
         reasons(
           [call("first", latestAt, "passed"), call("late", endedAt, "isolation-unavailable")],
           [first],
         ),
-      ).toEqual([undefined]);
+      ).toEqual([undefined, "isolation-unavailable"]);
+    });
+
+    // After a reload some reports may be gone: the calls they came from still count.
+    it("keeps the calls whose report is gone", () => {
+      const turn = feed.turns.at(-1);
+      if (turn === undefined) throw new Error("Missing test turn.");
+      const tools = ["one", "two", "three"].map((callId): CodingSafeActivityTool => ({
+        callId,
+        tool: "keiko_verification",
+        state: "succeeded",
+        occurredAt: endedAt,
+        presentation: {
+          input: { text: '{\n  "verifierId": "targeted-test"\n}', truncated: false },
+          verificationOutcome: "passed",
+        },
+      }));
+      const { checks } = turnFacts(baseSnapshot, [targeted(latestAt, 2)], {
+        ...feed,
+        turns: [{ ...turn, tools }],
+      });
+      expect(checks.map(({ key }) => key)).toEqual(["check-2", "tool-two", "tool-three"]);
     });
   });
 
@@ -262,8 +284,15 @@ describe("Workbench turn summary", () => {
     ];
     const recalled = { ...feed, turns: [{ ...turn, tools }] };
     expect(turnFacts(baseSnapshot, [], recalled).checks).toEqual([
-      { key: "tool-typecheck", verifierId: "typecheck", passed: 1, failed: 0, unchecked: 0 },
-      { key: "tool-lint", verifierId: "lint", passed: 0, failed: 1, unchecked: 0 },
+      {
+        key: "tool-typecheck",
+        verifierId: "typecheck",
+        recalled: true,
+        passed: 1,
+        failed: 0,
+        unchecked: 0,
+      },
+      { key: "tool-lint", verifierId: "lint", recalled: true, passed: 0, failed: 1, unchecked: 0 },
       {
         key: "tool-build",
         verifierId: "build",
@@ -275,6 +304,145 @@ describe("Workbench turn summary", () => {
     ]);
     const { checks } = turnFacts(baseSnapshot, [verification(endedAt, 2, false)], recalled);
     expect(checks.filter(({ verifierId }) => verifierId === "typecheck")).toHaveLength(1);
+  });
+
+  // Review of #4923: a check that timed out or was refused names no outcome. It was skipped, so the
+  // earlier pass of the same check stood as the turn's result.
+  describe("a later call that checked nothing", () => {
+    const call = (
+      callId: string,
+      occurredAt: string,
+      verificationOutcome?: CodingSafeActivityVerificationOutcome,
+      text = '{\n  "verifierId": "typecheck"\n}',
+    ): CodingSafeActivityTool => ({
+      callId,
+      tool: "keiko_verification",
+      state: verificationOutcome === undefined ? "failed" : "succeeded",
+      occurredAt,
+      presentation: {
+        input: { text, truncated: false },
+        ...(verificationOutcome === undefined ? {} : { verificationOutcome }),
+      },
+    });
+    const checksOf = (
+      tools: readonly CodingSafeActivityTool[],
+      events: readonly CodingWorkbenchRuntimeSseEvent[] = [],
+    ): ReturnType<typeof turnFacts>["checks"] => {
+      const turn = feed.turns.at(-1);
+      if (turn === undefined) throw new Error("Missing test turn.");
+      return turnFacts(baseSnapshot, events, { ...feed, turns: [{ ...turn, tools }] }).checks;
+    };
+    const timedOut = {
+      key: "tool-second",
+      verifierId: "typecheck",
+      passed: 0,
+      failed: 0,
+      unchecked: 1,
+    };
+
+    it("replaces the pass after a reload", () => {
+      const tools = [call("first", latestAt, "passed"), call("second", endedAt)];
+      expect(checksOf(tools)).toEqual([timedOut]);
+    });
+
+    it("replaces the pass while its report is still known", () => {
+      const tools = [call("first", latestAt, "passed"), call("second", endedAt)];
+      expect(checksOf(tools, [verification(latestAt, 2, true)])).toEqual([timedOut]);
+    });
+
+    it("gives way to a pass that came after it", () => {
+      const tools = [call("second", latestAt), call("first", endedAt, "passed")];
+      expect(checksOf(tools)).toMatchObject([{ key: "tool-first", passed: 1, unchecked: 0 }]);
+    });
+
+    it("keeps a failure whose check is no longer named", () => {
+      const tools = [
+        {
+          ...call("first", latestAt),
+          presentation: { verificationOutcome: "failed-check" as const },
+        },
+        { ...call("second", endedAt), presentation: { verificationOutcome: "passed" as const } },
+      ];
+      expect(checksOf(tools)).toMatchObject([{ failed: 1 }, { passed: 1 }]);
+    });
+
+    it("waits for a call that still runs", () => {
+      expect(checksOf([{ ...call("second", endedAt), state: "running" }])).toEqual([]);
+    });
+  });
+
+  it("says how a recalled check ended without inventing step counts", () => {
+    render(
+      <CodingWorkbenchTurnSummary
+        facts={{
+          durationMs: null,
+          checks: [
+            {
+              key: "a",
+              verifierId: "typecheck",
+              recalled: true,
+              passed: 1,
+              failed: 0,
+              unchecked: 0,
+            },
+            { key: "b", verifierId: undefined, recalled: true, passed: 0, failed: 1, unchecked: 0 },
+          ],
+        }}
+        revert={null}
+        onReview={vi.fn()}
+        onPrepareCommit={undefined}
+        onRequestCheck={undefined}
+        actions={null}
+      />,
+    );
+    const [passed, failed] = screen.getAllByRole("listitem");
+    expect(passed).toHaveTextContent(/^Type check\s*passed$/u);
+    expect(failed).toHaveTextContent(/^Check\s*failed$/u);
+    expect(failed).toHaveAttribute("data-tone", "failure");
+  });
+
+  // Seen in the running app: the actions vanished at the first key typed into the message field.
+  describe("while the message field holds text", () => {
+    const summary = (
+      commitOpensGit: boolean,
+    ): Record<"prepare" | "request" | "review", () => void> => {
+      const actions = { prepare: vi.fn(), request: vi.fn(), review: vi.fn() };
+      render(
+        <CodingWorkbenchTurnSummary
+          facts={turnFacts(baseSnapshot, [verification(endedAt, 2, false)], feed)}
+          revert={null}
+          onReview={actions.review}
+          onPrepareCommit={actions.prepare}
+          onRequestCheck={actions.request}
+          draftBlocked
+          commitOpensGit={commitOpensGit}
+          actions={null}
+        />,
+      );
+      return actions;
+    };
+    const reason = "Send or clear the text in the message field first.";
+
+    it("keeps the actions in place and says why they wait", () => {
+      const { prepare, request, review } = summary(false);
+      for (const name of ["Prepare commit", "Check again"]) {
+        const button = screen.getByRole("button", { name });
+        expect(button).toHaveAttribute("aria-disabled", "true");
+        expect(button).toHaveAccessibleDescription(reason);
+        fireEvent.click(button);
+      }
+      expect(prepare).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+      expect(review).toHaveBeenCalledOnce();
+    });
+
+    it("still opens the Git window, which needs no message", () => {
+      const { prepare } = summary(true);
+      fireEvent.click(screen.getByRole("button", { name: "Prepare commit" }));
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(screen.getByText(reason)).toBeVisible();
+    });
   });
 
   it("does not present a report without a single step as a pass", () => {
