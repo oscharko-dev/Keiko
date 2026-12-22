@@ -1939,6 +1939,8 @@ interface FileEvidence {
 
 interface FileTurn extends Pick<Run, "gateway" | "client" | "sessionId" | "fixture"> {
   readonly runId: string;
+  readonly projection: ReturnType<typeof createOpenCodeV2HistoryProjection>;
+  checkpoint: number;
   readonly evidence: FileEvidence;
   readonly settle: (signal: CodingSafeActivitySignal) => void;
 }
@@ -2167,7 +2169,22 @@ async function withFileTurn(
     bridge = bindFileBridge(run, owner, evidence, facade.port);
     await bridge.start();
     const settle = fileSettlement(run, owner, evidence);
-    await body({ fixture, gateway, client, sessionId, runId, evidence, settle });
+    const projection = createOpenCodeV2HistoryProjection({
+      runId,
+      activityLog: evidence.log,
+      toolProfile: "native",
+    });
+    await body({
+      fixture,
+      gateway,
+      client,
+      sessionId,
+      runId,
+      evidence,
+      settle,
+      projection,
+      checkpoint: -1,
+    });
     expectFileAdvertisement(gateway, alias);
   } finally {
     if (launched !== undefined) await stopChild(launched.child);
@@ -2180,17 +2197,45 @@ async function withFileTurn(
 }
 
 async function settleFileHistory(run: FileTurn): Promise<readonly CodingSafeActivitySignal[]> {
-  const projection = createOpenCodeV2HistoryProjection({
-    runId: run.runId,
-    activityLog: run.evidence.log,
-    toolProfile: "native",
-  });
+  const { projection } = run;
   const messages = await run.client.messages(run.sessionId);
-  const signals = projection
-    .project(run.sessionId, messages, undefined)
-    .flatMap((event) => projection.takeSignal(event) ?? []);
+  const events = projection.project(
+    run.sessionId,
+    messages,
+    run.checkpoint < 0 ? undefined : run.checkpoint,
+  );
+  run.checkpoint += events.length;
+  const signals = events.flatMap((event) => projection.takeSignal(event) ?? []);
   for (const signal of signals) run.settle(signal);
   return signals;
+}
+
+async function refusedFileChange(
+  run: FileTurn,
+  tool: "edit" | "write",
+  source?: FilePolicyRequest["source"],
+): Promise<void> {
+  const messages = object(run.gateway.requests.at(-1)?.body)?.messages;
+  const reply = Array.isArray(messages)
+    ? messages
+        .map(object)
+        .filter((msg) => msg?.role === "tool")
+        .at(-1)
+    : undefined;
+  const callId = reply?.tool_call_id;
+  expect(typeof callId).toBe("string");
+  if (source) expect(callId).toBe(source.id);
+  const history = await settleFileHistory(run);
+  const rows = history.flatMap((signal) =>
+    signal.kind === "tool" && signal.tool === tool
+      ? [{ id: signal.callId, state: signal.state, messageId: signal.messageId }]
+      : [],
+  );
+  expect(rows).toMatchObject([{ id: callId, state: "denied" }]);
+  expect(rows[0]?.messageId).toBeTruthy();
+  if (source) expect(rows[0]?.messageId).toBe(source.messageID);
+  expect(run.evidence.edits).not.toContain("completed");
+  expect(run.evidence.ledger.verificationRevision(run.runId)).toBe(0);
 }
 
 async function acceptedFileChange(
@@ -2295,8 +2340,12 @@ describe("Workbench native file cycle through public OpenCode tools", () => {
               const asks = replies
                 .slice(before)
                 .filter(({ request }) => request.permission === "edit");
-              expect(asks.map(({ answer }) => answer.status)).toEqual([403]);
-              await settleFileHistory(owner);
+              expect(asks.map(({ answer }) => answer)).toMatchObject([
+                { status: 403, rejection: "approval-unavailable" },
+              ]);
+              const source = asks[0]?.request.source;
+              if (!source) throw new Error("Missing native refusal identity");
+              await refusedFileChange(owner, "edit", source);
               unchanged();
             }
             for (const path of [join(peer.fixture.workspace, value), outside]) {
@@ -2310,7 +2359,7 @@ describe("Workbench native file cycle through public OpenCode tools", () => {
               expect(answer.includes("permission.rejected")).toBe(true);
               expect(answer.includes("external_directory")).toBe(true);
               expect(replies.slice(before)).toEqual([]);
-              await settleFileHistory(owner);
+              await refusedFileChange(owner, "write");
               unchanged();
             }
             await acceptedFileChange(owner, edit("40 + 2", "41 + 1"), [value]);
