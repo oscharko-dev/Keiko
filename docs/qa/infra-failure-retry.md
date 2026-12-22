@@ -76,10 +76,11 @@ Classification of the 60 fully classified runs:
 | `already-attempted` |    3 | `ci.yml`                                                                                                                                                                                                  |
 | `infra`             |    0 | —                                                                                                                                                                                                         |
 
-Those 60 include every lane, which is deliberately wider than what the observer sees in production:
+Those 60 include every lane, which was deliberately wider than what the observer saw in production:
 only `CI`, `Workflow hygiene`, `Nightly performance evidence`, `Mutation security` and
-`OSV dependency scan` are named in the trigger's `workflows:` list. Runs of the other lanes above
-would reach the same `excluded-lane` verdict, but no observer job would run to record it. That is the
+`OSV dependency scan` were named in the trigger's `workflows:` list then (three more joined on
+2026-12-22, below). Runs of the other lanes above
+reach the same `excluded-lane` verdict, but no observer job runs to record it. That is the
 two-list separation in ADR-0161 D4, measured.
 
 Named evidence rows:
@@ -101,7 +102,7 @@ All four occurrences of the zero-step signature in the observable history landed
 eligible set excludes. **As scoped, this observer would not have avoided the three manual re-runs of
 2026-07-25** — those were `keiko-for-quality-action.yml` runs, and that lane was a required external
 aggregate whose eligibility is a separate decision (ADR-0161 D4, Consequences). The mechanism, its
-bounds and its proof are complete; the eligible set is the initial one Issue #2707 names. Widen it
+bounds and its proof are complete; the eligible set was then the initial one Issue #2707 names. Widen it
 only with evidence, and record the widening here.
 
 ## Post-activation observation, 2026-07-25 → 2026-08-25 (#2750)
@@ -154,7 +155,7 @@ No affected run was re-run automatically. Examples, not a complete list:
 
 This evidence carries the amendments of ADR-0161 of 2026-12-22: the aggregate is no measurement, the
 bound is two re-runs, and the customer-shape and stable tag builds are eligible. The native-boundary
-lane had no such run; it is eligible because its single `macos-15` job has the same shape. The
+lane had no such run in this sample, but six on 2026-12-17 and 2026-12-18 (ADR-0161). The
 committed fixture `ci-runner-not-acquired.json` is the first of these runs.
 
 GitHub refuses to re-run a job while its run is still in progress. A job without a runner therefore

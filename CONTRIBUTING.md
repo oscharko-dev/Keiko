@@ -163,7 +163,8 @@ changes the tree, so CI changes always measure themselves.
 The candidate matrix admits PR events only while their payload state is `open`. Editing the title or
 the description does not start it: `workflow hygiene` judges the text in under a minute, and the
 other required checks keep their results. After a change of the base branch `workflow hygiene` stays
-red until a push, or closing and reopening the PR, starts CI against the new base (ADR-0178 D6).
+red until a push, or closing and reopening the PR, starts CI against the new base. With a second PR on
+the same branch only closing and reopening counts (ADR-0178 D6).
 Closed/merged metadata edits judge nothing, because GitHub would check out the signed squash commit
 with the obsolete PR base/head. Merge groups, protected pushes and manual dispatch retain their
 existing paths (ADR-0139 D4).

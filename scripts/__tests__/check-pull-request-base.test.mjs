@@ -149,17 +149,23 @@ describe("staleBaseProblem", () => {
   });
 
   it.each(["reopened", "ready_for_review"])(
-    "accepts %s after the base change by itself, because it started CI for this pull request",
+    "accepts the CI run of a shared branch once %s followed the base change",
     (event) => {
-      const verdict = (createdAt) =>
+      const verdict = (createdAt, runs = [ciRun(AFTER)]) =>
         staleBaseProblem(
           edit(),
           REPOSITORY,
-          github({ events: [baseChange(), { event, created_at: createdAt }], runs: [] }).runGh,
+          github({
+            events: [baseChange(), { event, created_at: createdAt }],
+            pulls: [OWN_PULL, { number: 8, closed_at: null }],
+            runs,
+          }).runGh,
         );
       expect(verdict(AFTER)).toBeUndefined();
-      expect(verdict(CHANGED)).toBeDefined();
-      expect(verdict(BEFORE)).toBeDefined();
+      expect(verdict(CHANGED)).toContain("uses the same branch");
+      expect(verdict(BEFORE)).toContain("uses the same branch");
+      // GitHub starts no run while the pull request has a merge conflict.
+      expect(verdict(AFTER, [ciRun(BEFORE)])).toContain("Push a commit");
     },
   );
 

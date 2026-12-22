@@ -554,8 +554,9 @@ describe("a run that a newer one replaced", () => {
 
   // A person can act while the observer still reads jobs and annotations.
   it.each([
-    ["re-ran it", { run_attempt: 2, status: "queued", conclusion: null }],
-    ["re-ran it and cancelled that attempt", { run_attempt: 2, conclusion: "cancelled" }],
+    ["re-ran it and that attempt failed too", { run_attempt: 2 }],
+    ["re-ran it", { status: "queued" }],
+    ["cancelled it", { conclusion: "cancelled" }],
   ])("does not act on a run after somebody %s", (_label, now) => {
     for (const run of [{}, { event: "push", head_branch: "dev" }]) {
       expect(observe({ run }).decision.classification).toBe(CLASSIFICATION.infra);
@@ -590,6 +591,16 @@ describe("a run that a newer one replaced", () => {
   });
 });
 
+it("re-runs exactly these lanes", () => {
+  expect([...RERUN_ELIGIBLE_WORKFLOW_PATHS].sort()).toEqual([
+    ".github/workflows/ci.yml",
+    ".github/workflows/coding-workbench-customer-shape.yml",
+    ".github/workflows/macos-native-boundary.yml",
+    ".github/workflows/portable-assets.yml",
+    ".github/workflows/workflow-hygiene.yml",
+  ]);
+});
+
 it("never re-runs what somebody dispatched, on any lane", () => {
   for (const path of RERUN_ELIGIBLE_WORKFLOW_PATHS) {
     const dispatched = withRun(ciRunnerNotAcquired, { path, event: "workflow_dispatch" });
@@ -611,6 +622,7 @@ describe("the stable tag build", () => {
       { head_branch: "v1.7.2-beta.1" },
       { head_branch: undefined },
       { event: "workflow_dispatch" },
+      { event: "schedule" },
     ]) {
       expect(classifyRun(withRun(tagBuild, run)).classification).toBe(CLASSIFICATION.excludedLane);
     }

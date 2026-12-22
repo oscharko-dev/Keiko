@@ -58,6 +58,18 @@ function runCiAggregate(overrides = {}) {
 }
 
 describe("dev quality workflows", () => {
+  it("hands the aggregate the real result of every job it needs", () => {
+    const { needs, steps } = ciWorkflow.jobs.ci;
+    const { env } = steps.find((step) => step.name === "Aggregate required CI results fail closed");
+    const results = Object.entries(env).filter(([name]) => name.endsWith("_RESULT"));
+    const wired = results.map(
+      ([, value]) => /^\$\{\{ needs\.([\w-]+)\.result \}\}$/u.exec(value)?.[1],
+    );
+    expect(wired.sort()).toEqual([...needs].sort());
+    expect(env.REPOSITORY_LINT_RESULT).toBe("${{ needs.repository-lint.result }}");
+    expect(env.CORE_QUALITY_RESULT).toBe("${{ needs.core-quality.result }}");
+  });
+
   it("runs the Windows native toolchain canary on relevant dev pull requests and daily", () => {
     const workflow = parse(
       readFileSync(resolve(root, ".github/workflows/windows-native-toolchain.yml"), "utf8"),

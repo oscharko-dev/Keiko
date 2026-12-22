@@ -243,6 +243,7 @@ describe("workflow hygiene trigger surface", () => {
       "node scripts/check-review-bot-suppression.mjs",
       "node scripts/check-pull-request-base.mjs",
     ]);
+    expect(steps[1].env).toEqual({ GH_TOKEN: "${{ github.token }}" });
     for (const step of steps) {
       expect(step.if).toBe(`\${{ ${GATE_GUARD} && github.event_name == 'pull_request' }}`);
     }

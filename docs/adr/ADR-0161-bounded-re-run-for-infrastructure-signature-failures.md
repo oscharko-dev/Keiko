@@ -105,8 +105,8 @@ on it, and the release decision keeps its own owner-request and exactly-once rul
 
 **Amendment (#4931, 2026-12-22): the macOS lanes and the stable tag build.** The eligible set gains
 `coding-workbench-customer-shape.yml`, `macos-native-boundary.yml` and `portable-assets.yml`. Their
-pull-request, nightly and tag runs judge one committed tree. The first two are pull-request lanes of their own whose single macOS
-arm64 job GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
+pull-request, nightly and tag runs judge one committed tree. The first two are pull-request lanes of their own whose macOS
+arm64 jobs GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
 `portable-assets.yml` only the push of a stable tag (`vX.Y.Z`) qualifies; a dev rehearsal
 classifies `excluded-lane`. So does a dispatched run of every lane: it may carry other inputs, for
 example a published package from the live npm registry, and the person who started it is watching it. The stable tag build is re-run whole, never by its failed jobs, because its
@@ -125,7 +125,9 @@ run and answer for an old head, base, title or body. A reopen, or an edit in `wo
 a newer run on the same head. The same rule leaves a tag build alone after its tag was moved. The question is asked
 last, right before the re-run, and with it whether the run is still the attempt the observer judged:
 somebody may have re-run or cancelled it meanwhile. A push in the moment between the answer and the re-run can still be
-overtaken; GitHub offers no conditional re-run, and the next push or a manual re-run repairs it.
+overtaken; GitHub offers no conditional re-run, and the next push or a manual re-run repairs it. A run from
+before a change of the base branch is re-run too, because that change starts no newer run; its green
+result cannot merge, since `workflow hygiene` stays red until CI measured the new base (ADR-0178 D6).
 
 A run that somebody cancelled is never brought back, for example one stopped to free its runners. GitHub
 concludes it `cancelled`, even when one of its jobs had already waited in vain (run `50874962940`); a

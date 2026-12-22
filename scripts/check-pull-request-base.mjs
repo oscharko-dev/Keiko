@@ -8,8 +8,8 @@
 // Later text edits ask again, so they cannot turn that red green.
 //
 // GitHub files a CI run under its commit and branch and names no pull request that started it. So a
-// reopen counts by itself, because its event belongs to this pull request, and a run counts only while
-// no other pull request of the same branch could have started it.
+// run counts when this pull request was reopened after the change, or while no other pull request of
+// the same branch could have started it.
 //
 // Every other pull-request event starts CI itself, against the base it names. A re-run of such a run
 // keeps its old event, so the base it names must still be the pull request's base: a re-run from
@@ -127,9 +127,11 @@ function editProblem(runGh, repository, number, head) {
   const events = pullRequestEvents(runGh, repository, number);
   const changed = newestTime(events, BASE_CHANGES);
   // The same second proves no order, so only something later than the change has read the new base.
-  if (changed === undefined || newestTime(events, CI_STARTS) > changed) return undefined;
+  if (changed === undefined) return undefined;
   requireBranch(head);
+  // Asked first: GitHub starts no run for a pull request with a merge conflict, not even on a reopen.
   if (!ranAfter(runGh, repository, head, changed)) return STALE_BASE;
+  if (newestTime(events, CI_STARTS) > changed) return undefined;
   return sharesBranch(runGh, repository, number, head, changed) ? SHARED_BRANCH : undefined;
 }
 

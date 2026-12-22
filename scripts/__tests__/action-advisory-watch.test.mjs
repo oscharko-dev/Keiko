@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import {
@@ -10,8 +11,9 @@ import {
   pinnedVersions,
   watch,
 } from "../action-advisory-watch.mjs";
+import { checkProperty } from "../../tests/support/property-testing.ts";
 import { defaultSeams } from "../check-dependency-currency.mjs";
-import { WATCH_AUTHOR, WATCH_MARKER } from "../opencode-release-watch-issue.mjs";
+import { WATCH_AUTHOR, WATCH_MARKER, restApi } from "../opencode-release-watch-issue.mjs";
 
 const ID = "GHSA-r4rr-x8p7-qv2x";
 const REPOSITORY_URL = `https://github.com/github/codeql-action/security/advisories/${ID}`;
@@ -85,10 +87,10 @@ describe("action-advisory-watch", () => {
   it.each([
     ["the action's own name", "@github/CodeQL-Action"],
     ["no name", undefined],
-  ])("keeps an advisory filed under npm with %s", async (_label, name) => {
-    const vulnerabilities = [
-      { package: { ecosystem: "npm", name }, vulnerable_version_range: "< 9.0.0" },
-    ];
+    ["another name, but under no ecosystem", "x", ""],
+    ["another name, but under other", "x", "other"],
+  ])("keeps an advisory filed with %s", async (_label, name, ecosystem = "npm") => {
+    const vulnerabilities = [{ package: { ecosystem, name }, vulnerable_version_range: "< 9.0.0" }];
     const { api } = advisoryApi({ repository: [codeqlAdvisory({ vulnerabilities })] });
     expect(await affectedPins(api, [CODEQL])).toHaveLength(1);
   });
@@ -112,12 +114,66 @@ describe("action-advisory-watch", () => {
   it.each([
     ["an unreadable range", [{ vulnerable_version_range: "all before the fix" }]],
     ["two lines in one range", [{ vulnerable_version_range: "< 3.39.7, >= 4.0.0, < 4.39.7" }]],
+    ["two lines that exclude each other", [{ vulnerable_version_range: "< 3.39.7, >= 4.0.0" }]],
     ["two upper bounds", [{ vulnerable_version_range: "< 3.39.7, < 4.39.7" }]],
     ["two single versions", [{ vulnerable_version_range: "= 4.39.5, = 4.39.6" }]],
     ["no affected versions at all", []],
   ])("reports an advisory with %s, so a person judges it", async (_label, vulnerabilities) => {
     const { api } = advisoryApi({ repository: [codeqlAdvisory({ vulnerabilities })] });
     expect(await affectedPins(api, [CODEQL])).toHaveLength(1);
+  });
+
+  it("judges every readable range like a comparison of numbers", async () => {
+    const part = (random) => random.integer(0, 3);
+    const number = ([major, minor, patch]) => major * 100 + minor * 10 + patch;
+    const holds = { "<": (a, b) => a < b, "<=": (a, b) => a <= b, ">": (a, b) => a > b };
+    holds[">="] = (a, b) => a >= b;
+    const universe = Array.from({ length: 600 }, (_unused, value) => value);
+    let clean = 0;
+    await checkProperty({
+      name: "advisory ranges",
+      generate: (random) => ({
+        version: [part(random), part(random), part(random)],
+        bounds: Array.from({ length: random.integer(1, 3) }, () => ({
+          operator: random.pick(Object.keys(holds)),
+          at: [random.integer(1, 3), part(random), part(random)],
+        })),
+      }),
+      property: async ({ version, bounds }) => {
+        const range = bounds.map(({ operator, at }) => `${operator} ${at.join(".")}`).join(", ");
+        const meets = (value) =>
+          bounds.every(({ operator, at }) => holds[operator](value, number(at)));
+        const kinds = bounds.map(({ operator }) => operator[0]);
+        const readable = new Set(kinds).size === kinds.length && universe.some(meets);
+        const { api } = advisoryApi({
+          repository: [codeqlAdvisory({ vulnerabilities: [{ vulnerable_version_range: range }] })],
+        });
+        const found = await affectedPins(api, [{ ...CODEQL, version: version.join(".") }]);
+        expect(found).toHaveLength(!readable || meets(number(version)) ? 1 : 0);
+        if (found.length === 0) clean += 1;
+      },
+    });
+    expect(clean).toBeGreaterThan(0);
+  });
+
+  it("reads advisories from the whole API and issues from this repository", async () => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => globalThis.Response.json([]));
+    const env = { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" };
+    try {
+      await restApi(env, "global")("GET", "advisories?x=1");
+      await restApi(env)("GET", "issues");
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        "https://api.github.com/advisories?x=1",
+        "https://api.github.com/repos/o/r/issues",
+      ]);
+    } finally {
+      fetch.mockRestore();
+    }
+    const source = readFileSync(new URL("../action-advisory-watch.mjs", import.meta.url), "utf8");
+    expect(source).toContain('globalApi: restApi(process.env, "global")');
+    expect(source).toContain("issueApi: restApi(process.env),");
   });
 
   it.each([
@@ -182,8 +238,9 @@ describe("action-advisory-watch", () => {
       permissions: { contents: "read", issues: "write" },
     });
     expect(jobs["action-advisories"].needs).toBeUndefined();
-    expect(jobs["action-advisories"].steps.at(-1).run).toBe(
-      "node scripts/action-advisory-watch.mjs",
-    );
+    expect(jobs["action-advisories"].steps.at(-1)).toMatchObject({
+      env: { GH_TOKEN: "${{ github.token }}" },
+      run: "node scripts/action-advisory-watch.mjs",
+    });
   });
 });

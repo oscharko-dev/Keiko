@@ -30,34 +30,27 @@ function minutes(from, to, phase) {
   return Math.round(elapsed / 60_000);
 }
 
-/**
- * A later attempt may find the version already on npm, and then the time until now measures the wait
- * for the person who started it.
- */
-function requireFirstAttempt(env) {
-  if (env.GITHUB_RUN_ATTEMPT !== "1")
-    throw new Error("only the first attempt of a publish is a measurement");
-}
-
 /** GitHub writes the squash commit at the merge, so its committer date is the merge time. */
 function mergeTime(runGh, repository, sha) {
   return readFound(runGh, `repos/${repository}/commits/${sha}`, "the release commit")?.commit
     ?.committer?.date;
 }
 
-/** A repeated publish run finds the version on npm and skips it, so its minutes measure no publish. */
+/**
+ * A repeated run or attempt may find the version on npm and skip it. The time until now then measures
+ * the wait for whoever started it, so only the attempt that published the version reports.
+ */
 function requireOwnPublish(runNpm, spec, startedAt) {
   const { name, version } = spec;
   const result = runNpm(["view", name, "time", "--json", "--prefer-online"]);
   if (result?.status !== 0) throw new Error("npm did not say when the version was published");
   const publishedAt = Date.parse(JSON.parse(String(result.stdout))?.[version]);
   if (!(publishedAt >= Date.parse(startedAt)))
-    throw new Error("the version was not published by this run");
+    throw new Error("the version was not published by this attempt");
 }
 
 /** Returns the report line; `now` is the moment npm was seen to serve the version. */
 export function releaseTiming({ env, now, runGh, runNpm, spec }) {
-  requireFirstAttempt(env);
   const repository = env.GITHUB_REPOSITORY;
   const sha = requireMatch(env.GITHUB_SHA, COMMIT_SHA, "the release commit");
   const readRun = (id, label) =>
@@ -65,7 +58,7 @@ export function releaseTiming({ env, now, runGh, runNpm, spec }) {
   const merged = mergeTime(runGh, repository, sha);
   const build = readRun(env.PORTABLE_ASSETS_RUN_ID, "the stable tag build");
   const publish = readRun(env.GITHUB_RUN_ID, "the publish run");
-  requireOwnPublish(runNpm, spec, publish?.created_at);
+  requireOwnPublish(runNpm, spec, publish?.run_started_at);
   const phases = [
     ["merge to tag build", merged, build?.created_at],
     ["tag build", build?.created_at, build?.updated_at],
