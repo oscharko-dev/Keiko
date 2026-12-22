@@ -247,7 +247,7 @@ function Install-LabPrerequisites([string]$Sid) {
     Copy-Item (Split-Path $node) $nodeRoot -Recurse
     Move-ContainerClient
     # JAVA_HOME stays where the image has it, unless the machine is one with a managed Java.
-    # Only a printed answer needs it, so an image without Maven costs that answer and nothing else.
+    # An image without Maven costs the Maven check and nothing else.
     $maven = Get-Command mvn.cmd -ErrorAction SilentlyContinue
     if ($maven) {
         Copy-Item (Split-Path (Split-Path $maven.Source)) $mavenRoot -Recurse

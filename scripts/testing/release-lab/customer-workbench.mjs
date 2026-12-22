@@ -286,7 +286,6 @@ async function qualifyWindowsBoundary(context, session, first) {
   } finally {
     if (context.condition === "programs-allowed") {
       further.push(await editHeldFiles(context, session));
-      await selectRepository(session, context.repository);
       further.push(await offeredShell(context, session));
       further.push(await runSingleChecks(context, session));
     }
@@ -403,9 +402,10 @@ async function editHeldFile(context, session, held) {
  */
 async function runSingleChecks(context, session) {
   const defects = [await runSingleCheck(context, session, "npm check", addFinishedProject)];
-  const own = ownMavenWorks(context);
-  const maven = await runSingleCheck(context, session, "maven check", addMavenProject);
+  const own = await ownMavenWorks(context);
+  const maven = await runSingleCheck(context, session, "maven check", addMavenProject, true);
   if (own) defects.push(maven);
+  else process.stdout.write("maven check: not judged, the person's own Maven failed\n");
   for (const [name, wrapper] of Object.entries(WRAPPERS)) {
     const add = (root) => addWrapperProject(root, wrapper);
     defects.push(await runSingleCheck(context, session, `${name} wrapper`, add));
@@ -413,20 +413,27 @@ async function runSingleChecks(context, session) {
   return defects.find((defect) => defect !== undefined);
 }
 
+/** Java below Program Files can be shared with every sandbox, so there Keiko may not leave it out. */
+const managedJava = () => {
+  const [home, programs] = [process.env.JAVA_HOME, process.env.ProgramFiles];
+  if (home === undefined || programs === undefined) return false;
+  return home.toLowerCase().startsWith(`${programs.toLowerCase()}\\`);
+};
+
 /** In a copy of its own, so it cannot change what Keiko's step finds in the project. */
-function ownMavenWorks(context) {
+async function ownMavenWorks(context) {
   try {
     const copy = join(dirname(context.repository), "maven-without-keiko");
     createRepository(copy, "https://code.example.invalid/team/maven-without-keiko.git");
     addMavenProject(copy);
-    return runMavenWithoutKeiko(copy);
+    return await runMavenWithoutKeiko(copy);
   } catch (error) {
     process.stdout.write(`maven without Keiko: not measured, ${error.name}\n`);
     return false;
   }
 }
 
-async function runSingleCheck(context, session, label, addProject) {
+async function runSingleCheck(context, session, label, addProject, mayLackJava = false) {
   const name = label.replace(" ", "-");
   const plan = singleCheckPlan(label);
   try {
@@ -438,13 +445,13 @@ async function runSingleCheck(context, session, label, addProject) {
     const started = admitted(await startWorkbench(session, repository, "Run the tests."));
     const person = trustWhenAsked(session, realpathSync(repository));
     const watched = onlyExpectedApprovals(person.session, plan);
-    const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
+    const finished = await watchRun(watched, started.runId, "all");
     process.stdout.write(`${label}: run ${finished?.state}\n`);
   } catch (error) {
     const reason = withoutPaths(`${error.name} ${error.code ?? ""} ${error.message}`).slice(0, 200);
     process.stdout.write(`${label}: ${reason}\n`);
   }
-  const defect = singleCheckDefect(plan.answer);
+  const defect = singleCheckDefect(plan.answer, mayLackJava && !managedJava());
   process.stdout.write(`${label}: ${defect ?? "as expected"}\n`);
   return defect === undefined ? undefined : `${name}-${defect}`;
 }
@@ -456,6 +463,7 @@ async function runSingleCheck(context, session, label, addProject) {
 async function offeredShell(context, session) {
   const plan = offeredToolsPlan();
   try {
+    await selectRepository(session, context.repository);
     context.twin.planToolSequence(plan);
     const mode = { id: "autonomous-delivery", label: "Full access" };
     const started = await requestRunStart(session, {

@@ -237,10 +237,11 @@ describe("customer coding task", () => {
 
   it("accepts a failed check only when Keiko names the Java folder it left out", () => {
     const notice = "The sandbox omitted the Java folder (JAVA_HOME).";
-    expect(singleCheckDefect(RED)).toBe("failed");
-    expect(singleCheckDefect({ ...RED, windowsNotice: notice })).toBeUndefined();
+    expect(singleCheckDefect(RED, true)).toBe("failed");
+    expect(singleCheckDefect({ ...RED, windowsNotice: notice }, true)).toBeUndefined();
+    expect(singleCheckDefect({ ...RED, windowsNotice: notice })).toBe("failed");
     const excerpt = "The JAVA_HOME environment variable is not defined correctly";
-    expect(singleCheckDefect({ ...RED, verificationFailure: { excerpt } })).toBe("failed");
+    expect(singleCheckDefect({ ...RED, verificationFailure: { excerpt } }, true)).toBe("failed");
   });
 
   it("starts each wrapper from the project's own test script", () => {

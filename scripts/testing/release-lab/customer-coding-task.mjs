@@ -3,10 +3,11 @@
 // the test pass. Two wrong edits have to be refused and must leave the disk as it was. The
 // synthetic gateway asks for exactly these governed tool calls, so the outcome names what the
 // installed product did with each one and never depends on a model's judgement.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { clearTimeout, setTimeout } from "node:timers";
 
 export const CODING_TASK =
   "Add a test for the sum in src/sum.js, run the tests and repair the function until they pass.";
@@ -466,12 +467,13 @@ export function addWrapperProject(root, wrapper) {
 
 /**
  * What is wrong with the answer of a single check, if anything. A Java folder that the account cannot
- * share with the sandbox is no defect as long as Keiko names it.
+ * share with the sandbox (`mayLackJava`) is no defect as long as Keiko names it.
  */
-export function singleCheckDefect(result) {
+export function singleCheckDefect(result, mayLackJava = false) {
   if (result === undefined) return "not-measured";
   if (result.status === "completed") return undefined;
-  return /\bJAVA_HOME\b/u.test(result.windowsNotice ?? "") ? undefined : "failed";
+  const named = /\bJAVA_HOME\b/u.test(result.windowsNotice ?? "");
+  return mayLackJava && named ? undefined : "failed";
 }
 
 /** Asks for the project's tests once and keeps what the product told its model about them. */
@@ -568,22 +570,34 @@ export function heldFileVerdict(first, later, staysHeld) {
   return later.outcome.usable ? undefined : "later-edit-refused";
 }
 
+const MAVEN_DOWNLOAD_MS = 120_000;
+
 /**
  * The person's own Maven call, without Keiko. It fills the repository that a step then reads offline,
  * and it tells lab from product: a Maven that fails here cannot succeed in a step.
  */
-export function runMavenWithoutKeiko(root) {
-  const { status, error, stdout, stderr } = spawnSync("mvn.cmd -B test", {
-    cwd: root,
-    shell: true,
-    encoding: "utf8",
-    timeout: 120_000,
+export async function runMavenWithoutKeiko(root) {
+  const child = spawn("mvn.cmd -B test", {
+    ...{ cwd: root, shell: true, windowsHide: true },
+    stdio: ["ignore", "pipe", "pipe"],
   });
-  const lines = `${stdout ?? ""}\n${stderr ?? ""}`.split(/\r?\n/u).filter((line) => line.trim());
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding("utf8").on("data", (part) => (output += part));
+  }
+  // Java is a child of the launcher and would keep the streams open after it.
+  const slow = setTimeout(
+    () => execFile("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], () => undefined),
+    MAVEN_DOWNLOAD_MS,
+  );
+  const status = await new Promise((resolve) => {
+    child.once("error", ({ code }) => resolve(code));
+    child.once("close", resolve);
+  });
+  clearTimeout(slow);
+  const lines = output.split(/\r?\n/u).filter((line) => line.trim());
   const reasons = lines.filter((line) => /ERROR|denied|JAVA_HOME/u.test(line));
   const said = (reasons.length > 0 ? reasons : lines.slice(-6)).map(withoutPaths).join(" ");
-  process.stdout.write(
-    `maven without Keiko: ${status ?? error?.code ?? "no exit"} ${said.slice(0, 800)}\n`,
-  );
+  process.stdout.write(`maven without Keiko: ${status ?? "no exit"} ${said.slice(0, 800)}\n`);
   return status === 0;
 }
