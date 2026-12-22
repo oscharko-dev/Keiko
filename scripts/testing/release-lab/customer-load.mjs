@@ -23,7 +23,7 @@ export function busyShare(before, after) {
 }
 
 /** Runs the exercise beside one spinning thread per processor; `qualify` judges the busy share. */
-export async function onBusyMachine(exercise, qualify = assertBusy) {
+export async function onBusyMachine(exercise, qualify) {
   const before = processorTimes();
   const workers = Array.from(
     { length: availableParallelism() },

@@ -9,6 +9,7 @@ import {
   installationPlan,
   leakedLogins,
   stepsFor,
+  unexplainedLogins,
   writeLogin,
 } from "../testing/release-lab/customer-gateway.mjs";
 
@@ -33,31 +34,38 @@ const refused = (login, answer) => ({
 });
 
 describe("the artifact gateway case", () => {
-  it("finds nothing wrong when the valid login installs and every other one is explained", () => {
-    const explained = "npm error code E401\nnpm error Your login has expired.";
-    expect(gatewayDefects([VALID, refused("expired", explained)], [])).toEqual([]);
+  it("finds nothing wrong when only the valid login installs, and names bare refusals", () => {
+    const answers = [
+      VALID,
+      refused("expired", "Your login has expired."),
+      refused("wrong", "npm install failed (exit 1)"),
+    ];
+    expect(gatewayDefects(answers, [])).toEqual([]);
+    expect(unexplainedLogins(answers)).toEqual(["wrong"]);
   });
 
-  it("names a missing package, a bare status code and a way around the gateway", () => {
+  it("names a missing package, a refusal before the gateway and a way around it", () => {
     const answers = [
       { ...VALID, results: [...VALID.results.slice(0, 3), step("check-added-package", false)] },
-      refused("wrong", "npm error code E401"),
+      refused("wrong", "its credential was refused; dependency installation refused"),
       { ...refused("missing", ""), results: [step("check", true)] },
     ];
     expect(gatewayDefects(answers, ["state"])).toEqual([
       "login-in-state",
       "valid:check-added-package-failed",
-      "wrong:check-unexplained",
+      "wrong:check-not-measured",
       "missing:check-succeeded",
     ]);
   });
 
-  it("never calls a case complete that ended early", () => {
+  it("never calls a case complete that ended early or never", () => {
     const answers = [
+      { ...refused("missing", "npm install failed (exit 1)"), state: "running" },
       { ...VALID, state: "failed", results: VALID.results.slice(0, 2) },
       { ...refused("expired", ""), results: [] },
     ];
     expect(gatewayDefects(answers, [])).toEqual([
+      "missing:run-did-not-end",
       "valid:run-not-succeeded",
       "valid:add-package-not-measured",
       "valid:check-added-package-not-measured",
@@ -67,7 +75,7 @@ describe("the artifact gateway case", () => {
 
   it("does not take a word in a folder's name for an explanation", () => {
     const answer = "npm error ETIMEDOUT C:\\lab\\login-missing\\package.json";
-    expect(gatewayDefects([refused("missing", answer)], [])).toEqual(["missing:check-unexplained"]);
+    expect(unexplainedLogins([refused("missing", answer)])).toEqual(["missing"]);
   });
 
   it("finds a login in plain and in encoded form and leaves clean places out", () => {

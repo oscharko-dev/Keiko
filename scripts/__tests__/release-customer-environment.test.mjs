@@ -507,7 +507,7 @@ describe("customer environment release workflow", () => {
     ]);
   });
 
-  it("allows the project's scripts once, and only when the run stops to ask", async () => {
+  it("allows the project's scripts once for every time the run stops to ask, never before", async () => {
     const waiting = { state: "paused", pauseReason: "workspace-script-trust" };
     const answers = [{ state: "running" }, { state: "paused" }, waiting, waiting];
     const sent = [];
@@ -529,9 +529,13 @@ describe("customer environment release workflow", () => {
     await person.session.request("GET", "/run");
     await person.session.request("GET", "/run");
     expect(person.asked()).toBe(true);
-    expect(sent.filter(([method]) => method === "POST")).toEqual([
-      ["POST", "/api/editor/verification/trust", { projectId: "project-1" }],
-    ]);
+    const decision = ["POST", "/api/editor/verification/trust", { projectId: "project-1" }];
+    const decisions = () => sent.filter(([method]) => method === "POST");
+    expect(decisions()).toEqual([decision]);
+    // A changed package.json makes Keiko ask again.
+    answers.push({ state: "running" }, waiting, waiting);
+    for (let read = 0; read < 3; read += 1) await person.session.request("GET", "/run");
+    expect(decisions()).toEqual([decision, decision]);
   });
 
   it("refuses a task whose project scripts ran unasked", () => {

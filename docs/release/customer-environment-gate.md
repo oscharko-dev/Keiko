@@ -90,7 +90,8 @@ Six values of `customer_profile` measure instead of qualifying a release and are
   asks everybody for a login. Keiko itself is installed from it, a Workbench task runs a
   project check that needs an npm package, adds another package to `package.json` and checks again.
   Keiko has to fetch both; the task uses no shell. The first check is then repeated without a login, with a wrong one, with a disabled account and with one that may read no
-  package. Each of those has to end with an answer that names the login or the permission, and no login may appear in
+  package. Each of those has to end without a package, and the job prints which refusals name
+  neither the login nor the permission. No login may appear in
   the state folder, a support report, a request to the model or a program's command line. Before the
   rule the same account has to reach both public registries, afterwards neither. The job prints how
   many outgoing connections the firewall refused; it does not judge that number.

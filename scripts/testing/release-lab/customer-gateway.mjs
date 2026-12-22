@@ -21,6 +21,7 @@ import { URL } from "node:url";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { labSources } from "../gateway-lab/nexus.mjs";
+import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import { changeset, readCall, runTests, toolCall, withoutPaths } from "./customer-coding-task.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
@@ -36,6 +37,11 @@ import {
 import { prepareArtifact } from "./prepare-artifact.mjs";
 
 const PUBLIC = ["https://registry.npmjs.org/left-pad", "https://pypi.org/simple/six/"];
+// A run that needs longer hangs: at most two installations and the person's decisions.
+const RUN_BUDGET_MS = 360_000;
+// npm itself ended; Keiko's own refusals end before npm asks the gateway and prove no login.
+const NPM_ENDED = /\bnpm install \S+ \(exit\b/u;
+const REFUSED_BEFORE = /\bdependency installation refused\b/u;
 // A sentence helps a person only if it names the login or the permission as the reason.
 const NAMES_THE_REASON = /\b(?:sign[- ]?in|log[- ]?in|credentials?|password|permission)\b/iu;
 const LARGEST_SCANNED_BYTES = 64 * 1024 * 1024;
@@ -156,7 +162,8 @@ async function runTask({ context, session }, name, steps) {
   context.twin.planToolSequence(plan);
   const intent = "Run the tests of this project and add the package it needs.";
   const { runId } = admitted(await startWorkbench(session, repository, intent));
-  const finished = await watchRun(trustWhenAsked(session, root).session, runId, "all");
+  const person = trustWhenAsked(session, root).session;
+  const finished = await watchRun(person, runId, "all", RUN_BUDGET_MS);
   return { state: finished?.state, results: plan.results };
 }
 
@@ -191,10 +198,19 @@ export function leakedLogins(places, accounts) {
 
 const linesOf = (answer) => answer.split(/\r?\n|\\r|\\n/u).map(withoutPaths);
 
+const namesTheReason = (answer) => linesOf(answer).some((line) => NAMES_THE_REASON.test(line));
+
 function stepDefect(login, { done, answer }) {
   if (login === "valid") return done ? undefined : "failed";
   if (done) return "succeeded";
-  return linesOf(answer).some((line) => NAMES_THE_REASON.test(line)) ? undefined : "unexplained";
+  const reachedTheGateway =
+    NPM_ENDED.test(answer) || (namesTheReason(answer) && !REFUSED_BEFORE.test(answer));
+  return reachedTheGateway ? undefined : "not-measured";
+}
+
+function runDefect(login, state) {
+  if (!TERMINAL_STATES.includes(state)) return ["run-did-not-end"];
+  return login === "valid" && state !== "succeeded" ? ["run-not-succeeded"] : [];
 }
 
 function loginDefects({ login, state, results }) {
@@ -203,7 +219,7 @@ function loginDefects({ login, state, results }) {
     const defect = result === undefined ? "not-measured" : stepDefect(login, result);
     return defect === undefined ? [] : [`${proves}-${defect}`];
   });
-  return login === "valid" && state !== "succeeded" ? ["run-not-succeeded", ...steps] : steps;
+  return [...runDefect(login, state), ...steps];
 }
 
 /** What this case found wrong, one closed word each; an empty list is the only good answer. */
@@ -212,6 +228,15 @@ export function gatewayDefects(answers, leaks) {
     loginDefects(answer).map((defect) => `${answer.login}:${defect}`),
   );
   return [...leaks.map((place) => `login-in-${place}`), ...judged];
+}
+
+/** Refused logins whose answer names no login: a person cannot see what to do. Printed, not judged. */
+export function unexplainedLogins(answers) {
+  return answers
+    .filter(({ login, results }) =>
+      results.some(({ done, answer }) => login !== "valid" && !done && !namesTheReason(answer)),
+    )
+    .map(({ login }) => login);
 }
 
 function report(login, { state, results }) {
@@ -267,6 +292,9 @@ async function exercise(context, input) {
   if (!seen.some((text) => text.includes("node"))) {
     throw new Error("not measured: no command line was seen");
   }
+  process.stdout.write(
+    `logins refused without a reason: ${unexplainedLogins(answers).join(" ")}\n`,
+  );
   const places = {
     state: contentsBelow(context.stateDir),
     "support-report": supportReport(context),

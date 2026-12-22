@@ -17,7 +17,7 @@ import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { cleanupDefects, cleanupSummary } from "./cleanup-summary.mjs";
-import { onBusyMachine } from "./customer-load.mjs";
+import { assertBusy, onBusyMachine } from "./customer-load.mjs";
 import { assertMacHost } from "./customer-mac-host.mjs";
 import { installRequestedPackage } from "./customer-package.mjs";
 import { livedMs, RunProcesses, watchProcesses } from "./customer-processes.mjs";
@@ -314,6 +314,15 @@ function recorder(output, context, artifact, name) {
   };
 }
 
+/** The share belongs to the measured times: a machine that was not busy measured something else. */
+function qualifyLoad(output) {
+  return (processorsBusy) => {
+    const result = { ...JSON.parse(readFileSync(output, "utf8")), processorsBusy };
+    writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`);
+    assertBusy(processorsBusy);
+  };
+}
+
 async function measure(name, repetitions, output, source) {
   const root = mkdtempSync(join(realpathSync(homedir()), "keiko-cleanup-lab-"));
   let context;
@@ -341,7 +350,7 @@ async function measure(name, repetitions, output, source) {
       });
       return Promise.race([all, watched.promise]);
     };
-    await (UNDER_LOAD.test(name) ? onBusyMachine(exercise) : exercise());
+    await (UNDER_LOAD.test(name) ? onBusyMachine(exercise, qualifyLoad(output)) : exercise());
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
     if (summary.broken > 0) throw new Error(`${summary.broken} repetitions broke`);
     const defects = source[0] === "tarball" ? cleanupDefects(summary) : [];
