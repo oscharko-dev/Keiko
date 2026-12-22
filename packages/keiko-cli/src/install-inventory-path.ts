@@ -8,7 +8,7 @@
 // unexpanded `%VAR%`. The first folder with a hit wins; every later one is reported as shadowed.
 // Shim contents are never read.
 
-import { existsSync, statSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import type {
   InstallCandidate,
@@ -195,9 +195,31 @@ function shimCandidate(
  * shell starts. A path that cannot be checked is recorded as a `folder-stat` read failure.
  */
 export function regularFileProbe(readFailureLog: InstallReadFailureLog): (path: string) => boolean {
+  return recordingProbe(
+    readFailureLog,
+    (path) => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false,
+  );
+}
+
+/**
+ * A probe for a file or a link, also a link whose target is gone: npm's POSIX command is a link
+ * into the package, and a half-installed package leaves it dangling while it still shows where npm
+ * put Keiko.
+ */
+export function fileOrLinkProbe(readFailureLog: InstallReadFailureLog): (path: string) => boolean {
+  return recordingProbe(readFailureLog, (path) => {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    return entry !== undefined && (entry.isFile() || entry.isSymbolicLink());
+  });
+}
+
+function recordingProbe(
+  readFailureLog: InstallReadFailureLog,
+  check: (path: string) => boolean,
+): (path: string) => boolean {
   return (path) => {
     try {
-      return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+      return check(path);
     } catch (error) {
       readFailureLog.record("folder-stat", error, path);
       return false;

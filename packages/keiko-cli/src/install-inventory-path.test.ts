@@ -21,6 +21,7 @@ import { createInstallReadFailureLog } from "./install-inventory-failures.js";
 import {
   MAX_PATH_ENTRIES,
   collectPathCandidates,
+  fileOrLinkProbe,
   hasShim,
   packageRootForShimFolder,
   parsePathValue,
@@ -193,6 +194,28 @@ describe("parsePathValue on POSIX", () => {
   });
 });
 
+describe("fileOrLinkProbe", () => {
+  it("sees a file, but not a folder or a missing name", () => {
+    const root = makeRoot();
+    writeFileSync(join(root, "keiko"), "", "utf8");
+    mkdirSync(join(root, "keiko.cmd"));
+    const failures = createInstallReadFailureLog();
+    const isEntry = fileOrLinkProbe(failures);
+    expect(isEntry(join(root, "keiko"))).toBe(true);
+    expect(isEntry(join(root, "keiko.cmd"))).toBe(false);
+    expect(isEntry(join(root, "keiko.ps1"))).toBe(false);
+    expect(failures.failures()).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("sees a link whose target is gone", () => {
+    const root = makeRoot();
+    symlinkSync(join(root, "missing.js"), join(root, "keiko"));
+    expect(fileOrLinkProbe(createInstallReadFailureLog())(join(root, "keiko"))).toBe(true);
+    // The probe that decides what the shell would start does not.
+    expect(regularFileProbe(createInstallReadFailureLog())(join(root, "keiko"))).toBe(false);
+  });
+});
+
 describe("regularFileProbe", () => {
   it("sees a regular file, but not a folder or a missing name", () => {
     const root = makeRoot();
@@ -215,11 +238,13 @@ describe("regularFileProbe", () => {
       writeFileSync(join(locked, "keiko"), "", "utf8");
       chmodSync(locked, 0o000);
       try {
-        const failures = createInstallReadFailureLog();
-        expect(regularFileProbe(failures)(join(locked, "keiko"))).toBe(false);
-        expect(failures.failures()).toEqual([
-          { step: "folder-stat", errorKind: "permission-denied" },
-        ]);
+        for (const probe of [regularFileProbe, fileOrLinkProbe]) {
+          const failures = createInstallReadFailureLog();
+          expect(probe(failures)(join(locked, "keiko"))).toBe(false);
+          expect(failures.failures()).toEqual([
+            { step: "folder-stat", errorKind: "permission-denied" },
+          ]);
+        }
       } finally {
         chmodSync(locked, 0o700);
       }

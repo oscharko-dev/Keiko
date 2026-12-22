@@ -286,12 +286,23 @@ export function reasonFor(
   return compareProductVersions(version, reference) < 0 ? "older-than-newest" : "newest-found";
 }
 
+// A running Keiko that another source also found takes that source's next step: the other source
+// knows how the install was made (a global npm prefix, a project), the running entry does not.
+function adviceKind(
+  kind: InstallInventoryKind,
+  sources: readonly InstallInventoryKind[],
+): InstallInventoryKind {
+  if (kind !== "running-entry") return kind;
+  return sources.find((source) => source !== "running-entry") ?? kind;
+}
+
 export function entryFor(
   candidate: InstallCandidate,
   newest: NewestVersions,
   sources: readonly InstallInventoryKind[] = [candidate.kind],
 ): InstallInventoryEntry {
   const reason = reasonFor(candidate, newest);
+  const advice = adviceKind(candidate.kind, sources);
   return {
     kind: candidate.kind,
     sources,
@@ -300,7 +311,7 @@ export function entryFor(
     location: candidate.location,
     status: INSTALL_INVENTORY_REASON_STATUS[reason],
     reason,
-    recommendation: installRecommendation(candidate.kind, reason, candidate.installedAs),
+    recommendation: installRecommendation(advice, reason, candidate.installedAs),
     pathRole: candidate.pathRole,
   };
 }

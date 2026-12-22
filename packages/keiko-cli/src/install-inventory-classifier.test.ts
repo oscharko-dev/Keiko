@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { arch, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -149,6 +149,27 @@ describe("classifyInstallFolder", () => {
       });
       // Without its command in `bin` the folder above `lib` is no npm prefix either.
       expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "recognizes a half-installed global npm install by npm's dangling command link",
+    () => {
+      const root = makeRoot();
+      const prefix = join(root, "npm-global");
+      const packageRoot = writePackage(
+        join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
+        "1.7.2",
+        false,
+      );
+      mkdirSync(join(prefix, "bin"), { recursive: true });
+      // npm links the command to the package's entry, which a half-installed package lacks.
+      symlinkSync(join(packageRoot, "dist", "cli", "index.js"), join(prefix, "bin", "keiko"));
+      for (const folder of [packageRoot, prefix]) {
+        const result = classifyInstallFolder(folder, context(root));
+        expect(result).toMatchObject({ layout: "global-package", reason: "install-incomplete" });
+        expect(result.recommendation).toContain("npm install -g --prefix <folder>");
+      }
     },
   );
 

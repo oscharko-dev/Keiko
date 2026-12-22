@@ -217,6 +217,29 @@ describe("inventory status rules", () => {
     ]);
   });
 
+  it("gives a running global npm install the next step of its npm folder", () => {
+    const running = candidate({ kind: "running-entry", version: "1.6.0", identity: "same" });
+    const onPath = candidate({ version: "1.6.0", identity: "same", pathRole: "winner" });
+    const newer = candidate({ kind: "project-package", version: "1.7.2", identity: "other" });
+    const stale = inventoryFrom([{ candidates: [running, onPath, newer], skipped: [] }]).entries[0];
+    expect(stale).toMatchObject({ kind: "running-entry", status: "stale" });
+    expect(stale?.recommendation).toContain("npm uninstall -g --prefix <folder>");
+    const damaged = inventoryFrom([
+      {
+        candidates: [
+          running,
+          candidate({ identity: "same", finding: "install-incomplete", pathRole: "winner" }),
+        ],
+        skipped: [],
+      },
+    ]).entries[0];
+    expect(damaged).toMatchObject({ kind: "running-entry", reason: "install-incomplete" });
+    expect(damaged?.recommendation).toContain("npm install -g --prefix <folder>");
+    // Alone, the running entry does not know how it was installed.
+    const alone = inventoryFrom([{ candidates: [running, newer], skipped: [] }]).entries[0];
+    expect(alone?.recommendation).toBe("Start the newest install instead, or update this one.");
+  });
+
   it("calls a single old install current, never stale", () => {
     const inventory = inventoryFrom([
       { candidates: [candidate({ version: "0.9.0", identity: "a" })], skipped: [] },
