@@ -819,7 +819,10 @@ describe("Windows Workbench reader identification before the request", () => {
       });
     const port = windowsPort(launchRead, undefined, true, spawn);
     await expect(port.readText(request)).resolves.toEqual({ ok: false, reason: "process-failed" });
-    expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
+    expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledExactlyOnceWith(
+      undefined,
+      expect.objectContaining({ code: "FAILED_EMFILE" }),
+    );
     await expect(port.readText(request)).resolves.toEqual({ ok: true, text: "sample content" });
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(launchRead).not.toHaveBeenCalled();

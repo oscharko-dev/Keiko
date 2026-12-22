@@ -514,6 +514,24 @@
           project” / „in diesem Projekt“.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch">
+          When Keiko can’t put a file back after a failed edit, it keeps the person’s original under
+          a temporary name. This row keeps the red “Failed” label, because the person’s file has
+          changed. It says that the kept file is the original, names its folder and what to do, and
+          never calls it a leftover. Without a kept original the row only asks for a review of the
+          workspace:
+        </p>
+        <ul style="color: var(--fg-muted); max-width: 66ch">
+          <li lang="en">
+            “Some files could not be restored. Keiko kept your original file as {name} in the folder
+            {folder}. Copy back what is missing, and only then delete it.”
+          </li>
+          <li lang="de">
+            „Einige Dateien konnten nicht wiederhergestellt werden. Keiko hat deine ursprüngliche
+            Datei als {name} im Ordner {folder} behalten. Übernimm daraus, was fehlt, und lösche sie
+            erst danach.“
+          </li>
+        </ul>
+        <p style="color: var(--fg-muted); max-width: 66ch">
           When a run ends, each window that still showed its approval, file change or build-file
           trust request replaces the controls with a calm message saying that the request expired. A
           cancelled or timed-out edit also suggests checking the files. A completed decision closes

@@ -209,7 +209,7 @@ it.each(["startup", "before-read", "run-end"] as const)(
       expect.objectContaining({ pendingCount: expect.any(Number) as unknown }),
       expect.anything(),
       original,
-      "unproven",
+      "original",
     );
     const kept = join(root, original);
     db.close();

@@ -1948,6 +1948,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die letzte Prüfung hat die Änderung abgelehnt. Prüfe die aktuellen Dateien.",
   "codingWorkbench.activity.editOpenFile":
     "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
+  "codingWorkbench.activity.retained.inFolder":
+    "Einige Dateien konnten nicht wiederhergestellt werden. Keiko hat deine ursprüngliche Datei als {name} im Ordner {folder} behalten. Übernimm daraus, was fehlt, und lösche sie erst danach.",
+  "codingWorkbench.activity.retained.inProject":
+    "Einige Dateien konnten nicht wiederhergestellt werden. Keiko hat deine ursprüngliche Datei als {name} in diesem Projekt behalten. Übernimm daraus, was fehlt, und lösche sie erst danach.",
   "codingWorkbench.activity.leftover.edit": "Keiko hat keine Datei geändert.",
   "codingWorkbench.activity.leftover.read": "Keiko hat die Datei nicht gelesen.",
   "codingWorkbench.activity.leftover.inFolder":

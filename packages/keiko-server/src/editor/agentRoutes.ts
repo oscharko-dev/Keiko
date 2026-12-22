@@ -2247,9 +2247,10 @@ function changesetCleanup(
 ): Pick<ApplyDeps, "cleanupStore" | "onCleanup"> {
   return {
     cleanupStore: mutation.kind === "runtime" ? deps?.store?.patchCleanup : undefined,
-    onCleanup(counts, error, reservedName): void {
+    onCleanup(counts, error, reservedName, reason): void {
       if (write && counts.pendingCount + counts.storeFailureCount > 0) write.cleanupPending = true;
-      if (write && reservedName !== undefined) write.retainedOriginal = reservedName;
+      if (write && reason === "original" && reservedName !== undefined)
+        write.retainedOriginal = reservedName;
       recordChangesetCleanup(actionCorrelationId(action), counts, error);
     },
   };

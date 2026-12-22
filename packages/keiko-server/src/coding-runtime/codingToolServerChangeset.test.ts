@@ -1156,7 +1156,14 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
       check: (): true => true,
       binding: fixture.binding,
     });
-    expect(result).toMatchObject({ status: "failed", reasonCode: "EDIT_ROLLBACK_INCOMPLETE" });
+    const kept = readdirSync(fixture.root).filter((name) => name.startsWith(".keiko-remove."));
+    expect(kept).toHaveLength(1);
+    expect(result).toMatchObject({
+      status: "failed",
+      reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      affectedRelativePath: kept[0],
+    });
+    expect(JSON.stringify([fixture.events, fixture.diagnosticRecords])).not.toContain(kept[0]);
     const refusal = fixture.events.find((event) => event.op === "coding-runtime.edit.refused");
     expect(refusal).toMatchObject({
       correlationId: RUN_ID,

@@ -1884,6 +1884,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The final check rejected the edit. Review the current files.",
   "codingWorkbench.activity.editOpenFile":
     "Keiko changed no files. The file is open in another program. Close it there before retrying.",
+  "codingWorkbench.activity.retained.inFolder":
+    "Some files could not be restored. Keiko kept your original file as {name} in the folder {folder}. Copy back what is missing, and only then delete it.",
+  "codingWorkbench.activity.retained.inProject":
+    "Some files could not be restored. Keiko kept your original file as {name} in this project. Copy back what is missing, and only then delete it.",
   "codingWorkbench.activity.leftover.edit": "Keiko changed no files.",
   "codingWorkbench.activity.leftover.read": "Keiko didn’t read the file.",
   "codingWorkbench.activity.leftover.inFolder":

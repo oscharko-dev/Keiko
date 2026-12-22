@@ -110,7 +110,7 @@ import {
   ToolDuration,
   ToolFailureExplanation,
   heldUpByLeftover,
-  leftoverFile,
+  namesItsFile,
   ToolFailureLabel,
   ToolTextDetail,
   toolFailureOrigin,
@@ -3095,7 +3095,7 @@ function ToolPresentationDetails({
       {facts.memoryRecallCount === undefined ? null : (
         <MemoryRecallCount count={facts.memoryRecallCount} />
       )}
-      {facts.affectedRelativePath === undefined || leftoverFile(tool) !== undefined ? null : (
+      {facts.affectedRelativePath === undefined || namesItsFile(tool) ? null : (
         <p>{t("codingWorkbench.activity.affectedFile", { path: facts.affectedRelativePath })}</p>
       )}
     </div>

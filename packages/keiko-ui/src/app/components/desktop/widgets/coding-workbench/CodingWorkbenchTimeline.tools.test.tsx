@@ -266,6 +266,50 @@ it.each(["en", "de"] as const)(
   },
 );
 
+// The file is the person's own content here, so the row must never call it a leftover to delete.
+it.each(["en", "de"] as const)(
+  "names the original Keiko kept after an incomplete rollback in %s",
+  async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const name = ".keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp";
+    const container = renderTools(
+      [`src/deep/${name}`, name, undefined].map((affectedRelativePath, index) => ({
+        callId: `rollback-${String(index)}`,
+        tool: "keiko_changeset_edit",
+        state: "failed",
+        occurredAt: AT,
+        presentation: {
+          refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+          failureOrigin: "tool-error",
+          ...(affectedRelativePath === undefined ? {} : { affectedRelativePath }),
+        },
+      })),
+    );
+    const words =
+      locale === "en"
+        ? {
+            lead: "Some files could not be restored.",
+            folder: `Keiko kept your original file as ${name} in the folder src/deep. Copy back what is missing, and only then delete it.`,
+            project: `Keiko kept your original file as ${name} in this project.`,
+            review: "Review the workspace before continuing.",
+            wrong: /Affected file|temporary file/u,
+          }
+        : {
+            lead: "Einige Dateien konnten nicht wiederhergestellt werden.",
+            folder: `Keiko hat deine ursprüngliche Datei als ${name} im Ordner src/deep behalten. Übernimm daraus, was fehlt, und lösche sie erst danach.`,
+            project: `Keiko hat deine ursprüngliche Datei als ${name} in diesem Projekt behalten.`,
+            review: "Prüfe den Arbeitsbereich, bevor du fortfährst.",
+            wrong: /Betroffene Datei|temporäre Datei/u,
+          };
+    for (const [index, rest] of [words.folder, words.project, words.review].entries()) {
+      const entry = row(container, index);
+      expect(entry).toHaveTextContent(`${words.lead} ${rest}`);
+      expect(entry).not.toHaveTextContent(words.wrong);
+    }
+  },
+);
+
 it.each(["en", "de"] as const)(
   "tells the person what to do for uncertain edits and missing reviews in %s",
   async (locale) => {

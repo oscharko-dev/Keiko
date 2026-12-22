@@ -1,4 +1,5 @@
 import {
+  mkdirSync,
   linkSync,
   mkdtempSync,
   readFileSync,
@@ -593,6 +594,39 @@ it.each(["replacement", "cleanup"])(
     expect(retainedNames(root)).toEqual([]);
     expect(statSync(target, { bigint: true })).toMatchObject({ ino: original, nlink: 1n });
     expect(readFileSync(target, "utf8")).toBe("edited\n");
+  },
+);
+
+it.each(["src/deep/a.txt", "a.txt"])(
+  "names the kept original of %s with its folder after an incomplete rollback",
+  (path) => {
+    const { root, info } = editWorkspace();
+    useLinkRetention();
+    const target = join(root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, "old\n");
+    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    let effects = 0;
+    // The first file is published; another program then writes it before the batch is refused.
+    const beforeEffect = (): boolean => {
+      if (readFileSync(target, "utf8") !== "new\n") return true;
+      effects += 1;
+      writeFileSync(target, "outside work\n");
+      return false;
+    };
+    expect(() =>
+      applyPatch(info, replaceFile(path, "old", "new"), { ...enabled, onCleanup, beforeEffect }),
+    ).toThrow("rollback incomplete");
+    expect(effects).toBe(1);
+    const [kept] = retainedNames(dirname(target));
+    if (kept === undefined) throw new Error("Missing kept original");
+    expect(readFileSync(join(dirname(target), kept), "utf8")).toBe("old\n");
+    expect(onCleanup).toHaveBeenCalledExactlyOnceWith(
+      { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
+      expect.any(Error),
+      path.slice(0, path.lastIndexOf("/") + 1) + kept,
+      "original",
+    );
   },
 );
 
