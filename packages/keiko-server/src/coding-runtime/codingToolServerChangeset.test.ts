@@ -21,7 +21,19 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { EditorAgentSessionSnapshot, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import type {
+  CodingWorkbenchRuntimeEvent,
+  EditorAgentSessionSnapshot,
+  WorkspaceInstance,
+} from "@oscharko-dev/keiko-contracts";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import {
+  executeVerificationEnforced,
+  timedNetworkIsolationProbe,
+  type ExecuteVerificationResult,
+} from "../editor/verificationExecution.js";
+import { createVerificationRunnerManager } from "../editor/verificationRunner.js";
+import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { WorkspaceRootAccessOutcome } from "../task-workspace/workspace-root-access.js";
 import {
@@ -43,7 +55,11 @@ import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { buildBinding } from "../task-workspace/binding.js";
 import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 import { createMaterializedPatchRegistry } from "./materializedPatchRegistry.js";
-import { createProductionManagedWorktreeToolFacade } from "./productionManagedWorktreeTools.js";
+import {
+  codingVerificationTargetDigest,
+  createProductionManagedWorktreeToolFacade,
+  type ProductionManagedWorktreeToolInput,
+} from "./productionManagedWorktreeTools.js";
 import {
   productionRuntimeAuthorityFacts,
   resolveProductionRuntimeContext,
@@ -1075,7 +1091,53 @@ interface EditSession {
   readonly call: (request: Record<string, unknown>) => Promise<CodingToolResult>;
 }
 
-function editSession(checkout: EditCheckout, foreign?: "run" | EditCheckout): EditSession {
+interface ProjectChecks {
+  readonly executions: ExecuteVerificationResult[];
+  readonly summaries: CodingWorkbenchRuntimeEvent[];
+}
+
+function editVerification(
+  checkout: EditCheckout,
+  runId: string,
+  checks: ProjectChecks | undefined,
+): Pick<
+  ProductionManagedWorktreeToolInput,
+  "verificationRunner" | "verificationRevision" | "observeEditOutcome"
+> {
+  if (!checks) return { verificationRunner: { runToReport: vi.fn() } };
+  const store = createInMemoryUiStore();
+  disposers.push(() => {
+    store.close();
+  });
+  store.createProject(checkout.root, "fixture");
+  const effort = new CodingRuntimeRunEffortLedger();
+  effort.begin(runId);
+  return {
+    observeEditOutcome: (outcome): void => {
+      if (outcome.kind === "applied") effort.edit(runId, outcome.changedPaths);
+    },
+    verificationRevision: () => effort.verificationRevision(runId),
+    verificationRunner: createVerificationRunnerManager({
+      store,
+      evidenceStore: createInMemoryEvidenceStore(),
+      resolveWorkspaceRootAccess: (root) =>
+        workspaceRootAccessOrUndefined(checkout.resolveAccess(root)),
+      probeIsolation: (cwd, correlationId, sharedHost) =>
+        timedNetworkIsolationProbe(cwd, undefined, correlationId, sharedHost),
+      execute: async (args) => {
+        const executed = await executeVerificationEnforced(args);
+        checks.executions.push(executed);
+        return executed;
+      },
+    }),
+  };
+}
+
+function editSession(
+  checkout: EditCheckout,
+  foreign?: "run" | EditCheckout,
+  checks?: ProjectChecks,
+): EditSession {
   const { root } = checkout;
   const { authority, trusted, minted, input } = mintEditRun(checkout, "run-4931");
   const registry = createCodingToolInvocationRegistry();
@@ -1107,8 +1169,10 @@ function editSession(checkout: EditCheckout, foreign?: "run" | EditCheckout): Ed
     materializedPatches,
     invocationRegistry: registry,
     activityLog: { write: (event): void => void events.push(event) },
-    verificationRunner: { runToReport: vi.fn() },
-    onRuntimeEvent: vi.fn(),
+    ...editVerification(checkout, minted.authorityRef.runId, checks),
+    onRuntimeEvent: (event): void => {
+      if (event.kind === "verification-summarized") checks?.summaries.push(event);
+    },
   });
   let sequence = 0;
   return {
@@ -1223,6 +1287,53 @@ async function change(
   return session.call({ action: "edit", changeset });
 }
 
+function writeProjectTest(root: string): void {
+  writeFileSync(join(root, "value.cjs"), "module.exports = 40 + 2;\n");
+  writeFileSync(
+    join(root, "project.test.cjs"),
+    "require('node:test')('correct value', () => " +
+      "require('node:assert/strict').equal(require('./value.cjs'), 42));\n",
+  );
+}
+
+function checkFailedProjectTest(checks: ProjectChecks, result: CodingToolResult): boolean {
+  expect(checks.executions).toHaveLength(1);
+  const [execution] = checks.executions;
+  if (!execution) throw new Error("The verification tool never reached the project runner");
+  // A Windows Workbench host execution can have no isolation backend and still run the check.
+  if (!execution.probe.available && execution.networkEnforcement === "enforce-or-fail-closed") {
+    expect(execution.report.results).toMatchObject([
+      { kind: "test", status: "denied", durationMs: 0 },
+    ]);
+    expect(result).toMatchObject({
+      status: "failed",
+      reasonCode: "VERIFICATION_ISOLATION_UNAVAILABLE",
+    });
+    expect(result).not.toHaveProperty("verificationFailure");
+    expect(checks.summaries).toMatchObject([
+      { verificationSummary: { verifierId: "test", deniedCount: 1, notRunCount: 1 } },
+    ]);
+    return false;
+  }
+  expect(execution.report.results).toMatchObject([{ kind: "test", status: "failed", exitCode: 1 }]);
+  expect(result).toMatchObject({
+    status: "failed",
+    reasonCode: "VERIFICATION_FAILED",
+  });
+  expect(result).toHaveProperty(
+    "verificationFailure.excerpt",
+    expect.stringContaining("correct value"),
+  );
+  expect(checks.summaries).toMatchObject([
+    {
+      verificationTargetDigest: codingVerificationTargetDigest("test"),
+      verificationEditRevision: 1,
+      verificationSummary: { verifierId: "test", status: "failed", failedCount: 1, passedCount: 0 },
+    },
+  ]);
+  return true;
+}
+
 function runProjectTest(root: string, expected: 0 | 1): void {
   const child = spawnSync(process.execPath, ["--test", "--test-reporter=tap", "project.test.cjs"], {
     cwd: root,
@@ -1312,12 +1423,7 @@ describe.each([
     it("reads, edits, fails a real project test, repairs against fresh bytes and passes", async () => {
       const s = start();
       const file = "value.cjs";
-      writeFileSync(join(s.root, file), "module.exports = 40 + 2;\n");
-      writeFileSync(
-        join(s.root, "project.test.cjs"),
-        "require('node:test')('correct value', () => " +
-          "require('node:assert/strict').equal(require('./value.cjs'), 42));\n",
-      );
+      writeProjectTest(s.root);
       const original = await projectFile(s, file);
       expect(await change(s, [original], [replace(file, "40 + 2", "40 + 1")])).toMatchObject({
         status: "completed",
@@ -1331,6 +1437,56 @@ describe.each([
       runProjectTest(s.root, 0);
       expect(disk(s, file)).toBe("module.exports = 41 + 1;\n");
       expect(s.apply).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports a project test failure and repair through Workbench verification", async ({
+      skip,
+    }) => {
+      const checkout = fixture();
+      writeProjectTest(checkout.root);
+      const scripts = { test: "node --test --test-reporter=tap project.test.cjs" };
+      const manifest = JSON.stringify({ name: "fixture", scripts });
+      writeFileSync(join(checkout.root, "package.json"), manifest);
+      const checks: ProjectChecks = { executions: [], summaries: [] };
+      const s = editSession(checkout, undefined, checks);
+      const file = "value.cjs";
+      const verify = { action: "verification", verifierId: "test" };
+      const original = await projectFile(s, file);
+      expect(await change(s, [original], [replace(file, "40 + 2", "40 + 1")])).toMatchObject({
+        status: "completed",
+      });
+      if (!checkFailedProjectTest(checks, await s.call(verify)))
+        skip("No supported verification backend on this host");
+
+      const broken = await projectFile(s, file);
+      expect(broken.expectedContentHash).not.toBe(original.expectedContentHash);
+      expect(await change(s, [broken], [replace(file, "40 + 1", "41 + 1")])).toMatchObject({
+        status: "completed",
+      });
+      const repaired = await s.call(verify);
+      expect(repaired).toMatchObject({
+        status: "completed",
+        verification: { status: "passed", completed: ["test"] },
+      });
+      expect(repaired).not.toHaveProperty("verificationFailure");
+      expect(checks.executions).toHaveLength(2);
+      expect(checks.executions[1]?.report.results).toMatchObject([
+        { kind: "test", status: "passed", exitCode: 0 },
+      ]);
+      expect(checks.summaries).toHaveLength(2);
+      expect(checks.summaries[1]).toMatchObject({
+        runId: checks.summaries[0]?.runId,
+        verificationTargetDigest: codingVerificationTargetDigest("test"),
+        verificationEditRevision: 2,
+        verificationSummary: {
+          verifierId: "test",
+          status: "passed",
+          failedCount: 0,
+          passedCount: 1,
+        },
+      });
+      expect(JSON.stringify([...checks.summaries, ...s.events])).not.toContain("correct value");
+      expect(disk(s, file)).toBe("module.exports = 41 + 1;\n");
     });
 
     it("refuses an edit presented by a different minted run on the same checkout", async () => {
