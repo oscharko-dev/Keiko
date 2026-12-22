@@ -106,7 +106,7 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   few seconds with 0 or 1 as if a person closed the message, after 30 or 120 seconds, or never. Here
   it takes the place of the process supervisor alone and ends after a few seconds; one more machine has no
   protection. `replaced-programs-more` replaces all three unsigned programs in the other ways, in two cases
-  Windows PowerShell too, and once only the signed runtime; one more machine has AppLocker. `replaced-programs-refused` repeats only that last machine. `replaced-programs-other` refuses in three more ways: AppLocker also holds every library to its rules, no program may start from the temporary folder, and another program removes each copy of ours there before it starts. Coding tasks run in the project folder and in a new worktree, in every autonomy mode,
+  Windows PowerShell too, and once only the signed runtime; one more machine has AppLocker. `replaced-programs-refused` repeats only that last machine. `replaced-programs-other` refuses in three more ways: AppLocker also holds every library to its rules, no program may start from the temporary folder, where Keiko copies the Node.js of a project check, and another program removes each copy of the process supervisor from the account's profile before it starts. Coding tasks run in the project folder and in a new worktree, in every autonomy mode,
   those with Full access and with Ask for approval in a real browser window, whose pictures the job
   retains. Two more tasks run a Maven project. A further task, in a Node.js project, asks for the tests in Full
   access while nobody answers whether its scripts may run: without the process guard they must not start before a person agrees. The job prints how often

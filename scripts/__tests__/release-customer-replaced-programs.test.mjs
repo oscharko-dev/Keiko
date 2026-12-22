@@ -6,7 +6,6 @@ import {
   countByProgram,
   openConsentDefect,
   refusedApprovalDefect,
-  refusedAsNamed,
   replacedVerdict,
   runtimeChains,
 } from "../testing/release-lab/customer-replaced-programs.mjs";
@@ -37,16 +36,6 @@ describe("programs that protection software replaces", () => {
       "node.exe > keiko-runtime-supervisor.exe > opencode.exe",
       "node.exe > opencode.exe",
     ]);
-  });
-
-  it("does not judge a machine that refused nothing", () => {
-    const noticed = [{ op: "runtime.process-guard.unavailable" }];
-    for (const answer of ["temp-denied", "quarantined"]) {
-      expect(refusedAsNamed(answer, noticed)).toBe(true);
-      expect(refusedAsNamed(answer, [{ op: "other" }])).toBe(false);
-    }
-    expect(refusedAsNamed("nothing", [])).toBe(true);
-    expect(refusedAsNamed(undefined, [])).toBe(true);
   });
 
   it("names the first thing a person could not do", () => {

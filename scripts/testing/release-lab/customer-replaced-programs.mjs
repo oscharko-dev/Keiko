@@ -1,12 +1,9 @@
 // A machine whose protection starts its own message program in place of one of ours, or refuses the
 // start. Measured per phase: how long a person waits, and how often each of our programs was tried,
 // because every try can put one more window in front of that person.
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import process from "node:process";
-import { fileURLToPath, URL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { CUSTOMER_SHAPE_MODEL } from "../../lib/customer-shape-litellm-twin.mjs";
@@ -27,6 +24,7 @@ import {
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { watchProcesses } from "./customer-processes.mjs";
+import { quarantinedVerdict, startQuarantine } from "./customer-quarantine.mjs";
 import { runInWindow } from "./customer-window.mjs";
 import {
   admitted,
@@ -330,32 +328,26 @@ const simple = async (context, session) => {
   return finish(session, runId, FIRST_TASK_MS);
 };
 
+const QUARANTINED = process.env.KEIKO_CUSTOMER_ANSWER === "quarantined";
+const PASSED = "works-without-programs";
+
 export async function qualifyReplacedPrograms(context) {
   const watched = watchProcesses(noteRuntimes, () =>
     process.stdout.write("the process table was not readable any more\n"),
   );
-  const quarantine = ANSWER === "quarantined" ? startQuarantine() : undefined;
+  const quarantine = QUARANTINED
+    ? startQuarantine(`${process.env.KEIKO_CUSTOMER_ATTEMPTS}.removed`)
+    : undefined;
   try {
     const verdict = await exerciseReplacedPrograms(context);
-    return refusedAsNamed(ANSWER, activityLogLines(context.stateDir)) ? verdict : "nothing-refused";
+    if (quarantine === undefined) return verdict;
+    const facts = quarantine.facts();
+    process.stdout.write(`${JSON.stringify({ quarantine: facts, verdict })}\n`);
+    return quarantinedVerdict(verdict, PASSED, facts, activityLogLines(context.stateDir));
   } finally {
-    quarantine?.kill();
+    quarantine?.stop();
     watched.close();
   }
-}
-
-const ANSWER = process.env.KEIKO_CUSTOMER_ANSWER;
-
-function startQuarantine() {
-  const script = fileURLToPath(new URL("customer-quarantine.mjs", import.meta.url));
-  const args = [script, tmpdir(), process.env.KEIKO_CUSTOMER_ATTEMPTS];
-  return spawn(process.execPath, args, { stdio: "ignore", windowsHide: true });
-}
-
-/** Keiko may give its copies rights or places of their own; then such a machine refused nothing. */
-export function refusedAsNamed(answer, lines) {
-  if (answer !== "temp-denied" && answer !== "quarantined") return true;
-  return lines.some((line) => line.op === "runtime.process-guard.unavailable");
 }
 
 async function exerciseReplacedPrograms(context) {
@@ -416,5 +408,5 @@ export function replacedVerdict({ first, second, coding, maven, refused, consent
     found?.told === undefined ? "search-broke" : found.defect,
     taskDefect("later-task", later),
   ];
-  return defects.find((defect) => defect !== undefined) ?? "works-without-programs";
+  return defects.find((defect) => defect !== undefined) ?? PASSED;
 }

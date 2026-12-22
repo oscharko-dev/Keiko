@@ -224,7 +224,7 @@ function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [s
     if ($WithLibraries) {
         # What programs load is held to the same rules as what the account starts.
         $temp = $template -f [guid]::NewGuid(), 'Windows Temp', $Sid, 'Deny', '%WINDIR%\Temp\*'
-        $collections += $collection -f 'Dll', (((& $paths) + $temp + ($signed -f [guid]::NewGuid(), $Sid)) -join '')
+        $collections += $collection -f 'Dll', (((& $paths) + $temp + ($signed -f [guid]::NewGuid(), 'S-1-1-0')) -join '')
     }
     if ($WithScripts) {
         # Every script the account writes is refused; the lab's own one is under Program Files.
