@@ -13,7 +13,7 @@ import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { cleanupSummary } from "./cleanup-summary.mjs";
 import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
-import { setupProduct } from "./customer-product.mjs";
+import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import {
   observeRun,
   prepareWorkbench,
@@ -280,6 +280,7 @@ async function measure(name, repetitions, output, source) {
       context?.stop();
     } finally {
       await twin.close();
+      reportTimeline(join(root, "state"));
       rmSync(root, { force: true, recursive: true, maxRetries: 3 });
     }
   }

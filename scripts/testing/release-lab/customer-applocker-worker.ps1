@@ -7,7 +7,32 @@ try {
     if ($identity.User.Value -ne $config.UserSid -or $identity.Groups.Value -contains 'S-1-5-32-544') {
         throw 'Unexpected Windows account or administrator group membership'
     }
-    if ($Case -eq 'canary') {
+    if ((Test-Path '\\.\pipe\docker_engine') -or (Get-Service docker -ErrorAction SilentlyContinue).Status -eq 'Running') {
+        throw 'A customer machine has no container runtime'
+    }
+    if ($Case -eq 'language') {
+        # What a program gets that asks PowerShell for something while scripts are controlled. The
+        # refused console calls prove that this machine would expose a product that relies on them.
+        $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $ErrorActionPreference = 'Continue'
+        $answers = [ordered]@{}
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            $answers.Mode = "$(& $powershell -NoProfile -NonInteractive -Command '$ExecutionContext.SessionState.LanguageMode')"
+            if ($answers.Mode -eq 'ConstrainedLanguage') { break }
+            Start-Sleep -Seconds 2
+        }
+        $answers.ConsoleWrite = "$(& $powershell -NoProfile -NonInteractive -Command '[Console]::Out.Write(''written'')' 2>$null)"
+        $answers.ConsoleRead = "$('asked' | & $powershell -NoProfile -NonInteractive -Command '[Console]::In.ReadLine()' 2>$null)"
+        $answers.InputObject = "$('asked' | & $powershell -NoProfile -NonInteractive -Command '$input' 2>$null)"
+        # Only cmdlets and a permitted date type; no double quote, which 5.1 drops for a program.
+        $query = 'Get-CimInstance Win32_Process | Where-Object { $_.CreationDate } | ForEach-Object { $_.CreationDate.ToFileTimeUtc() } | Measure-Object | ForEach-Object { $_.Count }'
+        $answers.ProcessList = "$(& $powershell -NoProfile -NonInteractive -Command $query 2>$null)"
+        $ErrorActionPreference = 'Stop'
+        $answers | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'language.log')
+        if ($answers.Mode -ne 'ConstrainedLanguage') { throw 'PowerShell is not in Constrained Language Mode' }
+        if ($answers.ConsoleWrite -or $answers.ConsoleRead) { throw 'The console calls were not refused' }
+        if ([int]"0$($answers.ProcessList)" -le 0) { throw 'A process list from cmdlets alone did not answer' }
+    } elseif ($Case -eq 'canary') {
         # The same system image runs in a policy-allowed location and is refused from the profile.
         & $config.Canary
         if ($LASTEXITCODE -ne 0) { throw 'The known allowed executable could not run' }

@@ -46,6 +46,7 @@ import {
   until,
   watchRun,
 } from "./customer-workbench.mjs";
+import { reportTimeline } from "./customer-product.mjs";
 import { updateVerdict } from "./update-verdict.mjs";
 import { hostCommand } from "./windows-command.mjs";
 
@@ -172,6 +173,7 @@ async function installedServer(modules, twin) {
   return {
     twin,
     modules,
+    stateDir: join(lab, "state"),
     repository: realpathSync(repository),
     processId: () => {
       const pidFile = join(lab, "state", "ui.pid");
@@ -516,6 +518,7 @@ async function measure({ from, to, way, publish }) {
     publish({ ...complete, verdict: updateVerdict(way, complete, to) });
   } finally {
     process.stderr.write(`final stop: ${attempt(server.stop)}\n`);
+    reportTimeline(server.stateDir);
     await twin.close();
   }
 }

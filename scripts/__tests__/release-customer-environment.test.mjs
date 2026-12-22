@@ -14,7 +14,10 @@ import {
   selectedProfiles,
   summaryLane,
 } from "../testing/release-lab/customer-receipts.mjs";
-import { endedAtRefusedSupervisor } from "../testing/release-lab/customer-workbench.mjs";
+import {
+  endedAtRefusedSupervisor,
+  refusedWithoutHelper,
+} from "../testing/release-lab/customer-workbench.mjs";
 
 const HEX = "a".repeat(64);
 const identity = {
@@ -26,7 +29,7 @@ const identity = {
 const stage = { version: "2.0.0", sha256: HEX };
 const windowsProfile = "windows-application-control";
 
-function receipt(row) {
+function receipt({ condition: _condition, ...row }) {
   return {
     ...identity,
     schemaVersion: 1,
@@ -53,13 +56,31 @@ describe("customer environment verdict", () => {
   it("requires the historical product failure and gives Windows availability no sandbox verdict", () => {
     expect(profileCases(windowsProfile)).toEqual([
       { file: "negative", version: "1.7.2", verdict: "supervisor-blocked" },
+      {
+        file: "negative-script-rules",
+        condition: "script-rules",
+        version: "1.7.2",
+        verdict: "supervisor-blocked",
+      },
+      {
+        file: "negative-helper-missing",
+        condition: "helper-missing",
+        version: "1.7.2",
+        verdict: "runtime-unavailable",
+      },
     ]);
     expect(profileCases("macos-seatbelt")).toEqual([
       { file: "reference", version: "1.7.2", verdict: "seatbelt" },
     ]);
-    expect(profileCases(windowsProfile, "2.0.0")).toEqual([
-      { file: "staged", version: "2.0.0", verdict: "process-guard-unavailable" },
+    const staged = profileCases(windowsProfile, "2.0.0");
+    expect(staged.map(({ file }) => file)).toEqual([
+      "staged",
+      "staged-script-rules",
+      "staged-helper-missing",
     ]);
+    for (const row of staged) {
+      expect(row).toMatchObject({ version: "2.0.0", verdict: "process-guard-unavailable" });
+    }
     expect(profileCases("workbench-memory")[0]).toEqual({
       file: "negative",
       version: "1.7.0",
@@ -72,10 +93,18 @@ describe("customer environment verdict", () => {
 
   it("runs the same Windows controls in the AppLocker job as the receipts expect", () => {
     const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
-    const [, controls] = /else \{ @\(([^)]*)\) \}/u.exec(script);
-    expect(controls.split(",").map((name) => name.trim().replaceAll("'", ""))).toEqual(
-      profileCases(windowsProfile).map(({ file }) => file),
-    );
+    const [, conditions] = /foreach \(\$condition in @\(([^)]*)\)\)/u.exec(script);
+    const suffixes = conditions.split(",").map((name) => name.trim().replaceAll("'", ""));
+    for (const [lane, version] of [
+      ["negative", undefined],
+      ["staged", stage.version],
+    ]) {
+      expect(suffixes.map((suffix) => `${lane}${suffix}`).toSorted()).toEqual(
+        profileCases(windowsProfile, version)
+          .map(({ file }) => file)
+          .toSorted(),
+      );
+    }
   });
 
   it("reads the version a packed root archive carries", () => {
@@ -100,7 +129,9 @@ describe("customer environment verdict", () => {
 
   it("requires the exact receipt set and the nominated release archive", () => {
     withReceipts((dir) => {
-      expect(readCustomerProfile(dir, windowsProfile, identity, stage)).toHaveLength(1);
+      expect(readCustomerProfile(dir, windowsProfile, identity, stage)).toHaveLength(
+        profileCases(windowsProfile, stage.version).length,
+      );
       expect(() =>
         readCustomerProfile(dir, windowsProfile, identity, { ...stage, sha256: "f".repeat(64) }),
       ).toThrow("invalid or unexpected");
@@ -218,6 +249,23 @@ describe("customer environment profile artifacts", () => {
         );
       });
     }
+  });
+});
+
+describe("missing Windows helper control", () => {
+  const refusal = { status: 503, json: { error: { code: "CODING_RUNTIME_UNAVAILABLE" } } };
+  const line = {
+    op: "coding-runtime.dev-lane.refused",
+    extra: { reason: "secure-read-helper-missing" },
+  };
+
+  it("accepts only the refusal that names the missing file", () => {
+    expect(refusedWithoutHelper(refusal, [line])).toBe(true);
+    expect(refusedWithoutHelper(refusal, [])).toBe(false);
+    expect(refusedWithoutHelper(refusal, [{ ...line, extra: { reason: "payload-missing" } }])).toBe(
+      false,
+    );
+    expect(refusedWithoutHelper({ status: 202, json: {} }, [line])).toBe(false);
   });
 });
 

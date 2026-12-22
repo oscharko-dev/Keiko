@@ -122,6 +122,22 @@ export async function startSimpleRun(session, repository) {
   return admitted(await requestSimpleRun(session, repository));
 }
 
+/** Up to npm 1.7.2 an installation that lost its helper has no Coding runtime at all. */
+export function refusedWithoutHelper({ status, json }, lines) {
+  return (
+    status >= 300 &&
+    ["CODING_RUNTIME_RUNTIME_UNAVAILABLE", "CODING_RUNTIME_UNAVAILABLE"].includes(
+      json.error?.code,
+    ) &&
+    // The answer alone also covers a shutdown or a refused reservation; the server names the file.
+    lines.some(
+      (line) =>
+        line.op === "coding-runtime.dev-lane.refused" &&
+        (line.reason ?? line.extra?.reason) === "secure-read-helper-missing",
+    )
+  );
+}
+
 export async function qualifyWorkbenchBoundary(context) {
   const session = await prepareWorkbench(context);
   const firstModelRequest = context.twin.requests.length;
@@ -129,7 +145,14 @@ export async function qualifyWorkbenchBoundary(context) {
   if (seatbelt)
     context.twin.planSingleWorkspaceDiscovery(join(realpathSync(context.repository), "README.md"));
   const task = seatbelt ? "Find README.md with a read-only tool and report back." : SIMPLE_TASK;
-  const started = admitted(await startWorkbench(session, context.repository, task));
+  const answer = await startWorkbench(session, context.repository, task);
+  if (
+    context.condition === "helper-missing" &&
+    refusedWithoutHelper(answer, activityLogLines(context.stateDir))
+  ) {
+    return "runtime-unavailable";
+  }
+  const started = admitted(answer);
   const finished = await watchRun(session, started.runId);
   if (context.profile === "windows-application-control") {
     return qualifyWindowsBoundary(context, session, finished);
@@ -234,9 +257,9 @@ function windowsBoundaryVerdict(context, finished) {
   const runId = finished?.runId;
   if (finished?.state === "succeeded") {
     assertNpmRuntimeAdmission(activityLogLines(context.stateDir), "windows-x64", runId);
-    if (
-      !runLine(context, runId, "runtime.process-guard.unavailable", { reason: "spawn-refused" })
-    ) {
+    // A missing helper is no refusal by Windows, so that case fixes no reason.
+    const reason = context.condition === "helper-missing" ? {} : { reason: "spawn-refused" };
+    if (!runLine(context, runId, "runtime.process-guard.unavailable", reason)) {
       throw new Error("the successful Windows run did not report process guard unavailable");
     }
     if (runLine(context, runId, "runtime.confinement.spawned", {})) {

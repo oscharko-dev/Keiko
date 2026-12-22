@@ -51,12 +51,13 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     if (!(Test-Path "$prefix.ok")) {
         try {
             Write-AccountTaskState $userName
-            Write-AppLockerState $Image
+            if ($Image) { Write-AppLockerState $Image }
         } catch { Write-Host "no further state: $($_.Exception.Message)" }
         throw "Windows customer case $Case failed"
     }
     $account = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
     if ([string]::IsNullOrWhiteSpace($account.LocalPath)) { throw 'Missing standard-account profile' }
+    if (!$Image) { return }
     # Windows delivers the event asynchronously. Never infer enforcement from the process exit.
     for ($poll = 0; $poll -lt 30; $poll++) {
         if (Find-Block $after $began $Image $Sid $account.LocalPath) {
@@ -97,7 +98,7 @@ function Get-HelperHashRule([string]$Account) {
     } finally { Pop-Location }
 }
 
-function New-ExePolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule) {
+function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [switch]$WithScripts) {
     # The runner can provision the fixture. The test account never receives a user-path allow rule.
     $allow = @(
         @('Trusted Windows path', 'S-1-1-0', '%WINDIR%\*'),
@@ -106,32 +107,44 @@ function New-ExePolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule) {
         @('Local system services', 'S-1-5-18', '*')
     )
     $template = '<FilePathRule Id="{0}" Name="{1}" Description="" UserOrGroupSid="{2}" Action="{3}"><Conditions><FilePathCondition Path="{4}" /></Conditions></FilePathRule>'
-    $rules = foreach ($rule in $allow) {
-        $template -f [guid]::NewGuid(), $rule[0], $rule[1], 'Allow', $rule[2]
-    }
-    $rules += $template -f [guid]::NewGuid(), 'Windows Temp', $Sid, 'Deny', '%WINDIR%\Temp\*'
+    $collection = '<RuleCollection Type="{0}" EnforcementMode="Enabled">{1}</RuleCollection>'
+    $paths = { $allow | ForEach-Object { $template -f [guid]::NewGuid(), $_[0], $_[1], 'Allow', $_[2] } }
+    $temp = $template -f [guid]::NewGuid(), 'Windows Temp', $Sid, 'Deny', '%WINDIR%\Temp\*'
     $signed = '<FilePublisherRule Id="{0}" Name="Signed executables" Description="" UserOrGroupSid="{1}" Action="Allow"><Conditions><FilePublisherCondition PublisherName="*" ProductName="*" BinaryName="*"><BinaryVersionRange LowSection="*" HighSection="*" /></FilePublisherCondition></Conditions></FilePublisherRule>'
-    $rules += $signed -f [guid]::NewGuid(), $Sid
-    return '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled">' +
-        ($rules -join '') + $HelperRule + '</RuleCollection></AppLockerPolicy>'
+    $exe = (& $paths) + $temp + ($signed -f [guid]::NewGuid(), $Sid) -join ''
+    $collections = $collection -f 'Exe', ($exe + $HelperRule)
+    if ($WithScripts) {
+        # The lab's own script is allowed by its path; every script the account writes is refused.
+        $temp = $template -f [guid]::NewGuid(), 'Windows Temp', $Sid, 'Deny', '%WINDIR%\Temp\*'
+        $lab = $template -f [guid]::NewGuid(), 'Sealed lab scripts', $Sid, 'Allow', "$labRoot\customer-applocker-worker.ps1"
+        $collections += $collection -f 'Script', (((& $paths) + $temp + $lab) -join '')
+    }
+    return '<AppLockerPolicy Version="1">' + $collections + '</AppLockerPolicy>'
 }
 
-function Wait-EffectiveExePolicy {
+function Use-LabPolicy([string]$Policy) {
+    $file = Join-Path $labRoot 'enforced.xml'
+    Set-Content -LiteralPath $file -Value $Policy
+    Set-AppLockerPolicy -XmlPolicy $file
+    Wait-EffectivePolicy ([xml]$Policy).AppLockerPolicy.RuleCollection.Type
+}
+
+function Wait-EffectivePolicy([string[]]$Types) {
     # The local policy becomes effective only after Windows processed it as computer policy.
     & gpupdate.exe /target:computer /force | Out-Null
     for ($poll = 0; $poll -lt 60; $poll++) {
         $effective = [xml](Get-AppLockerPolicy -Effective -Xml)
         $enforced = @($effective.AppLockerPolicy.RuleCollection | Where-Object {
-            $_.Type -eq 'Exe' -and $_.EnforcementMode -eq 'Enabled' -and $_.ChildNodes.Count -gt 0
+            $_.Type -in $Types -and $_.EnforcementMode -eq 'Enabled' -and $_.ChildNodes.Count -gt 0
         })
-        if ($enforced.Count -gt 0) { return }
+        if ($enforced.Count -eq $Types.Count) { return }
         Start-Sleep -Seconds 1
     }
     # Rule types and modes only; the policy text names accounts.
     $effective.AppLockerPolicy.RuleCollection | ForEach-Object {
         Write-Host "effective $($_.Type) $($_.EnforcementMode) rules=$($_.ChildNodes.Count)"
     }
-    throw 'Executable AppLocker rules did not reach the effective policy'
+    throw 'The AppLocker rules did not reach the effective policy'
 }
 
 function Start-AppLockerEnforcement {
@@ -159,7 +172,16 @@ function Write-AppLockerState([string]$Name) {
     }
 }
 
+function Disable-Containers {
+    # Customers have no container runtime, and the hosted image starts one.
+    foreach ($service in Get-Service docker, com.docker.service -ErrorAction SilentlyContinue) {
+        Set-Service $service.Name -StartupType Disabled
+        Stop-Service $service.Name -Force
+    }
+}
+
 function Install-LabPrerequisites([string]$Sid) {
+    Disable-Containers
     $node = (Get-Command node.exe).Source
     $git = (Get-Command git.exe).Source
     if (!$git.StartsWith($env:ProgramFiles + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -205,16 +227,14 @@ try {
     }
     $sid = (New-StandardAccount $userName $password $labRoot).SID.Value
     Install-LabPrerequisites $sid
-    $policy = Join-Path $labRoot 'enforced.xml'
     $helperRule = if ($Helper -eq 'allowed') { Get-HelperHashRule "$env:COMPUTERNAME\$userName" }
-    New-ExePolicy $sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) $helperRule | Set-Content $policy
+    $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $appIdentity = Get-Service AppIDSvc
     if ($appIdentity.StartType -eq 'Disabled') {
         throw 'Application Identity service is disabled on this hosted image'
     }
     $policyApplied = $true
-    Set-AppLockerPolicy -XmlPolicy $policy
-    Wait-EffectiveExePolicy
+    Use-LabPolicy (New-LabPolicy $sid $runnerSid $helperRule)
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     if ($Cleanup) {
@@ -236,13 +256,21 @@ try {
         return
     }
     # The controls of this profile in customer-receipts.mjs; its test compares both lists.
-    $cases = if ($Archive) { @('staged') } else { @('negative') }
-    foreach ($case in $cases) {
-        Invoke-CustomerCase $case $sid 'keiko-runtime-supervisor.exe' $password
+    $lane = if ($Archive) { 'staged' } else { 'negative' }
+    foreach ($condition in @('', '-helper-missing', '-script-rules')) {
+        if ($condition -eq '-script-rules') {
+            Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
+            Invoke-CustomerCase 'language' $sid '' $password
+        }
+        # A helper that is not there cannot be refused, so that case expects no event.
+        $image = if ($condition -eq '-helper-missing') { '' } else { 'keiko-runtime-supervisor.exe' }
+        Invoke-CustomerCase "$lane$condition" $sid $image $password
     }
-    Copy-Item (Join-Path $labRoot 'results\receipts') -Destination $OutputPath -Recurse
 } finally {
     try {
+        # Also after a failed case, so the receipts of the others survive.
+        $receipts = Join-Path $labRoot 'results\receipts'
+        if (Test-Path $receipts) { Copy-Item $receipts -Destination $OutputPath -Recurse }
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
     } finally {
         Remove-StandardAccount $userName

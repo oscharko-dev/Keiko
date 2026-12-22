@@ -15,6 +15,13 @@ export const PROFILES = Object.freeze({
     negative: { version: "1.7.2", verdict: "supervisor-blocked" },
     positive: "process-guard-unavailable",
     platform: "win32",
+    // The same journey on two further machines: one whose policy also covers scripts, which puts
+    // PowerShell into Constrained Language Mode, and one whose protection software removed the
+    // helper from the installation.
+    conditions: {
+      "script-rules": { negative: "supervisor-blocked" },
+      "helper-missing": { negative: "runtime-unavailable" },
+    },
   },
   "macos-seatbelt": { reference: "1.7.2", positive: "seatbelt", platform: "darwin" },
   "workbench-recovery": {
@@ -39,12 +46,26 @@ export const PROFILES = Object.freeze({
 
 export function profileCases(profile, stagedVersion) {
   if (!Object.hasOwn(PROFILES, profile)) throw new Error("unknown customer environment profile");
-  const { negative, positive, reference } = PROFILES[profile];
+  const { negative, positive, reference, conditions = {} } = PROFILES[profile];
   if (stagedVersion !== undefined) {
-    return [{ file: "staged", version: stagedVersion, verdict: positive }];
+    const staged = { version: stagedVersion, verdict: positive };
+    return [
+      { file: "staged", ...staged },
+      ...Object.keys(conditions).map((condition) => ({
+        file: `staged-${condition}`,
+        condition,
+        ...staged,
+      })),
+    ];
   }
   return [
     ...(negative === undefined ? [] : [{ file: "negative", ...negative }]),
+    ...Object.entries(conditions).map(([condition, { negative: verdict }]) => ({
+      file: `negative-${condition}`,
+      condition,
+      version: negative.version,
+      verdict,
+    })),
     ...(reference === undefined
       ? []
       : [{ file: "reference", version: reference, verdict: positive }]),

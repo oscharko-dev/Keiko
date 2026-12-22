@@ -1,13 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { platformRuntimePackageName } from "../../release-workspace-policy.mjs";
-import { activityLogLines, assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
+import { assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { prepareArtifact } from "./prepare-artifact.mjs";
-import { setupProduct } from "./customer-product.mjs";
+import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import { archiveVersion, PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
 import {
@@ -60,14 +68,24 @@ function assertNoMacProcessSupervisor(artifact) {
   }
 }
 
-async function exercise(root, profile, artifact) {
+/** Protection software that deletes an unsigned file leaves an installation without the helper. */
+function removeProcessHelper(artifact) {
+  const root = join(artifact.installDir, "node_modules");
+  const found = readdirSync(root, { recursive: true }).filter(
+    (entry) => basename(entry) === "keiko-runtime-supervisor.exe",
+  );
+  if (found.length !== 1) throw new Error("expected one installed process helper to remove");
+  rmSync(join(root, found[0]));
+}
+
+async function exercise(root, profile, artifact, condition) {
   const twin = await startCustomerShapeLiteLlmTwin({
     pod: profile === "pod-turns",
     recovery: profile === "workbench-recovery",
   });
   let context;
   try {
-    context = await setupProduct(root, profile, artifact, twin);
+    context = { ...(await setupProduct(root, profile, artifact, twin)), condition };
     context.start();
     return await SCENARIOS[profile](context);
   } finally {
@@ -76,35 +94,6 @@ async function exercise(root, profile, artifact) {
     } finally {
       await twin.close();
     }
-  }
-}
-
-const FAILURE_FIELDS = [
-  ...["reason", "reasonCode", "errorKind", "outcome", "state", "stage", "code", "launchPhase"],
-  ...["verificationOutcome", "resultStatus"],
-];
-const CLOSED_WORD = /^[A-Za-z0-9_.-]{1,64}$/u;
-const FRAME = /^[A-Za-z0-9_@./:-]{1,200}$/u;
-
-/** The body-free warnings and errors of the case's own server; the job deletes its state. */
-function failureTimeline(lines) {
-  return lines
-    .filter(({ level }) => level === "warn" || level === "error")
-    .slice(-40)
-    .map((line) => {
-      const fields = FAILURE_FIELDS.map((name) => [name, line[name] ?? line.extra?.[name]]).filter(
-        ([, value]) => typeof value === "string" && CLOSED_WORD.test(value),
-      );
-      const frames = [line.frames ?? line.extra?.frames ?? []].flat().filter((f) => FRAME.test(f));
-      return JSON.stringify({ op: line.op, ...Object.fromEntries(fields), frames });
-    });
-}
-
-function reportTimeline(stateDir) {
-  try {
-    process.stderr.write(`${failureTimeline(activityLogLines(stateDir)).join("\n")}\n`);
-  } catch {
-    process.stderr.write("the installed app left no readable Activity Log\n");
   }
 }
 
@@ -118,7 +107,8 @@ async function executeCase({ profile, output, identity, test, stage }) {
     if (artifact.productVersion !== test.version)
       throw new Error("unexpected installed Keiko version");
     if (profile === "macos-seatbelt") assertNoMacProcessSupervisor(artifact);
-    const verdict = await exercise(root, profile, artifact);
+    if (test.condition === "helper-missing") removeProcessHelper(artifact);
+    const verdict = await exercise(root, profile, artifact, test.condition);
     const elapsedMs = Math.ceil(performance.now() - started);
     const receipt = {
       ...identity,
