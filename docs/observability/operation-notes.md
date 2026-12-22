@@ -1569,7 +1569,8 @@ deadline, `READY` after a valid answer, and a body-free exit code for an unrecog
 Transport failures and invalid file replies keep the read closed.
 The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt. The corresponding
 codes for the Windows regular-file fallback are `BYTES_READ`, `BYTES_REFUSED`, `STAT_READ`, and
-`STAT_REFUSED`. The governed read records its own result after revalidating the live run. Neither reports the
+`STAT_REFUSED`. The Windows directory fallback records `LIST_READ` or `LIST_REFUSED`.
+The governed read records its own result after revalidating the live run. Neither reports the
 file contents, path or operating system error text.
 
 ## Parallel Chats and Coding Workbenches (2026-12-12)

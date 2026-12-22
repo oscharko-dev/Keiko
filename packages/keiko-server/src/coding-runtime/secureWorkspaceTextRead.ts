@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { isAbsolute, resolve } from "node:path";
+import { lstatSync, opendirSync, realpathSync, type BigIntStats, type Dirent } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   nodeWorkspaceFs,
   WorkspaceDescriptorReadError,
@@ -34,7 +35,9 @@ import {
   encodeSecureWorkspaceNativeRequest,
   decodeSecureWorkspaceNativeResponse,
   decodeSecureWorkspaceNativeDirectory,
+  encodeSecureWorkspaceNativeDirectory,
   SECURE_WORKSPACE_NATIVE_MAX_BYTES,
+  SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES,
   SECURE_WORKSPACE_NATIVE_MAX_PATH_COMPONENTS,
   type SecureWorkspaceNativeFileInfo,
   type SecureWorkspaceNativeDirEntry,
@@ -290,7 +293,7 @@ type ContainedFileResult =
 function recordContainedRead(
   input: Pick<ContainedTextInput, "runId" | "unavailable">,
   result: { readonly ok: boolean },
-  operation: "TEXT" | "BYTES" | "STAT" = "TEXT",
+  operation: "TEXT" | "BYTES" | "STAT" | "LIST" = "TEXT",
 ): void {
   emitServerDiagnostic(undefined, {
     correlationId: correlationIdOrUnknown(input.runId),
@@ -385,6 +388,78 @@ async function readContainedDescriptor(
   }
 }
 
+type ContainedBytesResult =
+  | { readonly ok: true; readonly bytes: Buffer; readonly info: SecureWorkspaceNativeFileInfo }
+  | ContainedFileFailure;
+
+interface DirectorySnapshot {
+  readonly identities: readonly string[];
+  readonly leaf: BigIntStats;
+}
+
+function directorySnapshot(root: string, relativePath: string): DirectorySnapshot | undefined {
+  const identities: string[] = [];
+  let path = root;
+  let leaf = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (leaf === undefined) return undefined;
+  const device = leaf.dev;
+  for (const part of ["", ...relativePath.split("/").filter(Boolean)]) {
+    if (part !== "") {
+      path = join(path, part);
+      leaf = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (leaf === undefined) return undefined;
+    }
+    if (!leaf.isDirectory() || leaf.isSymbolicLink() || leaf.dev !== device)
+      throw new WorkspaceDescriptorReadError("outside-root");
+    if (realpathSync.native(path) !== path) throw new WorkspaceDescriptorReadError("changed");
+    identities.push([leaf.dev, leaf.ino, leaf.birthtimeNs, leaf.ctimeNs, leaf.mtimeNs].join(":"));
+  }
+  return { identities, leaf };
+}
+
+function directoryEntryType(entry: Dirent): SecureWorkspaceNativeDirEntry["type"] {
+  if (entry.isSymbolicLink()) return "symlink";
+  if (entry.isDirectory()) return "directory";
+  return entry.isFile() ? "file" : "other";
+}
+
+function boundedDirectoryEntries(
+  path: string,
+): readonly SecureWorkspaceNativeDirEntry[] | undefined {
+  const stream = opendirSync(path);
+  const entries: SecureWorkspaceNativeDirEntry[] = [];
+  try {
+    for (let entry = stream.readSync(); entry !== null; entry = stream.readSync()) {
+      if (entries.length >= SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES) return undefined;
+      entries.push({ name: entry.name, type: directoryEntryType(entry) });
+    }
+    return entries;
+  } finally {
+    stream.closeSync();
+  }
+}
+
+function readContainedDirectory(root: string, relativePath: string): ContainedBytesResult {
+  const target = resolveWithinWorkspace(root, relativePath);
+  if (rootIdentity(root, target) === undefined)
+    return { ok: false, reason: "workspace-unavailable" };
+  const before = directorySnapshot(root, relativePath);
+  if (before === undefined) return { ok: false, reason: "not-found" };
+  const entries = boundedDirectoryEntries(target);
+  const after = directorySnapshot(root, relativePath);
+  if (
+    after === undefined ||
+    !before.identities.every((identity, index) => identity === after.identities[index])
+  )
+    return { ok: false, reason: "unstable" };
+  if (entries === undefined) return { ok: false, reason: "too-large" };
+  return {
+    ok: true,
+    bytes: encodeSecureWorkspaceNativeDirectory(entries),
+    info: { type: "directory", size: Number(after.leaf.size), mtimeMs: Number(after.leaf.mtimeMs) },
+  };
+}
+
 function decodeContainedText(file: ContainedFileResult, snapshot: boolean): ContainedTextResult {
   if (!file.ok) return file;
   try {
@@ -422,10 +497,10 @@ interface ContainedReadOptions {
   readonly snapshot: boolean;
 }
 
-function allowedContainedPath(request: SecureWorkspaceTextReadRequest): boolean {
+function allowedContainedPath(request: SecureWorkspaceTextReadRequest, allowRoot = false): boolean {
   const path = request.relativePath;
   return (
-    isSecureWorkspaceTextRelativePath(path) &&
+    (path === "" ? allowRoot : isSecureWorkspaceTextRelativePath(path)) &&
     isSecureWorkspaceNativeRelativePath(path) &&
     !deniedFor(request, path)
   );
@@ -563,7 +638,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   ): Promise<SecureWorkspaceNativeBytesResult> {
     const material = await resolveVerifiedReadMaterial(this.deps, request.runId);
     if (!material.ok) return material;
-    if (!this.supportsNativeOperation(operation, material.verifiedArtifact))
+    if (!this.supportsNativeOperation(material.verifiedArtifact))
       return { ok: false, reason: "native-io-unavailable" };
     if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
     if (request.isCurrent?.() === false) return { ok: false, reason: "denied" };
@@ -586,15 +661,10 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     }
   }
 
-  private supportsNativeOperation(
-    operation: SecureWorkspaceNativeOperation,
-    artifact: SecureWorkspaceTextReadArtifact,
-  ): boolean {
+  private supportsNativeOperation(artifact: SecureWorkspaceTextReadArtifact): boolean {
     return (
       artifact.nativeProtocol === "KSR3/KSS3" ||
-      (operation !== "list" &&
-        this.deps.allowContainedReadOnLaunchRefusal === true &&
-        artifact.target === "win32-x64")
+      (this.deps.allowContainedReadOnLaunchRefusal === true && artifact.target === "win32-x64")
     );
   }
 
@@ -631,8 +701,8 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     verified: SecureWorkspaceTextReadArtifact,
     unavailable: WindowsReaderFallback,
   ): Promise<SecureWorkspaceNativeBytesResult> {
-    if (operation === "list") return { ok: false, reason: "native-io-unavailable" };
-    if (!allowedContainedPath(request)) return { ok: false, reason: "denied" };
+    if (!allowedContainedPath(request, operation === "list"))
+      return { ok: false, reason: "denied" };
     const checked = await resolveTextReader(this.deps, signal);
     if (checked === undefined || checked === "missing")
       return { ok: false, reason: "artifact-unverified" };
@@ -648,21 +718,24 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     };
     let result: SecureWorkspaceNativeBytesResult;
     try {
-      const file = await readContainedDescriptor(input);
-      result = await this.finishContainedFile(request, operation, signal, root, file);
+      const data =
+        operation === "list"
+          ? readContainedDirectory(root, request.relativePath)
+          : await readContainedDescriptor(input);
+      result = await this.finishContainedNative(request, operation, signal, root, data);
     } catch (cause) {
       result = descriptorFailure(cause);
     }
-    recordContainedRead(input, result, operation === "read" ? "BYTES" : "STAT");
+    recordContainedRead(input, result, CONTAINED_NATIVE_LOG_OPERATION[operation]);
     return result;
   }
 
-  private async finishContainedFile(
+  private async finishContainedNative(
     request: SecureWorkspaceNativeBytesRequest,
-    operation: "read" | "stat",
+    operation: SecureWorkspaceNativeOperation,
     signal: AbortSignal,
     root: string,
-    file: ContainedFileResult,
+    file: ContainedBytesResult,
   ): Promise<SecureWorkspaceNativeBytesResult> {
     if (!file.ok) return file;
     try {
@@ -1280,13 +1353,15 @@ function validNativeContent(
   return decoded.bytes.byteLength === size;
 }
 
+const CONTAINED_NATIVE_LOG_OPERATION = { read: "BYTES", stat: "STAT", list: "LIST" } as const;
+
 function containedFileRange(
-  operation: "read" | "stat",
+  operation: SecureWorkspaceNativeOperation,
   bytes: Buffer,
   range: SecureWorkspaceNativeBytesRequest["range"],
 ): Buffer {
   if (operation === "stat") return bytes.subarray(0, 0);
-  if (range === undefined) return bytes;
+  if (operation === "list" || range === undefined) return bytes;
   return bytes.subarray(range.offset, range.offset + range.length);
 }
 

@@ -394,8 +394,11 @@ Text snapshots retain the descriptor's size and modification time. A definitive 
 refusal, an eligible creation refusal from the probe, or a waiting probe also admits regular-file
 metadata and raw bytes within the same full-file size limit.
 These calls use the same verified descriptor and recheck the run before returning results.
-Directory listing still requires the native protocol: Node's directory stream exposes no opened
-directory identity for the post-open check. The run's platform and permission controls still apply.
+The same fallback permits bounded directory listings. It compares bigint identifiers and times
+for the directory and every parent up to the canonical workspace root before and after the
+listing. Node's directory stream exposes no opened directory identity. A folder exchanged and
+restored wholly during that interval can expose foreign names, and any later file read still
+has to prove the file on its own descriptor before releasing content.
 
 ### D6 — OpenCode is mandatory and remains behind Keiko
 
