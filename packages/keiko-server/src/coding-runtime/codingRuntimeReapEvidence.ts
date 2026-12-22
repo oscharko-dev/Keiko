@@ -17,16 +17,20 @@ export interface RuntimeCleanupContext {
   readonly diagnostics?: ServerDiagnosticSink | undefined;
 }
 
+// Literal sources keep these closed stages identifiable in a redacted support report.
+const CLEANUP_SOURCES = {
+  "authority-release": { source: "coding-runtime.authority-release" },
+  "codex-dispose": { source: "coding-runtime.codex-dispose" },
+  "lifecycle-dispose": { source: "coding-runtime.lifecycle-dispose" },
+  "windows-reader-stop": { source: "coding-runtime.windows-reader-stop" },
+  "windows-snapshot": { source: "coding-runtime.windows-snapshot" },
+  "windows-tree-stop": { source: "coding-runtime.windows-tree-stop" },
+  "windows-job-capture": { source: "coding-runtime.windows-job-capture" },
+} as const;
+
 export function reportRuntimeCleanupFailure(
   context: RuntimeCleanupContext | undefined,
-  stage:
-    | "authority-release"
-    | "codex-dispose"
-    | "lifecycle-dispose"
-    | "windows-reader-stop"
-    | "windows-snapshot"
-    | "windows-tree-stop"
-    | "windows-job-capture",
+  stage: keyof typeof CLEANUP_SOURCES,
   error: unknown,
 ): void {
   const { errorClass, frames, causeChain } = describeError(error);
@@ -34,7 +38,7 @@ export function reportRuntimeCleanupFailure(
     correlationId: correlationIdOrUnknown(context?.runId),
     timestamp: new Date().toISOString(),
     operation: "coding-runtime.lifecycle",
-    source: `coding-runtime.${stage}`,
+    source: CLEANUP_SOURCES[stage].source,
     errorClass,
     frames,
     causeChain,

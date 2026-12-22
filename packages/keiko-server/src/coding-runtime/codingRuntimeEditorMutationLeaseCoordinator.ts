@@ -183,10 +183,21 @@ function reviewRequirement(
   return guardedLease(request, "requiresReview", undefined, () => port.requiresReview(request));
 }
 
+// Literal sources keep these closed stages identifiable in a redacted support report.
+const LEASE_SOURCES = {
+  guard: { source: "coding-runtime.edit-lease.guard" },
+  matches: { source: "coding-runtime.edit-lease.matches" },
+  requiresReview: { source: "coding-runtime.edit-lease.requiresReview" },
+  claim: { source: "coding-runtime.edit-lease.claim" },
+  effect: { source: "coding-runtime.edit-lease.effect" },
+  complete: { source: "coding-runtime.edit-lease.complete" },
+  reject: { source: "coding-runtime.edit-lease.reject" },
+  discard: { source: "coding-runtime.edit-lease.discard" },
+} as const;
+
 function guardedLease<T>(
   request: Pick<EditIdentity, "runId">,
-  stage:
-    "guard" | "matches" | "requiresReview" | "claim" | "effect" | "complete" | "reject" | "discard",
+  stage: keyof typeof LEASE_SOURCES,
   denied: T,
   perform: () => T,
 ): T {
@@ -200,7 +211,7 @@ function guardedLease<T>(
       correlationId: correlationIdOrUnknown(runId),
       timestamp: new Date().toISOString(),
       operation: "coding-runtime.edit-lease",
-      source: `coding-runtime.edit-lease.${stage}`,
+      source: LEASE_SOURCES[stage].source,
       errorClass,
       frames,
       causeChain,
