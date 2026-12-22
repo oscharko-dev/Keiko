@@ -14,7 +14,7 @@ export class UnavailableHereError extends Error {
 }
 
 /** Outside the grammar this command knows. GitHub may well evaluate it, so nothing failed here. */
-export class UnsupportedExpressionError extends UnavailableHereError {
+class UnsupportedExpressionError extends UnavailableHereError {
   constructor(message) {
     super(message);
     this.name = "UnsupportedExpressionError";
