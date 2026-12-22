@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { closeProtectionNotice, fetchProtectionNotice } from "@/lib/api";
+import { closeProtectionNotice, fetchProtectionNotice } from "@/lib/protection-notice-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 

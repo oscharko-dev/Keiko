@@ -105,6 +105,7 @@
 
 /* Under the notice's words, as in the design system; in the details it runs on with the text. */
 .cmpRunStatus > section .cmpProtectionLink {
+  font-size: 12.5px;
   margin-block-start: var(--space-3);
 }
 

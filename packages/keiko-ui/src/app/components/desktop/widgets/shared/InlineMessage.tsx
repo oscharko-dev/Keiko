@@ -18,9 +18,13 @@ interface InlineMessageProps extends Omit<
   readonly title: string;
   readonly body?: ReactNode;
   readonly icon: ReactNode;
+  /**
+   * The level, from the state (design-system/messages.html#mapping): "warn" waits on the person,
+   * "danger" failed, "info" is worth knowing, "hint" is something not set up yet.
+   */
   readonly tone?: "hint" | "info" | "warn" | "danger";
   readonly actions?: ReactNode;
-  /** Inside a window, where width is scarce. */
+  /** `.c-msg--compact`: inside a window, where width is scarce. */
   readonly compact?: boolean;
   /** Announces the title and the body politely, without the controls beside them. */
   readonly announce?: boolean;
