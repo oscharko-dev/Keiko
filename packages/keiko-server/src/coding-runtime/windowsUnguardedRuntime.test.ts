@@ -1351,8 +1351,8 @@ class ProcessTableChild extends EventEmitter {
   public readonly stdio = [this.stdin, this.stdout, this.stderr];
   public readonly kill = vi.fn(() => this.emit("close", null));
   public readonly requests: string[] = [];
-  public readonly self = `${String(this.pid)} ${String(process.pid)} 133000000000000002`;
-  public readonly owner = `${String(process.pid)} 0 133000000000000001`;
+  public readonly self = `${String(this.pid)} ${String(process.pid)} 19700101053000.000002+330`;
+  public readonly owner = `${String(process.pid)} 0 19700101000000.000001+000`;
 
   public constructor(reply: (sequence: number) => void, code: number | null = 0) {
     super();
@@ -1400,9 +1400,9 @@ describe("the production Windows process table", () => {
     const reader = new ProcessTableChild((sequence) => {
       events.push("query");
       const rows = [reader.owner, reader.self];
-      if (sequence <= 2) rows.push(`${String(root.pid)} 1 100`);
+      if (sequence <= 2) rows.push(`${String(root.pid)} 1 20240229233000.999998-060`);
       if (sequence === 2 || sequence === 3)
-        rows.push(`${String(descendant)} ${String(root.pid)} 300`);
+        rows.push(`${String(descendant)} ${String(root.pid)} 20240301013000.999999+060`);
       const output = reader.frame(sequence, rows);
       reader.stdout.write(output.slice(0, -1));
       reader.stdout.write(output.slice(-1));
@@ -1435,17 +1435,18 @@ describe("the production Windows process table", () => {
     expect(createProcess).toHaveBeenCalledOnce();
     expect(createProcess).toHaveBeenCalledWith(
       expect.stringMatching(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/iu),
-      [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        expect.stringContaining("Win32_Process -Property ProcessId,ParentProcessId,CreationDate"),
-      ],
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", "-"],
       expect.objectContaining({ shell: false, windowsHide: true }),
     );
     expect(execute).not.toHaveBeenCalled();
-    expect(reader.requests).toEqual(Array<string>(4).fill("snapshot\n"));
+    const query = reader.requests[0] ?? "";
+    expect(query).toMatch(/^[^\r\n]+\n$/u);
+    expect(query).toContain(
+      "Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate",
+    );
+    expect(query).toContain("Write-Output");
+    expect(query).not.toMatch(/Console|::|\[|\.\w+\s*\(|Invoke-Expression|Read-Host/iu);
+    expect(reader.requests).toEqual(Array<string>(4).fill(query));
     expect(events).toEqual([
       "query",
       "query",
@@ -1456,6 +1457,51 @@ describe("the production Windows process table", () => {
     ]);
     expect(reader.stdin.writableFinished).toBe(true);
     expect(proven).toBe(true);
+  });
+
+  it("normalizes offset and leap-day timestamps without merging adjacent microseconds", async () => {
+    const child = new ProcessTableChild((n) => {
+      const rows = [
+        child.owner,
+        child.self,
+        "0 0 16010101000000.000000+000",
+        `${String(process.pid + 2)} 1 20240229233000.999998-060`,
+        `${String(process.pid + 3)} 1 20240301013000.999999+060`,
+      ];
+      child.stdout.write(child.frame(n, rows));
+    });
+    createProcess.mockReturnValue(child);
+    await expect(windowsUnguardedProcessHost().listProcesses(true)).resolves.toEqual([
+      { pid: process.pid, parentPid: 0, createdAt: "116444736000000010" },
+      { pid: child.pid, parentPid: process.pid, createdAt: "116444736000000020" },
+      { pid: 0, parentPid: 0, createdAt: "0" },
+      { pid: process.pid + 2, parentPid: 1, createdAt: "133537266009999980" },
+      { pid: process.pid + 3, parentPid: 1, createdAt: "133537266009999990" },
+    ]);
+  });
+
+  it.each([
+    "116444736000000010",
+    "16010101000000.000000+001",
+    "99991231235959.999999-001",
+    "19000229000000.000000+000",
+    "20240230000000.000000+000",
+    "20241301000000.000000+000",
+    "20240001000000.000000+000",
+    "20241200000000.000000+000",
+    "20241201240000.000000+000",
+    "20241201006000.000000+000",
+    "20241201000060.000000+000",
+    "20241201000000.12345+000",
+    "20241201000000.123456+***",
+    "20241201000000.1234560000",
+    "20241201000000.123456:000",
+  ])("rejects a live table with an invalid DMTF timestamp %s", async (stamp) => {
+    const child = new ProcessTableChild((n) => {
+      child.stdout.write(child.frame(n, [child.owner, child.self, `0 0 ${stamp}`]));
+    });
+    createProcess.mockReturnValue(child);
+    await expect(windowsUnguardedProcessHost().listProcesses(true)).resolves.toBeUndefined();
   });
 
   it.each([
@@ -1472,7 +1518,7 @@ describe("the production Windows process table", () => {
     [
       "wrong parent",
       (child: ProcessTableChild): string =>
-        child.frame(2, [child.owner, `${String(child.pid)} 0 1`]),
+        child.frame(2, [child.owner, `${String(child.pid)} 0 19700101053000.000002+330`]),
     ],
     [
       "malformed",
@@ -1481,7 +1527,7 @@ describe("the production Windows process table", () => {
     [
       "invalid PID",
       (child: ProcessTableChild): string =>
-        child.frame(2, [child.owner, child.self, "4294967296 1 1"]),
+        child.frame(2, [child.owner, child.self, "4294967296 1 19700101053000.000002+330"]),
     ],
     [
       "invalid time",
@@ -1520,7 +1566,8 @@ describe("the production Windows process table", () => {
     expect(child.kill).toHaveBeenCalledOnce();
     host.releaseProcessTable?.();
     await expect(host.listProcesses(true)).resolves.toHaveLength(2);
-    expect(next.requests).toEqual(["snapshot\n"]);
+    expect(next.requests).toHaveLength(1);
+    expect(next.requests[0]).toBe(child.requests[0]);
   });
 
   it.each(["refused", "deferred error", "delayed close", "throw"] as const)(
@@ -1556,7 +1603,7 @@ describe("the production Windows process table", () => {
     try {
       const root = new FakeChild(process.pid + 2);
       const child = new ProcessTableChild((n) => {
-        const rows = [child.owner, child.self, `${String(root.pid)} 1 100`];
+        const rows = [child.owner, child.self, `${String(root.pid)} 1 20240229233000.999998-060`];
         child.stdout.write(n === 1 ? child.frame(n, rows) : "invalid\r\n");
       });
       child.kill.mockReturnValue(false);

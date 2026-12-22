@@ -16,30 +16,25 @@ type Snapshot = readonly UnguardedProcessEntry[] | undefined;
 const MAX_BYTES = 16 * 1024 * 1024;
 const QUERY_MS = 30_000;
 
-// Keep only the Windows host warm. Each literal request runs CIM again. Framing uses the
-// count before enumeration and the host's own sequence. EOF also stops it if Keiko exits.
-const QUERY = `
-$ErrorActionPreference = 'Stop'
-$sequence = 0
-while ($null -ne ($request = [Console]::In.ReadLine())) {
-  if ($request -cne 'snapshot') { exit 1 }
-  $sequence += 1
-  $rows = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate)
-  $tag = "$sequence $($rows.Count)"
-  [Console]::Out.Write("snapshot $tag|")
-  foreach ($row in $rows) {
-    [Console]::Out.Write("$($row.ProcessId) $($row.ParentProcessId) $($row.CreationDate.ToFileTimeUtc())|")
-  }
-  [Console]::Out.WriteLine("done $tag")
-  $rows = $null
-}
-`;
+// Windows PowerShell 5.1 executes redirected -Command - input one statement at a time.
+// The server alone writes this fixed line. Only the host and its sequence survive the request.
+// Get-WmiObject returns raw DMTF creation times without invoking any methods on Windows.
+const QUERY =
+  [
+    "$ErrorActionPreference = 'Stop'",
+    "$global:keikoSnapshotSequence = 1 + $global:keikoSnapshotSequence",
+    "$rows = @(Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate)",
+    '$tag = "$global:keikoSnapshotSequence $($rows.Count)"',
+    '$lines = foreach ($row in $rows) { "$($row.ProcessId) $($row.ParentProcessId) $($row.CreationDate)" }',
+    'Write-Output ("snapshot $tag|" + ($lines -join "|") + "|done $tag")',
+    "$lines = $rows = $row = $tag = $null",
+  ].join("; ") + "\n";
 
 function startReader(): ChildProcessWithoutNullStreams {
   const root = resolveWindowsSystemDirectory();
   const child = spawn(
     resolveWindowsPowerShellExecutable(),
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", QUERY],
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", "-"],
     {
       cwd: root,
       env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
@@ -52,26 +47,67 @@ function startReader(): ChildProcessWithoutNullStreams {
   return child;
 }
 
-function parseEntry(line: string): UnguardedProcessEntry | undefined {
-  const match = /^(0|[1-9]\d{0,9}) (0|[1-9]\d{0,9}) (0|[1-9]\d{0,18})$/u.exec(line);
+const FILETIME_EPOCH_MS = Date.UTC(1601, 0, 1);
+const FILETIME_LIMIT_MS = Date.UTC(10000, 0, 1);
+
+function calendarSecond(value: string): number | undefined {
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(4, 6));
+  const day = Number(value.slice(6, 8));
+  const hour = Number(value.slice(8, 10));
+  const minute = Number(value.slice(10, 12));
+  const second = Number(value.slice(12, 14));
+  if (year < 1601 || month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59)
+    return undefined;
+  const time = Date.UTC(year, month - 1, day, hour, minute, second);
+  // Date.UTC normalizes impossible dates such as February 30 and day zero.
+  return new Date(time).getUTCDate() === day ? time : undefined;
+}
+
+// DMTF includes the signed offset in minutes and exactly six microsecond digits. Do not
+// round distinct processes to the same millisecond or use the server's own time zone.
+function wmiFileTime(value: string): string | undefined {
+  if (!/^\d{14}\.\d{6}[+-]\d{3}$/u.test(value)) return undefined;
+  const local = calendarSecond(value);
+  if (local === undefined) return undefined;
+  const utc = local - Number(value.slice(21)) * 60_000;
+  if (utc < FILETIME_EPOCH_MS || utc >= FILETIME_LIMIT_MS) return undefined;
+  return String(BigInt(utc - FILETIME_EPOCH_MS) * 10_000n + BigInt(value.slice(15, 21)) * 10n);
+}
+
+function decimalFileTime(value: string): string | undefined {
+  return /^(0|[1-9]\d{0,18})$/u.test(value) && BigInt(value) <= 0x7fffffffffffffffn
+    ? value
+    : undefined;
+}
+
+type ReadTime = (value: string) => string | undefined;
+function parseEntry(line: string, readTime: ReadTime): UnguardedProcessEntry | undefined {
+  const match = /^(0|[1-9]\d{0,9}) (0|[1-9]\d{0,9}) ([\d.+-]{1,25})$/u.exec(line);
   if (!match) return undefined;
-  const [, id, parent, createdAt] = match;
+  const [, id, parent, stamp] = match;
   const pid = Number(id);
   const parentPid = Number(parent);
-  if (pid > 0xffffffff || parentPid > 0xffffffff) return undefined;
-  if (createdAt === undefined || BigInt(createdAt) > 0x7fffffffffffffffn) return undefined;
-  return { pid, parentPid, createdAt };
+  if (pid > 0xffffffff || parentPid > 0xffffffff || stamp === undefined) return undefined;
+  const createdAt = readTime(stamp);
+  return createdAt === undefined ? undefined : { pid, parentPid, createdAt };
+}
+
+// Standalone snapshots already contain decimal FILETIME values. Only the private reader
+// accepts WMI timestamps, and a frame mixing the two formats must never prove cleanup.
+export function parseProcessTable(output: string, separator: "\n" | "|" = "\n"): Snapshot {
+  const body = separator === "|" ? output : output.replaceAll("\r\n", "\n").replace(/\n$/u, "");
+  return parseRows(body, separator, decimalFileTime);
 }
 
 // Reject a damaged row before materializing the rest of a potentially large table.
-export function parseProcessTable(output: string, separator: "\n" | "|" = "\n"): Snapshot {
-  const body = separator === "|" ? output : output.replaceAll("\r\n", "\n").replace(/\n$/u, "");
+function parseRows(body: string, separator: "\n" | "|", readTime: ReadTime): Snapshot {
   const text = body + separator;
   const entries = new Map<number, UnguardedProcessEntry>();
   let start = 0;
   while (start < text.length) {
     const end = text.indexOf(separator, start);
-    const entry = parseEntry(text.slice(start, end));
+    const entry = parseEntry(text.slice(start, end), readTime);
     if (!entry || entries.has(entry.pid)) return undefined;
     entries.set(entry.pid, entry);
     start = end + 1;
@@ -84,7 +120,7 @@ function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined
   const start = text.indexOf("|");
   const end = text.lastIndexOf("|");
   if (start < 0 || end <= start) return undefined;
-  const entries = parseProcessTable(text.slice(start + 1, end), "|");
+  const entries = parseRows(text.slice(start + 1, end), "|", wmiFileTime);
   if (!entries?.some((row) => row.pid === process.pid)) return undefined;
   if (!entries.some((row) => row.pid === reader && row.parentPid === process.pid)) return undefined;
   const tag = `${String(sequence)} ${String(entries.length)}`;
@@ -145,8 +181,8 @@ export class WindowsProcessTable {
           chunks: [],
           size: 0,
         };
-        if (final) child.stdin.end("snapshot\n");
-        else child.stdin.write("snapshot\n");
+        if (final) child.stdin.end(QUERY);
+        else child.stdin.write(QUERY);
       });
       return rows;
     } finally {

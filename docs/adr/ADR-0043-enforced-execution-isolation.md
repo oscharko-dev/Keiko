@@ -1480,10 +1480,13 @@ runtime exit code. Explicit recovery can request another observation. A malforme
 live supervisor never qualifies for this path.
 
 The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
-every snapshot can consume the shutdown budget before the final query runs. Each request asks
-for a fresh CIM process table. Only the fixed snapshot request crosses stdin. The reader accepts
-no application commands. It checks sequence, count and process identities and requires a complete
-final response and a clean reader exit. A failed reader belongs to the server, outside the
+every snapshot can consume the shutdown budget before the final query runs. Each request sends
+the same server-owned line to Windows PowerShell 5.1 over a private stdin pipe. No workspace,
+model or user data enters the command. The host increments its sequence, obtains a fresh table
+with `Get-WmiObject` and emits one plain text frame with `Write-Output`. The query makes no
+.NET method calls. Keiko validates the WMI calendar and UTC offset and converts each creation
+time to decimal FILETIME ticks, preserving microsecond precision. It checks sequence, count
+and process identities and requires a complete final response and a clean reader exit. A failed reader belongs to the server, outside the
 runtime's descendant tree. No replacement or positive cleanup receipt is possible until the
 reader closes. A refused launch without a process ID creates no such obligation. Missing
 evidence still requires recovery. The graceful and forced shutdown deadlines are unchanged.
