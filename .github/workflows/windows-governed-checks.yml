@@ -38,3 +38,12 @@ jobs:
         if: ${{ !cancelled() }}
         shell: powershell
         run: ./scripts/testing/run-windows-suite-as-standard-account.ps1 -Suite packages/keiko-security/src/windows-constrained-language.windows.real.test.ts
+      - name: Negative control, a green report with an error beside it must fail
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $refused = $false
+          try { ./scripts/testing/run-windows-suite-as-standard-account.ps1 -Suite packages/keiko-security/src/lab-negative.test.ts }
+          catch { $refused = $true; "refused: $($_.Exception.Message)" }
+          if (!$refused) { throw 'the wrapper accepted a failed run' }
+          exit 0
