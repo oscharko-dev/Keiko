@@ -189,17 +189,30 @@ describe("CodingRuntimeEditRefusalStreaks", () => {
   });
 
   it.each(["EDIT_WRITE_NOT_APPLIED", "EDIT_WRITE_ROLLED_BACK"])(
-    "neither escalates nor resets a previous policy refusal on %s",
+    "neither escalates nor resets the streak for %s with a confirmed sharing lock",
     (code) => {
       const streaks = new CodingRuntimeEditRefusalStreaks();
       observeTimes(streaks, refused("OUT_OF_SCOPE"), 2);
-      observeTimes(streaks, refused(code), REPAIRABLE_EDIT_REFUSAL_BOUND);
+      observeTimes(
+        streaks,
+        { kind: "refused", reasonCode: code, confirmedSharingLock: true },
+        REPAIRABLE_EDIT_REFUSAL_BOUND,
+      );
       expect(streaks.escalation(RUN_ID)).toBeUndefined();
       expect(streaks.observe(RUN_ID, refused("OUT_OF_SCOPE"))).toMatchObject({
         reasonCode: "OUT_OF_SCOPE",
         refusalCount: 3,
         unrepairableCount: 3,
       });
+    },
+  );
+
+  it.each(["EDIT_WRITE_NOT_APPLIED", "EDIT_WRITE_ROLLED_BACK"])(
+    "counts %s when there is no evidence of a sharing lock",
+    (code) => {
+      const streaks = new CodingRuntimeEditRefusalStreaks();
+      const answered = observeTimes(streaks, refused(code), UNREPAIRABLE_EDIT_REFUSAL_BOUND);
+      expect(answered.at(-1)).toMatchObject({ reasonCode: code, failureCode: "edits-blocked" });
     },
   );
 

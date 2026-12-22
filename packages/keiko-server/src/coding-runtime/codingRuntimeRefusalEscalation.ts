@@ -224,15 +224,19 @@ export interface EditRefusalClassification extends EditRefusalKind {
 }
 
 /**
- * A cancellation during preparation, a cancelled read or a verified no-write or rollback says nothing about
- * the model's edit. Keep the answer visible without consuming a retry or resetting the streak.
+ * A confirmed sharing lock or cancellation can leave the files unchanged without saying anything
+ * about the proposed edit. Keep the answer visible without consuming or resetting the streak.
  */
 export function isUncountedEditRefusal(
-  cause: EditRefusalCause & { readonly reasonCode?: string },
+  cause: EditRefusalCause & {
+    readonly reasonCode?: string;
+    readonly confirmedSharingLock?: true | undefined;
+  },
 ): boolean {
   return (
-    cause.reasonCode === "EDIT_WRITE_NOT_APPLIED" ||
-    cause.reasonCode === "EDIT_WRITE_ROLLED_BACK" ||
+    (cause.confirmedSharingLock === true &&
+      (cause.reasonCode === "EDIT_WRITE_NOT_APPLIED" ||
+        cause.reasonCode === "EDIT_WRITE_ROLLED_BACK")) ||
     cause.reasonCode === "EDIT_CANCELLED_ROLLED_BACK" ||
     cause.readReason === "cancelled" ||
     (cause.prepareCause !== undefined && PREPARE_CAUSE_COUNTING[cause.prepareCause] === "uncounted")

@@ -151,6 +151,7 @@ export type CodingToolEditOutcome =
       readonly reasonCode: string;
       readonly prepareCause?: EditPrepareCause | undefined;
       readonly readReason?: EditReadReason | undefined;
+      readonly confirmedSharingLock?: true | undefined;
     };
 
 /** Actual reasons a governed verifier could not execute, never inferred from model prose. */

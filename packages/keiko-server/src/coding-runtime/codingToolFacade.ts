@@ -527,10 +527,11 @@ function returnedEditReason(
 
 function bodyFreeEditRefusalCause(
   cause: EditRefusalCause | undefined,
-): Pick<EditRefusalCause, "prepareCause" | "readReason"> {
+): Omit<Extract<CodingToolEditOutcome, { kind: "refused" }>, "kind" | "reasonCode"> {
   return {
     ...(cause?.prepareCause === undefined ? {} : { prepareCause: cause.prepareCause }),
     ...(cause?.readReason === undefined ? {} : { readReason: cause.readReason }),
+    ...(cause?.windowsSharingPath === undefined ? {} : { confirmedSharingLock: true }),
   };
 }
 
