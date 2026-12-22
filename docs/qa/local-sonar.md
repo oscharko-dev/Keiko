@@ -243,11 +243,20 @@ complete substitute: SonarCloud's `shelldre:S7679` (bind a positional parameter 
 `shelldre:S7688` (`[[` over `[`) have no shellcheck equivalent, so review changed shell by hand
 against those two as well.
 
+**It cannot measure whole rule families.** SonarCloud's "Sonar way comprehensive" activates rules
+this server has no analyzer for: PowerShell, GitHub Actions, shell and Docker Compose. It also runs
+the taint analysis (`jssecurity` / `tssecurity`, for example `S8707`, a path built from a command
+line argument), more Docker, secrets and Python rules, and a newer JavaScript analyzer (`S7757` also
+reports a static value assigned in a constructor after other statements, which this server misses).
+PR #4923 passed this scan and SonarCloud reported 27 findings of these kinds. Every report therefore
+names what it did not measure. For a changed file of these kinds, only SonarCloud answers.
+
 **It is not the full analysis.** The complete verdict stays with SonarCloud on `dev` after
 integration ([`local-gates.md`](local-gates.md)). These things differ by construction:
 
 - the quality **profile** is SonarQube's built-in "Sonar way comprehensive", the one SonarCloud
-  applies to this project for JavaScript, TypeScript, CSS, JSON and YAML. A fresh SonarQube defaults
+  applies to this project. The runner selects it for JavaScript, TypeScript, CSS, JSON, YAML, Docker,
+  Python, HTML, XML, text and secrets. A fresh SonarQube defaults
   to the smaller "Sonar way core", which leaves `S9381` and `S9382` inactive, so `run-sonar.sh`
   selects comprehensive on every run and fails closed if the image lacks it. A built-in profile
   changes with its analyzer, so the pinned image's and SonarCloud's can differ: SonarCloud dropped
