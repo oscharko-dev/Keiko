@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   GitChangedFile,
@@ -22,9 +22,9 @@ import {
   type CodingWorkbenchChangesClient,
   type UseCodingWorkbenchChangesInput,
 } from "@/lib/useCodingWorkbenchChanges";
-import { CodingWorkbenchChangesView, CodingWorkbenchReview } from "./CodingWorkbenchChanges";
+import { CodingWorkbenchChangesView, WorkbenchReviewLayer } from "./CodingWorkbenchChanges";
 import { useModalInteractionLockState } from "../../hooks/useModalInteractionLock";
-import { WorkbenchReviewHandoff, useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
+import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import { resetRememberedChangesSplits } from "./useChangesSplit";
@@ -158,19 +158,23 @@ function renderChanges(
 function ReviewPanelWithComposer({
   changesClient,
   addReference,
+  changeSignal = null,
+  scope = ROOT,
 }: {
   readonly changesClient: CodingWorkbenchChangesClient;
-  readonly addReference: (references: string) => void;
+  readonly addReference: ((references: string) => void) | null;
+  readonly changeSignal?: string | null;
+  readonly scope?: string;
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const locked = useModalInteractionLockState();
   const close = (): void => setOpen(false);
-  const handoff = useWorkbenchReviewHandoff(ROOT, open, close);
+  const handoff = useWorkbenchReviewHandoff(scope, open, close);
   const changes = useCodingWorkbenchChanges({
     root: ROOT,
     runRoot: ROOT,
     runId: "run-2482",
-    changeSignal: null,
+    changeSignal,
     bindingPending: false,
     client: changesClient,
   });
@@ -180,17 +184,17 @@ function ReviewPanelWithComposer({
         Review changes
       </button>
       <textarea aria-label="Task instructions" />
-      {open ? (
-        <WorkbenchReviewHandoff.Provider value={handoff}>
-          <CodingWorkbenchReview
-            changes={changes}
-            pairing="paired"
-            onClose={close}
-            returnFocus={() => null}
-            addReferences={(references) => handoff(() => addReference(references))}
-          />
-        </WorkbenchReviewHandoff.Provider>
-      ) : null}
+      <WorkbenchReviewLayer
+        scope={scope}
+        open={open}
+        changes={changes}
+        pairing="paired"
+        close={close}
+        returnFocus={() => null}
+        addLineReference={addReference}
+        handoff={handoff}
+      />
+      <CodingWorkbenchChangesView changes={changes} pairing="paired" hidden={open} />
     </div>
   );
 }
@@ -237,6 +241,106 @@ it("jumps from the compact file selector to a named diff, keeping viewed markers
   expect(review.getAllByRole("combobox", { name: "Changed files" })).toHaveLength(1);
   expect(review.getByRole("combobox", { name: "Changed files" })).toHaveValue("0");
   expect(review.getAllByRole("button", { name: "Go to file" })).toHaveLength(1);
+});
+
+async function openReview(): Promise<ReturnType<typeof within>> {
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const review = within(screen.getByRole("dialog", { name: "Changes" }));
+  await review.findByRole("button", { name: /Comment on line 1 of/u });
+  return review;
+}
+
+it("keeps marked lines when the review closes, and drops them for other work", async () => {
+  const changesClient = client();
+  const addReference = vi.fn();
+  const view = render(
+    <ReviewPanelWithComposer changesClient={changesClient} addReference={addReference} />,
+  );
+  const review = await openReview();
+  fireEvent.click(review.getByRole("button", { name: /Comment on line 1 of/u }));
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  expect((await openReview()).getByRole("button", { name: "Add to draft (1)" })).toBeVisible();
+
+  view.rerender(
+    <ReviewPanelWithComposer
+      changesClient={changesClient}
+      addReference={addReference}
+      scope="another task"
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Add to draft (1)" })).toBeNull();
+  expect(addReference).not.toHaveBeenCalled();
+});
+
+it("keeps marked lines that the composer could not take when the review closed", async () => {
+  const changesClient = client();
+  const addReference = vi.fn();
+  const view = render(
+    <ReviewPanelWithComposer changesClient={changesClient} addReference={addReference} />,
+  );
+  const review = await openReview();
+  fireEvent.click(review.getByRole("button", { name: /Comment on line 1 of/u }));
+  fireEvent.click(review.getByRole("button", { name: "Add to draft (1)" }));
+  view.rerender(<ReviewPanelWithComposer changesClient={changesClient} addReference={null} />);
+  await act(async () => {
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
+  });
+  expect(addReference).not.toHaveBeenCalled();
+
+  view.rerender(
+    <ReviewPanelWithComposer changesClient={changesClient} addReference={addReference} />,
+  );
+  const again = await openReview();
+  fireEvent.click(again.getByRole("button", { name: "Add to draft (1)" }));
+  await waitFor(() => expect(addReference).toHaveBeenCalledOnce());
+
+  expect((await openReview()).queryByRole("button", { name: /Add to draft/u })).toBeNull();
+});
+
+it("drops the viewed marks when the worktree was read again", async () => {
+  const changesClient = client({
+    getStatus: vi.fn(async () => status([changedFile(0), changedFile(1)])),
+  });
+  const panel = (changeSignal: string | null): ReactElement => (
+    <ReviewPanelWithComposer
+      changesClient={changesClient}
+      addReference={vi.fn()}
+      changeSignal={changeSignal}
+    />
+  );
+  const view = render(panel(null));
+  const review = await openReview();
+  fireEvent.click(review.getByRole("button", { name: /^src\/file-001\.ts/u }));
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(2));
+
+  view.rerender(panel("an edit settled"));
+  // The file on screen is the only one the person is looking at now.
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(1));
+  expect(
+    within(review.getByRole("button", { name: /^src\/file-001\.ts/u })).getByText("Viewed"),
+  ).toBeInTheDocument();
+});
+
+it("says in the compact file selector that a bounded list is not complete", async () => {
+  const changesClient = client({ getStatus: vi.fn().mockResolvedValue(boundedStatus(3, 7)) });
+  render(<ReviewPanelWithComposer changesClient={changesClient} addReference={vi.fn()} />);
+  const review = await openReview();
+  expect(
+    review.getByRole("combobox", { name: "Showing 3 of 7 changed files" }),
+  ).toBeInTheDocument();
+});
+
+it("brings the Changes card back as it was left when the review closes", async () => {
+  render(<ReviewPanelWithComposer changesClient={client()} addReference={vi.fn()} />);
+  await expandChanges();
+  await screen.findByRole("button", { name: "Open file diff" });
+  await waitFor(() => expect(document.querySelector("details")).toHaveAttribute("open"));
+  await openReview();
+  expect(document.querySelector("details")).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(document.querySelector("details")).toHaveAttribute("open"));
 });
 
 async function expandChanges(): Promise<void> {

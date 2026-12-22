@@ -33,6 +33,10 @@ import {
   CodingWorkbenchLineCommentProvider,
   type AddLineReference,
 } from "./codingWorkbenchLineComment";
+import {
+  WorkbenchReviewHandoff,
+  type useWorkbenchReviewHandoff,
+} from "./codingWorkbenchReviewHandoff";
 import { PaneResizer } from "../shared/PaneResizer";
 import {
   CHANGES_SPLIT_LARGE_STEP,
@@ -60,7 +64,7 @@ function ReviewDraftActions({
   clear,
 }: {
   readonly references: readonly string[];
-  readonly addReferences: AddLineReference;
+  readonly addReferences: () => void;
   readonly clear: () => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
@@ -69,7 +73,7 @@ function ReviewDraftActions({
       <Button variant="ghost" onClick={clear}>
         {t("codingWorkbench.changes.clearReferences")}
       </Button>
-      <Button onClick={() => addReferences(references.join("\n"))}>
+      <Button onClick={addReferences}>
         {t("codingWorkbench.changes.addReferences", { count: references.length })}
       </Button>
     </div>
@@ -96,14 +100,19 @@ function changedFilesText(count: number, t: CodingWorkbenchTranslate, total = co
 export function CodingWorkbenchChangesView({
   changes,
   pairing,
+  hidden = false,
   focusFallback,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly pairing: CodingWorkbenchPairingState;
+  /** The review shows the same list; the card gives way to it and comes back as it was left. */
+  readonly hidden?: boolean;
   readonly focusFallback?: DiffViewerReturnFocus;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const disclosure = useRef<HTMLDetailsElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  if (hidden) return null;
   if (changes.status === "idle" || changes.status === "loading") return null;
   // #4586 (owner): no "0 changed files" card that opens to say nothing. A revision without changes
   // shows no card; the run's status line and answer say what the run did.
@@ -114,7 +123,13 @@ export function CodingWorkbenchChangesView({
     <details
       ref={disclosure}
       className={styles.cmpChangesDisclosure}
-      onToggle={() => reportClientDiagnostic("[keiko] coding workbench changes disclosure toggled")}
+      open={expanded}
+      onToggle={(event) => {
+        // A card that comes back open toggles on its own; only a person's toggle is an interaction.
+        if (event.currentTarget.open === expanded) return;
+        setExpanded(event.currentTarget.open);
+        reportClientDiagnostic("[keiko] coding workbench changes disclosure toggled");
+      }}
     >
       <summary className={styles.cmpActivitySummary}>
         {changes.status === "ready"
@@ -129,15 +144,44 @@ export function CodingWorkbenchChangesView({
   );
 }
 
+interface ReviewReferences {
+  readonly items: readonly string[];
+  readonly collect: AddLineReference;
+  readonly clear: () => void;
+}
+
+const NO_REFERENCES: readonly string[] = [];
+
+/**
+ * The lines marked in a review, kept for as long as the window shows the same work: closing the
+ * review to look something up must not throw them away. They live outside the review for that.
+ */
+function useReviewReferences(scope: string): ReviewReferences {
+  const [marked, setMarked] = useState({ scope, items: NO_REFERENCES });
+  const items = marked.scope === scope ? marked.items : NO_REFERENCES;
+  return {
+    items,
+    collect: (reference): void =>
+      setMarked((current) => {
+        const known = current.scope === scope ? current.items : NO_REFERENCES;
+        return { scope, items: known.includes(reference) ? known : [...known, reference] };
+      }),
+    clear: (): void => setMarked({ scope, items: NO_REFERENCES }),
+  };
+}
+
 interface CodingWorkbenchReviewProps {
+  readonly references: ReviewReferences;
   readonly onClose: () => void;
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly pairing: CodingWorkbenchPairingState;
   readonly returnFocus: DiffViewerReturnFocus;
-  readonly addReferences?: AddLineReference | null;
+  /** Hands the marked lines to the composer; null while no composer can take them. */
+  readonly addReferences: (() => void) | null;
 }
 
-export function CodingWorkbenchReview({
+function CodingWorkbenchReview({
+  references,
   onClose,
   changes,
   pairing,
@@ -146,15 +190,12 @@ export function CodingWorkbenchReview({
 }: CodingWorkbenchReviewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const title = t("codingWorkbench.changes.title");
-  const [references, setReferences] = useState<readonly string[]>([]);
-  const collect = (reference: string): void =>
-    setReferences((current) => (current.includes(reference) ? current : [...current, reference]));
   const footer =
-    references.length > 0 && addReferences ? (
+    references.items.length > 0 && addReferences ? (
       <ReviewDraftActions
-        references={references}
+        references={references.items}
         addReferences={addReferences}
-        clear={() => setReferences([])}
+        clear={references.clear}
       />
     ) : null;
   return (
@@ -173,7 +214,7 @@ export function CodingWorkbenchReview({
         aria-label={title}
         tabIndex={0}
       >
-        <CodingWorkbenchLineCommentProvider value={addReferences ? collect : null}>
+        <CodingWorkbenchLineCommentProvider value={addReferences ? references.collect : null}>
           <ChangesContent
             changes={changes}
             pairing={pairing}
@@ -184,6 +225,55 @@ export function CodingWorkbenchReview({
         </CodingWorkbenchLineCommentProvider>
       </section>
     </ViewerDialog>
+  );
+}
+
+interface WorkbenchReviewLayerProps {
+  /** What the review shows; marked lines belong to it and wait until they are handed over. */
+  readonly scope: string;
+  readonly open: boolean;
+  readonly pairing: CodingWorkbenchPairingState;
+  readonly changes: UseCodingWorkbenchChangesResult;
+  readonly close: () => void;
+  readonly returnFocus: DiffViewerReturnFocus;
+  readonly addLineReference: AddLineReference | null;
+  readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
+}
+
+export function WorkbenchReviewLayer({
+  scope,
+  open,
+  pairing,
+  changes,
+  close,
+  returnFocus,
+  addLineReference,
+  handoff,
+}: WorkbenchReviewLayerProps): ReactNode {
+  const references = useReviewReferences(scope);
+  // The composer that takes the lines is the one there once the review has closed.
+  const deliver = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    deliver.current = (): void => {
+      if (addLineReference === null || references.items.length === 0) return;
+      addLineReference(references.items.join("\n"));
+      references.clear();
+    };
+  });
+  if (!open) return null;
+  return (
+    <WorkbenchReviewHandoff.Provider value={handoff}>
+      <CodingWorkbenchReview
+        references={references}
+        changes={changes}
+        pairing={pairing}
+        onClose={close}
+        returnFocus={returnFocus}
+        addReferences={
+          addLineReference === null ? null : (): void => handoff(() => deliver.current())
+        }
+      />
+    </WorkbenchReviewHandoff.Provider>
   );
 }
 
@@ -362,7 +452,13 @@ function ChangesLayout(props: ChangesLayoutProps): ReactNode {
           files={changes.files}
           activeIndex={changes.files.findIndex((file) => file.path === changes.selectedPath)}
           className={styles.cmpReviewFileJump}
-          label={t("codingWorkbench.changes.filePicker")}
+          // The list with its title gives way to this picker when narrow, so a shortened list says
+          // so here as well.
+          label={
+            changes.totalFiles > changes.files.length
+              ? changedFilesText(changes.files.length, t, changes.totalFiles)
+              : t("codingWorkbench.changes.filePicker")
+          }
           submitLabel={t("codingWorkbench.changes.goToFile")}
           onJump={(index): void => {
             const file = changes.files[index];
@@ -421,6 +517,13 @@ function ChangesPaneDivider({
   );
 }
 
+interface ViewedMarks {
+  readonly files: readonly GitChangedFile[] | null;
+  readonly paths: ReadonlySet<string>;
+}
+
+const NO_PATHS: ReadonlySet<string> = new Set();
+
 function useReviewFileNavigation(
   changes: UseCodingWorkbenchChangesResult,
   active: boolean,
@@ -430,15 +533,21 @@ function useReviewFileNavigation(
   readonly selectPath: (path: string) => void;
 } {
   const diff = useRef<HTMLElement>(null);
-  const [viewed, setViewed] = useState<ReadonlySet<string>>(() => new Set());
+  // Every new list says the worktree may have moved, and it names no file's content: a mark made
+  // against an earlier list could cover a change nobody has seen, so it does not outlive its list.
+  const [marks, setMarks] = useState<ViewedMarks>({ files: null, paths: NO_PATHS });
   const [request, setRequest] = useState<string | null>(null);
-  const { selectedPath, diffStatus } = changes;
+  const { files, selectedPath, diffStatus } = changes;
+  const viewed = marks.files === files ? marks.paths : NO_PATHS;
   useEffect(() => {
     if (!active || selectedPath === null || diffStatus !== "ready") return;
-    setViewed((previous) =>
-      previous.has(selectedPath) ? previous : new Set([...previous, selectedPath]),
-    );
-  }, [active, selectedPath, diffStatus]);
+    setMarks((previous) => {
+      const paths = previous.files === files ? previous.paths : NO_PATHS;
+      return paths.has(selectedPath)
+        ? previous
+        : { files, paths: new Set([...paths, selectedPath]) };
+    });
+  }, [active, files, selectedPath, diffStatus]);
   useLayoutEffect(() => {
     if (request === null || request !== selectedPath) return;
     diff.current?.focus({ preventScroll: true });

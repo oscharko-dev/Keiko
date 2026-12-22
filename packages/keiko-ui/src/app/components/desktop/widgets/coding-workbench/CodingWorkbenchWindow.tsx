@@ -45,7 +45,7 @@ import {
 } from "./CodingWorkbenchFrameActions";
 import { TranscriptFind, TranscriptQuery } from "./CodingWorkbenchTranscriptFind";
 import { useWorkbenchStopShortcut } from "./useWorkbenchStopShortcut";
-import { WorkbenchReviewHandoff, useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
+import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 import { CodingWorkbenchToolCheck } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
@@ -226,7 +226,7 @@ import {
 } from "./CodingWorkbenchSetup";
 import {
   CodingWorkbenchChangesView,
-  CodingWorkbenchReview,
+  WorkbenchReviewLayer,
   diffLabels,
   RetryMessage,
   type RetryMessageProps,
@@ -3349,7 +3349,7 @@ function WorkbenchTurnUndo({
     <CodingWorkbenchRevertBar
       revert={revert.revert}
       scope={revert.scope}
-      busy={state.mutation.status === "pending"}
+      busy={state.mutation.status === "pending" || revert.refreshing}
       applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
       sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
       onRevert={(action): void => {
@@ -3358,43 +3358,6 @@ function WorkbenchTurnUndo({
           void actions.revert(action, { runId: run.runId, revision: run.revision });
       }}
     />
-  );
-}
-
-interface WorkbenchReviewLayerProps {
-  readonly open: boolean;
-  readonly pairing: CodingWorkbenchRuntimeState["pairing"];
-  readonly changes: ReturnType<typeof useCodingWorkbenchChanges>;
-  readonly close: () => void;
-  readonly returnFocus: () => HTMLElement | null;
-  readonly addLineReference: AddLineReference | null;
-  readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
-}
-
-function WorkbenchReviewLayer({
-  open,
-  pairing,
-  changes,
-  close,
-  returnFocus,
-  addLineReference,
-  handoff,
-}: WorkbenchReviewLayerProps): ReactNode {
-  if (!open) return null;
-  return (
-    <WorkbenchReviewHandoff.Provider value={handoff}>
-      <CodingWorkbenchReview
-        changes={changes}
-        pairing={pairing}
-        onClose={close}
-        returnFocus={returnFocus}
-        addReferences={
-          addLineReference === null
-            ? null
-            : (references): void => handoff(() => addLineReference(references))
-        }
-      />
-    </WorkbenchReviewHandoff.Provider>
   );
 }
 
@@ -3500,8 +3463,9 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
   const runId = state.run.value?.runId;
   const shownTaskId = history.detail?.task.id;
+  const reviewScope = JSON.stringify([runId, shownTaskId, repositoryRoot, selectedBranch]);
   const reviewHandoff = useWorkbenchReviewHandoff(
-    JSON.stringify([runId, shownTaskId, repositoryRoot, selectedBranch]),
+    reviewScope,
     props.reviewOpen,
     props.onClosePanel,
   );
@@ -3732,6 +3696,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       <div className={styles.session} onKeyDown={stop.onKeyDown}>
         {stop.confirmation}
         <WorkbenchReviewLayer
+          scope={reviewScope}
           open={props.reviewOpen}
           pairing={state.pairing}
           changes={journeyChanges}
@@ -3844,13 +3809,13 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                     {...summaryActions}
                     actions={undo}
                   />
-                  {props.reviewOpen ? null : (
-                    <CodingWorkbenchChangesView
-                      changes={journeyChanges}
-                      pairing={state.pairing}
-                      focusFallback={() => sessionStreamRef.current}
-                    />
-                  )}
+                  <CodingWorkbenchChangesView
+                    key={runId}
+                    changes={journeyChanges}
+                    pairing={state.pairing}
+                    hidden={props.reviewOpen}
+                    focusFallback={() => sessionStreamRef.current}
+                  />
                 </div>
               </>
             )}

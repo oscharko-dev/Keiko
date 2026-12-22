@@ -700,7 +700,7 @@ beforeEach(async () => {
   questionsHookMock.mockReturnValue(EMPTY_QUESTIONS);
   activityHookMock.mockReturnValue(IDLE_ACTIVITY);
   approvalReviewHookMock.mockReturnValue({ status: "idle", review: null, retry: vi.fn() });
-  revertHookMock.mockReset().mockReturnValue({ revert: null });
+  revertHookMock.mockReset().mockReturnValue({ revert: null, refreshing: false });
   inboxHookMock.mockReset().mockReturnValue({ status: "idle", items: [], retry: vi.fn() });
   // The commands listing is read only for a paused run the `/` menu asked about.
   commandsHookMock
@@ -9863,6 +9863,19 @@ describe("messages waiting for the running turn (S07)", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Use the new logger");
     expect(rows[1]).toHaveTextContent("Queued");
+  });
+
+  it("says a waiting message to a screen reader while the Inbox is closed, and once only", () => {
+    waiting([STEERED]);
+    renderWorkbench(runningState());
+    const said = (): number =>
+      screen
+        .getAllByRole("status")
+        .filter((status) => status.textContent === "1 message is waiting for the running task.")
+        .length;
+    expect(said()).toBe(1);
+    openInbox();
+    expect(said()).toBe(1);
   });
 
   it("cancels a waiting message through the window's one mutation queue", async () => {

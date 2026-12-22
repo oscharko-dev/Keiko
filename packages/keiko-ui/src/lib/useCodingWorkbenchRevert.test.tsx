@@ -110,6 +110,38 @@ describe("useCodingWorkbenchRevert", () => {
     expect(getRevertStateMock).toHaveBeenCalledTimes(2);
   });
 
+  // Review of #4923: the undo bar vanished on every revision until the next read landed.
+  it("keeps the last counts, marked as being read again, until the new read lands", async () => {
+    const { result, rerender } = renderHook(
+      (input: UseCodingWorkbenchRevertInput) => useCodingWorkbenchRevert(input),
+      { initialProps: LIVE },
+    );
+    await elapse();
+    expect(result.current.refreshing).toBe(false);
+    const { scope } = result.current;
+
+    getRevertStateMock.mockResolvedValue(active({ ...STATE, fileCount: 3 }));
+    rerender({ ...LIVE, revision: 5 });
+    expect(result.current).toMatchObject({ revert: STATE, refreshing: true });
+    expect(result.current.scope).not.toBe(scope);
+
+    await elapse();
+    expect(result.current).toMatchObject({ revert: { fileCount: 3 }, refreshing: false });
+  });
+
+  it("takes the last counts away when the new read fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { result, rerender } = renderHook(
+      (input: UseCodingWorkbenchRevertInput) => useCodingWorkbenchRevert(input),
+      { initialProps: LIVE },
+    );
+    await elapse();
+    getRevertStateMock.mockRejectedValue(new Error("unreachable"));
+    rerender({ ...LIVE, revision: 5 });
+    await elapse();
+    expect(result.current).toMatchObject({ revert: null, refreshing: false });
+  });
+
   it.each([
     ["an unpaired window", { session: "unpaired" } as const],
     ["a run that offers no undo", { session: "active" } as const],

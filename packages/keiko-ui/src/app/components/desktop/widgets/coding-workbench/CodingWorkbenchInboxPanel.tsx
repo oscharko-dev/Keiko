@@ -90,6 +90,8 @@ function InboxView({ panel, inbox, available, children }: InboxViewProps): React
   const emptyLabel = inbox.status === "ready" ? "codingWorkbench.inbox.empty" : pendingLabel;
   return (
     <>
+      {/* The composer's notice is a button; what arrives while the Inbox is closed is said here. */}
+      <output className="sr-only">{hasUpdate && !panel.open ? text : ""}</output>
       {hasUpdate ? (
         <Button variant="ghost" size="sm" onClick={panel.onOpen}>
           {text}
