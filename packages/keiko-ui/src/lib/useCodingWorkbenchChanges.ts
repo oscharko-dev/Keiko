@@ -283,7 +283,8 @@ function useSelectedDiff(input: {
     void client.getDiff(root, path).then(
       (response) => {
         if (cancelled) return;
-        if (!response.available) setState(unavailable("unavailable"));
+        if (!response.available && response.reason !== "timeout")
+          setState(unavailable("unavailable"));
         else setState((current) => ({ ...current, ...diffState(response) }));
       },
       () => {

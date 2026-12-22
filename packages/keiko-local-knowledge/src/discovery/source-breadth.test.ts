@@ -46,9 +46,69 @@ describe("isBroadSourceLocation", () => {
   it("keeps letter case meaningful on Linux", () => {
     expect(isBroadSourceLocation(`${HOME.toUpperCase()}/DESKTOP`, HOME, "linux")).toBe(false);
   });
+
+  it("recognises redirected personal folders, volume roots and other users' homes", () => {
+    for (const [platform, home, paths] of [
+      [
+        "win32",
+        "C:\\Users\\Ada",
+        [
+          "c:\\USERS\\ada\\OneDrive\\Desktop",
+          "C:/Users/ADA/OneDrive - Engineering/Documents/",
+          "C:\\Users\\Grace",
+          "D:\\Users\\Grace",
+          "\\\\files\\share\\",
+        ],
+      ],
+      [
+        "darwin",
+        HOME,
+        [
+          "/Users/grace",
+          "/Users/ada/Library/Mobile Documents/com~apple~CloudDocs",
+          "/Users/ada/Library/Mobile Documents/com~apple~CloudDocs/Desktop",
+          "/Users/ada/Library/CloudStorage/OneDrive-Work/Documents",
+          "/Users/ada/iCloud Drive/Documents",
+        ],
+      ],
+      ["linux", "/root", ["/home/grace"]],
+      ["linux", "/srv/people/ada", ["/srv/people", "/srv/people/grace"]],
+      [
+        "linux",
+        "/home/ada",
+        ["/home/grace", "/media/Backup", "/media/ada/Backup", "/run/media/ada/Backup", "/mnt/data"],
+      ],
+    ] as const) {
+      for (const path of paths)
+        expect(isBroadSourceLocation(path, home, platform), path).toBe(true);
+    }
+  });
+
+  it("does not mistake similarly named folders or projects inside a broad location for roots", () => {
+    for (const [platform, home, path] of [
+      ["win32", "C:\\Users\\Ada", "C:\\Users\\Ada\\OneDriveTest\\Desktop"],
+      ["win32", "C:\\Users\\Ada", "C:\\Users\\Ada\\OneDrive\\Documents\\Work"],
+      ["darwin", HOME, "/Users/ada/Library/Mobile Documents/com~apple~CloudDocs/Work/Source"],
+      ["darwin", HOME, "/Users/ada/Library/Mobile Documents/com~apple~CloudDocsBackup"],
+      ["darwin", HOME, "/Users/ada/iCloud Drive/Documents/Work"],
+      ["linux", "/root", "/srv"],
+      ["linux", "/home/ada", "/media/ada/Backup/Work"],
+      ["linux", "/home/ada", "/mnt/data/Work"],
+      ["linux", "/home/ada", "/mnt-archive/data"],
+      ["linux", "/home/ada", "/home/ada/onedrive/Desktop"],
+    ] as const) {
+      expect(isBroadSourceLocation(path, home, platform), path).toBe(false);
+    }
+  });
 });
 
 describe("assessSourceBreadth", () => {
+  it("asks by location for a redirected Desktop below the file-count bound", () => {
+    const root = `${HOME}/OneDrive/Desktop`;
+    const breadth = assessSourceBreadth(filesIn(root, 1), folderScope(root), { homeDir: HOME });
+    expect(breadth).toEqual({ broad: true, reason: "location", fileCount: 1, capped: false });
+  });
+
   it("asks first for the Desktop, however few files it holds", () => {
     const root = `${HOME}/Desktop`;
     const breadth = assessSourceBreadth(filesIn(root, 40), folderScope(root), { homeDir: HOME });

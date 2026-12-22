@@ -2532,7 +2532,7 @@ function canonicalFilesWindow(
   // The request carries the normalized `/` spelling while the window keeps the native one (`C:\`
   // on Windows), so the roots are compared by connected-scope identity, not as strings (#4068).
   const requestedIdentity = chatConnectedScopeIdentity(requested);
-  for (const key of ["root", "resolvedRoot"]) {
+  for (const key of ["root", "resolvedRoot", "selectionRoot"]) {
     const value = cfg[key];
     if (
       typeof value === "string" &&

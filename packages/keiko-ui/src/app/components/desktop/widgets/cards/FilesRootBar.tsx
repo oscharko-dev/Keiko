@@ -25,6 +25,7 @@ interface RootPathProps {
   readonly onDraftChange: (value: string) => void;
 }
 interface FilesRootBarProps extends RootControlsProps, RootPathProps {
+  readonly children: ReactNode;
   readonly showNavigation?: boolean;
   readonly onOpen: (value: string) => void;
 }
@@ -128,6 +129,7 @@ function RootPath({ opening, draft, editable, onDraftChange }: RootPathProps): R
 }
 
 export function FilesRootBar({
+  children,
   showNavigation,
   opening,
   navigation,
@@ -154,9 +156,12 @@ export function FilesRootBar({
           if (editable && opening !== true) onOpen(draft);
         }}
       >
-        {showNavigation !== false ? (
-          <RootControls navigation={navigation} canGoUp={canGoUp} onUp={onUp} onRoot={onRoot} />
-        ) : null}
+        <div className={styles.cmpToolbar}>
+          {showNavigation !== false ? (
+            <RootControls navigation={navigation} canGoUp={canGoUp} onUp={onUp} onRoot={onRoot} />
+          ) : null}
+          <div className={styles.cmpFolderActions}>{children}</div>
+        </div>
         <RootPath
           {...(opening === undefined ? {} : { opening })}
           draft={draft}

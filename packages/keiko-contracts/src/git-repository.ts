@@ -78,8 +78,7 @@ export const GIT_UNAVAILABLE_REASONS = [
 ] as const;
 export type GitUnavailableReason = (typeof GIT_UNAVAILABLE_REASONS)[number];
 
-// The wire `reason` shape every git-*.ts response envelope declares: GitUnavailableReason widened
-// with the two failure classes only the route layer can detect (unsafe ownership, a raw git error).
+// Common reasons shared by Git reads, sync and client retry diagnostics.
 export type GitWireUnavailableReason = GitUnavailableReason | "unsafe-repository" | "git-error";
 
 const GIT_WIRE_UNAVAILABLE_REASONS: ReadonlySet<string> = new Set([
@@ -88,19 +87,20 @@ const GIT_WIRE_UNAVAILABLE_REASONS: ReadonlySet<string> = new Set([
   "git-error",
 ]);
 
-// Shared by git-history.ts, git-repository-summary.ts, and git-sync.ts (KEIKO-0310): each of those
-// declares the identical `reason?: GitWireUnavailableReason` field but, until this fix, none of the
-// five validators in this file's territory checked it against the closed union at all.
 export function isGitWireUnavailableReason(value: unknown): value is GitWireUnavailableReason {
   return typeof value === "string" && GIT_WIRE_UNAVAILABLE_REASONS.has(value);
 }
 
-// Shared bound for the free-text `message` field carried by GitHistoryResponse,
-// GitRepositoryStatusResponse, and GitRepositorySummary. The real producer (keiko-server
-// gitRoutes.ts genericUnavailable/unavailableBranchList) only ever assigns short, fixed English
-// sentences (<100 chars); this cap is generous headroom for that, not a measured maximum, so a
-// stricter validator here can never reject the current producer's output while still bounding a
-// field the audit flagged as the one most likely to carry raw, unbounded git error/stderr text.
+/** Read responses distinguish a spent deadline without widening the sync or diagnostic contract. */
+export type GitReadUnavailableReason = GitWireUnavailableReason | "timeout";
+
+function isGitReadUnavailableReason(value: unknown): value is GitReadUnavailableReason {
+  return value === "timeout" || isGitWireUnavailableReason(value);
+}
+
+// Git status, history and summary messages contain short, fixed server explanations.
+// Keep enough room for those while rejecting raw stderr and other unbounded text
+// from non-conforming responses.
 export const GIT_MESSAGE_MAX_CHARS = 1_024 as const;
 
 export function isBoundedGitMessage(value: unknown): boolean {
@@ -153,7 +153,7 @@ export interface GitRepositoryStatusResponse {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly message?: string | undefined;
   readonly branch?: string | undefined;
   readonly detached: boolean;
@@ -195,7 +195,7 @@ export interface GitRepositoryDiffResponse {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly path?: string | undefined;
   readonly scope: GitDiffScope;
   readonly diff: string;
@@ -266,16 +266,17 @@ function validateChange(input: unknown, reasons: string[], index: number): void 
   }
 }
 
-// Fields every unavailable/available envelope in this file's territory shares: a closed-union
-// `reason` and a bounded free-text `message`, both optional (KEIKO-0310).
-function validateWireEnvelopeOptionals(
+// The five read responses share a closed reason and optional repository root.
+// Only status, history and summary also carry a bounded message (KEIKO-0310).
+export function validateGitReadOptionals(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
+  options: { readonly checkMessage: boolean },
 ): void {
-  if (input.reason !== undefined && !isGitWireUnavailableReason(input.reason)) {
+  if (input.reason !== undefined && !isGitReadUnavailableReason(input.reason)) {
     reasons.push("reason invalid");
   }
-  if (input.message !== undefined && !isBoundedGitMessage(input.message)) {
+  if (options.checkMessage && !isBoundedGitMessage(input.message)) {
     reasons.push("message must be a bounded string when present");
   }
   if (input.repositoryRoot !== undefined && !isString(input.repositoryRoot)) {
@@ -283,10 +284,20 @@ function validateWireEnvelopeOptionals(
   }
 }
 
-function validateStatusCounters(input: Readonly<Record<string, unknown>>, reasons: string[]): void {
+/** Status and summary share an optional branch name and three required flags. */
+export function validateGitBranchState(
+  input: Readonly<Record<string, unknown>>,
+  reasons: string[],
+): void {
+  if (input.branch !== undefined && !isString(input.branch)) {
+    reasons.push("branch must be a string when present");
+  }
   if (!isBoolean(input.available)) reasons.push("available must be a boolean");
   if (!isBoolean(input.detached)) reasons.push("detached must be a boolean");
   if (!isBoolean(input.clean)) reasons.push("clean must be a boolean");
+}
+
+function validateStatusCounters(input: Readonly<Record<string, unknown>>, reasons: string[]): void {
   for (const key of [
     "stagedCount",
     "unstagedCount",
@@ -378,10 +389,8 @@ export function validateGitRepositoryStatusResponse(input: unknown): GitReposito
   if (!GIT_REPOSITORY_STATES.includes(input.state as GitRepositoryState)) {
     reasons.push("state invalid");
   }
-  validateWireEnvelopeOptionals(input, reasons);
-  if (input.branch !== undefined && !isString(input.branch)) {
-    reasons.push("branch must be a string when present");
-  }
+  validateGitReadOptionals(input, reasons, { checkMessage: true });
+  validateGitBranchState(input, reasons);
   validateStatusCounters(input, reasons);
   validateChangesArray(input, reasons);
   validateStatusPresentation(input, reasons);
@@ -416,19 +425,6 @@ function validateDiffTruncationConsistency(
   }
 }
 
-function validateDiffOptionalEnvelope(
-  input: Readonly<Record<string, unknown>>,
-  reasons: string[],
-): void {
-  if (input.reason !== undefined && !isGitWireUnavailableReason(input.reason)) {
-    reasons.push("reason invalid");
-  }
-  if (input.repositoryRoot !== undefined && !isString(input.repositoryRoot)) {
-    reasons.push("repositoryRoot must be a string when present");
-  }
-  if (input.path !== undefined && !isString(input.path)) reasons.push("path must be a string");
-}
-
 function validateDiffRequiredFields(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
@@ -445,7 +441,8 @@ function validateDiffEnvelopeFields(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
 ): void {
-  validateDiffOptionalEnvelope(input, reasons);
+  validateGitReadOptionals(input, reasons, { checkMessage: false });
+  if (input.path !== undefined && !isString(input.path)) reasons.push("path must be a string");
   validateDiffRequiredFields(input, reasons);
 }
 
