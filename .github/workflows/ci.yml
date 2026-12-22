@@ -2286,8 +2286,14 @@ jobs:
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # ADR-0182 D8: application control with script rules takes the .NET methods from PowerShell.
         # The real host answers both programs of each check, and the constrained one may never accept
-        # what the full one refuses; every other host skips the suite.
+        # what the full one refuses; every other host skips the suite. The runner's own account is the
+        # built-in Administrator, which gets no ownership answer there, so the next step decides that.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-constrained-language.windows.real.test.ts
+      - name: Verify the same Windows checks as a standard user
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        # As people use Keiko. The script creates the account, and every case must pass, none skipped.
+        shell: powershell
+        run: ./scripts/testing/run-windows-suite-as-standard-account.ps1 -Suite packages/keiko-security/src/windows-constrained-language.windows.real.test.ts
       - name: Verify Windows path and watch pins
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # Each of these pins proves a Windows-only form (letter case, host separators, a watched
