@@ -10,10 +10,11 @@ import { posix, win32 } from "node:path";
 import { hasBuiltKeikoLayout } from "./install-layout.js";
 import type {
   InstallCandidate,
-  InstallInventoryContext,
   InstallInventoryKind,
+  InstallInventoryScope,
   PathRole,
 } from "./install-inventory.js";
+import type { InstallReadFailureLog } from "./install-inventory-failures.js";
 import { nodeSupportOf } from "./node-support.js";
 import { PACKAGE_NAME } from "./portable-shared.js";
 
@@ -50,13 +51,9 @@ function enginesNodeOf(value: unknown): string | undefined {
   return optionalString((value as { readonly node?: unknown }).node);
 }
 
+// Throws a SyntaxError on text that is not JSON; the reader records it as damage.
 function parseManifest(text: string): PackageManifest {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return { kind: "damaged" };
-  }
+  const parsed: unknown = JSON.parse(text);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return { kind: "damaged" };
   }
@@ -69,42 +66,50 @@ function parseManifest(text: string): PackageManifest {
   };
 }
 
-export function readPackageManifest(root: string, platform: NodeJS.Platform): PackageManifest {
+export function readPackageManifest(
+  root: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): PackageManifest {
   const file = pathApiFor(platform).join(root, "package.json");
   try {
     const stat = statSync(file, { throwIfNoEntry: false });
     if (stat === undefined) return { kind: "absent" };
     if (!stat.isFile() || stat.size > MAX_PACKAGE_MANIFEST_BYTES) return { kind: "damaged" };
     return parseManifest(readFileSync(file, "utf8"));
-  } catch {
-    // A manifest that exists but cannot be read (EACCES, EIO) is damage the person must see.
+  } catch (error) {
+    // A manifest that is not JSON, or exists but cannot be read (EACCES, EIO), is damage the
+    // person must see.
+    readFailureLog.record("package-manifest", error);
     return { kind: "damaged" };
   }
 }
 
 // The real path of an existing entry (links resolved), or the path as given.
-export function realPathOrSelf(path: string): string {
+export function realPathOrSelf(path: string, readFailureLog: InstallReadFailureLog): string {
   if (!existsSync(path)) return path;
   try {
     return realpathSync(path);
-  } catch {
+  } catch (error) {
     // An entry that exists but cannot be resolved keeps its own spelling.
+    readFailureLog.record("real-path", error);
     return path;
   }
 }
 
 // Which install a path belongs to, independent of how it is spelled: the real path where it can
 // be resolved, case-folded where the file system folds case.
-export function canonicalIdentity(path: string, platform: NodeJS.Platform): string {
-  const real = realPathOrSelf(path);
-  return foldsCase(platform) ? real.toLowerCase() : real;
+export function canonicalIdentity(path: string, scope: InstallInventoryScope): string {
+  const real = realPathOrSelf(path, scope.readFailureLog);
+  return foldsCase(scope.platform) ? real.toLowerCase() : real;
 }
 
-export function isExistingDirectory(path: string): boolean {
+export function isExistingDirectory(path: string, readFailureLog: InstallReadFailureLog): boolean {
   try {
     return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
-  } catch {
+  } catch (error) {
     // A folder the user may not look into is, for the inventory, a folder that is not there.
+    readFailureLog.record("folder-stat", error);
     return false;
   }
 }
@@ -112,14 +117,14 @@ export function isExistingDirectory(path: string): boolean {
 interface PackageCandidateOptions {
   readonly kind: InstallInventoryKind;
   readonly root: string;
-  readonly context: InstallInventoryContext;
+  readonly context: InstallInventoryScope;
   readonly pathRole?: PathRole | undefined;
 }
 
 function manifestFinding(
   manifest: PackageManifest,
   root: string,
-  context: InstallInventoryContext,
+  context: InstallInventoryScope,
 ): InstallCandidate["finding"] {
   if (manifest.kind === "absent") return "install-incomplete";
   if (manifest.kind === "damaged") return "package-json-damaged";
@@ -137,12 +142,12 @@ function manifestFinding(
 // candidate. The caller has already decided the root is where a Keiko install should be.
 export function packageCandidate(options: PackageCandidateOptions): InstallCandidate {
   const { kind, root, context } = options;
-  const manifest = readPackageManifest(root, context.platform);
+  const manifest = readPackageManifest(root, context.platform, context.readFailureLog);
   return {
     kind,
     version: manifest.kind === "readable" ? manifest.version : undefined,
     location: root,
-    identity: canonicalIdentity(root, context.platform),
+    identity: canonicalIdentity(root, context),
     finding: manifestFinding(manifest, root, context),
     pathRole: options.pathRole,
   };

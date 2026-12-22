@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   defaultInstallInventoryContext,
   type InstallInventoryContext,
+  type InstallInventoryScope,
 } from "./install-inventory.js";
+import { createInstallReadFailureLog } from "./install-inventory-failures.js";
 import {
   MAX_PATH_ENTRIES,
   collectPathCandidates,
@@ -49,14 +51,22 @@ function writeGlobalInstall(prefix: string, version: string): string {
   return shimDir;
 }
 
-function contextWithPath(cwd: string, pathValue: string): InstallInventoryContext {
-  return defaultInstallInventoryContext({
-    cwd,
-    env: { PATH: pathValue },
-    argv: [process.execPath],
-    nodeVersion: "v26.13.1",
-  });
+function scopeOf(context: InstallInventoryContext): InstallInventoryScope {
+  return { ...context, readFailureLog: createInstallReadFailureLog() };
 }
+
+function contextWithPath(cwd: string, pathValue: string): InstallInventoryScope {
+  return scopeOf(
+    defaultInstallInventoryContext({
+      cwd,
+      env: { PATH: pathValue },
+      argv: [process.execPath],
+      nodeVersion: "v26.13.1",
+    }),
+  );
+}
+
+const noFailures = createInstallReadFailureLog();
 
 afterEach(() => {
   for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -136,19 +146,19 @@ describe("parsePathValue on POSIX", () => {
 
 describe("packageRootForShimFolder", () => {
   it("knows the Windows npm global prefix and a project's node_modules\\.bin", () => {
-    expect(packageRootForShimFolder("C:\\Users\\dev\\AppData\\Roaming\\npm", "win32")).toBe(
-      "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@oscharko-dev\\keiko",
-    );
-    expect(packageRootForShimFolder("C:\\work\\app\\node_modules\\.BIN", "win32")).toBe(
+    expect(
+      packageRootForShimFolder("C:\\Users\\dev\\AppData\\Roaming\\npm", "win32", noFailures),
+    ).toBe("C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@oscharko-dev\\keiko");
+    expect(packageRootForShimFolder("C:\\work\\app\\node_modules\\.BIN", "win32", noFailures)).toBe(
       "C:\\work\\app\\node_modules\\@oscharko-dev\\keiko",
     );
   });
 
   it("knows the POSIX global prefix and a project's node_modules/.bin", () => {
-    expect(packageRootForShimFolder("/nonexistent-prefix/bin", "linux")).toBe(
+    expect(packageRootForShimFolder("/nonexistent-prefix/bin", "linux", noFailures)).toBe(
       "/nonexistent-prefix/lib/node_modules/@oscharko-dev/keiko",
     );
-    expect(packageRootForShimFolder("/work/app/node_modules/.bin", "linux")).toBe(
+    expect(packageRootForShimFolder("/work/app/node_modules/.bin", "linux", noFailures)).toBe(
       "/work/app/node_modules/@oscharko-dev/keiko",
     );
   });
@@ -203,6 +213,6 @@ describe("collectPathCandidates", () => {
       argv: [process.execPath],
       nodeVersion: "v26.13.1",
     });
-    expect(collectPathCandidates(context).candidates).toHaveLength(1);
+    expect(collectPathCandidates(scopeOf(context)).candidates).toHaveLength(1);
   });
 });

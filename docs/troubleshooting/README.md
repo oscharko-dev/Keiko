@@ -38,6 +38,9 @@ If the workspace opens on **Connect browser**, see
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).
 
+A `stale launch path detected` warning, or Keiko starting with an older version than the one you
+installed, is covered in [Find out which Keiko runs and which installs are stale](stale-keiko-install.md).
+
 A standalone folder package that does not start, starts without the team's configuration or asks
 for portable setup is covered in
 [Resolve a standalone folder package that does not start or asks for setup](standalone-folder-package.md).

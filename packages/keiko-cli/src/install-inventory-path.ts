@@ -11,11 +11,12 @@ import { existsSync } from "node:fs";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import type {
   InstallCandidate,
-  InstallInventoryContext,
+  InstallInventoryScope,
   InstallInventorySkip,
   InstallSourceResult,
   PathRole,
 } from "./install-inventory.js";
+import type { InstallReadFailureLog } from "./install-inventory-failures.js";
 import {
   canonicalIdentity,
   foldsCase,
@@ -121,29 +122,36 @@ function isNodeModulesBin(folder: string, platform: NodeJS.Platform): boolean {
 }
 
 // Where npm puts the package a shim in `folder` starts. Only these fixed places are looked at.
-export function packageRootForShimFolder(folder: string, platform: NodeJS.Platform): string {
+export function packageRootForShimFolder(
+  folder: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): string {
   const api = pathApiFor(platform);
   if (isNodeModulesBin(folder, platform)) {
     return api.join(api.dirname(folder), "@oscharko-dev", "keiko");
   }
   if (platform === "win32") return api.join(folder, "node_modules", "@oscharko-dev", "keiko");
   // A POSIX global install links `<prefix>/bin/keiko` to the package's own entry.
-  const linked = packageRootOfCliEntry(realPathOrSelf(api.join(folder, "keiko")), platform);
+  const linked = packageRootOfCliEntry(
+    realPathOrSelf(api.join(folder, "keiko"), readFailureLog),
+    platform,
+  );
   return linked ?? api.join(api.dirname(folder), "lib", "node_modules", "@oscharko-dev", "keiko");
 }
 
 function shimCandidate(
   folder: string,
-  context: InstallInventoryContext,
+  context: InstallInventoryScope,
   pathRole: PathRole,
 ): InstallCandidate {
-  const root = packageRootForShimFolder(folder, context.platform);
+  const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
   if (!existsSync(root)) {
     return {
       kind: "path-shim",
       version: undefined,
       location: folder,
-      identity: canonicalIdentity(folder, context.platform),
+      identity: canonicalIdentity(folder, context),
       finding: "layout-unrecognized",
       pathRole,
     };
@@ -156,7 +164,7 @@ function hasShim(folder: string, platform: NodeJS.Platform): boolean {
   return shimNamesFor(platform).some((name) => existsSync(api.join(folder, name)));
 }
 
-export function collectPathCandidates(context: InstallInventoryContext): InstallSourceResult {
+export function collectPathCandidates(context: InstallInventoryScope): InstallSourceResult {
   const parsed = parsePathValue(
     environmentVariableValue(context.env, "PATH", context.platform),
     context.platform,
@@ -164,7 +172,7 @@ export function collectPathCandidates(context: InstallInventoryContext): Install
   const candidates: InstallCandidate[] = [];
   const skipped: InstallInventorySkip[] = [...parsed.skipped];
   for (const { folder } of parsed.folders) {
-    if (!isExistingDirectory(folder)) {
+    if (!isExistingDirectory(folder, context.readFailureLog)) {
       skipped.push(pathSkip("path-entry-missing", folder));
       continue;
     }

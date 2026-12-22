@@ -192,6 +192,20 @@ function skipLine(group: SkipGroup, context: RenderContext): string {
   return `  ${sources.join(" and ")}${where}: ${SKIP_TEXT[skip.reason]}`;
 }
 
+// Places that could not be read, by step and closed kind; never a path or an error message.
+function readFailureLines(inventory: InstallInventory): string[] {
+  const { readFailures } = inventory;
+  if (readFailures.length === 0) return [];
+  const causes = [
+    ...new Set(readFailures.map((failure) => `${failure.step}: ${failure.errorKind}`)),
+  ];
+  const places = readFailures.length === 1 ? "1 place" : `${readFailures.length} places`;
+  return [
+    "",
+    `Could not read ${places} (${causes.join(", ")}). The list above shows what that means for each install.`,
+  ];
+}
+
 export function renderInstallInventory(
   inventory: InstallInventory,
   context: RenderContext,
@@ -207,5 +221,6 @@ export function renderInstallInventory(
     lines.push("", "Not checked:");
     for (const group of groupSkips(inventory.skipped)) lines.push(skipLine(group, context));
   }
+  lines.push(...readFailureLines(inventory));
   return `${lines.join("\n")}\n`;
 }

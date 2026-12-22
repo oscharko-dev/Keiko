@@ -9,7 +9,12 @@ import {
   defaultInstallInventoryContext,
   type InstallInventoryContext,
 } from "./install-inventory.js";
+import {
+  writeDoctorInventoryActivityLog,
+  type DoctorInventoryLogDeps,
+} from "./install-inventory-activity-log.js";
 import { renderInstallInventory } from "./install-inventory-render.js";
+import { cliActivityLogSink } from "./cli-activity-log.js";
 import {
   hasBuiltKeikoLayout,
   localPackageRoot,
@@ -40,6 +45,8 @@ export interface DoctorCliDeps {
   readonly argv?: readonly string[] | undefined;
   // Test seam for the install inventory (home folder, platform, versions); defaults to this process.
   readonly inventory?: Partial<InstallInventoryContext> | undefined;
+  // Test seam for the Activity Log line; defaults to the CLI's log helper and this process.
+  readonly activityLog?: Partial<DoctorInventoryLogDeps> | undefined;
 }
 
 function readVersion(packageJsonPath: string): string | undefined {
@@ -168,13 +175,7 @@ function inventoryContext(env: EnvSource, deps: DoctorCliDeps): InstallInventory
   });
 }
 
-export function runDoctorCli(
-  _args: readonly string[],
-  io: CliIo,
-  env: EnvSource,
-  deps: DoctorCliDeps = {},
-): number {
-  const report = collectDoctorReport(deps);
+function printLaunchReport(io: CliIo, report: DoctorReport): void {
   io.out(`Keiko doctor\n`);
   io.out(`  cwd: ${report.cwd}\n`);
   io.out(`  running version: ${report.runningVersion}\n`);
@@ -187,8 +188,27 @@ export function runDoctorCli(
   } else {
     io.out("\nDiagnosis:\nNo stale-launch mismatch detected.\n\n");
   }
+}
+
+// Doctor has to work on a damaged install, and the log helper loads the server module, which may be
+// exactly what is broken. So the whole report is printed and the exit code fixed first; the log
+// line comes last, and a log that cannot be written changes neither.
+export async function runDoctorCli(
+  _args: readonly string[],
+  io: CliIo,
+  env: EnvSource,
+  deps: DoctorCliDeps = {},
+): Promise<number> {
+  printLaunchReport(io, collectDoctorReport(deps));
   const context = inventoryContext(env, deps);
-  io.out(`${renderInstallInventory(collectInstallInventory(context), context)}\n`);
+  const inventory = collectInstallInventory(context);
+  io.out(`${renderInstallInventory(inventory, context)}\n`);
   io.out(`${process.platform === "win32" ? windowsRemediation() : posixRemediation()}\n`);
-  return 0;
+  const exitCode = 0;
+  await writeDoctorInventoryActivityLog(inventory, {
+    loadSink: cliActivityLogSink,
+    notice: (text) => io.err(text),
+    ...deps.activityLog,
+  });
+  return exitCode;
 }

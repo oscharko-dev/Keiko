@@ -112,9 +112,9 @@ describe("runCli", () => {
     expect(c.out()).toContain("keiko task-workspace");
   });
 
-  it("dispatches the doctor subcommand", () => {
+  it("dispatches the doctor subcommand", async () => {
     const c = makeIo();
-    const code = runCli(["doctor"], c.io);
+    const code = await runCli(["doctor"], c.io);
     expect(code).toBe(0);
     expect(c.out()).toContain("Keiko doctor");
   });

@@ -286,6 +286,17 @@ describe("project and running entry", () => {
     expect(collect(context(cwd)).entries[0]).toMatchObject({ kind: "project-package", reason });
   });
 
+  it("records a manifest that is not JSON as a read failure, and one that is not an object as none", () => {
+    const damaged = makeRoot();
+    writePackage(projectPackageRoot(damaged), { manifest: "{ not json" });
+    expect(collect(context(damaged)).readFailures).toEqual([
+      { step: "package-manifest", errorKind: "validation-failed" },
+    ]);
+    const array = makeRoot();
+    writePackage(projectPackageRoot(array), { manifest: "[]" });
+    expect(collect(context(array)).readFailures).toEqual([]);
+  });
+
   it("does not call a manifest without a name another program", () => {
     const cwd = makeRoot();
     writePackage(projectPackageRoot(cwd), { manifest: '{"version":"1.7.2"}' });
@@ -386,18 +397,26 @@ describe("portable registration", () => {
     const cwd = makeRoot();
     if (mode !== undefined) attestation.mode = mode;
     writeRegistration(stateDirOf(cwd), record);
-    const entry = collect(context(cwd)).entries[0];
+    const inventory = collect(context(cwd));
+    const entry = inventory.entries[0];
     expect(entry).toMatchObject({ kind: "portable-registration", reason });
     expect(entry?.status).toBe(INSTALL_INVENTORY_REASON_STATUS[reason]);
+    expect(inventory.readFailures).toEqual(
+      mode === "throws" ? [{ step: "portable-attestation", errorKind: "read-failed" }] : [],
+    );
   });
 
   it("reports a registration path that is a folder as unreadable, not as a crash", () => {
     const cwd = makeRoot();
     mkdirSync(join(stateDirOf(cwd), "portable-install-state.json"), { recursive: true });
-    expect(collect(context(cwd)).entries[0]).toMatchObject({
+    const inventory = collect(context(cwd));
+    expect(inventory.entries[0]).toMatchObject({
       reason: "portable-registration-unreadable",
       status: "ambiguous",
     });
+    expect(inventory.readFailures.map((failure) => failure.step)).toEqual([
+      "portable-registration",
+    ]);
   });
 });
 
@@ -436,6 +455,18 @@ describe("launcher records", () => {
     expect(collect(context(cwd)).entries).toEqual([
       expect.objectContaining({ kind: "launcher-record", reason, location: path }),
     ]);
+  });
+
+  it("reports a shortcut it cannot read as changed and records the read failure", () => {
+    const cwd = makeRoot();
+    const path = writeLauncher(cwd, undefined);
+    mkdirSync(path);
+    recordLauncher(join(cwd, ".keiko"), path, "launch keiko\n");
+    const inventory = collect(context(cwd));
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({ kind: "launcher-record", reason: "launcher-target-modified" }),
+    ]);
+    expect(inventory.readFailures.map((failure) => failure.step)).toEqual(["launcher-shortcut"]);
   });
 
   it("reports damaged launcher state without crashing", () => {

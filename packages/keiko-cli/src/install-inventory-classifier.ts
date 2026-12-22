@@ -13,7 +13,12 @@ import {
   type InstallCandidate,
   type InstallInventoryContext,
   type InstallInventoryEntry,
+  type InstallInventoryScope,
 } from "./install-inventory.js";
+import {
+  createInstallReadFailureLog,
+  type InstallReadFailure,
+} from "./install-inventory-failures.js";
 import {
   canonicalIdentity,
   foldsCase,
@@ -39,27 +44,27 @@ function isInstalledPackageRoot(folder: string, platform: NodeJS.Platform): bool
 
 function portableCandidate(
   folder: string,
-  context: InstallInventoryContext,
+  context: InstallInventoryScope,
 ): InstallCandidate | undefined {
   const target = targetForHost(context.platform, context.arch);
   if (target === undefined) return undefined;
   const layout = layoutFor(target, folder);
   if (!existsSync(layout.setupManifestPath)) return undefined;
-  const manifest = readPackageManifest(layout.appRoot, context.platform);
+  const manifest = readPackageManifest(layout.appRoot, context.platform, context.readFailureLog);
   return {
     kind: "portable-registration",
     version: manifest.kind === "readable" ? manifest.version : undefined,
     location: layout.installRoot,
-    identity: canonicalIdentity(layout.installRoot, context.platform),
+    identity: canonicalIdentity(layout.installRoot, context),
     finding: manifest.kind === "damaged" ? "package-json-damaged" : undefined,
   };
 }
 
 function checkoutCandidate(
   folder: string,
-  context: InstallInventoryContext,
+  context: InstallInventoryScope,
 ): InstallCandidate | undefined {
-  const manifest = readPackageManifest(folder, context.platform);
+  const manifest = readPackageManifest(folder, context.platform, context.readFailureLog);
   if (manifest.kind !== "readable" || manifest.name !== PACKAGE_NAME) return undefined;
   if (!hasBuiltKeikoLayout(folder)) return undefined;
   return packageCandidate({ kind: "project-build", root: folder, context });
@@ -67,27 +72,27 @@ function checkoutCandidate(
 
 function shimFolderCandidate(
   folder: string,
-  context: InstallInventoryContext,
+  context: InstallInventoryScope,
 ): InstallCandidate | undefined {
   const api = pathApiFor(context.platform);
   const hasShim = shimNamesFor(context.platform).some((name) => existsSync(api.join(folder, name)));
   if (!hasShim) return undefined;
-  const root = packageRootForShimFolder(folder, context.platform);
+  const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
   if (!existsSync(root)) return unrecognized(folder, context);
   return packageCandidate({ kind: "path-shim", root, context });
 }
 
-function unrecognized(folder: string, context: InstallInventoryContext): InstallCandidate {
+function unrecognized(folder: string, context: InstallInventoryScope): InstallCandidate {
   return {
     kind: "path-shim",
     version: undefined,
     location: folder,
-    identity: canonicalIdentity(folder, context.platform),
+    identity: canonicalIdentity(folder, context),
     finding: "layout-unrecognized",
   };
 }
 
-function candidateForFolder(folder: string, context: InstallInventoryContext): InstallCandidate {
+function candidateForFolder(folder: string, context: InstallInventoryScope): InstallCandidate {
   if (isInstalledPackageRoot(folder, context.platform)) {
     return packageCandidate({ kind: "project-package", root: folder, context });
   }
@@ -110,6 +115,11 @@ function candidateForFolder(folder: string, context: InstallInventoryContext): I
   );
 }
 
+// The folder's entry, and the places in it that could not be read.
+export type InstallFolderClassification = InstallInventoryEntry & {
+  readonly readFailures: readonly InstallReadFailure[];
+};
+
 /**
  * Classifies the Keiko install in `folder`. Freshness is judged against `referenceVersion`
  * (by default the running Keiko's version) and the folder's own version: an install is `stale`
@@ -119,10 +129,14 @@ export function classifyInstallFolder(
   folder: string,
   context: InstallInventoryContext,
   referenceVersion: string = context.runningVersion,
-): InstallInventoryEntry {
+): InstallFolderClassification {
+  const scope: InstallInventoryScope = {
+    ...context,
+    readFailureLog: createInstallReadFailureLog(),
+  };
   const candidate = candidateForFolder(
     pathApiFor(context.platform).resolve(context.cwd, folder),
-    context,
+    scope,
   );
   const reference: InstallCandidate = {
     kind: "running-entry",
@@ -131,5 +145,8 @@ export function classifyInstallFolder(
     identity: undefined,
     finding: undefined,
   };
-  return entryFor(candidate, newestComparableVersion([candidate, reference]));
+  return {
+    ...entryFor(candidate, newestComparableVersion([candidate, reference])),
+    readFailures: scope.readFailureLog.failures(),
+  };
 }

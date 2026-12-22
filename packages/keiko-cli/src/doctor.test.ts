@@ -164,11 +164,11 @@ describe("doctor", () => {
     expect(c.err()).toContain("local build");
   });
 
-  it("lists the installs it found, with the home folder shortened", () => {
+  it("lists the installs it found, with the home folder shortened", async () => {
     const root = makeRoot();
     writeInstalledPackage(root);
     const c = makeCapturedIo();
-    const code = runDoctorCli(
+    const code = await runDoctorCli(
       [],
       c.io,
       { PATH: "" },
@@ -190,12 +190,128 @@ describe("doctor", () => {
     expect(out.indexOf("Diagnosis:")).toBeLessThan(out.indexOf("Installs on this computer:"));
   });
 
-  it("prints remediation guidance", () => {
+  it("prints remediation guidance", async () => {
     const root = makeRoot();
     const c = makeCapturedIo();
-    const code = runDoctorCli([], c.io, {}, { cwd: root, argv: [process.execPath] });
+    const code = await runDoctorCli([], c.io, {}, { cwd: root, argv: [process.execPath] });
     expect(code).toBe(0);
     expect(c.out()).toContain("Keiko doctor");
     expect(c.out()).toContain("Diagnosis:");
+  });
+  describe("Activity Log line", () => {
+    function stateRoot(): string {
+      const root = makeRoot();
+      mkdirSync(join(root, ".keiko"));
+      return root;
+    }
+
+    it("prints the whole report and keeps exit code 0 when the log cannot be loaded", async () => {
+      const root = stateRoot();
+      const c = makeCapturedIo();
+      const code = await runDoctorCli(
+        [],
+        c.io,
+        {},
+        {
+          cwd: root,
+          argv: [process.execPath],
+          activityLog: {
+            cwd: root,
+            env: {},
+            loadSink: () => Promise.reject(new Error("server module damaged")),
+          },
+        },
+      );
+      expect(code).toBe(0);
+      expect(c.out()).toContain("Installs on this computer:");
+      expect(c.out()).toContain(
+        process.platform === "win32" ? "Windows remediation:" : "macOS/Linux remediation:",
+      );
+      expect(c.err()).toBe(
+        "keiko doctor: the Activity Log could not be written (read-failed); the report above is complete.\n",
+      );
+    });
+
+    it("keeps exit code 0 when writing the line throws", async () => {
+      const root = stateRoot();
+      const c = makeCapturedIo();
+      const code = await runDoctorCli(
+        [],
+        c.io,
+        {},
+        {
+          cwd: root,
+          argv: [process.execPath],
+          activityLog: {
+            cwd: root,
+            env: {},
+            loadSink: () =>
+              Promise.resolve({
+                write: (): void => {
+                  throw new Error("disk full");
+                },
+              }),
+          },
+        },
+      );
+      expect(code).toBe(0);
+      expect(c.err()).toContain("the report above is complete");
+    });
+
+    it("writes one counts-only line through the log helper when the state folder exists", async () => {
+      const root = stateRoot();
+      writeInstalledPackage(root);
+      const lines: unknown[] = [];
+      const c = makeCapturedIo();
+      await runDoctorCli(
+        [],
+        c.io,
+        { PATH: "" },
+        {
+          cwd: root,
+          argv: [process.execPath],
+          inventory: { home: root },
+          activityLog: {
+            cwd: root,
+            env: {},
+            loadSink: () => Promise.resolve({ write: (event) => void lines.push(event) }),
+          },
+        },
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({
+        op: "cli.doctor.inventory",
+        extra: { projectPackageCount: 1 },
+      });
+      expect(JSON.stringify(lines[0])).not.toContain(root);
+      expect(c.err()).toBe("");
+    });
+
+    it("does not load the log helper or create the state folder when none exists", async () => {
+      const root = makeRoot();
+      let loads = 0;
+      const c = makeCapturedIo();
+      const code = await runDoctorCli(
+        [],
+        c.io,
+        {},
+        {
+          cwd: root,
+          argv: [process.execPath],
+          activityLog: {
+            cwd: root,
+            env: {},
+            loadSink: () => {
+              loads += 1;
+              return Promise.reject(new Error("must not load"));
+            },
+          },
+        },
+      );
+      expect(code).toBe(0);
+      expect(loads).toBe(0);
+      expect(existsSync(join(root, ".keiko"))).toBe(false);
+      expect(c.err()).toBe("");
+    });
   });
 });

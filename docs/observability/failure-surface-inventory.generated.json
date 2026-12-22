@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c66337d6acb5a95da835672bc452f3a6f463a386a4eaddee8595c3da6c1f3cc8"
+    "catalogDigest": "b2781722cc1967b860cd42091995998e5af2292b7aafd1c05e8890be4c512d78"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 853,
-    "proofCount": 879,
-    "resolvedProofCount": 879,
-    "failureClassCount": 453,
+    "operationCount": 854,
+    "proofCount": 880,
+    "resolvedProofCount": 880,
+    "failureClassCount": 454,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -968,6 +968,7 @@
         "cli.audit.completed",
         "cli.audit.failed",
         "cli.audit.started",
+        "cli.doctor.inventory",
         "cli.gateway-service.completed",
         "cli.gateway-service.failed",
         "cli.gateway-service.started",
@@ -1098,6 +1099,7 @@
     "cli-gateway-service": ["runtime-packages.dependency-failure"],
     "provisioned-config-adoption": ["runtime-packages.dependency-failure"],
     "launch-order-fence": ["ui.dependency-failure"],
+    "cli-doctor-inventory": ["runtime-packages.dependency-failure"],
     "cli-install-layout-normalization": ["runtime-packages.dependency-failure"],
     "cli-support-export": ["runtime-packages.dependency-failure"],
     "cli-uninstall": ["runtime-packages.dependency-failure"],
@@ -1741,6 +1743,9 @@
     "cli.audit.completed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
     "cli.audit.failed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
     "cli.audit.started.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
+    "cli.doctor.inventory.counts-only": [
+      "packages/keiko-cli/src/install-inventory.activity-log-proof.test.ts"
+    ],
     "cli.gateway-service.completed.real-sink-line": [
       "packages/keiko-cli/src/gateway-service.test.ts"
     ],

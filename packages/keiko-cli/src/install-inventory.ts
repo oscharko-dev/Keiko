@@ -18,6 +18,11 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/version";
 import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
+import {
+  createInstallReadFailureLog,
+  type InstallReadFailure,
+  type InstallReadFailureLog,
+} from "./install-inventory-failures.js";
 import { collectPathCandidates } from "./install-inventory-path.js";
 import {
   collectLauncherCandidates,
@@ -123,6 +128,8 @@ export interface InstallInventory {
   readonly newestVersion: string | undefined;
   readonly entries: readonly InstallInventoryEntry[];
   readonly skipped: readonly InstallInventorySkip[];
+  // Places that could not be read; the entries and skips above already say what that means.
+  readonly readFailures: readonly InstallReadFailure[];
 }
 
 // What a producer reports before the inventory compares versions.
@@ -151,6 +158,11 @@ export interface InstallInventoryContext {
   readonly home: string;
   readonly nodeVersion: string;
   readonly runningVersion: string;
+}
+
+// One collection: the context plus the log every caught read failure is recorded in.
+export interface InstallInventoryScope extends InstallInventoryContext {
+  readonly readFailureLog: InstallReadFailureLog;
 }
 
 export function defaultInstallInventoryContext(
@@ -255,7 +267,10 @@ export function entryFor(
   };
 }
 
-export function inventoryFrom(results: readonly InstallSourceResult[]): InstallInventory {
+export function inventoryFrom(
+  results: readonly InstallSourceResult[],
+  readFailures: readonly InstallReadFailure[] = [],
+): InstallInventory {
   const merged = mergeByIdentity(results.flatMap((result) => result.candidates));
   const newestVersion = newestComparableVersion(merged.map((item) => item.candidate));
   const entries = merged.map(({ candidate, sources }) =>
@@ -266,15 +281,21 @@ export function inventoryFrom(results: readonly InstallSourceResult[]): InstallI
     newestVersion,
     entries,
     skipped: results.flatMap((result) => result.skipped),
+    readFailures,
   };
 }
 
 export function collectInstallInventory(context: InstallInventoryContext): InstallInventory {
-  return inventoryFrom([
-    collectRunningCandidate(context),
-    collectProjectCandidates(context),
-    collectPathCandidates(context),
-    collectPortableCandidates(context),
-    collectLauncherCandidates(context),
-  ]);
+  const scope: InstallInventoryScope = {
+    ...context,
+    readFailureLog: createInstallReadFailureLog(),
+  };
+  const results = [
+    collectRunningCandidate(scope),
+    collectProjectCandidates(scope),
+    collectPathCandidates(scope),
+    collectPortableCandidates(scope),
+    collectLauncherCandidates(scope),
+  ];
+  return inventoryFrom(results, scope.readFailureLog.failures());
 }

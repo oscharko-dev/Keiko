@@ -31,7 +31,7 @@ function inventory(
   entries: readonly InstallInventoryEntry[],
   skipped: InstallInventory["skipped"] = [],
 ): InstallInventory {
-  return { schemaVersion: 1, newestVersion: "1.7.2", entries, skipped };
+  return { schemaVersion: 1, newestVersion: "1.7.2", entries, skipped, readFailures: [] };
 }
 
 describe("displayLocation", () => {
@@ -134,5 +134,28 @@ describe("text for people", () => {
     );
     expect(text).toContain("version: (not readable)");
     expect(text).not.toContain("location:");
+  });
+
+  it("says how many places could not be read, by step and kind, and nothing when all were read", () => {
+    const base = inventory([entry({})]);
+    expect(renderInstallInventory(base, { home: "/home/dev", platform: "linux" })).not.toContain(
+      "Could not read",
+    );
+    const one = renderInstallInventory(
+      { ...base, readFailures: [{ step: "folder-stat", errorKind: "permission-denied" }] },
+      { home: "/home/dev", platform: "linux" },
+    );
+    expect(one).toContain("Could not read 1 place (folder-stat: permission-denied).");
+    const two = renderInstallInventory(
+      {
+        ...base,
+        readFailures: [
+          { step: "package-manifest", errorKind: "validation-failed" },
+          { step: "package-manifest", errorKind: "validation-failed" },
+        ],
+      },
+      { home: "/home/dev", platform: "linux" },
+    );
+    expect(two).toContain("Could not read 2 places (package-manifest: validation-failed).");
   });
 });

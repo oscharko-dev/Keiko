@@ -69,6 +69,7 @@
   "cli.audit.completed": "runtime-packages",
   "cli.audit.failed": "runtime-packages",
   "cli.audit.started": "runtime-packages",
+  "cli.doctor.inventory": "runtime-packages",
   "cli.gateway-service.completed": "runtime-packages",
   "cli.gateway-service.failed": "runtime-packages",
   "cli.gateway-service.started": "runtime-packages",
