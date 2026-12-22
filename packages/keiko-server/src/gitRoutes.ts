@@ -1371,7 +1371,7 @@ async function runUntrackedDiff(
     ],
     gitProcessOptions(repo, options, options.maxStatusBytes),
   );
-  if (untracked.exitCode !== 0) return untracked;
+  if (untracked.exitCode !== 0 || !hasCleanDiffStatus(untracked)) return failedDiff(untracked);
   if (untracked.truncated) return { ...untracked, exitCode: 1, stdout: "" };
   if (!isExactUntrackedPath(untracked, gitRelativePath)) return original;
   const snapshot = await readContainedUntrackedSnapshot(

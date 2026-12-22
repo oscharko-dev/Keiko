@@ -1738,6 +1738,30 @@ describe("GET /api/git/diff/structured", () => {
       { timedOut: true },
       { aborted: true },
       { stderr: "warning: conversion\nfatal: missing" },
+    ])("rejects unsuccessful untracked discovery with %o", async (failure) => {
+      for (const names of ["", "notes.txt\0"]) {
+        const runner = vi
+          .fn<GitProcessRunner>()
+          .mockResolvedValueOnce(ok(`${root}\n`))
+          .mockResolvedValueOnce(ok(""))
+          .mockResolvedValueOnce({ ...ok(names), ...failure });
+        const path = "root=" + encodeURIComponent(root) + "&path=notes.txt";
+        const result =
+          view === "raw"
+            ? await handleGitDiff(ctx("/api/git/diff?" + path + "&scope=worktree"), deps(runner))
+            : await handleGitStructuredDiff(
+                ctx("/api/git/diff/structured?" + path + "&scope=unstaged"),
+                deps(runner),
+              );
+        expect(runner.mock.calls.at(-1)?.[0]).toContain("ls-files");
+        expect(result.status).toBe(500);
+      }
+    });
+
+    it.each([
+      { timedOut: true },
+      { aborted: true },
+      { stderr: "warning: conversion\nfatal: missing" },
     ])("rejects a zero-exit partial answer with %o", async (failure) => {
       await writeFile(join(root, "notes.txt"), "added\n", "utf8");
       for (const tracked of [true, false]) {
