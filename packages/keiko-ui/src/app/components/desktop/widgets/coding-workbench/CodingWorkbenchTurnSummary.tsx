@@ -407,10 +407,20 @@ function DraftButton({
   );
 }
 
-const RECALLED_TEXT = {
-  passed: "codingWorkbench.turnSummary.checkPassed",
-  failed: "codingWorkbench.turnSummary.checkFailed",
-} as const;
+/** A recalled check knows how it ended, not how many steps it had. */
+function checkResultText(
+  { recalled, passed, failed, unchecked }: TurnVerification,
+  t: ReturnType<typeof useCodingWorkbenchTranslate>,
+): string {
+  if (recalled !== true) {
+    return t("codingWorkbench.turnSummary.checks", { passed, failed, unchecked });
+  }
+  return t(
+    failed > 0
+      ? "codingWorkbench.turnSummary.checkFailed"
+      : "codingWorkbench.turnSummary.checkPassed",
+  );
+}
 
 function TurnCheck({
   check,
@@ -435,9 +445,7 @@ function TurnCheck({
           ? t("codingWorkbench.turnSummary.check")
           : t(`codingWorkbench.verification.verifier.${verifierId}`)}
       </span>
-      {check.recalled === true
-        ? t(failed > 0 ? RECALLED_TEXT.failed : RECALLED_TEXT.passed)
-        : t("codingWorkbench.turnSummary.checks", { passed, failed, unchecked })}
+      {checkResultText(check, t)}
       {unchecked === 0 ? null : <CheckFollowUp check={check} drafts={drafts} />}
     </li>
   );

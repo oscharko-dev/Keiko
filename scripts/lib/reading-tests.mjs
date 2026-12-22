@@ -16,7 +16,7 @@ export const GUARD_FOLDERS = Object.freeze([
 ]);
 
 // A guard that needs a program, or that lives among a package's own tests, says so itself.
-export const MARKED = /^\/\/ quick-check: guard\b/mu;
+const MARKED = /^\/\/ quick-check: guard\b/mu;
 
 const SOCKETS = /^(?:node:)?(?:net|tls|dgram|http|https|http2)$/u;
 const PROCESSES = /^(?:node:)?child_process$/u;
