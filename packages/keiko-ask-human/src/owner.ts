@@ -776,7 +776,6 @@ function closingSettlement(
     : { outcome: "declined", reason: "stopped_asking", settledAt };
 }
 
-/** Ends asking in a run: the open request settles; a run already closed this way is unchanged. */
 /** The run's open request while it is still unsettled. */
 async function readUnsettledOpen(
   deps: Deps,
@@ -786,6 +785,8 @@ async function readUnsettledOpen(
   const open = await deps.store.readRequest(run.openRequestId);
   return open?.settlement === undefined ? open : undefined;
 }
+
+/** Ends asking in a run: the open request settles; a run already closed this way is unchanged. */
 async function closeRun(
   deps: Deps,
   context: AskHumanCallContext,
@@ -795,9 +796,10 @@ async function closeRun(
   const run = (await deps.store.readRun(runKey(context))) ?? freshRun(context);
   if (run.state === "ended" || run.state === state) return { changed: false };
   const settled = await readUnsettledOpen(deps, run);
+  // A failure after the open request was read is logged on that request's lines; each try
+  // starts again from what it read.
+  matched.scope = settled === undefined ? callScope(context) : recordScope(settled, context);
   const settlement = closingSettlement(state, deps.clock.now());
-  // A failure after the open request was read is logged on that request's lines.
-  if (settled !== undefined) matched.scope = recordScope(settled, context);
   const { openRequestId: _closed, ...closedRun } = run;
   const outcome = await deps.store.commit({
     run: runWrite(run, { ...closedRun, revision: run.revision + 1, state }),
