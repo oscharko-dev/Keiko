@@ -42,6 +42,12 @@ describe("ask_human wire contract", () => {
     expect(properties.reference.maxLength).toBe(300);
     expect(properties.options.maxItems).toBe(4);
     expect(properties.options.items.maxLength).toBe(80);
+    // A call that matches the schema is never refused as empty.
+    expect(properties.question.minLength).toBe(1);
+    expect(properties.why.minLength).toBe(1);
+    expect(properties.reference.minLength).toBe(1);
+    expect(properties.options.minItems).toBe(1);
+    expect(properties.options.items.minLength).toBe(1);
     expect(ASK_HUMAN_LIMITS.defaultRequestsPerRun).toBe(20);
     expect(ASK_HUMAN_LIMITS.materialMaxItems).toBe(8);
     expect(ASK_HUMAN_LIMITS.materialMaxBytes).toBe(2 * 1024 * 1024);
@@ -92,9 +98,13 @@ describe("ask_human wire contract", () => {
     expectTypeOf<AskHumanPermissionAnswered["authority"]>().toEqualTypeOf<"none">();
     expectTypeOf<AskHumanPermissionAnswered["permission"]>().toEqualTypeOf<"not_granted">();
     expectTypeOf<AskHumanPermissionAnswered["kind"]>().toEqualTypeOf<"needs_permission">();
-    expectTypeOf<AskHumanAnswered["kind"]>().not.toEqualTypeOf<"needs_permission">();
+    expectTypeOf<Extract<AskHumanAnswered["kind"], "needs_permission">>().toEqualTypeOf<never>();
     type AnswerKeys = keyof AskHumanAnswered | keyof AskHumanPermissionAnswered;
     expectTypeOf<Extract<AnswerKeys, "approved" | "granted" | "allowed">>().toEqualTypeOf<never>();
+    // A permission answer carries no picked option that could read as "yes, go ahead".
+    expectTypeOf<
+      Extract<keyof AskHumanPermissionAnswered["answer"], "option">
+    >().toEqualTypeOf<never>();
   });
 
   it("keeps the structural refusal apart from the closed outcomes", () => {

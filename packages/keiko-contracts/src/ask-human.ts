@@ -53,7 +53,11 @@ export const ASK_HUMAN_TOOL_DESCRIPTION =
   "have (files, Knowledge Pods, retrieval). Ask one specific thing per call and say exactly what you " +
   "need and why. Never ask for passwords, keys or tokens. When the answer arrives, use it and cite it.";
 
-/** The tool's input schema, exactly as #4839 section 1 defines it. */
+/**
+ * The tool's input schema: the fields, kinds and maximum lengths of #4839 section 1, plus
+ * `type: "string"` on `kind` and the minimum lengths the owner enforces, so a call that matches the
+ * schema is never refused as empty. Lengths count code points, as JSON Schema does.
+ */
 export const ASK_HUMAN_INPUT_SCHEMA = {
   type: "object",
   required: ["kind", "question", "why"],
@@ -62,24 +66,29 @@ export const ASK_HUMAN_INPUT_SCHEMA = {
     kind: { type: "string", enum: ASK_HUMAN_KINDS },
     question: {
       type: "string",
+      minLength: 1,
       maxLength: ASK_HUMAN_LIMITS.questionMaxChars,
       description: "One specific thing you need from the person.",
     },
     why: {
       type: "string",
+      minLength: 1,
       maxLength: ASK_HUMAN_LIMITS.whyMaxChars,
       description: "What you tried and why you cannot continue without it.",
     },
     reference: {
       type: "string",
+      minLength: 1,
       maxLength: ASK_HUMAN_LIMITS.referenceMaxChars,
       description: "Optional: package and version, URL, file or error the person should look up.",
     },
     options: {
       type: "array",
+      minItems: 1,
       maxItems: ASK_HUMAN_LIMITS.optionsMaxItems,
-      items: { type: "string", maxLength: ASK_HUMAN_LIMITS.optionMaxChars },
-      description: "Optional: up to 4 short answers the person can pick.",
+      items: { type: "string", minLength: 1, maxLength: ASK_HUMAN_LIMITS.optionMaxChars },
+      description:
+        "Optional: up to 4 short answers the person can pick. Not for needs_permission: a permission is never granted by picking an answer.",
     },
   },
 } as const;
@@ -113,6 +122,10 @@ export const ASK_HUMAN_INPUT_PROBLEMS = [
   "too-many",
   "unknown-field",
   "control-character",
+  /** Text that is not well-formed Unicode (a lone surrogate), which no UTF-8 store keeps. */
+  "malformed-text",
+  /** A field the call's kind does not allow: `options` on `needs_permission`. */
+  "not-for-kind",
 ] as const;
 export type AskHumanInputProblem = (typeof ASK_HUMAN_INPUT_PROBLEMS)[number];
 
@@ -177,10 +190,15 @@ export interface AskHumanPending {
   readonly requestId: string;
 }
 
+/**
+ * The answer to a `needs_permission` request: text and material only. Such a request never offers
+ * options, so no picked answer exists that could be read as consent.
+ */
+export type AskHumanPermissionAnswer = Omit<AskHumanAnswer, "option">;
+
 interface AskHumanAnsweredBase {
   readonly status: "answered";
   readonly requestId: string;
-  readonly answer: AskHumanAnswer;
   /** An answer never grants authority, whatever its text or option says. */
   readonly authority: "none";
   readonly repeat?: true;
@@ -188,11 +206,13 @@ interface AskHumanAnsweredBase {
 
 export interface AskHumanAnswered extends AskHumanAnsweredBase {
   readonly kind: Exclude<AskHumanKind, "needs_permission">;
+  readonly answer: AskHumanAnswer;
 }
 
 /** The answer to a `needs_permission` request: information, never consent. */
 export interface AskHumanPermissionAnswered extends AskHumanAnsweredBase {
   readonly kind: "needs_permission";
+  readonly answer: AskHumanPermissionAnswer;
   readonly permission: "not_granted";
   readonly instruction: typeof ASK_HUMAN_PERMISSION_INSTRUCTION;
 }
