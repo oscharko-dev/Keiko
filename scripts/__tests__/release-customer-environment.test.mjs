@@ -126,7 +126,12 @@ describe("customer environment verdict", () => {
 
   it("runs the same Windows controls in the AppLocker job as the receipts expect", () => {
     const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
-    for (const profile of [windowsProfile, "windows-daily-start", "windows-replaced-programs"]) {
+    for (const profile of [
+      windowsProfile,
+      "windows-daily-start",
+      "windows-publish",
+      "windows-replaced-programs",
+    ]) {
       const [, names] = new RegExp(`'${profile}' = ('.*')`, "u").exec(script);
       const controls = names.split(",").map((name) => name.trim().replaceAll("'", ""));
       expect(controls.toSorted()).toEqual(
@@ -742,6 +747,7 @@ describe("customer environment release workflow", () => {
     expect(Object.entries(JSON.parse(runners))).toEqual([
       ["windows-application-control", "windows-2025"],
       ["windows-daily-start", "windows-2025"],
+      ["windows-publish", "windows-2025"],
       ["macos-seatbelt", "macos-26"],
       ["macos-daily-start", "macos-26"],
       ["workbench-recovery", "macos-26"],

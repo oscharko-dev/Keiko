@@ -26,6 +26,7 @@ const BODY = Object.freeze({
   wrong: "return a * b;",
   repaired: "return a + b;",
 });
+export const REPAIRED = BODY.repaired;
 const TEST_TEXT = [
   'import assert from "node:assert/strict";',
   'import { test } from "node:test";',
@@ -374,7 +375,7 @@ export const withoutPaths = (text) =>
   );
 
 /** What the product told its model about a step; the project behind it is synthetic. */
-function reportAnswer(result, label = "refused step") {
+export function reportAnswer(result, label = "refused step") {
   const text = JSON.stringify(result) ?? "no answer";
   // The path hides what follows it in the same sentence, so the closed words are named on their own.
   const codes = text.match(/\b(?:E[A-Z]{3,15}|[\w-]+\.(?:exe|cmd)|errno:? -?\d+)\b/gu) ?? [];

@@ -168,7 +168,7 @@ const WAYS = [
 ];
 const MAVEN_WAYS = WAYS.filter(({ mode }) => mode === FULL_ACCESS);
 
-function createProject(context, name, addProject) {
+export function createProject(context, name, addProject) {
   const repository = join(dirname(context.repository), name);
   createRepository(repository, `https://code.example.invalid/team/${name}.git`);
   addProject(repository);
@@ -193,7 +193,7 @@ function reportWindow(name, text) {
  * One task in one way of working. `plan` answers the model's part for the folder the task works in;
  * the person allows the project's scripts and approves what they are asked.
  */
-async function runWay(context, session, way, { repository, text, plan, budgetMs }) {
+export async function runWay(context, session, way, { repository, text, plan, budgetMs }) {
   const task = { text, model: CUSTOMER_SHAPE_MODEL, mode: way.mode };
   let root;
   let planned;
@@ -460,7 +460,7 @@ const taskDefect = (name, answer) =>
  * A person can only answer what they see: every button is on the screen, also on a small one. The
  * start alone proves no question that Keiko asks afterwards.
  */
-function buttonsDefect({ name, viewport }, buttons = []) {
+export function buttonsDefect({ name, viewport }, buttons = []) {
   if (viewport !== undefined && buttons.length < 2) return `${name}-buttons-not-measured`;
   return buttons.every(({ inSight }) => inSight) ? undefined : `${name}-button-out-of-sight`;
 }

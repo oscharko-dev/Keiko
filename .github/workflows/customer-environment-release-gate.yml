@@ -31,14 +31,14 @@ permissions: {}
 jobs:
   exercise:
     name: Customer case (${{ matrix.profile }})
-    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","macos-seatbelt":"macos-26","macos-daily-start":"macos-26","workbench-recovery":"macos-26","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
+    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","windows-publish":"windows-2025","macos-seatbelt":"macos-26","macos-daily-start":"macos-26","workbench-recovery":"macos-26","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
     timeout-minutes: 55
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","windows-daily-start","macos-seatbelt","macos-daily-start","workbench-recovery","pod-turns","workbench-memory"]' || format('["{0}"]', inputs.profile)) }}
+        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","windows-daily-start","windows-publish","macos-seatbelt","macos-daily-start","workbench-recovery","pod-turns","workbench-memory"]' || format('["{0}"]', inputs.profile)) }}
     env:
       CUSTOMER_PROFILE: ${{ matrix.profile }}
       STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
@@ -110,7 +110,7 @@ jobs:
         shell: pwsh
         run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Enforce AppLocker and qualify the installed Windows Workbench
-        if: matrix.profile == 'windows-application-control' || matrix.profile == 'windows-daily-start'
+        if: matrix.profile == 'windows-application-control' || matrix.profile == 'windows-daily-start' || matrix.profile == 'windows-publish'
         shell: powershell
         run: |
           $params = @{
@@ -132,6 +132,14 @@ jobs:
           }
           node --expose-gc scripts/testing/release-lab/customer-environment.mjs @argsForCase
           exit $LASTEXITCODE
+      - name: Retain what the window showed
+        if: ${{ !cancelled() && matrix.profile == 'windows-publish' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-${{ inputs.qualify_stage && 'staged' || 'controls' }}-${{ github.run_attempt }}-${{ matrix.profile }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+          retention-days: 7
       - name: Retain the checked profile outcomes
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

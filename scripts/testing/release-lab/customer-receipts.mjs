@@ -40,6 +40,13 @@ export const PROFILES = Object.freeze({
     platform: "win32",
     conditions: { "script-rules": { negative: "browser-not-opened+second-start-refused" } },
   },
+  // The coding task in the window up to its end: the change is committed and pushed to a Git server
+  // that asks for a login, while AppLocker refuses the supervisor.
+  "windows-publish": {
+    negative: { version: "1.7.2", verdict: "publish-full-access-task-unfinished" },
+    positive: "commit-on-server",
+    platform: "win32",
+  },
   // A read-only task and the coding task, both under Seatbelt, without any container program.
   "macos-seatbelt": { reference: "1.7.2", positive: "seatbelt", platform: "darwin" },
   "macos-daily-start": {

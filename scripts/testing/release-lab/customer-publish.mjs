@@ -1,0 +1,190 @@
+// The end of a coding task: the person's change is committed and pushed from the Workbench, in its
+// window, to a Git server that asks for a login. The server decides whether the commit arrived.
+import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
+import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
+import {
+  addCodingProject,
+  CODING_TASK,
+  codingTaskPlan,
+  codingTaskVerdict,
+  closedCode,
+  REPAIRED,
+  reportAnswer,
+  resultCode,
+  runTests,
+  SOURCE,
+  toolCall,
+  withoutPaths,
+} from "./customer-coding-task.mjs";
+import { buttonsDefect, createProject, runWay } from "./customer-replaced-programs.mjs";
+import { ASK_FIRST, FULL_ACCESS, prepareWorkbench } from "./customer-workbench.mjs";
+import { signInToGit, startGitServer } from "./git-server.mjs";
+
+const TASK = `${CODING_TASK} Then commit the change and push it.`;
+const TASK_MS = 480_000;
+const PASSED = "commit-on-server";
+/** Both work in a new worktree, because Keiko never pushes the main branch of a project. */
+const WAYS = [
+  { name: "publish-full-access", worktree: true, mode: FULL_ACCESS, inWindow: true },
+  { name: "publish-ask-first", worktree: true, mode: ASK_FIRST, inWindow: true },
+];
+
+const propose = (name, args) => () => ({ name, arguments: args });
+const execute = (kind) => (proposalId) => ({
+  name: "keiko_git_execute",
+  arguments: { kind, proposalId },
+});
+const MESSAGE = "fix: add the two numbers";
+
+// Each step names what it proves, and `reached` the closed word of Keiko's answer that proves it.
+// Keiko commits only what it tested, so the tests run once more on the staged change.
+const DELIVERY = Object.freeze([
+  {
+    proves: "propose-stage",
+    call: propose("keiko_git_stage", { paths: ["."], unstage: false }),
+    reached: ["ready", "approval-required"],
+  },
+  { proves: "stage", call: execute("stage"), reached: ["succeeded"] },
+  { proves: "staged-test", call: runTests, reached: ["completed"] },
+  {
+    proves: "propose-commit",
+    call: propose("keiko_git_commit", { message: MESSAGE }),
+    reached: ["approval-required"],
+  },
+  { proves: "commit", call: execute("commit"), reached: ["succeeded"] },
+  {
+    proves: "propose-push",
+    call: propose("keiko_git_push", {}),
+    reached: ["push-proposed"],
+  },
+  { proves: "push", call: execute("push"), reached: ["pushed"] },
+]);
+
+/** Keiko answers a Git step in one of three records; only the push calls its state a phase. */
+function gitRecord({ git, verifiedCommit, draftDelivery } = {}) {
+  const { proposalId, reason, phase, status } =
+    git ?? verifiedCommit ?? draftDelivery?.record ?? {};
+  return { proposalId, reason: closedCode(reason), state: closedCode(phase ?? status) };
+}
+
+function deliveryOutcome({ proves, reached }, result) {
+  const { state: recorded, reason = resultCode(result) } = gitRecord(result);
+  const state = recorded ?? closedCode(result?.status) ?? "unreadable";
+  return { proves, state, ...(reason && { reason }), usable: reached.includes(state) };
+}
+
+/** The coding task, and after its last passing test everything until the change is on the server. */
+export function publishPlan(root) {
+  const coding = codingTaskPlan(root);
+  const plan = { coding, results: [], answers: [], next: undefined };
+  let step = 0;
+  const judge = (result) => {
+    const outcome = deliveryOutcome(DELIVERY[step - 1], result);
+    plan.results.push(outcome);
+    plan.answers.push(JSON.stringify(result));
+    if (!outcome.usable) reportAnswer(result);
+    return outcome.usable;
+  };
+  plan.next = (result, request) => {
+    if (step === 0) {
+      const call = coding.next(result, request);
+      if (call !== undefined || codingTaskVerdict(coding.results, root) !== "task-completed")
+        return call;
+    } else if (!judge(result) || step === DELIVERY.length) return undefined;
+    const { call } = DELIVERY[step];
+    step += 1;
+    return toolCall(call(gitRecord(result).proposalId));
+  };
+  return plan;
+}
+
+const git = (root, ...args) =>
+  execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+
+/** What the server holds after the push, compared with the folder the person worked in. */
+export function serverDefect({ root, bare, base }) {
+  const branch = git(root, "symbolic-ref", "--short", "HEAD");
+  const refs = git(bare, "for-each-ref", "--format=%(refname) %(objectname)").split("\n");
+  if (!refs.includes(`refs/heads/main ${base}`)) return "main-branch-changed";
+  const commit = git(root, "rev-parse", "HEAD");
+  if (commit === base || !refs.includes(`refs/heads/${branch} ${commit}`))
+    return "commit-not-on-server";
+  return git(bare, "show", `${commit}:${SOURCE}`).includes(REPAIRED)
+    ? undefined
+    : "other-content-on-server";
+}
+
+/** The first thing that kept the change from the server, or undefined when it is there. */
+export function publishDefect({ coding, results, state, server, buttons }) {
+  if (coding !== "task-completed") return coding;
+  const refused = results.find(({ usable }) => !usable);
+  if (refused !== undefined) return `${refused.proves}-${refused.state}`;
+  if (results.length !== DELIVERY.length) return "delivery-unfinished";
+  if (server !== undefined) return server;
+  if (state !== "succeeded") return `run-${state}`;
+  return buttonsDefect({ name: "publish" }, buttons);
+}
+
+async function publish(context, session, way, server) {
+  const repository = createProject(context, way.name, addCodingProject);
+  const { bare, url } = server.share(repository, way.name);
+  git(repository, "remote", "set-url", "origin", url);
+  const base = git(repository, "rev-parse", "HEAD");
+  let plan;
+  let ended;
+  try {
+    ended = await runWay(context, session, way, {
+      ...{ repository, text: TASK, budgetMs: TASK_MS },
+      plan: (root) => (plan = publishPlan(root)),
+    });
+  } finally {
+    const results = [...(plan?.coding.results ?? []), ...(plan?.results ?? [])];
+    for (const result of results) process.stdout.write(`${JSON.stringify(result)}\n`);
+  }
+  const { root, state, told, buttons } = ended;
+  process.stdout.write(`${way.name}: ${told}\n`);
+  if (holdsLogin(plan.answers, server.login)) return "login-shown-to-model";
+  return publishDefect({
+    ...{ state, buttons, results: plan.results },
+    coding: codingTaskVerdict(plan.coding.results, root),
+    server:
+      plan.results.length === DELIVERY.length ? serverDefect({ root, bare, base }) : undefined,
+  });
+}
+
+/** The person's login belongs to Git and the server; Keiko writes it nowhere. */
+export function holdsLogin(written, { secrets }) {
+  const text = JSON.stringify(written);
+  return secrets.some((secret) => text.includes(secret));
+}
+
+/** The first way that did not end with the commit on the server. */
+export async function qualifyPublish(context) {
+  const folder = join(context.stateDir, "..", "git-server");
+  mkdirSync(folder);
+  const server = await startGitServer(folder);
+  let signOut;
+  try {
+    signOut = signInToGit(folder, server.login);
+    const session = await prepareWorkbench(context);
+    const defects = [];
+    for (const way of WAYS) {
+      const defect = await publish(context, session, way, server).catch((error) => {
+        const reason = withoutPaths(`${error.name} ${error.message.split("\n")[0]}`);
+        process.stdout.write(`${way.name}: ${reason.slice(0, 300)}\n`);
+        return "broke";
+      });
+      process.stdout.write(`${way.name}: ${defect ?? "as expected"}\n`);
+      if (defect !== undefined) defects.push(`${way.name}-${defect}`);
+    }
+    process.stdout.write(`${JSON.stringify({ gitServer: server.facts })}\n`);
+    if (holdsLogin(activityLogLines(context.stateDir), server.login)) return "login-in-log";
+    return defects[0] ?? PASSED;
+  } finally {
+    signOut?.();
+    await server.close();
+  }
+}

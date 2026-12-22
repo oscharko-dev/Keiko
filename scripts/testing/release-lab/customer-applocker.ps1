@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256,
-    [ValidateSet('windows-application-control', 'windows-daily-start', 'windows-replaced-programs')]
+    [ValidateSet('windows-application-control', 'windows-daily-start', 'windows-publish', 'windows-replaced-programs')]
     [string]$CustomerProfile = 'windows-application-control',
     # A measurement instead of the gate's cases: how long the cleanup of a run takes. It may allow
     # the supervisor, by the hash of exactly that file. 'intercepted' also allows it, but Windows
@@ -187,7 +187,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -like '*-programs-allowed') { 30 } else { 12 }) $labShell
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -like '*-programs-allowed' -or $CustomerProfile -eq 'windows-publish') { 30 } else { 12 }) $labShell
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -560,6 +560,7 @@ try {
     $cases = @{
         'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed', 'negative-reader-missing'
         'windows-daily-start' = 'negative', 'negative-script-rules'
+        'windows-publish' = 'negative'
         'windows-replaced-programs' = 'negative'
     }[$CustomerProfile]
     if ($GuardOnly) { $cases = @($cases -like '*-programs-allowed') }

@@ -23,6 +23,7 @@ import {
   releaseIdentity,
 } from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
+import { qualifyPublish } from "./customer-publish.mjs";
 import { qualifyReplacedPrograms } from "./customer-replaced-programs.mjs";
 import {
   qualifyRecovery,
@@ -33,11 +34,13 @@ import {
 const APPLOCKER_PROFILES = new Set([
   "windows-application-control",
   "windows-daily-start",
+  "windows-publish",
   "windows-replaced-programs",
 ]);
 const SCENARIOS = {
   "windows-application-control": qualifyWorkbenchBoundary,
   "windows-daily-start": qualifyDailyStart,
+  "windows-publish": qualifyPublish,
   "windows-replaced-programs": qualifyReplacedPrograms,
   "macos-seatbelt": qualifyWorkbenchBoundary,
   "macos-daily-start": qualifyDailyStart,

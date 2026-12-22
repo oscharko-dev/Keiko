@@ -1,0 +1,198 @@
+import { execFile, execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  holdsLogin,
+  publishDefect,
+  publishPlan,
+  serverDefect,
+} from "../testing/release-lab/customer-publish.mjs";
+import { signInToGit, startGitServer } from "../testing/release-lab/git-server.mjs";
+
+const REPAIRED_SOURCE = "export function sum(a, b) {\n  return a + b;\n}\n";
+let folder;
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "keiko-publish-"));
+});
+afterEach(() => {
+  rmSync(folder, { recursive: true, force: true });
+});
+
+describe("the end of a coding task", () => {
+  const record = (phase, reason) => ({
+    status: "completed",
+    draftDelivery: { status: "recorded", record: { proposalId: "push-1", phase, reason } },
+  });
+  const commit = (status) => ({
+    status: "completed",
+    verifiedCommit: { proposalId: "commit-1", status, reason: "none" },
+  });
+  const stage = (status) => ({
+    status: "completed",
+    git: { kind: "stage", proposalId: "stage-1", status, reason: "none", pathCount: 6 },
+  });
+
+  /** The coding task itself has its own tests; here it is finished, whatever it answered. */
+  function finishedCoding() {
+    mkdirSync(join(folder, "src"));
+    mkdirSync(join(folder, "test"));
+    writeFileSync(join(folder, "src", "sum.js"), REPAIRED_SOURCE);
+    writeFileSync(join(folder, "test", "sum.test.js"), "adds two numbers");
+    const plan = publishPlan(folder);
+    plan.coding.next = () => undefined;
+    plan.coding.results.push({ proves: "passing-test", usable: true });
+    return plan;
+  }
+
+  const request = (call) => JSON.stringify(call);
+
+  it("stages, tests, commits and pushes with the proposals that Keiko named", () => {
+    const plan = finishedCoding();
+    expect(request(plan.next({}))).toContain("keiko_git_stage");
+    expect(request(plan.next(stage("ready")))).toContain("stage-1");
+    expect(request(plan.next(stage("succeeded")))).toContain("keiko_verification");
+    expect(request(plan.next({ status: "completed" }))).toContain("keiko_git_commit");
+    expect(request(plan.next(commit("approval-required")))).toContain("commit-1");
+    expect(request(plan.next(commit("succeeded")))).toContain("keiko_git_push");
+    expect(request(plan.next(record("push-proposed", "approval-required")))).toContain("push-1");
+    expect(plan.next(record("pushed", "completed"))).toBeUndefined();
+    const ended = { coding: "task-completed", results: plan.results, state: "succeeded" };
+    expect(publishDefect(ended)).toBeUndefined();
+    expect(publishDefect({ ...ended, server: "commit-not-on-server" })).toBe(
+      "commit-not-on-server",
+    );
+    expect(publishDefect({ ...ended, state: "failed" })).toBe("run-failed");
+    expect(publishDefect({ ...ended, buttons: [{ button: "Start", inSight: false }] })).toBe(
+      "publish-button-out-of-sight",
+    );
+  });
+
+  it("ends at a push that did not arrive although the tool answers completed", () => {
+    const plan = finishedCoding();
+    const answers = [
+      {},
+      ...[stage("approval-required"), stage("succeeded"), { status: "completed" }],
+      ...[commit("approval-required"), commit("succeeded")],
+      record("push-proposed", "approval-required"),
+    ];
+    for (const answer of answers) expect(plan.next(answer)).toBeDefined();
+    expect(plan.next(record("recovery-required", "authority-denied"))).toBeUndefined();
+    expect(plan.results.at(-1)).toEqual({
+      proves: "push",
+      state: "recovery-required",
+      reason: "authority-denied",
+      usable: false,
+    });
+    const ended = { coding: "task-completed", results: plan.results, state: "succeeded" };
+    expect(publishDefect(ended)).toBe("push-recovery-required");
+    expect(publishDefect({ ...ended, results: plan.results.slice(0, -1) })).toBe(
+      "delivery-unfinished",
+    );
+    expect(publishDefect({ ...ended, coding: "edits-refused" })).toBe("edits-refused");
+  });
+
+  it("names a refused step without a record by its own state", () => {
+    const plan = finishedCoding();
+    plan.next({});
+    expect(plan.next({ status: "failed", reasonCode: "GIT_UNAVAILABLE" })).toBeUndefined();
+    expect(plan.results).toEqual([
+      { proves: "propose-stage", state: "failed", reason: "GIT_UNAVAILABLE", usable: false },
+    ]);
+    const silent = publishPlan(folder);
+    silent.coding.next = () => undefined;
+    silent.coding.results.push({ proves: "passing-test", usable: true });
+    silent.next({});
+    expect(silent.next(undefined)).toBeUndefined();
+    expect(silent.results[0]).toMatchObject({ state: "unreadable", usable: false });
+  });
+
+  it("delivers nothing when the coding task did not reach its end", () => {
+    const plan = publishPlan(folder);
+    plan.coding.next = () => undefined;
+    expect(plan.next({})).toBeUndefined();
+    expect(plan.results).toEqual([]);
+  });
+
+  it("finds a login wherever Keiko wrote it", () => {
+    const login = { secrets: ["pass-1", "Basic abc"] };
+    expect(holdsLogin([{ op: "git.push" }], login)).toBe(false);
+    expect(holdsLogin([{ op: "git.push", extra: { url: "http://a:pass-1@b" } }], login)).toBe(true);
+    expect(holdsLogin(['{"header":"Basic abc"}'], login)).toBe(true);
+  });
+});
+
+describe("the Git server that asks for a login", () => {
+  /** Git as an account with nothing but the settings in `folder`. */
+  const account = (cwd) => ({
+    ...{ cwd, encoding: "utf8" },
+    env: {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      HOME: folder,
+      GIT_CONFIG_GLOBAL: join(folder, "settings"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  });
+  const run = (args, cwd = folder) =>
+    execFileSync("git", args, { ...account(cwd), stdio: "pipe" }).trim();
+  // The server answers in this process, so a push must not hold it up.
+  const pushLater = (args, cwd) => promisify(execFile)("git", args, account(cwd));
+
+  function createProject() {
+    const root = join(folder, "project");
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "sum.js"), "export const sum = 0;\n");
+    run(["init", "--quiet", "--initial-branch=main"], root);
+    commitAll(root, "first");
+    return root;
+  }
+
+  function commitAll(root, message) {
+    run(["add", "."], root);
+    const identity = ["-c", "user.name=Lab", "-c", "user.email=lab@example.invalid"];
+    run([...identity, "commit", "--quiet", "--no-gpg-sign", "-m", message], root);
+  }
+
+  it("takes a push only with the login and says what arrived", async () => {
+    const root = createProject();
+    const base = run(["rev-parse", "HEAD"], root);
+    const server = await startGitServer(join(folder, "server"));
+    try {
+      const { bare, url } = server.share(root, "project");
+      run(["remote", "add", "origin", url], root);
+      run(["switch", "--quiet", "-c", "change"], root);
+      writeFileSync(join(root, "src", "sum.js"), REPAIRED_SOURCE);
+      commitAll(root, "fix: add the two numbers");
+      const place = { root, bare, base };
+      const push = () => pushLater(["push", "--quiet", "origin", "change"], root);
+      await expect(push()).rejects.toThrow();
+      expect(server.facts.pushes).toBe(0);
+      expect(serverDefect(place)).toBe("commit-not-on-server");
+
+      const signOut = signInToGit(folder, server.login, run);
+      await push();
+      expect(server.facts.withoutLogin).toBeGreaterThan(0);
+      expect(server.facts.pushes).toBe(1);
+      expect(serverDefect(place)).toBeUndefined();
+      expect(() => signInToGit(folder, server.login, run)).toThrow("settings of its own");
+      signOut();
+      expect(readFileSync(join(folder, "settings"), "utf8")).not.toContain("credential");
+
+      writeFileSync(join(root, "src", "sum.js"), "export const sum = 1;\n");
+      commitAll(root, "other");
+      expect(serverDefect(place)).toBe("commit-not-on-server");
+      run(["push", "--quiet", bare, "change"], root);
+      expect(serverDefect(place)).toBe("other-content-on-server");
+      run(["push", "--quiet", bare, "change:main"], root);
+      expect(serverDefect(place)).toBe("main-branch-changed");
+    } finally {
+      await server.close();
+    }
+  });
+});
