@@ -11,10 +11,10 @@ const WATCH = [
   `"${END}"; Start-Sleep -Milliseconds 100 }`,
 ].join(" ");
 
-// macOS prints the start time as text and the whole path of the program.
+// macOS prints the start time as text and the whole path of the program, which `ww` keeps uncut.
 const MAC_WATCH = [
   "while :; do",
-  "LC_ALL=C /bin/ps -axo pid=,ppid=,lstart=,comm=;",
+  "LC_ALL=C /bin/ps -axwwo pid=,ppid=,lstart=,comm=;",
   `echo ${END}; sleep 0.1; done`,
 ].join(" ");
 

@@ -162,24 +162,25 @@ export async function qualifyWorkbenchBoundary(context) {
   if (context.profile === "windows-application-control") {
     return qualifyWindowsBoundary(context, session, finished);
   }
+  return qualifySeatbeltBoundary(context, session, finished, firstModelRequest);
+}
+
+/** The read-only task and the coding task each need their own Seatbelt evidence. */
+async function qualifySeatbeltBoundary(context, session, finished, firstModelRequest) {
   const toolRoundTrip = completedToolRoundTripEvidence(context.twin.requests, firstModelRequest);
+  if (!toolRoundTrip) {
+    throw new Error("the installed Seatbelt run did not complete its workspace discovery");
+  }
   const coding = await completeCodingTask(context, session);
   context.stop();
-  assertNpmRuntimeAdmission(
-    activityLogLines(context.stateDir),
-    `macos-${process.arch}`,
-    finished?.runId,
-  );
-  if (
-    !runLine(context, finished.runId, "runtime.confinement.spawned", {
+  for (const runId of [finished?.runId, coding.runId]) {
+    assertNpmRuntimeAdmission(activityLogLines(context.stateDir), `macos-${process.arch}`, runId);
+    const confined = runLine(context, runId, "runtime.confinement.spawned", {
       backend: "seatbelt",
       profile: "keiko-native",
       egressDisposition: "loopback-only",
-    })
-  )
-    throw new Error("the installed Workbench has no run-bound Seatbelt evidence");
-  if (!toolRoundTrip) {
-    throw new Error("the installed Seatbelt run did not complete its workspace discovery");
+    });
+    if (!confined) throw new Error("the installed Workbench has no run-bound Seatbelt evidence");
   }
   return coding.verdict === "task-completed" ? "seatbelt" : coding.verdict;
 }
@@ -263,16 +264,19 @@ async function completeCodingTask(context, session) {
   if (trust.status >= 300) {
     throw new Error(`the package-script decision was refused (HTTP ${trust.status})`);
   }
+  const expectedTools = context.profile === "macos-seatbelt" ? "native" : "governed";
   const plan = codingTaskPlan(root);
   context.twin.planToolSequence(plan);
   const started = admitted(await startWorkbench(session, context.repository, CODING_TASK));
   let finished;
   try {
-    // A person watching the run answers its questions; the log names each one.
-    finished = await watchRun(session, started.runId, "all");
+    // The runtime's own shell may ask a person first; the log names each question.
+    finished = await watchRun(session, started.runId, expectedTools === "native" ? "all" : "none");
   } finally {
     for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
   }
+  // Windows without a sandbox must offer Keiko's governed tools only.
+  if (plan.tools !== expectedTools) throw new Error(`the run offered ${plan.tools} tools`);
   const verdict = codingTaskVerdict(plan.results, root);
   process.stdout.write(`coding task: ${verdict}, run ${finished?.state}, ${plan.tools} tools\n`);
   reportEditPath(context, started.runId);

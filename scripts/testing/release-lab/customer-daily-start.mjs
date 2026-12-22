@@ -73,14 +73,16 @@ function closeBrowser() {
   }
 }
 
-/** Whether this Mac opens an address for the account at all, asked without Keiko. Decides no case. */
-function reportMacBrowser() {
+/** Whether this machine opens an address for the account at all, asked without Keiko. */
+function machineOpensAddresses() {
+  if (process.platform !== "darwin") return true; // The controlling Windows job asks this itself.
   const direct = spawnSync("/usr/bin/open", ["http://127.0.0.1:9/keiko-lab-direct"], {
     encoding: "utf8",
     timeout: 60_000,
   });
   const reason = (direct.stderr ?? "").replaceAll(/\s+/gu, " ").slice(0, 300);
   process.stdout.write(`the system's own open ended with ${direct.status} ${reason}\n`);
+  return direct.status === 0;
 }
 
 /**
@@ -95,6 +97,13 @@ async function pairAfterRestart(context) {
     process.stdout.write("the first request after the restart was reset\n");
     return pairCustomerProduct(context);
   }
+}
+
+function assertBrowserMeasured(measured) {
+  if (measured) return;
+  throw new Error(
+    "not measured: this machine opens no address for the account, even without Keiko",
+  );
 }
 
 /** The chosen model is usable after a restart, and nobody had to ask it anything for that. */
@@ -124,6 +133,7 @@ function endServer(context) {
 
 export async function qualifyDailyStart(context) {
   const steps = [];
+  let browserMeasured = true;
   const judge = (refusal, passed) => {
     steps.push({ refusal, passed });
     process.stdout.write(`${refusal}: ${passed ? "no" : "YES"}\n`);
@@ -135,7 +145,7 @@ export async function qualifyDailyStart(context) {
     // Two answers: whether Keiko could hand the address over, and whether it arrived whole.
     if (judge("browser-not-opened", opened(context, 1)())) {
       judge("browser-not-paired", await happened(paired(context), BROWSER_BUDGET_MS));
-    } else if (process.platform === "darwin") reportMacBrowser();
+    } else browserMeasured = machineOpensAddresses();
     await activateCustomerModel(await pairCustomerProduct(context));
     const before = handoffs(context).filter((outcome) => outcome === "requested").length;
     const second = attempt(context, "start", true);
@@ -149,6 +159,8 @@ export async function qualifyDailyStart(context) {
     if (judge("restart-refused", attempt(context, "start").ok)) {
       judge("model-lost", await modelKept(context));
     }
+    // Only now, so that the log still holds the answer of every other step.
+    assertBrowserMeasured(browserMeasured);
     return dailyStartVerdict(steps);
   } finally {
     closeBrowser();
