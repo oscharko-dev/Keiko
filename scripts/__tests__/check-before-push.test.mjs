@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -471,6 +472,29 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const out = execFileSync(process.execPath, [link, "--list"], { cwd: root, encoding: "utf8" });
     expect(out).toContain("run       npm run check:a");
   }, 30_000);
+
+  it("answers through a link that Node is told to keep", () => {
+    checkout();
+    const folder = mkdtempSync(join(tmpdir(), "linked-checkout-"));
+    const link = join(folder, "checkout");
+    symlinkSync(REPOSITORY, link, "dir");
+    const script = join(link, "scripts", "check-before-push.mjs");
+    const flags = ["--preserve-symlinks-main", script, "--list"];
+    try {
+      const out = execFileSync(process.execPath, flags, { cwd: root, encoding: "utf8" });
+      expect(out).toContain("run       npm run check:a");
+    } finally {
+      unlinkSync(link);
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("says so when it found no test that only reads the repository", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("Not checked here: the tests that only read the repository (none");
+  }, 60_000);
 
   it("is not green when it found no check to run", async () => {
     checkout();

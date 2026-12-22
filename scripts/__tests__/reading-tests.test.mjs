@@ -52,6 +52,21 @@ describe("which tests only read the repository", () => {
     expect(reads('const cp = await import("node:child_process");')).toBe(false);
   });
 
+  it.each([
+    'import cp = require("node:child_process");\ncp.spawnSync("npm");',
+    'export { spawn } from "node:child_process";',
+    'export * from "node:net";',
+    'await vi.importActual("node:child_process");',
+    'createRequire(import.meta.url)("node:child_process").spawn("sh");',
+    'process.getBuiltinModule("node:child_process").spawn("sh");',
+  ])("not one that takes the module another way: %s", (source) => {
+    expect(reads(source)).toBe(false);
+  });
+
+  it("one that only mocks the module", () => {
+    expect(reads('vi.mock("node:child_process", () => ({}));\nurl.startsWith("http");')).toBe(true);
+  });
+
   it("is not misled by quotes inside a regular expression", () => {
     const pattern = "const quote = /[\"'`]/u;";
     const later = "const t = `x`;";
@@ -82,11 +97,15 @@ describe("which tests only read the repository", () => {
     for (const folder of ["scripts/__tests__", "packages/a/src/deep", "packages/b"]) {
       mkdirSync(join(root, folder), { recursive: true });
       writeFileSync(join(root, folder, "m.test.ts"), marked);
+      writeFileSync(join(root, folder, "m.test.mjs"), marked);
     }
+    // keiko-ui is not part of the root test run.
+    mkdirSync(join(root, "packages/keiko-ui/src"), { recursive: true });
+    writeFileSync(join(root, "packages/keiko-ui/src/m.test.ts"), marked);
     writeFileSync(join(root, "packages/a/src/plain.test.ts"), line("fs"));
     writeFileSync(join(root, "packages/file"), "");
     expect(readingTests(root)).toEqual({
-      reading: ["scripts/__tests__/m.test.ts"],
+      reading: ["scripts/__tests__/m.test.mjs"],
       others: [],
       marked: ["packages/a/src/deep/m.test.ts"],
     });
@@ -104,8 +123,7 @@ describe("which tests only read the repository", () => {
       },
     );
     // A marked file anywhere else, or one the root test run does not collect, would be skipped.
-    const run = [...reading, ...marked].filter((file) => !file.startsWith("packages/keiko-ui/"));
-    expect(run).toEqual(expect.arrayContaining(said.trim().split("\n")));
+    expect([...reading, ...marked]).toEqual(expect.arrayContaining(said.trim().split("\n")));
   });
 
   it("takes the guard that reads every start of a program in the product sources", () => {

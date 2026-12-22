@@ -41,14 +41,31 @@ function boundNames(ts, clause) {
   return [...whole, ...values.map((element) => element.name.text)];
 }
 
-/** The module a node imports while running, `require` included. */
+// `vi.mock` names a module too, and starts nothing.
+const LOADERS = new Set(["require", "importActual", "importOriginal", "getBuiltinModule"]);
+
+function loads(ts, expression) {
+  if (expression.kind === ts.SyntaxKind.ImportKeyword) return true;
+  if (ts.isIdentifier(expression)) return LOADERS.has(expression.text);
+  if (ts.isPropertyAccessExpression(expression)) return LOADERS.has(expression.name.text);
+  // `createRequire(…)("…")`
+  return ts.isCallExpression(expression) && expression.expression.getText() === "createRequire";
+}
+
+/** The module a node imports while running, `require` and its relatives included. */
 function lateImport(ts, node) {
-  if (!ts.isCallExpression(node)) return undefined;
-  const { expression } = node;
-  const imports = expression.kind === ts.SyntaxKind.ImportKeyword;
-  const requires = ts.isIdentifier(expression) && expression.text === "require";
+  if (!ts.isCallExpression(node) || !loads(ts, node.expression)) return undefined;
   const [first] = node.arguments;
-  return (imports || requires) && first && ts.isStringLiteralLike(first) ? first.text : undefined;
+  return first && ts.isStringLiteralLike(first) ? first.text : undefined;
+}
+
+/** The module handed on as a whole: `export … from` and `import x = require(…)`. */
+function passedOn(ts, node) {
+  if (ts.isExportDeclaration(node) && !node.isTypeOnly) return node.moduleSpecifier?.text;
+  if (!ts.isImportEqualsDeclaration(node) || node.isTypeOnly) return undefined;
+  return ts.isExternalModuleReference(node.moduleReference)
+    ? node.moduleReference.expression.text
+    : undefined;
 }
 
 function startsGit(ts, node) {
@@ -91,7 +108,7 @@ function noteStatic(ts, node, found) {
 function importsOf(ts, file) {
   const found = { sockets: false, late: false, names: new Set(), processes: false };
   const visit = (node) => {
-    const late = lateImport(ts, node);
+    const late = lateImport(ts, node) ?? passedOn(ts, node);
     if (late !== undefined && SOCKETS.test(late)) found.sockets = true;
     if (late !== undefined && PROCESSES.test(late)) found.late = true;
     noteStatic(ts, node, found);
@@ -101,7 +118,10 @@ function importsOf(ts, file) {
   return found;
 }
 
-/** No sockets, and no program other than Git, which the guards ask for the tracked files. */
+/**
+ * The file itself opens no socket and starts no program other than Git, which the guards ask for the
+ * tracked files. What a helper it imports does is not followed.
+ */
 export function onlyReads(ts, source) {
   const file = ts.createSourceFile("guard.ts", source, ts.ScriptTarget.Latest, true);
   const { sockets, late, names, processes } = importsOf(ts, file);
@@ -109,11 +129,17 @@ export function onlyReads(ts, source) {
   return !processes || startsOnlyGit(ts, file, names);
 }
 
+// What `vitest.config.ts` collects there; any other file would be counted and never run.
+function collected(folder) {
+  if (folder.startsWith("scripts/")) return /\.test\.mjs$/u;
+  return folder.startsWith("packages/keiko-editor/") ? /\.test\.tsx?$/u : /\.test\.ts$/u;
+}
+
 function testFiles(cwd, folder) {
   try {
     return readdirSync(join(cwd, folder), { recursive: true })
       .map((name) => `${folder}/${String(name).replaceAll("\\", "/")}`)
-      .filter((file) => /\.test\.(?:mjs|ts)$/u.test(file));
+      .filter((file) => collected(folder).test(file));
   } catch (error) {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
     throw error;
@@ -122,7 +148,10 @@ function testFiles(cwd, folder) {
 
 function packageSources(cwd) {
   try {
-    return readdirSync(join(cwd, "packages")).map((name) => `packages/${name}/src`);
+    // The root test run leaves `keiko-ui` to its own.
+    return readdirSync(join(cwd, "packages"))
+      .filter((name) => name !== "keiko-ui")
+      .map((name) => `packages/${name}/src`);
   } catch (error) {
     if (error.code === "ENOENT") return [];
     throw error;

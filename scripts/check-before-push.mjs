@@ -206,13 +206,14 @@ function report({ command, code, output, ms }) {
 // named as not checked instead of turning the check red for the platform.
 const READING_TESTS_UNPROVEN = "they are not proven on Windows";
 
+function readingTestsUnchecked(count) {
+  if (process.platform === "win32") return READING_TESTS_UNPROVEN;
+  return count === 0 ? "none was found" : undefined;
+}
+
 /** Runs the tests that only read the repository, alone, and returns what to name as failed. */
 async function runReadingTests({ reading, others, marked }, context) {
-  if (process.platform === "win32") return [];
-  if (reading.length + marked.length === 0) {
-    console.log("Not checked here: no test file that only reads the repository was found.");
-    return [];
-  }
+  if (readingTestsUnchecked(reading.length + marked.length) !== undefined) return [];
   // Named by exclusion, so that the command stays short enough for Windows.
   const left = others.map((file) => `--exclude=${file}`);
   const folders = GUARD_FOLDERS.filter((folder) => reading.some((file) => file.startsWith(folder)));
@@ -306,17 +307,15 @@ function emptyPlan({ run }) {
   return "Nothing was checked: the workflows name no check this command knows.";
 }
 
-function conclude(failed, leftOut) {
+function conclude(failed, leftOut, unchecked) {
   if (failed.length > 0) {
     console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
     return 1;
   }
   const count = `${String(leftOut.length)} other commands of the Linux jobs`;
   console.log(`\nQuick checks passed. Not run: ${count}, with the other tests and lint (--list).`);
-  if (process.platform === "win32") {
-    console.log(
-      `Not checked here: the tests that only read the repository (${READING_TESTS_UNPROVEN}).`,
-    );
+  if (unchecked !== undefined) {
+    console.log(`Not checked here: the tests that only read the repository (${unchecked}).`);
   }
   for (const { command, reason } of leftOut.filter(({ partly }) => partly)) {
     console.log(`Only partly checked: ${command} (${reason}).`);
@@ -366,9 +365,11 @@ async function judge(planned, { base, evidence, git, cwd }) {
   const others = planned.run.filter((command) => !alone.includes(command));
   failed.push(...(await runAll(others, context, parallel)));
   // Alone: the test runner uses the machine by itself.
-  failed.push(...(await runReadingTests(readingTests(cwd), context)));
+  const tests = readingTests(cwd);
+  failed.push(...(await runReadingTests(tests, context)));
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
-  return conclude(failed, planned.leftOut);
+  const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
+  return conclude(failed, planned.leftOut, unchecked);
 }
 
 if (startedDirectly(import.meta.url))

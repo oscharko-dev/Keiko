@@ -44,10 +44,10 @@ the triggered workflows is accounted for. With `--job`, the jobs left out are on
 
 `npm run check:before-push` runs the repository checks of the same workflows without containers or lint, and
 the tests that only read the repository, in this checkout and in a few minutes. Those are the test files in
-`scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that use no
-socket and start no program but Git, so a new guard is included by itself, and every test file whose head
-says `// quick-check: guard`, which a guard does that needs a program or lives in a package. The guards of
-`keiko-ui` are not among them. On Windows these tests are listed as not checked: they are not proven there. It builds the packages and the UI once, because evidence such as
+`scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that
+themselves import no socket module and start no program but Git (a helper they import may), so a new guard
+is included by itself, and every test file whose head says `// quick-check: guard`, which a guard does that
+needs a program or lives in a package. The guards of `keiko-ui` are not among them. On Windows these tests are listed as not checked: they are not proven there. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
