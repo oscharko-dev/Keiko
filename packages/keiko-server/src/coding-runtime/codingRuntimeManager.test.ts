@@ -42,6 +42,7 @@ import type {
 import type { CodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts";
 import {
   longLivedRuntimeEgressPolicyDigest,
+  planWindowsGatewayRuntimeSandbox,
   type LongLivedRuntimeSandboxDecision,
   type LongLivedRuntimeSandboxRequest,
 } from "@oscharko-dev/keiko-sandbox";
@@ -60,6 +61,7 @@ import { NativeRuntimeTree } from "./nativeRuntimeProcessTree.js";
 import {
   createRuntimeProcessSupervisor,
   verifyRuntimeReapReceipt,
+  verifyRuntimeRootExitReceipt,
   type RuntimeProcessBackend,
   type RuntimeProcessSupervisor,
   type RuntimeProcessTree,
@@ -5107,6 +5109,81 @@ describe("coding runtime manager", () => {
     });
     expect(mailboxFailure).toBe("runtime-startup-output-overflow");
   });
+
+  it.each([true, false])(
+    "keeps all release barriers on a root-only shutdown with completed revocation = %s",
+    async (revoked) => {
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const order: string[] = [];
+      const backend = new TestRuntimeProcessBackend(
+        () => ({
+          ...child.handle,
+          kill: (): void => {
+            child.exit(0);
+          },
+        }),
+        { setTimer: setTimeout },
+        TEST_QUALIFICATION,
+      );
+      const spawn = backend.spawnOwnedTree.bind(backend);
+      const wait = backend.waitForCompleteTreeExit.bind(backend);
+      const supervisor = createRuntimeProcessSupervisor({
+        backend: Object.assign(backend, {
+          processGuardUnavailable: () => true,
+          rootExitWithoutTable: () => true,
+          spawnOwnedTree: (request: RuntimeSupervisorLaunchRequest) =>
+            Object.assign(spawn(request), {
+              isolation: () => "process-guard-unavailable" as const,
+            }),
+          waitForCompleteTreeExit: async (
+            tree: RuntimeProcessTree,
+            timeout: number,
+          ): Promise<boolean> => {
+            expect(await wait(tree, timeout)).toBe(true);
+            return false;
+          },
+        }),
+        qualifications: [TEST_QUALIFICATION],
+        planSandbox: planWindowsGatewayRuntimeSandbox,
+      });
+      const full = vi.fn(() => true);
+      const manager = createTestCodingRuntimeManager({
+        processEnv: {},
+        supervisor,
+        openCodeLifecycleAdapter: {
+          handshake: () =>
+            Promise.resolve({ ok: false as const, reason: "gateway-handshake-failed" }),
+          dispose: () => {
+            order.push("dispose");
+            return true;
+          },
+        },
+        revokeRuntime: () => {
+          order.push("revoke");
+          return revoked;
+        },
+        abortInFlightActions: () => {
+          order.push("abort");
+          return true;
+        },
+        releaseRuntimeAfterReap: full,
+        releaseRuntimeAfterRootExit: (runId, receipt) => {
+          expect(verifyRuntimeRootExitReceipt(receipt, runId, "c".repeat(64))).toBe(true);
+          order.push("release");
+          return true;
+        },
+      });
+      const result = await manager.start(
+        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      );
+      expect(result.ok).toBe(false);
+      expect(full).not.toHaveBeenCalled();
+      expect(order).toEqual(
+        revoked ? ["revoke", "abort", "dispose", "release"] : ["revoke", "abort"],
+      );
+    },
+  );
 
   it("revokes and proves complete-tree reap when OpenCode readiness fails", async () => {
     const fixture = createManagedFixture();

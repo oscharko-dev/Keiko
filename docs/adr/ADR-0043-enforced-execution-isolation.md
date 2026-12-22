@@ -1458,10 +1458,13 @@ their independent requirements.
 An operating-system refusal can arrive at the probe or the actual process creation, by throw
 or asynchronous error. Before a fallback launch the server rechecks admission and the same
 gateway and workspace binding. The plain child uses the host network policy and governed tools.
-Cleanup requires the spawned root's exit, a readable final process table, absence of the root
+Proof of tree cleanup requires the spawned root's exit, a readable final table, absence of the root
 identity and absence of known descendants, including descendants first observed in that table.
 A tree-wide stop requires a fresh matching root identity. Otherwise Keiko can stop only the
 root through the original child handle and sweep independently identified descendants.
+Force shares a pending root observation or samples once more before the handle stop while
+tree termination is pending. A stalled poll cannot delay the handle stop. The extra observation
+has one second inside the existing stop window. Later signals still require fresh identities.
 A branch first seen in or after the table where its parent disappears is ambiguous. Keiko withholds signals
 to that branch and cannot confirm cleanup while it remains visible. A snapshot cannot make
 identity verification and signalling atomic.
@@ -1491,10 +1494,18 @@ model or user data enters the command. The host increments its sequence, obtains
 with `Get-WmiObject` and emits one plain text frame with `Write-Output`. The query makes no
 .NET method calls. Keiko validates the WMI calendar and UTC offset and converts each creation
 time to decimal FILETIME ticks, preserving microsecond precision. It checks sequence, count
-and process identities and requires a complete final response and a clean reader exit. A failed reader belongs to the server, outside the
-runtime's descendant tree. No replacement or positive cleanup receipt is possible until the
-reader closes. A refused launch without a process ID creates no such obligation. Missing
-evidence still requires recovery. The graceful and forced shutdown deadlines are unchanged.
+and process identities and requires a complete final response and a clean reader exit.
+A failed reader belongs to the server, outside the runtime's descendant tree. No replacement
+or positive cleanup receipt is possible until the reader closes. A refused launch without a
+process ID creates no such obligation.
+
+When every reader launch was denied with `EACCES` or `EPERM` before process creation, the server
+can observe only the plain child's exit. A distinct `root-exited` receipt binds that observation
+to the exact revoked run and tree. Stream drain, disposal and authority revocation must still
+complete before release. This result never proves descendant absence. Unobserved children may
+survive. A reader that ever ran, another failure, a missing root exit or a known descendant
+excludes this path. Guarded runtimes always require their normal proof. The graceful and forced
+shutdown deadlines are unchanged.
 Process snapshots cannot establish membership through an intermediate parent that was never
 observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.
 

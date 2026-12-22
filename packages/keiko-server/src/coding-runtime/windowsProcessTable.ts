@@ -3,7 +3,7 @@ import {
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemDirectory,
 } from "@oscharko-dev/keiko-security";
-import { requireCreatedChild } from "./nativeChildCreation.js";
+import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 
 export interface UnguardedProcessEntry {
   readonly pid: number;
@@ -32,19 +32,50 @@ const QUERY =
 
 function startReader(): ChildProcessWithoutNullStreams {
   const root = resolveWindowsSystemDirectory();
-  const child = spawn(
-    resolveWindowsPowerShellExecutable(),
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", "-"],
-    {
-      cwd: root,
-      env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
-      windowsHide: true,
-      shell: false,
-      stdio: "pipe",
-    },
-  );
+  // Resolver and path validation errors are never policy denials from process creation.
+  const executable = resolveWindowsPowerShellExecutable();
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = spawn(
+      executable,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", "-"],
+      {
+        cwd: root,
+        env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
+        windowsHide: true,
+        shell: false,
+        stdio: "pipe",
+      },
+    );
+  } catch (error) {
+    if (error instanceof Error) throw new HelperNotCreated(Promise.resolve(error));
+    throw error;
+  }
   requireCreatedChild(child);
   return child;
+}
+
+// A process that obtained a pid still owes a clean close. Only an explicit OS refusal
+// before creation qualifies. Bound Node's deferred error by the original query deadline.
+async function deniedBeforeCreation(error: unknown, deadline: number): Promise<boolean> {
+  if (!(error instanceof HelperNotCreated)) return false;
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(undefined);
+    }, deadline - performance.now()).unref();
+  });
+  try {
+    const failure = await Promise.race([error.creationError, expired]);
+    return (
+      failure !== undefined &&
+      performance.now() < deadline &&
+      "code" in failure &&
+      (failure.code === "EACCES" || failure.code === "EPERM")
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const FILETIME_EPOCH_MS = Date.UTC(1601, 0, 1);
@@ -146,6 +177,11 @@ export class WindowsProcessTable {
   private sequence = 0;
   private stopped = false;
   private released = false;
+  private denied = false;
+
+  public get creationPolicyRefused(): boolean {
+    return this.denied && this.child === undefined;
+  }
 
   // The reader is a sibling of the runtime. No snapshot of the runtime's descendants
   // can prove it exited. A signal, even a successful one, is not a close receipt.
@@ -165,8 +201,8 @@ export class WindowsProcessTable {
       return undefined;
     }
     let rows: Snapshot;
+    const deadline = performance.now() + QUERY_MS;
     try {
-      const deadline = performance.now() + QUERY_MS;
       this.child ??= this.launch();
       const child = this.child;
       rows = await new Promise<Snapshot>((resolve) => {
@@ -185,6 +221,10 @@ export class WindowsProcessTable {
         else child.stdin.write(QUERY);
       });
       return rows;
+    } catch (error) {
+      this.denied = await deniedBeforeCreation(error, deadline);
+      if (!this.denied) throw error;
+      return undefined;
     } finally {
       if (rows === undefined) this.stop();
     }

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b5c537f5db3190e95cdfd52083650569cc268cb53eba93682086619b1e78779c",
+    "catalogDigest": "c68161e725cc93503eb70d3b0005f17ec531dfa72d798688584a78de5399bd85",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -11515,9 +11515,9 @@
         "failureClasses": ["coding-runtime-agent-selection"],
         "proofIds": ["coding-runtime.agent-models.bound.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3120",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3121",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3150"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3151"
         ]
       },
       {
@@ -11565,7 +11565,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:574",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2099"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2100"
         ]
       },
       {
@@ -11843,8 +11843,8 @@
         "failureClasses": ["coding-runtime-authority-mint"],
         "proofIds": ["coding-runtime.authority.mint-failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:180",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:915"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:185",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:920"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -11929,8 +11929,8 @@
         "failureClasses": ["coding-runtime-authority-mint"],
         "proofIds": ["coding-runtime.authority.minted.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:224",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:960"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:229",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:965"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12067,8 +12067,8 @@
         "failureClasses": ["coding-runtime-authority-revalidation"],
         "proofIds": ["coding-runtime.authority.revalidation-refused.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:351",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1643"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:356",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1648"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12592,8 +12592,8 @@
         "failureClasses": ["coding-runtime-description-authority"],
         "proofIds": ["coding-runtime.description-authority.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:292",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1098"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:297",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1103"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -15213,7 +15213,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:468",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3174"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3175"
         ]
       },
       {
@@ -15260,7 +15260,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:501",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3197"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3198"
         ]
       },
       {
@@ -15308,7 +15308,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:438",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:1362"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:1363"
         ]
       },
       {
@@ -15724,9 +15724,9 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-step.changed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6095",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6096",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6136"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6137"
         ]
       },
       {
@@ -16441,7 +16441,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:526",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3224"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3225"
         ]
       },
       {
@@ -16998,7 +16998,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["escalated", "reaped", "unproven", "failed"]
+            "values": ["escalated", "reaped", "root-only", "unproven", "failed"]
           },
           "durationMs": {
             "type": "integer",
@@ -20478,7 +20478,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:404",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3837"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3838"
         ]
       },
       {
@@ -54173,9 +54173,9 @@
         },
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:190",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:355",
-          "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:408",
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:889",
+          "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:380",
+          "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:449",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:893",
           "packages/keiko-server/src/coding-runtime/darwinRuntimeResourceMonitor.ts:136",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:600",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:672"
@@ -54220,7 +54220,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:640",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:632"
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:636"
         ]
       },
       {
@@ -54517,7 +54517,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:197",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:924",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:928",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:648"
         ]
       },
@@ -54596,7 +54596,7 @@
         "proofIds": ["runtime.process-guard.unavailable.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:583",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:123"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:129"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54620,7 +54620,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["proven", "unproven"]
+            "values": ["proven", "root-only", "unproven"]
           },
           "trackedDescendantCount": {
             "type": "integer",
@@ -54640,7 +54640,7 @@
         "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:614",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:350"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:366"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -146188,28 +146188,28 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2095",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2110",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2448",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2463",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2515",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2530",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2701",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2716",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146237,27 +146237,27 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1096",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1100",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1337",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1341",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:546",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:550",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:897",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:901",
       "package": "keiko-server"
     },
     {
@@ -147716,7 +147716,7 @@
     {
       "op": "coding-runtime.agent-models.bound",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3123",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3124",
       "package": "keiko-server"
     },
     {
@@ -147742,7 +147742,7 @@
     {
       "op": "coding-runtime.approval-revocation",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2390",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2405",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147767,25 +147767,25 @@
     {
       "op": "coding-runtime.authority.mint-failed",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:183",
+      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:188",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.authority.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:227",
+      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:232",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.authority.revalidation-refused",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:354",
+      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:359",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.backend-run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1897",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1898",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147829,7 +147829,7 @@
     {
       "op": "coding-runtime.description-authority",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:295",
+      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:300",
       "package": "keiko-server"
     },
     {
@@ -147872,7 +147872,7 @@
     {
       "op": "coding-runtime.emit",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2301",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2316",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147891,7 +147891,7 @@
     {
       "op": "coding-runtime.exit",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2329",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2344",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147917,14 +147917,14 @@
     {
       "op": "coding-runtime.handshake",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:3000",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:3015",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.handshake",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4510",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4511",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147937,14 +147937,14 @@
     {
       "op": "coding-runtime.history",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4167",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4168",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.history",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4186",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4187",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148024,7 +148024,7 @@
     {
       "op": "coding-runtime.lifecycle-step",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:3346",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:3361",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148188,7 +148188,7 @@
     {
       "op": "coding-runtime.native-step.changed",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6098",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6099",
       "package": "keiko-server"
     },
     {
@@ -148206,28 +148206,28 @@
     {
       "op": "coding-runtime.opencode-composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2158",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2159",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.opencode-composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2180",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2181",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.opencode-composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2574",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2575",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.opencode-composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2597",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2598",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148254,7 +148254,7 @@
     {
       "op": "coding-runtime.operator-decision",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2190",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2191",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148334,14 +148334,14 @@
     {
       "op": "coding-runtime.readiness.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:3625",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:3640",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.readiness.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:3642",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:3657",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148614,14 +148614,14 @@
     {
       "op": "coding-runtime.stderr",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2349",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2364",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.stream-drain",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2368",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2383",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148667,70 +148667,70 @@
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:1280",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:1281",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3481",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3482",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5263",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5264",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5434",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5435",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6216",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6217",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6249",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6250",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6364",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6365",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6790",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6791",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6858",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6859",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6913",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6914",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

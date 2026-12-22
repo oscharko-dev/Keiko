@@ -111,6 +111,8 @@ import {
   type RuntimeProcessTree,
   type RuntimeQualificationIdentity,
   type RuntimeReapReceipt,
+  type RuntimeRootExitReceipt,
+  type RuntimeShutdownReceipt,
   type RuntimeSupervisorLaunchRequest,
   type RuntimeSupervisorSpawnResult,
 } from "./runtimeProcessSupervisor.js";
@@ -419,6 +421,8 @@ export interface CodingRuntimeManagerDeps {
     runId: string,
     receipt: RuntimeReapReceipt,
   ) => boolean | Promise<boolean>;
+  readonly releaseRuntimeAfterRootExit?:
+    ((runId: string, receipt: RuntimeRootExitReceipt) => boolean | Promise<boolean>) | undefined;
 }
 
 export interface OpenCodeLifecycleHandshakeRequest {
@@ -605,6 +609,8 @@ interface NormalizedCodingRuntimeManagerDeps {
     runId: string,
     receipt: RuntimeReapReceipt,
   ) => boolean | Promise<boolean>;
+  readonly releaseRuntimeAfterRootExit?:
+    ((runId: string, receipt: RuntimeRootExitReceipt) => boolean | Promise<boolean>) | undefined;
 }
 
 type CodingRuntimeTerminalStatus = Extract<
@@ -917,6 +923,7 @@ function normalizeDeps(deps: CodingRuntimeManagerDeps): NormalizedCodingRuntimeM
     abortInFlightActions: deps.abortInFlightActions,
     markRuntimeRecoveryRequired: deps.markRuntimeRecoveryRequired,
     releaseRuntimeAfterReap: deps.releaseRuntimeAfterReap,
+    releaseRuntimeAfterRootExit: deps.releaseRuntimeAfterRootExit,
   };
 }
 
@@ -1105,7 +1112,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
-    if (!(await this.disposeAndReleaseAfterReap(active, receipt))) {
+    if (!(await this.disposeAndReleaseAfterExit(active, receipt))) {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
@@ -1205,11 +1212,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
       }
       const result = await this.deps.supervisor.reconcile(active.tree);
-      if (result.status !== "reaped") {
+      if (result.status === "recovery-required") {
         await this.enterRecoveryRequired(active);
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
       }
-      if (!(await this.disposeAndReleaseAfterReap(active, result.receipt))) {
+      if (!(await this.disposeAndReleaseAfterExit(active, result.receipt))) {
         await this.enterRecoveryRequired(active);
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
       }
@@ -1820,7 +1827,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.stopRequested = true;
     active.status = "stopping";
     const receipt = await this.revokeAndTerminate(active);
-    if (receipt === undefined || !(await this.disposeAndReleaseAfterReap(active, receipt))) {
+    if (receipt === undefined || !(await this.disposeAndReleaseAfterExit(active, receipt))) {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
@@ -1832,7 +1839,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   private async revokeAndTerminate(
     active: ActiveRuntime,
     quiesce?: () => Promise<void>,
-  ): Promise<RuntimeReapReceipt | undefined> {
+  ): Promise<RuntimeShutdownReceipt | undefined> {
     const barrierComplete = await this.runShutdownBarrier(active);
     active.shutdownBarrierComplete = barrierComplete;
     // Only a runtime that can do nothing any more is given time; otherwise it ends at once.
@@ -1897,11 +1904,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     return barrierComplete;
   }
 
-  private async reapTree(active: ActiveRuntime): Promise<RuntimeReapReceipt | undefined> {
+  private async reapTree(active: ActiveRuntime): Promise<RuntimeShutdownReceipt | undefined> {
     return (await this.gracefulReap(active)) ?? (await this.forceReap(active));
   }
 
-  private async gracefulReap(active: ActiveRuntime): Promise<RuntimeReapReceipt | undefined> {
+  private async gracefulReap(active: ActiveRuntime): Promise<RuntimeShutdownReceipt | undefined> {
     const startedAt = this.deps.now();
     try {
       this.deps.supervisor.terminate(active.tree, "graceful");
@@ -1909,7 +1916,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         active.tree,
         active.shutdownTimeoutMs,
       );
-      if (exit.status === "reaped") return exit.receipt;
+      if (exit.status === "reaped" || exit.status === "root-exited") return exit.receipt;
       recordReapOf(this.deps, active, "graceful-timed-out", "escalated", startedAt);
     } catch (error) {
       recordReapOf(this.deps, active, "graceful-failed", "escalated", startedAt, error);
@@ -1917,7 +1924,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     return undefined;
   }
 
-  private async forceReap(active: ActiveRuntime): Promise<RuntimeReapReceipt | undefined> {
+  private async forceReap(active: ActiveRuntime): Promise<RuntimeShutdownReceipt | undefined> {
     const startedAt = this.deps.now();
     try {
       this.deps.supervisor.terminate(active.tree, "force");
@@ -1929,10 +1936,14 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         this.deps,
         active,
         "forced",
-        exit.status === "reaped" ? "reaped" : "unproven",
+        exit.status === "reaped"
+          ? "reaped"
+          : exit.status === "root-exited"
+            ? "root-only"
+            : "unproven",
         startedAt,
       );
-      return exit.status === "reaped" ? exit.receipt : undefined;
+      return exit.status === "recovery-required" ? undefined : exit.receipt;
     } catch (error) {
       // The caller moves the run to recovery-required when reap cannot be proven.
       recordReapOf(this.deps, active, "force-failed", "unproven", startedAt, error);
@@ -2036,7 +2047,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       active.tree.resourceLimitReason?.() ?? active.tree.failureReason?.(),
     );
     if (this.active !== active) return { ok: true, status: "stopped" };
-    if (receipt === undefined || !(await this.disposeAndReleaseAfterReap(active, receipt))) {
+    if (receipt === undefined || !(await this.disposeAndReleaseAfterExit(active, receipt))) {
       await this.enterRecoveryRequired(active);
       this.emit(runtimeExitEvent(active, this.nextSequence(active), null));
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
@@ -2067,11 +2078,15 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
-  private async releaseAfterReap(
+  private async releaseAfterExit(
     active: ActiveRuntime,
-    receipt: RuntimeReapReceipt,
+    receipt: RuntimeShutdownReceipt,
   ): Promise<boolean> {
     try {
+      if ("rootOnly" in receipt)
+        return (
+          (await this.deps.releaseRuntimeAfterRootExit?.(active.context.runId, receipt)) === true
+        );
       return await this.deps.releaseRuntimeAfterReap(active.context.runId, receipt);
     } catch {
       return false;
@@ -2104,9 +2119,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     });
   }
 
-  private async disposeAndReleaseAfterReap(
+  private async disposeAndReleaseAfterExit(
     active: ActiveRuntime,
-    receipt: RuntimeReapReceipt,
+    receipt: RuntimeShutdownReceipt,
   ): Promise<boolean> {
     if (!(await boundedStreamDrain(active))) return false;
     this.recordDrainedStartupExit(active);
@@ -2139,7 +2154,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     } catch {
       return false;
     }
-    return this.releaseAfterReap(active, receipt);
+    return this.releaseAfterExit(active, receipt);
   }
 
   private startLifecycleMonitor(active: ActiveRuntime): void {

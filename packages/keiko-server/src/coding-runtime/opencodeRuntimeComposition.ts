@@ -893,6 +893,7 @@ export interface OpenCodeRuntimeCompositionInput {
     | "abortInFlightActions"
     | "markRuntimeRecoveryRequired"
     | "releaseRuntimeAfterReap"
+    | "releaseRuntimeAfterRootExit"
   >;
   /**
    * Native session continuity (S02/S03, #3904): the shared service through which the orchestrator

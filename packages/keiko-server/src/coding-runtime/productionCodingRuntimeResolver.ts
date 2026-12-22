@@ -216,6 +216,7 @@ export interface ProductionRuntimeBackendInput {
     | "abortInFlightActions"
     | "markRuntimeRecoveryRequired"
     | "releaseRuntimeAfterReap"
+    | "releaseRuntimeAfterRootExit"
     | "revokeRuntime"
   >;
   readonly onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void;
@@ -2434,6 +2435,8 @@ function authorityLifecycle({
       authority.markRecoveryRequired(runId, now().toISOString()),
     releaseRuntimeAfterReap: (runId, receipt) =>
       authority.confirmReaped(runId, receipt, now().toISOString()),
+    releaseRuntimeAfterRootExit: (runId, receipt) =>
+      authority.confirmRootExit(runId, receipt, now().toISOString()),
   };
 }
 

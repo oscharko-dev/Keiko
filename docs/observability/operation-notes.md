@@ -1259,7 +1259,7 @@ a start can report `active-run-conflict` and record `coding-runtime.start` with
 tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
 `graceful-timed-out`, `graceful-failed`,
 `forced`, `force-failed`, `recovery-required`, `recovery-mark-failed`), the closed `outcome`
-(`escalated`, `reaped`, `unproven`, `failed`) and `durationMs`. A failing step adds `frames` and
+(`escalated`, `reaped`, `root-only`, `unproven`, `failed`) and `durationMs`. A failing step adds `frames` and
 `causeChain`. For `control-write-failed`, duration starts at the most recent control write. The
 helper can still confirm a clean stop through its separate reply pipe and successful exit.
 A run that needs recovery therefore names the step that left its tree unproven
@@ -1666,8 +1666,11 @@ The reason `missing` or `policy-refused` covers discovery or private copy prepar
 creation after preparation records `spawn-refused`. The lane event carries digests only for
 the native images actually verified.
 `runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
-were tracked and how many successfully signalled descendants disappeared from the final table. A final list still containing the original
-root or any observed descendant leaves the outcome unproven.
+were tracked and how many successfully signalled descendants disappeared from the final table.
+A final list still containing the original root or any observed descendant leaves the outcome
+unproven. The informational `root-only` outcome means the plain Windows child exited and policy
+refused every table reader before launch. The state of unobserved descendants is unknown.
+Only `proven` confirms complete cleanup of the observed tree.
 
 `runtime.confinement.job-reconciled` records one cleanup attempt on the original Windows job
 after launch, supervisor exit and control channel drain. A fresh verified helper checks the job.

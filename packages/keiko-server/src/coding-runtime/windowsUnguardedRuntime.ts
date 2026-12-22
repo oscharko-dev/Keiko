@@ -98,8 +98,14 @@ function probeHelperOnce(
 
 export function isCreationRefusal(
   code: unknown,
-): code is "UNKNOWN" | "EPERM" | "EACCES" | "ENOENT" {
-  return code === "UNKNOWN" || code === "EPERM" || code === "EACCES" || code === "ENOENT";
+): code is "UNKNOWN" | "EPERM" | "EACCES" | "ENOENT" | "EBUSY" {
+  return (
+    code === "UNKNOWN" ||
+    code === "EPERM" ||
+    code === "EACCES" ||
+    code === "ENOENT" ||
+    code === "EBUSY"
+  );
 }
 
 export function helperProbeOutcome(
@@ -150,6 +156,8 @@ export interface UnguardedProcessHost {
   /** Every process with its parent and creation time, or undefined when the table is unreadable. */
   listProcesses(final?: boolean): Promise<readonly UnguardedProcessEntry[] | undefined>;
   releaseProcessTable?(): void;
+  /** True only when every reader was refused by policy before creating a process. */
+  onlyProcessTablePolicyRefusals?(): boolean;
 }
 
 export interface UnguardedTreeLaunch {
@@ -180,6 +188,11 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private sweeping = false;
   private rootExit: { readonly code: number | null } | undefined;
   private proof: Promise<boolean> | undefined;
+  private rootOnly = false;
+
+  public get rootExitWithoutTable(): boolean {
+    return this.rootOnly;
+  }
 
   private constructor(
     private readonly launch: UnguardedTreeLaunch,
@@ -320,7 +333,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
         this.host.releaseProcessTable?.();
       })
       .then((proven) => {
-        if (!proven) this.proof = undefined;
+        if (!proven && !this.rootOnly) this.proof = undefined;
         return proven;
       });
     return this.proof;
@@ -346,18 +359,35 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       observed &&
       this.rootCreatedAt !== undefined &&
       remaining?.length === 0;
+    this.recordObservation(proven, rootEnded, killed);
+    return proven;
+  }
+
+  private recordObservation(proven: boolean, rootEnded: boolean, killed: number): void {
+    // Keep returning false for complete-tree proof. Only this narrower observation may
+    // settle the revoked plain runtime when no reader was ever created.
+    this.rootOnly = !proven && rootEnded && this.confirmedRootOnly();
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
-        { level: proven ? "info" : "warn", correlationId: this.launch.runId },
+        { level: proven || this.rootOnly ? "info" : "warn", correlationId: this.launch.runId },
         {
-          outcome: proven ? "proven" : "unproven",
+          outcome: proven ? "proven" : this.rootOnly ? "root-only" : "unproven",
           trackedDescendantCount: this.descendants.size,
           killedDescendantCount: killed,
         },
       ),
     );
-    return proven;
+  }
+
+  private confirmedRootOnly(): boolean {
+    return (
+      this.rootExit !== undefined &&
+      this.child.pid !== undefined &&
+      this.rootCreatedAt === undefined &&
+      this.descendants.size === 0 &&
+      this.host.onlyProcessTablePolicyRefusals?.() === true
+    );
   }
 
   private async stopTree(): Promise<boolean> {
@@ -524,6 +554,7 @@ function knownParents(
 /** Production host: Node child processes, `taskkill`, and the CIM process table. */
 export function windowsUnguardedProcessHost(): UnguardedProcessHost {
   let reader = new WindowsProcessTable();
+  let policyOnly: boolean | undefined;
   return {
     startProcess: (executable, args, options): UnguardedChildProcess =>
       spawnUnguardedChild(executable, args, options),
@@ -541,10 +572,18 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
         process.kill(pid, "SIGKILL");
         resolve();
       }),
-    listProcesses: (final = false): Promise<readonly UnguardedProcessEntry[] | undefined> => {
+    listProcesses: async (final = false): Promise<readonly UnguardedProcessEntry[] | undefined> => {
       if (reader.replaceable) reader = new WindowsProcessTable();
-      return reader.read(final);
+      const current = reader;
+      try {
+        return await current.read(final);
+      } finally {
+        // Any partial response, live reader, other error or successful read permanently
+        // excludes the policy-only case for this tree, including across reader restarts.
+        policyOnly = policyOnly !== false && current.creationPolicyRefused;
+      }
     },
+    onlyProcessTablePolicyRefusals: () => policyOnly === true && reader.creationPolicyRefused,
     releaseProcessTable: (): void => {
       reader.release();
     },

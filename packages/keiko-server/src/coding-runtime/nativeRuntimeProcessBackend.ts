@@ -339,6 +339,10 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     }
   }
 
+  public rootExitWithoutTable(tree: RuntimeProcessTree): boolean {
+    return tree instanceof WindowsUnguardedRuntimeTree && tree.rootExitWithoutTable;
+  }
+
   public processGuardUnavailable(tree: RuntimeProcessTree): boolean {
     return tree instanceof WindowsUnguardedRuntimeTree || this.sandboxOnlyTrees.has(tree);
   }

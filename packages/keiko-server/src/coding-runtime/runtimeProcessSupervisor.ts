@@ -118,6 +118,7 @@ export interface RuntimeProcessBackend {
     admission: RuntimeSpawnAdmission,
   ): Promise<RuntimeProcessTree>;
   processGuardUnavailable?(tree: RuntimeProcessTree): boolean;
+  rootExitWithoutTable?(tree: RuntimeProcessTree): boolean;
   signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void;
   waitForCompleteTreeExit(tree: RuntimeProcessTree, timeoutMs: number): Promise<boolean>;
   reconcileTreeExit(tree: RuntimeProcessTree): Promise<boolean>;
@@ -157,11 +158,34 @@ export interface RuntimeReapReceipt {
   readonly treeBindingId: string;
 }
 
+/** An actual plain root exit. This is intentionally outside the set of tree reap proofs. */
+export interface RuntimeRootExitReceipt {
+  readonly rootOnly: true;
+  readonly runId: string;
+  readonly treeId: string;
+  readonly treeBindingId: string;
+}
+export type RuntimeShutdownReceipt = RuntimeReapReceipt | RuntimeRootExitReceipt;
+
 export type RuntimeTreeExitResult =
   | { readonly status: "reaped"; readonly receipt: RuntimeReapReceipt }
+  | { readonly status: "root-exited"; readonly receipt: RuntimeRootExitReceipt }
   | { readonly status: "recovery-required" };
 
 const VALID_REAP_RECEIPTS = new WeakSet<RuntimeReapReceipt>();
+const VALID_ROOT_EXITS = new WeakSet<RuntimeRootExitReceipt>();
+
+export function verifyRuntimeRootExitReceipt(
+  receipt: RuntimeRootExitReceipt,
+  runId: string,
+  treeBindingId: string,
+): boolean {
+  return (
+    VALID_ROOT_EXITS.has(receipt) &&
+    receipt.runId === runId &&
+    receipt.treeBindingId === treeBindingId
+  );
+}
 
 export function verifyRuntimeReapReceipt(
   receipt: RuntimeReapReceipt,
@@ -222,6 +246,7 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
   private readonly ownedRunIds = new WeakMap<RuntimeProcessTree, string>();
   private readonly ownedTreeBindingIds = new WeakMap<RuntimeProcessTree, string>();
   private readonly reapedReceipts = new WeakMap<RuntimeProcessTree, RuntimeReapReceipt>();
+  private readonly rootExits = new WeakMap<RuntimeProcessTree, RuntimeRootExitReceipt>();
   private spawning = false;
 
   public constructor(
@@ -376,6 +401,8 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
   public async reconcile(tree: RuntimeProcessTree): Promise<RuntimeTreeExitResult> {
     const receipt = this.reapedReceipts.get(tree);
     if (receipt !== undefined) return { status: "reaped", receipt };
+    const rootExit = this.rootExits.get(tree);
+    if (rootExit !== undefined) return { status: "root-exited", receipt: rootExit };
     this.assertOwned(tree);
     return this.recordExit(tree, await this.backend.reconcileTreeExit(tree));
   }
@@ -384,20 +411,34 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
     if (!this.ownedTrees.has(tree)) throw new Error("runtime-tree-not-owned");
   }
 
+  private canReleaseRoot(tree: RuntimeProcessTree): boolean {
+    return (
+      this.backend.identity.platform === "win32" &&
+      tree.isolation?.() === "process-guard-unavailable" &&
+      this.backend.processGuardUnavailable?.(tree) === true &&
+      this.backend.rootExitWithoutTable?.(tree) === true
+    );
+  }
+
   private recordExit(tree: RuntimeProcessTree, reaped: boolean): RuntimeTreeExitResult {
-    if (reaped) {
-      this.ownedTrees.delete(tree);
-      const runId = this.ownedRunIds.get(tree);
-      const treeBindingId = this.ownedTreeBindingIds.get(tree);
-      if (runId === undefined || treeBindingId === undefined) {
-        throw new Error("runtime-tree-binding-missing");
-      }
-      const receipt = Object.freeze({ runId, treeId: tree.treeId, treeBindingId });
-      VALID_REAP_RECEIPTS.add(receipt);
-      this.reapedReceipts.set(tree, receipt);
-      return { status: "reaped", receipt };
+    if (!reaped && !this.canReleaseRoot(tree)) return { status: "recovery-required" };
+    const runId = this.ownedRunIds.get(tree);
+    const treeBindingId = this.ownedTreeBindingIds.get(tree);
+    if (runId === undefined || treeBindingId === undefined) {
+      throw new Error("runtime-tree-binding-missing");
     }
-    return { status: "recovery-required" };
+    this.ownedTrees.delete(tree);
+    const binding = { runId, treeId: tree.treeId, treeBindingId };
+    if (!reaped) {
+      const receipt = Object.freeze({ ...binding, rootOnly: true as const });
+      VALID_ROOT_EXITS.add(receipt);
+      this.rootExits.set(tree, receipt);
+      return { status: "root-exited", receipt };
+    }
+    const receipt = Object.freeze(binding);
+    VALID_REAP_RECEIPTS.add(receipt);
+    this.reapedReceipts.set(tree, receipt);
+    return { status: "reaped", receipt };
   }
 }
 

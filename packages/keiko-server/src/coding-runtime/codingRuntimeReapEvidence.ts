@@ -15,7 +15,7 @@ export type RuntimeReapStage =
   | "recovery-required"
   | "recovery-mark-failed";
 
-export type RuntimeReapOutcome = "escalated" | "reaped" | "unproven" | "failed";
+export type RuntimeReapOutcome = "escalated" | "reaped" | "root-only" | "unproven" | "failed";
 
 export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -43,7 +43,7 @@ export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["escalated", "reaped", "unproven", "failed"],
+      values: ["escalated", "reaped", "root-only", "unproven", "failed"],
     },
     durationMs: { type: "integer", dataClass: "duration", required: true },
     frames: {

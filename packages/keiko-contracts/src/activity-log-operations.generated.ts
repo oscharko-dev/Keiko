@@ -16321,7 +16321,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["escalated", "reaped", "unproven", "failed"],
+        values: ["escalated", "reaped", "root-only", "unproven", "failed"],
       },
       durationMs: {
         type: "integer",
@@ -52612,7 +52612,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["proven", "unproven"],
+        values: ["proven", "root-only", "unproven"],
       },
       trackedDescendantCount: {
         type: "integer",

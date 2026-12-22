@@ -34,6 +34,8 @@ import { HelperNotCreated } from "./nativeChildCreation.js";
 import * as custody from "./windowsHelperCopyCustody.js";
 import {
   createRuntimeProcessSupervisor,
+  verifyRuntimeReapReceipt,
+  verifyRuntimeRootExitReceipt,
   type RuntimeProcessBackend,
   type RuntimeProcessSupervisor,
   type RuntimeProcessTree,
@@ -1273,6 +1275,8 @@ describe("loss of the Windows supervisor after launch", () => {
 describe("the helper launch probe", () => {
   it.each([
     ["EACCES", 1, "spawn-refused"],
+    ["EBUSY", 1, "spawn-refused"],
+    ["ENOENT", 1, "spawn-refused"],
     [1, 2, "probe-failed"],
   ] as const)(
     "classifies callback code %s with the right retry count",
@@ -1722,6 +1726,119 @@ describe("the production Windows process table", () => {
     }, 1);
     createProcess.mockReturnValue(child);
     await expect(windowsUnguardedProcessHost().listProcesses(true)).resolves.toBeUndefined();
+  });
+
+  it.each(["EACCES", "EPERM"])(
+    "reports only the confirmed plain root exit when policy refuses every reader with %s",
+    async (code) => {
+      const failure = Object.assign(new Error("PRIVATE_reader_path"), { code });
+      createProcess.mockImplementation(() => {
+        if (code === "EPERM") throw failure;
+        const child = new EventEmitter();
+        queueMicrotask(() => child.emit("error", failure));
+        return child;
+      });
+      const os = fakeHost([]);
+      const setup = windowsSetup("spawn-refused", {
+        ...windowsUnguardedProcessHost(),
+        startProcess: (...args) => os.host.startProcess(...args),
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      os.child().stopRoot.mockImplementation(() => {
+        os.child().emit("exit", null);
+      });
+      const result = await setup.supervisor.reconcile(launched.tree);
+      expect(result.status).toBe("root-exited");
+      if (result.status !== "root-exited") throw new Error("missing root exit");
+      const { runId, treeBindingId } = setup.request;
+      expect(verifyRuntimeReapReceipt(result.receipt, runId, treeBindingId)).toBe(false);
+      expect(verifyRuntimeRootExitReceipt(result.receipt, runId, treeBindingId)).toBe(true);
+      expect(verifyRuntimeRootExitReceipt({ ...result.receipt }, runId, treeBindingId)).toBe(false);
+      expect(await setup.supervisor.reconcile(launched.tree)).toEqual(result);
+      expect(os.child().stopRoot).toHaveBeenCalledOnce();
+      const event = proofOf(setup, "runtime.process-guard.unguarded-reap");
+      expect(
+        expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", event.line),
+      ).toMatchObject({
+        outcome: "root-only",
+        trackedDescendantCount: 0,
+        killedDescendantCount: 0,
+        correlationId: runId,
+      });
+      expect(event.level).toBe("info");
+      expect(event.line).not.toContain("PRIVATE_");
+    },
+  );
+
+  it.each(["ENOENT", "EIO", "UNKNOWN", "EBUSY"])(
+    "never downgrades an earlier reader error %s to a policy-only root exit",
+    async (code) => {
+      createProcess
+        .mockImplementationOnce(() => {
+          throw Object.assign(new Error("first"), { code });
+        })
+        .mockImplementation(() => {
+          throw Object.assign(new Error("denied"), { code: "EPERM" });
+        });
+      const os = fakeHost([]);
+      const setup = windowsSetup("spawn-refused", {
+        ...windowsUnguardedProcessHost(),
+        startProcess: (...args) => os.host.startProcess(...args),
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      os.child().stopRoot.mockImplementation(() => {
+        os.child().emit("exit", 0);
+      });
+      await expect(setup.supervisor.reconcile(launched.tree)).resolves.toEqual({
+        status: "recovery-required",
+      });
+      expectReapReceipt(setup.activityLog, "unproven");
+    },
+  );
+
+  it("refuses a root-only result after previously observing a live descendant", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "100" },
+      { pid: 300, parentPid: 100, createdAt: "300" },
+    ]);
+    const setup = windowsSetup("spawn-refused", {
+      ...os.host,
+      onlyProcessTablePolicyRefusals: () => true,
+    });
+    const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!launched?.ok) throw new Error("expected fallback");
+    os.setListing(() => undefined);
+    os.child().stopRoot.mockImplementation(() => {
+      os.child().emit("exit", 0);
+    });
+    await expect(setup.supervisor.reconcile(launched.tree)).resolves.toEqual({
+      status: "recovery-required",
+    });
+    expect(os.killed).toEqual([]);
+  });
+
+  it("refuses a root-only result until the spawned child actually exits", async () => {
+    vi.useFakeTimers();
+    try {
+      const os = fakeHost([]);
+      os.setListing(() => undefined);
+      const tree = WindowsUnguardedRuntimeTree.start(
+        { runId: "run-4931", executable: "opencode.exe", args: [], cwd: "workspace", env: {} },
+        { ...os.host, onlyProcessTablePolicyRefusals: () => true },
+        createBufferedServerLogSink(),
+      );
+      os.child().stopRoot.mockImplementation(() => {
+        os.child().emit("error", new Error("still running"));
+      });
+      const result = tree.reconcile();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await result).toBe(false);
+      expect(tree.rootExitWithoutTable).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(["throw", "deferred"] as const)(

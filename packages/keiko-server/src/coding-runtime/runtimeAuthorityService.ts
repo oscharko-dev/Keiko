@@ -74,7 +74,12 @@ import {
   type RuntimeCapabilityStore,
 } from "./runtimeCapabilityStore.js";
 import { COMMAND_RUN_MAX_DURATION_MS } from "../command-wall-time.js";
-import { verifyRuntimeReapReceipt, type RuntimeReapReceipt } from "./runtimeProcessSupervisor.js";
+import {
+  verifyRuntimeReapReceipt,
+  verifyRuntimeRootExitReceipt,
+  type RuntimeReapReceipt,
+  type RuntimeRootExitReceipt,
+} from "./runtimeProcessSupervisor.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import {
   CodingRunPauseGate,
@@ -1692,7 +1697,23 @@ export class CodingRuntimeAuthorityService {
       this.activeAuthorityRef?.runId !== runId
     )
       return false;
-    if (!this.settleStateAfterObservedReap(runId, nowIso)) return false;
+    return this.releaseRevokedSlot(runId, nowIso);
+  }
+
+  /** Only the separately bound plain Windows receipt may release a revoked root without
+   * proving descendant absence. It cannot be used as evidence of complete tree cleanup. */
+  public confirmRootExit(runId: string, receipt: RuntimeRootExitReceipt, nowIso: string): boolean {
+    if (
+      this.reapPending?.runId !== runId ||
+      this.activeAuthorityRef?.runId !== runId ||
+      !verifyRuntimeRootExitReceipt(receipt, runId, this.reapPending.treeBindingId)
+    )
+      return false;
+    return this.releaseRevokedSlot(runId, nowIso);
+  }
+
+  private releaseRevokedSlot(runId: string, nowIso: string): boolean {
+    if (!this.settleAfterTermination(runId, nowIso)) return false;
     this.activeAuthorityRef = undefined;
     this.activeGitDeliveryAuthority = undefined;
     this.activeTreeBindingId = undefined;
@@ -1871,19 +1892,19 @@ export class CodingRuntimeAuthorityService {
     return undefined;
   }
 
-  private settleStateAfterObservedReap(runId: string, nowIso: string): boolean {
+  private settleAfterTermination(runId: string, nowIso: string): boolean {
     if (this.runtimeState.state === "recovery-required") {
-      return this.applyObservedReapIdle(nowIso);
+      return this.applyTerminationIdle(nowIso);
     }
     const transitions = REAP_SETTLEMENT_TRANSITIONS[this.runtimeState.state];
     if (transitions === undefined) return false;
     for (const target of transitions) {
       if (!this.transition(runId, target, nowIso)) return false;
     }
-    return this.applyObservedReapIdle(nowIso);
+    return this.applyTerminationIdle(nowIso);
   }
 
-  private applyObservedReapIdle(nowIso: string): boolean {
+  private applyTerminationIdle(nowIso: string): boolean {
     const candidate = transitionedState(this.runtimeState, "idle", nowIso, undefined);
     if (!validateCodingWorkbenchRuntimeState(candidate).ok) return false;
     this.runtimeState = candidate;
