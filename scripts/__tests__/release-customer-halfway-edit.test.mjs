@@ -11,6 +11,7 @@ import {
   originalExists,
   readFirstPlan,
   typeIntoFirst,
+  worstHalfway,
 } from "../testing/release-lab/customer-halfway-edit.mjs";
 
 describe("an edit of several files that stops halfway", () => {
@@ -59,6 +60,8 @@ describe("an edit of several files that stops halfway", () => {
     expect(read.outcome).toEqual({ read: false });
   });
 
+  const SAID = "EDIT_ROLLBACK_INCOMPLETE";
+  const LOST_AT_ONCE = "original-lost-after-the-run";
   const kept = {
     caught: true,
     outcome: { status: "failed", reason: "EDIT_ROLLBACK_INCOMPLETE" },
@@ -72,7 +75,9 @@ describe("an edit of several files that stops halfway", () => {
     ["the original kept beside it", {}, undefined],
     ["a file put back after all", { changed: [], outcome: failed("EDIT_BUSY") }, undefined],
     ["a first file nobody caught", { caught: false }, "not-measured"],
-    ["a run without an answer", { outcome: undefined }, "not-measured"],
+    ["a run without an answer", { outcome: undefined }, "answer-not-measured"],
+    ["the log for a run that ended first", { outcome: undefined, refusal: SAID }, undefined],
+    ["a lost text without an answer", { outcome: undefined, ...without("afterRun") }, LOST_AT_ONCE],
     ["an original gone after the run", without("afterRun"), "original-lost-after-the-run"],
     ["one gone after a restart", without("afterRestart"), "original-lost-after-a-restart"],
     ["one gone after a read", without("afterRead"), "original-lost-after-a-read"],
@@ -83,5 +88,15 @@ describe("an edit of several files that stops halfway", () => {
     ["a read that failed", { read: false }, "read-not-measured"],
   ])("judges %s", (_name, facts, verdict) => {
     expect(halfwayVerdict({ ...kept, ...facts })).toBe(verdict);
+  });
+
+  it("names a lost text before anything else, and what nobody measured last", () => {
+    const found = { local: "not-measured", worktree: "wrong-reason" };
+    expect(worstHalfway(found)).toBe("file-worktree-wrong-reason");
+    expect(worstHalfway({ ...found, third: LOST_AT_ONCE })).toBe(`file-third-${LOST_AT_ONCE}`);
+    expect(worstHalfway({ local: "not-measured", worktree: undefined })).toBe(
+      "file-local-not-measured",
+    );
+    expect(worstHalfway({ local: undefined })).toBeUndefined();
   });
 });

@@ -40,7 +40,7 @@ export function addParts(root) {
 
 export const typeIntoFirst = (root) => writeFileSync(join(root, FIRST), originalOf(FIRST));
 
-/** One edit of all files; the answer is noted, and a missing one means "not measured". */
+/** One edit of all files. The run may end with the answer, before the model hears of it. */
 export function halfwayEditPlan(root) {
   const plan = { mayAsk: () => false, outcome: undefined };
   let asked = false;
@@ -96,52 +96,60 @@ const LOST = Object.freeze({
   afterRead: "original-lost-after-a-read",
 });
 
-export function halfwayVerdict({ caught, outcome, exists, changed, read }) {
-  if (!caught || outcome?.status === undefined) return "not-measured";
+/** Only the held file may stay changed, and Keiko has to say so; nothing hinders the other ones. */
+function toldDefect(said, changed) {
+  if (changed.some((index) => index !== 0)) return "others-not-put-back";
+  if (said === changed.length > 0) return undefined;
+  return said ? "wrong-reason" : "damage-not-reported";
+}
+
+/** `refusal` is the reason in Keiko's own log. A lost text counts whatever else went wrong. */
+export function halfwayVerdict({ caught, outcome, refusal, exists, changed, read }) {
+  if (!caught) return "not-measured";
   const lost = Object.keys(LOST).find((moment) => exists[moment] === false);
   if (lost !== undefined) return LOST[lost];
-  if (outcome.status === "completed") return "reported-as-done";
-  // Only the held file may stay changed; the rest has nothing that hinders putting it back.
-  if (changed.some((index) => index !== 0)) return "others-not-put-back";
-  const said = outcome.reason === "EDIT_ROLLBACK_INCOMPLETE";
-  if (said !== changed.length > 0) return said ? "wrong-reason" : "damage-not-reported";
+  if (outcome?.status === "completed") return "reported-as-done";
+  const reason = outcome?.reason ?? refusal;
+  if (reason === undefined) return "answer-not-measured";
+  const told = toldDefect(reason === "EDIT_ROLLBACK_INCOMPLETE", changed);
+  if (told !== undefined) return told;
   return read === true ? undefined : "read-not-measured";
 }
 
-async function stopHalfway(bench, root, project) {
-  const last = await holdOpen(join(root, LAST), "ReadWrite");
-  const first = await catchChanged(
-    join(root, FIRST),
-    Buffer.byteLength(originalOf(FIRST)),
-    300_000,
-  );
-  const exists = {};
+async function stopHalfway(bench, root, project, facts) {
+  const holders = [];
+  const holding = async (holder) => {
+    holders.push(await holder);
+    return holders.at(-1);
+  };
   try {
+    await holding(holdOpen(join(root, LAST), "ReadWrite"));
+    const size = Buffer.byteLength(originalOf(FIRST));
+    const first = await holding(catchChanged(join(root, FIRST), size, 300_000));
     const plan = halfwayEditPlan(root);
-    const run = await bench.run(project, "Change the state of every part.", plan);
+    Object.assign(facts, await bench.run(project, "Change the state of every part.", plan));
+    facts.outcome = plan.outcome;
     await sleep(TIDIED_MS);
-    exists.afterRun = originalExists(root);
-    const [changed, leftBehind] = [changedParts(root), workingFiles(root)];
-    let caught = false;
+    facts.exists.afterRun = originalExists(root);
+    facts.changed = changedParts(root);
+    facts.leftBehind = workingFiles(root);
     await bench.restart(async () => {
-      caught = await first.release(true);
-      await last.release();
+      facts.caught = await first.release(true);
+      await holders[0].release();
     });
-    return { run, outcome: plan.outcome, caught, changed, leftBehind, exists };
   } finally {
-    await first.release(true);
-    await last.release();
+    for (const holder of holders) await holder.release(true);
   }
 }
 
 /** `select` opens the project in one way of working and answers the folder that is edited there. */
-async function halfwayIn(bench, name, folder, select) {
-  createRepository(folder, `https://code.example.invalid/team/${name}.git`);
+async function halfwayIn(bench, folder, select, facts) {
+  createRepository(folder, `https://code.example.invalid/team/${basename(folder)}.git`);
   addParts(folder);
   const project = realpathSync(folder);
   const root = realpathSync(await select(project));
   typeIntoFirst(root);
-  const facts = await stopHalfway(bench, root, project);
+  await stopHalfway(bench, root, project, facts);
   await sleep(TIDIED_MS);
   facts.exists.afterRestart = originalExists(root);
   await select(project);
@@ -150,25 +158,33 @@ async function halfwayIn(bench, name, folder, select) {
   await sleep(TIDIED_MS);
   facts.exists.afterRead = originalExists(root);
   facts.read = plan.outcome?.read;
-  process.stdout.write(`${JSON.stringify({ state: name, ...facts })}\n`);
-  return halfwayVerdict(facts);
 }
 
-/** In the person's own folder and in a worktree; answers the first defect, and prints both. */
+const isLost = (defect) => Object.values(LOST).includes(defect);
+
+/** A lost text first, then what else is wrong, and last what nobody could measure. */
+export function worstHalfway(found) {
+  const wrong = Object.entries(found).filter(([, defect]) => defect !== undefined);
+  const rank = ([, defect]) => (isLost(defect) ? 0 : defect.endsWith("not-measured") ? 2 : 1);
+  const [worst] = wrong.sort((one, other) => rank(one) - rank(other));
+  return worst === undefined ? undefined : `file-${worst.join("-")}`;
+}
+
+/** In the person's own folder and in a worktree; what failed on the way keeps what was seen before. */
 export async function editStoppedHalfway(bench, parent) {
   const ways = { "halfway-local": bench.local, "halfway-worktree": bench.worktree };
-  const defects = [];
+  const found = {};
   for (const [name, select] of Object.entries(ways)) {
-    let found;
+    const facts = { caught: false, exists: {}, changed: [] };
     try {
-      found = await halfwayIn(bench, name, join(parent, name), select);
+      await halfwayIn(bench, join(parent, name), select, facts);
     } catch (error) {
-      const reason = withoutPaths(`${error.name} ${error.code ?? ""} ${error.message}`);
-      process.stdout.write(`file state ${name}: ${reason.slice(0, 200)}\n`);
-      found = "not-measured";
+      const reason = `${error.name} ${error.code ?? ""} ${error.message}`;
+      facts.failure = withoutPaths(reason).slice(0, 200);
     }
-    process.stdout.write(`file state ${name}: ${found ?? "as expected"}\n`);
-    if (found !== undefined) defects.push(`file-${name}-${found}`);
+    found[name] = halfwayVerdict(facts);
+    process.stdout.write(`${JSON.stringify({ state: name, ...facts })}\n`);
+    process.stdout.write(`file state ${name}: ${found[name] ?? "as expected"}\n`);
   }
-  return defects[0];
+  return worstHalfway(found);
 }

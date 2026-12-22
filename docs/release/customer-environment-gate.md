@@ -120,13 +120,15 @@ Ten values of `customer_profile` measure instead of qualifying a release and are
   allows the supervisor, the Windows `cleanup` profiles time a real run with confinement, from the creation of its supervisor to that of its runtime. Any start without the expected
   answer fails the job. The very first start of a machine is reported apart; five machines have
   it while idle and five while overloaded. It starts no Keiko server.
-- `large-project` works in a project with 50,000 and one with 200,000 installed files on Windows, with
-  Microsoft Defender on and no other policy. Before the runtime starts, the process guard gives the
-  sandbox rights on every file. The job reports how long that takes for the first task, the second one,
-  one after a stopped start and one after a restart of Keiko, and each task has to run the project's
-  tests with the guard. A start that Keiko gives up has no such time and fails the job with the state
-  of its task. In between, a task is stopped while the guard still prepares the project: it has to end as cancelled
-  without ever starting the runtime. A guard that is done within a second leaves nothing to stop, which fails the job as not measured.
+- `large-project` works in two projects with 50,000 and, on another machine, 200,000 installed files
+  each on Windows, with Microsoft Defender on and no other policy. Before the runtime starts, the
+  process guard gives the sandbox rights on every file. The job reports how long that takes for the
+  first task, the second one, one after a stopped start and one after a restart of Keiko, and how long
+  Keiko once took to say how a task stands. Each task has to run the project's tests with the guard. A
+  start that Keiko gives up has no such time and fails the job with the state of its task. In the
+  second project the first task is stopped while the guard still prepares it: it has to end as
+  cancelled without ever starting the runtime. A guard that is done within a second leaves nothing to
+  stop, which fails the job as not measured.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured

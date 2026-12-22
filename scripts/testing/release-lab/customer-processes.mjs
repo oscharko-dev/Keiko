@@ -3,11 +3,13 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 
 const END = "keiko-process-table-end";
-// Cmdlets and property reads only, so the watcher also works in Constrained Language Mode.
+// Cmdlets and property reads only, so the watcher also works in Constrained Language Mode. Keiko asks
+// its supervisor with this argument whether it runs at all; such a start guards nothing.
 const WATCH = [
   "while ($true) {",
   "Get-CimInstance Win32_Process | ForEach-Object {",
-  '"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks) $($_.Name)" };',
+  "$probe = if ($_.CommandLine -like '*--probe-stdio-owner*') { ' (probe)' };",
+  '"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks) $($_.Name)$probe" };',
   `"${END}"; Start-Sleep -Milliseconds 100 }`,
 ].join(" ");
 

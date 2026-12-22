@@ -56,14 +56,22 @@ export async function until(observe, durationMs, failure) {
   throw new Error(failure);
 }
 
+// Longer than any step of Keiko; each case has its own limit.
+const ANSWER_MS = 600_000;
+
 export async function pairCustomerProduct({ port, pairingSecret }) {
-  return beforeLabRequestDeadline(Date.now() + 15_000, (options) =>
+  const session = await beforeLabRequestDeadline(Date.now() + 15_000, (options) =>
     openApiSession(
       `http://127.0.0.1:${port}`,
       { KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret },
       options,
     ),
   );
+  // Only a request with a limit opens a connection of its own. Without one a poll of a busy server
+  // meets a connection that the server is closing, and that reads like a defect of the product.
+  const request = (method, path, body, options) =>
+    session.request(method, path, body, { timeoutMs: ANSWER_MS, ...options });
+  return { ...session, request };
 }
 
 export async function activateCustomerModel(session, modelId = CUSTOMER_SHAPE_MODEL, probes) {
@@ -328,11 +336,20 @@ async function qualifyWindowsBoundary(context, session, first) {
   return further.find((defect) => defect !== undefined) ?? boundary;
 }
 
+/** Why Keiko refused an edit of this run, by its own log. */
+export function refusedEditReason(lines, runId) {
+  const refused = lines.findLast(
+    (line) => line.op === "coding-runtime.edit.refused" && line.correlationId === runId,
+  );
+  return refused?.reasonCode ?? refused?.extra?.reasonCode;
+}
+
 async function runPlanned(context, session, repository, intent, plan) {
   context.twin.planToolSequence(plan);
   const started = admitted(await startWorkbench(session, repository, intent));
   const watched = onlyExpectedApprovals(session, plan);
-  return (await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS))?.state;
+  const run = (await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS))?.state;
+  return { run, refusal: refusedEditReason(activityLogLines(context.stateDir), started.runId) };
 }
 
 async function runHeldEdit(context, session, repository, beforeEdit) {
@@ -340,7 +357,7 @@ async function runHeldEdit(context, session, repository, beforeEdit) {
   const answered = () => over || plan.outcome !== undefined;
   const plan = heldEditPlan(repository, () => beforeEdit?.(answered));
   try {
-    const run = await runPlanned(context, session, repository, "Change the sum.", plan);
+    const { run } = await runPlanned(context, session, repository, "Change the sum.", plan);
     return { run, outcome: plan.outcome };
   } finally {
     // A run that ended without an answer must not leave the wait for Keiko's first touch behind.
@@ -377,7 +394,9 @@ async function editHindered(context, session) {
   await editWithoutHardLinks(bench, process.env.KEIKO_CUSTOMER_PLAIN_DRIVE);
   const parent = dirname(context.repository);
   const halfway = await editStoppedHalfway(bench, parent);
-  return (await editHinderedFiles(bench, parent)) ?? halfway;
+  const hindered = await editHinderedFiles(bench, parent);
+  // A lost text of the person outweighs every other finding.
+  return halfway ?? hindered;
 }
 
 /**
