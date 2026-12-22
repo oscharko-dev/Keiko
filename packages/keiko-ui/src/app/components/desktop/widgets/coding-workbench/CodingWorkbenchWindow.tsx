@@ -557,30 +557,37 @@ function consumesTaskIntent(mutation: CodingWorkbenchMutationState): boolean {
  * mutation consumed: a failure (`mutation-failed` → status "error", or a failure a newer snapshot
  * already superseded) and a cancelled Start (`mutation-cancelled`) keep it so the operator can fix
  * and resend, and text added while the
- * mutation was in flight (dictation) is never wiped.
+ * mutation was in flight (dictation) is never wiped. A summary's request is dropped by its own
+ * draft: the accepted run may have changed which checkout, and so which draft, is on screen.
  * Without this, the draft stayed put after every completed Start, Retry or paused-run Send —
  * indistinguishable from an unsent draft, and re-submittable as a brand-new follow-up by mistake.
  */
-function useClearTaskIntentOnMutationSuccess(
+export function useClearTaskIntentOnMutationSuccess(
   mutation: CodingWorkbenchMutationState,
-  taskIntent: string,
-  setTaskIntent: (value: string) => void,
+  draft: SummaryDraft,
 ): void {
+  const { text: taskIntent, change: setTaskIntent, discardSent } = draft;
   const previousRef = useRef(mutation);
-  const submittedRef = useRef<string | null>(null);
+  const submittedRef = useRef<{
+    readonly text: string;
+    readonly discard: SummaryDraft["discardSent"];
+  } | null>(null);
   useEffect(() => {
     const previous = previousRef.current;
     previousRef.current = mutation;
     if (!consumesTaskIntent(previous) && consumesTaskIntent(mutation)) {
-      submittedRef.current = taskIntent;
+      submittedRef.current = { text: taskIntent, discard: discardSent };
       return;
     }
     if (consumesTaskIntent(previous) && mutation.status === "idle") {
       const succeeded = mutation.cancelled !== true && mutation.supersededFailure === undefined;
-      if (succeeded && submittedRef.current === taskIntent) setTaskIntent("");
+      const submitted = submittedRef.current;
       submittedRef.current = null;
+      if (!succeeded || submitted === null) return;
+      if (submitted.discard !== undefined) submitted.discard(submitted.text);
+      else if (submitted.text === taskIntent) setTaskIntent("");
     }
-  }, [mutation, setTaskIntent, taskIntent]);
+  }, [discardSent, mutation, setTaskIntent, taskIntent]);
 }
 
 /**
@@ -1160,8 +1167,10 @@ function historyRuntimeState(
 ): CodingWorkbenchRuntimeState {
   // A failed read of the previous task is recoverable history context, not authority for starting
   // a fresh run in the already bound workspace. Keep the alert, but do not strand the composer.
-  const canStart = state.canStart && !history.pending && history.draftHeld !== true;
-  if (history.visibleRun) return { ...state, canStart };
+  // A held draft belongs to another task: neither a start nor a Retry of the shown run may send it.
+  const sendable = !history.pending && history.draftHeld !== true;
+  const canStart = state.canStart && sendable;
+  if (history.visibleRun) return { ...state, canStart, canRetry: state.canRetry && sendable };
   return {
     ...state,
     run: { ...state.run, value: null },
@@ -1454,11 +1463,11 @@ function nextDraftTask(
 function usePersistedDraftTask(
   persistedTaskId: string | undefined,
   history: CodingTaskSession,
-  draft: string,
+  draftEmpty: boolean,
   persistence: ChatDraftPersistence | undefined,
   publish: ((taskId: string | undefined) => void) | undefined,
 ): void {
-  const next = nextDraftTask(history, persistedTaskId, draft === "", reconciledDraft(persistence));
+  const next = nextDraftTask(history, persistedTaskId, draftEmpty, reconciledDraft(persistence));
   useEffect(() => {
     if (next !== persistedTaskId) publish?.(next);
   }, [next, persistedTaskId, publish]);
@@ -1667,7 +1676,7 @@ export function CodingWorkbenchWindow({
   usePersistedDraftTask(
     heldDraftTaskId,
     selectedHistory,
-    draftIntent,
+    draftEmpty,
     draftPersistence,
     onDraftHoldChange,
   );
@@ -3270,7 +3279,7 @@ function useWorkbenchColumnDraft(
   const { text: taskIntent, change: onTaskIntentChange } = summaryDraft;
   const canOfferSummaryDraft =
     savedTaskIntent.trim() === "" && !props.composerHasFiles && !summaryDraft.active;
-  useClearTaskIntentOnMutationSuccess(state.mutation, taskIntent, onTaskIntentChange);
+  useClearTaskIntentOnMutationSuccess(state.mutation, summaryDraft);
   const draftOwned = history.draftHeld === true || composerDraftOwned(issuePending, state);
   const configurationLocked =
     history.draftHeld === true || startConfigurationLocked(state, authority.pending, issuePending);

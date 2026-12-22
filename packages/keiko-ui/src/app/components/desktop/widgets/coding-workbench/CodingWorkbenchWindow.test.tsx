@@ -20,7 +20,7 @@ import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
 import { ApiError } from "@/lib/api-shared-primitives";
-import { useEffect, useReducer, useRef, type ReactElement } from "react";
+import { cloneElement, useEffect, useReducer, useRef, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
@@ -812,6 +812,86 @@ describe("CodingWorkbenchWindow", () => {
     await userEvent.setup().type(screen.getByLabelText("Task instructions"), "Do not send{Enter}");
     expect(callbacks.start).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /^New task$/u })).toBeEnabled();
+  });
+
+  // Review of #4923: a draft of files without text counted as empty, so another task became its owner.
+  it("keeps a draft of files alone with the task it was written for", async () => {
+    const onDraftHoldChange = vi.fn();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({
+        promptInputs: { delivery: true, references: true },
+        run: { status: "ready", value: null, error: null },
+      }),
+      actions: actions(),
+    });
+    const shown = (id: string): CodingTaskSession => ({
+      ...defaultTaskSession(),
+      detail: {
+        task: {
+          id,
+          title: id,
+          projectPath: "/repo",
+          modelId: "coding",
+          branch: "dev",
+          workspaceId: "workspace-1",
+          taskId: "task-1",
+          status: "active",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        messages: [],
+        truncated: false,
+      },
+    });
+    const window = (
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        heldDraftTaskId="chat-one"
+        onDraftHoldChange={onDraftHoldChange}
+      />
+    );
+    taskSessionHookMock.mockReturnValue(shown("chat-one"));
+    const view = render(window);
+    const files = [new File(["a = 1\n"], "notes.txt", { type: "text/plain" })];
+    fireEvent.paste(screen.getByLabelText("Task instructions"), {
+      clipboardData: { files, items: [], getData: (): string => "" },
+    });
+    await screen.findByText("notes.txt");
+    onDraftHoldChange.mockClear();
+    taskSessionHookMock.mockReturnValue(shown("chat-two"));
+    view.rerender(cloneElement(window));
+    expect(onDraftHoldChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Task instructions")).toHaveAttribute("readonly");
+  });
+
+  // Review of #4923: Retry sent the text another task's composer had left, into the shown run.
+  it("offers no Retry while the composer holds another task's draft", async () => {
+    const callbacks = actions();
+    const recovery = liveState({
+      canStart: true,
+      canRetry: true,
+      run: {
+        status: "ready",
+        error: null,
+        value: snapshot({
+          state: "recovery-required",
+          runId: "run-1",
+          failureCode: "recovery-required",
+          recoveryAcknowledged: true,
+        }),
+      },
+    });
+    runtimeHookMock.mockReturnValue({ state: recovery, actions: callbacks });
+    const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Task instructions"), "Written for another task");
+    const retry = screen.getByRole("button", { name: "Retry as a fresh run" });
+    expect(retry).toBeEnabled();
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), draftHeld: true });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(retry).toBeDisabled();
+    await user.click(retry);
+    expect(callbacks.retry).not.toHaveBeenCalled();
   });
 
   // Review of #4923: a draft held for another task locked the shown run's own controls and blamed "a
@@ -9774,7 +9854,10 @@ describe("turn revert (B3, S04)", () => {
       }),
     );
 
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("labels the control in German", async () => {

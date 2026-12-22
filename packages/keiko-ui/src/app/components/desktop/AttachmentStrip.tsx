@@ -109,7 +109,7 @@ function truncateName(name: string, max = 32): string {
 
 interface AttachmentChipProps {
   readonly attachment: PendingAttachment;
-  readonly onRemove: (id: string) => void;
+  readonly onRemove: ((id: string) => void) | undefined;
 }
 
 function AttachmentChip({ attachment, onRemove }: AttachmentChipProps): ReactNode {
@@ -144,14 +144,16 @@ function AttachmentChip({ attachment, onRemove }: AttachmentChipProps): ReactNod
         {displayName}
       </span>
       <span className="attach-chip-size">{formatBytes(attachment.sizeBytes)}</span>
-      <button
-        type="button"
-        className="attach-chip-remove"
-        aria-label={label}
-        onClick={() => onRemove(attachment.id)}
-      >
-        <CloseIcon size={12} />
-      </button>
+      {onRemove === undefined ? null : (
+        <button
+          type="button"
+          className="attach-chip-remove"
+          aria-label={label}
+          onClick={() => onRemove(attachment.id)}
+        >
+          <CloseIcon size={12} />
+        </button>
+      )}
     </li>
   );
 }
@@ -160,7 +162,8 @@ function AttachmentChip({ attachment, onRemove }: AttachmentChipProps): ReactNod
 
 interface AttachmentStripProps {
   readonly attachments: readonly PendingAttachment[];
-  readonly onRemove: (id: string) => void;
+  /** Absent while the draft the files belong to may not be changed. */
+  readonly onRemove: ((id: string) => void) | undefined;
 }
 
 export function AttachmentStrip({ attachments, onRemove }: AttachmentStripProps): ReactNode {

@@ -65,6 +65,46 @@ describe("CodingWorkbenchRevertBar", () => {
     expect(onRevert).not.toHaveBeenCalled();
   });
 
+  // Review of #4923: a turn that settled meanwhile took the caret out of the composer.
+  it("leaves focus where the person is typing when it drops the confirmation by itself", async () => {
+    const view = (scope: string): ReturnType<typeof CodingWorkbenchRevertBar> => (
+      <>
+        <CodingWorkbenchRevertBar revert={NEWEST} scope={scope} busy={false} onRevert={vi.fn()} />
+        <input aria-label="Draft" />
+      </>
+    );
+    const { rerender } = render(view("turn-1"));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    await userEvent.click(screen.getByRole("textbox", { name: "Draft" }));
+    rerender(view("turn-2"));
+    expect(screen.getByRole("textbox", { name: "Draft" })).toHaveFocus();
+  });
+
+  it("returns focus to Undo when the dropped confirmation held it", async () => {
+    const bar = (scope: string): ReturnType<typeof CodingWorkbenchRevertBar> => (
+      <CodingWorkbenchRevertBar revert={NEWEST} scope={scope} busy={false} onRevert={vi.fn()} />
+    );
+    const { rerender } = render(bar("turn-1"));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    rerender(bar("turn-2"));
+    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveFocus();
+  });
+
+  it("keeps focus on Undo through a refresh, and asks nothing meanwhile", async () => {
+    const onRevert = vi.fn();
+    const bar = (busy: boolean): ReturnType<typeof CodingWorkbenchRevertBar> => (
+      <CodingWorkbenchRevertBar revert={NEWEST} busy={busy} applying={false} onRevert={onRevert} />
+    );
+    const { rerender } = render(bar(false));
+    const trigger = screen.getByRole("button", { name: "Undo last turn" });
+    trigger.focus();
+    rerender(bar(true));
+    expect(trigger).toHaveFocus();
+    await userEvent.click(trigger);
+    expect(screen.queryByRole("group", { name: /Undo the last turn\?/u })).toBeNull();
+    expect(onRevert).not.toHaveBeenCalled();
+  });
+
   it("offers Undo for a turn that only changed the Git index, and says no file content changed", () => {
     renderBar({ ...NEWEST, fileCount: 0, additions: 0, deletions: 0, indexPathCount: 2 });
 
@@ -250,7 +290,10 @@ describe("CodingWorkbenchRevertBar", () => {
     render(<CodingWorkbenchRevertBar revert={NEWEST} busy applying={false} onRevert={vi.fn()} />);
 
     expect(screen.getByRole("status")).not.toHaveTextContent("Applying…");
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("#4586: another mutation in flight shows no bar for a turn without changed files", () => {
@@ -282,7 +325,10 @@ describe("CodingWorkbenchRevertBar", () => {
     const onRevert = renderBar(NEWEST, { busy: true });
 
     expect(screen.getByRole("status")).toHaveTextContent("Applying…");
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
     expect(onRevert).not.toHaveBeenCalled();
   });

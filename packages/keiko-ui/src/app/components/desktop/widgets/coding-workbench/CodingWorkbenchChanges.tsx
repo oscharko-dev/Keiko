@@ -478,11 +478,13 @@ function ReviewFilePicker({
 }: Pick<ChangesLayoutProps, "changes" | "t"> & {
   readonly selectPath: (path: string) => void;
 }): ReactNode {
+  const activeIndex = changes.files.findIndex((file) => file.path === changes.selectedPath);
   return (
     <ViewerFileJump
-      key={`jump:${changes.selectedPath ?? ""}`}
+      // A re-read list may move the shown file: the select starts again at its new place.
+      key={`jump:${changes.selectedPath ?? ""}:${String(activeIndex)}:${String(changes.files.length)}`}
       files={changes.files}
-      activeIndex={changes.files.findIndex((file) => file.path === changes.selectedPath)}
+      activeIndex={activeIndex}
       className={styles.cmpReviewFileJump}
       // The list with its title gives way to this picker when narrow, so a shortened list says
       // so here as well.
@@ -547,17 +549,19 @@ function useReviewFileNavigation(
   // against an earlier list could cover a change nobody has seen, so it does not outlive its list.
   const [marks, setMarks] = useState<ViewedMarks>({ files: null, paths: NO_PATHS });
   const [request, setRequest] = useState<string | null>(null);
-  const { files, selectedPath, diffStatus } = changes;
+  const { files, selectedPath, diffStatus, diffRefreshing } = changes;
   const viewed = marks.files === files ? marks.paths : NO_PATHS;
   useEffect(() => {
     if (!active || selectedPath === null || diffStatus !== "ready") return;
+    // While the diff is read again the pane still shows the content from before the new list.
+    if (diffRefreshing === true) return;
     setMarks((previous) => {
       const paths = previous.files === files ? previous.paths : NO_PATHS;
       return paths.has(selectedPath)
         ? previous
         : { files, paths: new Set([...paths, selectedPath]) };
     });
-  }, [active, files, selectedPath, diffStatus]);
+  }, [active, files, selectedPath, diffStatus, diffRefreshing]);
   useLayoutEffect(() => {
     if (request === null || request !== selectedPath) return;
     diff.current?.focus({ preventScroll: true });

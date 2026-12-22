@@ -2327,6 +2327,33 @@ describe("completed tasks and the current task (#4491 audit)", () => {
     expect(onDraftReset).toHaveBeenCalledOnce();
   });
 
+  // Review of #4923: a read overtaken by a repository change counted as refused, and the draft of the
+  // task it was about was thrown away.
+  it("keeps the draft when the repository changes while its task is read again", async () => {
+    let reread: Promise<CodingHistoryDetail> | undefined;
+    read.mockImplementation((id: string) =>
+      id === "chat-two" ? Promise.resolve(other) : (reread ?? Promise.resolve(detail)),
+    );
+    const onDraftReset = vi.fn();
+    const { first, second } = switching();
+    const { result, rerender } = renderHook(
+      (props: typeof first) =>
+        useCodingTaskSession({ ...props, active: false, selection: undefined, onDraftReset }),
+      { initialProps: first },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    rerender(second);
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-two"));
+    const late = deferred<CodingHistoryDetail>();
+    reread = late.promise;
+    onDraftReset.mockClear();
+    rerender({ ...first, snapshot: second.snapshot });
+    await waitFor(() => expect(readsOf("chat-one")).toBe(2));
+    rerender({ ...second, root: "/repo-c", workspace: workspaceOf("ws-three", "/repo-c") });
+    await act(async () => late.resolve(detail));
+    expect(onDraftReset).not.toHaveBeenCalled();
+  });
+
   it("raises no error for a remembered task that is gone, on every switch back", async () => {
     let gone = false;
     read.mockImplementation((id: string) =>

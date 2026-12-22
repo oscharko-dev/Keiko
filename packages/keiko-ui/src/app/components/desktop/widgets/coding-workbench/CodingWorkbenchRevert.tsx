@@ -146,23 +146,25 @@ function useRevertConfirmation(
     readonly scope: string | undefined;
   } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
+  const returnFocus = useRef<"no" | "always" | "if-lost">("no");
   const open =
     targetReady && confirming?.action === action && confirming.scope === scope ? action : null;
   useEffect(() => {
     if (confirming !== null && open === null) {
-      returnFocus.current = true;
+      // Nobody asked for this: focus returns only when it went down with the confirmation.
+      returnFocus.current = "if-lost";
       setConfirming(null);
     }
-    if (!returnFocus.current || open !== null || busy || !targetReady) return;
-    returnFocus.current = false;
-    triggerRef.current?.focus();
+    if (returnFocus.current === "no" || open !== null || busy || !targetReady) return;
+    const wanted = returnFocus.current === "always" || document.activeElement === document.body;
+    returnFocus.current = "no";
+    if (wanted) triggerRef.current?.focus();
   }, [confirming, open, busy, targetReady]);
   return {
     open,
     ask: (): void => setConfirming({ action, scope }),
     close: (): void => {
-      returnFocus.current = true;
+      returnFocus.current = "always";
       setConfirming(null);
     },
     triggerRef,
@@ -218,15 +220,12 @@ function RevertRow({
         {applying ? t("codingWorkbench.revert.busy") : summaryText(revert, t)}
       </output>
       {open === null ? (
-        <button
-          ref={confirmation.triggerRef}
-          className={windowStyles.button}
-          type="button"
-          disabled={busy || !hasRevertTarget(revert)}
-          onClick={confirmation.ask}
-        >
-          {t(TRIGGER_KEYS[action])}
-        </button>
+        <RevertTrigger
+          action={action}
+          blocked={busy || !hasRevertTarget(revert)}
+          confirmation={confirmation}
+          t={t}
+        />
       ) : (
         <RevertConfirmation
           action={open}
@@ -240,6 +239,31 @@ function RevertRow({
         />
       )}
     </section>
+  );
+}
+
+/** Not natively disabled: a short refresh would drop the focus a person has here. */
+function RevertTrigger({
+  action,
+  blocked,
+  confirmation,
+  t,
+}: {
+  readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly blocked: boolean;
+  readonly confirmation: RevertConfirmationState;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <button
+      ref={confirmation.triggerRef}
+      className={windowStyles.button}
+      type="button"
+      aria-disabled={blocked}
+      onClick={blocked ? undefined : confirmation.ask}
+    >
+      {t(TRIGGER_KEYS[action])}
+    </button>
   );
 }
 

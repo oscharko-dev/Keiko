@@ -82,6 +82,13 @@ describe("file mentions in the draft", () => {
     "„siehe @src/app.ts“",
     "« @src/app.ts»",
     "@src/app.ts…",
+    '"@src/app.ts" fails',
+    "'@src/app.ts'",
+    "`@src/app.ts`",
+    "„@src/app.ts“",
+    "«@src/app.ts»",
+    "“@src/app.ts”",
+    "‘@src/app.ts’",
   ])("keeps the picked file in %s", (draft) => {
     expect(draftMentionsPath(draft, "src/app.ts")).toBe(true);
   });
@@ -105,6 +112,8 @@ describe("file mentions in the draft", () => {
     expect(removeFileMention("look at @a.ts and @b.ts", "a.ts")).toBe("look at and @b.ts");
     expect(removeFileMention("@a.ts", "a.ts")).toBe("");
     expect(removeFileMention("keep @a.tsx", "a.ts")).toBe("keep @a.tsx");
+    expect(removeFileMention("fix @a.ts:42 now", "a.ts")).toBe("fix now");
+    expect(removeFileMention("fix @a.ts:4-9, then @b.ts:3", "a.ts")).toBe("fix , then @b.ts:3");
   });
 
   it("keeps every character of code and string literals elsewhere in a draft", () => {

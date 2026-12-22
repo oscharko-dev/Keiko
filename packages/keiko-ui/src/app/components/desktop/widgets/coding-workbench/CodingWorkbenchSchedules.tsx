@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { Button } from "../shared/Button";
 import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import type {
   CodingWorkbenchSchedule,
@@ -119,9 +120,7 @@ function ScheduleList({
       {failed ? (
         <p role="alert">
           {t("codingWorkbench.schedules.error")}
-          <button type="button" className={styles.button} onClick={retry}>
-            {t("codingWorkbench.schedules.retry")}
-          </button>
+          <Button onClick={retry}>{t("codingWorkbench.schedules.retry")}</Button>
         </p>
       ) : null}
       {!failed && waiting !== undefined ? (

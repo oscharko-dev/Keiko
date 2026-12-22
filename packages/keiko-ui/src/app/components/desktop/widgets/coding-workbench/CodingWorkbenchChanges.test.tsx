@@ -323,6 +323,58 @@ it("drops the viewed marks when the worktree was read again", async () => {
   ).toBeInTheDocument();
 });
 
+// Review of #4923: the old diff stays on screen while it is read again, and counted as seen.
+it("marks a file as viewed only once its new diff is on screen", async () => {
+  const getDiff = vi.fn(client().getDiff);
+  const getStatus = vi.fn(async () => status([changedFile(0)]));
+  const changesClient = client({ getStatus, getDiff });
+  const panel = (changeSignal: string | null): ReactElement => (
+    <ReviewPanelWithComposer
+      changesClient={changesClient}
+      addReference={vi.fn()}
+      changeSignal={changeSignal}
+    />
+  );
+  const view = render(panel(null));
+  const review = await openReview();
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(1));
+  const settled = getDiff.mock.results.at(-1)?.value as ReturnType<typeof getDiff>;
+  let land = (): void => undefined;
+  getDiff.mockReturnValueOnce(
+    new Promise((resolve) => {
+      land = (): void => resolve(settled);
+    }),
+  );
+  getStatus.mockImplementation(async () => status([changedFile(0), changedFile(1)]));
+  view.rerender(panel("an edit settled"));
+  await review.findByRole("button", { name: /^src\/file-001\.ts/u });
+  await act(async () => Promise.resolve());
+  expect(review.queryAllByText("Viewed")).toHaveLength(0);
+  await act(async () => land());
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(1));
+});
+
+it("follows the shown file to its new place in a re-read list", async () => {
+  const getStatus = vi
+    .fn(async () => status([changedFile(0), changedFile(1)]))
+    .mockResolvedValueOnce(status([changedFile(1)]));
+  const changesClient = client({ getStatus });
+  const panel = (changeSignal: string | null): ReactElement => (
+    <ReviewPanelWithComposer
+      changesClient={changesClient}
+      addReference={vi.fn()}
+      changeSignal={changeSignal}
+    />
+  );
+  const view = render(panel(null));
+  const review = await openReview();
+  expect(review.getByRole("combobox", { name: "Changed files" })).toHaveValue("0");
+  view.rerender(panel("an edit settled"));
+  await waitFor(() =>
+    expect(review.getByRole("combobox", { name: "Changed files" })).toHaveValue("1"),
+  );
+});
+
 it("says in the compact file selector that a bounded list is not complete", async () => {
   const changesClient = client({ getStatus: vi.fn().mockResolvedValue(boundedStatus(3, 7)) });
   render(<ReviewPanelWithComposer changesClient={changesClient} addReference={vi.fn()} />);

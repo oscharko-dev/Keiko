@@ -146,7 +146,9 @@ type LoadTask = (
  * How a task read ended. `refused`: the task was read but is not shown, such as a completed one that
  * was only remembered. `superseded`: a later read or another scope took its place.
  */
-type TaskReadOutcome = "accepted" | "refused" | "failed" | "superseded";
+type TaskReadOutcome = TaskAcceptance | "failed" | "superseded";
+/** `completed`: a followed task that ended meanwhile, so the scope shows no task. */
+type TaskAcceptance = "accepted" | "completed" | "refused";
 
 /** A background read of the followed run's task. */
 interface QueuedRefresh {
@@ -616,8 +618,10 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
           followed,
           openedCompleted: isCompletedTask(shown.current, id),
         });
-        if (accepted) return "accepted";
-        return seq === sequence.current ? "refused" : "superseded";
+        if (accepted === "accepted") return accepted;
+        return seq === sequence.current && operation.scope.id === scopeRevision.current.scope.id
+          ? accepted
+          : "superseded";
       } catch (cause) {
         if (seq !== sequence.current) return "superseded";
         reportLoadFailure(cause, operation, scopeRevision.current.scope, background, setError);
@@ -654,23 +658,24 @@ async function readTask(
   activate: boolean,
   operation: HistoryLoad,
   context: TaskReadContext,
-): Promise<boolean> {
+): Promise<TaskAcceptance> {
   const result = await fetchCodingTask(id, operation.correlationId);
   const accepted = await acceptTaskRead(result, activate, operation, context);
-  if (accepted && context.followed !== undefined)
+  if (accepted === "accepted" && context.followed !== undefined)
     window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
   return accepted;
 }
 
-/** Shows a read task when it is still the current read of the current scope; says whether it did. */
+/** Shows a read task when it is still the current read of the current scope; says what came of it. */
 async function acceptTaskRead(
   result: CodingHistoryDetail,
   activate: boolean,
   operation: HistoryLoad,
   context: TaskReadContext,
-): Promise<boolean> {
+): Promise<TaskAcceptance> {
   const { latest, scopeRevision, setDetail, isCurrent } = context;
-  if (!isCurrent() || historyLoadCancelled(operation, scopeRevision.current.scope)) return false;
+  if (!isCurrent() || historyLoadCancelled(operation, scopeRevision.current.scope))
+    return "refused";
   // A completed task is never the current task by following its run: after a reload the next
   // message would reopen it instead of starting a new task. Coding History still opens it (#4491).
   if (
@@ -679,7 +684,7 @@ async function acceptTaskRead(
     result.task.status === "completed"
   ) {
     setDetail(null);
-    return false;
+    return "completed";
   }
   const activated = await activateHistoryTask(
     result,
@@ -688,17 +693,17 @@ async function acceptTaskRead(
     operation,
     scopeRevision.current.scope,
   );
-  if (!isCurrent()) return false;
+  if (!isCurrent()) return "refused";
   if (activationSuperseded(result, latest.current, operation, scopeRevision.current.scope))
-    return false;
+    return "refused";
   if (!activated) {
     setDetail(null);
-    return false;
+    return "refused";
   }
   scopeRevision.current.accepted = operation;
   context.onAccepted?.();
   setDetail(result);
-  return true;
+  return "accepted";
 }
 
 // A background refresh never raises the foreground error: the visible task is still current.
@@ -1129,7 +1134,7 @@ function useSwitchTo(load: LoadTask, ownership: DraftOwnership): LoadTask {
       // A remembered task that was completed meanwhile leaves the scope without a task, like a scope
       // that remembers none: the old task's draft goes with it. After a read that failed the draft
       // stays held, and the session bar says how to go on.
-      if (followed === "refresh" && outcome === "refused" && draftOwner.current !== undefined)
+      if (followed === "refresh" && outcome === "completed" && draftOwner.current !== undefined)
         accept();
       return outcome;
     },

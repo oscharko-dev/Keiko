@@ -1041,7 +1041,7 @@ output.summary {
   cursor: pointer;
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--button-secondary-surface-hover);
 }
 
@@ -1063,7 +1063,8 @@ output.summary {
   font: var(--text-body-sm);
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-disabled="true"] {
   color: var(--text-disabled);
   opacity: var(--opacity-disabled);
   cursor: not-allowed;

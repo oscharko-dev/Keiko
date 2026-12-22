@@ -64,6 +64,9 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 }
 
+// What may stand before a mention: whitespace, an opening bracket or an opening quote.
+const FILE_MENTION_OPENING = "[\\s([{\"'`\\u00ab\\u201e\\u201c\\u2018]";
+
 // What may follow a mention: a space, a closing bracket or quote, a line number ("@src/app.ts:42"),
 // or punctuation that ends there. "@README" is not named by "@README.md".
 const FILE_MENTION_BOUNDARY =
@@ -75,7 +78,7 @@ function mentionPattern(tokens: readonly string[]): RegExp {
     .map(escapeRegExp)
     .join("|");
   return new RegExp(
-    String.raw`(^|[\s([{])(${choices})(?=$|${FILE_MENTION_BOUNDARY.source.slice(1)})`,
+    String.raw`(^|${FILE_MENTION_OPENING})(${choices})(?=$|${FILE_MENTION_BOUNDARY.source.slice(1)})`,
     "gu",
   );
 }
@@ -85,7 +88,9 @@ export function draftMentionsPath(draft: string, path: string): boolean {
   return mentionPattern([fileMentionText(path)]).test(draft);
 }
 
-/** Remove the exact token and its adjacent separator, preserving the rest of the draft verbatim. */
+const LINE_NUMBER = /^:\d+(?:-\d+)?/u;
+
+/** Remove the exact token, its line number and its adjacent separator, preserving the rest of the draft verbatim. */
 export function removeFileMention(
   draft: string,
   path: string,
@@ -98,7 +103,9 @@ export function removeFileMention(
   for (const match of draft.matchAll(mentionPattern(tokens))) {
     if (match[2] !== target) continue;
     const start = match.index + (match[1]?.length ?? 0);
-    const end = match.index + match[0].length;
+    const token = match.index + match[0].length;
+    // A line number names a place in the removed file; alone it would name nothing.
+    const end = token + (LINE_NUMBER.exec(draft.slice(token))?.[0].length ?? 0);
     kept.push(draft.slice(cursor, start));
     cursor = end + separatorLength(draft, start, end);
   }

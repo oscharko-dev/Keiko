@@ -594,12 +594,14 @@ function useComposerSubmit(
     submitComposerDraft(context, mode);
   };
   const retryReferences: ComposerHandle["retryReferences"] = () =>
-    sentReferences(
-      lists,
-      textareaRef.current?.value ?? input.taskIntent,
-      true,
-      setBlockedSubmitAttempted,
-    );
+    input.draftHeld === true
+      ? undefined
+      : sentReferences(
+          lists,
+          textareaRef.current?.value ?? input.taskIntent,
+          true,
+          setBlockedSubmitAttempted,
+        );
   useComposerHandle(input.composerHandle, submit, retryReferences, textareaRef);
   const feedbackShown = feedbackReason !== null;
   useEffect(() => {
@@ -717,13 +719,15 @@ function useComposerDictation(
     readonly taskIntent: string;
     readonly onTaskIntentChange: (value: string) => void;
     readonly runId?: string | undefined;
+    readonly held: boolean;
   },
   textareaRef: RefObject<HTMLTextAreaElement | null>,
 ): { readonly dictation: ReturnType<typeof useDictation>; readonly dictationVisible: boolean } {
-  const { taskIntent, onTaskIntentChange, runId } = draft;
+  const { taskIntent, onTaskIntentChange, runId, held } = draft;
   const captureOwner = useId();
   const voiceCapability = useVoiceCapability();
-  const dictationVisible = supportsDictation(voiceCapability) && dictationCaptureSupported();
+  const dictationVisible =
+    !held && supportsDictation(voiceCapability) && dictationCaptureSupported();
   const insertTranscript = useCallback(
     (text: string): void => {
       onTaskIntentChange(taskIntent.trim().length === 0 ? text : `${taskIntent.trimEnd()} ${text}`);
@@ -738,7 +742,9 @@ function useComposerDictation(
       taskIntent,
       CODING_WORKBENCH_TASK_INTENT_MAX_CHARS,
     ),
-    contextKey: runId,
+    // Another task's draft on screen ends a capture as a changed run does: its words belong to the
+    // draft they were spoken for.
+    contextKey: held ? `held:${runId ?? ""}` : runId,
     captureOwner,
     // Turn-based speech-to-text only (ADR-0154): the Workbench never opens a live voice connection,
     // even where the deployment offers Realtime voice.
@@ -781,6 +787,7 @@ function useComposerAttachments(input: TaskStartSectionProps): {
   const attachments = useCodingWorkbenchAttachments({
     enabled:
       input.temporaryDraft !== true &&
+      input.draftHeld !== true &&
       input.runtimePreference === "managed-gateway" &&
       input.promptInputs?.references === true &&
       referencesOffered(input.runState),
@@ -812,6 +819,16 @@ function withoutSavedFiles(saved: WorkbenchAttachments): WorkbenchAttachments {
   };
 }
 
+const LEAVE_DRAFT = (): void => undefined;
+
+/**
+ * A held draft belongs to a task that is not on screen. It stays readable, and nothing here may
+ * change it: not typing, a picked file or command, dictation, or an added or removed file.
+ */
+function withHeldDraft(input: TaskStartSectionProps): TaskStartSectionProps {
+  return input.draftHeld === true ? { ...input, onTaskIntentChange: LEAVE_DRAFT } : input;
+}
+
 function draftLocked(input: TaskStartSectionProps): boolean {
   return input.mutationPending || input.draftHeld === true;
 }
@@ -825,7 +842,7 @@ function useTaskComposerController(
   const micButtonRef = useRef<HTMLButtonElement>(null);
   const submitFeedbackId = useId();
   const { dictation, dictationVisible } = useComposerDictation(
-    { taskIntent, onTaskIntentChange, runId: input.runId },
+    { taskIntent, onTaskIntentChange, runId: input.runId, held: input.draftHeld === true },
     textareaRef,
   );
   const mentions = useMentions(input, textareaRef);
@@ -862,7 +879,8 @@ function useTaskComposerController(
   };
 }
 
-export function TaskStartSection(input: TaskStartSectionProps): ReactNode {
+export function TaskStartSection(props: TaskStartSectionProps): ReactNode {
+  const input = withHeldDraft(props);
   const t = useCodingWorkbenchTranslate();
   const wid = useWorkbenchDomId();
   const controller = useTaskComposerController(input, t);
@@ -919,22 +937,40 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
         }
         onKeyDown={controller.onKeyDown}
         onPasteFiles={controller.attachments.enabled ? controller.attachments.add : undefined}
-        aboveInput={<ComposerPickers controller={controller} t={t} />}
+        aboveInput={
+          <ComposerPickers controller={controller} held={input.draftHeld === true} t={t} />
+        }
         belowInput={
-          <>
-            <FileReferenceChips picker={controller.picker} t={t} />
-            <WorkbenchAttachmentNotice attachments={controller.attachments} t={t} />
-            {showFollowUpHelp ? (
-              <ComposerNotice tone="hint" id={followUpHelpId}>
-                {t("codingWorkbench.composer.help")}
-              </ComposerNotice>
-            ) : null}
-            <ComposerNotices controller={controller} input={input} t={t} />
-          </>
+          <ComposerBelowInput
+            input={input}
+            controller={controller}
+            helpId={showFollowUpHelp ? followUpHelpId : undefined}
+            t={t}
+          />
         }
         footer={<ComposerFooter input={input} controller={controller} t={t} />}
       />
     </div>
+  );
+}
+
+function ComposerBelowInput({
+  input,
+  controller,
+  helpId,
+  t,
+}: ComposerViewProps & { readonly helpId: string | undefined }): ReactNode {
+  return (
+    <>
+      <FileReferenceChips picker={controller.picker} locked={input.draftHeld === true} t={t} />
+      <WorkbenchAttachmentNotice attachments={controller.attachments} t={t} />
+      {helpId === undefined ? null : (
+        <ComposerNotice tone="hint" id={helpId}>
+          {t("codingWorkbench.composer.help")}
+        </ComposerNotice>
+      )}
+      <ComposerNotices controller={controller} input={input} t={t} />
+    </>
   );
 }
 
@@ -949,8 +985,9 @@ interface ComposerViewProps extends ControlProps {
 
 function ComposerPickers({
   controller,
+  held,
   t,
-}: Pick<ComposerViewProps, "controller" | "t">): ReactNode {
+}: Pick<ComposerViewProps, "controller" | "t"> & { readonly held: boolean }): ReactNode {
   return (
     <>
       <SlashCommandPopover menu={controller.menu} t={t} />
@@ -962,7 +999,7 @@ function ComposerPickers({
       />
       <AttachmentStrip
         attachments={controller.attachments.attachments}
-        onRemove={controller.attachments.remove}
+        onRemove={held ? undefined : controller.attachments.remove}
       />
     </>
   );

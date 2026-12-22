@@ -13,11 +13,14 @@ function atEnd(region: HTMLElement): boolean {
 export function useDockEnd(pendingDecisionKey: string | undefined): RefCallback<HTMLElement> {
   const [region, setRegion] = useState<HTMLElement | null>(null);
   const following = useRef(true);
+  const deciding = useRef(pendingDecisionKey !== undefined);
   const attach = useCallback((node: HTMLElement | null): void => setRegion(node), []);
   useLayoutEffect(() => {
     if (region === null) return;
     region.scrollTop = pendingDecisionKey === undefined ? region.scrollHeight : 0;
-    following.current = atEnd(region);
+    deciding.current = pendingDecisionKey !== undefined;
+    // A decision that fits the dock is at its start and at its end at once: it keeps its start.
+    following.current = !deciding.current;
   }, [region, pendingDecisionKey]);
   useEffect(() => {
     if (region === null || typeof ResizeObserver === "undefined") return undefined;
@@ -26,7 +29,7 @@ export function useDockEnd(pendingDecisionKey: string | undefined): RefCallback<
     };
     const observer = new ResizeObserver(() => {
       if (following.current) region.scrollTop = region.scrollHeight;
-      else following.current = atEnd(region);
+      else if (!deciding.current) following.current = atEnd(region);
     });
     observer.observe(region);
     for (const part of region.children) observer.observe(part);

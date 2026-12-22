@@ -80,6 +80,23 @@ describe("useDockEnd", () => {
     expect(dock.scrollTop).toBe(180);
   });
 
+  // Review of #4923: a decision that fitted the dock counted as its end, so the next status line
+  // scrolled the question away.
+  it("keeps a decision that fitted the dock at its start while the dock grows", () => {
+    const { rerender } = render(<Dock decision="permission-1" />);
+    const dock = screen.getByTestId("dock");
+    grow(180);
+    expect(dock.scrollTop).toBe(0);
+    grow(200);
+    expect(dock.scrollTop).toBe(0);
+    dock.scrollTop = 100;
+    act(() => void dock.dispatchEvent(new Event("scroll")));
+    grow(220);
+    expect(dock.scrollTop).toBe(220);
+    rerender(<Dock />);
+    expect(dock.scrollTop).toBe(220);
+  });
+
   it("works where the browser reports no sizes", () => {
     vi.stubGlobal("ResizeObserver", undefined);
     render(<Dock />);

@@ -15,7 +15,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, fetchFilesSearch: searchMock, readAttachmentText: readTextMock };
 });
 
-import { StrictMode, createRef, type ReactNode } from "react";
+import { StrictMode, createRef, type ReactElement, type ReactNode } from "react";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import type { ClientDiagnosticMeta } from "@/lib/client-diagnostics";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
@@ -118,6 +118,35 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("files of a held draft", () => {
+  // Review of #4923: only typing was locked; files could still be added to and removed from a draft
+  // whose task is not on screen.
+  it("neither takes nor removes a file, and refuses a Retry's references", async () => {
+    const handle = createRef<ComposerHandle>();
+    const composer = (draftHeld: boolean): ReactElement => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="What does this screenshot show?"
+        overrides={{ models: [IMAGE_MODEL], selectedModelId: IMAGE_MODEL.id, draftHeld }}
+        handle={handle}
+      />
+    );
+    const { rerender } = render(composer(false));
+    await paste([png("kept.png")]);
+    expect(await screen.findByRole("button", { name: /remove.*kept\.png/iu })).toBeVisible();
+    rerender(composer(true));
+    expect(screen.getByText("kept.png")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /remove.*kept\.png/iu })).toBeNull();
+    expect(screen.queryByRole("button", { name: /attach/iu })).toBeNull();
+    await paste([png("late.png")]);
+    expect(screen.queryByText("late.png")).toBeNull();
+    expect(handle.current?.retryReferences()).toBeUndefined();
+    rerender(composer(false));
+    expect(screen.getByRole("button", { name: /remove.*kept\.png/iu })).toBeVisible();
+  });
 });
 
 describe("attaching images to a Workbench prompt", () => {
