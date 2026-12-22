@@ -691,6 +691,12 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
       view.rerender(filesHost(stale, context()));
     }
     expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(1);
+
+    // Another replacement of the same root is reported again.
+    const cleared = { root: "/repo-a", resolvedRoot: "/repo-a", selectionRoot: "/repo-a" };
+    view.rerender(filesHost(cleared, context()));
+    view.rerender(filesHost(stale, context()));
+    expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(2);
   });
 
   it("does not claim another root's selection for the window's own root in a multi-root project", async () => {
