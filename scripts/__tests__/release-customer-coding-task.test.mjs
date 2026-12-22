@@ -1,7 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OPENCODE_MODEL_VISIBLE_TOOLS } from "../../packages/keiko-server/dist/coding-runtime/opencodeToolSchemas.js";
 import {
@@ -10,6 +18,7 @@ import {
 } from "../lib/customer-shape-litellm-twin.mjs";
 import {
   addCodingProject,
+  addTellingProject,
   addWrapperProject,
   codingTaskPlan,
   codingTaskVerdict,
@@ -22,6 +31,7 @@ import {
   offeredToolsPlan,
   singleCheckDefect,
   singleCheckPlan,
+  TESTS_RAN,
   WRAPPERS,
 } from "../testing/release-lab/customer-coding-task.mjs";
 import { letGoAfterFirstTouch } from "../testing/release-lab/customer-held-files.mjs";
@@ -245,6 +255,26 @@ describe("customer coding task", () => {
     expect(singleCheckDefect({ ...RED, windowsNotice: notice })).toBe("failed");
     const excerpt = "The JAVA_HOME environment variable is not defined correctly";
     expect(singleCheckDefect({ ...RED, verificationFailure: { excerpt } }, true)).toBe("failed");
+  });
+
+  it("tells in the project itself that its script ran, also from a private copy", () => {
+    const copy = mkdtempSync(join(tmpdir(), "keiko-step-copy-"));
+    const project = mkdtempSync(join(tmpdir(), "keiko telling-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: project });
+      addTellingProject(project);
+      cpSync(project, copy, { recursive: true });
+      expect(existsSync(join(project, TESTS_RAN))).toBe(false);
+      const { scripts } = JSON.parse(readFileSync(join(copy, "package.json"), "utf8"));
+      const env = {
+        ...process.env,
+        PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
+      };
+      expect(spawnSync(scripts.test, { cwd: copy, shell: true, env }).status).toBe(0);
+      expect(existsSync(join(project, TESTS_RAN))).toBe(true);
+    } finally {
+      for (const folder of [copy, project]) rmSync(folder, { force: true, recursive: true });
+    }
   });
 
   it("starts each wrapper from the project's own test script", () => {

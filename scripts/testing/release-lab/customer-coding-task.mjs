@@ -68,12 +68,16 @@ export function addCodingProject(root) {
   commit(root, ["package.json", "src", "test", "notes"], "Add the synthetic sum");
 }
 
-/** A project whose test script leaves a file behind, so nobody has to believe an answer. */
+/**
+ * A project whose test script leaves a file behind, so nobody has to believe an answer. The script
+ * names the whole path: Keiko may run it in a private copy that is gone afterwards.
+ */
 export function addTellingProject(root) {
   addCodingProject(root);
+  const marker = join(root, TESTS_RAN).replaceAll("\\", "/");
   const file = join(root, "package.json");
   const manifest = JSON.parse(readFileSync(file, "utf8"));
-  manifest.scripts.test = `node -e "require('node:fs').writeFileSync('${TESTS_RAN}', '')"`;
+  manifest.scripts.test = `node -e "require('node:fs').writeFileSync('${marker}', '')"`;
   writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
   commit(root, ["package.json"], "Let the test script leave a file");
 }

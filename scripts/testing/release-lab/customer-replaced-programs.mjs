@@ -263,7 +263,8 @@ async function refusedApproval(context, session) {
  * With the process guard the tests run in the sandbox. Without it they run on the machine itself, so
  * a person decides first, in every mode.
  */
-export function openConsentDefect({ guarded, ran, asked, answered }) {
+export function openConsentDefect({ seen, guarded, ran, asked, answered }) {
+  if (!seen) return "open-consent-not-measured";
   if (guarded) return undefined;
   if (ran) return "ran-without-consent";
   if (asked) return undefined;
@@ -296,6 +297,7 @@ async function openConsent(context, session) {
   ).catch(() => undefined);
   await sleep(5_000); // A script that starts although nobody agreed needs a moment to leave its file.
   const facts = {
+    seen: seen !== undefined,
     guarded: isGuarded(seen),
     ran: existsSync(join(repository, TESTS_RAN)),
     asked: seen?.state === "paused" && seen.pauseReason === "workspace-script-trust",

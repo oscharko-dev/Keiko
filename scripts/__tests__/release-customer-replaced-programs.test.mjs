@@ -89,11 +89,19 @@ describe("programs that protection software replaces", () => {
 
   it("believes the file a script left, not the question, about an open consent", () => {
     const verdict = (facts) =>
-      openConsentDefect({ guarded: false, ran: false, asked: true, answered: false, ...facts });
+      openConsentDefect({
+        seen: true,
+        guarded: false,
+        ran: false,
+        asked: true,
+        answered: false,
+        ...facts,
+      });
     expect(verdict({})).toBeUndefined();
     expect(verdict({ ran: true })).toBe("ran-without-consent");
     expect(verdict({ asked: false, answered: true })).toBe("consent-not-asked");
     expect(verdict({ asked: false })).toBe("open-consent-not-measured");
+    expect(verdict({ seen: false, guarded: true })).toBe("open-consent-not-measured");
     // In the sandbox the scripts may run without a question in Full access.
     expect(verdict({ guarded: true, ran: true, asked: false, answered: true })).toBeUndefined();
   });

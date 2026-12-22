@@ -228,9 +228,8 @@ the runner compares the two manifests before every verification and answers
 than spawning a rewritten script under a decision the human made about different bytes. Re-granting
 the repository does not clear this — the repository is still trusted, for its own bytes. Since
 2026-09-10 the exit is a second, explicit decision about the worktree: the Coding Workbench header
-shows "Trust this repository's build files" with the drift notice as soon as the runner's own
-decision for the run's worktree is approval-required, and that action records a grant for the
-WORKTREE root, bound to the rewritten manifest. The model is told the same in the tool result
+shows "Trust this repository's build files" while the run is paused for this decision, and that
+action records a grant for the WORKTREE root, bound to the rewritten manifest. The model is told the same in the tool result
 (`guidance`): the decision is the operator's, and verification is not to be retried before it. A
 grant merely derived from the repository never serves as that exit, so revoking the repository still
 stops every worktree that only inherited its grant; a further rewrite after the worktree grant
