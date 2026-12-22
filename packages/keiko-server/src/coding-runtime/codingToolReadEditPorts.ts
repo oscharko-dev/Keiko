@@ -350,6 +350,7 @@ async function attemptNativePrimitive<T extends NativePrimitiveResult>(
   const io = deps.secureWorkspaceTextRead.nativeFileIO;
   if (io === undefined)
     return recordNativePrimitiveFailure(deps, request, binding, "native-io-unavailable");
+  resumeAliases(deps, [request.relativePath], binding, signal, guard);
   const result = await invoke(io, {
     relativePath: request.relativePath,
     signal,
@@ -876,6 +877,7 @@ async function attemptGovernedRead(
   const preflight = readPreflight(deps, relativePath, signal, mutationGuard);
   if (!preflight.ok) return { ok: false, reason: "preflight-refused", binding: initialBinding };
   const binding = preflight.binding;
+  resumeAliases(deps, [relativePath], binding, signal, mutationGuard);
   const result = await readGovernedValue(deps, relativePath, signal, snapshot);
   if (!result.ok) return boundReadFailure(result, binding);
   if (!readPostflight(deps, result, binding, signal, mutationGuard)) {
@@ -2303,6 +2305,32 @@ function waitForEditorSession(delayMs: number, signal: AbortSignal): Promise<boo
   });
 }
 
+// Both the native reader and the changeset preflight correctly reject multi-link files.
+// Finish only proven prior maintenance before either sees the target. An edit still needs
+// its own current approval, mutation lease and final content checks.
+function resumeAliases(
+  deps: CodingToolReadEditPortDeps,
+  paths: readonly string[],
+  binding: RuntimeProducerBinding | undefined,
+  signal: AbortSignal | undefined,
+  guard: CodingToolMutationGuard,
+): void {
+  const resume = deps.serverRuntimeChangeset?.resumeAlias;
+  if (!resume || !binding) return;
+  const root = deps.resolveWorkspaceRoot?.();
+  if (root === undefined || !deps.resolveWorkspaceRootAccess) return;
+  for (const relativePath of paths) {
+    if (!isSecureWorkspaceTextRelativePath(relativePath) || isDenied(relativePath)) continue;
+    resume({
+      root,
+      relativePath,
+      runId: binding.runId,
+      current: () =>
+        hasLiveWorkspaceAccess(deps) && discoveryPostflight(deps, root, binding, signal, guard),
+    });
+  }
+}
+
 // The checkGuard(mutationGuard) call this delegates into (validatedChangeset) runs at PREPARE
 // time — before bindLiveEditorSession's up-to-~11.75s session-binding wait and before the actual
 // mutating editorAgentClient.action() call. It is NOT the final mutation-authority recheck. The
@@ -2327,6 +2355,15 @@ function prepareEdit(
   const context = resolveEditorContext(deps);
   if (context === undefined || !editorContextMatches(context, binding))
     return { refused: "editor-context-unavailable" };
+  resumeAliases(
+    deps,
+    changeset.files
+      .filter(({ file }) => changeset.selectedFiles?.includes(file) ?? true)
+      .map(({ file }) => file),
+    binding,
+    signal,
+    mutationGuard,
+  );
   const requiresReview = resolveReviewRequirement(deps);
   const action = changesetAction(request, changeset, editTarget(deps, context, requiresReview));
   const leaseRequest = registerMutationLease(deps, action, binding, mutationGuard, requiresReview);

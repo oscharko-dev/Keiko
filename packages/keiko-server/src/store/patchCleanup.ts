@@ -5,8 +5,9 @@ import { withImmediateTransaction } from "./transaction.js";
 type Store = NonNullable<ApplyDeps["cleanupStore"]>;
 type Receipt = ReturnType<Store["pending"]>[number];
 
-// Only committed originals are disposable. A crash before this transaction leaves unknown
-// originals for human recovery. A crash after unlinking leaves an idempotent absent-file check.
+// Committed originals and failed Windows staging pairs have disjoint scopes and different
+// ownership checks. A crash before this transaction leaves unknown files for review.
+// A crash after unlinking leaves an idempotent absent-file check.
 export function createPatchCleanupStore(db: DatabaseSync): Store {
   return {
     remember(batch): void {

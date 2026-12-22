@@ -1,4 +1,5 @@
 import { recordChangesetCleanup } from "./changesetCleanupEvidence.js";
+import { resumeWindowsPatchAlias } from "@oscharko-dev/keiko-tools/internal/writer";
 import { ROLLBACK_INCOMPLETE_MESSAGE, WRITE_ROLLED_BACK_MESSAGE } from "./changesetWriteFailure.js";
 // Issue #1392 — BFF routes for the editor-agent control plane: session discovery, snapshot read/write,
 // action queueing, browser result reporting, and the SSE event stream. The durable control-plane state
@@ -2651,15 +2652,39 @@ export interface RuntimeChangesetApplyInput {
   readonly signal: AbortSignal;
 }
 
-export type RuntimeChangesetApplyPort = (
-  input: RuntimeChangesetApplyInput,
-) => Promise<EditorAgentActionResult>;
+interface PendingAliasAccess {
+  readonly root: string;
+  readonly relativePath: string;
+  readonly runId: string;
+  readonly current: () => boolean;
+}
+
+export interface RuntimeChangesetApplyPort {
+  (input: RuntimeChangesetApplyInput): Promise<EditorAgentActionResult>;
+  /** Only the previous operation's recorded staging name can be removed. */
+  readonly resumeAlias?: (access: PendingAliasAccess) => void;
+}
 
 export function createRuntimeChangesetApplyPort(
   deps: EditorAgentRouteDeps,
 ): RuntimeChangesetApplyPort {
-  return (input): Promise<EditorAgentActionResult> =>
+  const apply = (input: RuntimeChangesetApplyInput): Promise<EditorAgentActionResult> =>
     Promise.resolve(applyRuntimeChangeset(input, deps));
+  const store = deps.store?.patchCleanup;
+  if (process.platform !== "win32" || !store) return apply;
+  return Object.assign(apply, {
+    resumeAlias({ root, relativePath, runId, current }: PendingAliasAccess): void {
+      if (isDenied(relativePath)) return;
+      const authorized = (): boolean =>
+        current() &&
+        !isNativeWorkspaceWriteRunning(root) &&
+        workspaceRootAccessOrUndefined(deps.workspaceRootAccessResolver?.(root, runId))
+          ?.canonicalRoot === root;
+      resumeWindowsPatchAlias(root, relativePath, store, authorized, (counts, error) => {
+        recordChangesetCleanup(runId, counts, error);
+      });
+    },
+  });
 }
 
 /** An internal runtime capability; browser review and its authenticated decision lease stay separate. */

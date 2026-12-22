@@ -424,8 +424,19 @@ again. A Windows sharing refusal during removal permits one immediate retry afte
 ownership check. If both names still identify exactly the original file and bytes, the
 edit is refused with cleanup pending. Earlier changes still roll back in reverse order,
 each only after its own proof. Missing proof or a failed restoration requires review.
-A remaining link can block another edit. It has no committed cleanup receipt and requires
-manual review after the lock is released.
+Restoring a deleted file recreates its name only if still vacant. A new lock can prevent
+removal of the staging link at this point too. Once all restorations have run, the
+Workbench checks each remaining pair independently, including earlier deletions.
+A locked alias still points at the working file. The Workbench records its random staging
+token and a separate digest scope for the exact canonical root and target in the existing
+cleanup store. A later authorized access to that target can finish the earlier cleanup,
+including after restart. Before reading or preparing another edit, the writer requires
+the recorded names to be the only two links to the same regular file. It checks the
+stored root, parent and file identities including creation times, then removes only
+the staging name. A program holding the file may have edited its contents. These bytes
+remain at the working name and go through the ordinary read, approval and patch checks.
+An active lock can still refuse removal. Missing proof or an interruption before the
+receipt was stored requires review. This maintenance does not scan directories.
 
 For Windows replacement the writer keeps the original under a hard link and replaces the
 target in one rename. The old file stays at its name until publication. A read handle pins

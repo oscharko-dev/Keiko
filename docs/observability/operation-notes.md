@@ -992,7 +992,9 @@ projection retains these closed fields on the existing Activity Log timeline.
 ## Coding Workbench and coding runtime
 
 - `editor.agent.changeset-cleanup` records a pending alias when a refused Windows replacement
-  leaves its staging link locked. It also follows a committed patch when the writer used the
+  leaves its staging link locked. Later authorized access to that exact target records
+  recovery, a still-pending alias or a store failure under the current run. It also
+  follows a committed patch when the writer used the
   checked rename fallback, could not remove a retained original, recovered a prior original
   or failed to update a receipt. It records `pendingCount`, `recoveredCount` and `storeFailureCount` under
   the run correlation. When present, `renameFallbackCount` counts changed files that needed a

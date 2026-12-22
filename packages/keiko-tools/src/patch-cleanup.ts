@@ -3,7 +3,7 @@ import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { PatchApplyResult } from "./types.js";
 import type { CommittedOriginal, RetainedChange, WorkspaceWriter } from "./writer.js";
 
-/** Only the trusted host records a completed patch. No paths or original bytes leave the writer. */
+/** The trusted host keeps distinct scopes for committed originals and failed staging pairs. */
 export interface PatchCleanupStore {
   readonly remember: (receipts: readonly CommittedOriginal[]) => void;
   readonly pending: (scope: string) => readonly CommittedOriginal[];
@@ -129,12 +129,55 @@ function reportCleanup(progress: Progress, report?: PatchCleanupReporter): Count
   return counts;
 }
 
-/** A locked alias still points at the working file. Keep it out of the committed ledger. */
-export function reportPendingAlias(error: unknown, report?: PatchCleanupReporter): void {
-  reportCleanup(
-    { counts: { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 }, firstError: error },
-    report,
-  );
+export function reportPendingAliases(
+  done: readonly CommittedWrite[],
+  root: string,
+  store?: PatchCleanupStore,
+  report?: PatchCleanupReporter,
+): void {
+  const progress: Progress = {
+    counts: { pendingCount: 0, recoveredCount: 0, storeFailureCount: 0 },
+  };
+  // The refused write and any earlier deletion restored in reverse order may each
+  // have a locked staging name. A missing proof for one must not lose the others.
+  for (let index = done.length - 1; index >= 0; index--) {
+    try {
+      const pending = done[index]?.retained?.pendingAlias?.();
+      if (!pending) continue;
+      recordFailure(progress, "pendingCount", pending.cause);
+      store?.remember([pending.receipt(root)]);
+    } catch (error) {
+      recordFailure(progress, "storeFailureCount", error);
+    }
+  }
+  reportCleanup(progress, report);
+}
+
+export function recoverPendingAlias(
+  scope: string,
+  store: PatchCleanupStore,
+  discard: (receipt: CommittedOriginal) => "removed" | "absent",
+  report: PatchCleanupReporter,
+): void {
+  const progress: Progress = {
+    counts: { pendingCount: 0, recoveredCount: 0, storeFailureCount: 0 },
+  };
+  const cleared: string[] = [];
+  try {
+    for (const receipt of store.pending(scope)) {
+      if (receipt.scope !== scope) continue;
+      try {
+        if (discard(receipt) === "removed") progress.counts.recoveredCount += 1;
+        cleared.push(receipt.token);
+      } catch (error) {
+        recordFailure(progress, "pendingCount", error);
+      }
+    }
+    if (cleared.length > 0) store.forget(cleared);
+  } catch (error) {
+    recordFailure(progress, "storeFailureCount", error);
+  }
+  reportCleanup(progress, report);
 }
 
 /** Record the whole committed batch before the first discard. The writer owns bounded retries.

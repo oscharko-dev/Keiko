@@ -24,6 +24,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { randomUUID } from "node:crypto";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
+  recoverPendingAlias,
+  type PatchCleanupReporter,
+  type PatchCleanupStore,
+} from "./patch-cleanup.js";
+import {
   isWorkspaceDirectoryIdentityCurrent,
   isWorkspacePathSnapshotCurrent,
   nodeWorkspaceFs,
@@ -40,11 +45,16 @@ export interface CommittedOriginal extends StagedOriginal {
   readonly contentDigest: string;
 }
 
+interface PendingAlias {
+  readonly cause: unknown;
+  readonly receipt: (root: string) => CommittedOriginal;
+}
+
 export interface RetainedChange {
   /** Staging changed the snapshot, but the original still occupies its name. */
   readonly verificationOnly?: true;
-  /** A refused publication left a verified alias. It is not a disposable committed original. */
-  readonly pendingAlias?: { readonly cause: unknown };
+  /** Either publication or restoration can leave both names. Inspect after all rollbacks. */
+  readonly pendingAlias?: () => PendingAlias | undefined;
   readonly renameFallback?: true;
   readonly staging?: () => StagedOriginal;
   readonly restore: () => void;
@@ -592,31 +602,60 @@ function unlinkRetained(staged: string, verify: () => void): void {
   }
 }
 
-function undoStaging(
+function stagingVerifier(
   target: string,
   staged: string,
-  { expected, retain, original }: Retention,
+  { expected, original }: Retention,
+  checkParent: () => void,
+): () => void {
+  let linked: WorkspaceStat | undefined;
+  return (): void => {
+    checkParent();
+    linked ??= linkedSnapshot(staged, expected, 2);
+    if (original !== undefined) {
+      assertBytes(target, linked, original, staged);
+      checkParent();
+      assertSnapshot(target, linked);
+    }
+    assertSnapshot(staged, linked);
+  };
+}
+
+function undoStaging(
+  target: string,
+  token: string,
+  retention: Retention,
   checkParent: () => void,
 ): void {
   try {
     checkParent();
-    const linked = linkedSnapshot(staged, expected, 2);
-    const verify = (): void => {
-      checkParent();
-      if (original !== undefined) {
-        assertBytes(target, linked, original, staged);
-        checkParent();
-        assertSnapshot(target, linked);
-      }
-      assertSnapshot(staged, linked);
-    };
+    const { expected, retain, original } = retention;
+    const staged = stagingPath(dirname(target), token);
+    const verify = stagingVerifier(target, staged, retention, checkParent);
     try {
       unlinkRetained(staged, verify);
     } catch (cause) {
-      if (original === undefined || !windowsSharingRefusal(cause)) throw cause;
-      // A late handle can block both replacement and unlink. Rollback must prove that both
-      // names still identify the exact original before reporting an unchanged target.
-      retain({ verificationOnly: true, pendingAlias: { cause }, restore: verify });
+      if (original === undefined) throw cause;
+      // A late editor may already have changed the bytes. A proven pair remains ours to
+      // separate later, even though rollback can no longer certify an unchanged file.
+      const receipt = (root: string): CommittedOriginal => {
+        checkParent();
+        const canonical = realpathSync.native(root);
+        return {
+          token,
+          scope: aliasScope(canonical, target),
+          identityDigest: aliasIdentity(canonical, target, staged, expected),
+          contentDigest: sha256Hex(original),
+        };
+      };
+      retain({
+        verificationOnly: true,
+        pendingAlias: () => ({ cause, receipt }),
+        restore(): void {
+          if (!windowsSharingRefusal(cause)) throw cause;
+          verify();
+        },
+      });
       return;
     }
     // Staging changes ctime even if publication failed. Verify the intact original at rollback.
@@ -671,12 +710,14 @@ function finishLinkedOriginal(
       unlinkSync(target);
     } else replaceExisting(target, linked, replacement, checkParent);
   } catch (error) {
-    const refusal =
-      replacement === undefined
+    try {
+      throw replacement === undefined
         ? error
         : targetSharingRefusal(error, target, staged, expected, checkParent);
-    undoStaging(target, staged, retention, checkParent);
-    throw refusal;
+    } finally {
+      // A changed target can invalidate the sharing probe itself.
+      undoStaging(target, token, retention, checkParent);
+    }
   }
   try {
     checkParent();
@@ -711,12 +752,18 @@ function retainedOriginal(
     if (source !== undefined) assertBytes(staged, expected, source.content);
     assertSnapshot(staged, expected);
   };
-  const discard = (): void => {
-    unlinkRetained(staged, checkOriginal);
-    fsyncDirectory(dirname(target));
+  let pending: PendingAlias | undefined;
+  const retain = (change: RetainedChange): void => {
+    pending = change.pendingAlias?.();
+    change.restore();
   };
+  const file = (content: string): PreparedWrite => ({ path: staged, stat: expected, content });
   return {
-    discard,
+    pendingAlias: () => pending,
+    discard(): void {
+      unlinkRetained(staged, checkOriginal);
+      fsyncDirectory(dirname(target));
+    },
     staging(): StagedOriginal {
       checkParent();
       return { token, identityDigest: originalIdentity(staged, expected) };
@@ -724,26 +771,19 @@ function retainedOriginal(
     restore(): void {
       checkOriginal();
       if (source?.by === "windows-link" && undo !== undefined) {
-        withPinnedWrite(
-          { path: staged, stat: expected, content: source.content },
-          checkParent,
-          undo,
-        );
+        withPinnedWrite(file(source.content), checkParent, undo);
         return;
       }
       undo?.();
       checkParent();
       assertSnapshot(staged, expected);
       if (source?.by === "rename") {
-        renameIntoVacancy(
-          { path: staged, stat: expected, content: source.content },
-          target,
-          checkParent,
-        );
+        renameIntoVacancy(file(source.content), target, checkParent);
         fsyncDirectory(dirname(target));
         return;
       }
-      restoreVacantName(target, staged, expected, checkParent);
+      const vacancy = { expected, original: source?.content, retain };
+      restoreVacantName(target, token, vacancy, checkParent);
     },
   };
 }
@@ -752,11 +792,19 @@ function retainedOriginal(
 // available for human recovery if another writer has taken that name.
 function restoreVacantName(
   target: string,
-  staged: string,
-  expected: WorkspaceStat,
+  token: string,
+  retention: Retention,
   checkParent: () => void,
 ): void {
+  const { expected, original } = retention;
+  const staged = stagingPath(dirname(target), token);
   linkSync(staged, target);
+  if (original !== undefined) {
+    // Windows now has the same two names as a refused publication. Persist the proven
+    // pair even if an external editor changed the bytes and restoration cannot be certified.
+    undoStaging(target, token, retention, checkParent);
+    return;
+  }
   checkParent();
   const restored = linkedSnapshot(target, expected, 2);
   assertSnapshot(staged, restored);
@@ -769,6 +817,88 @@ function stagingPath(dir: string, token: string): string {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(token))
     throw new Error("workspace writer refused an invalid staging token");
   return join(dir, `.keiko-remove.${token}.tmp`);
+}
+
+// This scope is disjoint from committed cleanup, even for a root-level target. A read or
+// edit supplies the already-authorized exact target. No receipt contains a browsable path.
+function aliasScope(root: string, target: string): string {
+  return sha256Hex(JSON.stringify(["windows-staging-alias", root, target]));
+}
+
+function stableAliasId(file: WorkspaceStat): readonly string[] {
+  if (!file.fileIdentity || !file.birthtimeNs)
+    throw new Error("workspace alias identity unavailable");
+  return [file.fileIdentity, file.birthtimeNs];
+}
+
+function aliasIdentity(
+  root: string,
+  target: string,
+  staged: string,
+  expected?: WorkspaceStat,
+): string {
+  assertContainedParent(root, target);
+  const directory = dirname(target);
+  const parent = nodeWorkspaceFs.stat(directory);
+  const owner = nodeWorkspaceFs.stat(root);
+  assertDirectoryIdentity(root, owner);
+  assertDirectoryIdentity(directory, parent);
+  const file = nodeWorkspaceFs.stat(target);
+  if (!file.isFile || file.isSymbolicLink || sameNativePath(target, staged))
+    throw new Error("workspace writer refused an invalid alias pair");
+  if (
+    expected !== undefined &&
+    (file.fileIdentity !== expected.fileIdentity || file.birthtimeNs !== expected.birthtimeNs)
+  )
+    throw new Error("workspace writer refused a changed alias pair");
+  assertKnownAlias(target, file, staged);
+  // An external writer may have updated this very file through its open handle. Its latest
+  // bytes belong to the user. Only the recorded second name can ever be removed here.
+  return sha256Hex(
+    JSON.stringify([
+      root,
+      stableAliasId(owner),
+      directory,
+      stableAliasId(parent),
+      target,
+      staged,
+      stableAliasId(file),
+    ]),
+  );
+}
+
+export function resumeWindowsPatchAlias(
+  root: string,
+  relativePath: string,
+  store: PatchCleanupStore,
+  current: () => boolean,
+  report: PatchCleanupReporter,
+): void {
+  if (
+    isAbsolute(relativePath) ||
+    relativePath.split(/[\\/]/u).some((part) => part === "" || part === "." || part === "..")
+  )
+    return;
+  const target = resolve(root, relativePath);
+  if (!isContained(root, target) || target === root) return;
+  const scope = aliasScope(root, target);
+  recoverPendingAlias(
+    scope,
+    store,
+    (receipt) => {
+      const staged = stagingPath(dirname(target), receipt.token);
+      if (!current()) throw new Error("workspace alias cleanup no longer authorized");
+      assertContainedParent(root, target);
+      if (stagedSnapshot(staged) === undefined) return "absent";
+      const verify = (): void => {
+        if (!current() || aliasIdentity(root, target, staged) !== receipt.identityDigest)
+          throw new Error("workspace writer could not prove the retained alias");
+      };
+      unlinkRetained(staged, verify);
+      return "removed";
+    },
+    report,
+  );
 }
 
 // Root and parent checks are repeated at removal. A reused pathname or inode alone cannot

@@ -31,7 +31,7 @@ import {
 } from "./errors.js";
 import {
   discardCommittedWrites,
-  reportPendingAlias,
+  reportPendingAliases,
   type PatchCleanupStore,
   type PatchCleanupReporter,
 } from "./patch-cleanup.js";
@@ -1228,7 +1228,12 @@ function commit(
   fs: WorkspaceFs,
   plans: readonly PlannedWrite[],
   requireEffect: () => void,
-  { onRollback, onCleanup }: Pick<ApplyDeps, "onRollback" | "onCleanup">,
+  {
+    onRollback,
+    onCleanup,
+    cleanupStore,
+  }: Pick<ApplyDeps, "onRollback" | "onCleanup" | "cleanupStore">,
+  root: string,
 ): readonly CompletedWrite[] {
   const done: CompletedWrite[] = [];
   let path = "";
@@ -1247,8 +1252,7 @@ function commit(
     } catch {
       outcome = "incomplete";
     }
-    const pending = done.at(-1)?.retained?.pendingAlias;
-    if (pending !== undefined) reportPendingAlias(pending.cause, onCleanup);
+    reportPendingAliases(done, root, cleanupStore, onCleanup);
     return reportRollback(error, path, outcome, onRollback);
   }
 }
@@ -1328,7 +1332,7 @@ export function applyPatch(
     throw new CommandCancelledError("apply cancelled before write phase");
   }
   const plans = planWrites(workspace, fs, signal, validation.files, allowOverwrite);
-  const done = commit(writer, fs, plans, requireEffect, deps);
+  const done = commit(writer, fs, plans, requireEffect, deps, workspace.root);
   // Past the final guard every effect has committed. A discard may already have destroyed
   // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
   const cleanup = discardCommittedWrites(workspace.root, writer, done, requireEffect, deps);
