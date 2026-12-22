@@ -288,45 +288,99 @@ describe("Linux gateway launcher in-process orchestration", () => {
     }
   });
 
-  it("ends a target that starts after the channel to the host closed", async () => {
-    const port = await reservePort();
+  it("never starts a target when the channel to the host closed first", async () => {
+    installIpcSend((...args: unknown[]): boolean => {
+      process.emit("disconnect");
+      callbackFrom(args)?.(null);
+      return true;
+    }, true);
+    await expect(
+      runLinuxGatewayLauncher(namespaceArgs("bubblewrap", await reservePort())),
+    ).rejects.toThrow("namespace-relay-failed");
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing and reports no failure when the host stops a starting run", async () => {
+    installIpcSend((...args: unknown[]): boolean => {
+      process.emit("message", { kind: "stop" }, undefined);
+      process.emit("disconnect");
+      callbackFrom(args)?.(new Error("channel-closed"));
+      return true;
+    }, true);
+    await expect(
+      runLinuxGatewayLauncher(namespaceArgs("bubblewrap", await reservePort())),
+    ).resolves.toBe(1);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("ends a running target without a failure of its own when the host stops the run", async () => {
     installIpcSend((...args: unknown[]): boolean => {
       callbackFrom(args)?.(null);
       return true;
     }, true);
     const control = fakeChild();
     spawnMock.mockImplementation(() => {
-      process.emit("disconnect");
+      setImmediate(() => {
+        process.emit("message", { kind: "stop" }, undefined);
+        process.emit("disconnect");
+      });
       return control.child;
     });
-    await expect(runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port))).rejects.toThrow(
-      "namespace-relay-failed",
-    );
-    expect(control.kill).toHaveBeenCalledWith("SIGKILL");
+    await expect(
+      runLinuxGatewayLauncher(namespaceArgs("bubblewrap", await reservePort())),
+    ).resolves.toBe(1);
+    expect(control.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
   });
 
-  it.each(["running", "starting"])(
-    "ends a %s target without a failure of its own when the host stops the run",
-    async (phase) => {
+  it.each([
+    [2, 1, "ESRCH", true],
+    [2, 1, "EPERM", true],
+    [2, 7, undefined, false],
+    [1, 0, undefined, false],
+  ] as const)(
+    "ends what the target left behind only as process 2 below the reaper (pid %s, parent %s, %s)",
+    async (pid, ppid, code, signals) => {
       const port = await reservePort();
       installIpcSend((...args: unknown[]): boolean => {
         callbackFrom(args)?.(null);
         return true;
-      }, true);
-      const control = fakeChild();
-      const stop = (): void => {
-        process.emit("message", { kind: "stop" }, undefined);
-        process.emit("disconnect");
-      };
-      spawnMock.mockImplementation(() => {
-        if (phase === "starting") stop();
-        else setImmediate(stop);
-        return control.child;
       });
-      await expect(runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port))).resolves.toBe(1);
-      expect(control.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+      spawnMock.mockImplementation(() => exitingChild(0).child);
+      const real = { pid: process.pid, ppid: process.ppid };
+      // The real call would reach every process of this machine.
+      const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+        if (code === undefined) return true;
+        throw Object.assign(new Error(code), { code });
+      });
+      setProcessProperty("pid", pid);
+      setProcessProperty("ppid", ppid);
+      try {
+        const run = runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port));
+        if (code === "EPERM") await expect(run).rejects.toThrow("EPERM");
+        else await expect(run).resolves.toBe(0);
+        expect(kill.mock.calls).toEqual(signals ? [[-1, "SIGKILL"]] : []);
+      } finally {
+        kill.mockRestore();
+        setProcessProperty("pid", real.pid);
+        setProcessProperty("ppid", real.ppid);
+      }
     },
   );
+
+  it("treats what breaks after a signal to the host as part of the stop", async () => {
+    const control = fakeChild();
+    const disconnect = vi.fn(() => Object.assign(control.child, { connected: false }));
+    Object.assign(control.child, { connected: true, disconnect });
+    control.kill.mockReturnValue(true);
+    spawnMock.mockReturnValueOnce(control.child);
+    const run = runLinuxGatewayLauncher(hostArgs(19_983));
+    process.emit("SIGTERM");
+    expect(control.kill).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+    expect(disconnect).toHaveBeenCalledOnce();
+    control.child.emit("message", { kind: "unexpected" });
+    control.exit(null);
+    await expect(run).resolves.toBe(1);
+  });
 
   it("keeps the private diagnostic descriptor for the nested launcher only", async () => {
     process.env[LINUX_GATEWAY_DIAGNOSTIC_FD_ENV] = String(LINUX_GATEWAY_DIAGNOSTIC_FD);
