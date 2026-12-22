@@ -437,7 +437,7 @@ describe("the standard-account job (#4520)", () => {
   it("qualifies the resolved published version on Apple silicon", () => {
     expect(job.needs).toBe("resolve");
     expect(job.if).toBe("needs.resolve.outputs.publishable == 'true'");
-    expect(job["runs-on"]).toBe("macos-15");
+    expect(job["runs-on"]).toBe("macos-26");
   });
 
   it("installs and starts the forms as the standard account and checks its footprint as root", () => {

@@ -59,7 +59,7 @@ A stable release starts from a reviewed, unpublished version already integrated 
    `dev` with the version (`.github/workflows/npm-folder-publish.yml`). The workflow refuses a
    version whose product release or npm package does not exist and a version that already has its
    prerelease. It qualifies `keiko-macos-arm64.npm.zip`, `keiko-macos-x64.npm.zip` and
-   `keiko-windows-x64.npm.zip` by starting each on its own platform (`macos-15`, `macos-15-intel`,
+   `keiko-windows-x64.npm.zip` by starting each on its own platform (`macos-26`, `macos-15-intel`,
    `windows-2025`), and only when all three pass and each ZIP is byte for byte the one its leg
    tested, attests their build provenance and publishes them with their `.sha256` files as the
    GitHub prerelease `npm-folder-<version>` (tag on the commit of `v<version>`, never marked latest).

@@ -78,7 +78,19 @@ describe("macOS native boundary lane (#4521)", () => {
         ".github/workflows/macos-native-boundary.yml",
       ]),
     );
-    expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-15");
+  });
+
+  it("proves on macOS 26 everywhere and on macOS 15 on the schedule only", () => {
+    const job = boundary.jobs["native-boundary"];
+
+    expect(job["runs-on"]).toBe("${{ matrix.runner }}");
+    expect(job.strategy["fail-fast"]).toBe(false);
+    expect(job.strategy.matrix.runner).toBe(
+      `\${{ fromJSON(github.event_name == 'schedule' && '["macos-26", "macos-15"]' || '["macos-26"]') }}`,
+    );
+    expect(job.name).toBe(
+      "macOS native boundary from the model's shell${{ matrix.runner == 'macos-15' && ' (macOS 15 nightly signal)' || '' }}",
+    );
   });
 
   it("runs every boundary suite as the standard account and fails on a skipped test", () => {

@@ -36,9 +36,16 @@ permissions: {}
 
 jobs:
   native-boundary:
-    name: macOS native boundary from the model's shell
-    runs-on: macos-15
+    # The release proof matches the macos-26 leg by this exact name. The macos-15 leg is the
+    # nightly signal for the previous macOS and runs on the schedule only, so it can block no pull
+    # request, tag or release.
+    name: macOS native boundary from the model's shell${{ matrix.runner == 'macos-15' && ' (macOS 15 nightly signal)' || '' }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'schedule' && '["macos-26", "macos-15"]' || '["macos-26"]') }}
     permissions:
       contents: read
     steps:
