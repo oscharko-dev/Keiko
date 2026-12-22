@@ -1371,31 +1371,36 @@ product path instead of `New-Service`.
 
 Proposed on 2026-11-03 by the #4068 assignee as "no Windows-native boundary". The repository owner
 approved the native boundary instead at Gate G1 of #4493 on 2026-11-25 ("Go, Kind 5 starten"), and
-this section records that decision. Repository verification always requests the execution-root
-boundary (D9). On Windows the verifier selects it in this order:
+the Workbench exception below was added for #4931. On Windows the verifier selects the
+execution-root boundary (D9) in this order:
 
 1. a container runtime, Docker before Podman, exactly as before: a host that has one keeps its
    container path unchanged;
 2. without one, the pinned runtime supervisor's step backend (`windows-appcontainer`, D21);
-3. without that supervisor, or when its bytes miss the pin, nothing: the step is refused as
-   isolation unavailable and nothing runs unconfined on the host.
+3. without a usable supervisor, only a live Windows Coding Workbench may use an approved
+   host step. The editor, workflow checks and other callers retain the strict refusal.
 
-The OpenCode fallback in D21 concerns the runtime only. Verification steps and dependency
-target probes use separate launches. A governed dependency installation uses the dedicated
-host npm path with install scripts disabled and registry access through the relay. The installer
-is independent of the step supervisor. If Windows refuses to create the step supervisor or it
-exits before START, the command runner records unavailable isolation.
+The Workbench probes a verified private copy before executing the plan. A missing or
+policy-refused optional image requires a verified runtime discovery. A bad pin never permits
+a host step. The live authority, mode, approval, script trust and script digest still apply,
+including after waiting for a command slot. Project commands run on a private copy with a
+temporary home. The person's file permissions and network policy apply. The report records
+inherited network access without OS enforcement. Keiko records the decision in
+`editor.verification.workspace` and the reason in `runtime.process-guard.unavailable`.
+
+A governed dependency installation uses the dedicated host npm path with install scripts
+disabled and registry access through the relay. The installer remains independent of the step
+supervisor. Host checks use dependencies for the host, and package managers run offline.
+A refusal during the actual step launch is distinguished from a command that might have run.
 Once START is authorized a missing launch acknowledgement leaves an uncertain result. Keiko
 never repeats that command or converts it to a successful verification. An available enforcing
 container takes precedence as above. The next execution resolves available backends again.
 
 - **Evidence stays separate.** A container run qualifies the container-backed path, and a step-mode
   run qualifies the native one. Neither certifies the other. The native proof in
-  `windows-verification-loop.real.test.ts` qualifies the Windows shell path below the boundary and
-  does not certify governed verification.
-- **Refusal stays truthful.** A Windows host with neither backend cannot run governed
-  verification. Such a run is denied and reports no pass, and the model, the tool card and the
-  Workbench name both missing backends. The orchestrator's aggregate `failed` remains a failed
+  `windows-verification-loop.real.test.ts` covers the lower-level shell and the explicit
+  Workbench host path separately. Neither qualifies a packed Workbench run.
+- **Refusal stays truthful.** A run without an eligible execution path reports no pass. The orchestrator's aggregate `failed` remains a failed
   gate, while the model and tool card use the existing not-run/denied outcome when no check reached
   an executed failure. Real step failures, timeouts, resource ceilings and failed dependency
   bootstrap remain distinct failures. The Workbench summary may carry an optional `deniedCount`

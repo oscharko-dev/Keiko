@@ -19,10 +19,21 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
+  discoverActivatedRuntime,
   discoverSupervisorRuntime,
   discoverSupervisorRuntimeCandidates,
   type SupervisorRuntimeDiscovery,
 } from "../coding-runtime/runtimeLaneDiscovery.js";
+import {
+  unavailableHelperReason,
+  unavailableWindowsSupervisor,
+  type HelperUnavailable,
+} from "../coding-runtime/windowsHelperAvailability.js";
+import {
+  probeWindowsHelperLaunch,
+  type HelperLaunchProbe,
+  type HelperLaunchProbeOutcome,
+} from "../coding-runtime/windowsUnguardedRuntime.js";
 import { sha256FileAsync, sha256FileSync } from "../file-sha256.js";
 import {
   discardVerifiedHelperCopy,
@@ -425,6 +436,8 @@ export interface WindowsStepSupervisorInput {
   readonly driveHost?: WindowsDriveHost | undefined;
   /** Injectable for tests; defaults to the step Node.js pin compiled into this server. */
   readonly stepNodePin?: (() => NpmLaneStepNodeApproval | undefined) | undefined;
+  /** A probe runs only for an authorized Workbench step, after its workspace wait. */
+  readonly probeHelperLaunch?: HelperLaunchProbe | undefined;
   /** Hermetic test seam: the clock the attestation durations are measured with. */
   readonly now?: (() => number) | undefined;
 }
@@ -731,7 +744,12 @@ function finishResolution(
 }
 
 /** A resolved supervisor and how long its two byte attestations took. */
+export type WorkbenchStepProbe = (
+  signal: AbortSignal,
+) => Promise<HelperLaunchProbeOutcome | HelperUnavailable | undefined>;
+
 export interface AttestedWindowsStepSupervisor {
+  readonly probeWorkbench?: WorkbenchStepProbe | undefined;
   readonly supervisor: WindowsStepSupervisor | undefined;
   readonly attestation: WindowsStepAttestationTimings;
 }
@@ -800,6 +818,51 @@ function attestPreferredSupervisor(
   );
 }
 
+// A failed strict discovery is ambiguous. Only a verified Workbench installation can
+// confirm that its optional image is absent. Never reinterpret a refused pin.
+function verifiedAbsence(input: WindowsStepSupervisorInput): HelperUnavailable | undefined {
+  const runtime =
+    input.runtime === undefined
+      ? discoverActivatedRuntime({
+          ...supervisorDiscoveryHost(input, input.env ?? process.env),
+          workbench: true,
+        })
+      : input.runtime();
+  return runtime === undefined ? undefined : unavailableWindowsSupervisor(runtime);
+}
+
+function workbenchStepProbe(
+  input: WindowsStepSupervisorInput,
+  binary: SupervisorBinary,
+): WorkbenchStepProbe {
+  return async (signal) => {
+    signal.throwIfAborted();
+    if (binary.outcome !== "available") {
+      return binary.outcome === "no-runtime" || binary.outcome === "unreadable"
+        ? verifiedAbsence(input)
+        : undefined;
+    }
+    const { correlationId } = input;
+    let copy: VerifiedHelperExecutionCopy;
+    try {
+      copy = await prepareVerifiedHelperExecutionCopy(binary.helperPath, binary.pin, {
+        correlationId,
+        signal,
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      const reason = unavailableHelperReason(error);
+      if (reason === undefined) throw error;
+      return reason;
+    }
+    try {
+      return await (input.probeHelperLaunch ?? probeWindowsHelperLaunch)(copy.path, signal);
+    } finally {
+      await discardCopy(copy, correlationId);
+    }
+  };
+}
+
 /**
  * The supervisor a verification run's steps are framed to on Windows, resolved without blocking the
  * event loop, with the duration of each attestation. A verification checks only what its steps
@@ -818,7 +881,11 @@ export async function attestWindowsStepSupervisor(
     discoveredCandidates(input, plan.env),
     input,
   );
-  return { supervisor: finishResolution(input, plan, binary, stepNode), attestation };
+  return {
+    supervisor: finishResolution(input, plan, binary, stepNode),
+    attestation,
+    probeWorkbench: workbenchStepProbe(input, binary),
+  };
 }
 
 /** The supervisor of `attestWindowsStepSupervisor`, without the timings. */

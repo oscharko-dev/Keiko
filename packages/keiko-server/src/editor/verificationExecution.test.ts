@@ -1026,3 +1026,61 @@ describe("executeVerificationEnforced — every server execution is bound to app
     expect(outcomes).toEqual(["scripts-changed"]);
   });
 });
+
+describe("Windows Workbench step availability", () => {
+  it.each([
+    ["win32", "none", false, "missing", true, true],
+    ["win32", "none", false, "policy-refused", true, true],
+    ["win32", "windows-appcontainer", true, "spawn-refused", true, true],
+    ["win32", "container-docker", false, "missing", true, true],
+    ["win32", "windows-appcontainer", true, "started", true, false],
+    ["win32", "none", false, undefined, true, false],
+    ["win32", "container-docker", true, "missing", true, false],
+    ["win32", "none", false, "missing", false, false],
+    ["darwin", "none", false, "missing", true, false],
+  ] as const)(
+    "binds %s %s served %s probe %s Workbench %s to a host step only when authorized",
+    async (os, backend, available, outcome, workbench, host) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue(os);
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-workbench-")));
+      const records: ServerLogEvent[] = [];
+      const probeWorkbench = vi.fn(() => Promise.resolve(outcome));
+      const guard = vi.fn(() => true);
+      try {
+        const result = await executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          correlationId: "workbench-step",
+          activityLog: { write: (event): void => void records.push(event) },
+          windowsWorkbenchHost: workbench ? guard : undefined,
+          isolation: {
+            probe: { available, backend },
+            durationMs: 1,
+            installed: {
+              bubblewrap: false,
+              unshare: false,
+              seatbelt: false,
+              docker: false,
+              podman: false,
+            },
+            windowsStep: { supervisor: undefined, probeWorkbench },
+          },
+        });
+        expect(result.networkEnforcement).toBe(host ? "inherit" : "enforce-or-fail-closed");
+        const selected = records.find((line) => line.extra?.state === "windows-workbench-host");
+        expect(Boolean(selected)).toBe(host);
+        if (host) {
+          expect(selected).toMatchObject({ correlationId: "workbench-step" });
+          expect(result.probe).toMatchObject({ available: false, backend: "none" });
+          expect(guard).toHaveBeenCalled();
+        }
+        if (!workbench || os !== "win32" || (available && backend === "container-docker"))
+          expect(probeWorkbench).not.toHaveBeenCalled();
+      } finally {
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+});

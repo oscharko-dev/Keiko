@@ -21,6 +21,7 @@ import {
 import { CommandDeniedError } from "@oscharko-dev/keiko-security";
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "@oscharko-dev/keiko-verification";
 import {
+  attestWindowsStepSupervisor,
   isRealDirectory,
   realDirectory,
   realLocation,
@@ -607,5 +608,78 @@ describe("windowsMavenRepository (#4492)", () => {
       mavenRepository: true,
     });
     expect(JSON.stringify(outcomes)).not.toContain(".m2");
+  });
+});
+
+describe("Windows Workbench step availability", () => {
+  it.each(["started", "spawn-refused", "probe-failed"] as const)(
+    "asks Windows to launch only the attested private copy (%s)",
+    async (outcome) => {
+      const install = temporary("keiko-probe-");
+      const source = join(install, "keiko-runtime-supervisor.exe");
+      writeFileSync(source, "verified");
+      const pin = createHash("sha256").update("verified").digest("hex");
+      const paths: string[] = [];
+      const resolved = await attestWindowsStepSupervisor({
+        platform: "win32",
+        activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+        runtime: () => releasedRuntime(source, pin),
+        probeHelperLaunch: (path, signal) => {
+          expect(path).not.toBe(source);
+          expect(existsSync(path)).toBe(true);
+          signal.throwIfAborted();
+          paths.push(path);
+          return Promise.resolve(outcome);
+        },
+      });
+      expect(paths).toEqual([]);
+      expect(await resolved.probeWorkbench?.(new AbortController().signal)).toBe(outcome);
+      expect(paths).toHaveLength(1);
+      expect(paths.some((path) => existsSync(path))).toBe(false);
+    },
+  );
+
+  it("recognizes verified absence but never substitutes for an unverified runtime or wrong bytes", async () => {
+    const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+    writeFileSync(source, "wrong");
+    const wrong = releasedRuntime(source, "f".repeat(64));
+    const { nativeHelperPath: _path, nativeHelperSha256: _pin, ...runtime } = wrong;
+    const activityLog = createActivityLogSink(temporary("keiko-probe-log-"));
+    const probe = async (value?: ResolvedPortableOpenCodeRuntime): Promise<unknown> => {
+      const resolved = await attestWindowsStepSupervisor({
+        platform: "win32",
+        activityLog,
+        runtime: () => value,
+        probeHelperLaunch: () => {
+          throw new Error("unexpected launch");
+        },
+      });
+      return resolved.probeWorkbench?.(new AbortController().signal);
+    };
+    expect(await probe({ ...runtime, windowsSupervisorUnavailable: "missing" })).toBe("missing");
+    expect(await probe({ ...runtime, windowsSupervisorUnavailable: "policy-refused" })).toBe(
+      "policy-refused",
+    );
+    expect(await probe()).toBeUndefined();
+    expect(await probe(wrong)).toBeUndefined();
+    expect(await probe(runtime)).toBeUndefined();
+  });
+
+  it("detects removal or changed bytes between resolution and launch", async () => {
+    const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+    writeFileSync(source, "verified");
+    const pin = createHash("sha256").update("verified").digest("hex");
+    const resolved = await attestWindowsStepSupervisor({
+      platform: "win32",
+      activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+      runtime: () => releasedRuntime(source, pin),
+      probeHelperLaunch: () => {
+        throw new Error("unexpected launch");
+      },
+    });
+    writeFileSync(source, "modified");
+    await expect(resolved.probeWorkbench?.(new AbortController().signal)).rejects.toThrow();
+    rmSync(source);
+    expect(await resolved.probeWorkbench?.(new AbortController().signal)).toBe("missing");
   });
 });

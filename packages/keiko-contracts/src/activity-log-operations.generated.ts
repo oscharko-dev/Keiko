@@ -24428,7 +24428,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["waiting", "acquired", "released", "runtime-target"],
+        values: ["waiting", "acquired", "released", "runtime-target", "windows-workbench-host"],
       },
       workspaceDigest: {
         type: "string",
