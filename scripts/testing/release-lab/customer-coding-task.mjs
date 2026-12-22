@@ -6,7 +6,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const CODING_TASK =
   "Add a test for the sum in src/sum.js, run the tests and repair the function until they pass.";
@@ -466,13 +466,26 @@ export function singleCheckPlan(label) {
   return plan;
 }
 
+/** Keiko's own working files in the folder of the edited one, by name. */
+export const workingFiles = (root) =>
+  readdirSync(join(root, dirname(SOURCE))).filter((name) => LEFT_BEHIND.test(name));
+
 /**
- * One edit of a file that another program has open. `beforeEdit` runs when the edit is asked for.
- * Without the digest of a read nothing is asked, so a missing outcome means "not measured".
+ * One edit of a file that another program has open, or had open: it takes the file as it stands.
+ * `beforeEdit` runs when the edit is asked for. Without the digest of a read nothing is asked, so a
+ * missing outcome means "not measured".
  */
 export function heldEditPlan(root, beforeEdit = () => undefined) {
-  const [readStep, editStep] = STEPS;
+  const readStep = STEPS[0];
   const before = text(root, SOURCE);
+  const [from, to] = before.includes(BODY.original)
+    ? [BODY.original, BODY.first]
+    : [BODY.first, BODY.wrong];
+  const editStep = {
+    proves: "edit",
+    call: (result) => replaceBody(from, to, result?.read?.digest),
+    left: holds(SOURCE, to),
+  };
   const plan = { mayAsk: () => false, outcome: undefined, next: undefined };
   let step = 0;
   plan.next = (result) => {

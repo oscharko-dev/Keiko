@@ -32,6 +32,7 @@ import {
   singleCheckPlan,
   SOURCE,
   withoutPaths,
+  workingFiles,
 } from "./customer-coding-task.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 import { addMavenProbeProject } from "./maven-sandbox-probe.mjs";
@@ -311,22 +312,55 @@ async function editHeldFiles(context, session) {
   return first;
 }
 
+/**
+ * Lets go a moment after Keiko's first working file appears beside the held one. Counted from the
+ * request instead, a slow start would have freed the file before Keiko ever touched it.
+ */
+export async function letGoAfterFirstTouch(root, hold, releaseAfterMs, limitMs = 20_000) {
+  const end = Date.now() + limitMs;
+  while (workingFiles(root).length === 0) {
+    if (Date.now() > end) return false;
+    await sleep(10);
+  }
+  await sleep(releaseAfterMs);
+  return hold.release();
+}
+
+async function runHeldEdit(context, session, repository, beforeEdit) {
+  const plan = heldEditPlan(repository, beforeEdit);
+  context.twin.planToolSequence(plan);
+  const started = admitted(await startWorkbench(session, repository, "Change the sum."));
+  const watched = onlyExpectedApprovals(session, plan);
+  const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
+  return { run: finished?.state, ...plan.outcome, outcome: plan.outcome };
+}
+
 async function editHeldFile(context, session, { holder, sharing, releaseAfterMs }) {
+  const say = (facts) => process.stdout.write(`${JSON.stringify({ holder, ...facts })}\n`);
   let hold;
   try {
-    const repository = join(dirname(context.repository), `held-${holder}`);
-    createRepository(repository, `https://code.example.invalid/team/held-${holder}.git`);
-    addCodingProject(repository);
+    const folder = join(dirname(context.repository), `held-${holder}`);
+    createRepository(folder, `https://code.example.invalid/team/held-${holder}.git`);
+    addCodingProject(folder);
+    const repository = realpathSync(folder);
     await selectRepository(session, repository);
-    hold = await holdOpen(join(realpathSync(repository), SOURCE), sharing);
-    const letGo = () => void sleep(releaseAfterMs).then(hold.release);
-    const plan = heldEditPlan(repository, releaseAfterMs === undefined ? undefined : letGo);
-    context.twin.planToolSequence(plan);
-    const started = admitted(await startWorkbench(session, repository, "Change the sum."));
-    const watched = onlyExpectedApprovals(session, plan);
-    const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
-    process.stdout.write(`${JSON.stringify({ holder, run: finished?.state, ...plan.outcome })}\n`);
-    return heldEditDefect(plan.outcome, releaseAfterMs === undefined);
+    hold = await holdOpen(join(repository, SOURCE), sharing);
+    const staysHeld = releaseAfterMs === undefined;
+    let touched;
+    const letGo = () => (touched = letGoAfterFirstTouch(repository, hold, releaseAfterMs));
+    const { outcome, ...facts } = await runHeldEdit(
+      context,
+      session,
+      repository,
+      staysHeld ? undefined : letGo,
+    );
+    const measured = staysHeld ? await hold.release() : await touched;
+    say({ ...facts, heldUntilRelease: measured === true, leftBehind: workingFiles(repository) });
+    // A person tries again once the other program is done.
+    const { outcome: _later, ...later } = await runHeldEdit(context, session, repository);
+    say({ later: later.run, usable: later.usable, reason: later.reason, disk: later.disk });
+    if (measured !== true) return "not-measured";
+    return heldEditDefect(outcome, staysHeld) ?? (later.usable ? undefined : "later-edit-refused");
   } catch (error) {
     const reason = withoutPaths(`${error.name} ${error.code ?? ""} ${error.message}`).slice(0, 200);
     process.stdout.write(`file held by ${holder}: ${reason}\n`);

@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OPENCODE_MODEL_VISIBLE_TOOLS } from "../../packages/keiko-server/dist/coding-runtime/opencodeToolSchemas.js";
 import {
   CUSTOMER_SHAPE_API_KEY,
@@ -15,6 +15,7 @@ import {
   heldEditDefect,
   heldEditPlan,
 } from "../testing/release-lab/customer-coding-task.mjs";
+import { letGoAfterFirstTouch } from "../testing/release-lab/customer-workbench.mjs";
 
 const RED = { status: "failed", reasonCode: "VERIFICATION_FAILED" };
 // As the installed product answers a refused edit: the code stands only in the evidence.
@@ -261,6 +262,23 @@ describe("customer coding task", () => {
       ],
     ])("names a refusal with %s", (defect, reason, before) => {
       expect(heldEditDefect(driveHeld(refusing(reason, before)).outcome, true)).toBe(defect);
+    });
+
+    it("tries the same file again as it stands after the first edit", () => {
+      const finishing = (call) => applyCall(call, realTests);
+      for (const body of ["return a / b;", "return a * b;"]) {
+        expect(driveHeld(finishing).outcome.usable).toBe(true);
+        expect(readFileSync(join(root, SOURCE), "utf8")).toContain(body);
+      }
+    });
+
+    it("lets go only after a working file of Keiko appeared, and says when none did", async () => {
+      const hold = { release: vi.fn(async () => true) };
+      await expect(letGoAfterFirstTouch(root, hold, 0, 0)).resolves.toBe(false);
+      expect(hold.release).not.toHaveBeenCalled();
+      writeFileSync(join(root, "src", ".sum.js.keiko-write.7.0.tmp"), "new");
+      await expect(letGoAfterFirstTouch(root, hold, 0, 0)).resolves.toBe(true);
+      expect(hold.release).toHaveBeenCalledOnce();
     });
 
     it("measures nothing without the digest of a read", () => {

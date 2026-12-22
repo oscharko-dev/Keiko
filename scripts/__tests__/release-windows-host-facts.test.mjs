@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,11 @@ import {
   processQuery,
   startAnswer,
 } from "../testing/release-lab/windows-host-facts.mjs";
-import { holdScript, replacementFacts } from "../testing/release-lab/windows-file-identity.mjs";
+import {
+  holdOpen,
+  holdScript,
+  replacementFacts,
+} from "../testing/release-lab/windows-file-identity.mjs";
 
 const STAMP = "20261222084225.123456+000";
 const list = (...rows) => `snapshot 1 ${rows.length}|${rows.join("|")}|done 1 ${rows.length}\r\n`;
@@ -73,20 +77,30 @@ describe("what Windows answers a program", () => {
     ]);
   });
 
-  it("says that nothing was measured when no other program could hold the file", async () => {
-    const folder = mkdtempSync(join(tmpdir(), "keiko-file-identity-"));
-    try {
-      const path = process.env.PATH;
-      process.env.PATH = folder;
-      try {
-        await expect(replacementFacts(folder, "link-then-replace", "ReadWrite")).rejects.toThrow(
-          "could not open the file",
-        );
-      } finally {
-        process.env.PATH = path;
-      }
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
+  it("cannot hold a file with a program that is not there", async () => {
+    await expect(holdOpen("file.txt", "ReadWrite", "/keiko-lab-no-such-program")).rejects.toThrow(
+      "could not open the file",
+    );
   });
+
+  it.runIf(process.platform !== "win32")(
+    "lets go once and tells a holder that ended early",
+    async () => {
+      const folder = mkdtempSync(join(tmpdir(), "keiko-file-identity-"));
+      const program = (name, body) => {
+        const path = join(folder, name);
+        writeFileSync(path, `#!/bin/sh\necho held\n${body}\n`, { mode: 0o755 });
+        return path;
+      };
+      try {
+        const staying = await holdOpen("file.txt", "ReadWrite", program("staying", "read line"));
+        expect(await Promise.all([staying.release(), staying.release()])).toEqual([true, true]);
+        const leaving = await holdOpen("file.txt", "ReadWrite", program("leaving", "exit 0"));
+        await leaving.ended;
+        expect(await leaving.release()).toBe(false);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+  );
 });

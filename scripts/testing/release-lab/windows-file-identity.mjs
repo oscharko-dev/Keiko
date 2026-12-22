@@ -37,6 +37,12 @@ const HOLDERS = {
   "refusing-delete": "ReadWrite",
 };
 
+// By its full path: the account of a gate case has no PowerShell folder on its PATH.
+const POWERSHELL = join(
+  process.env.SystemRoot ?? "C:\\Windows",
+  "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+);
+
 const identity = (path) => {
   const { ino, birthtimeNs } = lstatSync(path, { bigint: true });
   return { ino, birthtimeNs };
@@ -71,10 +77,10 @@ export const holdScript = (file, sharing) =>
   ].join("; ");
 
 /** Another program that has the file open with the given sharing until its input ends. */
-export async function holdOpen(file, sharing) {
-  if (sharing === undefined) return { release: async () => undefined };
+export async function holdOpen(file, sharing, program = POWERSHELL) {
+  if (sharing === undefined) return { release: async () => true };
   const script = holdScript(file, sharing);
-  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+  const child = spawn(program, ["-NoProfile", "-NonInteractive", "-Command", script], {
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,
   });
@@ -85,13 +91,19 @@ export async function holdOpen(file, sharing) {
     void ended.then(() => resolve(false));
   });
   if (!held) throw new Error("the other program could not open the file");
-  let released = false;
+  // A holder that ended on its own has closed its input; whoever asks learns it from the answer.
+  child.stdin.on("error", () => undefined);
+  let released;
+  const letGo = async () => {
+    const held = child.exitCode === null;
+    child.stdin.end("\n");
+    await ended;
+    return held;
+  };
   return {
-    release: async () => {
-      if (!released) child.stdin.end("\n");
-      released = true;
-      await ended;
-    },
+    /** Ends the hold once, and says whether the file was held until then. */
+    release: () => (released ??= letGo()),
+    ended,
   };
 }
 
