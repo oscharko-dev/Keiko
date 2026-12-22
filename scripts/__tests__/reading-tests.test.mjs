@@ -59,6 +59,8 @@ describe("which tests only read the repository", () => {
     'await vi.importActual("node:child_process");',
     'createRequire(import.meta.url)("node:child_process").spawn("sh");',
     'process.getBuiltinModule("node:child_process").spawn("sh");',
+    'const load = createRequire(import.meta.url);\nload("node:child_process").spawn("sh");',
+    'module.createRequire(import.meta.url)("node:child_process").spawn("sh");',
   ])("not one that takes the module another way: %s", (source) => {
     expect(reads(source)).toBe(false);
   });

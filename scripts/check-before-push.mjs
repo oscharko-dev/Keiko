@@ -308,15 +308,15 @@ function emptyPlan({ run }) {
 }
 
 function conclude(failed, leftOut, unchecked) {
+  if (unchecked !== undefined) {
+    console.log(`\nNot checked here: the tests that only read the repository (${unchecked}).`);
+  }
   if (failed.length > 0) {
     console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
     return 1;
   }
   const count = `${String(leftOut.length)} other commands of the Linux jobs`;
   console.log(`\nQuick checks passed. Not run: ${count}, with the other tests and lint (--list).`);
-  if (unchecked !== undefined) {
-    console.log(`Not checked here: the tests that only read the repository (${unchecked}).`);
-  }
   for (const { command, reason } of leftOut.filter(({ partly }) => partly)) {
     console.log(`Only partly checked: ${command} (${reason}).`);
   }
@@ -372,19 +372,22 @@ async function judge(planned, { base, evidence, git, cwd }) {
   const context = { cwd, environment };
   // A command that builds the packages again would break the ones reading them, so it runs alone.
   const alone = planned.run.filter((command) => rebuildsPackages(command, cwd));
-  const failed = await runAll([...PREPARATION, ...alone], context, 1);
+  const later = alone.filter((command) => SECOND_STAGE.test(command));
+  const early = alone.filter((command) => !later.includes(command));
+  const failed = await runAll([...PREPARATION, ...early], context, 1);
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
   const others = planned.run.filter((command) => !alone.includes(command));
-  const second = others.filter((command) => SECOND_STAGE.test(command));
-  const first = others.filter((command) => !second.includes(command));
+  const slow = others.filter((command) => SECOND_STAGE.test(command));
+  const first = others.filter((command) => !slow.includes(command));
   failed.push(...(await runAll(first, context, parallel)));
   // Alone: the test runner uses the machine by itself.
   const tests = readingTests(cwd);
   failed.push(...(await runReadingTests(tests, context)));
-  if (second.length > 0) {
-    summarizeFirstStage(failed, second, started);
-    failed.push(...(await runAll(second, context, parallel)));
+  if (later.length + slow.length > 0) {
+    summarizeFirstStage(failed, [...later, ...slow], started);
+    failed.push(...(await runAll(later, context, 1)));
+    failed.push(...(await runAll(slow, context, parallel)));
   }
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);

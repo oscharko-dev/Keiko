@@ -504,6 +504,28 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed.indexOf("✔ npm run format:check")).toBeGreaterThan(stage);
   }, 60_000);
 
+  it("runs a slow check that builds the packages after the first stage, once", async () => {
+    checkout({ "check:activity-log": 'node -e "" # build:packages' });
+    writeFileSync(
+      join(root, ".github", "workflows", "ci.yml"),
+      workflow("npm run check:activity-log\nnpm run check:a"),
+    );
+    git("add", ".");
+    git("commit", "--quiet", "-m", "slow build");
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(0);
+    const stage = printed.indexOf("Stage 1 of 2 finished");
+    expect(printed.indexOf("✔ npm run check:activity-log")).toBeGreaterThan(stage);
+    expect(printed.split("✔ npm run check:activity-log")).toHaveLength(2);
+  }, 60_000);
+
+  it("says on a red run too that no reading test was found", async () => {
+    checkout({ "check:a": 'node -e "process.exit(1)"' });
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("Not checked here: the tests that only read the repository (none");
+  }, 60_000);
+
   it("says so when it found no test that only reads the repository", async () => {
     checkout();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");

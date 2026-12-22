@@ -126,6 +126,12 @@ if [[ ! -f "${repo_root}/node_modules/@types/node/package.json" ]]; then
   printf 'local-sonar: node_modules not in the checkout; mounting volume %s for type resolution\n' \
     "${node_modules_volume}" >&2
 fi
+# A scan builds what it needs where the dependencies are in the checkout; --check-types only looks.
+if [[ ! -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" && "${action}" != "check-types" &&
+  -z "${node_modules_volume}" ]]; then
+  printf 'local-sonar: building the workspace packages first\n'
+  (cd "${repo_root}" && npm run build:packages)
+fi
 if [[ ! -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" ]]; then
   printf 'local-sonar: FAIL - workspace packages are not built (packages/keiko-contracts/dist is missing).\n' >&2
   printf '  Cross-package types would not resolve and type-dependent rules would stay silent.\n' >&2

@@ -44,17 +44,38 @@ function boundNames(ts, clause) {
 // `vi.mock` names a module too, and starts nothing.
 const LOADERS = new Set(["require", "importActual", "importOriginal", "getBuiltinModule"]);
 
-function loads(ts, expression) {
+const CREATE = "createRequire";
+
+/** Whether an expression is `createRequire(…)` or `module.createRequire(…)`. */
+function createsRequire(ts, expression) {
+  if (expression === undefined || !ts.isCallExpression(expression)) return false;
+  const callee = expression.expression;
+  if (ts.isPropertyAccessExpression(callee)) return callee.name.text === CREATE;
+  return ts.isIdentifier(callee) && callee.text === CREATE;
+}
+
+function loads(ts, expression, loaders) {
   if (expression.kind === ts.SyntaxKind.ImportKeyword) return true;
-  if (ts.isIdentifier(expression)) return LOADERS.has(expression.text);
+  if (ts.isIdentifier(expression)) return loaders.has(expression.text);
   if (ts.isPropertyAccessExpression(expression)) return LOADERS.has(expression.name.text);
-  // `createRequire(…)("…")`
-  return ts.isCallExpression(expression) && expression.expression.getText() === "createRequire";
+  return createsRequire(ts, expression);
+}
+
+/** The names that load a module: the known ones and every `createRequire` result of the file. */
+function loaderNames(ts, file) {
+  const names = new Set(LOADERS);
+  const visit = (node) => {
+    const declares = ts.isVariableDeclaration(node) && ts.isIdentifier(node.name);
+    if (declares && createsRequire(ts, node.initializer)) names.add(node.name.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return names;
 }
 
 /** The module a node imports while running, `require` and its relatives included. */
-function lateImport(ts, node) {
-  if (!ts.isCallExpression(node) || !loads(ts, node.expression)) return undefined;
+function lateImport(ts, node, loaders) {
+  if (!ts.isCallExpression(node) || !loads(ts, node.expression, loaders)) return undefined;
   const [first] = node.arguments;
   return first && ts.isStringLiteralLike(first) ? first.text : undefined;
 }
@@ -107,8 +128,9 @@ function noteStatic(ts, node, found) {
 /** What a parsed file imports: whether it opens sockets, and the names bound from `child_process`. */
 function importsOf(ts, file) {
   const found = { sockets: false, late: false, names: new Set(), processes: false };
+  const loaders = loaderNames(ts, file);
   const visit = (node) => {
-    const late = lateImport(ts, node) ?? passedOn(ts, node);
+    const late = lateImport(ts, node, loaders) ?? passedOn(ts, node);
     if (late !== undefined && SOCKETS.test(late)) found.sockets = true;
     if (late !== undefined && PROCESSES.test(late)) found.late = true;
     noteStatic(ts, node, found);
