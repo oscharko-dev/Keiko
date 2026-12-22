@@ -187,6 +187,7 @@ interface FixtureOptions {
   readonly review?: "allowed" | "required" | "unknown";
   readonly serviceReview?: "required" | "unknown";
   readonly beforeApply?: () => void;
+  readonly observeLog?: (event: ServerLogEvent) => void;
   readonly accessLost?: () => boolean;
   readonly rewriteInput?: (input: RuntimeChangesetApplyInput) => RuntimeChangesetApplyInput;
 }
@@ -298,7 +299,12 @@ function createFixturePorts({
         diagnosticRecords.push(record);
       },
     },
-    activityLog: { write: (event: ServerLogEvent): void => void events.push(event) },
+    activityLog: {
+      write: (event: ServerLogEvent): void => {
+        options.observeLog?.(event);
+        events.push(event);
+      },
+    },
     secureWorkspaceTextRead: diskTextRead(fixture.root),
     resolveRepositoryReadContext: (): ProducerBinding => binding,
     editorAgentClient: { action: vi.fn(), listSessions },
@@ -960,6 +966,29 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     expect(readFileSync(join(fixture.root, "second.tsx"), "utf8")).toBe("second-before\n");
   });
 
+  it("keeps an applied write successful when its settlement evidence fails", async () => {
+    const fixture = portFixture({
+      observeLog: (event): void => {
+        if (event.op === "coding-runtime.editor-mutation.settled") throw new Error("PRIVATE_sink");
+      },
+    });
+    expect(await runEdit(fixture)).toEqual({ status: "completed" });
+    expect(fixture.apply).toHaveBeenCalledOnce();
+    expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("after\n");
+    expect(fixture.diagnosticRecords).toMatchObject([
+      {
+        correlationId: RUN_ID,
+        operation: "coding-runtime.editor-changeset",
+        source: "coding-tool-read-edit-ports.evidence",
+      },
+    ]);
+    expect(JSON.stringify(fixture.diagnosticRecords)).not.toContain("PRIVATE_");
+    expect(fixture.events.some((event) => event.op === "coding-runtime.edit.refused")).toBe(false);
+    expect(await fixture.coordinator.waitForIdle(new AbortController().signal)).toBe(
+      "idle-succeeded",
+    );
+  });
+
   it("records anchored frames and cause classes when the internal apply port throws", async () => {
     const fixture = portFixture({
       beforeApply: (): never => {
@@ -968,7 +997,14 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     });
     expect(await runEdit(fixture)).toEqual({
       status: "failed",
-      reasonCode: "EDIT_TRANSPORT_ERROR",
+      reasonCode: "EDIT_RESULT_UNAVAILABLE",
+    });
+    expect(
+      fixture.events.find((event) => event.op === "coding-runtime.edit.refused"),
+    ).toMatchObject({
+      correlationId: RUN_ID,
+      errorKind: "unavailable",
+      extra: { executionPath: "server", reasonCode: "EDIT_RESULT_UNAVAILABLE" },
     });
     expect(fixture.diagnosticRecords).toHaveLength(1);
     expect(fixture.diagnosticRecords[0]?.frames?.length).toBeGreaterThan(0);

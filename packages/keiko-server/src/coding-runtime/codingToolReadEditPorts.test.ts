@@ -2263,7 +2263,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
         status: "failed",
         reasonCode: "NO_ACTIVE_SESSION",
         message:
-          "no Coding Workbench is connected for this workspace; keep the Workbench open and retry",
+          "No Workbench is connected for this run. Ask the user to reopen this task and keep it open.",
       });
       expect(editRefusedLines(events)).toEqual([
         expect.objectContaining({
@@ -2312,7 +2312,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       ),
     ).resolves.toEqual({
       status: "failed",
-      reasonCode: "EDIT_TRANSPORT_ERROR",
+      reasonCode: "EDIT_RESULT_UNAVAILABLE",
     });
 
     const controller = new AbortController();
@@ -2476,6 +2476,39 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       expect(adapterSignal).toBeInstanceOf(AbortSignal);
     },
   );
+
+  it("keeps the browser path on an editor exception and reports only a fixed cause", async () => {
+    const events: ServerLogEvent[] = [];
+    const records: ServerDiagnosticRecord[] = [];
+    const ports = createCodingToolReadEditPorts({
+      secureWorkspaceTextRead: { readText: vi.fn() },
+      editorAgentClient: { action: () => Promise.reject(new Error(SENTINEL)) },
+      resolveEditorActionContext: () => ({
+        sessionId: "session-4931",
+        authorityRef: { runId: "run-4931", envelopeDigest: DIGEST },
+        origin: "agent",
+      }),
+      activityLog: { write: (event): void => void events.push(event) },
+      diagnostics: { record: (record): void => void records.push(record) },
+    });
+    const result = await ports.editorChangeset.execute(
+      { action: "edit", actionId: "edit-1", idempotencyKey: "edit-key", changeset: changeset() },
+      undefined,
+      { check: (): true => true },
+    );
+    expect(result).toEqual({ status: "failed", reasonCode: "EDIT_TRANSPORT_ERROR" });
+    expect(editRefusedLines(events)).toMatchObject([
+      {
+        errorKind: "unavailable",
+        correlationId: "run-4931",
+        extra: { executionPath: "browser", reasonCode: "EDIT_TRANSPORT_ERROR" },
+      },
+    ]);
+    expect(records).toMatchObject([
+      { correlationId: "run-4931", operation: "coding-runtime.editor-changeset" },
+    ]);
+    expect(JSON.stringify([events, records, result])).not.toContain(SENTINEL);
+  });
 
   it("rejects an adapter-owned editor-client timeout without content and without a caller signal", async () => {
     let adapterSignal: AbortSignal | undefined;

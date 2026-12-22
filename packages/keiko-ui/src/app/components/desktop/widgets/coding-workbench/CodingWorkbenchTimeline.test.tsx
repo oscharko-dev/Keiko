@@ -1229,7 +1229,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(container).not.toHaveTextContent("15 ms");
     // The refusal reads as a sentence, never the raw code.
     expect(
-      screen.getByText("The file changed since the agent read it, so the edit was not applied."),
+      screen.getByText("The file changed since the last read. Ask the agent to read it again."),
     ).toBeInTheDocument();
     expect(container).not.toHaveTextContent("CONTENT_HASH_MISMATCH");
     expect(screen.getByText("Affected file: packages/ui/deep/Conflict.tsx")).toBeInTheDocument();

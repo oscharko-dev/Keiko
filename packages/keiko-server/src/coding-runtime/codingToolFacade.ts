@@ -28,6 +28,7 @@ import {
   isCodingRepositoryResult,
 } from "./codingRepositorySearchHandler.js";
 import {
+  NO_ACTIVE_SESSION_MESSAGE,
   WORKSPACE_READ_REFUSAL_CODES,
   WORKSPACE_DISCOVERY_REFUSAL_CODES,
 } from "./codingToolReadEditPorts.js";
@@ -1570,38 +1571,75 @@ function validVerificationFailureLocations(
 // sentences name that form and never a patch the schema does not offer.
 interface EditAdvice {
   readonly origin: CodingSafeActivityToolFailureOrigin;
-  readonly guidance?: string;
+  readonly guidance: string;
 }
 
 const EDIT_FAILURE_ADVICE: Readonly<Record<CodingSafeActivityEditRefusalReason, EditAdvice>> = {
-  DIRTY: { origin: "keiko-refused" },
-  VERSION_MISMATCH: { origin: "keiko-refused" },
+  DIRTY: {
+    origin: "keiko-refused",
+    guidance: "The file has unsaved changes. Ask the user to save it, then read the file again.",
+  },
+  VERSION_MISMATCH: {
+    origin: "keiko-refused",
+    guidance: "The file changed. Read the current version before proposing a new edit.",
+  },
   CONTENT_HASH_MISMATCH: {
     origin: "keiko-refused",
     guidance:
       "The file changed after the read that produced expectedContentHash; an earlier successful edit of yours changes it too. Re-read the file with keiko_workspace_read, copy its current text and digest, and submit a fresh edit. Do not resend the same edit.",
   },
-  NO_ACTIVE_SESSION: { origin: "keiko-refused" },
-  NO_ACTIVE_BRIDGE: { origin: "keiko-refused" },
+  NO_ACTIVE_SESSION: { origin: "keiko-refused", guidance: NO_ACTIVE_SESSION_MESSAGE },
+  NO_ACTIVE_BRIDGE: {
+    origin: "keiko-refused",
+    guidance: "The Workbench disconnected. Ask the user to reopen this task and keep it open.",
+  },
   OUT_OF_SCOPE: {
     origin: "keiko-refused",
     guidance:
       "The path is outside the workspace or protected by policy. This is a decision, not a transient error; do not retry it.",
   },
-  POLICY_DENIED: { origin: "keiko-refused" },
-  APPROVAL_REQUIRED: { origin: "keiko-refused" },
-  QUEUE_FULL: { origin: "keiko-refused" },
+  POLICY_DENIED: {
+    origin: "keiko-refused",
+    guidance: "Policy blocks this edit. Stop editing and report the restriction.",
+  },
+  APPROVAL_REQUIRED: {
+    origin: "keiko-refused",
+    guidance: "This edit requires approval. Ask the user to review a fresh proposal.",
+  },
+  QUEUE_FULL: {
+    origin: "keiko-refused",
+    guidance:
+      "The review queue is full. Wait for pending reviews to finish before proposing changes.",
+  },
   LIMIT_EXCEEDED: {
     origin: "keiko-refused",
     guidance:
       "The edit is larger than the run or one changeset allows. Narrow replaceAll, split the call into smaller changesets, or finish with the changes already applied; do not resend it unchanged.",
   },
-  DUPLICATE_ACTION: { origin: "keiko-refused" },
-  MUTATION_IN_FLIGHT: { origin: "keiko-refused" },
-  REDIRECT_BLOCKED: { origin: "keiko-refused" },
-  WORKSPACE_ACCESS_LOST: { origin: "keiko-refused" },
-  FILE_NOT_UTF8: { origin: "keiko-refused" },
-  "ci-observation-required": { origin: "keiko-refused" },
+  DUPLICATE_ACTION: {
+    origin: "keiko-refused",
+    guidance: "The edit was already requested. Check the original result before continuing.",
+  },
+  MUTATION_IN_FLIGHT: {
+    origin: "keiko-refused",
+    guidance: "An earlier edit is still pending. Wait for the result, then read the files again.",
+  },
+  REDIRECT_BLOCKED: {
+    origin: "keiko-refused",
+    guidance: "Keiko blocked a redirect from the editor. Check the files before continuing.",
+  },
+  WORKSPACE_ACCESS_LOST: {
+    origin: "keiko-refused",
+    guidance: "Workspace access was lost. Ask the user to reconnect the folder.",
+  },
+  FILE_NOT_UTF8: {
+    origin: "keiko-refused",
+    guidance: "The file is not UTF-8 text. Leave it unchanged and tell the user.",
+  },
+  "ci-observation-required": {
+    origin: "keiko-refused",
+    guidance: "Check the latest CI result before proposing another edit.",
+  },
   INVALID_EDITS: {
     origin: "invalid-arguments",
     guidance:
@@ -1612,24 +1650,53 @@ const EDIT_FAILURE_ADVICE: Readonly<Record<CodingSafeActivityEditRefusalReason, 
     guidance:
       "Read the file with keiko_workspace_read first and bind the edit to the digest that read returns.",
   },
-  DECOMPOSE_PER_ROOT: { origin: "invalid-arguments" },
-  UNSUPPORTED_OPERATION: { origin: "invalid-arguments" },
-  PROVIDER_UNAVAILABLE: { origin: "tool-error" },
-  RESPONSE_TOO_LARGE: { origin: "tool-error" },
-  TRANSPORT_FAILURE: { origin: "tool-error" },
+  DECOMPOSE_PER_ROOT: {
+    origin: "invalid-arguments",
+    guidance: "The edit spans multiple workspace roots. Propose a separate edit for each root.",
+  },
+  UNSUPPORTED_OPERATION: {
+    origin: "invalid-arguments",
+    guidance: "The editor cannot perform this change. Leave the file unchanged and tell the user.",
+  },
+  PROVIDER_UNAVAILABLE: {
+    origin: "tool-error",
+    guidance:
+      "The editor service is unavailable. Check the files and ask the user to reopen this task.",
+  },
+  RESPONSE_TOO_LARGE: {
+    origin: "tool-error",
+    guidance: "The editor response was too large. Check the files before continuing.",
+  },
+  TRANSPORT_FAILURE: {
+    origin: "tool-error",
+    guidance: "The connection to the editor failed. Check the files before continuing.",
+  },
   EDIT_TRANSPORT_ERROR: {
     origin: "tool-error",
     guidance: "Keiko could not reach the editor. Check the files before continuing.",
   },
-  EDIT_PREPARE_FAILED: { origin: "tool-error" },
-  EDIT_MUTATION_FAILED: { origin: "tool-error" },
+  EDIT_PREPARE_FAILED: {
+    origin: "tool-error",
+    guidance:
+      "The edit could not be prepared. Read the files again and check the proposed changes.",
+  },
+  EDIT_MUTATION_FAILED: {
+    origin: "tool-error",
+    guidance: "The edit failed. Check the files before continuing.",
+  },
   EDIT_ROLLBACK_INCOMPLETE: {
     origin: "tool-error",
     guidance:
       "Some files could not be restored. Stop editing and ask the user to review the workspace.",
   },
-  TIMED_OUT: { origin: "timed-out" },
-  CANCELLED: { origin: "cancelled" },
+  TIMED_OUT: {
+    origin: "timed-out",
+    guidance: "The editor did not respond in time. Check the files before continuing.",
+  },
+  CANCELLED: {
+    origin: "cancelled",
+    guidance: "The edit was cancelled. Check the files before continuing.",
+  },
   EDIT_IDENTITY_MISMATCH: {
     origin: "keiko-refused",
     guidance:
@@ -1650,7 +1717,7 @@ const EDIT_FAILURE_ADVICE: Readonly<Record<CodingSafeActivityEditRefusalReason, 
   },
   EDIT_REVIEW_REQUIRED: {
     origin: "keiko-refused",
-    guidance: "The change needs human review. Wait for the user to review it.",
+    guidance: "This change needs approval and was not queued. Submit a fresh proposal for review.",
   },
   EDIT_WRITE_BUSY: {
     origin: "keiko-refused",
@@ -1821,7 +1888,7 @@ function editAdvice(
 }
 
 // The refusals whose route sentence is structural (paths, hunk indexes, line numbers, sizes) and
-// therefore safe to show; every other code keeps the code alone.
+// therefore safe to show. All other refusals use only fixed guidance.
 const EDIT_FAILURE_DETAIL_REASON_CODES: ReadonlySet<string> = new Set([
   "CONTENT_HASH_MISMATCH",
   "INVALID_EDITS",
@@ -1868,7 +1935,7 @@ function editFailureCoaching(
   reasonCode: CodingSafeActivityEditRefusalReason,
   message: unknown,
   cause: EditRefusalCause | undefined,
-): { readonly detail?: string; readonly guidance?: string } {
+): { readonly detail?: string; readonly guidance: string } {
   const { guidance } = editAdvice(reasonCode, cause);
   const detail =
     EDIT_FAILURE_DETAIL_REASON_CODES.has(reasonCode) &&
@@ -1876,10 +1943,7 @@ function editFailureCoaching(
     EDIT_FAILURE_DETAIL.test(message)
       ? message
       : undefined;
-  return {
-    ...(detail === undefined ? {} : { detail }),
-    ...(guidance === undefined ? {} : { guidance }),
-  };
+  return { guidance, ...(detail === undefined ? {} : { detail }) };
 }
 
 // Owner decision 2026-09-26 (ADR-0124 D6): a human's "no" rejects one step, not the run. The model

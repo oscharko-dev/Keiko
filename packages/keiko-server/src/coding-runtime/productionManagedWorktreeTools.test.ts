@@ -1470,6 +1470,7 @@ describe("production managed worktree tools", () => {
       { status: "failed", evidence: [{ kind: "governed-delegate", code: "NO_ACTIVE_SESSION" }] },
       { status: "completed" },
     ]);
+    expect(results[0]).toHaveProperty("guidance", expect.stringContaining("reopen this task"));
     expect(action).toHaveBeenCalledTimes(2);
     // The applied outcome also hands the run's ledger the file the edit changed (#4491); a refused
     // one names no path.

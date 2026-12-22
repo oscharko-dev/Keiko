@@ -1,3 +1,7 @@
+import {
+  EditorAgentHttpClient,
+  type EditorAgentHttpTransportResponse,
+} from "@oscharko-dev/keiko-tools";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeWorkspace } from "./runtimeAuthorityProjection.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -129,6 +133,13 @@ function discoveryFacadeFixture(files: Readonly<Record<string, string>>): Coding
     resolveWorkspaceRootAccess: () => ({ kind: "ordinary", canonicalRoot: root, fs }),
     activityLog,
   });
+  return readEditFacade(ports, activityLog);
+}
+
+function readEditFacade(
+  ports: ReturnType<typeof createCodingToolReadEditPorts>,
+  activityLog: ReturnType<typeof createBufferedServerLogSink>,
+): CodingToolFacade {
   const unused = {
     execute: (): Promise<{ readonly status: "failed" }> => Promise.resolve({ status: "failed" }),
   };
@@ -150,6 +161,89 @@ function discoveryFacadeFixture(files: Readonly<Record<string, string>>): Coding
     ),
   });
 }
+
+const CLIENT_FAILURES = [
+  ["timeout", "TIMED_OUT", "timeout"],
+  ["malformed", "EDIT_RESULT_UNAVAILABLE", "unavailable"],
+  ["unknown", "EDIT_RESULT_UNAVAILABLE", "unavailable"],
+  ["large", "RESPONSE_TOO_LARGE", "unavailable"],
+  ["disconnect", "TRANSPORT_FAILURE", "unavailable"],
+  ["redirect", "REDIRECT_BLOCKED", "authority-denied"],
+] as const;
+type EditorFailure = (typeof CLIENT_FAILURES)[number][0];
+
+function failingEditorClient(fault: EditorFailure, calls: string[]): EditorAgentHttpClient {
+  return new EditorAgentHttpClient({
+    baseUrl: "http://127.0.0.1",
+    maxResponseBytes: 128,
+    scheduler: {
+      set: (callback): void => {
+        if (fault === "timeout") callback();
+      },
+      clear: (): void => undefined,
+    },
+    transport: {
+      request: ({ method, url, maxResponseBytes }): Promise<EditorAgentHttpTransportResponse> => {
+        calls.push(method);
+        if (fault === "timeout") return new Promise(() => undefined);
+        if (fault === "disconnect") return Promise.reject(new Error("PRIVATE_cause"));
+        return Promise.resolve({
+          url,
+          status: fault === "unknown" ? 500 : 200,
+          redirected: fault === "redirect",
+          body:
+            fault === "large"
+              ? new Uint8Array(maxResponseBytes + 1)
+              : Buffer.from(
+                  fault === "unknown" ? '{"error":{"code":"PRIVATE_route"}}' : "PRIVATE_malformed",
+                ),
+        });
+      },
+    },
+  });
+}
+
+describe.each(["GET", "POST"] as const)("editor client %s through the edit facade", (method) => {
+  it.each(CLIENT_FAILURES)(
+    "preserves %s without exposing route details",
+    async (fault, code, errorKind) => {
+      const activityLog = createBufferedServerLogSink();
+      const calls: string[] = [];
+      const ports = createCodingToolReadEditPorts({
+        secureWorkspaceTextRead: { readText: vi.fn() },
+        editorAgentClient: failingEditorClient(fault, calls),
+        resolveEditorActionContext: () => ({
+          origin: "agent",
+          authorityRef: { runId: "run-4931", envelopeDigest: "a".repeat(64) },
+          sessionId: "session-4931",
+          ...(method === "GET" ? { workspaceRoot: "/review" } : {}),
+        }),
+        activityLog,
+      });
+      const result = await readEditFacade(ports, activityLog).execute({
+        body: requestBody({ action: "edit", changeset }),
+        capability,
+      });
+      expect(calls).toEqual([method]);
+      expect(result).toMatchObject({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code }],
+      });
+      expect(result).toHaveProperty("guidance", expect.stringContaining("Check the files"));
+      expect(codingToolEditPresentation(result)).toMatchObject({ refusalReason: code });
+      expect(
+        activityLog.events.filter((event) => event.op === "coding-runtime.edit.refused"),
+      ).toMatchObject([
+        {
+          correlationId: "run-4931",
+          errorKind,
+          extra: { reasonCode: code, executionPath: "browser" },
+        },
+      ]);
+      expect(JSON.stringify([result, activityLog.events])).not.toContain("PRIVATE_");
+    },
+  );
+});
 
 function generatedDiscoveryTools(subject: CodingToolFacade): ScriptedGovernedTools {
   return new ScriptedGovernedTools({
@@ -1830,6 +1924,7 @@ describe("CodingToolFacade", () => {
     ).resolves.toEqual({
       status: "failed",
       reasonCode: "ci-observation-required",
+      guidance: "Check the latest CI result before proposing another edit.",
       evidence: [{ kind: "governed-delegate", code: "ci-observation-required" }],
     });
   });
@@ -1858,15 +1953,6 @@ describe("CodingToolFacade", () => {
   // port's own transport markers. Iterating the exported enums proves that a future addition to
   // either canonical list reaches this facade without a coordinated edit — the previous
   // hand-restated 21-entry Set silently drifted on every new contract code.
-  const EDIT_FAILURE_GUIDANCE_CODES: ReadonlySet<string> = new Set([
-    "CONTENT_HASH_MISMATCH",
-    "INVALID_EDITS",
-    "PRECONDITION_REQUIRED",
-    // #3873 review: a replacement edit the materializer refuses as too large for the file, the
-    // changeset or the run's patch budget carries its own recovery instruction.
-    "LIMIT_EXCEEDED",
-    "OUT_OF_SCOPE",
-  ]);
   it("forwards every canonical contract EditorAgent conflict and failure code", async () => {
     const canonical = [...EDITOR_AGENT_CONFLICT_CODES, ...EDITOR_AGENT_FAILURE_CODES];
     expect(canonical.length).toBeGreaterThanOrEqual(11 + 6);
@@ -1887,9 +1973,8 @@ describe("CodingToolFacade", () => {
         status: "failed",
         evidence: [{ kind: "governed-delegate", code }],
       });
-      // #3390: only the four structural refusals carry a recovery instruction; a route sentence
-      // was not supplied here, so no code carries a detail.
-      expect("guidance" in result).toBe(EDIT_FAILURE_GUIDANCE_CODES.has(code));
+      // Fixed advice must survive even when no editor sentence is safe to forward.
+      expect(result).toHaveProperty("guidance", expect.stringMatching(/\S+\s+\S+/u));
       expect(result).not.toHaveProperty("detail");
     }
   });
@@ -1907,7 +1992,9 @@ describe("CodingToolFacade", () => {
     ["EDIT_LEASE_REFUSED", "keiko-refused", "The edit had no current write permission"],
     ["EDIT_WORKSPACE_UNAVAILABLE", "keiko-refused", "The workspace folder is unavailable"],
     ["EDIT_OUTSIDE_WORKSPACE", "keiko-refused", "The edit targets a path outside the workspace"],
-    ["EDIT_REVIEW_REQUIRED", "keiko-refused", "The change needs human review"],
+    ["NO_ACTIVE_SESSION", "keiko-refused", "reopen this task"],
+    ["NO_ACTIVE_BRIDGE", "keiko-refused", "reopen this task"],
+    ["EDIT_REVIEW_REQUIRED", "keiko-refused", "Submit a fresh proposal for review"],
     ["EDIT_WRITE_BUSY", "keiko-refused", "A native write is in progress"],
     ["EDIT_VALIDATION_FAILED", "keiko-refused", "The final check rejected the edit"],
     ["EDIT_WRITE_NOT_APPLIED", "tool-error", "Keiko could not write any files"],
@@ -2010,6 +2097,10 @@ describe("CodingToolFacade", () => {
       expect(result).toEqual({
         status: "failed",
         evidence: [{ kind: "governed-delegate", code }],
+        guidance:
+          code === "WORKSPACE_ACCESS_LOST"
+            ? "Workspace access was lost. Ask the user to reconnect the folder."
+            : "The edit could not be prepared. Read the files again and check the proposed changes.",
       });
     },
   );

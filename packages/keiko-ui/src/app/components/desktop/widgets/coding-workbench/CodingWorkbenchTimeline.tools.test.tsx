@@ -189,6 +189,40 @@ it.each(["en", "de"] as const)(
   },
 );
 
+it.each(["en", "de"] as const)(
+  "tells the person what to do for uncertain edits and missing reviews in %s",
+  async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const cases = [
+      ["TIMED_OUT", "timed-out", "Check the files", "Prüfe die Dateien"],
+      ["RESPONSE_TOO_LARGE", "tool-error", "Check the files", "Prüfe die Dateien"],
+      ["TRANSPORT_FAILURE", "tool-error", "Check the files", "Prüfe die Dateien"],
+      ["REDIRECT_BLOCKED", "keiko-refused", "Check the files", "Prüfe die Dateien"],
+      ["EDIT_TRANSPORT_ERROR", "tool-error", "Check the files", "Prüfe die Dateien"],
+      ["NO_ACTIVE_SESSION", "keiko-refused", "Reopen this task", "Öffne diese Aufgabe erneut"],
+      ["NO_ACTIVE_BRIDGE", "keiko-refused", "Reopen this task", "Öffne diese Aufgabe erneut"],
+      ["EDIT_REVIEW_REQUIRED", "keiko-refused", "new proposal", "neuen Vorschlag"],
+    ] as const;
+    const container = renderTools(
+      cases.map(([refusalReason, failureOrigin], index) => ({
+        callId: "transport-" + String(index),
+        tool: "keiko_changeset_edit",
+        state: "failed",
+        occurredAt: AT,
+        presentation: { refusalReason, failureOrigin },
+      })),
+    );
+    cases.forEach(([code, origin, en, de], index) => {
+      const entry = row(container, index);
+      expect(entry.dataset.failureOrigin).toBe(origin);
+      expect(entry).toHaveTextContent(locale === "en" ? en : de);
+      expect(entry).not.toHaveTextContent(code);
+      expect(entry).not.toHaveTextContent(/was stopped|wurde beendet|succeeded|erfolgreich/iu);
+    });
+  },
+);
+
 describe("a failed command's row", () => {
   // #4586: the row is the command line itself, verbatim and wrapped, never cut to one line.
   it("shows every command whole in its row, a multi-line one with its line breaks", () => {

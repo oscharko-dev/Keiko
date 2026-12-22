@@ -485,9 +485,10 @@
           command or any other tool's arguments as indented JSON, the result as its first and last
           lines with the lines between counted, and the error the tool returned. All of it is
           untrusted workspace text: rendered as text, under the credential floor, never logged.
-          A refused edit opens with the reason, including a failed read when known. Distinguish a
-          change that never started, a restored write and a change whose result Keiko cannot confirm.
-          When the result is uncertain, ask the person to check the files before continuing.
+          A refused edit opens with the reason, including a failed read when known, and one next
+          step. A lost connection or an expired wait can leave the result unknown. Ask the person
+          to check the files before continuing. Distinguish this from a change that never started
+          or a write that Keiko restored. Only ask for a decision on an actual pending review.
         </p>
       </section>
 

@@ -16,7 +16,11 @@ import type {
   EditorAgentChangeset,
   EditorAgentGovernedAuthorityReference,
 } from "@oscharko-dev/keiko-contracts";
-import { EDITOR_AGENT_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
+import {
+  EDITOR_AGENT_CONFLICT_CODES,
+  EDITOR_AGENT_FAILURE_CODES,
+  EDITOR_AGENT_SCHEMA_VERSION,
+} from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 import { DEFAULT_SANDBOX_POLICY } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { isCodingSafeActivityPresentationPath } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import {
@@ -25,7 +29,7 @@ import {
   type ActivityLogErrorKind,
   type ActivityLogFields,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import type { EditorAgentHttpClient } from "@oscharko-dev/keiko-tools";
+import type { EditorAgentClientError, EditorAgentHttpClient } from "@oscharko-dev/keiko-tools";
 import {
   detectWorkspaceAt,
   discoverWorkspacePaths,
@@ -42,6 +46,7 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 
 import {
   contentFreeErrorClass,
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
   emitServerDiagnostic,
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
@@ -152,7 +157,7 @@ type EditOutcome =
 // (bindLiveEditorSession) never found one for this run's workspace — the model's edit was refused
 // before it ever reached the editor route, so nothing was attempted against the tree.
 export const NO_ACTIVE_SESSION_MESSAGE =
-  "no Coding Workbench is connected for this workspace; keep the Workbench open and retry";
+  "No Workbench is connected for this run. Ask the user to reopen this task and keep it open.";
 const NO_ACTIVE_SESSION_DETAIL = { message: NO_ACTIVE_SESSION_MESSAGE } as const;
 
 type EditorAgentActionClient = Pick<EditorAgentHttpClient, "action"> &
@@ -1162,7 +1167,7 @@ const CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION = defineActivityLogOperat
 // failure — a stale base (CONTENT_HASH_MISMATCH), a policy denial, an invalid patch, no live
 // Workbench. It rode the failure diagnostic at level error with errorKind internal, which also
 // opened a support incident for every stale edit. The reason is the closed code the model receives;
-// a client error's own code is free text, so it is recorded only as EDIT_CLIENT_ERROR. The first two
+// the editor client's free-text code is mapped to a closed reason before logging. The first two
 // groups are the editor-agent conflict and failure codes; the op catalog needs them as literals, and
 // a test pins that every contract code is listed.
 const EDIT_REFUSAL_REASONS = [
@@ -1823,29 +1828,28 @@ async function executeMaterializedEdit(
     });
   }
   const correlationId = editCorrelationId(prepared.action);
+  const serverInput = serverPreparedEditInput(prepared);
+  const apply = deps.serverRuntimeChangeset;
+  const server = apply !== undefined && serverInput !== undefined;
+  const dispatch: EditFormEvidence = { ...evidence, executionPath: server ? "server" : "browser" };
   try {
-    const serverInput = serverPreparedEditInput(prepared);
-    if (deps.serverRuntimeChangeset !== undefined && serverInput !== undefined) {
-      return await executeServerPreparedEdit(
-        deps,
-        deps.serverRuntimeChangeset,
-        serverInput,
-        correlationId,
-        { ...evidence, executionPath: "server" },
-      );
-    }
-    return await executeBrowserPreparedEdit(deps, prepared, correlationId, {
-      ...evidence,
-      executionPath: "browser",
-    });
+    if (server)
+      return await executeServerPreparedEdit(deps, apply, serverInput, correlationId, dispatch);
+    return await executeBrowserPreparedEdit(deps, prepared, correlationId, dispatch);
   } catch (error) {
     discardMutationLease(deps, prepared.leaseRequest);
-    emitEditFailureDiagnostic(deps.diagnostics, correlationId, error);
+    emitEditFailureDiagnostic(
+      deps.diagnostics,
+      correlationId,
+      error,
+      server ? "server" : "browser",
+    );
+    const failure = server ? "EDIT_RESULT_UNAVAILABLE" : "EDIT_TRANSPORT_ERROR";
     return editRefused(
       deps,
       correlationId,
-      prepared.signal.aborted ? "CANCELLED" : "EDIT_TRANSPORT_ERROR",
-      evidence,
+      prepared.signal.aborted ? "CANCELLED" : failure,
+      dispatch,
     );
   }
 }
@@ -1948,21 +1952,23 @@ async function completedEdit(
   const outcome = await completion;
   const state = typeof outcome === "object" ? "failed" : outcome;
   const code = typeof outcome === "object" ? outcome.refused : undefined;
-  (deps.activityLog ?? processServerLogSink()).write(
-    activityLogEvent(
-      CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION,
-      {
-        correlationId,
-        ...(outcome === "succeeded" || outcome === "rejected"
-          ? {}
-          : {
-              level: "warn",
-              errorKind: settlementFailure(outcome),
-            }),
-      },
-      { state, actionKind: "edit", ...editFormFields(evidence) },
-    ),
-  );
+  writeEditEvidence(deps, correlationId, (sink): void => {
+    sink.write(
+      activityLogEvent(
+        CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION,
+        {
+          correlationId,
+          ...(outcome === "succeeded" || outcome === "rejected"
+            ? {}
+            : {
+                level: "warn",
+                errorKind: settlementFailure(outcome),
+              }),
+        },
+        { state, actionKind: "edit", ...editFormFields(evidence) },
+      ),
+    );
+  });
   return state === "succeeded"
     ? { status: "completed" }
     : editRefused(deps, correlationId, code ?? SETTLED_EDIT_REFUSALS[state], evidence);
@@ -2036,6 +2042,25 @@ function refusalContextFields({
   };
 }
 
+// Only the client can identify a transport failure. A route may supply an arbitrary
+// string, including the name of a server-only outcome such as a human decision.
+const CLIENT_REFUSALS = [
+  "TIMED_OUT",
+  "TRANSPORT_FAILURE",
+  "RESPONSE_TOO_LARGE",
+  "REDIRECT_BLOCKED",
+] as const;
+const ROUTE_REFUSALS = [...EDITOR_AGENT_CONFLICT_CODES, ...EDITOR_AGENT_FAILURE_CODES];
+
+function editorClientRefusal(error: EditorAgentClientError): EditRefusalReason {
+  if (error.kind === "cancelled") return "CANCELLED";
+  if (error.kind === "transport")
+    return CLIENT_REFUSALS.find((code) => code === error.code) ?? "EDIT_RESULT_UNAVAILABLE";
+  if (error.kind === "route")
+    return ROUTE_REFUSALS.find((code) => code === error.code) ?? "EDIT_RESULT_UNAVAILABLE";
+  return "EDIT_RESULT_UNAVAILABLE";
+}
+
 // The closed vocabulary a rejected edit can name (EditorAgentConflictCode/EditorAgentFailureCode
 // plus this port's own transport/no-session markers) is content-free by construction — a fixed
 // enum of machine reason codes, never raw command output — so it is safe to forward to the model
@@ -2043,7 +2068,7 @@ function refusalContextFields({
 function editFailureReasonCode(
   result: Awaited<ReturnType<EditorAgentActionClient["action"]>>,
 ): string | undefined {
-  if (!result.ok) return editRefusalReason(result.error.code);
+  if (!result.ok) return editorClientRefusal(result.error);
   const outcome = result.value.result;
   const cause = editCause(outcome);
   if (cause) return cause.refused;
@@ -2082,19 +2107,35 @@ function editContextCorrelationId(deps: CodingToolReadEditPortDeps): string {
   return runId !== undefined && isValidCorrelationId(runId) ? runId : UNKNOWN_CORRELATION_ID;
 }
 
+// An evidence failure cannot override a decision already made or cause the model to
+// repeat a successful write. The diagnostic has its own sink and carries no edit content.
+function writeEditEvidence(
+  deps: CodingToolReadEditPortDeps,
+  correlationId: string,
+  write: (sink: ServerLogSink) => void,
+): void {
+  try {
+    write(deps.activityLog ?? processServerLogSink());
+  } catch (error) {
+    emitEditFailureDiagnostic(deps.diagnostics, correlationId, error, "evidence");
+  }
+}
+
 function emitEditFailureDiagnostic(
   diagnostics: ServerDiagnosticSink | undefined,
   correlationId: string,
   error: unknown,
+  stage: "server" | "browser" | "evidence",
 ): void {
   emitServerDiagnostic(
     diagnostics,
     serverDiagnosticFromError({
       correlationId,
       operation: "coding-runtime.editor-changeset",
-      source: "coding-tool-read-edit-ports.edit",
+      source: "coding-tool-read-edit-ports." + stage,
       error,
-      redact: (): string => "edit-transport-failed",
+      redact: (): string =>
+        stage === "browser" ? "edit-transport-failed" : DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
     }),
   );
 }
@@ -2114,19 +2155,21 @@ function logEditRefused(
     evidence.prepareCause === undefined
       ? EDIT_REFUSAL_ERROR_KINDS[reason]
       : EDIT_PREPARE_ERROR_KINDS[evidence.prepareCause];
-  (deps.activityLog ?? processServerLogSink()).write(
-    activityLogEvent(
-      CODING_RUNTIME_EDIT_REFUSED_OPERATION,
-      { level: "warn", correlationId, errorKind },
-      {
-        reasonCode: reason,
-        ...refusalContextFields(evidence),
-        ...editFormFields(evidence),
-        completeness: "complete",
-        loss: "none",
-      },
-    ),
-  );
+  writeEditEvidence(deps, correlationId, (sink): void => {
+    sink.write(
+      activityLogEvent(
+        CODING_RUNTIME_EDIT_REFUSED_OPERATION,
+        { level: "warn", correlationId, errorKind },
+        {
+          reasonCode: reason,
+          ...refusalContextFields(evidence),
+          ...editFormFields(evidence),
+          completeness: "complete",
+          loss: "none",
+        },
+      ),
+    );
+  });
 }
 
 async function bindLiveEditorSession(
@@ -2134,14 +2177,14 @@ async function bindLiveEditorSession(
   action: EditorAgentAction,
   workspaceRoot: string | undefined,
   signal: AbortSignal,
-): Promise<EditorAgentAction | "CANCELLED" | "EDIT_TRANSPORT_ERROR" | "NO_ACTIVE_SESSION"> {
+): Promise<EditorAgentAction | EditRefusalReason> {
   if (client.listSessions === undefined || workspaceRoot === undefined) return action;
   // One listing per retry delay, plus a final listing that is not followed by a wait.
   const attempts = EDITOR_SESSION_RETRY_DELAYS_MS.length + 1;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (signal.aborted) return "CANCELLED";
     const listed = await client.listSessions(signal);
-    if (!listed.ok) return isAborted(signal) ? "CANCELLED" : "EDIT_TRANSPORT_ERROR";
+    if (!listed.ok) return isAborted(signal) ? "CANCELLED" : editorClientRefusal(listed.error);
     const session = listed.value.sessions.find(
       (candidate) =>
         candidate.workspaceRoot === workspaceRoot && candidate.sessionId === action.sessionId,
