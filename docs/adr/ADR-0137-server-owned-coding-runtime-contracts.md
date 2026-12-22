@@ -1272,19 +1272,25 @@ native closed loopback URL record or the existing ordinary-serve line. The exist
 confinement-spawn record identifies the selected lifetime form. This does not extend authority,
 replace explicit tree reap, or qualify the sealed helper and other platforms by inference.
 
-An acknowledged recovery row remains visible until a replacement starts, but no longer blocks
-workspace selection when the runtime manager reports `stopped`. Workspace activation uses that
-specific predicate rather than treating every retained recovery row as a running process. The
-checks before body parsing and immediately before checkout mutation remain; an unacknowledged row
-or a host in any other state still blocks selection. History and shutdown keep the broader live-row
-predicate, and acknowledgement never turns an unproven host into a stopped one.
+If the final write after Stop or takeover fails, the owner reads the durable state.
+It preserves a committed outcome and publishes a transition whose store reply was
+lost. Otherwise it records `recovery-required`, just as for a failed turn settlement.
+If storage remains unavailable the row holds the slot. Later reads can retry the
+recovery write without issuing another stop.
 
-A replacement start releases an acknowledged recovery row whatever task it starts, in the same write
-that inserts the replacement, so the one active slot never holds both rows. If that write fails (a
-locked database, a full disk), the run the launch already minted is released and the start is refused
-as `runtime-failed`, so the authority never stays `starting` and refuses every later start; the
-recovery row stays open. Two separate rules decide what the replacement takes over from the row
-(#4666):
+A Stop whose first write could have committed still reaches the manager when the
+store cannot confirm the write. The run stays reserved while Stop is in flight.
+Keiko settles the result only against the durable state.
+
+Acknowledgment closes a recovery row and releases its slot in the same write. An
+unacknowledged recovery holds the slot. Workspace selection also requires the runtime
+manager to report `stopped`. Acknowledgment does not prove process exit. The checks
+before body parsing and immediately before checkout mutation remain.
+
+A replacement can refer to an acknowledged recovery even after its slot was released.
+If inserting the replacement fails, Keiko releases its newly minted authority and
+refuses the start as `runtime-failed`. The earlier recovery decision stays intact.
+Two separate rules decide what the replacement takes over from the row (#4666).
 
 - **Issue:** the row's durable issue is re-attached when the replacement names none and both runs are
   one task in one workspace. The active workspace names its task before the launch resolves, so the

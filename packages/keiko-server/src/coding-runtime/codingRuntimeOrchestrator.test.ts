@@ -31,6 +31,7 @@ import {
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
+import type { CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
 import type { CodingRuntimeQuestionPort } from "./codingRuntimeQuestionPort.js";
 import {
   createCodingSafeActivityProjection,
@@ -760,7 +761,10 @@ function fixtureFrom({
       }),
     ),
   };
-  const eventHub = { publish: vi.fn(() => ({ ok: true })), deleteRuns: vi.fn() };
+  const eventHub = {
+    publish: vi.fn((_event: CodingRuntimeEventHubInput) => ({ ok: true })),
+    deleteRuns: vi.fn(),
+  };
   const evidence = { observe: vi.fn(), settle: vi.fn(() => "evidence"), deletePruned: vi.fn() };
   const approvalAuthority = { issue: manager.issueApproval };
   // Like both native adapters, the dispatch resolves the prompt's context at its send boundary and
@@ -3016,7 +3020,9 @@ describe("CodingRuntimeOrchestrator", () => {
   );
 
   it("releases a start waiting on an operator stop when completing that stop throws", async () => {
-    const f = fixture();
+    const log = captureActivityLog();
+    const sink = captureDiagnostics();
+    const f = fixtureFrom({ activityLog: log.activityLog, diagnostics: sink.diagnostics });
     const pending = deferredRuntimeStart(f);
     const started = f.orchestrator.start(start);
     await vi.waitFor(() => {
@@ -3026,12 +3032,16 @@ describe("CodingRuntimeOrchestrator", () => {
       throw new Error("evidence store unavailable");
     });
 
-    await f.orchestrator.stop("run-1", { requestId: "run-1" }).catch(() => undefined);
+    const stopped = await f.orchestrator.stop("run-1", { requestId: "run-1" });
     pending.resolve({ ok: true, status: "ready", runId: "run-1" });
 
     // A wedged start never settles: the test then ends at the vitest timeout.
-    // The stop wins: the released start reports the run the operator cancelled.
+    // An evidence error after commit must not reopen the row or publish a second settlement.
     expect(await started).toMatchObject({ ok: true, snapshot: { state: "cancelled" } });
+    expect(successfulSnapshot(stopped).state).toBe("cancelled");
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+    expect(log.records.filter((row) => row.op === "coding-runtime.run.settled")).toHaveLength(1);
+    expectRecordedLifecycleFailure(sink.records, "settlement-failed", "Error");
   });
 
   it("refuses a late startup success when reconciliation cannot prove the host stopped", async () => {
@@ -15953,6 +15963,259 @@ describe("coding runtime lifecycle races", () => {
     expect(JSON.parse(line)).toMatchObject({ level: "warn", errorKind: "internal" });
     expect(line).not.toContain("runtime revision must increase");
   });
+
+  it.each([
+    ["stop", "cancelled"],
+    ["takeover", "taken-over"],
+  ] as const)(
+    "recovers a failed final %s write after the turn has ended",
+    async (kind, terminal) => {
+      const log = captureActivityLog();
+      let failOnce = true;
+      const f = raceFixture(
+        (store) => ({
+          ...store,
+          transition: (runId, change) => {
+            if (failOnce && change.state === terminal) {
+              failOnce = false;
+              throw new RangeError(PRIVATE_FAILURE_TEXT);
+            }
+            return store.transition(runId, change);
+          },
+        }),
+        log.activityLog,
+      );
+      const turn = deferred<CodingRuntimeTaskOutcome>();
+      f.taskDispatcher.dispatch.mockResolvedValueOnce({ ok: true, completion: turn.promise });
+      await runningRace(f);
+      const finished = deferred<Awaited<ReturnType<CodingRuntimeManager["stop"]>>>();
+      f.manager[kind].mockReturnValueOnce(finished.promise);
+      const end = f.orchestrator[kind]("run-1", { requestId: "run-1" });
+      turn.resolve("cancelled");
+      await f.orchestrator.refreshHistory("run-1");
+      finished.resolve({ ok: true, status: "stopped" });
+      const recovery = successfulSnapshot(await end);
+      expect(recovery).toMatchObject({
+        state: "recovery-required",
+        failureCode: "recovery-required",
+      });
+      expectRecordedLifecycleFailure(f.diagnosticRecords, "settlement-failed", "RangeError");
+      const receipts = log.records.filter((event) => event.op === "coding-runtime.run.settled");
+      expect(receipts).toMatchObject([
+        {
+          correlationId: UNKNOWN_CORRELATION_ID,
+          errorKind: "internal",
+          extra: {
+            runId: "run-1",
+            revision: recovery.revision,
+            terminal: false,
+            state: "recovery-required",
+          },
+        },
+      ]);
+      expect(JSON.stringify(receipts)).not.toContain(PRIVATE_FAILURE_TEXT);
+      expect(await f.orchestrator.start(start)).toMatchObject({
+        ok: false,
+        slotHold: "recovery-unacknowledged",
+      });
+      expect(
+        (
+          await f.orchestrator.acknowledgeRecovery("run-1", {
+            requestId: "run-1",
+            acknowledged: true,
+          })
+        ).ok,
+      ).toBe(true);
+      expect((await f.orchestrator.start({ ...start, requestId: "request-replacement" })).ok).toBe(
+        true,
+      );
+      expect(f.manager[kind]).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    { committed: false, readFails: false },
+    { committed: true, readFails: false },
+    { committed: false, readFails: true },
+    { committed: true, readFails: true },
+  ])(
+    "can finish Stop after the stopping write fails with committed=$committed and readFails=$readFails",
+    async ({ committed, readFails }) => {
+      let failOnce = true;
+      let failRead = false;
+      const f = raceFixture((store) => ({
+        ...store,
+        get: (runId) => {
+          if (failRead) {
+            failRead = false;
+            throw new RangeError(PRIVATE_FAILURE_TEXT);
+          }
+          return store.get(runId);
+        },
+        transition: (runId, change) => {
+          if (failOnce && change.state === "stopping") {
+            failOnce = false;
+            if (committed) store.transition(runId, change);
+            failRead = readFails;
+            throw new RangeError(PRIVATE_FAILURE_TEXT);
+          }
+          return store.transition(runId, change);
+        },
+      }));
+      await runningRace(f);
+      const stop = { requestId: "run-1" };
+      let stopped = await f.orchestrator.stop("run-1", stop);
+      if (!committed && !readFails) {
+        expect(stopped.ok).toBe(false);
+        expect(f.orchestrator.status().state).toBe("running");
+        expect(f.manager.stop).not.toHaveBeenCalled();
+        stopped = await f.orchestrator.stop("run-1", stop);
+      }
+      expect(successfulSnapshot(stopped).state).toBe("cancelled");
+      expect(f.manager.stop).toHaveBeenCalledOnce();
+      expect(
+        f.eventHub.publish.mock.calls.filter(([event]) => event.state === "stopping"),
+      ).toHaveLength(1);
+      expect(
+        f.eventHub.publish.mock.calls.filter(([event]) => event.state === "cancelled"),
+      ).toHaveLength(1);
+
+      expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+      const failures = f.diagnosticRecords.filter(
+        (record) => record.code === "stage=lifecycle:reason=settlement-failed",
+      );
+      expect(failures).toHaveLength(readFails ? 2 : 1);
+      for (const failure of failures)
+        expectRecordedLifecycleFailure([failure], "settlement-failed", "RangeError");
+    },
+  );
+
+  it("finishes an accepted Stop when the store becomes unreadable before its first write", async () => {
+    let readsBeforeFailure = Number.POSITIVE_INFINITY;
+    let readFailures = 2;
+    const f = raceFixture((store) => ({
+      ...store,
+      get: (runId) => {
+        if (readsBeforeFailure-- <= 0 && readFailures-- > 0)
+          throw new RangeError(PRIVATE_FAILURE_TEXT);
+        return store.get(runId);
+      },
+    }));
+    await runningRace(f);
+    readsBeforeFailure = 1;
+    const result = deferred<Awaited<ReturnType<CodingRuntimeManager["stop"]>>>();
+    f.manager.stop.mockReturnValueOnce(result.promise);
+    const stop = { requestId: "run-1" };
+    const accepted = f.orchestrator.stop("run-1", stop);
+    expect((await f.orchestrator.stop("run-1", stop)).ok).toBe(false);
+    expect((await f.orchestrator.takeover("run-1", stop)).ok).toBe(false);
+    result.resolve({ ok: true, status: "stopped" });
+    expect(successfulSnapshot(await accepted).state).toBe("cancelled");
+    expect(f.manager.stop).toHaveBeenCalledOnce();
+    expect(f.manager.takeover).not.toHaveBeenCalled();
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+  });
+
+  it("keeps a takeover's approval retired while the recovery write is blocked", async () => {
+    let locked = true;
+    const f = raceFixture((store) => ({
+      ...store,
+      transition: (runId, change) => {
+        if (locked && (change.state === "taken-over" || change.state === "recovery-required"))
+          throw new RangeError(PRIVATE_FAILURE_TEXT);
+        return store.transition(runId, change);
+      },
+    }));
+    await runningRace(f);
+    await f.orchestrator.ingest(RACE_PERMISSION);
+    const expectedRevision = f.orchestrator.status().revision;
+    const ended = await f.orchestrator.takeover("run-1", { requestId: "run-1" });
+    expect(ended.ok).toBe(false);
+    const decision = await f.orchestrator.decideApproval("run-1", {
+      requestId: "permission-1",
+      decision: "approved",
+      expectedRevision,
+    });
+    expect(decision.ok).toBe(false);
+    expect(f.approvalAuthority.issue).not.toHaveBeenCalled();
+    expect(f.permissionPort.resolve).not.toHaveBeenCalled();
+    const late = await f.orchestrator.ingest({
+      ...RACE_PERMISSION,
+      eventId: "permission-2",
+      permissionRequest: { ...RACE_PERMISSION.permissionRequest, requestId: "permission-2" },
+    });
+    expect(late.ok).toBe(false);
+    locked = false;
+    expect(f.orchestrator.status().state).toBe("recovery-required");
+    expect(f.manager.takeover).toHaveBeenCalledOnce();
+  });
+
+  it.each(["cancelled", "recovery-required"] as const)(
+    "keeps a committed %s settlement after losing the store reply",
+    async (state) => {
+      const log = captureActivityLog();
+      const f = raceFixture(
+        (store) => ({
+          ...store,
+          transition: (runId, change) => {
+            const saved = store.transition(runId, change);
+            if (change.state === state) throw new RangeError(PRIVATE_FAILURE_TEXT);
+            return saved;
+          },
+        }),
+        log.activityLog,
+      );
+      await runningRace(f);
+      if (state === "recovery-required")
+        f.manager.stop.mockRejectedValueOnce(new Error("stop unavailable"));
+      const stopped = await f.orchestrator.stop("run-1", { requestId: "run-1" });
+      expect(successfulSnapshot(stopped).state).toBe(state);
+      expect(f.orchestrator.status().state).toBe(state);
+      expect(f.manager.stop).toHaveBeenCalledOnce();
+      expect(f.eventHub.publish.mock.calls.filter(([event]) => event.state === state)).toHaveLength(
+        1,
+      );
+
+      expectRecordedLifecycleFailure(f.diagnosticRecords, "settlement-failed", "RangeError");
+      const receipts = log.records.filter((row) => row.op === "coding-runtime.run.settled");
+      expect(receipts).toMatchObject([{ extra: { runId: "run-1", state } }]);
+    },
+  );
+
+  it.each(["status", "run"] as const)(
+    "keeps a failed Stop reserved until %s can save recovery",
+    async (read) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const snapshotStore = createCodingRuntimeSnapshotStore(db);
+      const sink = captureDiagnostics();
+      const f = fixtureFrom({ snapshotStore, diagnostics: sink.diagnostics });
+      await f.orchestrator.start(start);
+      db.exec(`CREATE TEMP TRIGGER fail_end BEFORE UPDATE OF state ON coding_runtime_snapshots
+      WHEN NEW.state IN ('cancelled', 'recovery-required') BEGIN SELECT RAISE(ABORT, 'database is locked'); END`);
+      const stop = { requestId: "run-1" };
+      expect((await f.orchestrator.stop("run-1", stop)).ok).toBe(false);
+      expect((await f.orchestrator.stop("run-1", stop)).ok).toBe(false);
+      expect((await f.orchestrator.start(start)).ok).toBe(false);
+      expect(f.orchestrator.status().state).toBe("stopping");
+      expect(snapshotStore.listRecentActive()).toMatchObject([
+        { runId: "run-1", state: "stopping" },
+      ]);
+      db.exec("DROP TRIGGER fail_end");
+      const recovered =
+        read === "status" ? f.orchestrator.status() : f.orchestrator.getSnapshot("run-1");
+      expect(recovered?.state).toBe("recovery-required");
+      expect(createCodingRuntimeSnapshotStore(db).get("run-1")?.state).toBe("recovery-required");
+      expect(f.manager.stop).toHaveBeenCalledOnce();
+      expect(f.manager.start).toHaveBeenCalledOnce();
+      expect(f.orchestrator.startHold()).toBe("recovery-unacknowledged");
+      expect(
+        (await f.orchestrator.acknowledgeRecovery("run-1", { ...stop, acknowledged: true })).ok,
+      ).toBe(true);
+      expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+      expect(JSON.stringify(sink.records)).not.toContain("database is locked");
+    },
+  );
 
   it("logs a rejected settlement with its error class and moves the run to recovery-required", async () => {
     let failSucceededOnce = true;
