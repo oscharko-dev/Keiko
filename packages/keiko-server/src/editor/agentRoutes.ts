@@ -2621,6 +2621,15 @@ function validRuntimeChangesetIdentity({
   );
 }
 
+const RUNTIME_BOUNDARY_DENIAL: Readonly<
+  Record<EditorAgentRootBoundaryReason, RuntimeChangesetDenialReason>
+> = {
+  "root-binding-required": "root-unresolved",
+  "root-binding-invalid": "root-unresolved",
+  "decompose-per-root": "decompose-per-root",
+  "workspace-boundary-escape": "root-containment",
+};
+
 function runtimeChangesetRoot(
   input: RuntimeChangesetApplyInput,
   deps: EditorAgentRouteDeps,
@@ -2661,8 +2670,7 @@ function runtimeChangesetRoot(
     deps,
     actionCorrelationId(action),
   );
-  if (reason !== null)
-    return denied(reason === "root-binding-invalid" ? "root-unresolved" : "root-containment");
+  if (reason !== null) return denied(RUNTIME_BOUNDARY_DENIAL[reason]);
   const binding = root.root.binding;
   return {
     ok: true,
@@ -2851,7 +2859,14 @@ function rejectActionRequest(
   result: EditorAgentActionResult,
   requestHash: string,
   status: 403 | 409,
+  deps?: EditorAgentRouteDeps,
 ): RouteResult {
+  // The HTTP client parses a fresh result. Keep the private cause on the server
+  // by settling the exact pending lease before replying to the sender.
+  const cause = editCause(result);
+  if (cause && action.type === "applyChangeset") {
+    completeRuntimeMutation(action, runtimeMutationRequest(action, snapshot), deps, cause);
+  }
   const attributed = resultForAction(result, snapshot);
   rememberIdempotency(action.idempotencyKey, requestHash, attributed);
   auditAction(action, snapshot, decision, attributed);
@@ -4105,6 +4120,7 @@ function admitAndReserveAction(
       runtimeMutationLeaseDeniedResult(action, workspace.reason),
       requestHash,
       403,
+      deps,
     );
   }
   const inspectionFs = workspace.fs;
@@ -4166,7 +4182,7 @@ async function admitEditorAction(
     const rooted = bindActionRoot(action, snapshot, deps);
     if (!rooted.ok) {
       const { decision: d, result: r } = rooted;
-      return rejectActionRequest(action, snapshot, d, r, requestHash, 403);
+      return rejectActionRequest(action, snapshot, d, r, requestHash, 403, deps);
     }
     action = rooted.action;
   }

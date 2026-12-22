@@ -1886,6 +1886,11 @@ async function executeBrowserPreparedEdit(
   if (result.ok && editorStatusCompleted(result.value.result.status))
     return completedEdit(deps, correlationId, completion, evidence);
   discardMutationLease(deps, prepared.leaseRequest);
+  // A preflight denial may have settled this lease before the response crossed
+  // HTTP. Discard has now also settled any request that never reached the server.
+  const settled = await completion;
+  if (typeof settled === "object")
+    return editRefused(deps, correlationId, settled.refused, evidence);
   return editRefused(deps, correlationId, editFailureReasonCode(result), {
     ...editFailureDetail(result),
     ...evidence,

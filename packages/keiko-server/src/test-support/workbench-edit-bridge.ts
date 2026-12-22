@@ -1,8 +1,5 @@
-import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { expect } from "vitest";
 import type { EditorAgentAction, EditorAgentSessionSnapshot } from "@oscharko-dev/keiko-contracts";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
@@ -34,36 +31,30 @@ function closeServer(server: Server): Promise<void> {
   );
 }
 
-function snapshot(root: string, sessionId: string, file: string): EditorAgentSessionSnapshot {
-  const stats = statSync(join(root, file));
-  const contentHash = createHash("sha256")
-    .update(readFileSync(join(root, file)))
-    .digest("hex");
+function headlessSnapshot(sessionId: string, root: string): EditorAgentSessionSnapshot {
   return {
     schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
     sessionId,
-    windowId: "window-native-review",
+    windowId: "coding-workbench",
     workspaceRoot: root,
-    activePaneId: "pane-native-review",
-    panes: [{ paneId: "pane-native-review", activeFile: file, openFiles: [file] }],
+    activePaneId: null,
+    panes: [],
     dirtyFiles: [],
-    activeFile: file,
+    activeFile: null,
     cursor: null,
     selection: null,
     diagnosticsSummary: null,
-    documentVersion: { sizeBytes: stats.size, modifiedAt: stats.mtimeMs, contentHash },
-    activeFileContentHash: contentHash,
     textMode: "none",
-    updatedAt: 1,
+    updatedAt: Date.now(),
   };
 }
 
 export async function connectWorkbenchReview(
   root: string,
   runId: string,
-  file: string,
   deps: Partial<UiHandlerDeps>,
   onClose: (close: () => Promise<void>) => void,
+  rootBinding?: EditorAgentSessionSnapshot["rootBinding"],
 ): Promise<WorkbenchReview> {
   const pairedBrowser = createPairedBrowserFixture();
   const handlerDeps = {
@@ -76,7 +67,11 @@ export async function connectWorkbenchReview(
   } as UiHandlerDeps;
   const origin = await listen(root, handlerDeps, onClose);
   const sessionId = workbenchEditSessionId(runId);
-  const editor = await pairedEditor(origin, root, sessionId, file, pairedBrowser);
+  const editor = await pairedEditor(
+    origin,
+    { ...headlessSnapshot(sessionId, root), ...(rootBinding ? { rootBinding } : {}) },
+    pairedBrowser,
+  );
   return {
     client: new EditorAgentHttpClient({
       baseUrl: origin,
@@ -104,9 +99,7 @@ export async function connectWorkbenchReview(
 }
 async function pairedEditor(
   origin: string,
-  root: string,
-  sessionId: string,
-  file: string,
+  session: EditorAgentSessionSnapshot,
   pairedBrowser: ReturnType<typeof createPairedBrowserFixture>,
 ): Promise<{ readonly capability: string; readonly nextAction: () => Promise<EditorAgentAction> }> {
   const registered = await pairedBrowser.fetch(`${origin}/api/editor/agent/snapshot`, {
@@ -115,7 +108,7 @@ async function pairedEditor(
     body: JSON.stringify({
       schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
       kind: "snapshot",
-      snapshot: snapshot(root, sessionId, file),
+      snapshot: session,
     }),
   });
   expect(registered.status).toBe(200);
@@ -123,40 +116,56 @@ async function pairedEditor(
     bridgeDecisionCapability: string;
   };
   const query = new URLSearchParams({
-    sessionId,
+    sessionId: session.sessionId,
     bridgeStreamId: "e".repeat(32),
     bridgeDecisionCapability: capability,
   });
   const events = await pairedBrowser.fetch(`${origin}/api/editor/agent/events?${query.toString()}`);
   expect(events.status).toBe(200);
-  const reader = events.body?.getReader();
+  // Split each real event inside its frame, even when loopback delivers a single chunk.
+  const reader = events.body
+    ?.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(bytes, controller): void {
+          const midpoint = Math.floor(bytes.length / 2);
+          controller.enqueue(bytes.subarray(0, midpoint));
+          controller.enqueue(bytes.subarray(midpoint));
+        },
+      }),
+    )
+    .getReader();
   if (reader === undefined) throw new Error("expected an Editor bridge stream");
-  return { capability, nextAction: () => readAction(reader) };
+  return { capability, nextAction: reviewActions(reader) };
 }
 
-async function readAction(
+function reviewActions(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-): Promise<EditorAgentAction> {
+): () => Promise<EditorAgentAction> {
   const decoder = new TextDecoder();
   let buffered = "";
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) throw new Error("the Editor bridge closed before an action arrived");
-    buffered += decoder.decode(chunk.value, { stream: true });
-    const action = bufferedAction(buffered);
-    if (action !== undefined) return action;
-  }
+  return async (): Promise<EditorAgentAction> => {
+    for (;;) {
+      const end = buffered.indexOf("\n\n");
+      if (end >= 0) {
+        const frame = buffered.slice(0, end);
+        buffered = buffered.slice(end + 2);
+        const action = actionFrame(frame);
+        if (action) return action;
+        continue;
+      }
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error("The Workbench bridge closed before an action arrived");
+      buffered += decoder.decode(chunk.value, { stream: true });
+    }
+  };
 }
 
-function bufferedAction(buffered: string): EditorAgentAction | undefined {
-  for (const frame of buffered.split("\n\n")) {
-    if (!frame.includes("event: editor-agent:action")) continue;
-    const data = frame.split("\n").find((line) => line.startsWith("data: "));
-    if (data === undefined) continue;
-    const event: unknown = JSON.parse(data.slice("data: ".length));
-    if (isEditorAgentEvent(event) && event.type === "action") return event.action;
-  }
-  return undefined;
+function actionFrame(frame: string): EditorAgentAction | undefined {
+  if (!frame.includes("event: editor-agent:action")) return undefined;
+  const data = frame.split("\n").find((line) => line.startsWith("data: "));
+  if (data === undefined) return undefined;
+  const event: unknown = JSON.parse(data.slice("data: ".length));
+  return isEditorAgentEvent(event) && event.type === "action" ? event.action : undefined;
 }
 
 async function listen(

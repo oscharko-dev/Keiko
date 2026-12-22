@@ -167,7 +167,7 @@ async function listenComposedBff(
             })
         : { decision: "denied" },
   } as unknown as UiHandlerDeps;
-  return connectWorkbenchReview(root, RUN_ID, "a.ts", handlerDeps, (close) => {
+  return connectWorkbenchReview(root, RUN_ID, handlerDeps, (close) => {
     servers.push(close);
   });
 }

@@ -1,4 +1,9 @@
 import {
+  codingToolEditPresentation,
+  codingToolHumanDecisionPresentation,
+} from "./codingToolFacade.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
   connectWorkbenchReview,
   type WorkbenchReview,
 } from "../test-support/workbench-edit-bridge.js";
@@ -13,15 +18,24 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
+import type {
+  CodingWorkbenchMode,
+  EditorAgentRootBinding,
+  WorkspaceManifest,
+} from "@oscharko-dev/keiko-contracts";
+import { WorkspaceManifestService } from "../workspace-manifests.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { createNodeGitWorktreeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { ensureManagedTaskWorkspaceIdentity } from "../deps.js";
+import { createWorkspaceScriptTrustService } from "../workspace-script-trust.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "../task-workspace/active-store.js";
@@ -82,6 +96,16 @@ afterEach(async () => {
   for (const dispose of cleanups.splice(0).reverse()) await dispose();
 });
 
+function gitEnvironment(base: string): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH ?? "",
+    HOME: base,
+    XDG_CONFIG_HOME: base,
+    GIT_CONFIG_NOSYSTEM: "1",
+    ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+  };
+}
+
 function project(base: string, name: string, kind: Location): string {
   const root = join(base, name);
   mkdirSync(join(root, "src"), { recursive: true });
@@ -102,7 +126,7 @@ function project(base: string, name: string, kind: Location): string {
           root,
           ...args,
         ],
-        { stdio: "ignore" },
+        { stdio: "ignore", env: gitEnvironment(base) },
       );
     };
     git("init", "-qb", "main");
@@ -145,7 +169,7 @@ function services(kind: Location): Services {
     createAdapter: (workspace, _correlationId, fs) =>
       createNodeGitWorktreeAdapter({
         workspace,
-        processEnv: { PATH: process.env.PATH ?? "", HOME: base, XDG_CONFIG_HOME: base },
+        processEnv: gitEnvironment(base),
         ...(fs ? { fs } : {}),
       }),
     redactString: (value) => value,
@@ -154,7 +178,19 @@ function services(kind: Location): Services {
     mutex: createWorkspaceMutexRegistry(),
   };
   mkdirSync(deps.managedRoot);
-  const provisioning = createWorkspaceProvisioningService(deps);
+  const workspaceScriptTrust = createWorkspaceScriptTrustService({ store });
+  const provisioning = createWorkspaceProvisioningService({
+    ...deps,
+    ensureManagedWorkspaceIdentity: (instance, correlationId, options): void => {
+      ensureManagedTaskWorkspaceIdentity({
+        uiStore: store,
+        workspaceScriptTrust,
+        instance,
+        correlationId,
+        registerRepository: options?.registerRepository,
+      });
+    },
+  });
   const managed = createWorkspaceLifecycleService({ ...deps, provisioning });
   const lifecycle = withLocalCheckout(managed, deps.activePointerStore, store, deps.store, deps);
   const foreign = lifecycle.selectFolder({ root: other, requestedBy: "test" });
@@ -172,7 +208,7 @@ async function select(s: Services, kind: Location): Promise<BoundWorkspaceView> 
     baseBranch: "main",
     requestedBy: "test",
   });
-  s.store.createProject(instance.managedWorktreePath, "managed");
+  expect(s.store.findWorkspaceManifestRecordByProject(instance.managedWorktreePath)).toBeDefined();
   await createWorkspaceReconciliationService(s.deps).reconcile();
   return s.lifecycle.setActive({
     workspaceId: instance.workspaceId,
@@ -194,6 +230,7 @@ function admission(
   s: Services,
   selected: BoundWorkspaceView,
   mode: CodingWorkbenchMode,
+  runId: string,
 ): Admission {
   const root = selected.binding.activeRoot;
   const ws: ProductionWorkspaceAuthorityInput = {
@@ -205,7 +242,7 @@ function admission(
   const request = { requestId: "req-4931", taskIntent: "Edit files", requestedMode: mode };
   const context = resolveProductionRuntimeContext(ws, {
     ...request,
-    runId: RUN,
+    runId,
     workspaceId: selected.instance.workspaceId,
     workspaceRoot: root,
     serverPrincipal: "test",
@@ -219,10 +256,10 @@ function admission(
   } as const;
   const now = new Date().toISOString();
   const approval = authority.confirmStart(intent, context.taskId, context.operatorId, now);
-  const minted = authority.mintStartForRun(RUN, intent, context, approval, now);
+  const minted = authority.mintStartForRun(runId, intent, context, approval, now);
   if (!minted.ok) throw new Error(minted.reason);
-  expect(authority.transition(RUN, "ready", now)).toBe(true);
-  expect(authority.transition(RUN, "running", now)).toBe(true);
+  expect(authority.transition(runId, "ready", now)).toBe(true);
+  expect(authority.transition(runId, "running", now)).toBe(true);
   return { root, mode, ws, context, authority, minted, now };
 }
 
@@ -233,7 +270,7 @@ function record(
 ): void {
   s.ledger.forWorkbench(2).create({
     schemaVersion: "1",
-    runId: RUN,
+    runId: minted.authorityRef.runId,
     state: "running",
     revision: 0,
     requestedMode: mode,
@@ -249,7 +286,7 @@ function record(
     modelRequestCount: 0,
     ...runtimeWorkspaceBindingFacts(selected),
   });
-  expect(s.ledger.workbenchSlotOf(RUN)).toBe(2);
+  expect(s.ledger.workbenchSlotOf(minted.authorityRef.runId)).toBe(2);
 }
 
 function diskReader(root: string): SecureWorkspaceTextReadPort {
@@ -263,8 +300,43 @@ function diskReader(root: string): SecureWorkspaceTextReadPort {
   };
 }
 
+function projectBinding(manifest: WorkspaceManifest, path: string): EditorAgentRootBinding {
+  const root = manifest.roots.find((entry) => entry.canonicalRoot === path);
+  if (!root) throw new Error("Missing registered project");
+  return {
+    workspaceId: manifest.workspaceId,
+    manifestRef: manifest.manifestRef,
+    manifestRevision: manifest.revision,
+    manifestDigest: manifest.manifestDigest,
+    rootRef: root.rootRef,
+    rootIdentityDigest: root.identityDigest,
+  };
+}
+
+function addSiblingRoot({ store, repo, other }: Services): EditorAgentRootBinding {
+  const service = new WorkspaceManifestService(store);
+  const initial = service.list().find((entry) => entry.roots[0]?.canonicalRoot === repo);
+  if (!initial) throw new Error("Missing initial project");
+  const { manifest } = service.addRoot(
+    {
+      ...projectBinding(initial, repo),
+      kind: "workspace-root-dispatch",
+      schemaVersion: initial.schemaVersion,
+      operationClass: "mutating",
+    },
+    other,
+  );
+  return projectBinding(manifest, repo);
+}
+
 type Fault =
-  "other-run" | "other-root" | "other-root-and-digest" | "other-project" | "missing" | "private-id";
+  | "sibling-root"
+  | "other-run"
+  | "other-root"
+  | "other-root-and-digest"
+  | "other-project"
+  | "missing"
+  | "private-id";
 function dispatch(
   input: RuntimeChangesetApplyInput,
   s: Services,
@@ -354,6 +426,10 @@ function route(
 }
 
 interface EditRun {
+  readonly refuseReviewAccess: () => void;
+  readonly clearSelection: () => void;
+  readonly idle: () => Promise<string>;
+  readonly log: ReturnType<typeof createBufferedServerLogSink>;
   readonly review: WorkbenchReview | undefined;
   readonly root: string;
   readonly repo: string;
@@ -362,10 +438,16 @@ interface EditRun {
   readonly edit: (changeset: object) => Promise<CodingToolResult>;
   readonly apply: Mock<RuntimeChangesetApplyPort>;
 }
-async function setup(kind: Location, mode: CodingWorkbenchMode, fault?: Fault): Promise<EditRun> {
+async function setup(
+  kind: Location,
+  mode: CodingWorkbenchMode,
+  fault?: Fault,
+  runId = RUN,
+): Promise<EditRun> {
   const s = services(kind);
+  const rootBinding = fault === "sibling-root" ? addSiblingRoot(s) : undefined;
   const selected = await select(s, kind);
-  const info = admission(s, selected, mode);
+  const info = admission(s, selected, mode, runId);
   const { root, ws, authority, minted, context } = info;
   if (fault !== "missing") record(s, info, fault === "other-project" ? s.foreign : selected);
   const {
@@ -376,20 +458,28 @@ async function setup(kind: Location, mode: CodingWorkbenchMode, fault?: Fault): 
     apply,
     deps,
   } = route(s, info, selected, fault);
+  const log = createBufferedServerLogSink();
+  const reviewAccess = vi.fn(workspaceRootAccessResolver);
   const review =
     mode === "governed-assist"
       ? await connectWorkbenchReview(
           root,
-          RUN,
-          "src/a.ts",
-          { ...deps, workspaceLifecycle: s.lifecycle, store: s.store },
+          runId,
+          {
+            ...deps,
+            workspaceLifecycle: s.lifecycle,
+            store: s.store,
+            workspaceRootAccessResolver: reviewAccess,
+          },
           (close) => {
             cleanups.push(close);
           },
+          rootBinding,
         )
       : undefined;
   const facade = createProductionManagedWorktreeToolFacade({
     toolProfile: "direct",
+    activityLog: log,
     workspaceKind: context.workspaceKind,
     authority,
     authorityRef: minted.authorityRef,
@@ -402,7 +492,16 @@ async function setup(kind: Location, mode: CodingWorkbenchMode, fault?: Fault): 
     deploymentCeiling: ws.deploymentCeiling,
     liveFacts: () => productionRuntimeAuthorityFacts(ws, context),
     secureWorkspaceTextRead: diskReader(root),
-    editorAgentClient: review?.client ?? { action: vi.fn() },
+    // A multi-root editor session and its actions both need the explicit project binding.
+    editorAgentClient:
+      review && rootBinding
+        ? {
+            listSessions: (signal): ReturnType<WorkbenchReview["client"]["listSessions"]> =>
+              review.client.listSessions(signal),
+            action: (action, signal): ReturnType<WorkbenchReview["client"]["action"]> =>
+              review.client.action({ ...action, rootBinding }, signal),
+          }
+        : (review?.client ?? { action: vi.fn() }),
     mutationLeaseCoordinator: leases,
     materializedPatches,
     serverRuntimeChangeset: apply,
@@ -425,6 +524,15 @@ async function setup(kind: Location, mode: CodingWorkbenchMode, fault?: Fault): 
   };
   return {
     review,
+    log,
+    clearSelection: (): void => {
+      s.lifecycle.clearActive();
+    },
+    refuseReviewAccess: (): void => {
+      reviewAccess.mockReturnValue({ decision: "denied" });
+    },
+    idle: (): ReturnType<typeof leases.waitForIdle> =>
+      leases.waitForIdle(new AbortController().signal),
     root,
     repo: s.repo,
     other: s.other,
@@ -432,6 +540,34 @@ async function setup(kind: Location, mode: CodingWorkbenchMode, fault?: Fault): 
     edit,
     apply,
   };
+}
+
+// A directory alias appears between the governed read and route admission. Both routes receive
+// the exact action and lease the production facade prepared against a missing new file.
+function editViaAlias(f: EditRun): Promise<CodingToolResult> {
+  const link = (): void => {
+    symlinkSync(
+      join(f.other, "src"),
+      join(f.root, "src", "new"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+  };
+  if (f.review) {
+    const { client } = f.review;
+    const send = client.action.bind(client);
+    vi.spyOn(client, "action").mockImplementationOnce((action, signal) => {
+      link();
+      return send(action, signal);
+    });
+  } else {
+    const apply = f.apply.getMockImplementation();
+    if (!apply) throw new Error("Missing server apply port");
+    f.apply.mockImplementationOnce((input) => {
+      link();
+      return apply(input);
+    });
+  }
+  return f.edit(forms.newFile[0]);
 }
 
 function read(root: string, path: string): string | undefined {
@@ -523,7 +659,39 @@ const forms = {
   ],
 } as const;
 
+function expectUnchanged(root: string): void {
+  expect(read(root, "src/a.ts")).toBe(A);
+  expect(read(root, "src/b.ts")).toBe(B);
+  for (const name of ["src/c.ts", "src/n.ts", "src/new/n.ts"])
+    expect(read(root, name)).toBeUndefined();
+}
 describe("Workbench edit from production lease to disk (#4931)", () => {
+  it("can finish an admitted Git checkout edit after its selection is cleared", async () => {
+    const f = await setup("git", "supervised-coding");
+    f.clearSelection();
+    expect((await f.edit(forms.replace[0])).status).toBe("completed");
+    expect(read(f.root, "src/a.ts")).toBe("one\nTWO\n");
+    expectUnchanged(f.other);
+    expect(await f.idle()).toBe("idle-succeeded");
+  });
+  it("keeps the original cause when the review folder is lost before queueing", async () => {
+    const f = await setup("git", "governed-assist");
+    f.refuseReviewAccess();
+    const result = await f.edit(forms.replace[0]);
+    expect(result.status).toBe("failed");
+    expect(codingToolEditPresentation(result)).toMatchObject({
+      refusalReason: "EDIT_WORKSPACE_UNAVAILABLE",
+      failureOrigin: "keiko-refused",
+    });
+    expect(result).toHaveProperty("guidance", expect.stringMatching(/folder/i));
+    expect(f.log.events.find((event) => event.op === "coding-runtime.edit.refused")).toMatchObject({
+      correlationId: RUN,
+      extra: { reasonCode: "EDIT_WORKSPACE_UNAVAILABLE", executionPath: "browser" },
+    });
+    expect(await f.idle()).toBe("idle-succeeded");
+    expectUnchanged(f.root);
+    expectUnchanged(f.other);
+  });
   it("uses the owner in another window for a compound plain-folder edit", async () => {
     const f = await setup("folder", "supervised-coding");
     const [change, after] = forms.several;
@@ -559,24 +727,100 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
       expect(
         Object.fromEntries(Object.keys(after).map((path) => [path, read(f.root, path)])),
       ).toEqual(after);
-      expect(read(f.repo, "src/a.ts")).toBe(A);
-      expect(read(f.repo, "src/b.ts")).toBe(B);
-      expect(read(f.repo, "src/new/n.ts")).toBeUndefined();
+      expectUnchanged(f.repo);
+      expectUnchanged(f.other);
     },
   );
+  it("refuses a second complete live lease at another run's apply port", async () => {
+    const first = await setup("folder", "supervised-coding");
+    const second = await setup("folder", "supervised-coding", undefined, "run-4932");
+    second.apply.mockImplementationOnce(first.apply);
+    const result = await second.edit(forms.replace[0]);
+    expect(result.status).toBe("failed");
+    expect(codingToolEditPresentation(result)).toMatchObject({
+      refusalReason: "EDIT_LEASE_REFUSED",
+    });
+    expect(first.apply).toHaveBeenCalledOnce();
+    for (const run of [first, second]) {
+      expectUnchanged(run.root);
+      expect(await run.idle()).toBe("idle-succeeded");
+      expect((await run.edit(forms.replace[0])).status).toBe("completed");
+      expect(read(run.root, "src/a.ts")).toBe("one\nTWO\n");
+    }
+  });
   it.each([
-    "private-id",
-    "other-root",
-    "other-root-and-digest",
-    "other-run",
-    "other-project",
-    "missing",
-  ] as const)("refuses %s on a real registered project", async (fault) => {
+    ["private-id", "EDIT_LEASE_REFUSED"],
+    ["other-root", "EDIT_IDENTITY_MISMATCH"],
+    ["other-root-and-digest", "EDIT_LEASE_REFUSED"],
+    ["other-run", "EDIT_IDENTITY_MISMATCH"],
+    ["other-project", "EDIT_WORKSPACE_UNAVAILABLE"],
+    ["missing", "EDIT_WORKSPACE_UNAVAILABLE"],
+  ] as const)("refuses %s on a real registered project", async (fault, refusalReason) => {
     const f = await setup("git", "supervised-coding", fault);
-    expect((await f.edit(forms.replace[0])).status).toBe("failed");
+    const result = await f.edit(forms.replace[0]);
+    expect(result.status).toBe("failed");
+    expect(codingToolEditPresentation(result)).toMatchObject({ refusalReason });
+    expect(await f.idle()).toBe("idle-succeeded");
     expect(f.apply).toHaveBeenCalledOnce();
     expect(read(f.root, "src/a.ts")).toBe(A);
     expect(read(f.other, "src/a.ts")).toBe(A);
+  });
+  it.each([
+    ["supervised-coding", "server"],
+    ["governed-assist", "browser"],
+  ] as const)("identifies a sibling root through the %s route", async (mode, executionPath) => {
+    const f = await setup("folder", mode, "sibling-root");
+    const log = vi.spyOn(processServerLogSink(), "write");
+    cleanups.push(() => {
+      log.mockRestore();
+    });
+    const result = await editViaAlias(f);
+    expect(result.status).toBe("failed");
+    expect(codingToolEditPresentation(result)).toMatchObject({
+      refusalReason: "DECOMPOSE_PER_ROOT",
+      failureOrigin: "invalid-arguments",
+    });
+    expect(result).toHaveProperty("guidance", expect.stringMatching(/separate edit/i));
+    const event = f.log.events.find((entry) => entry.op === "coding-runtime.edit.refused");
+    expect(event).toMatchObject({
+      correlationId: RUN,
+      errorKind: "validation-failed",
+      extra: { reasonCode: "DECOMPOSE_PER_ROOT", executionPath },
+    });
+    expect(JSON.stringify(event)).not.toContain("src/new/n.ts");
+    if (executionPath === "server") {
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "editor.runtime-changeset.denied",
+          correlationId: RUN,
+          errorKind: "conflict",
+          extra: { reason: "decompose-per-root", completeness: "complete", loss: "none" },
+        }),
+      );
+    }
+    expectUnchanged(f.root);
+    expectUnchanged(f.other);
+  });
+  it("rejects a raw patch before the mapped edit reaches the apply port", async () => {
+    const f = await setup("folder", "supervised-coding");
+    const result = await f.edit({
+      patch: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n",
+      files: [{ file: "src/a.ts", expectedContentHash: digest(A) }],
+    });
+    expect(result.status).toBe("invalid");
+    expect(f.apply).not.toHaveBeenCalled();
+    expectUnchanged(f.root);
+    expectUnchanged(f.other);
+  });
+  it("keeps an alias outside this manifest separate from a sibling root", async () => {
+    const f = await setup("folder", "supervised-coding");
+    const result = await editViaAlias(f);
+    expect(codingToolEditPresentation(result)).toMatchObject({
+      refusalReason: "EDIT_OUTSIDE_WORKSPACE",
+      failureOrigin: "keiko-refused",
+    });
+    expectUnchanged(f.root);
+    expectUnchanged(f.other);
   });
   it("refuses a path in a sibling project before calling the apply port", async () => {
     const f = await setup("git", "supervised-coding");
@@ -608,6 +852,9 @@ describe.each(["git", "folder", "managed"] as const)("Ask for approval in %s", (
         }),
       ]);
       expect(action).toMatchObject({ type: "applyChangeset", requiresReview: true });
+      expect(action.changeset?.files.map(({ file }) => file).sort()).toEqual(
+        Object.keys(forms.several[1]).sort(),
+      );
       const readProject = (): Record<string, string | undefined> =>
         Object.fromEntries(Object.keys(forms.several[1]).map((path) => [path, read(f.root, path)]));
       const initial = {
@@ -622,7 +869,24 @@ describe.each(["git", "folder", "managed"] as const)("Ask for approval in %s", (
       expect(answer.status).toBe(accepted ? "completed" : "denied");
       expect(readProject()).toEqual(accepted ? forms.several[1] : initial);
       expect(f.apply).not.toHaveBeenCalled();
-      if (kind === "managed") expect(read(f.repo, "src/a.ts")).toBe(A);
+      expect(await f.idle()).toBe("idle-succeeded");
+      if (!accepted) {
+        expect(codingToolHumanDecisionPresentation(answer).refusalCause).toBe("approval-declined");
+        const second = f.edit(forms.replace[0]);
+        const pending = await Promise.race([
+          f.review.nextAction(),
+          second.then((): never => {
+            throw new Error("Second edit failed before review");
+          }),
+        ]);
+        expect(pending.actionId).not.toBe(action.actionId);
+        expect((await f.review.decide(pending, true)).status).toBe(200);
+        expect((await second).status).toBe("completed");
+        expect(read(f.root, "src/a.ts")).toBe("one\nTWO\n");
+        expect(await f.idle()).toBe("idle-succeeded");
+      }
+      if (kind === "managed") expectUnchanged(f.repo);
+      expectUnchanged(f.other);
     },
   );
 });

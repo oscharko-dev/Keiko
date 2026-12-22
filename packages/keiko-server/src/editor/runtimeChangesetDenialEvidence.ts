@@ -23,6 +23,7 @@ export const RUNTIME_CHANGESET_DENIAL_REASONS = [
   "root-access-unavailable",
   "root-unresolved",
   "root-containment",
+  "decompose-per-root",
   "workspace-binding-unavailable",
   "workspace-fs-error",
   "mutation-denied",
@@ -126,6 +127,10 @@ const DENIALS: Readonly<
   "root-containment": [
     "EDIT_OUTSIDE_WORKSPACE",
     "The edit targets a path outside the selected folder.",
+  ],
+  "decompose-per-root": [
+    "DECOMPOSE_PER_ROOT",
+    "The edit targets another workspace root. Propose a separate edit for each root.",
   ],
   "workspace-binding-unavailable": [
     "EDIT_WORKSPACE_UNAVAILABLE",
