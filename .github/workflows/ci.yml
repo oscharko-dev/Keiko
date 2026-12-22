@@ -1585,8 +1585,8 @@ jobs:
       - name: Compile and functionally qualify the real secure-read helper
         run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
       # Two proofs moved here from the `full` legs of cross-platform-smoke (#4931). This job installs
-      # the same toolchain anyway and ended long before that matrix, whose longest steps they were:
-      # 7.6 of 21 minutes on Windows, 5.3 of 19 on macOS.
+      # the same toolchain anyway and ended after 6 minutes on Windows and 1 on macos-arm64. In the
+      # `full` legs they were the longest steps: 7.6 of 21 minutes on Windows, 5.3 of 19 on macOS.
       - name: Typecheck the complete package graph
         if: matrix.platform_target == 'macos-arm64'
         run: npm run typecheck
@@ -2097,8 +2097,8 @@ jobs:
         os: ${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}
         # Windows runs its two installable-package smokes (about 14 min each) as their own legs
         # beside the full proof, so the slowest leg no longer runs them back to back (#4855). Every
-        # step runs exactly once per OS: the `full` leg owns everything except the smoke that an
-        # install leg owns on Windows. macOS keeps a single leg.
+        # step runs exactly once per OS: on Windows the install legs own the smokes and the `full`
+        # leg owns the rest. Two more proofs run in portable-secure-read (#4931).
         leg: [full, install, install-optional]
         # macOS keeps one leg. A hotfix (docs/qa/hotfix-lane.md) runs the macOS proof and the
         # Windows install smoke only; change scope names the excluded legs.

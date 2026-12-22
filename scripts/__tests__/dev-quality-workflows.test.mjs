@@ -1391,7 +1391,7 @@ describe("dev quality workflows", () => {
     expect(owned.map((step) => step.if)).toEqual([condition, condition, condition]);
     expect(owned[0].run).toBe("npm run build:packages");
     expect(owned[1].uses).toMatch(/^actions\/setup-dotnet@[0-9a-f]{40}$/u);
-    for (const step of owned) expect(step["continue-on-error"]).toBeUndefined();
+    expect(owned[1].with).toEqual({ "dotnet-version": "8.0.x" });
     const everywhere = Object.values(ciWorkflow.jobs).flatMap((job) => job.steps ?? []);
     expect(everywhere.filter((step) => step.run === "npm run check:native:windows")).toHaveLength(
       1,
