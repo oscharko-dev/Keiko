@@ -161,9 +161,10 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
   it(
     "judges the folders behind a substituted drive",
     () => {
-      const folder = join(root, "substituted");
-      mkdirSync(folder);
-      file("substituted", "private.json");
+      const above = join(root, "above");
+      const folder = join(above, "substituted");
+      mkdirSync(folder, { recursive: true });
+      file("above", "substituted", "private.json");
       const subst = join(system, "subst.exe");
       const drive = ["B:", "K:", "Q:", "R:", "Y:"].find((letter) => !existsSync(`${letter}\\`));
       if (drive === undefined) throw new Error("no free drive letter");
@@ -171,7 +172,8 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
       try {
         const path = `${drive}\\private.json`;
         expect(verdict(path, constrained)).toBe("owner-private");
-        execFileSync(icacls, [folder, "/grant", "*S-1-5-32-545:(M)"], { stdio: "ignore" });
+        // The substituted folder itself stays private: only the resolved path leads through this one.
+        execFileSync(icacls, [above, "/grant", "*S-1-5-32-545:(M)"], { stdio: "ignore" });
         expect(verdict(path, constrained)).toBe("unavailable");
       } finally {
         execFileSync(subst, [drive, "/D"], { stdio: "ignore" });

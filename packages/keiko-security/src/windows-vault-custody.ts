@@ -22,7 +22,7 @@
 //               have been read: stored secrets should be replaced. Never reported as "all good".
 //   unattested  the inspection itself could not run (PowerShell blocked or unavailable) or, under
 //               PowerShell script rules, could not judge an object. Then nothing is known. Or a folder
-//               above the vault lets another account exchange its entries: what was seen open is
+//               above the vault could not be shown to keep its entries: what was seen open is
 //               repaired even so, but privacy is not claimed. The vault keeps working as it did before
 //               this attestation existed. It is never treated as attested.
 //   refused     an object is not private and could not be made private. Thrown, fail closed.

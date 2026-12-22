@@ -3211,7 +3211,7 @@ export function isServerInstanceId(value: unknown): value is string {
  *   exposed     a key file was readable by another account before Keiko protected it: stored
  *               secrets, such as a Jira token, should be replaced.
  *   unattested  Keiko could not confirm it: Windows could not be asked or gave no usable answer, or
- *               another account may change a folder above the key file. Never the same as `attested`.
+ *               a folder above the key file may be changed by another account or is a link. Never the same as `attested`.
  */
 export const CREDENTIAL_CUSTODY_STATES = [
   "attested",

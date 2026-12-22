@@ -1,5 +1,5 @@
 import { nullSecurityLogSink } from "./log-port.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent } from "./log-port.js";
 import {
   boundedPowerShellTimeoutMs,
@@ -178,6 +178,20 @@ describe("readWindowsProcessCommandLine", () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.extra).toMatchObject({ languageMode: "full" });
     expect(events[0]?.extra?.failureKind).toBe(failureKind);
+  });
+
+  it("records how long a query took that Windows did not answer", () => {
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockReturnValueOnce(1_000)
+      .mockReturnValueOnce(1_750);
+    const events: SecurityLogEvent[] = [];
+    try {
+      expect(read({ status: 1, stdout: STARTED }, undefined, events)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(events).toMatchObject([{ durationMs: 750, extra: { failureKind: "query-unanswered" } }]);
   });
 
   it("proves nothing for a process that does not exist, which is no failure", () => {

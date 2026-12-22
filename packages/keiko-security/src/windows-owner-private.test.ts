@@ -419,6 +419,8 @@ describe("the body-free refusal event", () => {
       op: "security.windows-owner-private.refused",
       errorKind: "unavailable",
     });
+    // A cause without a code of its own says nothing more.
+    expect(events[0]?.extra).not.toHaveProperty("causeKind");
     expect(JSON.stringify(events)).not.toMatch(/mcp-servers|private failure detail/u);
     const persisted = expectActivityLogProof(
       "security.windows-owner-private.refused.phase",

@@ -156,7 +156,7 @@ the vaults it has opened; `/api/health` carries it as the closed `credentialCust
 | `protected`  | The directory was not private. Keiko gave it D4's protected owner-only DACL, inheritable. The key file itself was private, so the key was not readable.                              |
 | `exposed`    | A key file was reachable by another principal. Keiko protected it, but the key may have been read: the person is told to replace stored secrets such as a Jira token.                |
 | `refused`    | An object is not private and could not be made private, was replaced, or is not a regular file or directory. The key is not read; the vault fails closed.                            |
-| `unattested` | The inspection itself could not run (PowerShell blocked or unavailable). Nothing is known and nothing is claimed; the vault keeps working as it did before (`warn`). Under script rules also: an object could not be judged, or what was seen is private, as found or after a repair, but a folder above it lets another account exchange its entries (reason `untrusted-folder`, D8). |
+| `unattested` | The inspection itself could not run (PowerShell blocked or unavailable). Nothing is known and nothing is claimed; the vault keeps working as it did before (`warn`). Under script rules also: an object could not be judged, or what was seen is private, as found or after a repair, but a folder above it could not be shown to keep its entries (reason `untrusted-folder`, D8). |
 
 `unattested` deliberately does not fail closed, unlike D3. D3 refuses optional operator inputs;
 refusing here would take every stored credential away from a host that worked before this
@@ -309,8 +309,10 @@ An inspection with refused files writes at most one `security.windows-owner-priv
 with the level `warn`. The phase `folder` stands for every folder above a file: others may do more there than
 the policy allows, it belongs to another account, it is still marked as a link, or its permissions cannot be
 read. The phase `inspect` is about a file itself: `replaced`, `path-unsupported`, `permissions-unreadable`,
-`account-ambiguous`, or Node's own error code. Without an answer from `whoami` the whole inspection fails with
-one `error` line, `account-unknown`, whose `causeKind` is the code of the failed start.
+`account-ambiguous`, or Node's own error code, also when Node could not resolve a folder above it. Without a
+usable answer from `whoami` the whole inspection fails with one `error` line: `account-unknown`, with
+Windows' code in `causeKind` where the start failed, or `WINDOWS_SYSTEM_BINARY_MISSING` where Windows has no
+`whoami.exe`.
 
 **Local volume.** Windows names the kind of the drive letter first, so no folder on a network drive is
 opened. Then it names the attributes of the nearest existing folder, and a folder that is itself a link

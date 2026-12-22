@@ -973,7 +973,7 @@ answer, and then every such file is refused. Mostly Windows PowerShell or `whoam
 blocked by application control; the check may also have needed too long. The phase `inspect` with the
 level `warn` concerns single files that Keiko or Windows could not read or judge. In both cases
 `failureKind` names the cause, for example `EPERM` or `work-timeout`; for `account-unknown`, where `whoami.exe`
-gave no answer, `causeKind` says why.
+gave no usable answer, `causeKind` adds Windows' code if it did not start.
 
 Where application control enforces PowerShell script rules (Constrained Language Mode), versions up to
 1.7.2 refused every such file. Later versions check the file and every folder above it. There a file is
@@ -1035,7 +1035,8 @@ of `(F)`. Keiko itself writes its private state files with this ACL.
 A file that belongs to another account stays refused. Make it yours, which may need an administrator:
 `icacls '<path-to-file>' /setowner '*<your-SID>'`. The same helps for a file of Administrators.
 
-If the phase is `folder`, move the file below your own profile. Where the folder that other accounts
+If the phase is `folder`, move the file to a folder below your own profile that is not part of a cloud drive
+or a mounted volume. Where the folder that other accounts
 can change is yours alone, you can restrict it instead, and take it over with `/setowner` as above if it
 belongs to another account:
 
@@ -1075,13 +1076,13 @@ On Windows, Keiko keeps the key that seals stored credentials in a key file. Bef
 key it asks Windows who may access the key file and its folder
 ([ADR-0182 D5](../adr/ADR-0182-windows-owner-private-files-via-handle-bound-dacl-inspection.md)).
 
-| State        | Meaning                                                                                                                                                                                                                          |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `attested`   | Only this account, SYSTEM and Administrators can reach the key file and its folder.                                                                                                                                              |
-| `protected`  | The folder was open to other accounts. Keiko made it private. The key file itself was private, so the key was not readable.                                                                                                      |
-| `exposed`    | The key file was readable by another account before Keiko protected it. The key may have been read.                                                                                                                              |
-| `unattested` | Keiko could not confirm it: PowerShell or `whoami.exe` is blocked or gave no usable answer, one of the two could not be judged, or another account may change a folder above them. Nothing is claimed; credentials keep working. |
-| refused      | The key file or folder is reachable by another account and Keiko could not make it private. Keiko does not read the key (fails closed).                                                                                          |
+| State        | Meaning                                                                                                                                                                                                                                                          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `attested`   | Only this account, SYSTEM and Administrators can reach the key file and its folder.                                                                                                                                                                              |
+| `protected`  | The folder was open to other accounts. Keiko made it private. The key file itself was private, so the key was not readable.                                                                                                                                      |
+| `exposed`    | The key file was readable by another account before Keiko protected it. The key may have been read.                                                                                                                                                              |
+| `unattested` | Keiko could not confirm it: PowerShell or `whoami.exe` is blocked or gave no usable answer, one of the two could not be judged, or a folder above them may be changed by another account or is a link for Windows. Nothing is claimed; credentials keep working. |
+| refused      | The key file or folder is reachable by another account and Keiko could not make it private, it is a link or not a regular file or folder, or it was replaced during the check. Keiko does not read the key (fails closed).                                       |
 
 **Diagnostic Steps**
 
@@ -1110,11 +1111,12 @@ record is the Activity Log line `security.vault.custody` with `outcome: exposed`
 - `unattested`: allow the inbox Windows PowerShell and `whoami.exe` to run for this account, or accept the state: it
   is the custody Keiko had before this check existed. It is never reported as `attested`. If
   `keiko support query` (above) shows the reason `untrusted-folder`, move the folder that holds
-  `keiko.config.json` and the credentials, as a whole, below your own profile, or restrict the open
-  folder as described in entry 13, phase `folder`.
+  `keiko.config.json` and the credentials, as a whole, to a folder below your own profile that is not part of a cloud
+  drive or a mounted volume, or restrict the open folder as described in entry 13, phase `folder`.
 - refused: restrict the credential folder and key file next to `keiko.config.json` to this account,
   SYSTEM and Administrators, and remove entries for other accounts. An owner other than this
-  account, SYSTEM or Administrators (`foreign-owner`) must be corrected by an administrator.
+  account, SYSTEM or Administrators (`foreign-owner`) must be corrected by an administrator. If the line's `reason` is `not-directory` or
+  `not-regular-file`, put a real folder or file in the place of the link. With `replaced`, start Keiko again.
 - `protected` needs no action.
 
 ---
