@@ -2294,7 +2294,10 @@ describe("the workflow", () => {
       (file) => parse(readText(`.github/workflows/${file}.yml`)).name,
     );
     expect(workflows).toEqual(names);
-    expect(steps[0].with).toMatchObject({ ref: "dev", "persist-credentials": false });
+    expect(steps[0].with).toMatchObject({
+      ref: "${{ github.event.repository.default_branch }}",
+      "persist-credentials": false,
+    });
     expect(JSON.stringify(source.jobs)).not.toContain("workflow_run");
     expect(step("Measure and update the notice board")["timeout-minutes"]).toBeLessThan(
       source.jobs.measure["timeout-minutes"],
