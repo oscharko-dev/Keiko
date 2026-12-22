@@ -356,7 +356,12 @@ session. Only the saved private workspace key may select a checkout. For a Local
 server reopens it for that run and verifies both digests before each transaction. The internal
 server transaction uses the run's private edit session. A browser decision requires the exact
 Workbench review session for the run and its selected root, even when another Workbench has
-the same checkout open. Native OpenCode sessions have their own run and parent checks.
+the same checkout open. For a headless review in a multi-root manifest, the server derives the
+session binding only from the live runtime authority, the run's retained workspace and the current
+root grant and manifest identity. Only a matching review lease can use that server-bound snapshot
+to supply a missing changeset binding. Supplied bindings and target paths still pass the root
+checks at admission and again before commit. Native OpenCode sessions have their own run and
+parent checks.
 
 The server returns the cause of a refused edit to the tool and the person via a closed reason
 code. A failed editor session lookup reports that no edit was submitted. A lost action response

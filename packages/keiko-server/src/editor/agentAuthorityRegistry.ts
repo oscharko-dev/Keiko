@@ -1,8 +1,13 @@
+import {
+  isProjectedWorkspaceId,
+  type ProjectedWorkspaceId,
+} from "../coding-runtime/runtimeIdentifiers.js";
 import type {
   WorkspaceRootPath,
   WorkspaceRootDigest,
 } from "../coding-runtime/runtimeIdentifiers.js";
 import { createHash, timingSafeEqual } from "node:crypto";
+import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type {
   ChatToolAuthorityEnvelope,
@@ -508,6 +513,30 @@ export class EditorAgentAuthorityRegistry {
       runtimeIssueBindingDigest: issueBindingDigest,
     });
     return registration;
+  }
+
+  /** Only a live runtime registration can identify the owner of a headless review bridge. */
+  public resolveReviewOwner(
+    sessionId: string,
+    workspaceRoot: string,
+    deploymentCeiling: CodingWorkbenchMode,
+    nowIso: string,
+  ):
+    | (EditorAgentGovernedAuthorityReference & { readonly workspaceId: ProjectedWorkspaceId })
+    | undefined {
+    for (const record of this.records.values()) {
+      if (record.kind !== "coding" || record.runtimeEnvelope === undefined) continue;
+      const { runId } = record.envelope;
+      if (workbenchEditSessionId(runId) !== sessionId) continue;
+      const reference = { runId, envelopeDigest: record.digest };
+      const { workspaceId } = record.runtimeEnvelope.binding;
+      if (
+        isProjectedWorkspaceId(workspaceId) &&
+        this.resolveRuntimeRecord(reference, workspaceRoot, deploymentCeiling, nowIso).ok
+      )
+        return { ...reference, workspaceId };
+    }
+    return undefined;
   }
 
   public resolveRuntime(

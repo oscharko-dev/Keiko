@@ -18,6 +18,7 @@ import { createRunRegistry } from "../runs.js";
 import { createUiServer, UI_HOST } from "../server.js";
 
 export interface WorkbenchReview {
+  readonly register: (root: string, runId: string) => Promise<Response>;
   readonly client: EditorAgentHttpClient;
   readonly nextAction: () => Promise<EditorAgentAction>;
   readonly decide: (pending: EditorAgentAction, accept: boolean) => Promise<Response>;
@@ -54,7 +55,6 @@ export async function connectWorkbenchReview(
   runId: string,
   deps: Partial<UiHandlerDeps>,
   onClose: (close: () => Promise<void>) => void,
-  rootBinding?: EditorAgentSessionSnapshot["rootBinding"],
 ): Promise<WorkbenchReview> {
   const pairedBrowser = createPairedBrowserFixture();
   const handlerDeps = {
@@ -67,12 +67,10 @@ export async function connectWorkbenchReview(
   } as UiHandlerDeps;
   const origin = await listen(root, handlerDeps, onClose);
   const sessionId = workbenchEditSessionId(runId);
-  const editor = await pairedEditor(
-    origin,
-    { ...headlessSnapshot(sessionId, root), ...(rootBinding ? { rootBinding } : {}) },
-    pairedBrowser,
-  );
+  const editor = await pairedEditor(origin, headlessSnapshot(sessionId, root), pairedBrowser);
   return {
+    register: (path, id) =>
+      postSnapshot(origin, headlessSnapshot(workbenchEditSessionId(id), path), pairedBrowser),
     client: new EditorAgentHttpClient({
       baseUrl: origin,
       transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch(origin)),
@@ -97,12 +95,12 @@ export async function connectWorkbenchReview(
       }),
   };
 }
-async function pairedEditor(
+function postSnapshot(
   origin: string,
   session: EditorAgentSessionSnapshot,
   pairedBrowser: ReturnType<typeof createPairedBrowserFixture>,
-): Promise<{ readonly capability: string; readonly nextAction: () => Promise<EditorAgentAction> }> {
-  const registered = await pairedBrowser.fetch(`${origin}/api/editor/agent/snapshot`, {
+): Promise<Response> {
+  return pairedBrowser.fetch(`${origin}/api/editor/agent/snapshot`, {
     method: "POST",
     headers: { "content-type": "application/json", "X-Keiko-CSRF": "1" },
     body: JSON.stringify({
@@ -111,6 +109,14 @@ async function pairedEditor(
       snapshot: session,
     }),
   });
+}
+
+async function pairedEditor(
+  origin: string,
+  session: EditorAgentSessionSnapshot,
+  pairedBrowser: ReturnType<typeof createPairedBrowserFixture>,
+): Promise<{ readonly capability: string; readonly nextAction: () => Promise<EditorAgentAction> }> {
+  const registered = await postSnapshot(origin, session, pairedBrowser);
   expect(registered.status).toBe(200);
   const { bridgeDecisionCapability: capability } = (await registered.json()) as {
     bridgeDecisionCapability: string;

@@ -319,11 +319,11 @@ function projectBinding(manifest: WorkspaceManifest, path: string): EditorAgentR
   };
 }
 
-function addSiblingRoot({ store, repo, other }: Services): EditorAgentRootBinding {
+function addSiblingRoot({ store, repo, other }: Services): void {
   const service = new WorkspaceManifestService(store);
   const initial = service.list().find((entry) => entry.roots[0]?.canonicalRoot === repo);
   if (!initial) throw new Error("Missing initial project");
-  const { manifest } = service.addRoot(
+  service.addRoot(
     {
       ...projectBinding(initial, repo),
       kind: "workspace-root-dispatch",
@@ -332,7 +332,6 @@ function addSiblingRoot({ store, repo, other }: Services): EditorAgentRootBindin
     },
     other,
   );
-  return projectBinding(manifest, repo);
 }
 
 type Fault =
@@ -451,7 +450,7 @@ async function setup(
   runId = RUN,
 ): Promise<EditRun> {
   const s = services(kind);
-  const rootBinding = fault === "sibling-root" ? addSiblingRoot(s) : undefined;
+  if (fault === "sibling-root") addSiblingRoot(s);
   const selected = await select(s, kind);
   const info = admission(s, selected, mode, runId);
   const { root, ws, authority, minted, context } = info;
@@ -480,7 +479,6 @@ async function setup(
           (close) => {
             cleanups.push(close);
           },
-          rootBinding,
         )
       : undefined;
   const facade = createProductionManagedWorktreeToolFacade({
@@ -498,16 +496,7 @@ async function setup(
     deploymentCeiling: ws.deploymentCeiling,
     liveFacts: () => productionRuntimeAuthorityFacts(ws, context),
     secureWorkspaceTextRead: diskReader(root),
-    // A multi-root editor session and its actions both need the explicit project binding.
-    editorAgentClient:
-      review && rootBinding
-        ? {
-            listSessions: (signal): ReturnType<WorkbenchReview["client"]["listSessions"]> =>
-              review.client.listSessions(signal),
-            action: (action, signal): ReturnType<WorkbenchReview["client"]["action"]> =>
-              review.client.action({ ...action, rootBinding }, signal),
-          }
-        : (review?.client ?? { action: vi.fn() }),
+    editorAgentClient: review?.client ?? { action: vi.fn() },
     mutationLeaseCoordinator: leases,
     materializedPatches,
     serverRuntimeChangeset: apply,
@@ -680,6 +669,55 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
     expectUnchanged(f.other);
     expect(await f.idle()).toBe("idle-succeeded");
   });
+  it("binds a headless Ask review to the run's project in a multi-root manifest", async () => {
+    const f = await setup("folder", "governed-assist", "sibling-root");
+    const { review } = f;
+    if (!review) throw new Error("Missing browser review channel");
+    const sent = vi.spyOn(review.client, "action");
+    const result = f.edit(forms.replace[0]);
+    const ask = await Promise.race([
+      review.nextAction(),
+      result.then((): never => {
+        throw new Error("The edit settled without a review");
+      }),
+    ]);
+    const request = sent.mock.calls[0]?.[0];
+    if (!request) throw new Error("Missing edit request");
+    expect(request.rootBinding).toBeUndefined();
+    const snapshot = editorAgentRegistry.snapshotFor(ask.sessionId);
+    expect(snapshot?.workspaceRoot).toBe(f.root);
+    expect(snapshot?.rootBinding).toBeDefined();
+    expect(ask.rootBinding).toEqual(snapshot?.rootBinding);
+    expect(ask.requiresReview).toBe(true);
+    expectUnchanged(f.root);
+    expectUnchanged(f.other);
+    // Neither the bridge nor the run's authority can replace an exact live mutation lease.
+    const extra = await review.client.action(
+      { ...request, actionId: "unleased", idempotencyKey: "unleased" },
+      new AbortController().signal,
+    );
+    expect(extra).toMatchObject({
+      ok: true,
+      value: { result: { status: "conflict", conflict: { code: "POLICY_DENIED" } } },
+    });
+    expect(editorAgentRegistry.pendingCount(ask.sessionId)).toBe(1);
+    expect((await review.decide(ask, true)).status).toBe(200);
+    expect((await result).status).toBe("completed");
+    expect(await f.idle()).toBe("idle-succeeded");
+    expect(read(f.root, "src/a.ts")).toBe("one\nTWO\n");
+    expectUnchanged(f.other);
+    expect(f.apply).not.toHaveBeenCalled();
+  });
+
+  it("refuses a named review bridge for another run or a sibling project", async () => {
+    const f = await setup("folder", "governed-assist", "sibling-root");
+    if (!f.review) throw new Error("Missing browser review channel");
+    expect((await f.review.register(f.root, "run-4932")).status).toBe(403);
+    expect((await f.review.register(f.other, RUN)).status).toBe(403);
+    expectUnchanged(f.root);
+    expectUnchanged(f.other);
+  });
+
   it("keeps the original cause when the review folder is lost before queueing", async () => {
     const f = await setup("git", "governed-assist");
     f.refuseReviewAccess();
@@ -901,14 +939,31 @@ describe("Workbench review settlement over HTTP", () => {
       return 1;
     });
     const timed = createEditorAgentRegistry({ setTimer: timer });
+    const event = vi.fn();
+    const disconnect = timed.connect(undefined, event);
     const queue = vi
       .spyOn(editorAgentRegistry, "queueAction")
       .mockImplementationOnce(timed.queueAction.bind(timed));
+    cleanups.push(() => {
+      queue.mockRestore();
+      disconnect();
+      timed.reset();
+    });
     const edit = f.edit(forms.replace[0]);
     await ready.promise;
     expect(timer.mock.calls[0]?.[1]).toBe(EDITOR_AGENT_REVIEW_TIMEOUT_MS);
     timer.mock.calls[0]?.[0]();
-    expect(typeof queue.mock.calls[0]?.[2]?.onExpire).toBe("function");
+    const original = queue.mock.calls[0]?.[0];
+    expect(original).toBeDefined();
+    expect(event.mock.calls.at(-1)?.[0]).toMatchObject({
+      type: "result",
+      result: {
+        actionId: original?.actionId,
+        sessionId: original?.sessionId,
+        status: "failed",
+        failure: { code: "TIMED_OUT" },
+      },
+    });
     const result = await edit;
     expect(result.status).toBe("failed");
     expect(codingToolEditPresentation(result).refusalReason).toBe("TIMED_OUT");
@@ -919,6 +974,12 @@ describe("Workbench review settlement over HTTP", () => {
     });
     expect(await f.idle()).toBe("idle-succeeded");
     expectUnchanged(f.root);
+    const again = f.edit(forms.replace[0]);
+    const ask = await f.review.nextAction();
+    expect(ask.actionId).not.toBe(original?.actionId);
+    expect((await f.review.decide(ask, true)).status).toBe(200);
+    expect((await again).status).toBe("completed");
+    expect(read(f.root, "src/a.ts")).toBe("one\nTWO\n");
   });
 });
 

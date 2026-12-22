@@ -45,6 +45,7 @@ import type {
   GitEditorDiffFile,
   GitRepositoryStatusResponse,
   EditorAgentFailureCode,
+  EditorAgentGovernedAuthorityReference,
   EditorAgentSessionSnapshot,
   EditorAgentSessionsRequest,
   EditorAgentSnapshotRequest,
@@ -192,6 +193,7 @@ import {
 import { strictRedactor } from "../content-redactor.js";
 import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import { boundSnapshotWorkspace } from "../coding-runtime/codingRuntimeWorkspaceBinding.js";
+import { projectRuntimeAuthorityValue } from "../coding-runtime/runtimeAuthorityProjection.js";
 import {
   matchesServerEdit,
   matchesEditWorkspace,
@@ -1307,6 +1309,96 @@ function resolveBridgeSessionRoot(
   return resolveEditorAgentSessionRoot(snapshot, store);
 }
 
+// Only a server-bound headless snapshot can supply an omitted action binding. Registry refresh
+// replaces the snapshot, so no prior review can carry this proof over.
+const reviewOwners = new WeakMap<
+  EditorAgentSessionSnapshot,
+  EditorAgentGovernedAuthorityReference
+>();
+
+function headlessReview(snapshot: EditorAgentSessionSnapshot): boolean {
+  return (
+    snapshot.windowId === "coding-workbench" &&
+    snapshot.rootBinding === undefined &&
+    snapshot.activePaneId === null &&
+    snapshot.panes.length === 0 &&
+    snapshot.dirtyFiles.length === 0 &&
+    snapshot.activeFile === null &&
+    snapshot.textMode === "none" &&
+    snapshot.text === undefined
+  );
+}
+
+function liveReviewOwner(
+  snapshot: EditorAgentSessionSnapshot,
+  deps: EditorAgentRouteDeps,
+): EditorAgentGovernedAuthorityReference | undefined {
+  const owner = editorAgentAuthorityRegistry.resolveReviewOwner(
+    snapshot.sessionId,
+    snapshot.workspaceRoot,
+    editorAgentDeploymentCeiling(deps),
+    new Date().toISOString(),
+  );
+  if (!owner || !deps.workspaceLifecycle) return undefined;
+  const run = deps.codingRuntimeSnapshotStore?.get(owner.runId);
+  if (run?.runId !== owner.runId || !run.workspaceId) return undefined;
+  if (!LIVE_REVIEW_STATES.has(run.state)) return undefined;
+  if (projectRuntimeAuthorityValue("workspace", run.workspaceId) !== owner.workspaceId)
+    return undefined;
+  const workspace = boundSnapshotWorkspace(run, deps.workspaceLifecycle);
+  if (!matchesReviewRoot(workspace, run.workspaceId, snapshot.workspaceRoot)) return undefined;
+  return { runId: owner.runId, envelopeDigest: owner.envelopeDigest };
+}
+
+function matchesReviewRoot(
+  workspace: BoundWorkspaceView | undefined,
+  workspaceId: string,
+  root: string,
+): boolean {
+  return workspace?.instance.workspaceId === workspaceId && workspace.binding.activeRoot === root;
+}
+
+const LIVE_REVIEW_STATES: ReadonlySet<string> = new Set([
+  "starting",
+  "ready",
+  "running",
+  "awaiting-approval",
+  "paused",
+]);
+
+function bindReviewSnapshot(
+  snapshot: EditorAgentSessionSnapshot,
+  deps: EditorAgentRouteDeps,
+  correlationId: string | undefined,
+): EditorAgentSessionSnapshot | undefined {
+  if (!headlessReview(snapshot) || !deps.store) return undefined;
+  try {
+    const owner = liveReviewOwner(snapshot, deps);
+    if (!owner) return undefined;
+    const access = workspaceRootAccessOrUndefined(
+      deps.workspaceRootAccessResolver?.(snapshot.workspaceRoot, correlationId),
+    );
+    if (!access) return undefined;
+    const resolved = resolveEditorAgentRuntimeRoot(snapshot, access, deps.store, "review");
+    if (!resolved.ok || !resolved.root.binding) return undefined;
+    const bound = { ...snapshot, rootBinding: resolved.root.binding };
+    reviewOwners.set(bound, owner);
+    return bound;
+  } catch (error) {
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+        operation: "editor.agent.applyChangeset",
+        source: "editor.agent.reviewRoot",
+        error,
+        redact: () => "The review workspace could not be confirmed.",
+      }),
+    );
+    return undefined;
+  }
+}
+
 // The snapshot bound to its server-resolved root, or the logged refusal of a root that does not
 // own it (#4117).
 function admitBridgeSnapshot(
@@ -1314,20 +1406,28 @@ function admitBridgeSnapshot(
   deps: EditorAgentRouteDeps | undefined,
   correlationId: string | undefined,
 ): { readonly snapshot: EditorAgentSessionSnapshot } | { readonly refused: RouteResult } {
-  const root = resolveBridgeSessionRoot(request.snapshot, deps?.store, correlationId);
+  let { snapshot } = request;
+  let root = resolveBridgeSessionRoot(snapshot, deps?.store, correlationId);
+  if (!root.ok && root.reason === "root-binding-required" && deps) {
+    const review = bindReviewSnapshot(snapshot, deps, correlationId);
+    if (review) {
+      snapshot = review;
+      root = resolveEditorAgentSessionRoot(snapshot, deps.store);
+    }
+  }
   if (!root.ok) return { refused: refusedBridgeRoot(root.reason, correlationId) };
   const pathReason = editorAgentRootContainmentReason(
     root.root,
-    snapshotRootPaths(request.snapshot),
+    snapshotRootPaths(snapshot),
     deps,
-    shapedCorrelationId(request.snapshot.sessionId),
+    shapedCorrelationId(snapshot.sessionId),
   );
   if (pathReason !== null) return { refused: refusedBridgeRoot(pathReason, correlationId) };
   return {
     snapshot:
-      root.root.workspaceRoot === request.snapshot.workspaceRoot
-        ? request.snapshot
-        : { ...request.snapshot, workspaceRoot: root.root.workspaceRoot },
+      root.root.workspaceRoot === snapshot.workspaceRoot
+        ? snapshot
+        : { ...snapshot, workspaceRoot: root.root.workspaceRoot },
   };
 }
 
@@ -2682,8 +2782,12 @@ function runtimeChangesetRoot(
 function runtimeCommitOutcome(result: EditorAgentActionResult): RuntimeMutationCompletion {
   if (result.status === "succeeded") return "succeeded";
   const cause = editCause(result);
+  if (
+    cause?.refused === "EDIT_ROLLBACK_INCOMPLETE" ||
+    result.message === ROLLBACK_INCOMPLETE_MESSAGE
+  )
+    return "rollback-incomplete";
   if (cause) return cause;
-  if (result.message === ROLLBACK_INCOMPLETE_MESSAGE) return "rollback-incomplete";
   return { refused: result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE" };
 }
 
@@ -4170,6 +4274,21 @@ async function resolveOrRejectServerAction(
   return resolveServerAction(action, requestHash, snapshot, decision, deps, signal);
 }
 
+function bindReviewAction(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  mutation: RuntimeMutationClassification,
+): EditorAgentAction {
+  if (action.type !== "applyChangeset" || action.rootBinding || !snapshot.rootBinding)
+    return action;
+  if (mutation.kind !== "runtime" || mutation.requiresReview !== true) return action;
+  const owner = reviewOwners.get(snapshot);
+  const { runId, envelopeDigest } = mutation.request.authorityRef;
+  return owner?.runId === runId && owner.envelopeDigest === envelopeDigest
+    ? { ...action, rootBinding: snapshot.rootBinding }
+    : action;
+}
+
 async function admitEditorAction(
   action: EditorAgentAction,
   requestHash: string,
@@ -4178,7 +4297,9 @@ async function admitEditorAction(
   correlationId: string | undefined,
 ): Promise<RouteResult> {
   const snapshot = editorAgentRegistry.snapshotFor(action.sessionId);
+  const runtimeMutation = classifyRuntimeMutation(action, snapshot, deps);
   if (snapshot !== undefined) {
+    action = bindReviewAction(action, snapshot, runtimeMutation);
     const rooted = bindActionRoot(action, snapshot, deps);
     if (!rooted.ok) {
       const { decision: d, result: r } = rooted;
@@ -4186,7 +4307,6 @@ async function admitEditorAction(
     }
     action = rooted.action;
   }
-  const runtimeMutation = classifyRuntimeMutation(action, snapshot, deps);
   const decision = decideActionPolicy(action, snapshot, deps, runtimeMutation);
   if (isServerResolvedAction(action)) {
     return resolveOrRejectServerAction(action, snapshot, decision, requestHash, deps, signal);
