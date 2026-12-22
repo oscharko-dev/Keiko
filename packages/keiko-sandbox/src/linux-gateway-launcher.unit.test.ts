@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { fstatSync } from "node:fs";
+import { fstatSync, readlinkSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { createConnection, createServer, type Server, Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,12 +39,6 @@ interface FakeChild {
 
 type SendCallback = (error: Error | null) => void;
 
-const processDescriptors = new Map(
-  ["platform", "connected", "send", "disconnect"].map((name) => [
-    name,
-    Object.getOwnPropertyDescriptor(process, name),
-  ]),
-);
 const privateEnvironment = new Map(
   [LINUX_GATEWAY_DIAGNOSTIC_FD_ENV, "NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE"].map(
     (name) => [name, process.env[name]] as const,
@@ -93,11 +87,17 @@ function installIpcSend(send: (...args: unknown[]) => boolean, connected = false
   setProcessProperty("disconnect", vi.fn());
 }
 
-function restoreProcessProperties(): void {
-  for (const [name, descriptor] of processDescriptors) {
-    if (descriptor === undefined) Reflect.deleteProperty(process, name);
-    else Object.defineProperty(process, name, descriptor);
+// The launcher reads and listens on the global process, and so does the Vitest worker: faking its
+// channel state in place makes the worker's own reports fail and end the worker. Each test therefore
+// gets a process of its own that falls back to the real one and has its own events.
+function isolateProcess(): void {
+  const isolated: unknown = Object.create(process);
+  if (typeof isolated !== "object" || isolated === null) throw new Error("process-unavailable");
+  const events = new EventEmitter();
+  for (const name of ["on", "once", "off", "emit"] as const) {
+    Object.defineProperty(isolated, name, { value: events[name].bind(events) });
   }
+  vi.stubGlobal("process", isolated);
 }
 
 function hostArgs(port: number): readonly string[] {
@@ -156,12 +156,13 @@ describe("Linux gateway launcher in-process orchestration", () => {
     spawnMock.mockReset();
     accessMock.mockReset();
     fstatSyncMock.mockReset();
+    isolateProcess();
     setProcessProperty("platform", "linux");
     clearPrivateEnvironment();
   });
 
   afterEach(() => {
-    restoreProcessProperties();
+    vi.unstubAllGlobals();
     restorePrivateEnvironment();
   });
 
@@ -332,37 +333,49 @@ describe("Linux gateway launcher in-process orchestration", () => {
     expect(control.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
   });
 
-  it.each([
-    [2, 1, "ESRCH", true],
-    [2, 1, "EPERM", true],
-    [2, 7, undefined, false],
-    [1, 0, undefined, false],
+  it("reports nothing when the host left before the namespace could hear it", async () => {
+    installIpcSend((...args: unknown[]): boolean => {
+      callbackFrom(args)?.(
+        Object.assign(new Error("channel-closed"), { code: "ERR_IPC_CHANNEL_CLOSED" }),
+      );
+      return false;
+    });
+    await expect(
+      runLinuxGatewayLauncher(namespaceArgs("bubblewrap", await reservePort())),
+    ).resolves.toBe(1);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform !== "linux").each([
+    ["another namespace", "pid:[1]", "ESRCH"],
+    ["another namespace", "pid:[1]", "EPERM"],
+    ["its own namespace", undefined, undefined],
+    ["an unknown namespace", "", undefined],
   ] as const)(
-    "ends what the target left behind only as process 2 below the reaper (pid %s, parent %s, %s)",
-    async (pid, ppid, code, signals) => {
+    "ends what the target left behind only when the host runs in %s",
+    async (_name, host, code) => {
       const port = await reservePort();
       installIpcSend((...args: unknown[]): boolean => {
         callbackFrom(args)?.(null);
         return true;
       });
       spawnMock.mockImplementation(() => exitingChild(0).child);
-      const real = { pid: process.pid, ppid: process.ppid };
       // The real call would reach every process of this machine.
       const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-        if (code === undefined) return true;
         throw Object.assign(new Error(code), { code });
       });
-      setProcessProperty("pid", pid);
-      setProcessProperty("ppid", ppid);
+      vi.stubEnv(
+        "KEIKO_LINUX_GATEWAY_HOST_PID_NAMESPACE",
+        host === "" ? undefined : (host ?? readlinkSync("/proc/self/ns/pid")),
+      );
       try {
         const run = runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port));
         if (code === "EPERM") await expect(run).rejects.toThrow("EPERM");
         else await expect(run).resolves.toBe(0);
-        expect(kill.mock.calls).toEqual(signals ? [[-1, "SIGKILL"]] : []);
+        expect(kill.mock.calls).toEqual(code === undefined ? [] : [[-1, "SIGKILL"]]);
       } finally {
         kill.mockRestore();
-        setProcessProperty("pid", real.pid);
-        setProcessProperty("ppid", real.ppid);
+        vi.unstubAllEnvs();
       }
     },
   );
@@ -441,7 +454,7 @@ describe("Linux gateway launcher in-process orchestration", () => {
     ]) {
       const port = await reservePort();
       installIpcSend(send ?? undefinedSend);
-      if (send === undefined) Reflect.deleteProperty(process, "send");
+      if (send === undefined) setProcessProperty("send", undefined);
       await expect(runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port))).rejects.toThrow(
         "namespace-relay-failed",
       );

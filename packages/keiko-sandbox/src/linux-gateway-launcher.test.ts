@@ -1077,17 +1077,53 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
       });
       let stderr = "";
       launcher.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
-      const exited = new Promise<number | null>((resolve) => {
-        launcher.once("exit", resolve);
+      // "close" comes only when nobody holds the error output any more, so the line is complete.
+      const closed = new Promise<number | null>((resolve) => {
+        launcher.once("close", resolve);
       });
       await waitForPath(ready);
       if (ending !== "exit") launcher.kill(ending);
-      expect(await exited).toBe(ending === "exit" ? 0 : ending === "SIGKILL" ? null : 1);
+      expect(await closed).toBe(ending === "exit" ? 0 : ending === "SIGKILL" ? null : 1);
       await vi.waitFor(async () => {
         expect(await processesNaming(directory)).toEqual([]);
       }, 5_000);
       // A cancelled run is no failure of the sandbox; only a killed launcher cannot say why it ended.
       if (ending !== "SIGKILL") expect(stderr).toBe("");
+    },
+    20_000,
+  );
+
+  it.skipIf(!platformIsLinux)(
+    "stays silent when a run is cancelled while it starts",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "keiko-gateway-early-"));
+      onTestFinished(async () => {
+        endProcesses(await processesNaming(directory));
+        await rm(directory, { recursive: true, force: true });
+      });
+      for (const delay of [60, 120, 180, 240, 300]) {
+        const { command, args } = confined("unshare", await refusingPort(), [
+          LINGERING_SNIPPET,
+          join(directory, "ready"),
+          "stay",
+        ]);
+        const run = spawn(process.execPath, validateProofChildArgs(command, args), {
+          shell: false,
+          stdio: ["ignore", "ignore", "pipe"],
+        });
+        let stderr = "";
+        run.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+        const closed = new Promise<void>((resolve) => {
+          run.once("close", () => {
+            resolve();
+          });
+        });
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        run.kill("SIGTERM");
+        await closed;
+        expect(stderr, `cancelled after ${String(delay)} ms`).toBe("");
+        expect(await processesNaming(directory)).toEqual([]);
+      }
     },
     20_000,
   );

@@ -464,8 +464,12 @@ When the run is cancelled, fails or ends, the host launcher tells the namespace 
 closes the IPC channel; either one, like the death of the host launcher, makes the namespace launcher
 kill its target. Every gateway command runs in a PID namespace (`bwrap --unshare-pid` with
 Bubblewrap's reaper as process 1, or `unshare --pid --fork`), without requiring a `/proc` remount.
-Before it exits, the namespace launcher ends what the target left behind, so no descendant outlives
-the run or keeps the reaper waiting.
+Commands therefore see the host's `/proc`, whose process numbers are not their own. Before it exits,
+the namespace launcher ends what the target left behind, so nothing outlives the run or keeps the
+reaper waiting. One gap remains: where the parent-death signal has no effect, a target that kills or
+suspends its own namespace launcher can leave processes behind, still inside their network namespace.
+Bubblewrap's `--as-pid-1` would close it, but Node.js does not reap orphans, and a command that waits
+for its stopped background process would then wait forever.
 
 The original V2 service launch additionally opts in to a bounded reverse route using
 `KEIKO_LINUX_GATEWAY_SERVICE=1`. Ordinary gateway commands do not opt in. The same anonymous IPC

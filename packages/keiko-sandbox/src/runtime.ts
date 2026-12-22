@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, fstatSync, writeSync } from "node:fs";
+import { constants, fstatSync, readlinkSync, writeSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { createConnection, createServer, type Server, Socket } from "node:net";
 import { isAbsolute } from "node:path";
@@ -412,6 +412,8 @@ interface HostBridge {
   readonly dispose: () => void;
 }
 
+const LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV = "KEIKO_LINUX_GATEWAY_HOST_PID_NAMESPACE";
+
 interface ChildReference {
   current: ChildProcess | undefined;
   failure: LinuxGatewayDiagnosticKind | undefined;
@@ -702,6 +704,10 @@ function namespaceRelay(onFatal: () => void, onStop: () => void, gatewayPort: nu
   };
 }
 
+function isClosedChannel(error: unknown): boolean {
+  return isRecord(error) && (error.code === "ERR_IPC_CHANNEL_CLOSED" || error.code === "EPIPE");
+}
+
 function announceNamespaceReady(): Promise<void> {
   return new Promise((resolve, reject) => {
     const send = process.send?.bind(process);
@@ -788,12 +794,21 @@ function closeNamespaceChannel(child: ChildProcess): void {
   child.disconnect();
 }
 
-// Bubblewrap's reaper is process 1 of the PID namespace, this launcher is process 2, and nothing
-// else can hold those two numbers together there. The reaper waits for every process the target left
-// behind, so they end with the run; -1 reaches this PID namespace only and spares the caller and the
-// reaper. Under `unshare` the launcher is process 1 itself and its exit ends the namespace.
+function pidNamespace(): string | undefined {
+  try {
+    return readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return undefined;
+  }
+}
+
+// Ends what the target left behind; Bubblewrap's reaper would otherwise wait for it. -1 reaches only
+// the caller's PID namespace and spares the caller and process 1, so it is used only where this is
+// proven to be another namespace than the host launcher's.
 function endNamespaceProcesses(): void {
-  if (process.platform !== "linux" || process.pid !== 2 || process.ppid !== 1) return;
+  const host = process.env[LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV];
+  const own = pidNamespace();
+  if (host === undefined || own === undefined || host === own) return;
   try {
     process.kill(-1, "SIGKILL");
   } catch (error: unknown) {
@@ -946,8 +961,12 @@ function nestedLauncherStdio(preserveDiagnosticFd: boolean): StdioOptions {
 }
 
 function nestedLauncherEnvironment(preserveDiagnosticFd: boolean): NodeJS.ProcessEnv {
+  const hostPidNamespace = pidNamespace();
   const environment = {
     ...targetEnvironment(),
+    ...(hostPidNamespace === undefined
+      ? {}
+      : { [LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV]: hostPidNamespace }),
     ...(serviceForwardingEnabled() ? { [LINUX_GATEWAY_SERVICE_ENV]: "1" } : {}),
   };
   return preserveDiagnosticFd
@@ -961,6 +980,7 @@ function nestedLauncherEnvironment(preserveDiagnosticFd: boolean): NodeJS.Proces
 function targetEnvironment(): NodeJS.ProcessEnv {
   const privateNames = new Set([
     LINUX_GATEWAY_DIAGNOSTIC_FD_ENV,
+    LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV,
     LINUX_GATEWAY_SERVICE_ENV,
     "NODE_CHANNEL_FD",
     "NODE_CHANNEL_SERIALIZATION_MODE",
@@ -1020,13 +1040,14 @@ async function runNamespace(config: CommonConfig): Promise<number> {
     return await runWithLinuxGatewayCleanup(
       async () => {
         await listen(relay.server, { host: config.gatewayHost, port: config.gatewayPort });
-        const announced = await announceNamespaceReady().then(
-          () => true,
-          () => false,
+        const refusal = await announceNamespaceReady().then(
+          () => undefined,
+          (error: unknown) => ({ error }),
         );
-        // The host can have ended the run while the namespace was starting.
-        if (childReference.stopped === true) return 1;
-        if (!announced || childReference.failure !== undefined)
+        // The host can have ended the run while the namespace was starting, even before this launcher
+        // could hear the stop message; then the channel is already closed.
+        if (childReference.stopped === true || isClosedChannel(refusal?.error)) return 1;
+        if (refusal !== undefined || childReference.failure !== undefined)
           return fail("namespace-relay-failed");
         const child = spawn(config.command, config.args, {
           cwd: config.cwd,
