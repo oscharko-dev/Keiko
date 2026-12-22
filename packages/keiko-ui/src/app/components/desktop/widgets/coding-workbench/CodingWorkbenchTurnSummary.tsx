@@ -68,6 +68,33 @@ function uncheckedTool(tool: CodingSafeActivityTool): TurnVerification | undefin
   };
 }
 
+function recalledCounts(
+  outcome: CodingSafeActivityVerificationOutcome,
+): Pick<TurnVerification, "reason" | "passed" | "failed" | "unchecked"> {
+  if (outcome === "passed") return { passed: 1, failed: 0, unchecked: 0 };
+  if (outcome === "failed-check") return { passed: 0, failed: 1, unchecked: 0 };
+  return { reason: outcome, passed: 0, failed: 0, unchecked: 1 };
+}
+
+/**
+ * After a reload the server sends the turn's tool calls but no longer its check reports. A settled
+ * call still says how its check ended, so the summary does not lose a result the person saw before.
+ */
+function recalledCheck(
+  tool: CodingSafeActivityTool,
+  reported: ReadonlySet<TurnVerification["verifierId"]>,
+): TurnVerification | undefined {
+  const outcome = tool.presentation?.verificationOutcome;
+  if (tool.tool !== "keiko_verification" || outcome === undefined) return undefined;
+  const subject = toolArgumentSubject(tool);
+  if (!isVerificationKind(subject) || reported.has(subject)) return undefined;
+  return {
+    key: `tool-${tool.callId}`,
+    verifierId: subject,
+    ...recalledCounts(outcome),
+  };
+}
+
 /**
  * Why a reported check did not run: the cause its own tool call names, when it names one. A check may
  * run more than once in a turn; a call settles after its report, so it is the one that settled next. A call that was refused or still runs has no report and lends its cause to none.
@@ -126,16 +153,15 @@ function measuredChecks(
   events: readonly CodingWorkbenchRuntimeSseEvent[],
   tools: readonly CodingSafeActivityTool[],
 ): readonly TurnVerification[] {
-  const refusals = tools.flatMap((tool) => {
-    const check = uncheckedTool(tool);
-    return check === undefined ? [] : [{ at: Date.parse(tool.occurredAt), check }];
-  });
   const reports = events
     .filter(isVerificationSummary)
     .map((event) => ({ at: Date.parse(event.occurredAt), check: reportedCheck(event, tools) }));
-  const checks = [...reports, ...refusals]
-    .toSorted((a, b) => a.at - b.at)
-    .map(({ check }) => check);
+  const reported = new Set(reports.map(({ check }) => check.verifierId));
+  const calls = tools.flatMap((tool) => {
+    const check = uncheckedTool(tool) ?? recalledCheck(tool, reported);
+    return check === undefined ? [] : [{ at: Date.parse(tool.occurredAt), check }];
+  });
+  const checks = [...reports, ...calls].toSorted((a, b) => a.at - b.at).map(({ check }) => check);
   return checks.filter(
     (check, index) => !checks.slice(index + 1).some((later) => supersedes(later, check)),
   );

@@ -11,7 +11,10 @@ import type { ActionsMenuItem } from "../shared/ActionsMenu";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchTranscriptFind.module.css";
 
-const InfoIcon = Icons.info;
+const ActivityIcon = Icons.activity;
+const BellIcon = Icons.bell;
+const BoltIcon = Icons.bolt;
+const ClockIcon = Icons.clock;
 const SearchIcon = Icons.search;
 
 export type FramePanel = "review" | "find" | "shortcuts" | "technical" | "schedules" | "inbox";
@@ -118,19 +121,21 @@ export function useWorkbenchMenuActions(
       key: "schedules",
       label: t("codingWorkbench.schedules.title"),
       disabled: !available.hasTask,
+      icon: <ClockIcon size={16} />,
       onSelect: () => open("schedules"),
     },
     {
       key: "inbox",
       label: t("codingWorkbench.inbox.title"),
       disabled: !available.canQueue,
+      icon: <BellIcon size={16} />,
       onSelect: () => open("inbox"),
     },
     {
       key: "technical",
       label: t("codingWorkbench.timeline.technicalEvents"),
       disabled: !available.hasEvents,
-      icon: <InfoIcon size={16} />,
+      icon: <ActivityIcon size={16} />,
       onSelect: () => open("technical"),
     },
     {
@@ -143,6 +148,7 @@ export function useWorkbenchMenuActions(
     {
       key: "shortcuts",
       label: t("codingWorkbench.shortcuts.label"),
+      icon: <BoltIcon size={16} />,
       onSelect: () => open("shortcuts"),
     },
   ];

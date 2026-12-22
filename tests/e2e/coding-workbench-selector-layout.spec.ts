@@ -172,6 +172,24 @@ for (const { locale } of MODES) {
   });
 }
 
+// At 200 % zoom a laptop screen leaves this much room. The dock follows its end, so whatever does not
+// fit is scrolled away at its top, and that was the draft.
+for (const { width, height } of [
+  { width: 720, height: 450 },
+  { width: 1024, height: 480 },
+]) {
+  test(`draft stays visible in a short window ${String(width)}x${String(height)} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+    await fixture.open();
+    const draft = fixture.workbench.locator("textarea");
+    await expect(draft).toBeInViewport({ ratio: 1 });
+    await expect(fixture.workbench.getByRole("combobox").first()).toBeInViewport({ ratio: 1 });
+  });
+}
+
 for (const mode of MODES) {
   test(`active narrow transcript remains visible with expanded readiness ${mode.locale} @smoke`, async ({
     page,

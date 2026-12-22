@@ -2541,6 +2541,7 @@ fieldset.questionOptions {
 .cmpReviewViewerBody {
   composes: cmpDiffViewerBody;
   container-type: inline-size;
+  padding: var(--space-5);
 }
 
 .cmpDiffViewerBody:focus-visible {
@@ -2695,7 +2696,8 @@ fieldset.questionOptions {
   font-style: italic;
 }
 
-@container (max-width: 720px) {
+/* A narrow frame wraps the configuration chips; a short one has no height for them beside the draft. */
+@container (max-width: 720px) or (max-height: 30rem) {
   .session {
     /* Reserve the status, draft and action rows before growing the wrapped configuration or
        transcript. A short frame scrolls the configuration chips and the notices independently. */
@@ -2711,6 +2713,9 @@ fieldset.questionOptions {
   }
 
   .cmpComposerConfiguration {
+    /* Contains the hidden labels of its chips: otherwise they add height to the dock, which then
+       follows an end nobody sees and scrolls the draft away. */
+    position: relative;
     /* Leave room for an additional line of translated composer guidance. */
     max-block-size: max(
       var(--control-height),
@@ -2718,7 +2723,9 @@ fieldset.questionOptions {
     );
     overflow-y: auto;
   }
+}
 
+@container (max-width: 720px) {
   .runtimeControls > span {
     display: none;
   }

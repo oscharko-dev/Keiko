@@ -236,6 +236,47 @@ describe("Workbench turn summary", () => {
     });
   });
 
+  // Seen in the running app: the summary said "Type check 1 passed" and forgot it on reload, because
+  // the server then sends the tool calls without the check reports.
+  it("keeps a check's result when only its tool call is left", () => {
+    const turn = feed.turns[1];
+    if (turn === undefined) throw new Error("expected the final turn");
+    const call = (
+      verifierId: string,
+      verificationOutcome: CodingSafeActivityVerificationOutcome,
+    ): CodingSafeActivityTool => ({
+      callId: verifierId,
+      tool: "keiko_verification",
+      state: "succeeded",
+      occurredAt: endedAt,
+      presentation: {
+        input: { text: JSON.stringify({ verifierId }, null, 2), truncated: false },
+        verificationOutcome,
+      },
+    });
+    const tools = [
+      call("typecheck", "passed"),
+      call("lint", "failed-check"),
+      call("build", "isolation-unavailable"),
+      call("unknown", "passed"),
+    ];
+    const recalled = { ...feed, turns: [{ ...turn, tools }] };
+    expect(turnFacts(baseSnapshot, [], recalled).checks).toEqual([
+      { key: "tool-typecheck", verifierId: "typecheck", passed: 1, failed: 0, unchecked: 0 },
+      { key: "tool-lint", verifierId: "lint", passed: 0, failed: 1, unchecked: 0 },
+      {
+        key: "tool-build",
+        verifierId: "build",
+        reason: "isolation-unavailable",
+        passed: 0,
+        failed: 0,
+        unchecked: 1,
+      },
+    ]);
+    const { checks } = turnFacts(baseSnapshot, [verification(endedAt, 2, false)], recalled);
+    expect(checks.filter(({ verifierId }) => verifierId === "typecheck")).toHaveLength(1);
+  });
+
   it("does not present a report without a single step as a pass", () => {
     const event = verification(endedAt, 2, true);
     if (event.kind !== "runtime-event" || event.verificationSummary === undefined)

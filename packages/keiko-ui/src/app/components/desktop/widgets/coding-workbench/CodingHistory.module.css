@@ -263,6 +263,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+  /* The same place with and without a task title. */
+  margin-inline-start: auto;
 }
 .cmpSessionAction {
   display: inline-flex;
