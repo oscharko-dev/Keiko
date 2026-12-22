@@ -5,6 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { longLivedRuntimeEgressPolicyDigest } from "@oscharko-dev/keiko-sandbox";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 
 import {
   createNativeRuntimeProcessBackend,
@@ -12,9 +18,14 @@ import {
   type NativeRuntimeHelperSpawn,
 } from "./nativeRuntimeProcessBackend.js";
 import { encodeLaunchPacket, validateLaunchPacketRequest } from "./nativeRuntimeProcessProtocol.js";
-import type {
-  PreparedRuntimeSandboxLaunch,
-  RuntimeSupervisorLaunchRequest,
+import {
+  createRuntimeProcessSupervisor,
+  type PreparedRuntimeSandboxLaunch,
+  type RuntimeProcessBackend,
+  type RuntimeProcessTree,
+  type RuntimeProcessSupervisor,
+  type RuntimeSpawnAdmission,
+  type RuntimeSupervisorLaunchRequest,
 } from "./runtimeProcessSupervisor.js";
 
 const SANDBOX: PreparedRuntimeSandboxLaunch = {
@@ -139,6 +150,139 @@ function response(kind: number, payload = Buffer.alloc(0)): Buffer {
   header.writeUInt32LE(payload.length, 8);
   return Buffer.concat([header, payload]);
 }
+
+interface MacosFallbackTestSpies {
+  readonly spawnOwnedTree: ReturnType<typeof vi.fn<RuntimeProcessBackend["spawnOwnedTree"]>>;
+  readonly signalTree: ReturnType<typeof vi.fn<RuntimeProcessBackend["signalTree"]>>;
+}
+
+function macosFallbackFixture(failedToStart = false): {
+  readonly child: FakeHelper;
+  readonly launch: RuntimeSupervisorLaunchRequest;
+  readonly fallbackTree: RuntimeProcessTree;
+  readonly fallback: MacosFallbackTestSpies;
+  readonly write: ReturnType<typeof vi.fn<(event: ServerLogEvent) => void>>;
+  readonly supervisor: RuntimeProcessSupervisor;
+  readonly admission: RuntimeSpawnAdmission;
+  readonly sandbox: PreparedRuntimeSandboxLaunch;
+} {
+  const paths = fixture();
+  const child = Object.assign(new FakeHelper(), { failedToStart });
+  const launch = {
+    ...request(paths.runtime, paths.workspace),
+    runId: "run-4934",
+    qualification: {
+      platform: "darwin",
+      arch: "arm64",
+      backend: "macos-endpoint-security",
+      releaseReceipt: `sha256:${"b".repeat(64)}`,
+    } as const,
+  };
+  const fallbackTree = {
+    treeId: "seatbelt-tree",
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    onTreeExit: vi.fn(),
+  };
+  const fallback = {
+    identity: { platform: "darwin", arch: "arm64", backend: "macos-app-sandbox" },
+    spawnOwnedTree: vi.fn<RuntimeProcessBackend["spawnOwnedTree"]>(() => fallbackTree),
+    signalTree: vi.fn<RuntimeProcessBackend["signalTree"]>(),
+    waitForCompleteTreeExit: vi.fn(() => Promise.resolve(true)),
+    reconcileTreeExit: vi.fn(() => Promise.resolve(true)),
+  } satisfies RuntimeProcessBackend;
+  const write = vi.fn<(event: ServerLogEvent) => void>();
+  const backend = createNativeRuntimeProcessBackend({
+    helperPath: paths.helper,
+    runtimeRoots: [join(paths.runtime, "..")],
+    workspaceRoot: paths.workspace,
+    identity: launch.qualification,
+    spawnHelper: () => child,
+    macosSandboxFallback: fallback,
+    activityLog: { write },
+  });
+  const sandbox = {
+    ...SANDBOX,
+    attestation: {
+      ...SANDBOX.attestation,
+      policyDigest: longLivedRuntimeEgressPolicyDigest(launch.egressPolicy),
+    },
+  };
+  const supervisor = createRuntimeProcessSupervisor({
+    backend,
+    runId: launch.runId,
+    qualifications: [launch.qualification],
+    planSandbox: () => ({ kind: "wrapped", ...sandbox }),
+  });
+  const admission = { signal: new AbortController().signal, beforeSpawn: vi.fn() };
+  return { child, launch, fallbackTree, fallback, write, supervisor, admission, sandbox };
+}
+
+describe("macOS supervisor fallback", () => {
+  it.each(["helper-start-failed", "monitor-unavailable"] as const)(
+    "uses the Seatbelt backend and logs %s before the runtime starts",
+    async (reason) => {
+      const f = macosFallbackFixture(reason === "helper-start-failed");
+      const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
+      if (reason === "monitor-unavailable")
+        f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+      await expect(spawned).resolves.toMatchObject({
+        ok: true,
+        tree: f.fallbackTree,
+        processGuardUnavailable: true,
+        sandboxAttestation: { backend: "seatbelt", platform: "darwin", networkEnforced: true },
+      });
+      expect(f.fallback.spawnOwnedTree).toHaveBeenCalledOnce();
+      expect(f.fallback.spawnOwnedTree).toHaveBeenCalledWith(f.launch, f.sandbox);
+      expect(f.admission.beforeSpawn).toHaveBeenCalledTimes(2);
+      expect(f.write).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "runtime.process-guard.seatbelt-fallback",
+          correlationId: f.launch.runId,
+          extra: { reason, completeness: "complete", loss: "none" },
+        }),
+      );
+      const line = f.write.mock.calls[0]?.[0];
+      if (line === undefined) throw new Error("Expected the process guard Activity Log event.");
+      expect(
+        expectActivityLogProof(
+          "runtime.process-guard.seatbelt-fallback.emitted-line",
+          formatActivityLogProofLine(line),
+        ),
+      ).toMatchObject({ reason });
+      f.supervisor.terminate(f.fallbackTree, "graceful");
+      expect(f.fallback.signalTree).toHaveBeenCalledWith(f.fallbackTree, "graceful");
+      await expect(f.supervisor.waitForCompleteTreeExit(f.fallbackTree, 10)).resolves.toMatchObject(
+        { status: "reaped" },
+      );
+    },
+  );
+
+  it("does not start a fallback after the caller cancelled", async () => {
+    const f = macosFallbackFixture();
+    const controller = new AbortController();
+    const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, {
+      ...f.admission,
+      signal: controller.signal,
+    });
+    controller.abort();
+    f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+    await spawned;
+    expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
+  });
+
+  it("keeps the existing native owner once the helper has observed the root", async () => {
+    const f = macosFallbackFixture();
+    const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
+    f.child.controlOutput.write(response(1));
+    f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+    await expect(spawned).resolves.toMatchObject({
+      ok: true,
+      tree: { treeId: f.launch.recoveryHandle },
+    });
+    expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
+  });
+});
 
 describe("native runtime process backend", () => {
   it("revalidates the final prepared wrapper arguments before encoding a helper packet", () => {

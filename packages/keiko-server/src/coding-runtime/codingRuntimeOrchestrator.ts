@@ -6985,9 +6985,8 @@ export class CodingRuntimeOrchestrator {
     const startupAuthority = this.startAuthority;
     if (startupAuthority?.isCurrent() === false)
       return this.failMintedStart(runId, "authority-resolution-failed");
-    let result: Awaited<ReturnType<CodingRuntimeManager["start"]>>;
     try {
-      result = await this.deps.manager.start({
+      const result = await this.deps.manager.start({
         ...launch,
         runId,
         workspaceRoot: active.binding.activeRoot,
@@ -6996,6 +6995,7 @@ export class CodingRuntimeOrchestrator {
         startupObservation: this.startupObservation(request.requestId),
         startupAuthority,
       });
+      return await this.finishManagedRuntimeStart(runId, result, signal);
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "manager-exception", error);
       if (signal.aborted) return this.interruptedStartResult(runId);
@@ -7003,6 +7003,13 @@ export class CodingRuntimeOrchestrator {
       await this.reconcileQuietly(runId);
       return this.transitionActive("recovery-required", "recovery-required");
     }
+  }
+
+  private async finishManagedRuntimeStart(
+    runId: string,
+    result: Awaited<ReturnType<CodingRuntimeManager["start"]>>,
+    signal: AbortSignal,
+  ): Promise<CodingRuntimeStartResult | undefined> {
     if (signal.aborted)
       return this.interruptedStartResult(runId, result.ok ? result.runId : undefined);
     if (result.ok && result.runId !== runId) {
@@ -7011,7 +7018,10 @@ export class CodingRuntimeOrchestrator {
       await this.reconcileQuietly(result.runId);
       return this.transitionActive("recovery-required", "recovery-required");
     }
-    return result.ok ? undefined : this.settleManagerStartRefusal(runId, result);
+    if (!result.ok) return this.settleManagerStartRefusal(runId, result);
+    if (result.processGuardUnavailable === true)
+      this.deps.snapshots.recordProcessGuardUnavailable?.(runId);
+    return undefined;
   }
 
   private settleManagerStartRefusal(

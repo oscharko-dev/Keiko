@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runPortableCli, type PortableSetupDeps } from "./portable.js";
 import { activateMacosPortableRuntime } from "./portable-macos-activation.js";
 
@@ -220,22 +220,26 @@ describe.each(["macos-arm64", "windows-x64"] as const)(
   },
 );
 
-// The real activation decides here, with only its signature probe replaced: the platform verifier
-// would ask codesign about a fixture that is not signable code.
+// The real activation decides from hermetic signature, ownership and manager results.
 describe("macOS runtime activation of an in-place launch", () => {
-  async function launchWithActivation(signed: boolean): Promise<Launch> {
+  async function launchWithActivation(
+    signed: boolean,
+    ownsManager = false,
+  ): Promise<Launch & { readonly managerStartAttempts: number }> {
     const home = tempHome();
     const payload = join(home, "Keiko", "system", "Keiko");
     mkdirSync(payload, { recursive: true });
     const resources = writePayload(payload, "macos-arm64");
-    // The activation manager is present, as in a real payload: what refuses a signed payload in
-    // place is the rule that the manager and its folders are root-owned, not a missing file.
+    // The activation manager is present as it would be in a verified payload.
     writeFileSync(
       join(payload, "Keiko.app", "Contents", "MacOS", "KeikoSystemExtensionManager"),
       "fixture activation manager\n",
     );
     const stateDir = join(home, ".keiko-standalone");
     const calls: LifecycleCall[] = [];
+    const runManager = vi.fn((): Promise<{ ok: boolean; stdout: string; stderr: string }> =>
+      Promise.resolve({ ok: false, stdout: "", stderr: "fixture: exec refused" }),
+    );
     let out = "";
     let err = "";
     const code = await runPortableCli(
@@ -264,14 +268,28 @@ describe("macOS runtime activation of an in-place launch", () => {
         platform: () => "darwin",
         arch: () => "arm64",
         activateMacosRuntimeFn: (layout, target) =>
-          activateMacosPortableRuntime(layout, target, { carriesReleaseSignature: () => signed }),
+          activateMacosPortableRuntime(layout, target, {
+            carriesReleaseSignature: () => signed,
+            verifyImmutableOwnership: (): boolean => ownsManager,
+            runManager,
+          }),
         lifecycleFn: (...call) => {
           calls.push(call);
           return Promise.resolve(0);
         },
       },
     );
-    return { code, out, err, calls, home, payload, resources, stateDir };
+    return {
+      code,
+      out,
+      err,
+      calls,
+      home,
+      payload,
+      resources,
+      stateDir,
+      managerStartAttempts: runManager.mock.calls.length,
+    };
   }
 
   it("starts an unsigned payload and keeps the waiver out of the person's start window", async () => {
@@ -282,12 +300,22 @@ describe("macOS runtime activation of an in-place launch", () => {
     expect(result.out).not.toContain("waived");
   });
 
-  it("refuses a platform-signed payload: its runtime must sit in the root-owned app location", async () => {
+  it("starts a signed payload from a user-owned location without executing the manager", async () => {
     const result = await launchWithActivation(true);
 
-    expect(result.code).toBe(1);
-    expect(result.err).toContain("macOS runtime activation is incomplete");
-    expect(result.calls).toHaveLength(0);
+    expect(result.code).toBe(0);
+    expect(result.err).toBe("");
+    expect(result.calls).toHaveLength(1);
+    expect(result.managerStartAttempts).toBe(0);
+  });
+
+  it("starts a signed payload when the OS refuses to execute the activation manager", async () => {
+    const result = await launchWithActivation(true, true);
+
+    expect(result.code).toBe(0);
+    expect(result.err).toBe("");
+    expect(result.calls).toHaveLength(1);
+    expect(result.managerStartAttempts).toBe(1);
   });
 });
 

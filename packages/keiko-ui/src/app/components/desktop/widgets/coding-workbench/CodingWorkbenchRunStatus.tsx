@@ -28,6 +28,7 @@ import {
   runStartedAt,
   type CodingWorkbenchRunPhase,
 } from "./codingWorkbenchRunFacts";
+import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
@@ -278,6 +279,30 @@ export interface CodingWorkbenchRunStatusProps {
   readonly action?: ReactNode;
 }
 
+function ProcessGuardNotice({
+  state,
+  starting,
+  t,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly starting: boolean;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  // The marker belongs to the displayed run. While a new Start is pending that run is not the one
+  // being reported, so its notice waits until the Start settles and that run is shown again.
+  if (starting || state.run.value?.processGuardUnavailable !== true) return null;
+  const InfoIcon = Icons.info;
+  return (
+    <output
+      className={`${styles.cmpRunStatusNote} ${styles.cmpProcessGuardHint}`}
+      data-testid="coding-runtime-process-guard"
+    >
+      <InfoIcon aria-hidden="true" />
+      <span>{t("codingWorkbench.runStatus.processGuardUnavailable")}</span>
+    </output>
+  );
+}
+
 /**
  * The run status line (#3873 live review). The run's own state, how long it has been running, its
  * revision and, when known, its current phase come first; the technical readiness facts that used
@@ -362,6 +387,7 @@ export function CodingWorkbenchRunStatus({
           {t("codingWorkbench.runStatus.answeredWithoutTools")}
         </p>
       ) : null}
+      <ProcessGuardNotice state={state} starting={starting} t={t} />
       <StopCauseNote state={state} t={t} />
       <VerificationGapDetailNote state={state} t={t} />
       <ReadinessDetails state={state} t={t} />

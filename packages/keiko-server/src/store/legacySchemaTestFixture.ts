@@ -37,6 +37,10 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  {
+    version: 108,
+    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN process_guard_unavailable;",
+  },
   { version: 107, sql: "DROP TABLE chat_tool_jira_draft_receipts;" },
   {
     version: 104,
