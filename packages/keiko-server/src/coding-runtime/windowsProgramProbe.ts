@@ -1,5 +1,4 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { Socket } from "node:net";
 import {
   detachUnconfirmedWindowsProgram,
   waitForWindowsProgramStart,
@@ -135,9 +134,13 @@ function startProbe(
   return attempt;
 }
 
+function canUnref(pipe: object): pipe is { unref(): void } {
+  return "unref" in pipe && typeof pipe.unref === "function";
+}
+
 function waitWithoutKeepingKeikoAlive(child: ChildProcessWithoutNullStreams): void {
   for (const pipe of child.stdio) {
-    if (pipe instanceof Socket) pipe.unref();
+    if (pipe && canUnref(pipe)) pipe.unref();
   }
   child.unref();
 }
