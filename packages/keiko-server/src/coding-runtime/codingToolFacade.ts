@@ -37,6 +37,7 @@ import {
   WORKSPACE_READ_REFUSAL_CODES,
   WORKSPACE_DISCOVERY_REFUSAL_CODES,
 } from "./codingToolReadEditPorts.js";
+import { FILE_DIRECTORY_TRANSITION_GUIDANCE } from "./codingToolReplacementEdits.js";
 import { isValidScopePath } from "@oscharko-dev/keiko-contracts/connected-context";
 import { WORKSPACE_PATH_DISCOVERY_TRUNCATION_REASONS } from "@oscharko-dev/keiko-contracts/runtime/workspace";
 import { isUtf8 } from "node:buffer";
@@ -2118,6 +2119,8 @@ function editAdvice(
   cause: EditRefusalCause | undefined,
 ): EditAdvice {
   if (cause === undefined) return EDIT_FAILURE_ADVICE[code];
+  if (cause.fileDirectoryTransition === true)
+    return { origin: "keiko-refused", guidance: FILE_DIRECTORY_TRANSITION_GUIDANCE };
   if (cause.windowsSharingPath !== undefined) {
     const state =
       code === "EDIT_WRITE_NOT_APPLIED" ? "Keiko changed no files." : "Keiko restored the files.";

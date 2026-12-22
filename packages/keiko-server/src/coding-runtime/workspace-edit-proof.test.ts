@@ -34,7 +34,7 @@ import fs, {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -929,6 +929,81 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
       failure.mockRestore();
       platform.mockRestore();
       syncBuiltinESMExports();
+    }
+  });
+
+  it.each([
+    ["src/shape", "src/shape/child.ts"],
+    ["src/shape/child.ts", "src/shape"],
+    ["src/shape", "src/SHAPE/child.ts"],
+  ] as const)("refuses changing %s into %s as part of one Windows edit", async (from, to) => {
+    const f = await setup("folder", "supervised-coding");
+    const source = join(f.root, from);
+    mkdirSync(dirname(source), { recursive: true });
+    writeFileSync(source, "original\n");
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const result = await f.edit({
+        edits: [
+          { file: to, oldString: "", newString: "created\n", replaceAll: false },
+          ...forms.replace[0].edits,
+        ],
+        deletions: [from],
+        renames: [],
+        files: [
+          { file: from, expectedContentHash: digest("original\n") },
+          { file: to, expectedContentHash: digest("") },
+          ...forms.replace[0].files,
+        ],
+        selectedFiles: [from, to, "src/a.ts"],
+      });
+      expect(result).toMatchObject({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code: "EDIT_WRITE_NOT_APPLIED" }],
+        guidance: expect.stringContaining("Send two edits") as string,
+      });
+      expect(codingToolEditPresentation(result).failureOrigin).toBe("keiko-refused");
+      expect(readFileSync(source, "utf8")).toBe("original\n");
+      expect(read(f.root, "src/a.ts")).toBe(A);
+      expect(f.apply).not.toHaveBeenCalled();
+      expect(f.review).toBeUndefined();
+      expect(f.log.events).toContainEqual(
+        expect.objectContaining({
+          op: "coding-runtime.edit.refused",
+          extra: expect.objectContaining({
+            reasonCode: "EDIT_WRITE_NOT_APPLIED",
+            replacementRefusal: "path-conflict",
+          }) as unknown,
+        }),
+      );
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("keeps a different folder with the same prefix writable on Windows", async () => {
+    const f = await setup("folder", "supervised-coding");
+    const from = "src/shape";
+    const to = "src/shape2/child.ts";
+    writeFileSync(join(f.root, from), "original\n");
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      await expect(
+        f.edit({
+          edits: [{ file: to, oldString: "", newString: "created\n", replaceAll: false }],
+          deletions: [from],
+          renames: [],
+          files: [
+            { file: from, expectedContentHash: digest("original\n") },
+            { file: to, expectedContentHash: digest("") },
+          ],
+          selectedFiles: [from, to],
+        }),
+      ).resolves.toMatchObject({ status: "completed" });
+      expect(read(f.root, from)).toBeUndefined();
+      expect(read(f.root, to)).toBe("created\n");
+    } finally {
+      platform.mockRestore();
     }
   });
 
