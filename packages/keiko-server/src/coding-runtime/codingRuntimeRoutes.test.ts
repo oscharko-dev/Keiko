@@ -2837,12 +2837,15 @@ describe("coding runtime routes", () => {
     ).resolves.toMatchObject({ status: 404 });
   });
 
-  it.each([
-    ["pause", handleCodingRuntimePause],
-    ["resume", handleCodingRuntimeResume],
-  ] as const)(
+  const pairedControls = [
+    ["pause", handleCodingRuntimePause, "pause"],
+    ["resume", handleCodingRuntimeResume, "resume"],
+    ["approval", handleCodingRuntimeApproval, "decideApproval"],
+  ] as const;
+
+  it.each(pairedControls)(
     "carries the paired proof for %s and conceals lost admission",
-    async (operation, handler) => {
+    async (operation, handler, method) => {
       const session = pairedAppSession();
       const expires = new AbortController();
       const proof = {
@@ -2857,7 +2860,7 @@ describe("coding runtime routes", () => {
       });
       const actor = deps.codingRuntimeOrchestrator;
       if (actor === undefined) throw new Error("Missing test actor");
-      const control = vi.spyOn(actor, operation).mockImplementation(() => {
+      const control = vi.spyOn(actor, method).mockImplementation(() => {
         expires.abort();
         const refusal = {
           ok: false,
@@ -2866,7 +2869,7 @@ describe("coding runtime routes", () => {
         } as const;
         return Promise.resolve(refusal);
       });
-      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation === "approval" ? "approvals" : operation}`;
       const correlationId = "paired-control-fixture";
       const result = await handler(
         context("{}", { runId: "run-1" }, route, session.cookie, correlationId),
@@ -2891,10 +2894,35 @@ describe("coding runtime routes", () => {
     },
   );
 
-  describe.each([
-    ["pause", handleCodingRuntimePause],
-    ["resume", handleCodingRuntimeResume],
-  ] as const)("%s paired admission", (operation, handler) => {
+  describe.each(pairedControls)("%s paired admission", (operation, handler, method) => {
+    const route = `/api/coding-workbench/runtime/runs/run-1/${operation === "approval" ? "approvals" : operation}`;
+
+    it("rechecks a real paired session lost while the request body was being read", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      const actor = deps.codingRuntimeOrchestrator;
+      if (!actor) throw new Error("Missing test actor");
+      const control = vi.spyOn(actor, method);
+      const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
+      ctx.req.once("end", () => {
+        session.channel?.signOut(session.cookie.split("=")[1]);
+      });
+      expect(await handler(ctx, deps)).toMatchObject({ status: 404 });
+      expect(control).not.toHaveBeenCalled();
+    });
+
+    it("refuses a connection that closed before the handler attached its listener", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      const actor = deps.codingRuntimeOrchestrator;
+      if (!actor) throw new Error("Missing test actor");
+      const control = vi.spyOn(actor, method);
+      const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
+      ctx.res.destroy();
+      expect(await handler(ctx, deps)).toMatchObject({ status: 404 });
+      expect(control).not.toHaveBeenCalled();
+    });
+
     it("conceals the run when the proof is unavailable after a bounded body rejection", async () => {
       const session = pairedAppSession();
       const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
@@ -2903,13 +2931,12 @@ describe("coding runtime routes", () => {
         codingAppSessionChannel: channel,
         activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
       });
-      const path = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const correlationId = "control-body-refusal";
       const result = await handler(
         context(
           " ".repeat(64 * 1024) + "{}",
           { runId: "run-1" },
-          path,
+          route,
           session.cookie,
           correlationId,
         ),
@@ -2930,7 +2957,7 @@ describe("coding runtime routes", () => {
       ]);
       expect(result).toEqual(
         await handler(
-          context("{}", { runId: "missing" }, path, session.cookie, correlationId),
+          context("{}", { runId: "missing" }, route, session.cookie, correlationId),
           deps,
         ),
       );
@@ -2939,13 +2966,12 @@ describe("coding runtime routes", () => {
     it("keeps the existing bounded response for a current paired session", async () => {
       const session = pairedAppSession();
       const deps = runtime({ codingAppSessionChannel: session.channel });
-      const path = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const atLimit = " ".repeat(64 * 1024 - 2) + "{}";
       expect(
-        await handler(context(atLimit, { runId: "run-1" }, path, session.cookie), deps),
+        await handler(context(atLimit, { runId: "run-1" }, route, session.cookie), deps),
       ).toMatchObject({ status: 200 });
       expect(
-        await handler(context(atLimit + " ", { runId: "run-1" }, path, session.cookie), deps),
+        await handler(context(atLimit + " ", { runId: "run-1" }, route, session.cookie), deps),
       ).toMatchObject({ status: 413, body: { error: { code: "PAYLOAD_TOO_LARGE" } } });
     });
 
@@ -2953,7 +2979,6 @@ describe("coding runtime routes", () => {
       const session = pairedAppSession();
       const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
       const deps = runtime({ codingAppSessionChannel: channel });
-      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const result = await handler(
         context("malformed", { runId: "run-1" }, route, session.cookie),
         deps,
@@ -2975,7 +3000,6 @@ describe("coding runtime routes", () => {
         codingAppSessionChannel: session.channel,
         activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
       });
-      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
       const pending = handler(ctx, deps);
       ctx.res.destroy();
@@ -3002,9 +3026,8 @@ describe("coding runtime routes", () => {
       });
       const actor = deps.codingRuntimeOrchestrator;
       if (actor === undefined) throw new Error("Missing test actor");
-      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
-      vi.spyOn(actor, operation).mockImplementation(
+      vi.spyOn(actor, method).mockImplementation(
         (_runId, _body, _proof, abandoned?: AbortSignal) => {
           ctx.res.destroy();
           const result =

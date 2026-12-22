@@ -341,7 +341,7 @@ export type CodingRuntimeOrchestratorResult =
       readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField | undefined;
       // #4271: the start's client hung up before a run existed; the refusal line names it.
       readonly startAbandoned?: true;
-      // The proof or connection lapsed before the pause control entered the actor's serial lane.
+      // The paired session or connection lapsed before the actor admitted this control.
       readonly controlAdmissionLost?: true;
       // The run id a refused start had already minted (issue admission, launch resolution). The
       // route's refusal line carries it, so the request correlation the operator sees as the support

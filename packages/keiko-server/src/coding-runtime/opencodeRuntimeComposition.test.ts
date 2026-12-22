@@ -3391,6 +3391,96 @@ describe("private OpenCode run control", () => {
     }
   });
 
+  type NativeReply = "permission" | "answer" | "reject" | "dismiss";
+
+  function sendNativeReply(
+    port: OpenCodeRuntimeComposition["runPort"],
+    action: NativeReply,
+    requestId: string,
+  ): Promise<unknown> {
+    switch (action) {
+      case "permission":
+        return port.replyPermission(FIXTURE_RUN_ID, requestId, "once");
+      case "answer":
+        return port.answerQuestion(FIXTURE_RUN_ID, "que_fixed", [["Yes"]]);
+      case "reject":
+        return port.rejectQuestion(FIXTURE_RUN_ID, "que_fixed");
+      case "dismiss":
+        return port.listQuestions(FIXTURE_RUN_ID);
+    }
+  }
+
+  // Stop while the real client awaits either the list or the mutation. A late successful
+  // response intentionally ignores cancellation so the ownership check must stand on its own.
+  it.each([
+    ["permission", "GET", "stop"],
+    ["permission", "POST", "stop"],
+    ["permission", "GET", "interrupt"],
+    ["permission", "POST", "interrupt"],
+    ["answer", "GET", "interrupt"],
+    ["answer", "POST", "interrupt"],
+    ["reject", "GET", "stop"],
+    ["reject", "DELETE", "stop"],
+    ["dismiss", "GET", "stop"],
+    ["dismiss", "DELETE", "stop"],
+    ["permission", "POST", "aborted fetch"],
+    ["answer", "POST", "aborted fetch"],
+    ["reject", "DELETE", "aborted fetch"],
+    ["dismiss", "DELETE", "aborted fetch"],
+  ] as const)("closes %s during %s on %s", async (action, stage, ending) => {
+    const upstream = (await governedAsk("call_native")).properties as { readonly id: string };
+    const requestId = projectOpenCodePermissionRequestId(upstream.id);
+    if (requestId === undefined) throw new Error("expected a projectable permission id");
+    const form = {
+      id: "frm_fixed",
+      sessionID: "ses_tool",
+      title: "Choice",
+      fields: [{ key: "choice", type: action === "dismiss" ? "date" : "boolean" }],
+    };
+    const methods: string[] = [];
+    const entered = deferred<AbortSignal | null | undefined>();
+    const release = deferred<undefined>();
+    const fixture = await startBridgeFixture(facade, undefined, {
+      mode: "governed-assist",
+      runControl: {
+        promptBodies: [],
+        abortSessions: [],
+        statusResponses: [{}],
+        permissionResponses: [[upstream]],
+        questionResponses: [[form]],
+      },
+      observeRuntimeRequest: async (url, init) => {
+        const path = requestPath(url);
+        if (!path.includes("/permission/") && !path.includes("/form")) return;
+        const method = init?.method ?? "GET";
+        methods.push(method);
+        if (method !== stage) return;
+        entered.resolve(init?.signal);
+        await release.promise;
+        if (ending === "aborted fetch") init?.signal?.throwIfAborted();
+      },
+    });
+    try {
+      const port = fixture.runtime.runPort;
+      const reply = sendNativeReply(port, action, requestId);
+      const signal = await Promise.race([entered.promise, reply.then(() => undefined)]);
+      if (ending === "interrupt") await port.abortTask(FIXTURE_RUN_ID);
+      else await fixture.stop();
+      release.resolve(undefined);
+      await expect(reply).resolves.toEqual(action === "dismiss" ? [] : false);
+      expect(methods).toEqual(stage === "GET" ? ["GET"] : ["GET", stage]);
+      expect(signal?.aborted).toBe(true);
+      if (ending === "interrupt") {
+        await expect(port.listQuestions(FIXTURE_RUN_ID)).resolves.toMatchObject([
+          { id: "que_fixed" },
+        ]);
+      }
+    } finally {
+      release.resolve(undefined);
+      await fixture.stop();
+    }
+  });
+
   // Owner decision 2026-09-26 (ADR-0124 D6): a denied native OpenCode ask is rejected with the
   // human's feedback, which OpenCode 2.0.10 hands to the model as the correction for that one call,
   // so its loop goes on; a bare reject would end the turn.

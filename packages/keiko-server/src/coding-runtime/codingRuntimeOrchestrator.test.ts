@@ -5837,6 +5837,57 @@ describe("CodingRuntimeOrchestrator", () => {
     ).toMatchObject({ runId, verificationStatus: "failed" });
   });
 
+  it.each([
+    ["approved", "revoked"],
+    ["approved", "disconnected"],
+    ["denied", "revoked"],
+    ["denied", "disconnected"],
+  ] as const)(
+    "leaves a queued %s decision unspent when the caller is %s",
+    async (decision, cause) => {
+      const f = fixture();
+      await f.orchestrator.start(start);
+      const requestId = "commit-3625";
+      const waiting = successfulSnapshot(
+        await f.orchestrator.ingest(deliveryPermission(requestId, "commit")),
+      );
+      const body = { requestId, decision, expectedRevision: waiting.revision };
+      const session = new AbortController();
+      const client = new AbortController();
+      const proof = { signal: session.signal, isCurrent: () => !session.signal.aborted };
+      const queued = f.orchestrator.decideApproval("run-1", body, proof, client.signal);
+      if (cause === "revoked") session.abort();
+      else client.abort();
+
+      expect(await queued).toEqual({
+        ok: false,
+        failureCode: "authority-resolution-failed",
+        controlAdmissionLost: true,
+      });
+      expect(f.orchestrator.status()).toMatchObject({
+        state: "awaiting-approval",
+        revision: waiting.revision,
+        pendingPermission: { requestId },
+      });
+      expect(f.manager.issueApproval).not.toHaveBeenCalled();
+      expect(f.manager.declineApproval).not.toHaveBeenCalled();
+      expect(f.permissionPort.resolve).not.toHaveBeenCalled();
+      expect(f.manager.stop).not.toHaveBeenCalled();
+
+      const fresh = new AbortController();
+      const current = { signal: fresh.signal, isCurrent: () => !fresh.signal.aborted };
+      const admitted = await f.orchestrator.decideApproval("run-1", body, current, fresh.signal);
+      expect(successfulSnapshot(admitted).state).toBe("running");
+      expect(f.manager.issueApproval).toHaveBeenCalledTimes(decision === "approved" ? 1 : 0);
+      expect(f.manager.declineApproval).toHaveBeenCalledTimes(decision === "denied" ? 1 : 0);
+      expect(f.permissionPort.resolve).toHaveBeenCalledExactlyOnceWith({
+        runId: "run-1",
+        requestId,
+        decision,
+      });
+    },
+  );
+
   it("binds approval to its pending revision and consumes it once", async () => {
     const f = fixture();
     await f.orchestrator.start(start);

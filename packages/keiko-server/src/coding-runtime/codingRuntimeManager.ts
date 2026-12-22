@@ -4361,6 +4361,7 @@ function observeCodingToolApproval(
     actionId: event.actionId,
     idempotencyKey: event.idempotencyKey,
     targetId,
+    packageDir: event.packageDir,
     proof: { approvalId: event.approvalId, approvalDigest: event.approvalDigest },
     expiresAt: event.expiresAt,
     nowMs: active.nowMs(),

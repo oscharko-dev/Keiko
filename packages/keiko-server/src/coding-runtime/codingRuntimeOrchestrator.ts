@@ -3485,7 +3485,7 @@ export class CodingRuntimeOrchestrator {
     authority?: CodingRuntimeAdmissionAuthority,
     abandoned?: AbortSignal,
   ): Promise<CodingRuntimeOrchestratorResult> {
-    return this.admitPauseControl(authority, abandoned, () => {
+    return this.admitPairedControl(authority, abandoned, () => {
       const current = this.current();
       const parsed = parseCodingWorkbenchRuntimeStopRequest(input);
       if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "running")) {
@@ -3512,10 +3512,10 @@ export class CodingRuntimeOrchestrator {
     authority?: CodingRuntimeAdmissionAuthority,
     abandoned?: AbortSignal,
   ): Promise<CodingRuntimeOrchestratorResult> {
-    return this.admitPauseControl(authority, abandoned, () => this.resumeCurrent(runId, input));
+    return this.admitPairedControl(authority, abandoned, () => this.resumeCurrent(runId, input));
   }
 
-  private admitPauseControl(
+  private admitPairedControl(
     authority: CodingRuntimeAdmissionAuthority | undefined,
     abandoned: AbortSignal | undefined,
     apply: () => CodingRuntimeOrchestratorResult | Promise<CodingRuntimeOrchestratorResult>,
@@ -3783,8 +3783,13 @@ export class CodingRuntimeOrchestrator {
     );
   }
 
-  decideApproval(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
-    return this.serial(async () => {
+  decideApproval(
+    runId: string,
+    input: unknown,
+    authority?: CodingRuntimeAdmissionAuthority,
+    abandoned?: AbortSignal,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    return this.admitPairedControl(authority, abandoned, async () => {
       const admitted = this.validateApprovalDecision(runId, input);
       if (admitted === undefined) return this.fail("invalid-intent");
       const { decision, current, challenge, actionKind, request } = admitted;

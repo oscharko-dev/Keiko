@@ -89,6 +89,7 @@ interface ApprovalBinding {
 }
 
 interface PendingApproval extends ApprovalBinding {
+  readonly redemptionKey: string;
   readonly requestId: string;
   readonly expiresAtMs: number;
   readonly planShown?: boolean | undefined;
@@ -104,6 +105,7 @@ interface ApprovedAction extends ApprovalBinding {
 
 export interface CodingToolApprovalObservation extends ApprovalBinding {
   readonly requestId: string;
+  readonly packageDir?: string | undefined;
   readonly expiresAt: string;
   readonly nowMs: number;
   /** The ask showed the person command lines; its approval is then bound to `planDigest`. */
@@ -350,7 +352,10 @@ function observePermission(
   ) {
     return false;
   }
-  pending.set(key, { ...input, expiresAtMs });
+  // One wire approval per call. Bind the package privately even when no commands were shown.
+  const { packageDir, ...binding } = input;
+  const redemptionKey = packageBindingKey(exactBindingKey, packageDir);
+  pending.set(key, { ...binding, expiresAtMs, redemptionKey });
   bindings.set(exactBindingKey, expiresAtMs);
   return true;
 }
@@ -371,7 +376,7 @@ function activatePermission(
   ) {
     return false;
   }
-  const approvedKey = bindingKey(requested);
+  const approvedKey = requested.redemptionKey;
   if (approved.has(approvedKey) || approved.size >= MAX_APPROVED_RECORDS) return false;
   pending.delete(key);
   approved.set(approvedKey, {
@@ -549,7 +554,13 @@ function bindingKey(input: ApprovalBinding): string {
 }
 
 function requestBindingKey(runId: string, request: ApprovableToolRequest): string {
-  return `${runId}\u0000${codingToolApprovalBindingDigest(runId, request)}`;
+  const key = `${runId}\u0000${codingToolApprovalBindingDigest(runId, request)}`;
+  return request.action === "verification" ? packageBindingKey(key, request.packageDir) : key;
+}
+
+function packageBindingKey(key: string, packageDir: string | undefined): string {
+  if (packageDir === undefined || packageDir === "") return key;
+  return `${key}\u0000${createHash("sha256").update(packageDir, "utf8").digest("hex")}`;
 }
 
 function safeDigestEqual(left: string, right: string): boolean {

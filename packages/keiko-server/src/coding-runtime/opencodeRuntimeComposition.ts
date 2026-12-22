@@ -324,7 +324,11 @@ import {
   awaitOpenCodeNativePlugins,
   OPENCODE_MAPPED_MCP_REQUIRED_PLUGINS,
 } from "./opencodeNativePluginReadiness.js";
-import { createNativeQuestionPort, type NativeQuestionPort } from "./opencodeNativeQuestions.js";
+import {
+  createNativeQuestionPort,
+  nativeReplyAborted,
+  type NativeQuestionPort,
+} from "./opencodeNativeQuestions.js";
 import {
   admitNativeSessionLocation,
   classifyNativeSession,
@@ -1071,7 +1075,10 @@ export interface OpenCodeRunPort {
 interface PreparedRun {
   mcpRecovery?: Promise<void> | undefined;
   nativeMutationTurnBound?: boolean | undefined;
+  /** Closed on monitor release, failure, Stop and disposal, including a run held for undo. */
   readonly mcpAuthorizationLifetime: AbortController;
+  /** A turn interrupt cancels its pending replies while keeping the run alive. */
+  replyInterrupt?: AbortController | undefined;
   readonly runId: string;
   readonly runRoot: string;
   readonly workspaceRoot: string;
@@ -2159,34 +2166,56 @@ function recordAgentSelected(
   );
 }
 
+function nativeReplyTarget(
+  readyRun: ReadyRunLookup,
+  runId: string,
+):
+  | { readonly run: ReadyRun; readonly signal: AbortSignal; readonly open: () => boolean }
+  | undefined {
+  const run = readyRun(runId);
+  if (!run || run.interruptSeq % 2 === 1 || run.mcpAuthorizationLifetime.signal.aborted)
+    return undefined;
+  const epoch = run.interruptSeq;
+  run.replyInterrupt ??= new AbortController();
+  const signal = AbortSignal.any([run.mcpAuthorizationLifetime.signal, run.replyInterrupt.signal]);
+  return {
+    run,
+    signal,
+    open: () => !signal.aborted && !stopSince(run, epoch) && readyRun(runId) === run,
+  };
+}
+
 function createReplyPermission(
   readyRun: ReadyRunLookup,
   diagnostics: ServerDiagnosticSink | undefined,
   approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
 ): OpenCodeRunPort["replyPermission"] {
   return async (runId, requestId, reply): Promise<boolean> => {
-    const run = readyRun(runId);
-    if (run === undefined) return false;
-    if (approvals.resolve(runId, requestId, reply === "once")) return run.ready;
+    const target = nativeReplyTarget(readyRun, runId);
+    if (target === undefined) return false;
+    const { run, signal, open } = target;
+    if (approvals.resolve(runId, requestId, reply === "once")) return open();
     try {
-      const owned = (await run.client.permissions()).filter(
+      const owned = (await run.client.permissions(signal)).filter(
         (request) =>
           request.sessionID === run.sessionId &&
           typeof request.id === "string" &&
           projectOpenCodePermissionRequestId(request.id) === requestId,
       );
       const permission = owned[0];
-      if (owned.length !== 1 || typeof permission?.id !== "string") return false;
+      if (owned.length !== 1 || typeof permission?.id !== "string" || !open()) return false;
       // A human's denial rejects this one call with its feedback, so the model goes on without it.
       await run.client.replyPermission(
         run.sessionId,
         permission.id,
         reply,
         reply === "reject" ? humanDecisionFeedback("denied") : undefined,
+        signal,
       );
-      return run.ready;
+      return open();
     } catch (error) {
-      recordOpenCodeTurnFailure(diagnostics, run, "permission", error);
+      if (!nativeReplyAborted(signal, error))
+        recordOpenCodeTurnFailure(diagnostics, run, "permission", error);
       return false;
     }
   };
@@ -2346,6 +2375,8 @@ function createAbortTask(
     if (run === undefined) return false;
     // Odd while the interrupt runs: a state read it overtakes is not a failure (`revertState`).
     run.interruptSeq += 1;
+    run.replyInterrupt?.abort();
+    run.replyInterrupt = undefined;
     run.turnStartStop?.abort();
     // A first turn waiting for its MCP servers ends unsent once its wait is cut; a prompt already
     // on its way is waited for within the settlement bound before the interrupt.
@@ -2391,13 +2422,17 @@ function createQuestionRunPort(
   activityLog: ServerLogSink | undefined,
 ): QuestionRunPort {
   // The run's questions are its own session's and its owned children's (`opencodeNativeQuestions.ts`).
-  const portOf = (run: ReadyRun): NativeQuestionPort => {
+  const portOf = (runId: string): NativeQuestionPort | undefined => {
+    const target = nativeReplyTarget(readyRun, runId);
+    if (target === undefined) return undefined;
+    const { run, open, signal } = target;
     run.questionList ??= {};
     return createNativeQuestionPort({
       runId: run.runId,
       client: run.client,
       tree: nativeSessionTree(run, run.sessionId),
-      open: () => run.ready,
+      open,
+      signal,
       activityLog,
       onFailure: (error) => {
         recordOpenCodeTurnFailure(diagnostics, run, "question", error);
@@ -2407,16 +2442,13 @@ function createQuestionRunPort(
   };
   return {
     listQuestions: async (runId): Promise<readonly OpenCodeQuestionRequest[]> => {
-      const run = readyRun(runId);
-      return run === undefined ? [] : portOf(run).list();
+      return portOf(runId)?.list() ?? [];
     },
     answerQuestion: async (runId, requestId, answers): Promise<boolean> => {
-      const run = readyRun(runId);
-      return run === undefined ? false : portOf(run).answer(requestId, answers);
+      return portOf(runId)?.answer(requestId, answers) ?? false;
     },
     rejectQuestion: async (runId, requestId): Promise<boolean> => {
-      const run = readyRun(runId);
-      return run === undefined ? false : portOf(run).reject(requestId);
+      return portOf(runId)?.reject(requestId) ?? false;
     },
   };
 }

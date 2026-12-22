@@ -663,8 +663,8 @@ function refuseLostAdmission({
   );
 }
 
-function isPauseControl(operation: RuntimeMutationOperationName): boolean {
-  return operation === "pause" || operation === "resume";
+function isPairedControl(operation: RuntimeMutationOperationName): boolean {
+  return operation === "pause" || operation === "resume" || operation === "approval";
 }
 
 function runtimeMutationResult(
@@ -708,7 +708,7 @@ async function mutateReadBody(
   const { correlationId } = ctx;
   // A control checks paired admission before projecting any bounded-body outcome.
   const admissionSignal =
-    body.kind === "rejected" && !isPauseControl(operationName) ? undefined : abandoned;
+    body.kind === "rejected" && !isPairedControl(operationName) ? undefined : abandoned;
   const admission =
     admissionSignal === undefined
       ? undefined
@@ -758,13 +758,15 @@ async function mutation(
   );
 }
 
-// The client gave up on run admission (its deadline, Stop or a closed page) before an answer. A body
-// fully read also closes the request side, so only the response's own close says this.
+// A fully read body closes the request side. Only an unfinished response closing means
+// the client abandoned a run or control, possibly before this handler took ownership.
 function clientAbandonSignal(ctx: RouteContext): AbortSignal {
   const abandoned = new AbortController();
-  ctx.res.once("close", () => {
+  const close = (): void => {
     if (!ctx.res.writableFinished) abandoned.abort();
-  });
+  };
+  if (ctx.res.destroyed) close();
+  else ctx.res.once("close", close);
   return abandoned.signal;
 }
 
@@ -997,7 +999,7 @@ function runMutationRoute(
   return (ctx, deps): Promise<RouteResult> => {
     const runId = ctx.params.runId;
     if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
-    const abandoned = isPauseControl(operationName) ? clientAbandonSignal(ctx) : undefined;
+    const abandoned = isPairedControl(operationName) ? clientAbandonSignal(ctx) : undefined;
     return mutation(
       ctx,
       deps,
@@ -1011,8 +1013,10 @@ function runMutationRoute(
   };
 }
 
-export const handleCodingRuntimeApproval = runMutationRoute("approval", (runtime, runId, body) =>
-  runtime.decideApproval(runId, body),
+export const handleCodingRuntimeApproval = runMutationRoute(
+  "approval",
+  (runtime, runId, body, _correlationId, authority, abandoned) =>
+    runtime.decideApproval(runId, body, authority, abandoned),
 );
 
 export const handleCodingRuntimeStop = runMutationRoute("stop", (runtime, runId, body) =>

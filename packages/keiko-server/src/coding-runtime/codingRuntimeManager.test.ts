@@ -952,6 +952,7 @@ interface PermissionLineInput {
   readonly approvalId?: string | undefined;
   readonly approvalDigest?: string | undefined;
   readonly targetPathHash?: string | undefined;
+  readonly packageDir?: string | undefined;
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly targetPath?: string | undefined;
   readonly allowedRelativePaths?: readonly string[] | undefined;
@@ -3524,7 +3525,17 @@ describe("coding runtime manager", () => {
     expect(JSON.stringify(events)).not.toMatch(/stdout|stderr|npm run typecheck/u);
   });
 
-  it("activates one exact governed verification proof only after human approval", async () => {
+  it.each([
+    ["targeted-test", ""],
+    ["targeted-test", "packages/main"],
+    ["test", ""],
+    ["test", "packages/main"],
+  ] as const)(
+    "activates one exact %s verification for package '%s' only after human approval",
+    verifyApproval,
+  );
+
+  async function verifyApproval(verifierId: string, packageDir: string): Promise<void> {
     const fixture = createManagedFixture();
     const harness = createSpawnHarness();
     const events: CodingWorkbenchRuntimeEvent[] = [];
@@ -3533,10 +3544,14 @@ describe("coding runtime manager", () => {
       action: "verification" as const,
       actionId: "session:call",
       idempotencyKey: "session:call",
-      verifierId: "targeted-test",
-      targetPath: "src/math.test.ts",
+      verifierId,
+      ...(verifierId === "targeted-test" ? { targetPath: "src/math.test.ts" } : {}),
+      ...(packageDir === "" ? {} : { packageDir }),
     };
-    const targetPathHash = createHash("sha256").update(request.targetPath, "utf8").digest("hex");
+    const targetPathHash =
+      request.targetPath === undefined
+        ? undefined
+        : createHash("sha256").update(request.targetPath, "utf8").digest("hex");
     const approvalProof = {
       approvalId: request.actionId,
       approvalDigest: codingToolApprovalBindingDigest("run-1991", request),
@@ -3571,6 +3586,7 @@ describe("coding runtime manager", () => {
         approvalId: approvalProof.approvalId,
         approvalDigest: approvalProof.approvalDigest,
         targetPathHash,
+        packageDir,
       }),
     );
     await settle();
@@ -3578,7 +3594,7 @@ describe("coding runtime manager", () => {
     expect(events.find((event) => event.kind === "permission-requested")).toMatchObject({
       permissionRequest: {
         requestId: "permission-verification",
-        commandLabel: "targeted-test",
+        commandLabel: verifierId,
       },
     });
     expect(
@@ -3596,21 +3612,19 @@ describe("coding runtime manager", () => {
         approvedByUserId: "operator",
       }).ok,
     ).toBe(true);
-    expect(
-      codingToolApprovals.consume({
-        runId: "run-1991",
-        request: { ...request, approvalProof },
-        nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
-      }),
-    ).toBe(true);
-    expect(
-      codingToolApprovals.consume({
-        runId: "run-1991",
-        request: { ...request, approvalProof },
-        nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
-      }),
-    ).toBe(false);
-  });
+    const approved = {
+      runId: "run-1991",
+      request: { ...request, approvalProof },
+      nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
+    };
+    for (const other of ["packages/other", ...(packageDir === "" ? [] : [undefined])]) {
+      const wrong = { ...approved, request: { ...approved.request, packageDir: other } };
+      expect(codingToolApprovals.matches(wrong)).toBe(false);
+      expect(codingToolApprovals.consume(wrong)).toBe(false);
+    }
+    expect(codingToolApprovals.consume(approved)).toBe(true);
+    expect(codingToolApprovals.consume(approved)).toBe(false);
+  }
 
   it("raises a pendingPermission for a governed CI observation and admits it exactly once after approval (3941816393)", async () => {
     const fixture = createManagedFixture();
