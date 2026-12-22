@@ -16,6 +16,9 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { BROWSER_HANDOFF_PAGE_TTL_MS, resolveWindowsUrlOpener } from "@oscharko-dev/keiko-security";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { nativeBrowserCommand, resolveLauncherBrowser } from "./launcherBrowser.js";
 import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "./launcherSessionPairingPort.js";
 
@@ -43,6 +46,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.useRealTimers();
+  resetServerLogger();
 });
 const env = {
   [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: "synthetic-opener-secret-with-at-least-32-characters",
@@ -88,9 +92,16 @@ async function onMacos(
     // Node throws a start that `EPERM` refuses and reports the others through the callback.
     if (answer?.code === "EPERM") throw answer;
     (args.at(-1) as ExecCallback)(answer);
-    return {
-      stdin: { on: vi.fn(), end: (input: string): void => void written.push(input) },
-    } as never;
+    // An opener that ended without reading breaks the pipe; unhandled, that would end the server.
+    const stdin = Object.assign(new EventEmitter(), {
+      end: (input: string): void => {
+        written.push(input);
+        queueMicrotask(() => {
+          stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+        });
+      },
+    });
+    return { stdin } as never;
   });
   try {
     await check(written);
@@ -160,14 +171,36 @@ it.each([
   });
 });
 
-it("reports a closed failure when the page cannot be opened either", async () => {
-  const refused = Object.assign(new Error("PRIVATE_NATIVE_ARGUMENT"), { code: 1 });
+it.each([
+  ["ended with an error", { code: 1 }, "browser-opener-exit"],
+  ["was killed", { code: null, signal: "SIGKILL" }, "browser-opener-signal"],
+  ["could not start", { code: "EACCES" }, "EACCES"],
+])("names how the page's opener failed as well when it %s", async (_name, ended, failureKind) => {
+  const refused = Object.assign(new Error("PRIVATE_NATIVE_ARGUMENT"), ended);
   await onMacos([refused, refused], async () => {
     await expect(
       resolveLauncherBrowser(env, stateRoot)?.open("chrome", "http://localhost:1983"),
-    ).rejects.toThrow(/^Browser launcher failed$/u);
+    ).rejects.toMatchObject({ message: "Browser launcher failed", failureKind });
     expect(openerStarts()).toHaveLength(2);
   });
+});
+
+it("records what the opener received under the request's own correlation", async () => {
+  const sink = createBufferedServerLogSink();
+  setServerLogger(createServerLogger({ sink, level: "debug" }));
+  await onMacos([null], async () => {
+    await resolveLauncherBrowser(env, stateRoot)?.open(
+      "default",
+      "http://localhost:1983",
+      "corr-connect-browser",
+    );
+  });
+  expect(sink.events).toContainEqual(
+    expect.objectContaining({
+      op: "security.browser-handoff.delivery",
+      correlationId: "corr-connect-browser",
+    }),
+  );
 });
 
 // #4621: the server owns no console on Windows (it is started detached), so a PowerShell opener
@@ -222,6 +255,57 @@ it("detaches a Linux browser after spawn without killing its window on handoff t
     await vi.advanceTimersByTimeAsync(6_000);
     expect(child.kill).not.toHaveBeenCalled();
     expect(child.unref).toHaveBeenCalledOnce();
+  } finally {
+    if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it.each([
+  [
+    "never answers",
+    async (child: EventEmitter): Promise<void> => {
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(child.listenerCount("spawn")).toBe(1);
+    },
+    "browser-opener-timeout",
+  ],
+  [
+    "is not installed",
+    (child: EventEmitter): Promise<void> => {
+      child.emit("error", Object.assign(new Error("PRIVATE"), { code: "ENOENT" }));
+      return Promise.resolve();
+    },
+    "ENOENT",
+  ],
+])("reports a Linux browser that %s", async (_name, answer, failureKind) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  vi.useFakeTimers();
+  const child = Object.assign(new EventEmitter(), { kill: vi.fn(), unref: vi.fn() });
+  vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
+  try {
+    const opened = expect(
+      resolveLauncherBrowser(env, stateRoot)?.open("firefox", "http://localhost:1983"),
+    ).rejects.toMatchObject({ message: "Browser launcher failed", failureKind });
+    await answer(child);
+    await opened;
+    // Only a start that never answered is ended.
+    expect(child.kill).toHaveBeenCalledTimes(failureKind === "ENOENT" ? 0 : 1);
+  } finally {
+    if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it("reports a Linux browser whose start the system refuses by throwing", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  vi.mocked(spawn).mockImplementation(() => {
+    throw Object.assign(new Error("PRIVATE"), { code: "EPERM" });
+  });
+  try {
+    await expect(
+      resolveLauncherBrowser(env, stateRoot)?.open("firefox", "http://localhost:1983"),
+    ).rejects.toMatchObject({ message: "Browser launcher failed", failureKind: "EPERM" });
   } finally {
     if (platform !== undefined) Object.defineProperty(process, "platform", platform);
   }

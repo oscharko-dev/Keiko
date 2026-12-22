@@ -2544,11 +2544,13 @@ macOS opener did not work, for example because application control refuses osasc
 (`signal`), and `failureKind` names the reason. The line records the decision before the opener
 starts, never the URL, the page or its directory; whether the browser then opened is the outcome of
 `cli.lifecycle.browser-handoff` or of `coding-app-session.browser-open`, the server's Connect
-browser request, whose correlation id the delivery line shares. A `failureKind` here is usually the
-system error code of a failed start (`EPERM` when application control refuses it),
-`browser-opener-exit`, `browser-opener-signal` or `browser-opener-timeout`; the last includes the
-Windows program that reached its own time limit. `opener-output-limit` is an opener the server ended
-because it printed without end.
+browser request, whose correlation id the delivery line shares.
+
+A `failureKind` is usually the system error code of a failed start (`EPERM` when application control
+refuses it), `browser-opener-exit` or `browser-opener-signal`. Two more appear on the two outcome lines
+only, because no second attempt follows them and so no delivery line: `browser-opener-timeout`, which
+includes the Windows program that reached its own time limit, and `opener-output-limit`, an opener the
+server ended because it printed without end.
 
 ## Operator capability
 

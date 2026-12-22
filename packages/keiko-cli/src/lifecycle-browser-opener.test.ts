@@ -34,13 +34,19 @@ function thrownRefusal(): never {
   throw Object.assign(new Error("spawn EPERM PRIVATE"), { code: "EPERM" });
 }
 
-function reportedRefusal(): EventEmitter {
+function endingOpener(...answer: readonly unknown[]): EventEmitter {
   const stdin = Object.assign(new EventEmitter(), { end: (): void => undefined });
   const child = Object.assign(new EventEmitter(), { unref: (): void => undefined, stdin });
   queueMicrotask(() => {
-    child.emit("error", Object.assign(new Error("spawn refused"), { code: "EACCES" }));
+    // An opener that ended without reading breaks the pipe; unhandled, that would end the launcher.
+    stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    child.emit(String(answer[0]), ...answer.slice(1));
   });
   return child;
+}
+
+function reportedRefusal(): EventEmitter {
+  return endingOpener("error", Object.assign(new Error("spawn refused"), { code: "EACCES" }));
 }
 
 async function openerSpawnOptions(platform: NodeJS.Platform): Promise<SpawnOptions> {
@@ -91,6 +97,41 @@ it("starts the detached macOS opener and hands it the URL on standard input", as
   expect(args.join(" ")).not.toContain("127.0.0.1:1983");
 });
 
+it.each([
+  ["cannot start", reportedRefusal, { failure: "not-started", code: "EACCES" }],
+  [
+    "ends with an error",
+    (): EventEmitter => endingOpener("close", 1, null),
+    { failure: "exit", code: "browser-opener-exit" },
+  ],
+  [
+    "is killed",
+    (): EventEmitter => endingOpener("close", null, "SIGKILL"),
+    { failure: "signal", code: "browser-opener-signal" },
+  ],
+])("names the failure of an opener that %s", async (_how, opener, failure) => {
+  spawnMock.mockImplementation(opener);
+  await expect(
+    defaultOpenExternal("http://127.0.0.1:1983", "darwin", process.env),
+  ).rejects.toMatchObject(failure);
+});
+
+it("records in the caller's log what the opener received", async () => {
+  const directory = join(mkdtempSync(join(tmpdir(), "keiko-mac-log-")), "browser-handoff");
+  const write = vi.fn();
+  spawnMock.mockImplementation(() => completedOpener());
+  try {
+    await defaultOpenExternal("http://127.0.0.1:1983/#x", "darwin", process.env, directory, {
+      write,
+    });
+    expect(write).toHaveBeenCalledWith(
+      expect.objectContaining({ op: "security.browser-handoff.delivery" }),
+    );
+  } finally {
+    rmSync(dirname(directory), { recursive: true, force: true });
+  }
+});
+
 // A script host that hangs before its own limit starts, or has none (Constrained Language Mode).
 it.each([
   ["win32", 65_000, true],
@@ -122,7 +163,7 @@ it.each([
     expect(kill).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1_000);
     await opening;
-    expect(failure).toMatchObject({ failure: "timeout" });
+    expect(failure).toMatchObject({ failure: "timeout", code: "browser-opener-timeout" });
     expect(kill).toHaveBeenCalledTimes(ended ? 1 : 0);
   } finally {
     vi.useRealTimers();

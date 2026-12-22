@@ -71,6 +71,8 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(boundary.on.pull_request.paths).toEqual(
       expect.arrayContaining([
         "packages/keiko-sandbox/**",
+        "packages/keiko-security/src/browser-handoff-page.ts",
+        "packages/keiko-security/src/loopback-browser-url.ts",
         "packages/keiko-security/src/macos-url-opener*.ts",
         "packages/keiko-server/src/coding-runtime/**",
         ".github/workflows/macos-native-boundary.yml",

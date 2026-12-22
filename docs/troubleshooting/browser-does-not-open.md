@@ -45,7 +45,10 @@ On macOS a `security.browser-handoff.delivery` line with `handoff-page-fallback`
 
 **Resolution**
 
-1. Run `keiko start` again, or select **Retry**. This resolves a timeout.
+1. After a timeout, select **Retry**, or run `keiko start` again. The second start is often faster,
+   because the system has prepared the program by then. A Keiko that already runs prints only that it
+   is running, so look for the new outcome in the Activity Log or follow step 5. If the timeout
+   repeats, security software may be holding the program: continue as for `browser-opener-exit`.
 2. If the failure is `EPERM` or `EACCES`, ask your administrator to allow the program named above
    for your account. `osascript`, `/usr/bin/open` and PowerShell are part of the operating system.
 3. If the failure is `ENOENT`, install the missing program: `xdg-open` or the browser itself.

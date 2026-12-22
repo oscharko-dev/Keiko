@@ -55,6 +55,8 @@ describe("resolveMacUrlOpener", () => {
     "http://127.0.0.1:1983/#a\\b",
     "file:///etc/passwd",
     "file:///tmp/handoff-1.html",
+    // Named like a handoff page, but not a local file.
+    `https://example.com/handoff-${"0a".repeat(16)}.html`,
     "javascript:alert(1)",
     "/Applications/Calculator.app",
     "",

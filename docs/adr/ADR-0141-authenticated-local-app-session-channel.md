@@ -254,8 +254,9 @@ without recursively reporting them through the failing transport.
 The destination is an exact HTTP loopback origin on the server-owned public UI port; no supplied
 URL, path, executable, principal or additional arguments are admitted. Browser selection uses a
 closed target list and fixed native application identifiers/commands with no shell. Calls are
-serialized and limited to one per ten seconds per server graph, and native launch is bounded to
-five seconds. On Windows that bound applies to the launch itself (`Start-Process`), counted from the
+serialized and limited to one per ten seconds per server graph, and every native launch is bounded.
+A Linux browser has five seconds to start. The macOS opener has twenty seconds, and so has the one
+further attempt with the page when that opener failed. On Windows the bound is five seconds and applies to the launch itself (`Start-Process`), counted from the
 first statement of the fixed opener program and enforced inside it; the inbox PowerShell host that
 runs the program has a separate start allowance of sixty seconds, so the server waits at most
 sixty-five seconds for the opener (amended 2026-11-13, #4358, ADR-0182 D6: a host that needed

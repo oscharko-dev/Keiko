@@ -669,6 +669,10 @@ describe("dev-start app-session pairing launcher", () => {
       unref: vi.fn(),
       kill,
     });
+    // An opener that ends before reading breaks the pipe; unhandled, that would end dev:start.
+    child.stdin.end.mockImplementation(() => {
+      process.nextTick(() => child.stdin.emit("error", new Error("write EPIPE")));
+    });
     if (answer !== undefined) process.nextTick(() => child.emit(...answer));
     return child;
   }
