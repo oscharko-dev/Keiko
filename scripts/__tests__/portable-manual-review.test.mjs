@@ -7,8 +7,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { Buffer } from "node:buffer";
-import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath, URL } from "node:url";
@@ -20,13 +19,11 @@ import { extractZipArchiveEntries } from "../lib/zip-archive.mjs";
 
 import {
   approvedNodeVersion,
-  browserOpenCommand,
-  browserOpener,
+  closeScenarioServer,
   latestManualArtifactRoot,
   manualReviewPlan,
-  openBrowserIfRequested,
   openPairedReview,
-  pairedReviewHandoff,
+  pairedReviewUrl,
   portableModeStatus,
   prepareManualReview,
   prepareScenarioFixture,
@@ -39,14 +36,6 @@ import {
   portableTargetByName,
   validatePortablePublishedManifest,
 } from "../portable-runtime.mjs";
-
-// Wraps the real spawnSync so every OTHER call in this file (e.g. the manual-review plan's own
-// `git rev-parse` lookup) still runs for real; only the "open a browser" test below overrides the
-// next call's implementation so this suite never actually launches a real browser process.
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal();
-  return { ...actual, spawnSync: vi.fn(actual.spawnSync) };
-});
 
 const SCENARIO_COUNT = 17;
 // Deliberately not the committed approval: a manifest carrying this version can only come from the
@@ -331,14 +320,27 @@ describe("portableModeStatus", () => {
   });
 });
 
-describe("pairedReviewHandoff", () => {
-  it("opens a handoff page whose single-use attestation pairs with the review server's secret", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-pairing-"));
-    tmpRoots.push(stateDir);
+describe("closeScenarioServer", () => {
+  it("ends while a page still holds its event stream", async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(": open\n\n");
+    });
+    await new Promise((listening) => {
+      server.listen(0, "127.0.0.1", listening);
+    });
+    const page = await globalThis.fetch(`http://127.0.0.1:${String(server.address().port)}/`);
+    const dispose = vi.fn();
+    await closeScenarioServer(server, { dispose });
+    expect(dispose).toHaveBeenCalledOnce();
+    await expect(page.text()).rejects.toThrow();
+  });
+});
+
+describe("pairedReviewUrl", () => {
+  it("carries a single-use attestation that pairs with the review server's secret", async () => {
     const secret = "f".repeat(64);
-    const page = await pairedReviewHandoff("http://127.0.0.1:4173", secret, stateDir, "linux");
-    const html = readFileSync(fileURLToPath(page), "utf8");
-    const target = new URL(/href="([^"]+)"/u.exec(html)?.[1]?.replaceAll("&amp;", "&") ?? "");
+    const target = new URL(await pairedReviewUrl("http://127.0.0.1:4173", secret));
     expect(target.origin).toBe("http://127.0.0.1:4173");
     const { decodeCodingAppSessionPairingFragment } =
       await import("../../packages/keiko-contracts/dist/coding-app-session.js");
@@ -357,151 +359,70 @@ describe("pairedReviewHandoff", () => {
   });
 });
 
-describe.each(["win32", "darwin"])("pairedReviewHandoff on %s", (platform) => {
-  it("returns the loopback pairing URL itself and writes no page", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-pairing-"));
-    tmpRoots.push(stateDir);
-    const url = await pairedReviewHandoff(
-      "http://127.0.0.1:4173",
-      "f".repeat(64),
-      stateDir,
-      platform,
-    );
-    expect(url.startsWith("http://127.0.0.1:4173/#keiko-app-session=")).toBe(true);
-    expect(existsSync(join(stateDir, "browser-handoff"))).toBe(false);
-  });
-});
-
-describe("browserOpener", () => {
-  it("hands a Windows URL to the fixed PowerShell program on stdin, never in its arguments", () => {
-    const url = "http://127.0.0.1:4173/#keiko-app-session=%7B%22r%22%7D";
-    const opener = browserOpener(url, "win32");
-    expect(opener.command).toBe(browserOpenCommand("win32"));
-    expect(opener.input).toBe(`${url}\n`);
-    const program = Buffer.from(opener.args.at(-1) ?? "", "base64").toString("utf16le");
-    expect(`${opener.args.join(" ")} ${program}`).not.toContain("keiko-app-session");
-    expect(program).toContain("foreach ($line in $input)");
-  });
-
-  it("passes the URL as the only argument elsewhere", () => {
-    expect(browserOpener("file:///tmp/page.html", "linux")).toEqual({
-      command: "/usr/bin/xdg-open",
-      args: ["file:///tmp/page.html"],
-    });
-  });
-});
-
-describe("browserOpenCommand", () => {
-  it("uses the macOS opener on darwin", () => {
-    expect(browserOpenCommand("darwin")).toBe("/usr/bin/osascript");
-  });
-
-  it("uses the Windows opener on win32", () => {
-    expect(browserOpenCommand("win32")).toBe(
-      String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
-    );
-  });
-
-  it("falls back to xdg-open on every other platform", () => {
-    expect(browserOpenCommand("linux")).toBe("/usr/bin/xdg-open");
-  });
-});
-
-describe("openBrowserIfRequested", () => {
-  afterEach(() => {
-    vi.mocked(spawnSync).mockClear();
-  });
-
-  it("does not spawn anything when open was not requested", () => {
-    openBrowserIfRequested("http://127.0.0.1:19830", false);
-
-    expect(spawnSync).not.toHaveBeenCalled();
-  });
-
-  it("spawns the platform opener with the scenario URL when open was requested", () => {
-    vi.mocked(spawnSync).mockImplementationOnce(() => ({ status: 0 }));
-
-    openBrowserIfRequested("http://127.0.0.1:19830", true);
-
-    expect(spawnSync).toHaveBeenCalledTimes(1);
-    const [command, args, options] = vi.mocked(spawnSync).mock.calls[0];
-    expect(command).toBe(browserOpenCommand(process.platform));
-    const expected = browserOpener("http://127.0.0.1:19830");
-    expect(args).toEqual(expected.args);
-    expect(options?.input).toBe(expected.input);
-  });
-
-  it("raises a clear failure when the opener exits nonzero", () => {
-    vi.mocked(spawnSync).mockImplementationOnce(() => ({ status: 3, signal: null }));
-
-    expect(() => {
-      openBrowserIfRequested("http://127.0.0.1:19830", true);
-    }).toThrow(/browser opener failed \(.+, exit 3\)/u);
-  });
-
-  it("bounds an opener that reads its URL, and names one that ran out of time", () => {
-    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-    try {
-      vi.mocked(spawnSync).mockImplementationOnce(() => ({
-        status: null,
-        signal: "SIGTERM",
-        error: Object.assign(new Error("spawnSync ETIMEDOUT"), { code: "ETIMEDOUT" }),
-      }));
-      expect(() => {
-        openBrowserIfRequested("http://127.0.0.1:19830", true);
-      }).toThrow(/browser opener did not finish in time/u);
-      expect(vi.mocked(spawnSync).mock.calls[0][2].timeout).toBe(65_000);
-    } finally {
-      platform.mockRestore();
-    }
-  });
-
-  it("raises a clear failure when the opener cannot start", () => {
-    vi.mocked(spawnSync).mockImplementationOnce(() => ({
-      status: null,
-      signal: null,
-      error: new Error("ENOENT"),
-    }));
-
-    expect(() => {
-      openBrowserIfRequested("http://127.0.0.1:19830", true);
-    }).toThrow(/browser opener could not start/u);
-  });
-});
-
 describe("openPairedReview", () => {
-  it("retires the handoff page and raises when the opener fails", async () => {
+  const REVIEW_URL = "http://127.0.0.1:4173";
+  const SECRET = "f".repeat(64);
+
+  function reviewState() {
     const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-open-"));
     tmpRoots.push(stateDir);
+    return stateDir;
+  }
+
+  it("retires the handoff page and raises when the opener fails", async () => {
     let opened;
-    const failingOpener = (url) => {
+    const open = (url) => {
       opened = fileURLToPath(url);
       throw new Error("opener failed");
     };
 
     await expect(
-      openPairedReview("http://127.0.0.1:4173", "f".repeat(64), stateDir, failingOpener, "linux"),
-    ).rejects.toThrow("opener failed");
+      openPairedReview(REVIEW_URL, SECRET, reviewState(), { open, platform: "linux" }),
+    ).rejects.toThrow("portable-manual-review: opener failed");
 
     expect(opened).toBeDefined();
     expect(existsSync(opened)).toBe(false);
   });
 
   it("keeps the handoff page for the browser and returns it for retirement on shutdown", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-open-"));
-    tmpRoots.push(stateDir);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const page = await openPairedReview(REVIEW_URL, SECRET, reviewState(), {
+        open: async () => "running",
+        platform: "linux",
+      });
+      expect(log).toHaveBeenCalledWith(
+        "portable-manual-review: the browser opener is still running.",
+      );
+      expect(existsSync(page)).toBe(true);
+      retireHandoffPage(page);
+      expect(existsSync(page)).toBe(false);
+    } finally {
+      log.mockRestore();
+    }
+  });
 
-    const page = await openPairedReview(
-      "http://127.0.0.1:4173",
-      "f".repeat(64),
-      stateDir,
-      () => undefined,
-      "linux",
-    );
+  it.each(["win32", "darwin"])("gives the %s opener the URL itself, no page", async (platform) => {
+    const stateDir = reviewState();
+    const open = vi.fn(async () => "opened");
+    await expect(
+      openPairedReview(REVIEW_URL, SECRET, stateDir, { open, platform }),
+    ).resolves.toBeUndefined();
+    expect(open.mock.calls[0][0].startsWith(`${REVIEW_URL}/#keiko-app-session=`)).toBe(true);
+    expect(existsSync(join(stateDir, "browser-handoff"))).toBe(false);
+  });
 
+  it("returns the page of the second attempt where macOS refuses osascript", async () => {
+    const open = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("refused"), { failure: "not-started" }))
+      .mockResolvedValueOnce("opened");
+    const page = await openPairedReview(REVIEW_URL, SECRET, reviewState(), {
+      open,
+      platform: "darwin",
+    });
+    expect(open).toHaveBeenCalledTimes(2);
     expect(existsSync(page)).toBe(true);
-    retireHandoffPage(page);
-    expect(existsSync(page)).toBe(false);
   });
 });
 

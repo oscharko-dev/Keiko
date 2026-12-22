@@ -74,7 +74,10 @@ export function commandOutputText(value: string | Buffer | null): string {
  */
 export const WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS = 60_000;
 const MAX_WORK_TIMEOUT_MS = 600_000;
-/** First line every bounded program writes; a run without it never executed the program. */
+/**
+ * First line of a bounded program in Full Language Mode: without it nothing of the program was
+ * executed. In Constrained Language Mode a program runs without writing it.
+ */
 export const WINDOWS_PROGRAM_STARTED_MARKER = "KEIKO_PROGRAM_STARTED";
 // `Process.Kill()` ends the process with exit code -1.
 const WATCHDOG_EXIT_STATUS = 0xffffffff;

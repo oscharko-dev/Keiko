@@ -812,8 +812,10 @@ function waitForExternalOpener(
       else finish(new BrowserOpenerError(browserOpenerExitFailure(code, signal)));
     };
     const timer = setTimeout(() => {
-      if (endOnTimeout) child.kill();
+      // Decided before the child is ended, and an error of that is not the opener's answer.
       finish(new BrowserOpenerError("timeout"));
+      child.on("error", () => undefined);
+      if (endOnTimeout) child.kill();
     }, timeoutMs);
     child.once("error", onError);
     child.once("close", onClose);
@@ -842,14 +844,15 @@ function browserOpenerSpawnOptions(
   return readsStdin ? { ...base, stdio: ["pipe", "ignore", "ignore"] } : base;
 }
 
-/** Hands `input` to the opener's standard input and closes it; a broken pipe fails the opener. */
+/** Hands `input` to the opener's standard input and closes it. */
 function writeOpenerInput(child: ChildProcess, input: string | undefined): void {
   if (input === undefined) return;
-  const stdin = child.stdin;
-  if (stdin === null) throw new TypeError("browser-opener-stdin-unavailable");
+  // Without a free file descriptor Node gives the child no streams at all, against its own types, and
+  // reports the failed start through the child's error event.
+  const stdin = child.stdin as ChildProcess["stdin"] | undefined;
   // An opener that exits before reading reports its own failure through its exit code.
-  stdin.on("error", () => undefined);
-  stdin.end(input);
+  stdin?.on("error", () => undefined);
+  stdin?.end(input);
 }
 
 export async function defaultOpenExternal(
@@ -870,12 +873,14 @@ export async function defaultOpenExternal(
         browserOpenerSpawnOptions(platform, openerEnv, opener.stdin !== undefined),
       ),
     );
-    writeOpenerInput(child, opener.stdin);
-    await waitForExternalOpener(
+    // Listening comes first: a failed start is reported right after `spawn` returned.
+    const answered = waitForExternalOpener(
       child,
       opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS,
       opener.timeoutMs !== undefined,
     );
+    writeOpenerInput(child, opener.stdin);
+    await answered;
   };
   // A pairing URL never goes into an opener's argument list: what the opener gets instead is
   // decided in one place, `deliverBrowserHandoff` (ADR-0141).
@@ -920,6 +925,13 @@ interface BrowserHandoffPairing {
   readonly handoffDirectory: string;
 }
 
+/** A timeout leaves open whether the window appears, so it is not called a failure to the person. */
+function browserNotOpenedMessage(baseUrl: string, error: unknown): string {
+  return error instanceof BrowserOpenerError && error.failure === "timeout"
+    ? `keiko start: the browser did not confirm in time that it opened Keiko. Its window may still appear; if it does not, open ${baseUrl} yourself.\n`
+    : `keiko start: failed to open ${baseUrl} in the default browser.\n`;
+}
+
 export async function performBrowserHandoff(
   baseUrl: string,
   io: CliIo,
@@ -941,7 +953,7 @@ export async function performBrowserHandoff(
       error,
     });
     emitCliWindowsSystemFailure(error, securityLogSink, "start-open-browser");
-    io.err(`keiko start: failed to open ${baseUrl} in the default browser.\n`);
+    io.err(browserNotOpenedMessage(baseUrl, error));
   }
 }
 

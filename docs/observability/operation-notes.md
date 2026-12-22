@@ -2547,10 +2547,12 @@ starts, never the URL, the page or its directory; whether the browser then opene
 browser request, whose correlation id the delivery line shares.
 
 A `failureKind` is usually the system error code of a failed start (`EPERM` when application control
-refuses it), `browser-opener-exit` or `browser-opener-signal`. Two more appear on the two outcome lines
-only, because no second attempt follows them and so no delivery line: `browser-opener-timeout`, which
-includes the Windows program that reached its own time limit, and `opener-output-limit`, an opener the
-server ended because it printed without end.
+refuses it), `browser-opener-exit` or `browser-opener-signal`. Three more never appear on a delivery
+line, because no second attempt follows them. `browser-opener-timeout`, on both outcome lines, includes
+the Windows program that reached its own time limit; the outcome stays `failed` although the window may
+still open, because nothing confirmed it. Only the server's `coding-app-session.browser-open` names
+`opener-output-limit`, an opener it ended because it printed without end, and `browser-unsupported`, a
+browser Keiko cannot open on that system, such as Safari on Linux.
 
 ## Operator capability
 

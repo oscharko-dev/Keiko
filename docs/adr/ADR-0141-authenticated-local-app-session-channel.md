@@ -729,7 +729,7 @@ policy, which left Keiko impossible to open, so macOS and Windows write no page:
   no second attempt, because it may still open its window. A Mac that refuses osascript and whose
   browser refuses `file:` pages cannot be opened by Keiko itself; the second attempt also follows the
   account's default application for HTML files, which may not be a browser. The repository's own `dev:start` and review
-  harness have no such second attempt.
+  harness go through `deliverBrowserHandoff` as well.
 - **Windows:** the fixed PowerShell opener reads the loopback URL from its standard input. The page
   added no protection there: a Windows Coding run is confined in an AppContainer without a network
   capability (ADR-0043 D21), which cannot open another process of the user to read its command line
