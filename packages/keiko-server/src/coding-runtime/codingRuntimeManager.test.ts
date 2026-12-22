@@ -1697,6 +1697,50 @@ describe("coding runtime manager", () => {
     ]);
   });
 
+  it.each(["codex-dispose", "authority-release"])(
+    "reports a failed %s after reap and keeps the slot reserved",
+    async (stage) => {
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const record = vi.fn();
+      const fail = (): never => {
+        throw new TypeError("private-cleanup-body");
+      };
+      const release = vi.fn(() => (stage === "authority-release" ? fail() : true));
+      const manager = createCodexTestCodingRuntimeManager({
+        processEnv: {},
+        diagnostics: { record },
+        supervisor: testSupervisor(() => ({
+          ...child.handle,
+          kill: (): void => {
+            child.exit(0);
+          },
+        })),
+        codexLifecycleAdapter: qualifiedCodexAdapter({
+          dispose: (): true => (stage === "codex-dispose" ? fail() : true),
+        }),
+        releaseRuntimeAfterReap: release,
+      });
+      await manager.start(
+        codexRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      );
+      await expect(manager.stop("run-1988")).resolves.toMatchObject({
+        ok: false,
+        failureCode: "runtime-reap-unproven",
+      });
+      expect(release).toHaveBeenCalledTimes(stage === "codex-dispose" ? 0 : 1);
+      expect(manager.health()).toMatchObject({ status: "recovery-required" });
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: `coding-runtime.${stage}`,
+          correlationId: "run-1988",
+          errorClass: "TypeError",
+        }),
+      );
+      expect(JSON.stringify(record.mock.calls)).not.toContain("private-cleanup-body");
+    },
+  );
+
   it("retains the Codex slot for recovery when complete-tree reap is unproven", async () => {
     const fixture = createManagedFixture();
     const child = fakeChild();
@@ -5143,9 +5187,14 @@ describe("coding runtime manager", () => {
     expect(mailboxFailure).toBe("runtime-startup-output-overflow");
   });
 
-  it.each([true, false])(
-    "keeps all release barriers on a root-only shutdown with completed revocation = %s",
-    async (revoked) => {
+  it.each([
+    { revoked: true, throws: false },
+    { revoked: false, throws: false },
+    { revoked: true, throws: true },
+  ])(
+    "keeps all release barriers on a root-only shutdown with revocation $revoked and release exception $throws",
+    async ({ revoked, throws }) => {
+      const record = vi.fn();
       const fixture = createManagedFixture();
       const child = fakeChild();
       const order: string[] = [];
@@ -5183,6 +5232,7 @@ describe("coding runtime manager", () => {
       const full = vi.fn(() => true);
       const manager = createTestCodingRuntimeManager({
         processEnv: {},
+        diagnostics: { record },
         supervisor,
         openCodeLifecycleAdapter: {
           handshake: () =>
@@ -5204,6 +5254,7 @@ describe("coding runtime manager", () => {
         releaseRuntimeAfterRootExit: (runId, receipt) => {
           expect(verifyRuntimeRootExitReceipt(receipt, runId, "c".repeat(64))).toBe(true);
           order.push("release");
+          if (throws) throw new TypeError("private-root-body");
           return true;
         },
       });
@@ -5212,6 +5263,17 @@ describe("coding runtime manager", () => {
       );
       expect(result.ok).toBe(false);
       expect(full).not.toHaveBeenCalled();
+      if (throws) {
+        expect(manager.health()).toMatchObject({ status: "recovery-required" });
+        expect(record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            source: "coding-runtime.authority-release",
+            correlationId: "run-1988",
+            errorClass: "TypeError",
+          }),
+        );
+        expect(JSON.stringify(record.mock.calls)).not.toContain("private-root-body");
+      }
       expect(order).toEqual(
         revoked ? ["revoke", "abort", "dispose", "release"] : ["revoke", "abort"],
       );

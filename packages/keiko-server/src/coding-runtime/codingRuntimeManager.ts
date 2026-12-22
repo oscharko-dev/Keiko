@@ -9,6 +9,7 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   recordReapStage,
+  reportRuntimeCleanupFailure,
   type RuntimeReapOutcome,
   type RuntimeReapStage,
 } from "./codingRuntimeReapEvidence.js";
@@ -2075,7 +2076,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
           (await this.deps.releaseRuntimeAfterRootExit?.(active.context.runId, receipt)) === true
         );
       return await this.deps.releaseRuntimeAfterReap(active.context.runId, receipt);
-    } catch {
+    } catch (error) {
+      reportRuntimeCleanupFailure(
+        { runId: active.context.runId, diagnostics: this.deps.diagnostics },
+        "authority-release",
+        error,
+      );
       return false;
     }
   }
@@ -2112,6 +2118,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   ): Promise<boolean> {
     if (!(await boundedStreamDrain(active))) return false;
     this.recordDrainedStartupExit(active);
+    const context = { runId: active.context.runId, diagnostics: this.deps.diagnostics };
     try {
       if (
         active.openCodeLifecycleAdapter?.dispose !== undefined &&
@@ -2134,11 +2141,15 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
           (): boolean | Promise<boolean> =>
             active.codexLifecycleAdapter?.dispose(active.context.runId) ?? false,
           active.shutdownTimeoutMs,
+          (error): void => {
+            reportRuntimeCleanupFailure(context, "codex-dispose", error);
+          },
         ))
       ) {
         return false;
       }
-    } catch {
+    } catch (error) {
+      reportRuntimeCleanupFailure(context, "lifecycle-dispose", error);
       return false;
     }
     return this.releaseAfterExit(active, receipt);

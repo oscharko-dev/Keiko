@@ -5,6 +5,43 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
+import { correlationIdOrUnknown } from "../correlation.js";
+import {
+  describeError,
+  emitServerDiagnostic,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
+
+export interface RuntimeCleanupContext {
+  readonly runId: string;
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
+}
+
+export function reportRuntimeCleanupFailure(
+  context: RuntimeCleanupContext | undefined,
+  stage:
+    | "authority-release"
+    | "codex-dispose"
+    | "lifecycle-dispose"
+    | "windows-reader-stop"
+    | "windows-snapshot"
+    | "windows-tree-stop"
+    | "windows-job-capture",
+  error: unknown,
+): void {
+  const { errorClass, frames, causeChain } = describeError(error);
+  emitServerDiagnostic(context?.diagnostics, {
+    correlationId: correlationIdOrUnknown(context?.runId),
+    timestamp: new Date().toISOString(),
+    operation: "coding-runtime.lifecycle",
+    source: `coding-runtime.${stage}`,
+    errorClass,
+    frames,
+    causeChain,
+    message: "runtime-lifecycle-failed",
+  });
+}
+
 /** The steps by which the manager ends a run's process tree; each is recorded, none is silent. */
 export type RuntimeReapStage =
   | "control-write-failed"
