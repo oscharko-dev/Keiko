@@ -519,6 +519,30 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("after\n");
   });
 
+  type WriteReceipt = Parameters<
+    ReturnType<typeof createContainedNodeWorkspaceWriter>["writeFileUtf8"]
+  >[2];
+
+  // Intercept the writer's actual undo, which restores the original inode rather than
+  // publishing a second text write. A test adapter must forward the production receipt.
+  function observeUndo(
+    receipt: WriteReceipt,
+    restore: (undo: () => void) => void,
+  ): NonNullable<WriteReceipt> {
+    if (receipt === undefined) throw new Error("Missing patch receipt");
+    return {
+      ...receipt,
+      retain: (effect): void => {
+        receipt.retain({
+          ...effect,
+          restore: (): void => {
+            restore(effect.restore);
+          },
+        });
+      },
+    };
+  }
+
   function twoFileEdit(): ReturnType<typeof editRequest> {
     return {
       ...editRequest(),
@@ -533,16 +557,40 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     };
   }
 
+  it("stops a claimed edit when its guard expires between files, retaining rollback authority", async () => {
+    const fixture = portFixture();
+    const first = join(fixture.root, "component.tsx");
+    const second = join(fixture.root, "second.tsx");
+    writeFileSync(second, "second-before\n");
+    let expired = false;
+    const result = await fixture.ports.editorChangeset.execute(twoFileEdit(), undefined, {
+      check: (): boolean => {
+        if (readFileSync(first, "utf8") === "after\n") expired = true;
+        return !expired;
+      },
+      binding: fixture.binding,
+    });
+    expect(expired).toBe(true);
+    expect(result.status).toBe("failed");
+    expect(readFileSync(first, "utf8")).toBe("before\n");
+    expect(readFileSync(second, "utf8")).toBe("second-before\n");
+  });
+
   it("reports incomplete rollback to the run without disclosing either write error", async () => {
     const fixture = portFixture();
     writeFileSync(join(fixture.root, "second.tsx"), "second-before\n");
     const writer = createContainedNodeWorkspaceWriter(fixture.root);
     editorRoutes._setEditorAgentPatchWriterForTests({
       ...writer,
-      writeFileUtf8: (path, content): void => {
-        if (content === "before\n") throw new Error("PRIVATE_restore");
+      writeFileUtf8: (path, content, receipt): void => {
         if (path === join(fixture.root, "second.tsx")) throw new TypeError("PRIVATE_write");
-        writer.writeFileUtf8(path, content);
+        writer.writeFileUtf8(
+          path,
+          content,
+          observeUndo(receipt, () => {
+            throw new Error("PRIVATE_restore");
+          }),
+        );
       },
     });
     const result = await fixture.ports.editorChangeset.execute(twoFileEdit(), undefined, {
@@ -572,11 +620,18 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     const writes: { readonly path: string; readonly content: string }[] = [];
     editorRoutes._setEditorAgentPatchWriterForTests({
       ...writer,
-      writeFileUtf8: (path, content): void => {
+      writeFileUtf8: (path, content, receipt): void => {
         writes.push({ path, content });
         if (path === join(fixture.root, "second.tsx"))
           throw new TypeError("PRIVATE_write", { cause: new RangeError("PRIVATE_nested") });
-        writer.writeFileUtf8(path, content);
+        writer.writeFileUtf8(
+          path,
+          content,
+          observeUndo(receipt, (undo) => {
+            undo();
+            writes.push({ path, content: readFileSync(path, "utf8") });
+          }),
+        );
       },
     });
     const request = twoFileEdit();
@@ -630,8 +685,15 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     const contents: string[] = [];
     editorRoutes._setEditorAgentPatchWriterForTests({
       ...writer,
-      writeFileUtf8: (path, content): void => {
-        writer.writeFileUtf8(path, content);
+      writeFileUtf8: (path, content, receipt): void => {
+        writer.writeFileUtf8(
+          path,
+          content,
+          observeUndo(receipt, (undo) => {
+            undo();
+            contents.push(readFileSync(path, "utf8"));
+          }),
+        );
         contents.push(content);
         if (content === "after\n") controller.abort();
       },

@@ -341,8 +341,10 @@ Coding Workbench `applyChangeset` with an exact registered runtime lease whose s
 It needs no mounted Workbench, session-discovery wait, or browser acknowledgement. The transaction
 rechecks the matching run, envelope digest, workspace identity/root digest, action id, idempotency
 key, live authority guard, current granted root capability, target containment, dirty state and
-content preconditions before claiming the one-use lease and writing. Cancellation prevents forward
-effects; multi-file failures use the existing rollback. A successful tool outcome waits for this
+content preconditions before claiming the one-use lease and writing. For both reviewed and
+pre-authorized runtime changesets, the server rechecks the claimed lease before each forward
+effect. Cancellation, revoked authority or expiry prevents further edits. Restoration of effects
+already applied stays available after expiry. A successful tool outcome waits for this
 exact lease's terminal result. The internal transaction context is never published as an Editor
 agent session. An absent or `true` review requirement continues to require the actual human review
 channel; neither a model hint nor browser disconnection grants approval. Existing activity-log

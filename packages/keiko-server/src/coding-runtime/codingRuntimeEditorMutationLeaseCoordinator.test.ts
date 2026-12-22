@@ -87,6 +87,27 @@ function request(overrides: Partial<ReturnType<typeof registration>> = {}): {
 }
 
 describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () => {
+  it("rechecks the exact claimed lease through the broker before every effect", () => {
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    const broker = createCodingRuntimeEditorMutationLeaseBroker();
+    broker.attach(coordinator.lease);
+    let live = true;
+    coordinator.register({ ...registration(), mutationGuard: () => live });
+    expect(broker.allowsEffect(request())).toBe(false);
+    expect(broker.claim(request())).toBe(true);
+    expect(broker.allowsEffect(request())).toBe(true);
+    expect(broker.allowsEffect({ ...request(), idempotencyKey: "other" })).toBe(false);
+    live = false;
+    expect(broker.allowsEffect(request())).toBe(false);
+    expect(broker.complete(request(), false)).toBe(true);
+    live = true;
+    expect(broker.allowsEffect(request())).toBe(false);
+    coordinator.dispose();
+  });
+
   it("latches incomplete rollback across the broker and an already claimed success", async () => {
     const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
       invocationRegistry: createCodingToolInvocationRegistry(),
@@ -468,6 +489,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
     const detach = broker.attach({
       matches: () => true,
       requiresReview: () => false,
+      allowsEffect: vi.fn((): boolean => true),
       claim,
       complete,
       reject,
@@ -503,6 +525,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
     broker.attach({
       matches: () => true,
       requiresReview: () => true,
+      allowsEffect: vi.fn((): boolean => true),
       claim: firstClaim,
       complete: firstClaim,
       reject: firstClaim,
@@ -511,6 +534,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
     broker.attach({
       matches: () => true,
       requiresReview: () => false,
+      allowsEffect: vi.fn((): boolean => true),
       claim: secondClaim,
       complete: secondClaim,
       reject: secondClaim,
@@ -528,6 +552,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
       matches: (): never => {
         throw new Error("unavailable");
       },
+      allowsEffect: vi.fn((): boolean => true),
       claim: (): never => {
         throw new Error("unavailable");
       },
@@ -555,6 +580,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
     const port = {
       matches: (): boolean => true,
       requiresReview: (): boolean => true,
+      allowsEffect: vi.fn((): boolean => true),
       claim: (): boolean => true,
       complete: (): boolean => true,
       reject: (): boolean => true,

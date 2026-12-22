@@ -4497,6 +4497,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => requiresReview),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -4572,6 +4573,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     const lease = {
       matches: vi.fn(() => true),
       requiresReview: vi.fn(() => false),
+      allowsEffect: vi.fn((): boolean => true),
       claim: vi.fn(() => {
         if (fault === "claim")
           throw new Error(workspaceRoot, { cause: new TypeError("private cause") });
@@ -4824,6 +4826,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -4854,6 +4857,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     const runtimeMutationLease = {
       matches: vi.fn((): boolean => false),
       requiresReview: vi.fn((): boolean => true),
+      allowsEffect: vi.fn((): boolean => true),
       claim: vi.fn((): boolean => {
         throw new Error("a local editor action must not claim a runtime lease");
       }),
@@ -4915,6 +4919,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn(
           (
             _request: Parameters<NonNullable<UiHandlerDeps["runtimeMutationLease"]>["claim"]>[0],
@@ -4971,6 +4976,30 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     },
   );
 
+  it("stops a reviewed patch when the runtime lease expires during commit", async () => {
+    const { action } = arrangeTwoFiles();
+    await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
+    registerTestAuthority(workspaceRoot);
+    const lease = {
+      matches: (): boolean => true,
+      requiresReview: (): boolean => true,
+      claim: vi.fn(() => true),
+      allowsEffect: vi.fn(() => readWorkspaceFile(workspaceRoot, "src/a.txt") === "A0\n"),
+      complete: vi.fn(() => true),
+      reject: vi.fn(() => true),
+      discard: vi.fn(() => true),
+    };
+    const deps = runtimeMutationDeps(lease);
+    expect((await handleEditorAgentActions(context(action), deps)).status).toBe(202);
+    const result = await postActionResult(action, "succeeded", action.sessionId, undefined, deps);
+    expect(actionResultStatus(result.body)).toBe("failed");
+    expect(lease.claim).toHaveBeenCalledOnce();
+    expect(lease.allowsEffect).toHaveReturnedWith(true);
+    expect(lease.allowsEffect).toHaveReturnedWith(false);
+    expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");
+    expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B0\n");
+  });
+
   it("preserves incomplete rollback on a claimed multi-file edit after review", async () => {
     const arranged = arrangeTwoFiles();
     await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
@@ -4988,6 +5017,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     const lease = {
       matches: (): boolean => true,
       requiresReview: (): boolean => true,
+      allowsEffect: vi.fn((): boolean => true),
       claim: vi.fn(() => true),
       complete: vi.fn(() => true),
       reject: vi.fn(() => true),
@@ -5042,6 +5072,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     const runtimeMutationLease = {
       matches: vi.fn((): boolean => true),
       requiresReview: vi.fn((): boolean => true),
+      allowsEffect: vi.fn((): boolean => true),
       claim: vi.fn((): boolean => {
         order.push("claim");
         return true;
@@ -5091,6 +5122,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -5174,6 +5206,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),
@@ -5245,6 +5278,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       const runtimeMutationLease = {
         matches: vi.fn((): boolean => true),
         requiresReview: vi.fn((): boolean => true),
+        allowsEffect: vi.fn((): boolean => true),
         claim: vi.fn((): boolean => true),
         complete: vi.fn((): boolean => true),
         reject: vi.fn((): boolean => true),

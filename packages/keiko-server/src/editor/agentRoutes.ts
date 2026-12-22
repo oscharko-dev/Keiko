@@ -2056,6 +2056,18 @@ export function applyChangesetErrorMessage(error: unknown): string {
   return "The changeset could not be applied atomically.";
 }
 
+// Timers cannot interrupt synchronous planning or a multi-file commit. Recheck
+// the live guard at every forward effect without consuming another lease.
+function changesetEffectGuard(
+  mutation: RuntimeMutationClassification,
+  deps: EditorAgentRouteDeps | undefined,
+): (() => boolean) | undefined {
+  if (mutation.kind === "local") return undefined;
+  return (): boolean =>
+    mutation.kind === "runtime" &&
+    deps?.runtimeMutationLease?.allowsEffect(mutation.request) === true;
+}
+
 function applyChangeset(
   action: EditorAgentAction,
   snapshot: EditorAgentSessionSnapshot,
@@ -2087,6 +2099,7 @@ function applyChangeset(
       applyEnabled: true,
       signal: signal ?? new AbortController().signal,
       fs: fs.fs,
+      beforeEffect: changesetEffectGuard(runtimeMutation, deps),
       lineBreakMarkers: projection.lineBreakMarkers,
       limits: EDITOR_AGENT_CHANGESET_PROJECTION_PATCH_LIMITS,
       ...(editorAgentPatchWriterForTests === undefined

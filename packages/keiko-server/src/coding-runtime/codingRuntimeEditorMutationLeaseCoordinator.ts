@@ -21,6 +21,8 @@ export interface CodingRuntimeEditorMutationLeasePort {
     request: CodingRuntimeEditorMutationLeaseRequest,
   ) => boolean | undefined;
   readonly claim: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
+  /** A non-consuming check on a lease already claimed by this exact changeset. */
+  readonly allowsEffect: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
   readonly complete: (
     request: CodingRuntimeEditorMutationLeaseRequest,
     succeeded: boolean,
@@ -111,7 +113,8 @@ export function createCodingRuntimeEditorMutationLeaseBroker(): CodingRuntimeEdi
   return {
     matches: (request): boolean => uniqueMatchingPort(ports, request, disposed) !== undefined,
     requiresReview: (request): boolean | undefined => reviewRequirement(ports, request, disposed),
-    claim: (request): boolean => claimMatchingPort(ports, request, disposed),
+    claim: (request): boolean => checkMatchingPort(ports, request, disposed, "claim"),
+    allowsEffect: (request): boolean => checkMatchingPort(ports, request, disposed, "allowsEffect"),
     complete: (request, succeeded, failure): boolean =>
       completeMatchingPort(ports, request, commitOutcome(succeeded, failure), disposed),
     reject: (request): boolean => completeMatchingPort(ports, request, "rejected", disposed),
@@ -164,15 +167,16 @@ function reviewRequirement(
   }
 }
 
-function claimMatchingPort(
+function checkMatchingPort(
   ports: ReadonlySet<CodingRuntimeEditorMutationLeasePort>,
   request: CodingRuntimeEditorMutationLeaseRequest,
   disposed: boolean,
+  method: "claim" | "allowsEffect",
 ): boolean {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return false;
   try {
-    return port.claim(request);
+    return port[method](request);
   } catch {
     return false;
   }
@@ -242,11 +246,13 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
     request: CodingRuntimeEditorMutationLeaseRequest,
     completion: CodingRuntimeMutationCompletion,
   ): boolean => completeRecord(records, idleWaiters, outcome, request, completion, disposed);
+  const locate = (request: CodingRuntimeEditorMutationLeaseRequest): LeaseRecord | undefined =>
+    findRecord(records, request, disposed);
   const lease: CodingRuntimeEditorMutationLeasePort = {
-    matches: (request): boolean => findRecord(records, request, disposed) !== undefined,
-    requiresReview: (request): boolean | undefined =>
-      findRecord(records, request, disposed)?.requiresReview,
+    matches: (request): boolean => locate(request) !== undefined,
+    requiresReview: (request): boolean | undefined => locate(request)?.requiresReview,
     claim: (request): boolean => claimRecord(records, idleWaiters, outcome, request, disposed),
+    allowsEffect: (request): boolean => claimedAndLive(locate(request), outcome),
     complete: (request, succeeded, failure): boolean =>
       settle(request, commitOutcome(succeeded, failure)),
     reject: (request): boolean => settle(request, "rejected"),
@@ -263,14 +269,7 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
     waitForIdle: (signal): Promise<CodingRuntimeMutationIdleOutcome> =>
       waitForIdle(records, idleWaiters, outcome, signal, disposed),
     waitForMutation: (request, signal): Promise<CodingRuntimeMutationOutcome> =>
-      waitForMutation(
-        deps,
-        records,
-        idleWaiters,
-        outcome,
-        findRecord(records, request, disposed),
-        signal,
-      ),
+      waitForMutation(deps, records, idleWaiters, outcome, locate(request), signal),
     dispose: (): void => {
       disposed = true;
       for (const record of records.values()) settleMutation(record, "cancelled");
@@ -311,6 +310,18 @@ function registerRecord(
   return true;
 }
 
+function claimedAndLive(record: LeaseRecord | undefined, outcome: MutationOutcome): boolean {
+  return record?.claimed === true && liveMutation(record, outcome);
+}
+
+function liveMutation(record: LeaseRecord, outcome: MutationOutcome): boolean {
+  try {
+    return !outcome.rollbackIncomplete && record.mutationGuard();
+  } catch {
+    return false;
+  }
+}
+
 function claimRecord(
   records: Map<string, LeaseRecord>,
   idleWaiters: Set<IdleWaiter>,
@@ -320,13 +331,7 @@ function claimRecord(
 ): boolean {
   const record = findRecord(records, request, disposed);
   if (record === undefined || record.claimed) return false;
-  let allowed: boolean;
-  try {
-    allowed = !outcome.rollbackIncomplete && record.mutationGuard();
-  } catch {
-    allowed = false;
-  }
-  if (allowed) {
+  if (liveMutation(record, outcome)) {
     record.claimed = true;
     return true;
   }
