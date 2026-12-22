@@ -258,9 +258,10 @@ async function windowAfterRestart(context, session) {
 /**
  * The notice about a missing guard shows once per start of Keiko: the first window that needs it has
  * it, a person can close it, and no later window brings it back. `notices` are those of one start,
- * in their order; a window that broke has none.
+ * in their order; a window that broke has none. On a machine without the guard (`guardMissing`) the
+ * runs have to say so themselves, or nobody looked for the notice at all.
  */
-export function noticeDefect(notices) {
+export function noticeDefect(notices, guardMissing) {
   let closed = false;
   for (const notice of notices.filter((entry) => entry !== undefined)) {
     const { needed, shown } = notice;
@@ -271,7 +272,7 @@ export function noticeDefect(notices) {
     if (defect !== undefined) return defect;
     closed = true;
   }
-  return undefined;
+  return guardMissing && !closed ? "notice-not-measured" : undefined;
 }
 
 function firstNoticeDefect({ shown, closable, gone }) {
@@ -313,6 +314,12 @@ export function openConsentDefect({ seen, guarded, ran, asked, answered }) {
 }
 
 const GUARD = "keiko-runtime-supervisor.exe";
+/** The machines that leave the process supervisor alone, or where it is open whether it can start. */
+const MAY_HAVE_GUARD = [
+  ...["nothing", "runtime", "step-node", "step-node-open"],
+  ...["libraries-refused", "temp-denied"],
+];
+export const lacksGuard = (answer) => answer !== undefined && !MAY_HAVE_GUARD.includes(answer);
 /**
  * The run says itself that it has no guard; a replaced guard has at least left its attempt. Without
  * its own Node.js Keiko cannot guard a project check either, whatever the run around it has.
@@ -420,8 +427,9 @@ async function exerciseReplacedPrograms(context) {
   });
   const later = await phase("task-after-restart", () => simple(context, session));
   const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
+  const guardMissing = lacksGuard(process.env.KEIKO_CUSTOMER_ANSWER);
   const answers = { first, second, coding, maven, refused, consent, found, later, window };
-  return replacedVerdict(answers);
+  return replacedVerdict({ ...answers, guardMissing });
 }
 
 const taskDefect = (name, answer) =>
@@ -443,6 +451,8 @@ function mavenDefect(way, maven, index) {
 /** The first thing a person could not do; `works-without-programs` when everything worked. */
 export function replacedVerdict(answers) {
   const { first, second, coding, maven, refused, consent, found, later, window } = answers;
+  const { guardMissing = false } = answers;
+  const shownBefore = [...coding, ...(maven ?? [])].map((answer) => answer?.notice);
   const defects = [
     taskDefect("first-task", first),
     taskDefect("second-task", second),
@@ -453,8 +463,8 @@ export function replacedVerdict(answers) {
     found?.told === undefined ? "search-broke" : found.defect,
     taskDefect("later-task", later),
     taskDefect("window-after-restart", window),
-    noticeDefect([...coding, ...(maven ?? [])].map((answer) => answer?.notice)),
-    noticeDefect([window?.notice]),
+    noticeDefect(shownBefore, guardMissing),
+    noticeDefect([window?.notice], guardMissing),
   ];
   return defects.find((defect) => defect !== undefined) ?? PASSED;
 }

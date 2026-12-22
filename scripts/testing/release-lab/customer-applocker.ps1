@@ -463,6 +463,8 @@ try {
         } finally {
             $attempts = Join-Path $labRoot 'results\attempts.log'
             Get-Content $attempts | ForEach-Object { Write-Host "stand-in $_" }
+            # Then a failure above may be the lab's own: it replaced a Node.js that is not Keiko's copy.
+            if (Select-String -LiteralPath $attempts -SimpleMatch 'started node.exe' -Quiet) { Write-Host '::warning::The stand-in also took the place of another Node.js' }
         }
         if (!(Get-Content $attempts)) { throw 'The stand-in never started, so nothing was replaced' }
         if ($Replaced -like 'step-node*' -and !(Select-String -LiteralPath $attempts -SimpleMatch 'started step-node.exe' -Quiet)) { throw "Keiko's own Node.js was never tried, so nothing was replaced" }

@@ -58,7 +58,8 @@ export async function runInWindow(
     await picture("at-the-end.png");
     const text = await window.innerText().catch(() => "");
     const notice = await closeNotice(window);
-    if (notice.closable) await picture("notice-closed.png");
+    // Keiko remembers the close, so a picture that fails must not lose it here.
+    if (notice.closable) await picture("notice-closed.png").catch(() => undefined);
     return { runId, snapshot, text, notice };
   } finally {
     // A run that is still going would refuse the next task, which then looks like Keiko's defect.
@@ -78,15 +79,14 @@ async function closeNotice(window) {
   if (!(await notice.isVisible())) return { shown: false, closable: false, gone: false };
   const close = notice.getByRole("button", { name: "Close notice", exact: true });
   if (!(await close.isVisible())) return { shown: true, closable: false, gone: false };
-  await close.click({ timeout: NOTICE_MS });
-  const gone = await notice.waitFor({ state: "hidden", timeout: NOTICE_MS }).then(
-    () => true,
-    (error) => {
-      if (error.name !== "TimeoutError") throw error;
-      return false;
-    },
-  );
-  return { shown: true, closable: true, gone };
+  try {
+    await close.click({ timeout: NOTICE_MS });
+    await notice.waitFor({ state: "hidden", timeout: NOTICE_MS });
+    return { shown: true, closable: true, gone: true };
+  } catch (error) {
+    if (error.name !== "TimeoutError") throw error;
+    return { shown: true, closable: true, gone: false };
+  }
 }
 
 async function stopped(session, runId) {

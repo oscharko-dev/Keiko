@@ -4,6 +4,7 @@ import { searchDefect, searchPlan } from "../testing/release-lab/customer-coding
 import {
   attemptsIn,
   countByProgram,
+  lacksGuard,
   noticeDefect,
   openConsentDefect,
   refusedApprovalDefect,
@@ -98,7 +99,22 @@ describe("programs that protection software replaces", () => {
     ["one that returns with the next task", [CLOSED, QUIET, CLOSED], "notice-came-back"],
     ["one for a guarded run", [{ ...CLOSED, needed: false }], "notice-without-a-reason"],
   ])("judges the notice about a missing guard: %s", (_name, notices, defect) => {
-    expect(noticeDefect(notices)).toBe(defect);
+    expect(noticeDefect(notices, false)).toBe(defect);
+  });
+
+  it("does not take silence for a pass on a machine that lacks the guard", () => {
+    expect(noticeDefect([NOT_NEEDED, undefined], true)).toBe("notice-not-measured");
+    expect(noticeDefect([NOT_NEEDED, CLOSED, QUIET], true)).toBeUndefined();
+    expect(replacedVerdict({ ...all, guardMissing: true })).toBe("notice-not-measured");
+    const answers = [
+      "closed-with-0",
+      "tells-why",
+      "refused",
+      "nothing",
+      "step-node-open",
+      undefined,
+    ];
+    expect(answers.map(lacksGuard)).toEqual([true, true, true, false, false, false]);
   });
 
   it("expects the notice once before and once again after a restart", () => {
