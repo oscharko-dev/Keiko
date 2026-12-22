@@ -30,6 +30,10 @@ const STALE_BASE =
   "the base branch changed after the last CI run of this head started. Push a commit, or close " +
   "and reopen the pull request, so that CI measures the new base.";
 
+const SHARED_HEAD =
+  "the base branch changed, and another pull request has the same head commit, so nobody can tell " +
+  "which of the two CI measured. Push a commit, so that CI measures the new base.";
+
 function timeOf(value, label) {
   const time = Date.parse(String(value));
   if (Number.isNaN(time)) throw new Error(`${label} carries no usable time`);
@@ -61,6 +65,16 @@ function newestCiRun(runGh, repository, headSha) {
   const answer = readFound(runGh, path, "the CI runs of this head");
   const runs = listOf(answer?.workflow_runs, "the CI run answer");
   return Math.max(...runs.map((run) => timeOf(run?.created_at, "a CI run")));
+}
+
+/**
+ * Whether another pull request, open or closed, has this head commit. GitHub files its CI runs under
+ * the same commit and names no pull request that started them.
+ */
+function sharesHead(runGh, repository, number, headSha) {
+  const path = `repos/${repository}/commits/${headSha}/pulls?per_page=${String(PAGE_SIZE)}`;
+  const pulls = listOf(readFound(runGh, path, "the pull requests of this head"), "the pull list");
+  return pulls.some((pull) => pull?.number !== number && pull?.head?.sha === headSha);
 }
 
 function identityOf(event, repository) {
@@ -95,6 +109,7 @@ export function staleBaseProblem(event, repository, runGh) {
   if (event.changes?.base !== undefined) return STALE_BASE;
   const changed = newestBaseChange(runGh, repository, number);
   if (changed === undefined) return undefined;
+  if (sharesHead(runGh, repository, number, headSha)) return SHARED_HEAD;
   // The same second proves no order, so only a CI run created later has read the new base.
   return newestCiRun(runGh, repository, headSha) > changed ? undefined : STALE_BASE;
 }

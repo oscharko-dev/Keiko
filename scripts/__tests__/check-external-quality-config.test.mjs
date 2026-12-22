@@ -92,6 +92,13 @@ describe("external quality integration configuration", () => {
     ]);
   });
 
+  it("does not take a commented command for a running one", () => {
+    const commented = sources.hygieneWorkflow
+      .replace("run: node scripts/check-review-bot-suppression.mjs", (run) => `# ${run}`)
+      .replace("run: node scripts/check-pull-request-base.mjs", (run) => `run: "true" # ${run}`);
+    expect(findings({ hygieneWorkflow: commented })).toHaveLength(2);
+  });
+
   it("fails closed when required CI stops aggregating deterministic gates", () => {
     const weakened = sources.ciWorkflow
       .replace("npm run check:external-quality-config", "node --version")

@@ -947,9 +947,14 @@ describe("hermetic end-to-end (scripted gh double)", () => {
             ? { ...job, conclusion: "failure" }
             : job,
         ),
+      /secure-read adversarial harness did not pass/u,
     ],
-    ["is missing", (jobs) => jobs.filter((job) => !job.name.includes("harness (macos-x64)"))],
-  ])("refuses to publish when a secure-read harness %s", (_label, edit) => {
+    [
+      "is missing",
+      (jobs) => jobs.filter((job) => !job.name.includes("harness (macos-x64)")),
+      /expected 2 secure-read harness jobs, found 1/u,
+    ],
+  ])("refuses to publish when a secure-read harness %s", (_label, edit, message) => {
     const recorded = [];
     expect(() =>
       withHostPlatform("darwin", () =>
@@ -957,7 +962,7 @@ describe("hermetic end-to-end (scripted gh double)", () => {
           runPortablePrerelease(["--run-id", "42", "--tag", currentTag]),
         ),
       ),
-    ).toThrowError(/secure-read adversarial harness did not pass/u);
+    ).toThrowError(message);
     expect(recorded.some((line) => line.startsWith("gh release create"))).toBe(false);
   });
 

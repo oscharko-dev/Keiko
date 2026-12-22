@@ -215,7 +215,7 @@ function validateCiWorkflow(source) {
 // ci.yml does not run for an edit of them (ADR-0178 D6).
 function validateHygieneWorkflow(source) {
   const checks = [
-    ["      - edited\n", "workflow hygiene must rerun when pull-request metadata changes"],
+    ["- edited", "workflow hygiene must rerun when pull-request metadata changes"],
     [
       "run: node scripts/check-review-bot-suppression.mjs",
       "workflow hygiene must reject pull-request metadata that suppresses CodeRabbit",
@@ -225,7 +225,9 @@ function validateHygieneWorkflow(source) {
       "workflow hygiene must refuse a base branch that CI has not measured",
     ],
   ];
-  return checks.flatMap(([expected, finding]) => missingText(source, expected, finding));
+  // Whole lines only: a command in a comment runs nothing.
+  const lines = new Set(source.split("\n").map((line) => line.trim()));
+  return checks.flatMap(([expected, finding]) => (lines.has(expected) ? [] : [finding]));
 }
 
 export function validateExternalQualitySources(sources) {

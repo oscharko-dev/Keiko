@@ -46,17 +46,23 @@ async function advisoryList(api, path) {
   return entries;
 }
 
-/** An unreadable range counts as affected, so a person looks instead of nobody. */
+/**
+ * An unreadable range counts as affected, so a person looks instead of nobody. That includes a range
+ * no version can satisfy, for example two release lines written as one list.
+ */
 function covers(vulnerability, version) {
   const range = semver.validRange(
     String(vulnerability?.vulnerable_version_range ?? "").replaceAll(",", " "),
   );
-  return range === null || semver.satisfies(version, range);
+  if (range === null || semver.minVersion(range) === null) return true;
+  return semver.satisfies(version, range);
 }
 
-function finding({ repository, version }, advisory) {
-  if (!ADVISORY_ID.test(String(advisory?.ghsa_id))) throw new Error("an advisory has no valid id");
-  return { repository, version, id: advisory.ghsa_id };
+/** `base` is where the source shows its advisories: a repository does not show the database's. */
+function finding({ repository, version }, advisory, base) {
+  const id = advisory?.ghsa_id;
+  if (!ADVISORY_ID.test(String(id))) throw new Error("an advisory has no valid id");
+  return { repository, version, id, url: `https://github.com/${base}/${id}` };
 }
 
 /**
@@ -84,7 +90,7 @@ async function repositoryFindings(api, pin) {
         )
       );
     })
-    .map((advisory) => finding(pin, advisory));
+    .map((advisory) => finding(pin, advisory, `${pin.repository}/security/advisories`));
 }
 
 /** The database judges the version itself, so its answer is taken as it is. */
@@ -93,7 +99,7 @@ async function databaseFindings(api, pin) {
   const path = `advisories?ecosystem=actions&affects=${affects}&per_page=${String(PAGE_SIZE)}`;
   return (await advisoryList(api, path))
     .filter((advisory) => (advisory?.withdrawn_at ?? null) === null)
-    .map((advisory) => finding(pin, advisory));
+    .map((advisory) => finding(pin, advisory, "advisories"));
 }
 
 /** Every advisory that covers a pinned version, once, in a stable order. */
@@ -120,8 +126,7 @@ export function issueBody(findings) {
     "this text, and closes the issue once no pin is affected.",
     "",
     ...findings.map(
-      ({ repository, version, id }) =>
-        `- \`${repository}\` ${version}: [${id}](https://github.com/${repository}/security/advisories/${id})`,
+      ({ repository, version, id, url }) => `- \`${repository}\` ${version}: [${id}](${url})`,
     ),
     "",
   ].join("\n");

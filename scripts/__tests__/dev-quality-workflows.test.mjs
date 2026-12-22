@@ -27,13 +27,6 @@ const mutationScope = readFileSync(resolve(root, "scripts/check-mutation-scope.m
 const localSonar = readFileSync(resolve(root, "docker/gates/run-sonar.sh"), "utf8");
 const localSonarCompose = readFileSync(resolve(root, "docker/gates/sonar-compose.yml"), "utf8");
 const packageJson = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-const devDispatchCoverageJobs = new Set([
-  "coverage-packages",
-  "coverage-ui",
-  "coverage-scripts",
-  "coverage-sonar",
-]);
-
 function runCiAggregate(overrides = {}) {
   const aggregateStep = ciWorkflow.jobs.ci.steps.find(
     (step) => step.name === "Aggregate required CI results fail closed",
@@ -169,7 +162,7 @@ describe("dev quality workflows", () => {
         "ci-sonar-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}",
       "cancel-in-progress": false,
     });
-    // One group for both classes of a pull request: never keyed on the event action or a head, as a
+    // One group for every run of a pull request: never keyed on the event action or a head, as a
     // superseded run's scan files under the same SonarCloud pull request as the current one.
     expect(concurrency.group).not.toContain("github.event.action");
     expect(concurrency.group).not.toContain("sha");
@@ -178,9 +171,8 @@ describe("dev quality workflows", () => {
     expect(concurrency.group.startsWith("ci-sonar-")).toBe(true);
     // One pending slot holds only while a pull request has at most one live workflow-level run, so
     // at most one scan can wait. A second contender in the group would make GitHub cancel the older
-    // pending one, and that run's required `ci` would turn red. Since 2026-11-21 the workflow-level
-    // group is ONE per pull request, never keyed on the event action, which is stricter than the
-    // two classes this pin first held.
+    // pending one, and that run's required `ci` would turn red. The workflow-level group is ONE per
+    // pull request, never keyed on the event action.
     expect(ciWorkflow.concurrency.group).not.toContain("github.event.action");
     expect(ciWorkflow.concurrency.group).toContain(
       "format('pr-{0}', github.event.pull_request.number)",
@@ -582,9 +574,9 @@ describe("dev quality workflows", () => {
       scanner,
     );
     expect(ci).toContain("Verify changed production sources are mapped into LCOV");
-    expect(ci).toContain(
-      "ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}",
-    );
+    // A dispatched run, the nightly control started by hand included, measures one commit too: `dev`
+    // can move while it runs.
+    expect(ci).not.toMatch(/ref: .*'dev'/u);
   });
 
   it("binds every full-tree quality lane to the same immutable merge candidate", () => {
@@ -619,11 +611,7 @@ describe("dev quality workflows", () => {
         expect(job["timeout-minutes"], `${jobName} must have a bounded timeout`).toBeGreaterThan(0);
       }
       expect(checkout, `${jobName} checkout must exist`).toBeDefined();
-      expect(checkout.with.ref, `${jobName} must pin the run revision`).toBe(
-        devDispatchCoverageJobs.has(jobName)
-          ? "${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}"
-          : "${{ github.sha }}",
-      );
+      expect(checkout.with.ref, `${jobName} must pin the run revision`).toBe("${{ github.sha }}");
       expect(candidateCheck, `${jobName} must verify its candidate`).toMatchObject({
         if: "${{ github.event_name == 'pull_request' }}",
         env: {

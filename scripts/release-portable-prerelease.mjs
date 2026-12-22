@@ -502,7 +502,12 @@ function assertStagingJobsSucceeded(runId) {
   // The macos-arm64 stage runs the secure-read adversarial harness itself. The other two targets run
   // it beside their stage (#4931), so those two harness jobs must succeed too.
   const harness = jobs.filter((job) => job.name.startsWith("Secure-read adversarial harness"));
-  if (harness.length !== 2 || harness.some((job) => job.conclusion !== "success")) {
+  if (harness.length !== 2) {
+    fail(
+      `expected 2 secure-read harness jobs, found ${String(harness.length)} — refusing to publish.`,
+    );
+  }
+  if (harness.some((job) => job.conclusion !== "success")) {
     fail("the secure-read adversarial harness did not pass on every target — refusing to publish.");
   }
 }

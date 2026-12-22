@@ -67,7 +67,8 @@ export const OBSERVER_WORKFLOW_PATH = ".github/workflows/infra-failure-retry.yml
 // mutation-security.yml) are absent for the same reason - ADR-0156 rejects retrying a measurement.
 // The two macOS qualifications and the stable tag build joined on 2026-12-22 (#4931): GitHub left
 // their macOS arm64 jobs without a runner, and each waited for a person (28 minutes on run
-// 50950697644) although no step had run. All three judge one committed tree.
+// 50950697644) although no step had run. All three judge one committed tree, except where a person
+// dispatches them with other inputs; a dispatched run is therefore never re-run.
 const PORTABLE_ASSETS_WORKFLOW_PATH = ".github/workflows/portable-assets.yml";
 export const RERUN_ELIGIBLE_WORKFLOW_PATHS = new Set([
   ".github/workflows/ci.yml",
@@ -205,10 +206,12 @@ function normalizedRun(observation) {
 }
 
 /**
- * A dev push only rehearses the portable build, and a dispatch is somebody's experiment: neither is
- * worth three macOS runners a pull request may be waiting for. A stable tag build is.
+ * A dispatch is somebody's experiment, may read the live npm registry, and its author is watching it.
+ * A dev push only rehearses the portable build. Neither is worth macOS runners a pull request may be
+ * waiting for; a stable tag build is.
  */
 function isRehearsal(workflowPath, run) {
+  if (run.event === "workflow_dispatch") return true;
   return (
     workflowPath === PORTABLE_ASSETS_WORKFLOW_PATH &&
     !(run.event === "push" && STABLE_TAG.test(String(run.head_branch)))
@@ -223,11 +226,11 @@ function laneRejection({ workflowPath, runAttempt }, observation) {
     return { classification: EXCLUDED_LANE, reason: "workflow file path is not on the allowlist" };
   }
   if (isRehearsal(workflowPath, observation.run)) {
-    return { classification: EXCLUDED_LANE, reason: "only a stable tag build is re-run" };
+    return { classification: EXCLUDED_LANE, reason: "a dispatch or a rehearsal is not re-run" };
   }
-  // Somebody re-ran it before this observer started; the completion of that attempt decides.
+  // Usually somebody re-ran it before this observer started; the completion of that attempt decides.
   if (observation.run.status !== "completed") {
-    return { classification: ALREADY_ATTEMPTED, reason: "the run is not completed any more" };
+    return { classification: ALREADY_ATTEMPTED, reason: "an attempt of the run is still running" };
   }
   // Somebody stopped this run on purpose, for example to free its runners, even if one of its jobs had
   // already waited in vain. GitHub concludes a run nobody stopped as `failure`.
@@ -288,18 +291,9 @@ function classifyJobs(run, observation) {
 }
 
 /**
- * A run that a later one can replace: a pull-request run, and the build of a tag that was moved. A
- * re-run keeps the event payload of its run. For a pull request it would enter the concurrency group,
- * cancel the newer run and report a verdict on an old head, base, title or body.
- */
-function isReplaceable(run) {
-  return run.event === "pull_request" || STABLE_TAG.test(String(run.head_branch));
-}
-
-/**
  * The single classification entry point. Evaluation order is fixed so the reported classification is
  * deterministic when several rejections apply: malformed, then self-event, then excluded lane, then
- * a run that used its attempts, then the jobs themselves, and last a run that a newer one replaced.
+ * a run that used its attempts, then the jobs themselves, and last a run that is not current any more.
  */
 export function classifyRun(observation) {
   const run = normalizedRun(observation);
@@ -307,9 +301,8 @@ export function classifyRun(observation) {
   const rejection = laneRejection(run, observation);
   if (rejection !== undefined) return decisionFor(rejection.classification, rejection.reason, run);
   const decision = classifyJobs(run, observation);
-  const replaced = isReplaceable(observation.run) && observation.isCurrent !== true;
-  if (decision.classification !== INFRA || !replaced) return decision;
-  return decisionFor(SUPERSEDED, "not the newest run of an open pull request or tag", decision);
+  if (decision.classification !== INFRA || observation.isCurrent === true) return decision;
+  return decisionFor(SUPERSEDED, "a newer run, attempt or head replaced the judged one", decision);
 }
 
 /**
@@ -395,9 +388,28 @@ function isNewestRun(run, repository, request) {
   );
 }
 
+/** Whether nobody re-ran or cancelled the run while its jobs and annotations were read. */
+function isJudgedAttempt(run, repository, request) {
+  const now = request(`repos/${repository}/actions/runs/${String(run.id)}`);
+  return (
+    now?.run_attempt === run.run_attempt &&
+    now.status === run.status &&
+    now.conclusion === run.conclusion
+  );
+}
+
+/**
+ * Whether the judged attempt is still the last word. A later run can replace a pull-request run and
+ * the build of a tag that was moved. A re-run keeps the event payload of its run: for a pull request
+ * it would enter the concurrency group, cancel the newer run and report a verdict on an old head,
+ * base, title or body.
+ */
 function isCurrent(run, repository, request) {
-  if (run.event === "pull_request" && !hasOpenPullRequest(run, repository, request)) return false;
-  return isNewestRun(run, repository, request);
+  const pullRequest = run.event === "pull_request";
+  if (pullRequest && !hasOpenPullRequest(run, repository, request)) return false;
+  const replaceable = pullRequest || STABLE_TAG.test(String(run.head_branch));
+  if (replaceable && !isNewestRun(run, repository, request)) return false;
+  return isJudgedAttempt(run, repository, request);
 }
 
 function failedJobAnnotations(jobs, repository, request) {

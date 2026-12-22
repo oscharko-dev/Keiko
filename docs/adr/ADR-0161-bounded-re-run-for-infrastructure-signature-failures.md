@@ -104,11 +104,12 @@ same job classification and the then common bound of one re-run to a caller that
 on it, and the release decision keeps its own owner-request and exactly-once rules.
 
 **Amendment (#4931, 2026-12-22): the macOS lanes and the stable tag build.** The eligible set gains
-`coding-workbench-customer-shape.yml`, `macos-native-boundary.yml` and `portable-assets.yml`. All
-three judge one committed tree. The first two are pull-request lanes of their own whose single macOS
+`coding-workbench-customer-shape.yml`, `macos-native-boundary.yml` and `portable-assets.yml`. Their
+pull-request, nightly and tag runs judge one committed tree. The first two are pull-request lanes of their own whose single macOS
 arm64 job GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
-`portable-assets.yml` only the push of a stable tag (`vX.Y.Z`) qualifies; a dev rehearsal or a
-dispatch classifies `excluded-lane`. That build is re-run whole, never by its failed jobs, because its
+`portable-assets.yml` only the push of a stable tag (`vX.Y.Z`) qualifies; a dev rehearsal
+classifies `excluded-lane`. So does a dispatched run of every lane: it may carry other inputs, for
+example a published package from the live npm registry, and the person who started it is watching it. That build is re-run whole, never by its failed jobs, because its
 npm root and its portable bundle must come from one attempt. That repeats the targets that had passed,
 the accepted price of the one-attempt rule. The tag build of 1.5.19 (run `50351243111`, 2026-12-18) lost
 its arm64 staging job to a missing runner; a person re-ran only the failed job, the
@@ -122,7 +123,8 @@ run of the same workflow exists for that branch; otherwise it classifies `supers
 the event payload of its run: it would enter the pull request's concurrency group, cancel the newer
 run and answer for an old head, base, title or body. A reopen, or an edit in `workflow-hygiene.yml`, starts such
 a newer run on the same head. The same rule leaves a tag build alone after its tag was moved. The question is asked
-last, right before the re-run. A push in the moment between the answer and the re-run can still be
+last, right before the re-run, and with it whether the run is still the attempt the observer judged:
+somebody may have re-run or cancelled it meanwhile. A push in the moment between the answer and the re-run can still be
 overtaken; GitHub offers no conditional re-run, and the next push or a manual re-run repairs it.
 
 A run that somebody cancelled is never brought back, for example one stopped to free its runners. GitHub

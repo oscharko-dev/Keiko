@@ -14,6 +14,7 @@ import { defaultSeams } from "../check-dependency-currency.mjs";
 import { WATCH_AUTHOR, WATCH_MARKER } from "../opencode-release-watch-issue.mjs";
 
 const ID = "GHSA-r4rr-x8p7-qv2x";
+const REPOSITORY_URL = `https://github.com/github/codeql-action/security/advisories/${ID}`;
 const CODEQL = { repository: "github/codeql-action", version: "4.39.6" };
 
 function workflow(version = "v4.39.6") {
@@ -59,7 +60,7 @@ function openIssue(marker, number = 5) {
 describe("action-advisory-watch", () => {
   it("finds the advisory the repository published and the database does not hold", async () => {
     const { api, paths } = advisoryApi({ repository: [codeqlAdvisory()] });
-    expect(await affectedPins(api, [CODEQL])).toEqual([{ ...CODEQL, id: ID }]);
+    expect(await affectedPins(api, [CODEQL])).toEqual([{ ...CODEQL, id: ID, url: REPOSITORY_URL }]);
     expect(paths).toEqual([
       "GET advisories?ecosystem=actions&affects=github%2Fcodeql-action%404.39.6&per_page=100",
       "GET repos/github/codeql-action/security-advisories?state=published&per_page=100",
@@ -92,6 +93,13 @@ describe("action-advisory-watch", () => {
     expect(await affectedPins(api, [CODEQL])).toHaveLength(1);
   });
 
+  it("links an advisory the repository does not show to the database", async () => {
+    const { api } = advisoryApi({ database: [{ ghsa_id: ID }] });
+    expect(await affectedPins(api, [CODEQL])).toMatchObject([
+      { url: `https://github.com/advisories/${ID}` },
+    ]);
+  });
+
   it("names an advisory once when both sources hold it, and skips a withdrawn one", async () => {
     const both = advisoryApi({ database: [{ ghsa_id: ID }], repository: [codeqlAdvisory()] });
     expect(await affectedPins(both.api, [CODEQL])).toHaveLength(1);
@@ -103,6 +111,7 @@ describe("action-advisory-watch", () => {
 
   it.each([
     ["an unreadable range", [{ vulnerable_version_range: "all before the fix" }]],
+    ["two lines in one range", [{ vulnerable_version_range: "< 3.39.7, >= 4.0.0, < 4.39.7" }]],
     ["no affected versions at all", []],
   ])("reports an advisory with %s, so a person judges it", async (_label, vulnerabilities) => {
     const { api } = advisoryApi({ repository: [codeqlAdvisory({ vulnerabilities })] });
@@ -125,9 +134,9 @@ describe("action-advisory-watch", () => {
   it("files its issue, updates it, and closes it when no pin is affected", async () => {
     const affected = advisoryApi({ repository: [codeqlAdvisory()] }).api;
     const clean = advisoryApi({}).api;
-    const body = issueBody([{ ...CODEQL, id: ID }]);
+    const body = issueBody([{ ...CODEQL, id: ID, url: REPOSITORY_URL }]);
     expect(body.split("\n")[0]).toBe(ADVISORY_MARKER);
-    expect(body).toContain(`https://github.com/github/codeql-action/security/advisories/${ID}`);
+    expect(body).toContain(`[${ID}](${REPOSITORY_URL})`);
 
     // The other watch's open issue is never taken for this one.
     const first = issueApi([openIssue(WATCH_MARKER)]);

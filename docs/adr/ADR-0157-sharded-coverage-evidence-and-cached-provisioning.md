@@ -186,7 +186,8 @@ another, which is the property this needs — a cancelled required check on `dev
 from a real defect, and that evidence binds an integration commit nothing else re-measures.
 
 **Amendment (2026-10-03) — one SonarCloud analysis per pull request at a time.** Each job above
-measures inside its own run except the scanner, which writes to state both classes share: it files
+measures inside its own run except the scanner, which writes to state every run of the pull request
+shares: it files
 its report under the SonarCloud pull request, and SonarCloud refuses a report whose analysis is
 older than one it has already processed for that pull request. The refused analysis fails its run's
 `Coverage and SonarCloud` job and leaves the head a `SonarCloud Code Analysis` check that ends
@@ -203,10 +204,8 @@ their analysis dates and none is refused for being older. The key is the pull re
 head: a superseded run's scan files under the same SonarCloud pull request and could get the current
 head's report refused just as well. Nothing is cancelled by this group, because the waiting run
 still owes its own complete verdict — the property the first paragraph of this decision exists to
-keep. GitHub's default single pending slot is enough by construction: each workflow-level group
-holds one live run per pull request, so at most two of these jobs ever compete. A third
-workflow-level class would let GitHub cancel the older of two pending jobs, and it fails the pin in
-`scripts/__tests__/dev-quality-workflows.test.mjs`. A run that is not a pull request keeps a group
+keep. GitHub's default single pending slot is enough by construction: the workflow-level group
+holds one live run per pull request, so at most two of these jobs ever compete. A run that is not a pull request keeps a group
 of one, `ci-sonar-<run_id>`, for the reason the previous paragraph gives.
 
 ## Consequences
@@ -250,9 +249,8 @@ workflow is scheduled to be edited by two further children of the same epic, so 
 need re-verifying — which is the documented, intended failure mode, not a regression.
 
 Serializing the scan (D5, 2026-10-03) costs waiting, not evidence. The run whose `coverage-sonar`
-queues second reports up to one scan (about ten minutes) later, and a metadata run on a superseded
-head can hold the slot that long ahead of the new head's code-head run. A body edit still scans the
-unchanged bytes a second time; that scan can no longer get the first one refused.
+queues second reports up to one scan (about ten minutes) later. Since 2026-12-22 an edit starts no CI
+run and no scan, so only the runs of two heads can still meet here.
 
 ## Alternatives rejected
 

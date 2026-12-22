@@ -4,6 +4,7 @@
     "observed": "2026-07-25",
     "note": "Job and annotation payloads verbatim from the 2026-07-25 incident run; only the run envelope's workflow file path is rewritten to an allowlisted lane, because the observed incident run was in a lane that is deliberately excluded. This is the re-run-eligible witness."
   },
+  "isCurrent": true,
   "run": {
     "id": 30157827347,
     "path": ".github/workflows/ci.yml",

@@ -25,13 +25,22 @@ function baseChange(event = "base_ref_changed", createdAt = CHANGED) {
 }
 
 /** Answers the two lookups the check makes and records every requested path. */
-function github({ base = "dev", events = [], runs = [{ created_at: BEFORE }], pages } = {}) {
+function github({
+  base = "dev",
+  events = [],
+  runs = [{ created_at: BEFORE }],
+  pages,
+  pulls = [{ number: 7, head: { sha: HEAD } }],
+} = {}) {
   const paths = [];
   const runGh = (args) => {
     const path = args[1];
     paths.push(path);
     if (path === "repos/owner/repo/pulls/7") {
       return { status: 0, stdout: JSON.stringify({ base: { ref: base } }) };
+    }
+    if (path === `repos/owner/repo/commits/${HEAD}/pulls?per_page=100`) {
+      return { status: 0, stdout: JSON.stringify(pulls) };
     }
     const page = Number(new globalThis.URLSearchParams(path.split("?")[1]).get("page") ?? "1");
     const value = path.includes("/actions/workflows/ci.yml/runs?")
@@ -97,6 +106,18 @@ describe("staleBaseProblem", () => {
     },
   );
 
+  // GitHub files the CI run of every pull request on one head under the same commit.
+  it("takes no CI run for its own while another pull request has the same head", () => {
+    const answers = { events: [baseChange()], runs: [{ created_at: AFTER }] };
+    const verdict = (pulls) =>
+      staleBaseProblem(edit(), REPOSITORY, github({ ...answers, pulls }).runGh);
+    const own = { number: 7, head: { sha: HEAD } };
+    expect(verdict([own, { number: 8, head: { sha: "b".repeat(40) } }])).toBeUndefined();
+    expect(verdict([own, { number: 8, state: "closed", head: { sha: HEAD } }])).toContain(
+      "another pull request has the same head",
+    );
+  });
+
   it("judges the newest of several base changes", () => {
     const events = [baseChange("base_ref_changed", AFTER), baseChange("base_ref_changed", BEFORE)];
     const { runGh } = github({ events, runs: [{ created_at: CHANGED }] });
@@ -138,6 +159,7 @@ describe("staleBaseProblem", () => {
   it.each([
     ["an event list that is no list", { events: {} }],
     ["a base change without a time", { events: [{ event: "base_ref_changed" }] }],
+    ["a pull list that is no list", { events: [baseChange()], pulls: {} }],
     ["a run list that is no list", { events: [baseChange()], runs: null }],
     ["a run without a time", { events: [baseChange()], runs: [{}] }],
   ])("throws on %s", (_description, answers) => {

@@ -10,6 +10,7 @@ const REPOSITORY = "oscharko-dev/Keiko";
 const env = {
   GITHUB_REF_NAME: "v1.7.2",
   GITHUB_REPOSITORY: REPOSITORY,
+  GITHUB_RUN_ATTEMPT: "1",
   GITHUB_RUN_ID: "50815635362",
   GITHUB_SHA: SHA,
   PORTABLE_ASSETS_RUN_ID: "50807082260",
@@ -52,6 +53,7 @@ describe("report-release-timing", () => {
 
   it.each([
     ["a missing build id", { PORTABLE_ASSETS_RUN_ID: "" }, now, /stable tag build is missing/u],
+    ["a repeated publish", { GITHUB_RUN_ATTEMPT: "2" }, now, /only the first attempt/u],
     ["a malformed commit", { GITHUB_SHA: "dev" }, now, /release commit is missing or malformed/u],
     ["a clock before the publish", {}, "2026-12-21T13:00:00Z", /no usable start and end/u],
     ["an unreadable clock", {}, "later", /no usable start and end/u],

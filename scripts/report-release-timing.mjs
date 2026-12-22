@@ -28,8 +28,18 @@ function minutes(from, to, phase) {
   return Math.round(elapsed / 60_000);
 }
 
+/**
+ * A later attempt may find the version already on npm, and then the time until now measures the wait
+ * for the person who started it.
+ */
+function requireFirstAttempt(env) {
+  if (env.GITHUB_RUN_ATTEMPT !== "1")
+    throw new Error("only the first attempt of a publish is a measurement");
+}
+
 /** Returns the report line; `now` is the moment npm was seen to serve the version. */
 export function releaseTiming({ env, now, runGh }) {
+  requireFirstAttempt(env);
   const repository = env.GITHUB_REPOSITORY;
   const sha = requireMatch(env.GITHUB_SHA, COMMIT_SHA, "the release commit");
   const readRun = (id, label) =>

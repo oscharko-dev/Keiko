@@ -488,8 +488,9 @@ describe("a run that a newer one replaced", () => {
   own.head_repository = { full_name: "o/r" };
 
   // Answers the REST reads of the production collector; an unexpected path fails the test.
-  function observe({ run = {}, pulls = [pull], runs, jobs = ciRunnerNotAcquired.jobs } = {}) {
+  function observe({ run = {}, pulls = [pull], runs, jobs = ciRunnerNotAcquired.jobs, now } = {}) {
     const observed = { ...own, ...run };
+    let reads = 0;
     const request = vi.fn((path) => {
       if (path.includes("/annotations?")) {
         const id = /check-runs\/(\d+)\//u.exec(path)[1];
@@ -499,7 +500,8 @@ describe("a run that a newer one replaced", () => {
       if (path.endsWith("/pulls?per_page=100")) return pulls;
       if (path.includes("/actions/workflows/")) return { workflow_runs: runs ?? [observed] };
       expect(path).toBe(`repos/o/r/actions/runs/${String(own.id)}`);
-      return observed;
+      reads += 1;
+      return reads === 1 ? observed : { ...observed, ...now };
     });
     const decision = classifyRun(collectObservation(own.id, { repository: "o/r", request }));
     return { decision, paths: request.mock.calls.map(([path]) => path) };
@@ -550,6 +552,17 @@ describe("a run that a newer one replaced", () => {
     }
   });
 
+  // A person can act while the observer still reads jobs and annotations.
+  it.each([
+    ["re-ran it", { run_attempt: 2, status: "queued", conclusion: null }],
+    ["re-ran it and cancelled that attempt", { run_attempt: 2, conclusion: "cancelled" }],
+  ])("does not act on a run after somebody %s", (_label, now) => {
+    for (const run of [{}, { event: "push", head_branch: "dev" }]) {
+      expect(observe({ run }).decision.classification).toBe(CLASSIFICATION.infra);
+      expect(observe({ run, now }).decision.classification).toBe(CLASSIFICATION.superseded);
+    }
+  });
+
   it("does not repeat a tag build after the tag was moved, and looks no pull request up for it", () => {
     const run = {
       path: ".github/workflows/portable-assets.yml",
@@ -575,6 +588,13 @@ describe("a run that a newer one replaced", () => {
       expect(paths.some((path) => /\/pulls|\/workflows\//u.test(path))).toBe(false);
     }
   });
+});
+
+it("never re-runs what somebody dispatched, on any lane", () => {
+  for (const path of RERUN_ELIGIBLE_WORKFLOW_PATHS) {
+    const dispatched = withRun(ciRunnerNotAcquired, { path, event: "workflow_dispatch" });
+    expect(classifyRun(dispatched).classification).toBe(CLASSIFICATION.excludedLane);
+  }
 });
 
 describe("the stable tag build", () => {
