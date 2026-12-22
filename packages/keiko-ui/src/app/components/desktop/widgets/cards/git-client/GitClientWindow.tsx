@@ -1323,6 +1323,13 @@ function supersedeGitRead(ref: RefObject<AbortController | null>): AbortSignal {
   return controller.signal;
 }
 
+// A refresh keeps the last good answer on screen, never a failed one: without its error that would
+// read as a settled "unavailable" while Keiko is reading again.
+function readAgain<T>(current: GitReadState<T>): GitReadState<T> {
+  const response = current.error === null ? current.response : null;
+  return { ...current, response, loading: true, error: null };
+}
+
 function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
   const { client, selectedPath, spec, optionalT, redemptions, statusRevision, onLoaded } = input;
   const { takePrefetched } = input;
@@ -1342,14 +1349,7 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
       const retryCorrelationId = manualRetry
         ? mintGitReadRetryAttempt(spec.operation, sequence, retryAttemptsRef.current)
         : undefined;
-      // A refresh keeps the last good answer on screen, never a failed one: without its error that
-      // would read as a settled "unavailable" while Keiko is reading again.
-      setState((current) => ({
-        ...current,
-        response: current.error === null ? current.response : null,
-        loading: true,
-        error: null,
-      }));
+      setState(readAgain);
       const args: GitReadSettleArgs<T> = {
         spec,
         selectedPath,
