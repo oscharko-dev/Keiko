@@ -3630,6 +3630,7 @@
     "keiko-ui/app/components/desktop/widgets/coding-workbench/codingWorkbenchToolSubject",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/jiraIssueReference",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useActiveRunConflictNotice",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/useBoundSummaryDraft",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useChangesSplit",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useCodingTaskSession",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useCodingWorkbenchAttachments",
