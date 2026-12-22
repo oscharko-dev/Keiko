@@ -339,7 +339,7 @@ describe("responding and resuming", () => {
       { ...RUN, correlationId: "corr-repeat-0001", parentCorrelationId: "corr-turn-0002" },
       GUIDE,
     );
-    // An end of the run without a parent of its own joins the asking call.
+    // The request is settled, so ending the run is a line about the run only, with no request.
     await owner.endRun({ ...RUN, correlationId: "corr-end-0001" });
     expect(
       log.lines.map((line) => [line.extra?.phase, line.correlationId, line.parentCorrelationId]),
@@ -351,6 +351,40 @@ describe("responding and resuming", () => {
       ["run-ended", "corr-end-0001", undefined],
     ]);
   });
+
+  it.each([
+    ["with its own parent", "corr-turn-0009", "corr-turn-0009"],
+    ["without a parent, joining the asking call", undefined, RUN.correlationId],
+  ] as const)(
+    "gives the lines of a run change about an open request a parent %s",
+    async (_label, ownParent, expectedParent) => {
+      for (const change of ["stopAsking", "endRun"] as const) {
+        const { owner, log, channel } = ownerFixture();
+        await askPending(owner, GUIDE);
+        channel.failWithdrawWith = new Error("gone");
+        const context = {
+          ...RUN,
+          correlationId: "corr-change-0001",
+          ...(ownParent === undefined ? {} : { parentCorrelationId: ownParent }),
+        };
+        await owner[change](context);
+        const phase = change === "stopAsking" ? "declined" : "run-ended";
+        expect(
+          log.lines
+            .slice(1)
+            .map((line) => [
+              line.extra?.phase ?? line.extra?.failureKind,
+              line.correlationId,
+              line.parentCorrelationId,
+              line.extra?.requestId,
+            ]),
+        ).toEqual([
+          [phase, "corr-change-0001", expectedParent, "ask-request-1"],
+          ["channel-withdraw", "corr-change-0001", expectedParent, "ask-request-1"],
+        ]);
+      }
+    },
+  );
 
   it("never turns a free-text yes to needs_permission into consent", async () => {
     const { owner } = ownerFixture();

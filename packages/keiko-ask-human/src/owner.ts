@@ -252,7 +252,7 @@ function storeFailureKind(error: unknown): "store-read" | "store-write" {
  */
 async function guarded<T>(
   deps: Deps,
-  scope: AskHumanLogScope,
+  scopeOrReader: AskHumanLogScope | (() => AskHumanLogScope),
   path: "call" | "resume",
   work: () => Promise<T>,
 ): Promise<T> {
@@ -260,6 +260,8 @@ async function guarded<T>(
     return await work();
   } catch (error: unknown) {
     if (error instanceof AskHumanUnavailableError) throw error;
+    // A call that has matched its request logs the failure on that request's lines.
+    const scope = typeof scopeOrReader === "function" ? scopeOrReader() : scopeOrReader;
     if (error instanceof AskHumanContentionError) {
       recordAskHumanFailure(deps.log, scope, "store-contention", error);
       throw error;
@@ -683,32 +685,42 @@ async function respond(
   raw: unknown,
 ): Promise<AskHumanRespondOutcome> {
   let prepared: Preparation | undefined;
+  // Only the target's correlation: a target carries no parent of its own.
+  const call: LineCall = { correlationId: target.correlationId };
   const scope = { surface: target.surface, correlationId: target.correlationId };
-  return guarded(deps, scope, "call", () =>
-    retrying(async () => {
-      const record = await deps.store.readRequest(target.requestId);
-      // An unknown id is never logged: it is caller-chosen text, not a request of this store.
-      if (record?.surface !== target.surface)
-        return refusedResponse(deps, scope, "unknown_request");
-      const lineScope = recordScope(record, target);
-      if (record.settlement !== undefined) {
-        return refusedResponse(deps, lineScope, "already_settled");
-      }
-      prepared ??= prepareSettlement(deps, record, raw);
-      if (prepared.ok) return settleRecord(deps, record, prepared.value, target);
-      if (prepared.reason === "invalid_response") {
-        return refusedResponse(deps, lineScope, "invalid_response");
-      }
-      recordAskHumanFailure(deps.log, lineScope, "material-rejected");
-      return refusalOutcome(prepared.reason);
-    }),
+  let failureScope: AskHumanLogScope = scope;
+  return guarded(
+    deps,
+    () => failureScope,
+    "call",
+    () =>
+      retrying(async () => {
+        const record = await deps.store.readRequest(target.requestId);
+        // An unknown id is never logged: it is caller-chosen text, not a request of this store.
+        if (record?.surface !== target.surface)
+          return refusedResponse(deps, scope, "unknown_request");
+        const lineScope = recordScope(record, call);
+        failureScope = lineScope;
+        if (record.settlement !== undefined) {
+          return refusedResponse(deps, lineScope, "already_settled");
+        }
+        prepared ??= prepareSettlement(deps, record, raw);
+        if (prepared.ok) return settleRecord(deps, record, prepared.value, call);
+        if (prepared.reason === "invalid_response") {
+          return refusedResponse(deps, lineScope, "invalid_response");
+        }
+        recordAskHumanFailure(deps.log, lineScope, "material-rejected");
+        return refusalOutcome(prepared.reason);
+      }),
   );
 }
 
 async function claimResume(
   deps: Deps,
   target: AskHumanRequestTarget,
+  matched: { scope: AskHumanLogScope },
 ): Promise<Attempt<AskHumanResumption>> {
+  const call: LineCall = { correlationId: target.correlationId };
   const record = await deps.store.readRequest(target.requestId);
   if (record?.surface !== target.surface) {
     recordAskHumanRequest(
@@ -719,8 +731,9 @@ async function claimResume(
     );
     return { resumed: false, result: { status: "unknown_request", requestId: target.requestId } };
   }
+  matched.scope = recordScope(record, call);
   if (record.settlement === undefined) {
-    if (record.presentation === "pending") await presentRecord(deps, record, target);
+    if (record.presentation === "pending") await presentRecord(deps, record, call);
     return { resumed: false, result: { status: "pending", requestId: record.requestId } };
   }
   const result = settledResult(record, record.settlement);
@@ -734,15 +747,20 @@ async function claimResume(
     ],
   });
   if (outcome === "conflict") return CONFLICT;
-  recordAskHumanRequest(deps.log, recordScope(record, target), "resumed", {
+  recordAskHumanRequest(deps.log, matched.scope, "resumed", {
     waitMs: Math.max(0, record.settlement.settledAt - record.createdAt),
   });
   return { resumed: true, result };
 }
 
 function resume(deps: Deps, target: AskHumanRequestTarget): Promise<AskHumanResumption> {
-  const scope = { surface: target.surface, correlationId: target.correlationId };
-  return guarded(deps, scope, "resume", () => retrying(() => claimResume(deps, target)));
+  const matched = { scope: { surface: target.surface, correlationId: target.correlationId } };
+  return guarded(
+    deps,
+    () => matched.scope,
+    "resume",
+    () => retrying(() => claimResume(deps, target, matched)),
+  );
 }
 
 type RunClosure =

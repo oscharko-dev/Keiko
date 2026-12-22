@@ -167,7 +167,13 @@ describe("ask-human.request.failed lines", () => {
       (text) => expectActivityLogProof("ask-human.request.failed.store-write", text),
       failureLine(log.lines, "store-write"),
     );
-    expect(record).toMatchObject({ errorKind: "write-failed", correlationId: "corr-target-0001" });
+    // The failure joins the request it happened on and the turn that asked.
+    expect(record).toMatchObject({
+      errorKind: "write-failed",
+      correlationId: "corr-target-0001",
+      parentCorrelationId: RUN.correlationId,
+      requestId: asked.requestId,
+    });
     expect(JSON.stringify(record)).not.toContain("clock gone");
   });
 
@@ -240,6 +246,33 @@ describe("ask-human.request.failed lines", () => {
       failureLine(log.lines, "resume"),
     );
     expect(record).toMatchObject({ correlationId: "corr-target-0001", errorKind: "unavailable" });
+  });
+
+  it("resume: a failure after the request matched is logged on that request's lines", async () => {
+    const inner = createInMemoryAskHumanStore();
+    let failCommits = false;
+    const store: AskHumanStore = {
+      ...inner,
+      commit: (change) =>
+        failCommits ? Promise.reject(new Error("claim failed")) : inner.commit(change),
+    };
+    const { owner, log } = ownerFixture({ store });
+    await owner.ask(RUN, GUIDE);
+    await owner.respond(target("ask-request-1"), { action: "dismiss" });
+    failCommits = true;
+    await expect(owner.resume(target("ask-request-1"))).rejects.toBeInstanceOf(
+      AskHumanUnavailableError,
+    );
+    const record = persisted(
+      (text) => expectActivityLogProof("ask-human.request.failed.resume", text),
+      failureLine(log.lines, "resume"),
+    );
+    expect(record).toMatchObject({
+      correlationId: "corr-target-0001",
+      parentCorrelationId: RUN.correlationId,
+      requestId: "ask-request-1",
+      errorKind: "unavailable",
+    });
   });
 
   it("material-rejected: a too-large material keeps the request open and logs only counts", async () => {

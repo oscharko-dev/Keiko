@@ -166,10 +166,12 @@ an unknown request. A line's correlation id is always the call that writes it, a
 that call's own parent, so every line of a turn stays in the turn's closure. A call about a request
 that another call asked and that has no parent of its own (respond, resume, recover, or a run change
 outside a turn) takes the asking call's correlation id as parent, so the request's later lines join
-the turn that asked. `requestId` joins every line of one request. A failing log sink never fails the
-request; the loss is counted as `port-sink-failed`. A hostile error only shortens the cause chain;
-the failure line is still written. The failure class `ask-human-request` binds both operations, and
-a fault-injection test proves each failure kind with a persisted line.
+the turn that asked. The asking call, recognised by its correlation id, keeps the parent stored with
+the request. A failure of a call that has matched its request is logged on that request's lines;
+`requestId` joins every line of one request. A failing log sink never fails the request; the loss is
+counted as `port-sink-failed`. A hostile error only shortens the cause chain; the failure line is
+still written. The failure class `ask-human-request` binds both operations, and a fault-injection
+test proves each failure kind with a persisted line.
 
 The `requestDigest` is an unsalted SHA-256 of the normalized call. It joins the lines of one
 request and must stay stable across processes, so it is not salted; it is a digest, never text.
