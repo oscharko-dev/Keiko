@@ -110,10 +110,12 @@ function loadPdfJs(): Promise<PdfJsModule> {
   // those host APIs before parsing a tiny PDF and proves that this is executable compatibility,
   // not merely a source-path assertion.
   pdfJsModulePromise ??= import("pdfjs-dist/legacy/build/pdf.mjs").then((pdfjs) => {
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-      "pdfjs-dist/legacy/build/pdf.worker.mjs",
-      import.meta.url,
-    ).toString();
+    const worker = new URL("pdfjs-dist/legacy/build/pdf.worker.mjs", import.meta.url);
+    // Up to 1.7.2 Keiko served this file with a type no browser runs, and its service worker keeps
+    // that answer (`public/sw.js`, cache first). The file name comes from the unchanged content, so
+    // only another address makes such a browser ask again (#4905).
+    worker.searchParams.set("type", "module");
+    pdfjs.GlobalWorkerOptions.workerSrc = worker.toString();
     return pdfjs;
   });
   return pdfJsModulePromise;
