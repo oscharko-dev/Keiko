@@ -39,10 +39,11 @@ the code and update the affected ADR sections together. Do not preserve a defect
 ADR recorded it, and do not create a new ADR merely to correct existing text.
 
 No change is pushed before a reviewer who did not write it has checked it against the whole system,
-not only the diff. Hard blockers are fixed before the push; every other finding goes, with a
-severity, into the day's `Review follow-ups YYYY-MM-DD` issue, and each push gets a review note on
-its pull request. Development sprints alternate with consolidation periods in which the team works
-off those follow-ups. [AGENTS.md §11](AGENTS.md) is the authoritative text of these rules.
+not only the diff. Hard blockers and every confirmed defect the change itself introduces are fixed
+before the push; every other finding goes, with a severity, into the day's `Review follow-ups
+YYYY-MM-DD` issue, and each push gets a review note on its pull request. Development sprints
+alternate with consolidation periods in which the team works off those follow-ups. [AGENTS.md
+§11](AGENTS.md) is the authoritative text of these rules.
 
 ## Small, verifiable changes
 
