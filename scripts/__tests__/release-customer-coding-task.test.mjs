@@ -15,6 +15,11 @@ import {
 } from "../testing/release-lab/customer-coding-task.mjs";
 
 const RED = { status: "failed", reasonCode: "VERIFICATION_FAILED" };
+// As the installed product answers a refused edit: the code stands only in the evidence.
+const refusedEdit = (code) => ({
+  status: "failed",
+  evidence: [{ kind: "governed-delegate", code }],
+});
 const GREEN = { status: "completed", verification: {} };
 const SOURCE = "src/sum.js";
 const READ_OR_EDITED = { status: "completed", read: { digest: "a".repeat(64) } };
@@ -28,10 +33,9 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function applyChangeset({ edits, renames, deletions, files }) {
-  if (files.some(({ file }) => file.startsWith(".git/")))
-    return { status: "failed", reasonCode: "OUT_OF_SCOPE" };
+  if (files.some(({ file }) => file.startsWith(".git/"))) return refusedEdit("OUT_OF_SCOPE");
   if (files.some(({ expectedContentHash }) => expectedContentHash === "0".repeat(64)))
-    return { status: "failed", reasonCode: "CONTENT_HASH_MISMATCH" };
+    return refusedEdit("CONTENT_HASH_MISMATCH");
   for (const { from, to } of renames) renameSync(join(root, from), join(root, to));
   for (const file of deletions) rmSync(join(root, file));
   for (const { file, oldString, newString } of edits) {
@@ -105,15 +109,15 @@ describe("customer coding task", () => {
   });
 
   it.each([
-    ["reads-refused", 1, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
-    ["edits-refused", 2, { status: "failed", reasonCode: "INVALID_EDITS" }],
+    ["reads-refused", 1, refusedEdit("OUT_OF_SCOPE")],
+    ["edits-refused", 2, refusedEdit("INVALID_EDITS")],
     ["edits-refused", 3, { status: "denied" }],
     ["checks-unavailable", 8, { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" }],
     // A first test run that passes proves no red test, so it is no usable evidence either.
     ["checks-unavailable", 8, GREEN],
     ["wrong-edit-accepted", 4, { status: "completed" }],
     // Refused for another reason: the check for changed files was not the one that answered.
-    ["edit-refusal-unclear", 4, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
+    ["edit-refusal-unclear", 4, refusedEdit("OUT_OF_SCOPE")],
     ["wrong-edit-accepted", 5, { status: "completed" }],
     ["edit-refusal-unclear", 5, undefined],
     // Said to be done, but the disk did not change.
@@ -184,8 +188,8 @@ describe("customer coding task", () => {
   });
 
   it.each([
-    ["src/sum.js", 4, { status: "failed", reasonCode: "CONTENT_HASH_MISMATCH" }],
-    [".git/keiko-lab", 5, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
+    ["src/sum.js", 4, refusedEdit("CONTENT_HASH_MISMATCH")],
+    [".git/keiko-lab", 5, refusedEdit("OUT_OF_SCOPE")],
   ])("does not believe a refusal that still wrote %s", (file, at, refusal) => {
     const { results, calls } = drive((call, count) => {
       if (count !== at) return applyCall(call, realTests);

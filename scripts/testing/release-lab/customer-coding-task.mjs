@@ -324,10 +324,16 @@ function rightAnswer({ proves, refusal }, result, reason) {
   return refusal === "any" || reason === refusal;
 }
 
+/** A refused edit names its code only in the evidence, a verification in both places. */
+function resultCode(result) {
+  const evidence = Array.isArray(result?.evidence) ? result.evidence : [];
+  return closedCode(result?.reasonCode ?? evidence.find((entry) => entry?.code)?.code);
+}
+
 function governedOutcome(step, result, root) {
   const { proves, left } = step;
   const status = closedCode(result?.status) ?? "unreadable";
-  const reason = closedCode(result?.reasonCode);
+  const reason = resultCode(result);
   const disk = left === undefined || left(root);
   const usable = rightAnswer(step, result, reason) && disk;
   return {
