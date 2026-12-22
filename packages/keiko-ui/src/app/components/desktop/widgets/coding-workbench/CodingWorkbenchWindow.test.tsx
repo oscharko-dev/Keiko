@@ -521,6 +521,23 @@ function liveState(
   };
 }
 
+function runStatusEvent(
+  runId: string,
+  state: CodingWorkbenchRuntimeStateName,
+  revision: number,
+): CodingWorkbenchRuntimeSseEvent {
+  return {
+    schemaVersion: "1",
+    cursor: String(revision),
+    sequence: revision,
+    occurredAt: AT,
+    kind: "status",
+    runId,
+    state,
+    revision,
+  };
+}
+
 function scriptTrustPausedState(
   overrides: Partial<CodingWorkbenchRuntimeSnapshot> = {},
 ): CodingWorkbenchRuntimeState {
@@ -4545,6 +4562,192 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.queryByText(/Approval is unavailable|Approval stays unavailable/u)).toBeNull();
   });
 
+  describe("expired run decisions", () => {
+    const notice = "This approval request has expired.";
+    function windows(): ReactElement {
+      return (
+        <>
+          <WorkbenchSlotProvider slot={0}>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </WorkbenchSlotProvider>
+          <WorkbenchSlotProvider slot={1}>
+            <CodingWorkbenchWindow selectedRoot="/repo" windowFrontmost={false} />
+          </WorkbenchSlotProvider>
+        </>
+      );
+    }
+    function show(state: CodingWorkbenchRuntimeState): void {
+      runtimeHookMock.mockReturnValue({ state, actions: actions() });
+    }
+    it.each(["failed", "cancelled", "succeeded", "taken-over"] as const)(
+      "replaces the open request in both windows after a %s status",
+      (end) => {
+        const waiting = nativeAskState("shell");
+        show(waiting);
+        const view = render(windows());
+        expect(screen.getAllByRole("button", { name: "Approve once" })).toHaveLength(2);
+        show(
+          codingWorkbenchRuntimeReducer(waiting, {
+            kind: "events-received",
+            events: [runStatusEvent("run-1", end, 3)],
+          }),
+        );
+        view.rerender(windows());
+        expect(screen.queryAllByRole("button", { name: "Approve once" })).toHaveLength(0);
+        expect(screen.getAllByText(notice)).toHaveLength(2);
+        show(nativeAskState("shell", "next-request"));
+        view.rerender(windows());
+        expect(screen.queryByText(notice)).toBeNull();
+      },
+    );
+
+    it.each(["stopping", "recovery-required"] as const)(
+      "expires the hold on %s and keeps it with the original run",
+      (state) => {
+        show(nativeAskState("shell"));
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-1", state, revision: 2 }),
+            },
+          }),
+        );
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.getByText(notice)).toHaveAttribute("role", "status");
+        expect(editorBridgeHookMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ active: false }),
+        );
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-2", state: "failed", revision: 3 }),
+            },
+          }),
+        );
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.queryByText(notice)).toBeNull();
+      },
+    );
+
+    it("keeps an expiry visible when only the final snapshot is available", () => {
+      show(nativeAskState("shell"));
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        liveState({
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({ runId: "run-1", state: "failed", revision: 2 }),
+          },
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByText(notice)).toBeInTheDocument();
+    });
+
+    it("does not expire a decision settled in another window just before the run ended", () => {
+      const waiting = nativeAskState("shell");
+      show(waiting);
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        codingWorkbenchRuntimeReducer(waiting, {
+          kind: "events-received",
+          events: [runStatusEvent("run-1", "running", 2), runStatusEvent("run-1", "succeeded", 3)],
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByText(notice)).toBeNull();
+    });
+
+    it("does not decide a request based on an earlier run or status", () => {
+      const waiting = nativeAskState("shell");
+      show(waiting);
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        codingWorkbenchRuntimeReducer(waiting, {
+          kind: "events-received",
+          events: [
+            runStatusEvent("run-1", "running", 1),
+            runStatusEvent("run-2", "running", 2),
+            runStatusEvent("run-1", "cancelled", 3),
+          ],
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByText(notice)).toBeInTheDocument();
+    });
+
+    it("asks the person to check files when a closed review has no confirmed result", () => {
+      show(
+        liveState({
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({ runId: "run-1", state: "running", revision: 2 }),
+          },
+        }),
+      );
+      editorBridgeHookMock.mockReturnValue({
+        pendingReview: null,
+        reviewExpired: false,
+        reviewUnconfirmed: true,
+        approve: vi.fn(),
+        deny: vi.fn(),
+        retry: vi.fn(),
+        bridgeUnavailable: false,
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(
+        screen.getByText(
+          "This review is closed. Keiko could not confirm the result. Check the files before asking Keiko to try again.",
+        ),
+      ).toHaveAttribute("role", "status");
+      expect(screen.queryByRole("button", { name: "Reject change" })).toBeNull();
+    });
+
+    it("says that an expired edit needs a file check in German", async () => {
+      await loadLocaleMessages("de");
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      try {
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-1", state: "running", revision: 2 }),
+            },
+          }),
+        );
+        editorBridgeHookMock.mockReturnValue({
+          pendingReview: null,
+          reviewExpired: true,
+          approve: vi.fn(),
+          deny: vi.fn(),
+          retry: vi.fn(),
+          bridgeUnavailable: false,
+        });
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        expect(
+          screen.getByText(
+            "Die Anfrage für diese Dateiänderung ist abgelaufen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+          ),
+        ).toHaveAttribute("role", "status");
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    });
+  });
+
   // #3897 review: request A -> B left the same Approve button mounted, so a keyboard user focused on
   // A's Approve and pressing Enter after B arrived decided B without ever seeing it.
   it("#3897: a new approval request mounts a fresh prompt instead of reusing a focused Approve", () => {
@@ -6935,6 +7138,53 @@ describe("Codex subscription sign-in surface", () => {
 // WORKSPACE_TRUST_REQUIRED (2026-09-05 real run).
 describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
   afterEach(resetClientDiagnosticWriter);
+
+  it.each(["open", "accepted"] as const)(
+    "expires only an open build-file request when the last status arrives (%s)",
+    async (decision) => {
+      const workspace = activeWorkspaceWithBinding(
+        "/repos/keiko",
+        "/state/.keiko/task-workspaces/task-1",
+      );
+      trustStatusMock.mockResolvedValue(trustStatus("/repos/keiko", "trusted"));
+      trustMutateMock.mockResolvedValue(
+        trustStatus("/state/.keiko/task-workspaces/task-1", "trusted"),
+      );
+      const waiting = scriptTrustPausedState();
+      runtimeHookMock.mockReturnValue({ state: waiting, actions: actions() });
+      function windowView(): ReactElement {
+        return (
+          <ActiveWorkspaceProvider value={workspace}>
+            <CodingWorkbenchWindow />
+          </ActiveWorkspaceProvider>
+        );
+      }
+      const view = render(windowView());
+      const allow = await screen.findByRole("button", {
+        name: "Trust this repository's build files",
+      });
+      await waitFor(() => expect(allow).toBeEnabled());
+      if (decision === "accepted") {
+        await userEvent.setup().click(allow);
+        await waitFor(() => expect(allow).not.toBeInTheDocument());
+      }
+      const state = codingWorkbenchRuntimeReducer(waiting, {
+        kind: "events-received",
+        events: [runStatusEvent("run-script-trust", "cancelled", 3)],
+      });
+      runtimeHookMock.mockReturnValue({ state, actions: actions() });
+      view.rerender(windowView());
+      expect(
+        screen.queryByRole("button", { name: "Trust this repository's build files" }),
+      ).toBeNull();
+      const notice = screen.queryByText(
+        "The request to trust build files for this run has expired.",
+      );
+      if (decision === "open") expect(notice).toHaveAttribute("role", "status");
+      else expect(notice).toBeNull();
+      expect(trustMutateMock).toHaveBeenCalledTimes(decision === "open" ? 0 : 1);
+    },
+  );
 
   it("reads and grants a managed task's repository trust rather than its private worktree", async () => {
     const diagnostic = vi.fn();

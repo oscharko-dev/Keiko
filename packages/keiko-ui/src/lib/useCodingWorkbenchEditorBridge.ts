@@ -115,10 +115,12 @@ function decisionRequest(
   };
 }
 
-/** Delivered, or not delivered with the reason why — never a bare boolean that loses the reason. */
+type ReviewNotice = "expired" | "unconfirmed";
+
+/** A closed review cannot be retried, even when its final result was lost. */
 type DecisionOutcome =
-  | { readonly delivered: true }
-  | { readonly delivered: false; readonly failure: CodingWorkbenchDecisionFailure };
+  | { readonly settled: true; readonly notice?: ReviewNotice | undefined }
+  | { readonly settled: false; readonly failure: CodingWorkbenchDecisionFailure };
 
 /** A fetch that never reached the BFF: distinct from a BFF that answered and refused. */
 const DECISION_UNREACHABLE_CODE = "EDITOR_CHANGESET_DECISION_UNREACHABLE";
@@ -134,16 +136,34 @@ function decisionFailure(error: unknown): CodingWorkbenchDecisionFailure {
   return { code: error instanceof TypeError ? DECISION_UNREACHABLE_CODE : DECISION_FAILED_CODE };
 }
 
+function reviewExpired(result: EditorAgentActionResult): boolean {
+  return (
+    result.status === "failed" &&
+    (result.failure?.code === "CANCELLED" || result.failure?.code === "TIMED_OUT")
+  );
+}
+
 async function attemptDecision(
   action: EditorAgentAction,
   status: "succeeded" | "failed",
   message: string | undefined,
 ): Promise<DecisionOutcome> {
   try {
-    await postEditorAgentResultRequest(action, decisionRequest(action, status, message));
-    return { delivered: true };
+    const response = await postEditorAgentResultRequest(
+      action,
+      decisionRequest(action, status, message),
+    );
+    return { settled: true, notice: reviewExpired(response.result) ? "expired" : undefined };
   } catch (error) {
-    return { delivered: false, failure: decisionFailure(error) };
+    // A disconnected lease may reconnect. A review the server already retired cannot.
+    if (
+      error instanceof ApiError &&
+      error.status === 409 &&
+      error.code === "ACTION_RESULT_NOT_PENDING"
+    ) {
+      return { settled: true, notice: "unconfirmed" };
+    }
+    return { settled: false, failure: decisionFailure(error) };
   }
 }
 
@@ -151,13 +171,32 @@ async function submitDecisionWithRetry(
   action: EditorAgentAction,
   status: "succeeded" | "failed",
   message: string | undefined,
+  isCurrent: () => boolean,
   attempt = 0,
 ): Promise<DecisionOutcome> {
   const outcome = await attemptDecision(action, status, message);
   const delay = DECISION_RETRY_DELAYS_MS[attempt];
-  if (outcome.delivered || delay === undefined) return outcome;
+  if (outcome.settled || delay === undefined) return outcome;
+  if (!isCurrent()) return outcome;
   await wait(delay);
-  return submitDecisionWithRetry(action, status, message, attempt + 1);
+  return isCurrent()
+    ? submitDecisionWithRetry(action, status, message, isCurrent, attempt + 1)
+    : outcome;
+}
+
+async function deliverReviewDecision(
+  action: EditorAgentAction,
+  status: "succeeded" | "failed",
+  message: string | undefined,
+  isCurrent: () => boolean,
+  reconnect: () => Promise<void>,
+): Promise<DecisionOutcome> {
+  const submit = (): Promise<DecisionOutcome> =>
+    submitDecisionWithRetry(action, status, message, isCurrent);
+  const outcome = await submit();
+  if (outcome.settled || !isCurrent()) return outcome;
+  await reconnect();
+  return isCurrent() ? submit() : outcome;
 }
 
 // Reconnect delays: long enough for the disabled-effect's cleanup (unsubscribe, close the SSE
@@ -242,6 +281,8 @@ export interface UseCodingWorkbenchEditorBridgeInput {
 
 export interface UseCodingWorkbenchEditorBridgeResult {
   readonly pendingReview: CodingWorkbenchChangesetReview | null;
+  readonly reviewExpired: boolean;
+  readonly reviewUnconfirmed: boolean;
   readonly approve: () => void;
   readonly deny: () => void;
   /** Repeats the last approve/deny decision after a `deliveryFailed` review. */
@@ -253,6 +294,14 @@ export interface UseCodingWorkbenchEditorBridgeResult {
    * body-free notice — never as a silent, indistinguishable-from-idle gap.
    */
   readonly bridgeUnavailable: boolean;
+}
+
+function reviewNotices(
+  closed: { readonly sessionId: string; readonly notice: ReviewNotice } | undefined,
+  sessionId: string,
+): Pick<UseCodingWorkbenchEditorBridgeResult, "reviewExpired" | "reviewUnconfirmed"> {
+  const notice = closed?.sessionId === sessionId ? closed.notice : undefined;
+  return { reviewExpired: notice === "expired", reviewUnconfirmed: notice === "unconfirmed" };
 }
 
 function headlessSnapshot(sessionId: string, root: string): EditorAgentSessionSnapshot {
@@ -326,6 +375,13 @@ export function useCodingWorkbenchEditorBridge(
   const root = useRunLockedRoot({ runId: input.runId, root: input.root, runRoot: input.runRoot });
   const [pending, renderPending] = useState<PendingChangeset | null>(null);
   const pendingRef = useRef<PendingChangeset | null>(null);
+  const [closedReview, setClosedReview] = useState<{
+    readonly sessionId: string;
+    readonly notice: ReviewNotice;
+  }>();
+  // The final status can overtake a decision reply. Hide the controls immediately, then let
+  // that reply distinguish a completed decision from a withdrawn review.
+  const closingDecision = useRef<EditorAgentAction | null>(null);
   // A review, its result and the next review may all arrive before React commits.
   // Clicks and bridge callbacks must see the same latest action in that interval.
   const setPending = useCallback((next: PendingChangeset | null): void => {
@@ -361,6 +417,7 @@ export function useCodingWorkbenchEditorBridge(
 
   const handleApplyChangeset = useCallback(
     (action: EditorAgentAction): void => {
+      if (!active || action.sessionId !== sessionId) return;
       if (action.requiresReview === false) {
         postEditorAgentResult(action, "succeeded");
         return;
@@ -374,6 +431,8 @@ export function useCodingWorkbenchEditorBridge(
         interaction: "changeset-review-prepared",
         fileCount: diff.files.length,
       });
+      setClosedReview(undefined);
+      closingDecision.current = null;
       setPending({
         action,
         diff,
@@ -382,7 +441,7 @@ export function useCodingWorkbenchEditorBridge(
         deliveryFailure: null,
       });
     },
-    [setPending],
+    [active, sessionId, setPending],
   );
 
   const controllers = useMemo<EditorAgentActionControllers>(
@@ -397,23 +456,28 @@ export function useCodingWorkbenchEditorBridge(
     consecutiveFailuresRef.current = 0;
   }, [sessionId]);
 
-  // Lab 2026-09-26: a stopped run kept its change review and "Waiting for your approval" on screen.
-  // The server cancels the queued action and says so on the bridge, and a run that is no longer
-  // live has nothing left to review either, so neither leaves a card behind. Closing the card is
-  // routine, not a failure: the server records how the review settled on the run's own timeline
-  // (`coding-runtime.editor-mutation.settled`), so the card reports nothing (PR #3625 review).
+  // The server records the settlement on the run timeline. Only a structured withdrawal
+  // expires the card. In particular a human rejection also reports a failed action.
   const clearSettledReview = useCallback(
     (result: EditorAgentActionResult): void => {
       const action = pendingRef.current?.action;
       if (action?.actionId !== result.actionId || action.sessionId !== result.sessionId) return;
+      if (reviewExpired(result))
+        setClosedReview({ sessionId: action.sessionId, notice: "expired" });
       setPending(null);
     },
     [setPending],
   );
   useEffect(() => {
-    if (active || pendingRef.current === null) return;
+    const current = pendingRef.current;
+    if (current === null) return;
+    if (current.action.sessionId === sessionId) {
+      if (active) return;
+      if (current.deciding) closingDecision.current = current.action;
+      else setClosedReview({ sessionId, notice: "expired" });
+    }
     setPending(null);
-  }, [active, setPending]);
+  }, [active, sessionId, setPending]);
 
   const workbenchSlot = useWorkbenchSlot();
   const registerSnapshot = useCallback(
@@ -494,16 +558,25 @@ export function useCodingWorkbenchEditorBridge(
       if (current === null || current !== pending || current.deciding) return;
       setPending({ ...current, deciding: true, deliveryFailed: false, deliveryFailure: null });
       void (async () => {
-        let outcome = await submitDecisionWithRetry(current.action, status, message);
-        if (pendingRef.current?.action !== current.action) return;
-        if (!outcome.delivered) {
-          await forceReconnect();
-          if (pendingRef.current?.action !== current.action) return;
-          outcome = await submitDecisionWithRetry(current.action, status, message);
+        const isCurrent = (): boolean => pendingRef.current?.action === current.action;
+        const outcome = await deliverReviewDecision(
+          current.action,
+          status,
+          message,
+          isCurrent,
+          forceReconnect,
+        );
+        const closing = closingDecision.current === current.action;
+        if (!closing && !isCurrent()) return;
+        const notice = outcome.settled ? outcome.notice : "expired";
+        if ((closing || outcome.settled) && notice !== undefined)
+          setClosedReview({ sessionId: current.action.sessionId, notice });
+        if (closing) {
+          closingDecision.current = null;
+          return;
         }
-        if (pendingRef.current?.action !== current.action) return;
         setPending(
-          outcome.delivered
+          outcome.settled
             ? null
             : {
                 ...current,
@@ -525,8 +598,9 @@ export function useCodingWorkbenchEditorBridge(
   }, [decide, pending]);
 
   return {
+    ...reviewNotices(closedReview, sessionId),
     pendingReview:
-      pending === null
+      !active || pending?.action.sessionId !== sessionId
         ? null
         : {
             actionId: pending.action.actionId,

@@ -260,6 +260,7 @@ import {
 } from "./CodingWorkbenchRunMemories";
 import { ResearchGrantChip } from "./CodingWorkbenchResearchGrant";
 import { CodingWorkbenchTrustAffordance } from "./CodingWorkbenchTrustAffordance";
+import { useCodingWorkbenchApprovalExpiry } from "./useCodingWorkbenchApprovalExpiry";
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
 import {
   actionFailureAlert,
@@ -724,7 +725,17 @@ function workbenchRepositoryRoot(
 function runPendingPermission(
   state: CodingWorkbenchRuntimeState,
 ): CodingWorkbenchRuntimePendingPermission | undefined {
-  return state.run.value?.pendingPermission;
+  const run = state.run.value;
+  return run?.state === "awaiting-approval" ? run.pendingPermission : undefined;
+}
+
+// A final status can arrive before the full snapshot. Its retained pause reason no longer
+// authorizes a trust prompt, especially once the header names the current project again.
+function runPauseReason(
+  state: CodingWorkbenchRuntimeState,
+): CodingWorkbenchOperatorDecision | undefined {
+  const run = state.run.value;
+  return run?.state === "paused" ? run.pauseReason : undefined;
 }
 
 /** True when the run's own state (never the live workspace pointer) is active. See `activeRunState`
@@ -2813,7 +2824,8 @@ function WorkbenchHeader({
       <CodingWorkbenchTrustAffordance
         binding={sessionRepositoryTrustBinding(state, runWorkspace, activeWorkspace)}
         runRevision={state.run.value?.revision}
-        pauseReason={state.run.value?.pauseReason}
+        pauseReason={runPauseReason(state)}
+        runState={state}
       />
       <CodingWorkbenchSchedules
         taskId={columns.history.detail?.task.id}
@@ -3095,7 +3107,7 @@ function WorkbenchColumns(
   const editorBridge = useCodingWorkbenchEditorBridge({
     root: liveWorkspaceRoot,
     runId: state.run.value?.runId,
-    active: activeRunState(state.run.value?.state),
+    active: runIsActive && state.run.value?.state !== "stopping",
     runRoot: runBoundRoot,
   });
   // The session stream is a bounded scroll region below the header; a run's newest activity lands
@@ -3255,11 +3267,23 @@ function WorkbenchColumns(
   );
   // #3873: a run restored after a reload keeps its settlement and its captured conversation.
   const timeline = useRestoredRunTimeline(state.events, state.run.value, activity, history.detail);
+  const expiredApproval = useCodingWorkbenchApprovalExpiry(
+    state,
+    runPendingPermission(state) !== undefined,
+  );
+  const approvalNotice = (
+    <ExpiredApprovalNotice
+      expired={expiredApproval}
+      editExpired={editorBridge.reviewExpired}
+      editUnconfirmed={editorBridge.reviewUnconfirmed}
+    />
+  );
   const setupPanel = useRef<HTMLDivElement>(null);
   if (showSetup) {
     return (
       <div className={styles.emptySession} ref={setupPanel} tabIndex={-1}>
         <CodingWorkbenchRunAnnouncement state={state} researchGrant={research.grant} />
+        {approvalNotice}
         <TaskSeedWaitingNotice
           notice={taskSeedWaiting}
           retryRunStatus={retryHandoffRunStatus}
@@ -3337,7 +3361,11 @@ function WorkbenchColumns(
   const showWelcome = welcomeEligible(history, state, {
     activity: activity.feed !== null,
     questions: questions.questions.length > 0,
-    review: editorBridge.pendingReview !== null,
+    review:
+      editorBridge.pendingReview !== null ||
+      editorBridge.reviewExpired ||
+      editorBridge.reviewUnconfirmed ||
+      expiredApproval,
     research: research.grant !== null,
     // An undo the server still offers for a settled run is never hidden behind the welcome.
     revert: revert.revert !== null,
@@ -3436,7 +3464,7 @@ function WorkbenchColumns(
                     editorBridge.pendingReview !== null,
                   )
                 }
-                pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
+                pausedForTrust={runPauseReason(state) === "workspace-script-trust"}
               />
               {/* #4586: a decision sits directly below the row it holds back and above the composer,
                 never at the top of a long stream the person would have to scroll back through. */}
@@ -3448,6 +3476,7 @@ function WorkbenchColumns(
                 research={research}
                 onDecision={followAfter(followNewest, onDecision)}
               />
+              {approvalNotice}
               <ChangesetReviewPanel
                 review={editorBridge.pendingReview}
                 onApprove={followAfter(followNewest, editorBridge.approve)}
@@ -4012,6 +4041,36 @@ function followAfter<A extends readonly unknown[]>(
   };
 }
 
+function ExpiredApprovalNotice({
+  expired,
+  editExpired,
+  editUnconfirmed,
+}: {
+  readonly expired: boolean;
+  readonly editExpired: boolean;
+  readonly editUnconfirmed: boolean;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <>
+      {expired ? (
+        <p role="status" className={styles.helpText}>
+          {t("codingWorkbench.approval.expired")}
+        </p>
+      ) : null}
+      {editExpired || editUnconfirmed ? (
+        <p role="status" className={styles.helpText}>
+          {t(
+            editUnconfirmed
+              ? "codingWorkbench.approval.editUnconfirmed"
+              : "codingWorkbench.approval.editExpired",
+          )}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 function PermissionPrompt({
   state,
   research,
@@ -4022,7 +4081,7 @@ function PermissionPrompt({
   readonly onDecision: (decision: CodingWorkbenchRuntimeApprovalDecision) => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const request = state.run.value?.pendingPermission;
+  const request = runPendingPermission(state);
   // Called before the early return so the hook order is stable; an absent request scopes it to idle.
   const rawApprovalReview = useCodingWorkbenchApprovalReview({
     runId: state.run.value?.runId,

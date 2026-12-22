@@ -490,6 +490,12 @@
           the files before continuing. Distinguish this from a change that never started or a write
           that Keiko restored. Only ask for a decision on an actual pending review.
         </p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          When a run ends, each window that still showed its approval, file change or build-file
+          trust request replaces the controls with a calm message saying that the request expired. A
+          cancelled or timed-out edit also suggests checking the files. A completed decision closes
+          quietly. Project trust stays independent of the run.
+        </p>
       </section>
 
       <!-- 04 COMMANDS -->

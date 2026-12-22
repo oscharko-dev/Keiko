@@ -1125,6 +1125,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.controls.resumeMode.label": "Autonomie beim Fortsetzen",
   "codingWorkbench.controls.resumeMode.help":
     "Setze den Lauf mit dem serverbestätigten aktuellen oder einem strengeren Modus fort. Eine Erweiterung ist nicht verfügbar.",
+  "codingWorkbench.approval.expired": "Diese Freigabeanfrage ist abgelaufen.",
+  "codingWorkbench.approval.editUnconfirmed":
+    "Diese Prüfung ist abgeschlossen. Keiko konnte das Ergebnis nicht bestätigen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+  "codingWorkbench.approval.editExpired":
+    "Die Anfrage für diese Dateiänderung ist abgelaufen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+  "codingWorkbench.trust.expired":
+    "Die Anfrage, den Build-Dateien für diesen Lauf zu vertrauen, ist abgelaufen.",
   "codingWorkbench.approval.eyebrow": "Genehmigung erforderlich",
   "codingWorkbench.approval.details": "Details",
   "codingWorkbench.approval.facts": "Genehmigungsdetails",

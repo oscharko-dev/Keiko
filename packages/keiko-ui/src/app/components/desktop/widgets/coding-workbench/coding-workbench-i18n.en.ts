@@ -1088,6 +1088,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.controls.resumeMode.label": "Resume autonomy",
   "codingWorkbench.controls.resumeMode.help":
     "Resume with the server-confirmed current mode or a stricter mode. Widening is unavailable.",
+  "codingWorkbench.approval.expired": "This approval request has expired.",
+  "codingWorkbench.approval.editUnconfirmed":
+    "This review is closed. Keiko could not confirm the result. Check the files before asking Keiko to try again.",
+  "codingWorkbench.approval.editExpired":
+    "This file change request has expired. Check the files before asking Keiko to try again.",
+  "codingWorkbench.trust.expired": "The request to trust build files for this run has expired.",
   "codingWorkbench.approval.eyebrow": "Approval required",
   "codingWorkbench.approval.details": "Details",
   "codingWorkbench.approval.facts": "Approval facts",
