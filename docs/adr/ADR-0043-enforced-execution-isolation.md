@@ -1517,7 +1517,10 @@ process ID creates no such obligation.
 When Windows denies every process list, the server can observe only the plain child's exit.
 A refusal requires `EACCES` or `EPERM` before process creation or an explicit `AccessDenied`
 from the WMI query. The latter requires a matching sequence, drained pipes and the reader's
-designated exit code within the original deadline. A distinct `root-exited` receipt binds that observation
+designated exit code within the original deadline. When the first reader is conclusively refused,
+the same plain run keeps that decision through Stop. It never respawns a refused reader on a
+poll or spends the shutdown budget asking the same question. A new run checks again.
+A distinct `root-exited` receipt binds that observation
 to the exact revoked run and tree. Stream drain, disposal and authority revocation must still
 complete before release. This result never proves descendant absence. Unobserved children may
 survive. A successful read, another failure, a missing root exit or a known descendant

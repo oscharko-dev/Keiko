@@ -353,6 +353,13 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     clearInterval(this.poll);
     this.sweeping = false;
     await this.polling;
+    // The first reader has already closed with a conclusive refusal. Relaunching it
+    // during Stop can consume both shutdown windows before recording the root exit.
+    if (this.processTableDenied()) {
+      this.stopRootByHandle();
+      this.recordObservation(false, await this.waitForRootExit(), 0);
+      return false;
+    }
     const rootChecked = await this.stopTree();
     const rootEnded = await this.waitForRootExit();
     this.sweeping = true;
@@ -376,7 +383,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private recordObservation(proven: boolean, rootEnded: boolean, killed: number): void {
     // Keep returning false for complete-tree proof. Only this narrower observation may
     // settle the revoked plain runtime when Windows refused every process list.
-    this.rootOnly = !proven && rootEnded && this.confirmedRootOnly();
+    this.rootOnly =
+      !proven && rootEnded && this.rootExit !== undefined && this.processTableDenied();
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
@@ -390,9 +398,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     );
   }
 
-  private confirmedRootOnly(): boolean {
+  private processTableDenied(): boolean {
     return (
-      this.rootExit !== undefined &&
       this.child.pid !== undefined &&
       this.rootCreatedAt === undefined &&
       this.descendants.size === 0 &&
@@ -435,9 +442,12 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private async pollDescendants(): Promise<void> {
     const table = await this.host.listProcesses().catch(() => undefined);
     if (table !== undefined) this.observe(table);
-    // A later poll can try a new reader. During a reap a failed reader invalidates
-    // the whole attempt, including the final absence check.
-    else this.host.releaseProcessTable?.();
+    // Only an inconclusive poll can try a new reader. A failed cleanup read never
+    // establishes absence, even if an earlier snapshot succeeded.
+    else {
+      this.host.releaseProcessTable?.();
+      if (this.processTableDenied()) clearInterval(this.poll);
+    }
   }
 
   private observe(table: readonly UnguardedProcessEntry[]): void {

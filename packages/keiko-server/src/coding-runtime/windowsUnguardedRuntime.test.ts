@@ -1722,6 +1722,49 @@ describe("the production Windows process table", () => {
     },
   );
 
+  it.each([1_000, 11_000])(
+    "does not spend the stop budget restarting denied WMI readers after %i ms",
+    async (elapsed) => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
+      try {
+        let launches = 0;
+        createProcess.mockImplementation(() => {
+          launches++;
+          const reader = new ProcessTableChild(() => {
+            const deny = (): void => {
+              reader.stdout.write("denied 1\r\n");
+            };
+            if (launches === 1) deny();
+            else setTimeout(deny, 6_000);
+          }, 5);
+          return reader;
+        });
+        const os = fakeHost([]);
+        const setup = windowsSetup("spawn-refused", {
+          ...windowsUnguardedProcessHost(),
+          startProcess: (...args) => os.host.startProcess(...args),
+        });
+        const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+        if (!launched?.ok) throw new Error("expected fallback");
+        os.child().stopRoot.mockImplementation(() => {
+          os.child().emit("exit", 0);
+        });
+        await vi.advanceTimersByTimeAsync(elapsed);
+        setup.supervisor.terminate(launched.tree, "graceful");
+        const stopped = setup.supervisor.waitForCompleteTreeExit(launched.tree, 5_000);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect((await stopped).status).toBe("root-exited");
+        expect(launches).toBe(1);
+        expect(os.child().stopRoot).toHaveBeenCalledOnce();
+        expect(proofOf(setup, "runtime.process-guard.unguarded-reap").line).toContain("root-only");
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("limits an explicit WMI refusal to root-only evidence on a plain run", async () => {
     createProcess.mockImplementation(() => {
       const reader = new ProcessTableChild(() => {
