@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
+import { startBusyFolder } from "./busy-folder.mjs";
 import {
   addCodingProject,
   CODING_TASK,
@@ -33,14 +34,17 @@ const WAYS = [
   { name: "publish-ask-first", worktree: true, mode: ASK_FIRST, inWindow: true },
 ];
 
-/** A measurement repeats the first way, because a failure in one of many tasks is still a failure. */
-function waysOf(repeats) {
+/**
+ * A measurement repeats the first way, because a failure in one of many tasks is still a failure.
+ * With a busy folder it repeats both ways in turn, while another program works beside the files.
+ */
+export function waysOf(repeats, busyFolder) {
   if (repeats === undefined) return WAYS;
   if (!/^[1-9][0-9]?$/u.test(repeats)) throw new Error("the number of repeated tasks is invalid");
-  return Array.from({ length: Number(repeats) }, (_, index) => ({
-    ...WAYS[0],
-    name: `${WAYS[0].name}-${String(index + 1)}`,
-  }));
+  return Array.from({ length: Number(repeats) }, (_, index) => {
+    const way = busyFolder ? WAYS[index % WAYS.length] : WAYS[0];
+    return { ...way, name: `${way.name}-${String(index + 1)}`, busyFolder };
+  });
 }
 
 const propose = (name, args) => () => ({ name, arguments: args });
@@ -88,7 +92,7 @@ function deliveryOutcome({ proves, reached }, result) {
 }
 
 /** The coding task, and after its last passing test everything until the change is on the server. */
-export function publishPlan(root) {
+export function publishPlan(root, codingEnded = () => undefined) {
   const coding = codingTaskPlan(root);
   const plan = { coding, results: [], answers: [], next: undefined };
   let step = 0;
@@ -104,6 +108,7 @@ export function publishPlan(root) {
       const call = coding.next(result, request);
       if (call !== undefined || codingTaskVerdict(coding.results, root) !== "task-completed")
         return call;
+      codingEnded();
     } else if (!judge(result) || step === DELIVERY.length) return undefined;
     const { call } = DELIVERY[step];
     step += 1;
@@ -139,23 +144,35 @@ export function publishDefect({ coding, results, state, server, buttons }) {
   return buttonsDefect({ name: "publish" }, buttons);
 }
 
+/** The task in the window, on request with another program beside the files it reads. */
+async function runTask(context, session, way, repository) {
+  let plan;
+  let neighbour;
+  try {
+    const ended = await runWay(context, session, way, {
+      ...{ repository, text: TASK, budgetMs: TASK_MS },
+      plan: (root) => {
+        if (way.busyFolder) neighbour = startBusyFolder(repository, [join(root, "src"), root]);
+        // The change is staged and tested as it stands, so the other program ends before that.
+        return (plan = publishPlan(root, () => void neighbour?.end()));
+      },
+    });
+    if ((await neighbour?.end()) === 0) throw new Error("no other program worked beside the files");
+    return { ...ended, plan };
+  } finally {
+    const made = await neighbour?.end();
+    if (made !== undefined) process.stdout.write(`files made beside the project's: ${made}\n`);
+    for (const result of [...(plan?.coding.results ?? []), ...(plan?.results ?? [])])
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+  }
+}
+
 async function publish(context, session, way, server) {
   const repository = createProject(context, way.name, addCodingProject);
   const { bare, url } = server.share(repository, way.name);
   git(repository, "remote", "set-url", "origin", url);
   const base = git(repository, "rev-parse", "HEAD");
-  let plan;
-  let ended;
-  try {
-    ended = await runWay(context, session, way, {
-      ...{ repository, text: TASK, budgetMs: TASK_MS },
-      plan: (root) => (plan = publishPlan(root)),
-    });
-  } finally {
-    const results = [...(plan?.coding.results ?? []), ...(plan?.results ?? [])];
-    for (const result of results) process.stdout.write(`${JSON.stringify(result)}\n`);
-  }
-  const { root, state, told, buttons } = ended;
+  const { plan, root, state, told, buttons } = await runTask(context, session, way, repository);
   process.stdout.write(`${way.name}: ${told}\n`);
   if (holdsLogin(plan.answers, server.login)) return "login-shown-to-model";
   return publishDefect({
@@ -182,7 +199,10 @@ export async function qualifyPublish(context) {
     signOut = signInToGit(folder, server.login);
     const session = await prepareWorkbench(context);
     const defects = [];
-    const ways = waysOf(process.env.KEIKO_CUSTOMER_REPEATS);
+    const ways = waysOf(
+      process.env.KEIKO_CUSTOMER_REPEATS,
+      process.env.KEIKO_CUSTOMER_BUSY_FOLDER === "1",
+    );
     for (const way of ways) {
       const before = activityLogLines(context.stateDir).length;
       const defect = await publish(context, session, way, server).catch((error) => {

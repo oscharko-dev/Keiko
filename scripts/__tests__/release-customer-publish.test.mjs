@@ -1,6 +1,14 @@
 import { Buffer } from "node:buffer";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +21,9 @@ import {
   publishDefect,
   publishPlan,
   serverDefect,
+  waysOf,
 } from "../testing/release-lab/customer-publish.mjs";
+import { startBusyFolder } from "../testing/release-lab/busy-folder.mjs";
 import { signInToGit, startGitServer } from "../testing/release-lab/git-server.mjs";
 
 const REPAIRED_SOURCE = "export function sum(a, b) {\n  return a + b;\n}\n";
@@ -24,6 +34,41 @@ beforeEach(() => {
 });
 afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
+});
+
+describe("repeating the task", () => {
+  it("runs each way once unless a measurement repeats it", () => {
+    expect(waysOf(undefined, false).map(({ name }) => name)).toEqual([
+      "publish-full-access",
+      "publish-ask-first",
+    ]);
+    const repeated = waysOf("3", false);
+    expect(repeated.map(({ name }) => name)).toEqual([
+      "publish-full-access-1",
+      "publish-full-access-2",
+      "publish-full-access-3",
+    ]);
+    expect(new Set(waysOf("4", true).map(({ mode }) => mode)).size).toBe(2);
+    expect(() => waysOf("0", false)).toThrow("invalid");
+  });
+
+  it("lets another program work beside the project's files and leaves nothing behind", async () => {
+    execFileSync("git", ["init", "-q", folder]);
+    const src = join(folder, "src");
+    mkdirSync(src);
+    writeFileSync(join(src, "sum.js"), "kept");
+    const neighbour = startBusyFolder(folder, [src, folder]);
+    await vi.waitFor(() => {
+      expect(readdirSync(src)).toHaveLength(2);
+    });
+    expect(execFileSync("git", ["status", "--short"], { cwd: folder, encoding: "utf8" })).toBe(
+      "?? src/\n",
+    );
+    expect(await neighbour.end()).toBeGreaterThan(0);
+    expect(await neighbour.end()).toBeGreaterThan(0);
+    expect(readdirSync(src)).toEqual(["sum.js"]);
+    expect(readdirSync(folder).sort()).toEqual([".git", "src"]);
+  });
 });
 
 describe("the end of a coding task", () => {

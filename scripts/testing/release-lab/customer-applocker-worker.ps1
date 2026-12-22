@@ -164,6 +164,7 @@ try {
         $env:KEIKO_CUSTOMER_SHELL = $config.Shell
         $env:KEIKO_CUSTOMER_ANSWER = $config.Answer
         if ($config.Repeats) { $env:KEIKO_CUSTOMER_REPEATS = $config.Repeats }
+        if ($config.BusyFolder) { $env:KEIKO_CUSTOMER_BUSY_FOLDER = '1' }
         if ($config.Answer -eq 'temp-denied') {
             # Programs in the temporary folder may be written and read, but not started. Keiko's supervisor is
             # copied elsewhere; its Node.js for project checks is copied there.

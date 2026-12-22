@@ -31,7 +31,9 @@ param(
     # A measurement without AppLocker: the first tasks in a project with this many installed files.
     [ValidateRange(1, 1000000)][int]$LargeProject,
     # The publish profile as a measurement: its first task this many times on one machine.
-    [ValidateRange(1, 99)][int]$Repeats
+    [ValidateRange(1, 99)][int]$Repeats,
+    # With -Repeats: another program keeps creating and removing files beside the ones Keiko reads.
+    [switch]$BusyFolder
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
@@ -44,6 +46,7 @@ if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no 
 if ($ColdStart -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced)) { throw 'The cold starts are a measurement of their own' }
 if ($LargeProject -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced -or $ColdStart)) { throw 'The large project is a measurement of its own' }
 if ($Repeats -and $CustomerProfile -ne 'windows-publish') { throw 'Only the publish profile repeats its task' }
+if ($BusyFolder -and !$Repeats) { throw 'A busy folder is part of the repeated task' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
@@ -443,7 +446,7 @@ function Install-LabPrerequisites([string]$Sid) {
         ContainerClient = (Join-Path $nodeRoot 'container-client')
         WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
         PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject) { Add-PlainDrive } else { '' })
-        Shell = $labShell; Answer = $Replaced; ColdStart = $ColdStart; LargeProject = $LargeProject; Repeats = $Repeats
+        Shell = $labShell; Answer = $Replaced; ColdStart = $ColdStart; LargeProject = $LargeProject; Repeats = $Repeats; BusyFolder = [bool]$BusyFolder
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }

@@ -53,6 +53,7 @@ on:
           - replaced-programs-other
           - replaced-programs-short
           - publish-repeated
+          - publish-busy-folder
           - cold-starts
           - large-project
         default: all
@@ -392,7 +393,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && inputs.customer_profile != 'publish-repeated' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
     permissions:
       actions: read
       contents: read
@@ -462,7 +463,7 @@ jobs:
   customer-candidate:
     name: Customer environment candidate
     needs: stage-customer-candidate
-    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'publish-repeated' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' }}
+    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' }}
     permissions:
       actions: read
       contents: read
@@ -611,9 +612,9 @@ jobs:
   measure-repeated-publish:
     # The same task many times on each machine, up to its push. A failure that meets one task in
     # a hundred stays unseen in the gate, which runs the task once.
-    name: Repeat the task and its push (machine ${{ matrix.machine }})
+    name: Repeat the task and its push (${{ matrix.machine }})
     needs: stage-customer-candidate
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'publish-repeated' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && startsWith(inputs.customer_profile, 'publish-') && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
     runs-on: windows-2025
     timeout-minutes: 110
     permissions:
@@ -621,7 +622,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2, 3, 4]
+        # The busy folder: another program works beside the files that Keiko reads.
+        machine: ${{ fromJSON(inputs.customer_profile == 'publish-busy-folder' && '["busy folder"]' || '["1","2","3","4"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -650,12 +652,14 @@ jobs:
       - name: Repeat the task as a standard account
         shell: powershell
         env:
+          MACHINE: ${{ matrix.machine }}
           CANDIDATE_SHA256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
           KEIKO_CUSTOMER_BUILD_COMMIT: ${{ needs.stage-customer-candidate.outputs.commit }}
         run: |
           $params = @{
             OutputPath = (Join-Path $env:RUNNER_TEMP 'repeated')
             CustomerProfile = 'windows-publish'; Repeats = 30
+            BusyFolder = $env:MACHINE -eq 'busy folder'
           }
           if ($env:CANDIDATE_SHA256) {
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'

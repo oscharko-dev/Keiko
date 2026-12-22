@@ -78,7 +78,7 @@ function refusedRead({ op, extra = {}, ...line }) {
 
 /**
  * The body-free warnings, errors and refused reads of the case's own server; the job deletes its
- * state. A line that repeats is counted, so that a long case hides none of its first failures.
+ * state. A line that repeats is counted, so that a long case keeps its first failures.
  */
 export function failureTimeline(lines) {
   const counted = new Map();
