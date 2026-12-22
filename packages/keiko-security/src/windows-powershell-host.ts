@@ -21,8 +21,11 @@ export const CONSTRAINED_LANGUAGE_MARKER = "KEIKO_CONSTRAINED_LANGUAGE";
 
 /** Why no program is started now: the last one ended without an answer, or one has yet to answer. */
 export type WindowsHostRefusal = "refused-earlier" | "not-answered-yet";
-/** What became of a watched program: `undefined` when it could not be created or read. */
-export type WindowsHostLateOutcome = "answered" | "ended" | undefined;
+/** What became of a watched program; `failed`: it could not be created or read, or something ended it. */
+export type WindowsHostLateOutcome =
+  | { readonly kind: "answered" }
+  | { readonly kind: "ended"; readonly exitCode?: number }
+  | { readonly kind: "failed"; readonly error?: Error };
 
 const MAX_LATE_OUTPUT_BYTES = 4_096;
 
@@ -51,9 +54,12 @@ export class WindowsPowerShellHost {
     this.ended = false;
   }
 
-  /** Starts one more program that only identifies itself, and leaves it running until it does. */
+  /**
+   * Starts one more program that only identifies itself, and leaves it running until it does. `start`
+   * returns `undefined` when Windows did not create it; that decides nothing.
+   */
   public watch(
-    start: () => ChildProcess,
+    start: () => ChildProcess | undefined,
     settled: (outcome: WindowsHostLateOutcome) => void,
   ): void {
     if (this.answered || this.watching) return;
@@ -61,20 +67,17 @@ export class WindowsPowerShellHost {
     const settle = (outcome: WindowsHostLateOutcome): void => {
       if (!this.watching) return;
       this.watching = false;
-      this.answered ||= outcome === "answered";
-      this.ended ||= outcome === "ended";
+      this.answered ||= outcome.kind === "answered";
+      this.ended ||= outcome.kind === "ended";
       settled(outcome);
     };
-    let child: ChildProcess;
-    try {
-      child = start();
-    } catch {
-      // Creation decides only the call that asked for it.
-      settle(undefined);
+    const child = start();
+    if (child === undefined) {
+      this.watching = false;
       return;
     }
-    child.once("error", () => {
-      settle(undefined);
+    child.once("error", (error) => {
+      settle({ kind: "failed", error });
     });
     this.readLateAnswer(child, settle);
     // Keiko must be able to end while the program is still open.
@@ -91,17 +94,18 @@ export class WindowsPowerShellHost {
       settle(outcome);
       output?.destroy();
     };
-    output?.on("error", () => {
-      finish(undefined);
+    output?.on("error", (error) => {
+      finish({ kind: "failed", error });
     });
     output?.on("data", (chunk: Buffer) => {
       text += chunk.toString("latin1");
       if (text.includes(CONSTRAINED_LANGUAGE_MARKER)) this.constrained = true;
-      if (this.constrained || text.includes(WINDOWS_PROGRAM_STARTED_MARKER)) finish("answered");
-      else if (text.length > MAX_LATE_OUTPUT_BYTES) finish("ended");
+      if (this.constrained || text.includes(WINDOWS_PROGRAM_STARTED_MARKER))
+        finish({ kind: "answered" });
+      else if (text.length > MAX_LATE_OUTPUT_BYTES) finish({ kind: "ended" });
     });
     child.once("close", (code) => {
-      finish(code === null ? undefined : "ended");
+      finish(code === null ? { kind: "failed" } : { kind: "ended", exitCode: code });
     });
     output?.unref?.();
   }
@@ -110,19 +114,10 @@ export class WindowsPowerShellHost {
 let machineHosts = new Map<string, WindowsPowerShellHost>();
 let testHosts = new WeakMap<object, WindowsPowerShellHost>();
 
-// The file behind the path, without its time stamps: a changed date alone is no other program.
-function fileVersion(executable: string): string {
-  const file = statSync(executable, { throwIfNoEntry: false });
-  return file === undefined ? "" : [file.dev, file.ino, file.size].join(":");
-}
-
+// The path and the file behind it, without its time stamps: a changed date alone is no other program.
 function machineKey(executable: string): string {
-  try {
-    return JSON.stringify([executable, fileVersion(executable)]);
-  } catch {
-    // An unreadable file is still one program at one path.
-    return JSON.stringify([executable, ""]);
-  }
+  const file = statSync(executable, { throwIfNoEntry: false });
+  return JSON.stringify([executable, file?.dev, file?.ino, file?.size]);
 }
 
 /** The knowledge about the PowerShell at `executable`; every check of this process shares it. */

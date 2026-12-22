@@ -180,14 +180,26 @@ describe.skipIf(process.platform === "win32")("a program whose child keeps the o
   );
 
   it("keeps an answer that arrived while this process was too busy to read it", async () => {
-    const running = runWindowsProgramCommandAsync(
-      process.execPath,
-      ["-e", "process.stdout.write('ANSWER')"],
-      { ...options, timeout: 100 },
-      signal,
-    );
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_000);
-    await expect(running).resolves.toMatchObject({ stdout: "ANSWER" });
+    const root = await mkdtemp(join(tmpdir(), "keiko-late-output-"));
+    const written = join(root, "written");
+    const program = `process.stdout.write("ANSWER", () => require("node:fs").writeFileSync(process.argv[1], ""))`;
+    const sleep = (ms: number): void => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    };
+    try {
+      const running = runWindowsProgramCommandAsync(
+        process.execPath,
+        ["-e", program, written],
+        { ...options, timeout: 100 },
+        signal,
+      );
+      // Busy until the answer lies in the pipe and the limit has passed, so both are found at once.
+      for (let turn = 0; turn < 1_000 && !existsSync(written); turn += 1) sleep(10);
+      sleep(150);
+      await expect(running).resolves.toMatchObject({ stdout: "ANSWER" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("ends at once when the caller cancels", async () => {

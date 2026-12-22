@@ -154,6 +154,7 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
   // A slow machine and a message window that stays open look the same at the limit of a check.
   describe("a program that is still silent at the limit", () => {
     const WAITING = `note("waiting");
+setTimeout(() => process.exit(3), 30_000).unref();
 const timer = setInterval(() => {
   if (!fs.existsSync(__dirname + "/speak")) return;
   clearInterval(timer);
@@ -211,6 +212,7 @@ const timer = setInterval(() => {
       await rm(join(root, "powershell.exe"));
       watch();
       await settled();
+      expect(events[0]?.extra).toMatchObject({ outcome: "unavailable", failureKind: "ENOENT" });
       expect(windowsPowerShellHost(resolvePowerShell()).refusal).toBeUndefined();
     });
 
@@ -218,7 +220,10 @@ const timer = setInterval(() => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         const outcome = inspect(signal).catch((error: unknown) => error);
-        while (!existsSync(join(root, "calls"))) await setImmediatePromise();
+        const givenUp = performance.now() + 10_000;
+        while (!existsSync(join(root, "calls")) && performance.now() < givenUp) {
+          await setImmediatePromise();
+        }
         vi.advanceTimersByTime(120_000);
         expect(await outcome).toMatchObject({ code: "host-start-timeout" });
       } finally {
@@ -237,11 +242,10 @@ const timer = setInterval(() => {
   });
 
   it("keeps asking a host that answered while another program of it stayed silent", async () => {
-    // The first program answers only once the second one, started beside it, has ended silently.
-    const answers = `if (fs.existsSync(__dirname + "/first")) { fs.writeFileSync(__dirname + "/second", ""); process.exit(0); }
+    // The first program answers only once the silent end of the second one has been judged.
+    const answers = `if (fs.existsSync(__dirname + "/first")) process.exit(0);
 fs.writeFileSync(__dirname + "/first", "");
-while (!fs.existsSync(__dirname + "/second")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+for (let turn = 0; turn < 1000 && !fs.existsSync(__dirname + "/judged"); turn += 1) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
 console.log("KEIKO_CONSTRAINED_LANGUAGE");`;
     const script = join(root, "powershell.exe.cjs");
     await writeFile(script, program(answers));
@@ -254,6 +258,7 @@ console.log("KEIKO_CONSTRAINED_LANGUAGE");`;
     );
     await expect(inspect(signal)).rejects.toMatchObject({ code: "host-ended" });
     await writeFile(script, POWERSHELL);
+    await writeFile(join(root, "judged"), "");
     await slow;
     await expect(inspect(signal)).resolves.toMatchObject({ files: [{ kind: "facts" }] });
   });

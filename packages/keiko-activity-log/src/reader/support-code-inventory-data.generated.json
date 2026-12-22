@@ -2085,6 +2085,7 @@
     "keiko-server/coding-runtime/windowsHelperCopyCustody",
     "keiko-server/coding-runtime/windowsPortableAuthenticode",
     "keiko-server/coding-runtime/windowsProcessTable",
+    "keiko-server/coding-runtime/windowsProcessTableHost",
     "keiko-server/coding-runtime/windowsProgramProbe",
     "keiko-server/coding-runtime/windowsRuntimeReconciliation",
     "keiko-server/coding-runtime/windowsUnguardedRuntime",

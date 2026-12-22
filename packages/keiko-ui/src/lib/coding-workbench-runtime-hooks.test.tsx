@@ -605,6 +605,10 @@ describe("useCodingWorkbenchRuntimeResources runtime and run refresh", () => {
         status: "unavailable",
       }),
     );
+    // Only the first read says that the Workbench was opened.
+    expect(
+      vi.mocked(getCodingWorkbenchRuntimeReadiness).mock.calls.map(([, , opened]) => opened),
+    ).toEqual([true, false]);
   });
 
   // #3632: calls during an in-flight read coalesce into ONE follow-up read after it (never one read

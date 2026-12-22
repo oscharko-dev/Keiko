@@ -168,11 +168,11 @@ function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined
 // The first word of every reply of our own program. A program that ends without one never ran it.
 const OWN_REPLY = /^(?:snapshot|boot|denied) /u;
 
-/** What the callers of one machine's PowerShell learn from each other; see `windowsPowerShellHost`. */
-export interface ProcessTableHost {
-  readonly answered: () => void;
-  readonly endedWithoutAnswer: () => void;
-  readonly stayedSilent: () => void;
+/** What the readers of one run tell about the machine's PowerShell; see `ProcessTableHost`. */
+interface ReaderObserver {
+  answered(): void;
+  endedWithoutAnswer(): void;
+  stayedSilent(): void;
 }
 
 interface Request {
@@ -200,18 +200,20 @@ export class WindowsProcessTable {
   private broken = false;
   /** This side ended the reader first: its end then says nothing about the program. */
   private interrupted = false;
+  /** It wrote something that is not our own reply, and this side ended it for that. */
+  private foreign = false;
   private boot: string | undefined;
 
   private readonly startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams;
   private readonly includeBootTime: boolean;
   private readonly context: RuntimeCleanupContext | undefined;
-  private readonly machine: ProcessTableHost | undefined;
+  private readonly machine: ReaderObserver | undefined;
 
   public constructor(
     startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams,
     includeBootTime: boolean,
     context?: RuntimeCleanupContext,
-    machine?: ProcessTableHost,
+    machine?: ReaderObserver,
   ) {
     this.machine = machine;
     this.startReader = startReader;
@@ -317,15 +319,14 @@ export class WindowsProcessTable {
       // Node closes our end when the program has ended; only a close before that is a broken pipe.
       if (!child.stdin.writableFinished && !exited) fail();
     });
-    child.stderr.on("data", () => {
-      this.stop();
-    });
+    // PowerShell itself reports a failure there; it ran and could not answer.
+    child.stderr.on("data", fail);
     child.stdout.on("data", (chunk: Buffer) => {
       this.receive(chunk);
     });
     child.stdout.once("end", () => {
       if (this.pending?.refused !== true && (!this.pending?.final || !this.pending.rows))
-        this.stop();
+        this.endOfOutput();
     });
     child.once("close", (code) => {
       this.child = undefined;
@@ -333,15 +334,17 @@ export class WindowsProcessTable {
       // Only a full final reply followed by a clean child close proves absence.
       const drained = child.stdout.readableEnded && child.stderr.readableEnded;
       this.closed(code, drained);
-      this.concludeUnidentified();
+      this.concludeUnidentified(code);
     });
     return child;
   }
 
   // The program ended, or was ended for what it wrote, and none of it was our own reply. Application
   // control does that when it starts a message program in PowerShell's place.
-  private concludeUnidentified(): void {
+  private concludeUnidentified(code: number | null): void {
     if (this.identified || this.broken || this.interrupted) return;
+    // Ended by a signal that was not ours: that says nothing about the next start.
+    if (code === null && !this.foreign) return;
     this.denied = true;
     this.machine?.endedWithoutAnswer();
   }
@@ -351,6 +354,12 @@ export class WindowsProcessTable {
     const silent = this.neverAnswered && !this.stopped;
     this.interrupt();
     if (silent) this.machine?.stayedSilent();
+  }
+
+  // A program that closes its output unidentified is about to end; its exit code decides, within the
+  // deadline of the request.
+  private endOfOutput(): void {
+    if (this.identified || this.stopped || this.pending === undefined) this.stop();
   }
 
   private interrupt(): void {
@@ -428,6 +437,7 @@ export class WindowsProcessTable {
 
   private stop(): void {
     if (this.stopped) return;
+    this.foreign = this.neverAnswered && !this.interrupted;
     this.stopped = true;
     this.finish(undefined);
     const child = this.child;

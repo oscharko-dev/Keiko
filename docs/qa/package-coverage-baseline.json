@@ -282,7 +282,7 @@
       }
     },
     "keiko-server": {
-      "files": 1351,
+      "files": 1352,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,

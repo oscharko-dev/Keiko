@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
+import { windowsPowerShellHost } from "@oscharko-dev/keiko-security";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
@@ -1888,6 +1889,32 @@ describe("coding runtime routes", () => {
         deps,
       ),
     ).resolves.toEqual({ status: 200, body: { session: "unpaired", questions: [] } });
+  });
+
+  // The Workbench reads readiness often; a message window that stands in PowerShell's place may open once
+  // per opened Workbench, not once per read.
+  it("lets a silent Windows PowerShell be asked again only by the first read after opening", async () => {
+    const read = (query: string): Promise<{ readonly status: number }> =>
+      handleCodingRuntimeReadiness(
+        context(
+          "",
+          {},
+          `/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding${query}`,
+        ),
+        runtime({ codingRuntimeOrchestrator: undefined }),
+      );
+    const host = windowsPowerShellHost("powershell.exe");
+    host.endedWithoutAnswer();
+    for (const [query, status] of [
+      ["", 200],
+      ["&opened=false", 400],
+      ["&opened=true&opened=true", 400],
+    ] as const) {
+      expect((await read(query)).status).toBe(status);
+      expect(host.refusal).toBe("refused-earlier");
+    }
+    expect((await read("&opened=true")).status).toBe(200);
+    expect(host.refusal).toBeUndefined();
   });
 
   it("projects only server-owned readiness facts and computes the effective mode fail-closed", async () => {

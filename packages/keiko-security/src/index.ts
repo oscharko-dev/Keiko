@@ -254,6 +254,7 @@ export {
   windowsModuleImport,
   windowsProgramDidNotRun,
   windowsHostNeverAnswered,
+  WindowsProgramHostStartError,
   WindowsProgramNotRunError,
   WindowsProgramWorkTimeoutError,
 } from "./windows-powershell-program.js";

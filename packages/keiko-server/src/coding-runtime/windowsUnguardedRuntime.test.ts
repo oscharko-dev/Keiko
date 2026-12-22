@@ -1,6 +1,7 @@
 import {
   forgetWindowsPowerShellForTest,
   resolveWindowsPowerShellExecutable,
+  windowsPowerShellHost,
   WINDOWS_PROGRAM_START_MS,
 } from "@oscharko-dev/keiko-security";
 // #4931 (ADR-0043 D21): application control blocks the per-run supervisor copy on corporate Windows.
@@ -35,6 +36,7 @@ import {
   type NativeRuntimeHelperProcess,
 } from "./nativeRuntimeProcessBackend.js";
 import { deferred } from "../_support.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import {
   preparationResults,
   withHelperPreparationFailure,
@@ -2891,21 +2893,35 @@ describe("the production Windows process table", () => {
   );
 
   describe("a program that never says it is ours", () => {
-    const start = async (): Promise<{
+    let programLines: Parameters<ServerLogSink["write"]>[] = [];
+    beforeEach((): (() => void) => {
+      programLines = [];
+      const sink = vi.spyOn(processServerLogSink(), "write").mockImplementation((event) => {
+        if (event.op === "security.windows-program.run") programLines.push([event]);
+      });
+      return () => {
+        sink.mockRestore();
+      };
+    });
+    const start = async (
+      killTree?: UnguardedProcessHost["killTree"],
+    ): Promise<{
       readonly setup: ReturnType<typeof windowsSetup>;
       readonly tree: Parameters<ReturnType<typeof windowsSetup>["supervisor"]["reconcile"]>[0];
+      readonly root: () => FakeChild;
     }> => {
       const os = fakeHost([]);
       const setup = windowsSetup("spawn-refused", {
-        ...windowsUnguardedProcessHost(),
+        ...windowsUnguardedProcessHost(false, { runId: "run-4931" }),
         startProcess: (...args) => os.host.startProcess(...args),
+        ...(killTree === undefined ? {} : { killTree }),
       });
       const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
       if (!launched?.ok) throw new Error("expected fallback");
       os.child().stopRoot.mockImplementation(() => {
         os.child().emit("exit", 0);
       });
-      return { setup, tree: launched.tree };
+      return { setup, tree: launched.tree, root: os.child };
     };
     const silentReader = (code = 0): ProcessTableChild => {
       const reader = new ProcessTableChild(() => {
@@ -2933,7 +2949,90 @@ describe("the production Windows process table", () => {
       }
       // Each further start would open another window.
       expect(createProcess).toHaveBeenCalledOnce();
+      expect(
+        programLines.map(([event]) => [event.correlationId, event.extra?.failureKind]),
+      ).toEqual([
+        ["run-4931", "host-ended"],
+        ["run-4931", "refused-earlier"],
+      ]);
     });
+
+    it("lists the tree again once a slow PowerShell has answered", async () => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
+      try {
+        const late = Object.assign(new ProcessTableChild(() => undefined, null), {
+          unref: vi.fn(),
+        });
+        createProcess
+          .mockReturnValueOnce(new ProcessTableChild(() => undefined, null))
+          .mockReturnValueOnce(late);
+        let killed = false;
+        const { setup, tree, root } = await start(() => {
+          killed = true;
+          root().emit("exit", 1);
+          return Promise.resolve();
+        });
+        // The first reader reaches its limit, and every poll is refused while the answer is awaited.
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(programLines.map(([event]) => event.extra?.failureKind)).toEqual([
+          "host-start-timeout",
+          "not-answered-yet",
+        ]);
+        late.stdout.write("KEIKO_PROGRAM_STARTED\r\n");
+        const child = "102 100 19700101000000.000004+000";
+        const reader = new ProcessTableChild((n) => {
+          const run = [`100 ${String(process.pid)} 19700101000000.000003+000`, child];
+          const rows = [reader.owner, reader.self, ...(killed ? [] : run)];
+          reader.stdout.write(reader.frame(n, rows));
+        });
+        createProcess.mockReturnValue(reader);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(reader.requests).toHaveLength(1);
+        const ended = setup.supervisor.reconcile(tree);
+        await vi.advanceTimersByTimeAsync(10_000);
+        // Seen, ended and gone: more than the exit of its root.
+        expect((await ended).status).toBe("reaped");
+        expectReapReceipt(setup.activityLog, "proven");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks a PowerShell that has answered before again after one silent end", async () => {
+      windowsPowerShellHost(resolveWindowsPowerShellExecutable()).answered = true;
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        createProcess.mockReturnValueOnce(silentReader(1));
+        const { tree, setup } = await start();
+        const reader = new ProcessTableChild((n) => reader.stdout.write(reader.frame(n)));
+        createProcess.mockReturnValue(reader);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(reader.requests.length).toBeGreaterThan(0);
+        await setup.supervisor.reconcile(tree);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(["its own error text", "an outside signal"])(
+      "learns nothing from a reader that ends with %s",
+      async (how) => {
+        const reader = new ProcessTableChild(() => {
+          if (how === "its own error text") reader.stderr.write("Get-WmiObject : Quota violation");
+          reader.stderr.end();
+          reader.stdout.once("end", () => reader.emit("close", null));
+          reader.stdout.end();
+        }, null);
+        createProcess.mockReturnValue(reader);
+        const host = windowsUnguardedProcessHost();
+        await expect(host.listProcesses()).resolves.toBeUndefined();
+        expect(host.onlyProcessTablePolicyRefusals?.()).toBe(false);
+        expect(windowsPowerShellHost(resolveWindowsPowerShellExecutable()).refusal).toBeUndefined();
+      },
+    );
 
     it("starts no second reader while a slow PowerShell has yet to answer", async () => {
       vi.useFakeTimers({

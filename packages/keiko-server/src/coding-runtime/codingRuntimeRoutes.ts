@@ -898,18 +898,21 @@ export async function handleCodingRuntimeReadiness(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const values = ctx.url.searchParams.getAll("requestedMode");
+  const opened = ctx.url.searchParams.getAll("opened");
   const parsed = parseCodingWorkbenchRuntimeReadinessRequest({ requestedMode: values[0] });
   if (
     values.length !== 1 ||
-    [...ctx.url.searchParams.keys()].some((key) => key !== "requestedMode")
+    opened.length > 1 ||
+    opened.some((value) => value !== "true") ||
+    [...ctx.url.searchParams.keys()].some((key) => key !== "requestedMode" && key !== "opened")
   ) {
     return failureResult("invalid-intent", ctx.correlationId);
   }
   if (!parsed.ok) return failureResult("invalid-intent", ctx.correlationId);
   const availability = codingRuntimeAvailability(deps);
-  // The Workbench asks this when it is opened. A PowerShell that ended without an answer may have been
-  // unblocked meanwhile, so the next check may try it once more.
-  askWindowsPowerShellAgain();
+  // A PowerShell that ended without an answer may have been unblocked since. The Workbench reads this
+  // answer often; only its first read after opening lets the next check try once more.
+  if (opened.length === 1) askWindowsPowerShellAgain();
   return {
     status: 200,
     body: {

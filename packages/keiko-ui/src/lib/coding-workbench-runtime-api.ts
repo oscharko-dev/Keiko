@@ -527,8 +527,10 @@ export interface CodingWorkbenchRuntimeLifecycleBody {
 export function getCodingWorkbenchRuntimeReadiness(
   requestedMode: CodingWorkbenchMode,
   workbenchSlot?: number,
+  /** The first read of an opened Workbench: the server may then ask a silent Windows once more. */
+  opened = false,
 ): Promise<CodingWorkbenchRuntimeReadiness> {
-  const query = new URLSearchParams({ requestedMode });
+  const query = new URLSearchParams({ requestedMode, ...(opened ? { opened: "true" } : {}) });
   return sendRuntimeRequest("readiness", undefined, (signal, correlationId) =>
     bffFetchJson(
       `${RUNTIME_ROOT}/readiness?${query.toString()}`,

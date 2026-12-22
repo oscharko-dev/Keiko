@@ -10,6 +10,7 @@ import type {
 import {
   DESCENDANT_POLL_MS,
   descendantsOf,
+  processTableStaysClosed,
   windowsUnguardedProcessHost,
   type InterruptedWindowsRoot,
   type UnguardedProcessEntry,
@@ -288,7 +289,7 @@ export class WindowsJobObservation {
       reportRuntimeCleanupFailure(this.context, "windows-job-capture", error);
     }
     if (this.captureFailed) {
-      if (this.host.onlyProcessTablePolicyRefusals?.()) clearInterval(this.poll);
+      if (processTableStaysClosed(this.host)) clearInterval(this.poll);
       try {
         this.host.releaseProcessTable?.();
       } catch (error) {

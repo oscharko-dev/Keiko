@@ -572,6 +572,13 @@ describe("Coding Workbench runtime API", () => {
       }),
     );
 
+    fetchMock.mockResolvedValueOnce(jsonResponse(readiness));
+    await getCodingWorkbenchRuntimeReadiness("supervised-coding", undefined, true);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding&opened=true",
+      expect.anything(),
+    );
+
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ ...readiness, effectiveMode: "supervised-coding" }),
     );

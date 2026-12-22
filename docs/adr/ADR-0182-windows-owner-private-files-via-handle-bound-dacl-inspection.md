@@ -204,7 +204,7 @@ of both bounds ends the program from outside (D8).
 The verdict stays fail closed in every case. The two failures are told apart: the local-volume
 refusal carries the phase `host-start` and no longer says the volume is not local. A program that was
 slow, timed out or never ran is one `security.windows-program.run` line with its duration, the language
-mode and, if it never ran, the reason: Windows' own error code, `host-ended` with the exit code,
+mode and, if it never ran, the reason: Windows' own error code, `host-ended`, with the exit code where there was one,
 `constrained-language` or, where nothing was started, what an earlier host left open: `refused-earlier`
 or `not-answered-yet` (D7). A watched host that answers after all writes `answered-late`.
 The process query also records there that it ran and got no answer (`query-unanswered`). A quick program
@@ -238,8 +238,8 @@ application control that refuses Windows PowerShell altogether.
   D21). The browser opener and the file dialog run only when a person asks for them and are not part of it.
   - A host that has answered once is asked every time, whatever a single run does.
   - A host that ended without a marker, or wrote something else, is not started again: each start would
-    show another message window. Every later question fails at once, unanswered. Opening the Workbench
-    allows one more start, and so does another file at the same path.
+    show another message window. Every later question fails at once, unanswered. The first
+    read of an opened Workbench allows one more start, and so does another file at the same path.
   - Slowness is no refusal. A check whose host was silent until the limit has no result and is ended.
     Keiko then starts one program that only identifies itself and leaves it running, with nothing but its
     bounded output attached. Until it says something, questions fail at once and no further one is

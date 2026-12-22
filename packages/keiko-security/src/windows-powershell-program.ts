@@ -32,7 +32,7 @@
 //
 // A HOST THAT ENDS WITHOUT AN ANSWER IS ASKED ONCE, a slow one is waited for. What a start teaches about the
 // next one is kept in `windows-powershell-host.ts`.
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { win32 as win32Path } from "node:path";
 import {
   activityLogEvent,
@@ -708,26 +708,34 @@ export function watchSilentWindowsPowerShell(
   sink?: SecurityLogSink,
 ): void {
   const startedAt = performance.now();
-  windowsPowerShellHost(executable).watch(
-    () =>
-      spawn(executable, powerShellArguments(IDENTIFY_PROGRAM), {
+  const unavailable = (failure: Error, exitCode?: number): void => {
+    const durationMs = Math.round(performance.now() - startedAt);
+    emitProgramRun(sink, program, "unavailable", durationMs, "unknown", { failure, exitCode });
+  };
+  const start = (): ChildProcess | undefined => {
+    try {
+      return spawn(executable, powerShellArguments(IDENTIFY_PROGRAM), {
         env: trustedPowerShellEnvironment(executable),
         shell: false,
         stdio: ["ignore", "pipe", "ignore"],
         windowsHide: true,
-      }),
-    (outcome) => {
+      });
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      unavailable(error);
+      return undefined;
+    }
+  };
+  windowsPowerShellHost(executable).watch(start, (outcome) => {
+    if (outcome.kind === "answered") {
       const durationMs = Math.round(performance.now() - startedAt);
-      if (outcome === "answered") {
-        emitProgramRun(sink, program, "answered-late", durationMs, "unknown");
-        return;
-      }
-      const failure = new WindowsProgramNotRunError(
-        outcome === "ended" ? "host-ended" : "not-answered-yet",
-      );
-      emitProgramRun(sink, program, "unavailable", durationMs, "unknown", { failure });
-    },
-  );
+      emitProgramRun(sink, program, "answered-late", durationMs, "unknown");
+      return;
+    }
+    const cause = outcome.kind === "failed" ? outcome.error : undefined;
+    const failure = new WindowsProgramNotRunError("host-ended", cause);
+    unavailable(failure, outcome.kind === "ended" ? outcome.exitCode : undefined);
+  });
 }
 
 interface ProgramAttempt {
