@@ -14,22 +14,29 @@ export function useDockEnd(pendingDecisionKey: string | undefined): RefCallback<
   const [region, setRegion] = useState<HTMLElement | null>(null);
   const following = useRef(true);
   const deciding = useRef(pendingDecisionKey !== undefined);
+  const place = useRef(0);
   const attach = useCallback((node: HTMLElement | null): void => setRegion(node), []);
   useLayoutEffect(() => {
     if (region === null) return;
     region.scrollTop = pendingDecisionKey === undefined ? region.scrollHeight : 0;
+    place.current = region.scrollTop;
     deciding.current = pendingDecisionKey !== undefined;
     // A decision that fits the dock is at its start and at its end at once: it keeps its start.
     following.current = !deciding.current;
   }, [region, pendingDecisionKey]);
   useEffect(() => {
     if (region === null || typeof ResizeObserver === "undefined") return undefined;
+    // A scroll is reported a frame late, when the dock may have grown again: only a move up is a
+    // person leaving the end.
     const onScroll = (): void => {
-      following.current = atEnd(region);
+      const movedUp = region.scrollTop < place.current;
+      place.current = region.scrollTop;
+      if (movedUp || atEnd(region)) following.current = atEnd(region);
     };
     const observer = new ResizeObserver(() => {
       if (following.current) region.scrollTop = region.scrollHeight;
       else if (!deciding.current) following.current = atEnd(region);
+      place.current = region.scrollTop;
     });
     observer.observe(region);
     for (const part of region.children) observer.observe(part);

@@ -67,6 +67,25 @@ describe("useDockEnd", () => {
     expect(dock.scrollTop).toBe(200);
   });
 
+  // A browser reports a scroll one frame later. By then the status line may have grown again, so the
+  // dock is no longer at its end although nobody scrolled up. jsdom does not clamp a scroll position; a browser does, and that is the case here.
+  it("keeps following when its own scroll is reported after the dock grew again", () => {
+    render(<Dock />);
+    const dock = screen.getByTestId("dock");
+    let top = 0;
+    Object.defineProperty(dock, "scrollTop", {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, layout.scrollHeight - layout.clientHeight));
+      },
+    });
+    grow(140);
+    layout.scrollHeight = 180;
+    act(() => void dock.dispatchEvent(new Event("scroll")));
+    grow(180);
+    expect(dock.scrollTop).toBe(80);
+  });
+
   it("shows a new decision from its start and returns to the end once it is answered", () => {
     layout.scrollHeight = 160;
     const { rerender } = render(<Dock />);

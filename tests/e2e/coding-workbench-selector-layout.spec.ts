@@ -305,6 +305,18 @@ for (const mode of MODES) {
           pairing.release();
           await expect(announcement).toContainText(mode.attention);
         }
+        // The dock follows its end before the browser paints. A box read between two frames would
+        // measure a layout nobody sees, so the pointer is still down and one frame is painted first.
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) => {
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  resolve();
+                }),
+              );
+            }),
+        );
         const after = await trigger.boundingBox();
         await page.mouse.up();
         const frame = await region.boundingBox();
