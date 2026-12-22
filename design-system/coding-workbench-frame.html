@@ -700,6 +700,22 @@
       .wf-spec-decision {
         border-inline-start: 2px solid var(--accent-text);
       }
+      /* A dock lower than its card: the text scrolls, the answers stay. */
+      .wf-spec-dock {
+        max-height: 172px;
+        overflow-y: auto;
+        border-block: 1px dashed var(--line);
+      }
+      .wf-spec-dock :not(.wf-spec-actions, .wf-spec-actions *) {
+        scroll-margin-block-end: 56px;
+      }
+      .wf-spec-dock .wf-spec-actions {
+        position: sticky;
+        bottom: 0;
+        padding-block: 12px;
+        border-block-start: 1px solid var(--line-soft);
+        background: var(--card);
+      }
       .wf-spec-review {
         display: grid;
         grid-template-columns: minmax(200px, 1fr) minmax(0, 3fr);
@@ -1663,6 +1679,37 @@
               </button>
             </div>
           </article>
+          <p
+            class="wf-spec-meta"
+            data-de="Kleines Fenster: Der Text scrollt, die Antworten bleiben sichtbar."
+          >
+            Small window: the text scrolls, the answers stay in view.
+          </p>
+          <div class="wf-spec-dock" id="wf-approval-decision-small">
+            <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+              <h3 data-de="Darf Keiko diese Dateien ändern?">May Keiko change these files?</h3>
+              <code>src/format/duration.ts · +4 −2</code>
+              <code>src/format/duration.test.ts · +2</code>
+              <p
+                class="wf-spec-meta"
+                data-de="Dauern unter 10 s zeigen eine Nachkommastelle, ungültige Werte einen Strich."
+              >
+                Durations under 10 s show one decimal, invalid values a dash.
+              </p>
+              <code>src/format/index.ts · +1</code>
+              <code>docs/format.md · +3 −1</code>
+              <div class="wf-spec-actions">
+                <button type="button" class="wf-spec-btn wf-spec-primary">
+                  <kbd class="wf-spec-key">1</kbd>
+                  <span data-de="Einmal erlauben">Allow once</span>
+                </button>
+                <button type="button" class="wf-spec-btn">
+                  <kbd class="wf-spec-key">2</kbd>
+                  <span data-de="Ablehnen">Deny</span>
+                </button>
+              </div>
+            </article>
+          </div>
         </div>
         <div class="wf-rules">
           <div class="card">
@@ -1674,6 +1721,24 @@
               </li>
               <li>
                 Show the exact command, files or address in mono, then one plain sentence why.
+              </li>
+              <li>
+                The title and the answers are in view from the first moment, also in a small window:
+                the row of answers stays at the bottom of the dock while the text of the card
+                scrolls above it. That row never covers the title or the control with the focus, and
+                focusing an answer that is in view moves nothing. While a decision waits the dock
+                may take three quarters of the space below the header instead of half; in a narrow
+                or low window it may take all but a strip of the conversation, and the composer
+                below the card gives way first. Only a very low window with a title of several
+                lines, or with a message above the card, needs a scroll to the answers.
+              </li>
+              <li>
+                When the options of a question are the answers, they start right under the title and
+                scroll as a list; nothing is pinned over them.
+              </li>
+              <li>
+                A message about a missing answer stands in the row of answers, where it was sent.
+                Longer messages belong to the text above, so the row stays low.
               </li>
               <li>
                 Answers: the safest first-choice is focused; Deny is always present; keys 1–4.

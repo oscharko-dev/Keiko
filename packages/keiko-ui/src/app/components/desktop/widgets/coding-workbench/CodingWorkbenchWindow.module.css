@@ -443,11 +443,17 @@
   grid-template-columns: minmax(0, 1fr);
   /* The compact dock gives the transcript the remaining height. If the composer wraps or
      readiness expands, the dock has room to show its controls and scrolls long notices. */
-  grid-template-rows: minmax(3rem, 1fr) fit-content(50%);
+  --workbench-dock-share: 50%;
+  grid-template-rows: minmax(3rem, 1fr) fit-content(var(--workbench-dock-share));
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   overflow: hidden;
   background: transparent;
+}
+
+/* The run stands still until the person decides, so the decision card may take more of the window. */
+.session:has(.cmpDockNotices[data-decision="true"]) {
+  --workbench-dock-share: 75%;
 }
 
 /* Readiness can reflow without moving controls in the separate composer grid row. */
@@ -753,9 +759,48 @@ output.summary {
   overscroll-behavior: contain;
 }
 
-.cmpDockNotices[data-decision="true"],
 .cmpDockNotices:has(> [data-tone]) {
   min-block-size: var(--space-10);
+}
+
+/* The answers of a decision card stay in view; its text scrolls above them. They stick within the
+   part below the title, so they never cover it. The dock keeps room for a title of one line and one
+   row of answers; the composer below gives way first. A message about a missing answer joins the
+   row, and the dock makes room for it. */
+.cmpDockNotices[data-decision="true"] {
+  --decision-surface: var(--surface-inset);
+  --decision-message: 0px;
+  min-block-size: calc(
+    var(--space-16) + var(--control-height) + 2 * var(--space-3) + var(--decision-message)
+  );
+}
+
+/* What takes the focus outside the answers stops above them, also where their buttons wrap to two
+   lines. As a scroll padding of the dock this would hold for the answers too, which are in view
+   already, and focusing one would scroll the title away. */
+.cmpDockNotices[data-decision="true"] :not(.cmpDecisionAnswers, .cmpDecisionAnswers *) {
+  scroll-margin-block-end: calc(
+    2 * var(--control-height) + 2 * var(--space-4) + var(--space-3) + var(--decision-message)
+  );
+}
+
+.cmpDockNotices[data-decision="true"]:has(.cmpDecisionAnswers > p) {
+  --decision-message: calc(4 * var(--space-6));
+}
+
+.cmpDockNotices[data-decision="true"] .cmpDecisionAnswers {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin-block-start: var(--space-3);
+  border-block-start: thin solid var(--border-subtle);
+  padding-block: var(--space-3);
+  background: var(--decision-surface);
+}
+
+.cmpDecisionAnswers > p {
+  flex: 1 1 100%;
+  margin: 0;
 }
 
 .cmpDockContent {
@@ -2396,6 +2441,14 @@ fieldset.questionOptions {
   border-radius: var(--radius-control);
   padding: var(--space-3);
   background: var(--surface-primary);
+  --decision-surface: var(--surface-primary);
+}
+
+.cmpDecisionBody {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .questionFieldset {
@@ -2773,7 +2826,12 @@ fieldset.questionOptions {
     );
     grid-template-rows:
       minmax(var(--space-10), 1fr)
-      fit-content(max(50%, calc(100% - var(--workbench-stream-min, var(--space-16)))));
+      fit-content(
+        max(
+          var(--workbench-dock-share, 50%),
+          calc(100% - var(--workbench-stream-min, var(--space-16)))
+        )
+      );
   }
 
   .cmpComposerConfiguration {
