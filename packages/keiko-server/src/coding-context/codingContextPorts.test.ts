@@ -357,10 +357,8 @@ interface FakeGhChildOptions {
   readonly stderrChunks?: readonly string[];
 }
 
-// No `pid`: the exec boundary kills the whole process GROUP on a flood, and a fabricated pid in a
-// unit test would signal an unrelated real process group on the host.
-// Node gives every started child a process id. This one is above every kernel's limit, so ending the
-// fake child never reaches a real process.
+// Node gives every started child a process id, and the exec boundary ends the whole process GROUP on
+// a flood. This id is above every kernel's limit, so ending a fake child reaches no real process.
 const UNUSED_PID = 2 ** 30;
 
 function fakeGhChild(options: FakeGhChildOptions): unknown {
