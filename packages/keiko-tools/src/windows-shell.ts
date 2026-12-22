@@ -263,7 +263,7 @@ function planWrappedInvocation(
       options.existsAsFile,
       options.systemDirectoryIdentity,
     ),
-    args: (through) => {
+    args: (through): readonly string[] => {
       const escapedParts = [
         escapeCommand(through(normalizedCommand)),
         ...checked.map((arg) => escapeArgument(through(arg), doubleEscapeMetaChars)),

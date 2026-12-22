@@ -1257,7 +1257,7 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
     }
   });
 
-  // Ivanti shows its message in place of the refused program, and that window may stay open.
+  // Some application control shows its message in place of the refused program, and that window may stay open.
   describe("a step Node.js start without an answer inside the limit", () => {
     function openProbe(identity: string): {
       readonly check: () => ReturnType<typeof runWith>;
