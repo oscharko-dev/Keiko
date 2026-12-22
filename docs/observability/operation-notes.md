@@ -1703,8 +1703,11 @@ Only `proven` confirms complete cleanup of the observed tree.
 `runtime.confinement.job-reconciled` records the cleanup check after a Windows supervisor
 exits and its control channel drains without a receipt. The `helper` source checks the original
 job only after LAUNCHED. An existing job is terminated and checked for zero active processes.
-The `process-table` source checks the observed family when the verifier cannot start, exits
-without a receipt, or no launch acknowledgment bound the job name. The `proven` outcome
+The `process-table` source checks the observed family when the verifier cannot start,
+exits without a receipt, times out without reply bytes or control damage, or no launch
+acknowledgment bound the job name. A timed-out `helper` check records `unproven` and
+`timeoutPhase` of `before-dispatch` or `after-dispatch`. A read-only check has its own
+existing wait. Its timeout records `timeoutPhase` of `process-table`. The `proven` outcome
 requires native proof or a fully observed family that has disappeared. The `root-only`
 outcome records the supervisor's exit when the final list excludes every known and possible
 child but the launch or family was never established. An unreadable final table, a surviving

@@ -598,6 +598,17 @@ function verifierCreationRefused(error: unknown, dispatched: boolean): boolean {
     : unavailableHelperPreparation(error) !== undefined;
 }
 
+function verifierTimedOut(
+  log: ServerLogSink,
+  runId: string,
+  check: { readonly dispatched: boolean; readonly evidence: boolean },
+): NativeJobCheckResult {
+  const phase = check.dispatched ? "after-dispatch" : "before-dispatch";
+  recordJobCheck(log, runId, "helper", false, phase);
+  if (check.evidence) return false;
+  return check.dispatched ? "expired-after-dispatch" : "expired-before-dispatch";
+}
+
 async function reconcileWindowsJob(
   options: ValidatedBackendOptions,
   runId: string,
@@ -605,7 +616,7 @@ async function reconcileWindowsJob(
   remainingMs: number,
 ): Promise<NativeJobCheckResult> {
   const deadlineAtMs = performance.now() + remainingMs;
-  const check = { dispatched: false };
+  const check = { dispatched: false, evidence: false };
   let proven: boolean | "no-receipt" = false;
   try {
     const { helperPath, expectedHelperSha256, spawnHelper } = options;
@@ -623,6 +634,9 @@ async function reconcileWindowsJob(
         );
         return checkWindowsJobCopy(copy, spawnHelper, recoveryHandle, runId, {
           signal,
+          onEvidence: () => {
+            if (check.dispatched) check.evidence = true;
+          },
           beforeSpawn: () => {
             if (performance.now() >= deadlineAtMs) throw new AbortDeadlineRaceError("timeout");
             check.dispatched = true;
@@ -633,14 +647,8 @@ async function reconcileWindowsJob(
     );
   } catch (error) {
     recordNativeConfinementFailure(options.activityLog, runId, error);
-    if (
-      !check.dispatched &&
-      error instanceof AbortDeadlineRaceError &&
-      error.reason === "timeout"
-    ) {
-      recordJobCheck(options.activityLog, runId, "helper", false);
-      return "expired-before-dispatch";
-    }
+    if (error instanceof AbortDeadlineRaceError && error.reason === "timeout")
+      return verifierTimedOut(options.activityLog, runId, check);
     if (verifierCreationRefused(error, check.dispatched)) return "no-receipt";
   }
   if (proven === "no-receipt") return proven;
@@ -653,15 +661,18 @@ async function checkWindowsJobCopy(
   spawnHelper: NativeRuntimeHelperSpawn,
   recoveryHandle: string,
   runId: string,
-  admission: RuntimeSpawnAdmission,
+  admission: RuntimeSpawnAdmission & { readonly onEvidence: () => void },
 ): Promise<boolean | "no-receipt"> {
   const prepared = preparedNativeHelper(copy, runId, admission);
   try {
     const args = ["--reconcile", recoveryHandle];
     const child = spawnHelperCopy(copy, spawnHelper, args, runId, prepared);
-    return await confirmWindowsJobExit(child, admission.signal);
+    return await confirmWindowsJobExit(child, admission.signal, admission.onEvidence);
   } catch (error) {
     if (error instanceof HelperNotCreated) throw await error.creationError;
+    // A delayed outer deadline can supersede an error setting up an already-dispatched child.
+    // Preserve the control failure so that it cannot turn into an empty reply.
+    admission.onEvidence();
     throw error;
   }
 }
@@ -673,6 +684,7 @@ async function checkObservedJob(
   deadlineAtMs: number,
 ): Promise<NativeJobObservation> {
   let proven: NativeJobObservation = false;
+  let timeoutPhase: "process-table" | undefined;
   try {
     proven = await raceAbortDeadline(({ signal }) => observation.absent(signal), {
       deadlineAtMs,
@@ -680,8 +692,10 @@ async function checkObservedJob(
     });
   } catch (error) {
     recordNativeConfinementFailure(options.activityLog, runId, error);
+    if (error instanceof AbortDeadlineRaceError && error.reason === "timeout")
+      timeoutPhase = "process-table";
   }
-  recordJobCheck(options.activityLog, runId, "process-table", proven);
+  recordJobCheck(options.activityLog, runId, "process-table", proven, timeoutPhase);
   return proven;
 }
 
@@ -690,17 +704,27 @@ function recordJobCheck(
   runId: string,
   proofSource: "helper" | "process-table",
   proven: NativeJobObservation,
+  timeoutPhase?: "before-dispatch" | "after-dispatch" | "process-table",
 ): void {
-  log.write(
-    activityLogEvent(
-      RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
-      { correlationId: runId },
-      {
-        proofSource,
-        outcome: proven === "root-only" ? "root-only" : proven ? "proven" : "unproven",
-      },
-    ),
-  );
+  try {
+    log.write(
+      activityLogEvent(
+        RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
+        { correlationId: runId },
+        {
+          proofSource,
+          ...(timeoutPhase === undefined ? {} : { timeoutPhase }),
+          outcome: proven === "root-only" ? "root-only" : proven ? "proven" : "unproven",
+        },
+      ),
+    );
+  } catch (error) {
+    reportServerLogFailure(error, {
+      op: RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION.op,
+      correlationId: runId,
+      loss: "event-dropped",
+    });
+  }
 }
 
 function launchWindowsRelaySupervisor(

@@ -664,6 +664,12 @@ export const RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION = defineActivityLogOperati
       required: true,
       values: ["helper", "process-table"],
     },
+    timeoutPhase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["before-dispatch", "after-dispatch", "process-table"],
+    },
     outcome: {
       type: "string",
       dataClass: "closed-enum",

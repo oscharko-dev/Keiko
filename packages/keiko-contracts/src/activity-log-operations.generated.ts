@@ -52365,6 +52365,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["helper", "process-table"],
       },
+      timeoutPhase: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["before-dispatch", "after-dispatch", "process-table"],
+      },
       outcome: {
         type: "string",
         dataClass: "closed-enum",

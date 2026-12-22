@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b0c0b419fdde1e9457a4d46bc344b844758bcbbcb6897d9fbfab9dd08cd261cc",
+    "catalogDigest": "94a8e02fa6849ae0b3104549dd49c5b11a111a1ffc2e33d6f0424c055ff18a80",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -54313,7 +54313,7 @@
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:389",
           "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:470",
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:977",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1001",
           "packages/keiko-server/src/coding-runtime/darwinRuntimeResourceMonitor.ts:136",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:600",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:672"
@@ -54343,6 +54343,12 @@
             "required": true,
             "values": ["helper", "process-table"]
           },
+          "timeoutPhase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["before-dispatch", "after-dispatch", "process-table"]
+          },
           "outcome": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -54358,7 +54364,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:653",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:695"
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:711"
         ]
       },
       {
@@ -54655,7 +54661,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:203",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1032",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1056",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:648"
         ]
       },
@@ -133888,6 +133894,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "timeoutPhase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
                 }
               ],
               "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
@@ -144054,8 +144066,8 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 122,
-    "unknownCategoryCount": 92,
+    "dynamicCount": 123,
+    "unknownCategoryCount": 93,
     "authoritative": false
   },
   "entries": [
@@ -146470,20 +146482,20 @@
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1001",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1025",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1204",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1228",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1445",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1469",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146491,6 +146503,12 @@
       "op": "<dynamic>",
       "category": "unknown",
       "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:587",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "unknown",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:723",
       "package": "keiko-server"
     },
     {

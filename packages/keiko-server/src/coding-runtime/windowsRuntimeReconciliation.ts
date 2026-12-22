@@ -159,6 +159,7 @@ function observeVerifierPipes(child: NativeRuntimeHelperProcess, failed: () => v
 export function confirmWindowsJobExit(
   child: NativeRuntimeHelperProcess,
   signal: AbortSignal,
+  onEvidence: () => void,
 ): Promise<boolean | "no-receipt"> {
   return new Promise((resolve) => {
     let packet = Buffer.alloc(0);
@@ -173,6 +174,7 @@ export function confirmWindowsJobExit(
       resolve(proven);
     }
     function failed(): void {
+      if (!signal.aborted) onEvidence();
       finish(false);
     }
     signal.addEventListener("abort", failed, { once: true });
@@ -189,6 +191,8 @@ export function confirmWindowsJobExit(
     });
     child.controlOutput.on("data", (chunk: Buffer) => {
       if (settled) return;
+      // The outer deadline can win even after a partial or negative reply arrived.
+      if (chunk.length > 0) onEvidence();
       if (packet.length + chunk.length > PROOF_LENGTH) failed();
       else packet = Buffer.concat([packet, chunk]);
     });

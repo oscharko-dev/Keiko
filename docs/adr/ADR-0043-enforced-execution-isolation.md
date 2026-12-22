@@ -1526,12 +1526,13 @@ monitor refusal before a Seatbelt launch.
 Keiko samples the Windows supervisor's family at creation and at the existing descendant
 polling interval while it lives. These samples share a reader. On supervisor exit Keiko waits
 for the in-flight sample and closes its reader. An independent process list must wait for this
-close and meet the existing deadline. Only supervisor exit and clean control EOF without a receipt
+close. Its existing shutdown budget starts when observation begins, after the verifier check. Only supervisor exit and clean control EOF without a receipt
 allow an independent check. Only a complete LAUNCHED binds the job name for the verifier,
-whose command can terminate that job. If the verifier cannot start or itself exits with an
-empty, drained control stream, Keiko checks a fresh process table. Before LAUNCHED the same
-table check is the only permitted operation. A malformed receipt, a refusal packet or a live
-supervisor cannot authorize this path. A timeout before verifier dispatch leaves the original
+whose command can terminate that job. A fresh process table is permitted if the verifier
+cannot start, exits with an empty drained control stream, or reaches its deadline before or
+after dispatch without reply bytes or control damage. Before LAUNCHED the same
+table check is the only permitted operation. A partial or malformed receipt, a refusal
+packet or a live supervisor cannot authorize this path. A timeout before verifier dispatch leaves the original
 check available on explicit recovery. A timeout after dispatch does not permit another dispatch.
 
 A table check never sends signals. It excludes the supervisor identity (or its PID

@@ -142,7 +142,8 @@ function positiveWaitBudget(timeoutMs: number): number | undefined {
 }
 
 // Only a deadline before helper dispatch leaves the original job check unattempted.
-export type NativeJobCheckResult = boolean | "expired-before-dispatch" | "no-receipt";
+export type NativeJobCheckResult =
+  boolean | "expired-before-dispatch" | "expired-after-dispatch" | "no-receipt";
 export type NativeJobObservation = boolean | "root-only";
 
 /** What the supervisor of a tree reports about it, as it reports it. */
@@ -333,12 +334,17 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   private async checkJob(timeoutMs: number, recovery: boolean): Promise<boolean> {
-    const deadlineAtMs = performance.now() + timeoutMs;
     const result = await this.checkOriginalJob(timeoutMs, recovery);
     if (result === true) this.proved = true;
-    if (result !== "no-receipt" || !this.observer.observeJob || !this.canReconcile())
+    // A definitive verifier result stands. Only an absent reply or an expiry without
+    // conflicting evidence permits observation after the original supervisor drained.
+    if (typeof result === "boolean" || !this.observer.observeJob || !this.canReconcile())
       return this.proved;
-    if (recovery || !this.observation) this.observation = this.observer.observeJob(deadlineAtMs);
+    if (recovery || !this.observation) {
+      // The independent read has its own existing wait, starting after verification.
+      const budget = this.recoveryBudgetMs ?? timeoutMs;
+      this.observation = this.observer.observeJob(performance.now() + budget);
+    }
     const observed = await this.observation;
     if (observed === true) this.proved = true;
     if (observed === "root-only") this.supervisorOnly = true;

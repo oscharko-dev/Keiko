@@ -1503,6 +1503,223 @@ describe("loss of the Windows supervisor after launch", () => {
     expect(existsSync(directory)).toBe(false);
   }
 
+  type CheckPhase = "before-dispatch" | "after-dispatch" | "partial";
+  const checkMs = 5_000;
+
+  function stallVerifier(setup: WindowsSetup, phase: CheckPhase): Promise<undefined> {
+    const entered = deferred<undefined>();
+    vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockImplementation(async (signal) => {
+      if (phase === "before-dispatch") {
+        entered.resolve(undefined);
+        await once(signal, "abort");
+        signal.throwIfAborted();
+      }
+      return {
+        root: dirname(setup.paths.helper),
+        protect: (): Promise<void> => Promise.resolve(),
+        attest: (): Promise<void> => Promise.resolve(),
+      };
+    });
+    setup.spawnHelper.mockImplementationOnce(() => {
+      const verifier = new FakeHelper();
+      if (phase === "partial") verifier.controlOutput.write(jobReply(2).subarray(0, 7));
+      entered.resolve(undefined);
+      return Object.assign(verifier, {
+        stopHelper(): void {
+          verifier.emit("exit", null);
+          verifier.controlOutput.end();
+        },
+      });
+    });
+    return entered.promise;
+  }
+
+  async function duringVerifierTimeout(
+    { setup, tree, os }: Awaited<ReturnType<typeof lostJob>>,
+    phase: CheckPhase,
+    inspect: (
+      pending: ReturnType<RuntimeProcessSupervisor["waitForCompleteTreeExit"]>,
+    ) => Promise<void>,
+    checkEvent = true,
+  ): Promise<void> {
+    const platform = process.platform;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      const entered = stallVerifier(setup, phase);
+      const stopTree = vi.spyOn(os.host, "killTree");
+      const pending = setup.supervisor.waitForCompleteTreeExit(tree, checkMs);
+      void pending.catch(() => undefined);
+      await Promise.race([entered, pending]);
+      await vi.advanceTimersByTimeAsync(checkMs);
+      await inspect(pending);
+      expect(stopTree).not.toHaveBeenCalled();
+      expect(os.killed).toEqual([]);
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(phase === "before-dispatch" ? 1 : 2);
+      if (checkEvent)
+        expect(setup.activityLog.events).toContainEqual(
+          expect.objectContaining({
+            op: "runtime.confinement.job-reconciled",
+            correlationId: setup.request.runId,
+            extra: expect.objectContaining({
+              proofSource: "helper",
+              outcome: "unproven",
+              timeoutPhase: phase === "partial" ? "after-dispatch" : phase,
+            }) as unknown,
+          }),
+        );
+      if (phase !== "before-dispatch")
+        await expectDiscardedOnce(dirname(String(setup.spawnHelper.mock.calls[1]?.[0])));
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  }
+
+  it.each(["before-dispatch", "after-dispatch"] as const)(
+    "gives the independent table a fresh existing wait after verifier timeout %s",
+    async (phase) => {
+      const job = await lostJob();
+      const final = deferred<UnguardedProcessEntry[]>();
+      const list = vi.spyOn(job.os.host, "listProcesses").mockReturnValueOnce(final.promise);
+      await duringVerifierTimeout(job, phase, async (pending) => {
+        expect(list).toHaveBeenCalledExactlyOnceWith(true);
+        await vi.advanceTimersByTimeAsync(checkMs - 1);
+        final.resolve([otherProcess]);
+        const stopped = await pending;
+        expect(stopped.status).toBe("reaped");
+        expect(job.tree.runtimeExitCode?.(0)).toBeNull();
+        expect(await job.setup.supervisor.reconcile(job.tree)).toEqual(stopped);
+        expect(job.setup.activityLog.events).toContainEqual(
+          expect.objectContaining({
+            op: "runtime.confinement.job-reconciled",
+            correlationId: job.setup.request.runId,
+            extra: expect.objectContaining({
+              proofSource: "process-table",
+              outcome: "proven",
+            }) as unknown,
+          }),
+        );
+      });
+    },
+  );
+
+  it("rechecks a surviving process only by observation after a dispatched verifier times out", async () => {
+    const job = await lostJob();
+    job.os.setListing(() => [{ pid: 200, parentPid: 100, createdAt: "200" }]);
+    await duringVerifierTimeout(job, "after-dispatch", async (pending) => {
+      expect((await pending).status).toBe("recovery-required");
+      expect(job.os.listings()).toBe(1);
+      job.os.setListing(() => undefined);
+      expect((await job.setup.supervisor.reconcile(job.tree)).status).toBe("recovery-required");
+      job.os.setListing(() => [otherProcess]);
+      expect((await job.setup.supervisor.reconcile(job.tree)).status).toBe("reaped");
+      expect(job.os.listings()).toBe(1);
+    });
+  });
+
+  it("keeps a possible child when supervisor creation time is missing after verifier timeout", async () => {
+    const job = await interruptedLaunch(true);
+    job.os.setListing(() => [{ pid: 81, parentPid: 80, createdAt: "90" }]);
+    await duringVerifierTimeout(job, "after-dispatch", async (pending) => {
+      expect((await pending).status).toBe("recovery-required");
+      expect(job.os.listings()).toBe(1);
+      job.os.setListing(() => [otherProcess]);
+      expect((await job.setup.supervisor.reconcile(job.tree)).status).toBe("root-exited");
+    });
+  });
+
+  it("does not grant the independent table more than its own existing wait", async () => {
+    const job = await lostJob();
+    const final = deferred<UnguardedProcessEntry[]>();
+    const list = vi.spyOn(job.os.host, "listProcesses").mockReturnValueOnce(final.promise);
+    await duringVerifierTimeout(job, "after-dispatch", async (pending) => {
+      expect(list).toHaveBeenCalledExactlyOnceWith(true);
+      await vi.advanceTimersByTimeAsync(checkMs);
+      expect(await Promise.race([pending, Promise.resolve("still waiting")])).toMatchObject({
+        status: "recovery-required",
+      });
+      final.resolve([otherProcess]);
+      expect(job.setup.activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "runtime.confinement.job-reconciled",
+          correlationId: job.setup.request.runId,
+          extra: expect.objectContaining({
+            proofSource: "process-table",
+            outcome: "unproven",
+            timeoutPhase: "process-table",
+          }) as unknown,
+        }),
+      );
+    });
+  });
+
+  it("does not turn a partial verifier packet into an empty reply at its deadline", async () => {
+    const job = await lostJob();
+    job.os.setListing(() => [otherProcess]);
+    await duringVerifierTimeout(job, "partial", async (pending) => {
+      expect((await pending).status).toBe("recovery-required");
+      expect((await job.setup.supervisor.reconcile(job.tree)).status).toBe("recovery-required");
+      expect(job.os.listings()).toBe(0);
+    });
+  });
+
+  it("retains the independent proof when the job-check event cannot be written", async () => {
+    const job = await lostJob();
+    job.os.setListing(() => [otherProcess]);
+    const sink = job.setup.activityLog;
+    const write = sink.write.bind(sink);
+    let rejected = 0;
+    vi.spyOn(sink, "write").mockImplementation((event) => {
+      if (event.op === "runtime.confinement.job-reconciled") {
+        rejected += 1;
+        throw new Error("job check event unavailable");
+      }
+      write(event);
+    });
+    await duringVerifierTimeout(
+      job,
+      "after-dispatch",
+      async (pending) => {
+        expect((await pending).status).toBe("reaped");
+        expect(rejected).toBe(2);
+        expect(job.os.listings()).toBe(1);
+      },
+      false,
+    );
+  });
+
+  it("retains a dispatched verifier setup failure across a delayed deadline", async () => {
+    const { setup, tree, os } = await lostJob();
+    os.setListing(() => [otherProcess]);
+    const platform = process.platform;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockResolvedValue({
+        root: dirname(setup.paths.helper),
+        protect: (): Promise<void> => Promise.resolve(),
+        attest: (): Promise<void> => Promise.resolve(),
+      });
+      setup.spawnHelper.mockImplementationOnce(() => {
+        const elapsed = performance.now() + checkMs + 1;
+        vi.spyOn(performance, "now").mockReturnValue(elapsed);
+        throw new TypeError("native-runtime-helper-pipes-unavailable");
+      });
+      expect((await setup.supervisor.waitForCompleteTreeExit(tree, checkMs)).status).toBe(
+        "recovery-required",
+      );
+      expect((await setup.supervisor.reconcile(tree)).status).toBe("recovery-required");
+      expect(os.listings()).toBe(0);
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
   it("aborts stalled reconciliation custody without waiting for the OS to return", async () => {
     await duringReconciliation(async (setup, tree) => {
       const entered = deferred<AbortSignal>();
