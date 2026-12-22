@@ -74,6 +74,7 @@ export interface EditRefusal {
   readonly retryDeclined?: true;
   /** The writer's failed sharing probe. Live UI only, never Activity Log evidence. */
   readonly windowsSharingPath?: string;
+  readonly affectedRelativePath?: string;
   readonly refused:
     | EditorAgentConflictCode
     | EditorAgentFailureCode
@@ -86,11 +87,22 @@ export interface EditRefusal {
 export type CodingRuntimeMutationCompletion =
   "succeeded" | "failed" | "rejected" | "rollback-incomplete" | EditRefusal;
 
+function isIncompleteMutation(outcome: CodingRuntimeMutationOutcome): boolean {
+  return (
+    outcome === "rollback-incomplete" ||
+    (typeof outcome === "object" && outcome.refused === "EDIT_ROLLBACK_INCOMPLETE")
+  );
+}
+
 function commitOutcome(
   succeeded: boolean,
   failure?: "rollback-incomplete" | EditRefusal,
 ): CodingRuntimeMutationCompletion {
-  if (typeof failure === "object" && failure.refused === "EDIT_ROLLBACK_INCOMPLETE")
+  if (
+    typeof failure === "object" &&
+    isIncompleteMutation(failure) &&
+    failure.affectedRelativePath === undefined
+  )
     return "rollback-incomplete";
   return failure ?? (succeeded ? "succeeded" : "failed");
 }
@@ -465,14 +477,15 @@ function completeRecord(
   // A change the human rejected in its review never reached the tree, so it is no failed mutation
   // of the run: a run whose last edit was rejected must still be able to succeed.
   // An unrelated in-flight success cannot prove that the earlier tree was restored.
-  if (settled === "rollback-incomplete") outcome.rollbackIncomplete = true;
+  const incomplete = isIncompleteMutation(settled);
+  if (incomplete) outcome.rollbackIncomplete = true;
   if (!preservesMutationOutcome(settled, record.claimed))
     outcome.latestSucceeded = !outcome.rollbackIncomplete && settled === "succeeded";
   settleMutation(record, settled);
   settleIfIdle(records, idleWaiters, outcome);
   // No await between the write and this record. A delayed HTTP reply must not race
   // the terminal status that the window reads before closing its live subscription.
-  if (settled === "rollback-incomplete") outcome.recordRollbackIncomplete?.(record.runId);
+  if (incomplete) outcome.recordRollbackIncomplete?.(record.runId);
   return true;
 }
 
@@ -482,7 +495,8 @@ function settledMutationOutcome(
   completion: CodingRuntimeMutationCompletion,
   claimed: boolean,
 ): CodingRuntimeMutationOutcome {
-  if (typeof completion === "object") return completion;
+  if (typeof completion === "object")
+    return isIncompleteMutation(completion) && !claimed ? "failed" : completion;
   if (completion === "succeeded" || completion === "rollback-incomplete")
     return claimed ? completion : "failed";
   return completion === "rejected" && !claimed ? "rejected" : "failed";

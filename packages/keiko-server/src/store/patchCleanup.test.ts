@@ -141,20 +141,92 @@ function fixture(step: string, diff = CHANGE): Fixture {
 it.each(["record", "link", "rename", "unlink"])(
   "recovers a process exit after %s before the next change and delete",
   (step) => {
-    const { root, target, resume, pending, store } = fixture(step);
+    const { root, target, resume, pending, store, alias } = fixture(step);
     const before = step === "record" || step === "link" ? "old" : "new";
     expect(pending().length).toBeGreaterThan(0);
     resume();
-    expect(pending()).toEqual([]);
-    expect(readdirSync(root)).toEqual(["a.ts"]);
+    const kept = step === "rename" && alias !== undefined ? [alias] : [];
+    expect(pending()).toHaveLength(kept.length);
+    expect(readdirSync(root)).toEqual([...kept, "a.ts"]);
     expect(statSync(target).nlink).toBe(1);
     expect(readFileSync(target, "utf8")).toBe(before + "\n");
     const deps = { applyEnabled: true, signal: new AbortController().signal, cleanupStore: store };
     applyPatch(project(root), CHANGE.replace("-old", "-" + before).replace("+new", "+next"), deps);
     expect(readFileSync(target, "utf8")).toBe("next\n");
     applyPatch(project(root), "--- a/a.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-next\n", deps);
-    expect(readdirSync(root)).toEqual([]);
-    expect(pending()).toEqual([]);
+    expect(readdirSync(root)).toEqual(kept);
+    expect(pending()).toHaveLength(kept.length);
+    if (kept[0] !== undefined) expect(readFileSync(join(root, kept[0]), "utf8")).toBe("old\n");
+  },
+);
+
+it.each(["startup", "before-read", "run-end"] as const)(
+  "preserves the only original after incomplete rollback at %s",
+  (pass) => {
+    const { db, database, root, target, store, resume, report } = fixture("record");
+    resume();
+    const second = join(root, "b.ts");
+    writeFileSync(second, "second\n");
+    const rename = fs.renameSync;
+    let rollback = false;
+    const locked = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === second || (rollback && to === target)) {
+        rollback = true;
+        throw Object.assign(new Error("locked"), { code: "EBUSY" });
+      }
+      rename(from, to);
+    });
+    syncBuiltinESMExports();
+    const forget = vi.fn(() => {
+      throw new Error("reservation cleanup failed");
+    });
+    try {
+      expect(() =>
+        applyPatch(
+          project(root),
+          CHANGE + "--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-second\n+changed\n",
+          {
+            applyEnabled: true,
+            signal: new AbortController().signal,
+            cleanupStore: { ...store, forget },
+            onCleanup: report,
+          },
+        ),
+      ).toThrow("rollback incomplete");
+    } finally {
+      locked.mockRestore();
+      syncBuiltinESMExports();
+    }
+    const original = readdirSync(root).find(
+      (name) =>
+        name.startsWith(".keiko-remove.") && readFileSync(join(root, name), "utf8") === "old\n",
+    );
+    if (original === undefined) throw new Error("Missing the retained original");
+    expect(forget).toHaveBeenCalled();
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({ pendingCount: expect.any(Number) as unknown }),
+      expect.anything(),
+      original,
+      "unproven",
+    );
+    const kept = join(root, original);
+    db.close();
+    using after = new DatabaseSync(database);
+    const reopened = createPatchCleanupStore(after);
+    if (pass === "before-read") {
+      expect(
+        writer.resumeWindowsPatchAlias(root, "a.ts", reopened, () => true, report),
+      ).toBeUndefined();
+    } else {
+      writer.resumeWindowsPatchCleanup(
+        reopened,
+        () => true,
+        report,
+        pass === "run-end" ? root : undefined,
+      );
+    }
+    expect(readFileSync(kept, "utf8")).toBe("old\n");
+    expect(readFileSync(second, "utf8")).toBe("second\n");
   },
 );
 
@@ -234,10 +306,12 @@ it.each(["identity", "damaged", "last-copy", "publication"])(
     if (fault === "last-copy") fs.unlinkSync(target);
     if (fault === "publication") writeFileSync(target, "partial");
     const original = readFileSync(extra);
-    expect(writer.resumeWindowsPatchAlias(root, "a.ts", store, () => true, report)).toBe(alias);
+    expect(writer.resumeWindowsPatchAlias(root, "a.ts", store, () => true, report)).toBe(
+      fault === "damaged" ? alias : undefined,
+    );
     expect(readFileSync(extra)).toEqual(original);
     expect(report).toHaveBeenCalledWith(
-      expect.objectContaining({ pendingCount: fault === "last-copy" ? 2 : 1 }),
+      expect.objectContaining({ pendingCount: 1, recoveredCount: fault === "publication" ? 0 : 1 }),
       expect.anything(),
       alias,
       "unproven",
@@ -245,6 +319,47 @@ it.each(["identity", "damaged", "last-copy", "publication"])(
     expect(pending().length).toBeGreaterThan(0);
   },
 );
+
+it("flushes the completed batch before discarding an original and later needs only that original", () => {
+  const { root, database, target, resume, store, pending } = fixture("record");
+  resume();
+  using observer = new DatabaseSync(database);
+  observer.exec("PRAGMA busy_timeout=0");
+  const remove = fs.unlinkSync;
+  const verified = vi.fn();
+  const hold = vi.spyOn(fs, "unlinkSync").mockImplementation((path) => {
+    if (String(path).includes(".keiko-remove.")) {
+      const row = observer.prepare("SELECT COUNT(*) AS n FROM coding_patch_cleanup").get();
+      expect(row?.n).toBe(1);
+      expect(() => {
+        observer.exec("BEGIN IMMEDIATE");
+      }).toThrow(/locked/u);
+      verified();
+      throw Object.assign(new Error("locked original"), { code: "EBUSY" });
+    }
+    remove(path);
+  });
+  syncBuiltinESMExports();
+  try {
+    expect(
+      applyPatch(project(root), CHANGE, {
+        applyEnabled: true,
+        signal: new AbortController().signal,
+        cleanupStore: store,
+      }),
+    ).toMatchObject({ changedFiles: ["a.ts"], cleanup: { pendingCount: 1 } });
+    expect(verified).toHaveBeenCalled();
+    expect(pending()).toHaveLength(1);
+  } finally {
+    hold.mockRestore();
+    syncBuiltinESMExports();
+  }
+  writeFileSync(target, "newer user bytes\n");
+  resume();
+  expect(pending()).toEqual([]);
+  expect(readdirSync(root)).toEqual(["a.ts"]);
+  expect(readFileSync(target, "utf8")).toBe("newer user bytes\n");
+});
 
 it("checks current access again under claim and never borrows a different file's receipt", () => {
   const { root, target, store, report, pending } = fixture("link");

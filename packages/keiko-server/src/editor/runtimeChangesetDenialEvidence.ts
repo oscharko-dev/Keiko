@@ -79,8 +79,13 @@ export function withEditCause(
   result: EditorAgentActionResult,
   refused: EditRefusal["refused"],
   windowsSharingPath?: string,
+  affectedRelativePath?: string,
 ): EditorAgentActionResult {
-  const cause = windowsSharingPath === undefined ? { refused } : { refused, windowsSharingPath };
+  const cause = {
+    refused,
+    ...(windowsSharingPath === undefined ? {} : { windowsSharingPath }),
+    ...(affectedRelativePath === undefined ? {} : { affectedRelativePath }),
+  };
   causes.set(result, cause);
   return result;
 }

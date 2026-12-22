@@ -19,7 +19,10 @@ export interface WindowsPatchIntent {
 
 interface WindowsPatchJournal {
   /** Commits and flushes before the first link, then owns a synchronous claim across rollback. */
-  readonly run: (records: readonly WindowsPatchIntent[], publish: () => void) => void;
+  readonly run: (
+    records: readonly WindowsPatchIntent[],
+    publish: (afterDurableCommit: (effect: () => void) => void) => void,
+  ) => void;
   readonly legacy: (scope: string, visit: () => void) => void;
   /** Re-read under the same claim. Only a true result forgets the exact row. */
   readonly claim: (
@@ -59,6 +62,7 @@ interface Progress {
   readonly counts: { -readonly [K in keyof Counts]: Counts[K] };
   firstError?: unknown;
   reservedName?: string;
+  blockingName?: string;
   reason?: "held" | "unproven";
 }
 
@@ -105,19 +109,29 @@ function discardBatch(
   receipts: ReadonlyMap<CommittedWrite, CommittedOriginal>,
   progress: Progress,
   cleared: string[],
+  needsDurableReceipt = false,
 ): void {
   for (const write of done) {
     try {
-      if (write.retained?.renameFallback === true)
-        progress.counts.renameFallbackCount = (progress.counts.renameFallbackCount ?? 0) + 1;
-      write.retained?.discard?.();
+      countRenameFallback(progress, write.retained);
       const receipt = receipts.get(write);
+      if (receipt === undefined && needsDurableReceipt && hasStagedOriginal(write)) continue;
+      write.retained?.discard?.();
       if (receipt !== undefined) cleared.push(receipt.token);
     } catch (error) {
       recordFailure(progress, "pendingCount", error);
       namePendingCreation(progress, write.retained);
     }
   }
+}
+
+function hasStagedOriginal(write: CommittedWrite): boolean {
+  return write.retained?.staging !== undefined;
+}
+
+function countRenameFallback(progress: Progress, retained?: RetainedChange): void {
+  if (retained?.renameFallback === true)
+    progress.counts.renameFallbackCount = (progress.counts.renameFallbackCount ?? 0) + 1;
 }
 
 function recordPendingCreation(progress: Progress, retained?: RetainedChange): void {
@@ -201,6 +215,7 @@ export function reportPendingAliases(
   root: string,
   store?: PatchCleanupStore,
   report?: PatchCleanupReporter,
+  incomplete = false,
 ): void {
   const progress: Progress = {
     counts: { pendingCount: 0, recoveredCount: 0, storeFailureCount: 0 },
@@ -212,19 +227,36 @@ export function reportPendingAliases(
       const owner = done[index]?.retained;
       recordPendingCreation(progress, owner);
       const pending = owner?.pendingAlias?.();
-      if (!pending) continue;
-      recordFailure(progress, "pendingCount", pending.cause);
-      if (!store) continue;
-      const receipt = pending.receipt(root);
-      if (store.windows !== undefined) {
-        setPendingName(progress, ".keiko-remove." + receipt.token + ".tmp", pending.cause);
+      if (!pending) {
+        if (incomplete) reportRetainedOriginal(progress, owner);
+        continue;
       }
-      store.remember([receipt]);
+      recordFailure(progress, "pendingCount", pending.cause);
+      if (store) rememberPendingAlias(store, pending.receipt(root), pending.cause, progress);
     } catch (error) {
       recordFailure(progress, "storeFailureCount", error);
     }
   }
   reportCleanup(progress, report);
+}
+
+function rememberPendingAlias(
+  store: PatchCleanupStore,
+  receipt: CommittedOriginal,
+  cause: unknown,
+  progress: Progress,
+): void {
+  if (store.windows !== undefined)
+    setPendingName(progress, ".keiko-remove." + receipt.token + ".tmp", cause);
+  store.remember([receipt]);
+}
+
+function reportRetainedOriginal(progress: Progress, owner?: RetainedChange): void {
+  if (owner?.staging === undefined) return;
+  const { token } = owner.staging();
+  recordFailure(progress, "pendingCount", new Error("original retained after incomplete rollback"));
+  progress.reservedName = ".keiko-remove." + token + ".tmp";
+  progress.reason = "unproven";
 }
 
 function setPendingName(progress: Progress, name: string, cause: unknown): void {
@@ -247,6 +279,7 @@ export function recoverWindowsRecords(
   nameOf: (record: WindowsPatchIntent) => string | undefined,
   report: PatchCleanupReporter,
   workspaceRoot?: string,
+  blocksTarget?: (record: WindowsPatchIntent) => boolean,
 ): string | undefined {
   const progress: Progress = {
     counts: { pendingCount: 0, recoveredCount: 0, storeFailureCount: 0 },
@@ -260,11 +293,11 @@ export function recoverWindowsRecords(
           return true;
         } catch (error) {
           recordFailure(progress, "pendingCount", error);
-          if (scope !== undefined && progress.reservedName === undefined) {
+          if (scope !== undefined) {
             const name = nameOf(record);
             if (name !== undefined) {
-              progress.reservedName = name;
-              progress.reason = cleanupReason(error);
+              setPendingName(progress, name, error);
+              if (blocksTarget?.(record) ?? true) progress.blockingName ??= name;
             }
           }
           return false;
@@ -276,7 +309,7 @@ export function recoverWindowsRecords(
     recordFailure(progress, "storeFailureCount", error);
   }
   reportCleanup(progress, report);
-  return progress.reservedName;
+  return progress.blockingName;
 }
 
 export function recoverPendingAlias(
@@ -324,23 +357,31 @@ export function discardCommittedWrites(
     readonly cleanupStore?: PatchCleanupStore | undefined;
     readonly onCleanup?: PatchCleanupReporter | undefined;
   },
+  afterReceipt?: (finish: () => Counts | undefined) => void,
 ): Counts | undefined {
   const progress: Progress = {
     counts: { pendingCount: 0, recoveredCount: 0, storeFailureCount: 0 },
   };
   const batch = describeBatch(root, store === undefined ? [] : done, progress);
-  const cleared: string[] = [];
+  let receipts: ReadonlyMap<CommittedWrite, CommittedOriginal> = batch.receipts;
   try {
-    if (batch.receipts.size > 0) store?.remember([...batch.receipts.values()]);
+    if (receipts.size > 0) store?.remember([...receipts.values()]);
   } catch (error) {
     recordFailure(progress, "storeFailureCount", error);
+    receipts = new Map();
   }
-  discardBatch(done, batch.receipts, progress, cleared);
-  if (store !== undefined) recoverPrior(writer, store, batch, requireEffect, progress, cleared);
-  try {
-    if (cleared.length > 0) store?.forget(cleared);
-  } catch (error) {
-    recordFailure(progress, "storeFailureCount", error);
-  }
-  return reportCleanup(progress, onCleanup);
+  const finish = (): Counts | undefined => {
+    const cleared: string[] = [];
+    discardBatch(done, receipts, progress, cleared, afterReceipt !== undefined);
+    if (store !== undefined) recoverPrior(writer, store, batch, requireEffect, progress, cleared);
+    try {
+      if (cleared.length > 0) store?.forget(cleared);
+    } catch (error) {
+      recordFailure(progress, "storeFailureCount", error);
+    }
+    return reportCleanup(progress, onCleanup);
+  };
+  if (afterReceipt === undefined) return finish();
+  afterReceipt(finish);
+  return undefined;
 }

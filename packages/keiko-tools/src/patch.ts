@@ -1298,7 +1298,7 @@ function commit(
     } catch {
       outcome = "incomplete";
     }
-    reportPendingAliases(done, root, cleanupStore, onCleanup);
+    reportPendingAliases(done, root, cleanupStore, onCleanup, outcome === "incomplete");
     return reportRollback(error, path, outcome, onRollback);
   }
 }
@@ -1383,12 +1383,29 @@ function reportReservationFailure(report: ApplyDeps["onCleanup"], error: unknown
   }
 }
 
+function preservePublicationFailure(
+  error: unknown,
+  release: () => void,
+  report: ApplyDeps["onCleanup"],
+): never {
+  try {
+    release();
+  } catch (cleanupError) {
+    try {
+      report?.({ pendingCount: 0, recoveredCount: 0, storeFailureCount: 1 }, cleanupError);
+    } catch {
+      // The write or rollback failed first. A faulty observer cannot replace that outcome.
+    }
+  }
+  throw error;
+}
+
 function publishPatch(
   local: ReturnType<typeof createContainedNodeWorkspaceWriter> | undefined,
   plans: readonly PlannedWrite[],
   deps: ApplyDeps,
   requireEffect: () => void,
-  publish: () => PatchApplyResult,
+  publish: (deferCleanup?: (finish: () => PatchApplyResult["cleanup"]) => void) => PatchApplyResult,
 ): PatchApplyResult {
   const store = deps.cleanupStore;
   if (!local || !store?.windows || process.platform !== "win32") return publish();
@@ -1399,14 +1416,23 @@ function publishPatch(
     requireEffect();
     const publication = { started: false };
     try {
-      store.windows.run(records, () => {
+      store.windows.run(records, (afterDurableCommit) => {
         publication.started = true;
-        try {
-          result = publish();
-        } finally {
+        const releaseTemps = (): void => {
           temps.dispose();
           forgetAbsentReservations(records, store);
+        };
+        try {
+          result = publish((finish) => {
+            afterDurableCommit(() => {
+              const cleanup = finish();
+              if (result !== undefined && cleanup !== undefined) result = { ...result, cleanup };
+            });
+          });
+        } catch (error) {
+          preservePublicationFailure(error, releaseTemps, deps.onCleanup);
         }
+        releaseTemps();
       });
     } catch (error) {
       if (!publication.started) reportReservationFailure(deps.onCleanup, error);
@@ -1452,11 +1478,18 @@ export function applyPatch(
     throw new CommandCancelledError("apply cancelled before write phase");
   }
   const plans = planWrites(workspace, fs, signal, validation.files, allowOverwrite);
-  return publishPatch(local, plans, deps, requireEffect, () => {
+  return publishPatch(local, plans, deps, requireEffect, (deferCleanup) => {
     const done = commit(writer, fs, plans, requireEffect, deps, workspace.root);
     // Past the final guard every effect has committed. A discard may already have destroyed
     // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
-    const cleanup = discardCommittedWrites(workspace.root, writer, done, requireEffect, deps);
+    const cleanup = discardCommittedWrites(
+      workspace.root,
+      writer,
+      done,
+      requireEffect,
+      deps,
+      deferCleanup,
+    );
     return cleanup === undefined ? summarize(plans) : { ...summarize(plans), cleanup };
   });
 }

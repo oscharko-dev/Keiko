@@ -2127,6 +2127,7 @@ function projectChangeset(
 interface RuntimeWrite {
   started?: true;
   cleanupPending?: true;
+  retainedOriginal?: string;
   leaseRefused?: boolean;
   rollback?: Parameters<NonNullable<ApplyDeps["onRollback"]>>[0];
 }
@@ -2145,19 +2146,24 @@ function interruptedWrite(write: RuntimeWrite): CommitFailure {
 }
 
 function commitFailure(error: unknown, write?: RuntimeWrite): CommitFailure {
+  if (write?.rollback === "incomplete")
+    return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
   if (error instanceof CommandCancelledError && write) return interruptedWrite(write);
-  if (error instanceof PatchApplyError) {
-    if (error.rollbackIncomplete) return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
-    if (write?.rollback === "not-written")
-      return [
-        "EDIT_WRITE_NOT_APPLIED",
-        "Keiko changed no files. Check folder access and whether another app has a file open.",
-      ];
-    if (!write || write.rollback === "restored")
-      return ["EDIT_WRITE_ROLLED_BACK", WRITE_ROLLED_BACK_MESSAGE];
-  }
+  if (error instanceof PatchApplyError) return patchApplyFailure(error, write);
   if (error instanceof PatchValidationError)
     return ["EDIT_VALIDATION_FAILED", "The selected changeset no longer passes patch validation."];
+  return ["EDIT_COMMIT_FAILED", "The changeset could not be applied atomically."];
+}
+
+function patchApplyFailure(error: PatchApplyError, write?: RuntimeWrite): CommitFailure {
+  if (error.rollbackIncomplete) return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
+  if (write?.rollback === "not-written")
+    return [
+      "EDIT_WRITE_NOT_APPLIED",
+      "Keiko changed no files. Check folder access and whether another app has a file open.",
+    ];
+  if (!write || write.rollback === "restored")
+    return ["EDIT_WRITE_ROLLED_BACK", WRITE_ROLLED_BACK_MESSAGE];
   return ["EDIT_COMMIT_FAILED", "The changeset could not be applied atomically."];
 }
 
@@ -2233,8 +2239,9 @@ function changesetCleanup(
 ): Pick<ApplyDeps, "cleanupStore" | "onCleanup"> {
   return {
     cleanupStore: mutation.kind === "runtime" ? deps?.store?.patchCleanup : undefined,
-    onCleanup(counts, error): void {
+    onCleanup(counts, error, reservedName): void {
       if (write && counts.pendingCount + counts.storeFailureCount > 0) write.cleanupPending = true;
+      if (write && reservedName !== undefined) write.retainedOriginal = reservedName;
       recordChangesetCleanup(actionCorrelationId(action), counts, error);
     },
   };
@@ -2311,7 +2318,8 @@ function applyProjectedChangeset(
       deps?.diagnostics,
     );
     const result = changesetTerminalResult(action, projection.selectedPaths, "failed", message);
-    return withEditCause(result, reason, windowsSharingPath);
+    const retained = reason === "EDIT_ROLLBACK_INCOMPLETE" ? write?.retainedOriginal : undefined;
+    return withEditCause(result, reason, windowsSharingPath, retained);
   }
 }
 
@@ -2500,7 +2508,8 @@ function finishChangesetResult(
 ): RouteResult {
   const attributed = resultForAction(result, snapshot);
   const cause = editCause(result);
-  if (cause) withEditCause(attributed, cause.refused, cause.windowsSharingPath);
+  if (cause)
+    withEditCause(attributed, cause.refused, cause.windowsSharingPath, cause.affectedRelativePath);
   auditAction(action, snapshot, decision, attributed, undefined, runtimeOrigin);
   editorAgentRegistry.reportResult(attributed);
   return { status: 200, body: { result: attributed } };
@@ -3003,13 +3012,15 @@ function runtimeChangesetRoot(
 function runtimeCommitOutcome(result: EditorAgentActionResult): RuntimeMutationCompletion {
   if (result.status === "succeeded") return "succeeded";
   const cause = editCause(result);
-  if (
-    cause?.refused === "EDIT_ROLLBACK_INCOMPLETE" ||
-    result.message === ROLLBACK_INCOMPLETE_MESSAGE
-  )
-    return "rollback-incomplete";
+  if (cause?.refused === "EDIT_ROLLBACK_INCOMPLETE")
+    return cause.affectedRelativePath === undefined ? "rollback-incomplete" : cause;
+  if (result.message === ROLLBACK_INCOMPLETE_MESSAGE) return "rollback-incomplete";
   if (cause) return cause;
-  return { refused: result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE" };
+  return { refused: runtimeResultDenial(result) };
+}
+
+function runtimeResultDenial(result: EditorAgentActionResult): EditRefusal["refused"] {
+  return result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE";
 }
 
 function finishRuntimeChangeset(
