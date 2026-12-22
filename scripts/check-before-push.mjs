@@ -38,6 +38,15 @@ export const PREPARATION = Object.freeze([
   "npm run verify:generated",
 ]);
 
+/**
+ * Checks that build the packages again. A command that loads the built packages meanwhile
+ * reads half-written files and fails, so these run alone and before the others.
+ */
+export const REBUILDS = Object.freeze([
+  "npm --workspace @oscharko-dev/keiko-editor run typecheck",
+  "npm run typecheck",
+]);
+
 /** Checks of the workflows this command does not run, each with the reason. */
 export const LEFT_OUT = Object.freeze([
   { command: /check:(?:retrieval|grounded|context|knowledge)-/u, reason: "a quality measurement" },
@@ -224,10 +233,12 @@ export async function main(argv, cwd) {
     return 2;
   }
   const context = { cwd, environment: { QUALITY_BASE_SHA: base } };
-  const failed = await runAll(PREPARATION, context, 1);
+  const alone = planned.run.filter((command) => REBUILDS.includes(command));
+  const failed = await runAll([...PREPARATION, ...alone], context, 1);
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
-  failed.push(...(await runAll(planned.run, context, parallel)));
+  const others = planned.run.filter((command) => !REBUILDS.includes(command));
+  failed.push(...(await runAll(others, context, parallel)));
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
   return conclude(failed, planned.leftOut);
 }

@@ -13,7 +13,14 @@ import { delimiter, join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LEFT_OUT, main, plan, PREPARATION, workflowCommands } from "../check-before-push.mjs";
+import {
+  LEFT_OUT,
+  main,
+  plan,
+  PREPARATION,
+  REBUILDS,
+  workflowCommands,
+} from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
@@ -83,6 +90,22 @@ describe("the commands read from the workflows", () => {
       partly: true,
     });
     expect(PREPARATION.indexOf("npm run build:ui")).toBeGreaterThan(0);
+  });
+
+  it("runs every check that builds the packages again alone", () => {
+    const repository = resolve(WORKFLOWS, "..", "..");
+    const scriptsOf = (folder) =>
+      JSON.parse(readFileSync(join(repository, folder, "package.json"), "utf8")).scripts;
+    /** Follows `npm run` through the manifests until a command names a compiler build. */
+    const builds = (command) => {
+      const [, workspace] = /(?:-w|--workspace)[ =]@oscharko-dev\/(\S+)/u.exec(command) ?? [];
+      const folder = workspace === undefined ? "." : join("packages", workspace);
+      if (/build-packages\.mjs|tsc -b\b|next build/u.test(command)) return true;
+      const names = [...command.matchAll(/npm (?:\S+ \S+ )?run (?:-s )?(?<name>[\w:-]+)/gu)];
+      return names.some(({ groups }) => builds(scriptsOf(folder)[groups.name] ?? ""));
+    };
+    const { run } = plan(workflowCommands(FILES), "x64");
+    expect(run.filter(builds)).toEqual([...REBUILDS]);
   });
 
   it("names every command it does not run, and holds no unused exception", () => {
@@ -186,6 +209,19 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     writeFileSync(join(planted, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     checkout();
     vi.stubEnv("PATH", [planted, process.env.PATH].join(delimiter));
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
+
+  it("lets no check read the packages while another one builds them again", async () => {
+    const build = "node -e \"require('node:fs').writeFileSync('dist.txt', '')\" && node -e";
+    const slow = "setTimeout(() => require('node:fs').writeFileSync('dist.txt', 'whole'), 1500)";
+    const read = "process.exit(require('node:fs').readFileSync('dist.txt', 'utf8') ? 0 : 1)";
+    checkout({ typecheck: `${build} "${slow}"`, "check:a": `node -e "${read}"` });
+    const script = "npm run check:a\nnpm run typecheck";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(script));
+    writeFileSync(join(root, ".gitignore"), "dist.txt\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "typecheck");
     expect(await main([], root)).toBe(0);
   }, 30_000);
 
