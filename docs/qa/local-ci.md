@@ -124,6 +124,18 @@ docker image ls --filter reference='keiko-ci-*' --quiet | xargs docker image rm
 docker volume rm keiko-ci-cache
 ```
 
+## Comparing it with GitHub
+
+After a pull request's runs have finished, `scripts/record-local-ci-shadow.mjs` appends one line per job to a
+file: the local answer, GitHub's answer, GitHub's first attempt and both durations.
+
+```bash
+node scripts/record-local-ci-shadow.mjs --result ~/keiko-ci-local/run-<id>/result.json --pull <n> --out <file>
+```
+
+It refuses two runs that judged a different merge. The lines are evidence about this command only; no check is
+skipped because of them.
+
 ## Proving the command itself
 
 A green answer is worth something only if the command turns red when CI does. After a change to it, run
