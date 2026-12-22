@@ -27,8 +27,8 @@ The `Sonar early signal` job runs this scan on every pull request against `dev` 
 so findings on added lines show after some minutes instead of with the SonarCloud step behind the
 coverage shards (#4931). It is not part of the required `ci` result, and an analyzer that does not
 finish is reported as not measured, never as findings. SonarCloud remains the verdict: this scan
-lacks its taint rules (`tssecurity`, `jssecurity`), its `githubactions` and `powershelldre` rules,
-and it judges no coverage.
+lacks its taint rules (`tssecurity`, `jssecurity`), its `githubactions`, shell and `powershelldre`
+rules, and it judges no coverage.
 
 ## Why this exists — the gap it closes
 

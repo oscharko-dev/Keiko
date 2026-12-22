@@ -12,6 +12,7 @@ import {
   sanitizeField,
   selectFindings,
   parseAddedLines,
+  annotations,
 } from "../report-local-sonar-findings.mjs";
 
 function issue(component, rule, line, message = "something", severity = "MINOR") {
@@ -452,6 +453,35 @@ describe("new code only (--new-lines)", () => {
     ]);
   });
 
+  it("keeps what it cannot place and follows secondary locations", () => {
+    const flows = [{ locations: [{ textRange: { startLine: 5, endLine: 5 } }] }];
+    const payload = {
+      issues: [
+        { ...issue("scripts/a.mjs", 90), rule: "javascript:S3776", flows },
+        issue("scripts/untracked.mjs", 1),
+      ],
+    };
+    const changed = ["scripts/a.mjs", "scripts/untracked.mjs"];
+
+    const findings = selectFindings(payload, {
+      scope: "changed",
+      changed,
+      added: parseAddedLines(diff),
+    });
+
+    expect(findings).toHaveLength(2);
+  });
+
+  it("reads the header of a path with a space", () => {
+    const spaced = "diff --git a/d/a b.ts b/d/a b.ts\n+++ b/d/a b.ts\t\n@@ -0,0 +1 @@\n+x";
+    expect([...parseAddedLines(spaced)]).toEqual([["d/a b.ts", [[1, 1]]]]);
+  });
+
+  it("escapes what an annotation command would read as syntax", () => {
+    const finding = { rule: "r", path: "a:b,100%.ts", line: 2, message: "50% done" };
+    expect(annotations([finding])).toEqual(["::error file=a%3Ab%2C100%25.ts,line=2::r 50%25 done"]);
+  });
+
   it("filters only when a new-code base is named, and annotates on a GitHub runner", async () => {
     const readAdded = vi.fn(() => parseAddedLines(diff));
     const log = vi.fn();
@@ -464,7 +494,11 @@ describe("new code only (--new-lines)", () => {
 
     expect(setExitCode.mock.calls).toEqual([[1], [0]]);
     expect(readAdded.mock.calls).toEqual([["a".repeat(40)]]);
-    expect(log.mock.calls.map(([line]) => line).filter((line) => line.startsWith("::"))).toEqual([
+    const commands = log.mock.calls.map(([line]) => line).filter((line) => line.startsWith("::"));
+    const token = commands[0].slice("::stop-commands::".length);
+    expect(commands).toEqual([
+      `::stop-commands::${token}`,
+      `::${token}::`,
       "::error file=scripts/a.mjs,line=8::javascript:S1 m",
     ]);
   });
