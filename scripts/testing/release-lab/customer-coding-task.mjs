@@ -651,6 +651,8 @@ function caughtEditDefect({ status, usable, untouched, disk, reason, finished })
   if (usable) return undefined;
   // A finished edit is not usable either while its leftover is still held.
   if (status === "completed") return finished ? undefined : "not-on-disk";
+  // Without a reason nobody knows whether the edit was refused or never answered.
+  if (reason === undefined) return "unexplained-refusal";
   return untouched ? undefined : "changed-despite-refusal";
 }
 

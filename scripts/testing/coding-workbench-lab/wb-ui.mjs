@@ -313,6 +313,9 @@ async function decideChangeReview(page, approve) {
   await button.click();
 }
 
+/** What the window calls the package-script trust decision; a test compares it with the product. */
+export const SCRIPT_TRUST_BUTTON = /^Trust this repository's build files$/u;
+
 /**
  * The operator gates of a run, answered as the approval policy says (see gateActions): the
  * package-script trust pause, a permission request and the change review of Ask for approval.
@@ -321,7 +324,7 @@ async function decideChangeReview(page, approve) {
 export async function answerGates(page, runId, snapshot, { approve, decided }) {
   for (const action of gateActions(snapshot, approve, decided)) {
     if (action.kind === "allow-package-scripts") {
-      const allow = page.getByRole("button", { name: /^Allow package scripts/u }).first();
+      const allow = page.getByRole("button", { name: SCRIPT_TRUST_BUTTON }).first();
       await clickIfVisible(allow, "script trust via UI:");
     } else {
       await decidePermission(page, runId, snapshot, action.decision);
@@ -355,7 +358,10 @@ export async function watchRun(page, runId, { approve, deadline, shots }) {
   let snapshot = {};
   const decided = new Set();
   while (Date.now() < deadline) {
-    const response = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`);
+    // The server may close an idle connection just as it is used again; a reading is safe to repeat.
+    const response = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`, {
+      maxRetries: 2,
+    });
     const body = (await response.json().catch(() => ({}))) ?? {};
     snapshot = body.snapshot ?? body;
     const line = describeSnapshot(snapshot);

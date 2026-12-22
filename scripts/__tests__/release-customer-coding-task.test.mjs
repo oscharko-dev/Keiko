@@ -350,6 +350,9 @@ describe("customer coding task", () => {
       );
       expect(verdict(refused({ reason: "EDIT_ROLLBACK_INCOMPLETE" }))).toBe("wrong-reason");
       expect(verdict(refused({ disk: "unexpected" }))).toBe("unexpected");
+      expect(verdict(refused({ status: "unreadable", reason: undefined }))).toBe(
+        "unexplained-refusal",
+      );
       expect(verdict(done, {})).toBe("later-edit-not-measured");
       expect(verdict(done, refused())).toBe("later-edit-refused");
       expect(verdict({ held: true })).toBe("not-measured");

@@ -46,6 +46,7 @@ import {
 } from "../testing/coding-workbench-lab/wb-run.mjs";
 import {
   answerGates,
+  SCRIPT_TRUST_BUTTON,
   chooseOption,
   describeSchedules,
   operateRun as operateUiRun,
@@ -347,7 +348,16 @@ describe("wb-ui.mjs: the gates of a run in the Workbench", () => {
   const gates = (approve) => ({ approve, decided: new Set() });
   const APPROVE = String.raw`^(Approve|Allow|Apply)`;
   const DENY = String.raw`^(Deny|Reject)`;
-  const ALLOW_SCRIPTS = String.raw`^Allow package scripts`;
+  const ALLOW_SCRIPTS = SCRIPT_TRUST_BUTTON.source;
+
+  it("knows the name that the window gives the decision about package scripts", () => {
+    const texts = readFileSync(
+      "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.en.ts",
+      "utf8",
+    );
+    const [, name] = /"codingWorkbench\.trust\.allow": "([^"]+)"/u.exec(texts);
+    expect(name).toMatch(SCRIPT_TRUST_BUTTON);
+  });
 
   it("touches nothing under ask", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);

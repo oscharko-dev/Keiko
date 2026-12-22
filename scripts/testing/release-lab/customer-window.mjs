@@ -81,7 +81,9 @@ async function stopped(session, runId) {
 function pageSession(page) {
   return {
     request: async (method, path, body) => {
-      const answer = await page.request.fetch(path, { method, headers: CSRF_HEADERS, data: body });
+      const repeat = method === "GET" ? { maxRetries: 2 } : {};
+      const options = { method, headers: CSRF_HEADERS, data: body, ...repeat };
+      const answer = await page.request.fetch(path, options);
       return { status: answer.status(), json: (await answer.json().catch(() => ({}))) ?? {} };
     },
   };

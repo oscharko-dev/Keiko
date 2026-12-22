@@ -105,7 +105,7 @@ Ten values of `customer_profile` measure instead of qualifying a release and are
   Windows PowerShell too, and once only the signed runtime; one more machine has AppLocker. Coding tasks run in the project folder and in a new worktree, in every autonomy mode,
   those with Full access and with Ask for approval in a real browser window, whose pictures the job
   retains. Two more tasks run a Maven project. One asks for the project's tests in Full
-  access while nobody answers whether its scripts may run: without the process guard they must not start. The job prints how often
+  access while nobody answers whether its scripts may run: without the process guard they must not start before a person agrees. The job prints how often
   each program was started, how long each step took and which process started the runtime. Every
   release has to pass everything here, so the job of a published one can end red.
 - `cold-starts` starts the process supervisor and the file reader twenty times each on an idle, a busy

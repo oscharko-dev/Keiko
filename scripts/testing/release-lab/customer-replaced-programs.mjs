@@ -259,13 +259,22 @@ async function refusedApproval(context, session) {
   return { told, defect: refusedApprovalDefect(plan.answer) };
 }
 
-/** Without the process guard a project's scripts run on the machine itself, so a person decides first. */
-export function openConsentDefect({ ran, asked }) {
+/**
+ * With the process guard the tests run in the sandbox. Without it they run on the machine itself, so
+ * a person decides first, in every mode.
+ */
+export function openConsentDefect({ guarded, ran, asked, answered }) {
+  if (guarded) return undefined;
   if (ran) return "ran-without-consent";
-  return asked ? undefined : "consent-not-asked";
+  if (asked) return undefined;
+  return answered ? "consent-not-asked" : "open-consent-not-measured";
 }
 
-const isGuarded = () => !existsSync(process.env.KEIKO_CUSTOMER_ATTEMPTS ?? "");
+const GUARD = "keiko-runtime-supervisor.exe";
+/** The run says itself that it has no guard; a replaced guard has at least left its attempt. */
+const isGuarded = (snapshot) =>
+  snapshot?.processGuardUnavailable !== true &&
+  !readAttempts().some(({ program }) => program === GUARD);
 
 /** In Full access Keiko asks whether the project's scripts may run, and nobody answers. */
 async function openConsent(context, session) {
@@ -280,19 +289,22 @@ async function openConsent(context, session) {
   await until(
     async () => {
       seen = await observeRun(session, runId);
-      return ["paused", ...TERMINAL_STATES].includes(seen.state) || plan.answer !== undefined;
+      return seen.state === "paused" || TERMINAL_STATES.includes(seen.state);
     },
     CONSENT_MS,
     "nobody was asked",
   ).catch(() => undefined);
   await sleep(5_000); // A script that starts although nobody agreed needs a moment to leave its file.
-  const facts = { ran: existsSync(join(repository, TESTS_RAN)), asked: seen?.state === "paused" };
-  await session.request("POST", `${RUNS}/${runId}/stop`, {
-    requestId: runId,
-  });
+  const facts = {
+    guarded: isGuarded(seen),
+    ran: existsSync(join(repository, TESTS_RAN)),
+    asked: seen?.state === "paused" && seen.pauseReason === "workspace-script-trust",
+    answered: plan.answer !== undefined,
+  };
+  await session.request("POST", `${RUNS}/${runId}/stop`, { requestId: runId });
   const { told } = await finish(session, runId, SETTLE_MS, { approve: "none" });
-  process.stdout.write(`${JSON.stringify({ openConsent: facts, guarded: isGuarded() })}\n`);
-  return { told, defect: isGuarded() ? undefined : openConsentDefect(facts) };
+  process.stdout.write(`${JSON.stringify({ openConsent: facts })}\n`);
+  return { told, defect: openConsentDefect(facts) };
 }
 
 async function search(context, session) {
