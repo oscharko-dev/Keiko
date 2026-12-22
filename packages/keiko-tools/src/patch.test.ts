@@ -1257,6 +1257,27 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
     expect(rec.writes()).toHaveLength(0);
   });
 
+  it.each([false, true])(
+    "reports an unconfirmed deletion if a wrapper drops retention and throws (replacement %s)",
+    (replacement) => {
+      write("src/old.txt", "old\n");
+      const base = createContainedNodeWorkspaceWriter(root);
+      const writer: WorkspaceWriter = {
+        ...base,
+        remove(path): void {
+          base.remove(path);
+          if (replacement) write("src/old.txt", "new owner\n");
+          throw new Error("after removal");
+        },
+      };
+      expect(() =>
+        applyPatch(info, DELETE_DIFF, { applyEnabled: true, signal: liveSignal(), writer }),
+      ).toThrow("apply failed, rollback incomplete");
+      if (replacement) expect(read("src/old.txt")).toBe("new owner\n");
+      else expect(existsSync(join(root, "src/old.txt"))).toBe(false);
+    },
+  );
+
   it("rolls back a retained deletion if a writer wrapper throws after removal", () => {
     write("src/old.txt", "old\n");
     const base = createContainedNodeWorkspaceWriter(root);

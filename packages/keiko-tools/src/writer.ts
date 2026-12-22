@@ -278,7 +278,7 @@ function publishWrite(
   checkParent: () => void,
 ): void {
   if (retention.expected !== undefined) {
-    retention.retain(retainOriginal(target, retention.expected, checkParent, write));
+    retainOriginal(target, retention.expected, checkParent, retention.retain, write);
     return;
   }
   // An absent pre-image grants creation only. An exclusive link refuses a concurrently taken name.
@@ -301,8 +301,9 @@ function retainOriginal(
   target: string,
   expected: WorkspaceStat,
   checkParent: () => void,
+  retain: Retention["retain"],
   replacement?: PreparedWrite,
-): RetainedChange {
+): void {
   checkParent();
   if (!expected.isFile || expected.isSymbolicLink || expected.hardLinkCount !== 1) {
     throw new Error("workspace writer refused an unsafe removal");
@@ -322,6 +323,15 @@ function retainOriginal(
       checkParent();
       linkedSnapshot(staged, expected, 2);
       unlinkSync(staged);
+      // A failed publication can still change ctime through staging. Record the
+      // intact original and verify it again during rollback.
+      const untouched = linkedSnapshot(target, expected, 1);
+      retain({
+        restore(): void {
+          checkParent();
+          assertSnapshot(target, untouched);
+        },
+      });
     } catch (cause) {
       throw new IncompleteWriteError("workspace writer could not undo staging", { cause });
     }
@@ -331,7 +341,9 @@ function retainOriginal(
     checkParent();
     const undo =
       replacement === undefined ? undefined : publicationUndo(target, replacement, checkParent);
-    return retainedOriginal(target, staged, linkedSnapshot(staged, expected, 1), checkParent, undo);
+    retain(
+      retainedOriginal(target, staged, linkedSnapshot(staged, expected, 1), checkParent, undo),
+    );
   } catch (cause) {
     throw new IncompleteWriteError("workspace writer lost the staged file", { cause });
   }
@@ -381,8 +393,11 @@ export const nodeWorkspaceWriter: WorkspaceWriter = {
   remove: (absolutePath, retention): void => {
     if (retention === undefined) rmSync(absolutePath, { force: true });
     else
-      retention.retain(
-        retainOriginal(absolutePath, retention.expected, directoryCheck(dirname(absolutePath))),
+      retainOriginal(
+        absolutePath,
+        retention.expected,
+        directoryCheck(dirname(absolutePath)),
+        retention.retain,
       );
   },
   rename: (fromAbsolute: string, toAbsolute: string): void => {
@@ -437,8 +452,11 @@ function removeContained(
   const checkRoot = (): void => {
     assertDirectoryIdentity(root, rootIdentity);
   };
-  retention.retain(
-    retainOriginal(path, retention.expected, directoryCheck(dirname(path), checkRoot)),
+  retainOriginal(
+    path,
+    retention.expected,
+    directoryCheck(dirname(path), checkRoot),
+    retention.retain,
   );
 }
 

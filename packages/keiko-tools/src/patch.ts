@@ -1138,11 +1138,12 @@ function writePrecondition(fs: WorkspaceFs, plan: PlannedWrite): () => boolean {
   return () => isWorkspacePathSnapshotCurrent(fs, absolute, canonical, sourceStat);
 }
 
-function completedInPlaceWrite(
+function completionWithoutReceipt(
   writer: WorkspaceWriter,
   fs: WorkspaceFs,
   plan: PlannedWrite,
 ): CompletedWrite {
+  if (plan.kind === "delete") return { plan };
   try {
     return { plan, retained: inPlaceUndo(writer, fs, plan) };
   } catch (cause) {
@@ -1163,22 +1164,23 @@ function applyOne(
     // Record the effect before a wrapper around the writer can fail.
     done.push({ plan, retained });
   };
-  if (plan.kind === "delete") {
-    if (plan.sourceStat === undefined) throw new Error("missing deletion source");
-    writer.remove(plan.absolute, { expected: plan.sourceStat, retain });
-    if (done.length === before) done.push({ plan });
-    return;
+  if (plan.kind !== "delete") {
+    const dir = plan.absolute.replace(/[/\\][^/\\]*$/, "");
+    writer.mkdirp(dir);
+    requireEffect();
   }
-  const dir = plan.absolute.replace(/[/\\][^/\\]*$/, "");
-  writer.mkdirp(dir);
-  requireEffect();
   const unchanged = writePrecondition(fs, plan);
   if (!unchanged()) throw new Error("patch target changed before publication");
   try {
-    writer.writeFileUtf8(plan.absolute, plan.newContent ?? "", {
-      expected: plan.sourceStat,
-      retain,
-    });
+    if (plan.kind === "delete") {
+      if (plan.sourceStat === undefined) throw new Error("missing deletion source");
+      writer.remove(plan.absolute, { expected: plan.sourceStat, retain });
+    } else {
+      writer.writeFileUtf8(plan.absolute, plan.newContent ?? "", {
+        expected: plan.sourceStat,
+        retain,
+      });
+    }
   } catch (cause) {
     // An adapter that failed without forwarding retention may already have published.
     if (done.length === before && !unchanged()) {
@@ -1186,7 +1188,7 @@ function applyOne(
     }
     throw cause;
   }
-  if (done.length === before) done.push(completedInPlaceWrite(writer, fs, plan));
+  if (done.length === before) done.push(completionWithoutReceipt(writer, fs, plan));
 }
 
 function rollback(done: readonly CompletedWrite[]): boolean {

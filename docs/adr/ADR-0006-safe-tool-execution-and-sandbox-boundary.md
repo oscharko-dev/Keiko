@@ -413,14 +413,15 @@ forwarding to non-replay sinks.
 raises `PatchValidationError` and writes nothing; (b) check `signal.aborted` before and during write
 planning — raises `CommandCancelledError` and writes nothing; (c) compute all new file contents in
 memory (pure); (d) write phase with rollback: if any write fails or cancellation is requested after
-a write, the writer attempts to undo completed changes in reverse order. Modified text uses the
-in-memory original. A deletion keeps the original file under an exclusive temporary hard link
-in the same directory until the patch commits. Restoring that link preserves the file's metadata
-and cannot overwrite an intervening replacement. If the original name has been reclaimed, the
-retained file remains available for review. The node writer refuses deletion before removing
-the source when it cannot retain it. Another effect on a deletion source in the same patch is
+a write, the writer attempts to undo completed changes in reverse order. For modification or
+deletion, the Node writer keeps the original under an exclusive temporary hard link in the
+same directory until the patch commits. Before undoing a creation or modification it verifies
+the published file's identity and bytes. Restoring the original link preserves metadata. A
+reclaimed name prevents restoration and the retained file stays available for review. The
+writer refuses to replace or remove a source that it cannot retain. Another effect on a deletion source in the same patch is
 refused. An incomplete restore or cleanup requires workspace review. A process kill can leave a
-partial change or a temporary link. There is no crash-recovery journal.
+partial change or a temporary link. Rollback covers files. Empty parent directories created
+during the attempt may remain. There is no crash-recovery journal.
 
 ### D5 — Redaction at the tool-output edge; tool stdout never enters a HarnessEvent
 
