@@ -1,6 +1,10 @@
 // ADR-0182 D8 on a real Windows host: the constrained programs, run by the inbox PowerShell in
 // Constrained Language Mode, against real folders. Full language mode is the reference: the constrained
 // answer may refuse more, never accept more. Only the mode switch ahead of the program is not production.
+//
+// The built-in Administrator, as whom a hosted runner works, gets no ownership answer under script rules.
+// CI therefore runs this file twice: as the runner's account and as a standard one, where no case is
+// skipped (scripts/testing/run-windows-suite-as-standard-account.ps1).
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -14,7 +18,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { nullSecurityLogSink } from "./log-port.js";
+import { nullSecurityLogSink, type SecurityLogSink } from "./log-port.js";
 import { assertWindowsLocalVolume } from "./windows-local-volume.js";
 import {
   inspectWindowsOwnerPrivateFiles,
@@ -47,13 +51,21 @@ const constrained: WindowsProgramRunner = (command, args, options) => {
   );
 };
 
+const BUILT_IN_ADMINISTRATOR = /"S-1-5-21-[\d-]+-500"/u;
+const system = join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32");
+const builtInAdministrator =
+  process.platform === "win32" &&
+  BUILT_IN_ADMINISTRATOR.test(
+    execFileSync(join(system, "whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }),
+  );
+const itWithOwnAccount = it.skipIf(builtInAdministrator);
+
 // Each check may use its whole production limit on a slow host, and the first constrained one starts
 // two programs.
 const timeoutFor = (checks: number): number =>
   (checks + 1) * boundedPowerShellTimeoutMs(WINDOWS_OWNER_PRIVATE_TIMEOUT_MS);
 
 describe.skipIf(process.platform !== "win32")("Windows checks under script rules", () => {
-  const system = join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32");
   const icacls = join(system, "icacls.exe");
   let root = "";
 
@@ -78,9 +90,13 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     return owned(path);
   }
 
-  function verdict(path: string, runner: WindowsProgramRunner): string {
+  function verdict(
+    path: string,
+    runner: WindowsProgramRunner,
+    sink: SecurityLogSink = securityLogSink,
+  ): string {
     const { principal, files } = inspectWindowsOwnerPrivateFiles([path], {
-      securityLogSink,
+      securityLogSink: sink,
       runner,
     });
     const answer = windowsOwnerPrivateVerdict(
@@ -107,7 +123,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     rmSync(root, { recursive: true, force: true });
   });
 
-  it(
+  itWithOwnAccount(
     "accepts the user's own private file",
     () => {
       const path = file("private [1].json");
@@ -117,7 +133,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     timeoutFor(2),
   );
 
-  it(
+  itWithOwnAccount(
     "refuses a file others may write, as full language mode does",
     () => {
       const path = file("shared.json");
@@ -128,7 +144,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     timeoutFor(2),
   );
 
-  it(
+  itWithOwnAccount(
     "refuses a private file in a folder from the moment others may replace its entries",
     () => {
       const folder = join(root, "open");
@@ -141,7 +157,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     timeoutFor(2),
   );
 
-  it(
+  itWithOwnAccount(
     "follows a junction above the file, and judges the folders behind it",
     () => {
       const folder = join(root, "real");
@@ -158,7 +174,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     timeoutFor(4),
   );
 
-  it(
+  itWithOwnAccount(
     "judges the folders behind a substituted drive",
     () => {
       const above = join(root, "above");
@@ -183,7 +199,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
   );
 
   // Node does not see the second kind, a junction by volume name, as a link.
-  it(
+  itWithOwnAccount(
     "judges a link itself, never what it leads to",
     () => {
       const folder = join(root, "behind");
@@ -219,7 +235,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     timeoutFor(2),
   );
 
-  it(
+  itWithOwnAccount(
     "answers for the folders of a stock Windows as full language mode does",
     () => {
       const chain = ["C:\\", String.raw`C:\Users`, homedir(), root];
@@ -245,7 +261,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     timeoutFor(2),
   );
 
-  it(
+  itWithOwnAccount(
     "sees a hidden folder like any other",
     () => {
       const folder = join(root, "hidden");
@@ -254,6 +270,25 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
       execFileSync(join(system, "attrib.exe"), ["+h", folder], { stdio: "ignore" });
       expect(verdict(path, constrained)).toBe("owner-private");
       expect(locality(folder, constrained)).toBe("local");
+    },
+    timeoutFor(2),
+  );
+
+  // Windows prints that account without saying of which computer, so nothing proves whose file it is.
+  it(
+    "judges nothing for the built-in Administrator, and says so",
+    () => {
+      const path = file("administrator.json");
+      expect(verdict(path, full)).toBe("owner-private");
+      const events: unknown[] = [];
+      const runner: WindowsProgramRunner = (command, args, options) => {
+        const result = constrained(command, args, options);
+        return command.toLowerCase().endsWith("whoami.exe") && !builtInAdministrator
+          ? { ...result, stdout: '"computer\\administrator","S-1-5-21-1-2-3-500"\r\n' }
+          : result;
+      };
+      expect(verdict(path, runner, { write: (event) => events.push(event) })).toBe("unavailable");
+      expect(JSON.stringify(events)).toContain('"account-ambiguous"');
     },
     timeoutFor(2),
   );
