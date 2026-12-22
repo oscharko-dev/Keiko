@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEventHandler,
+  type ReactNode,
+} from "react";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { openLauncherBrowser } from "@/lib/launcher-browser-client";
@@ -20,6 +27,22 @@ interface BrowserConnection {
   readonly launchOpened: boolean;
   readonly connect: () => Promise<void>;
 }
+
+/** Gives up when this browser is still not connected some time after the opener answered. */
+function useConnectionWait(waiting: boolean, giveUp: () => void): void {
+  const onExpired = useEffectEvent(giveUp);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => {
+      reportClientDiagnostic("Native browser connection was not confirmed.", {
+        errorKind: "unavailable",
+      });
+      onExpired();
+    }, 15_000);
+    return (): void => clearTimeout(timer);
+  }, [waiting]);
+}
+
 function useBrowserConnection(): BrowserConnection {
   const [working, setWorking] = useState(false);
   const [launchFailed, setLaunchFailed] = useState(false);
@@ -29,20 +52,12 @@ function useBrowserConnection(): BrowserConnection {
   // An opener may answer long after its connection came and went; only the last click may be answered.
   const lastAttempt = useRef(0);
   // The request that opens the browser has its own limit; this one starts once it was answered.
-  const awaitingConnection = working && answer !== undefined;
-  useEffect(() => {
-    if (!awaitingConnection) return;
-    const timer = setTimeout(() => {
-      reportClientDiagnostic("Native browser connection was not confirmed.", {
-        errorKind: "unavailable",
-      });
-      setWorking(false);
-      // After `busy` nothing is known to have failed: the window belongs to an earlier request, so the
-      // notice offers the button again.
-      setLaunchFailed(launchOpened);
-    }, 15_000);
-    return (): void => clearTimeout(timer);
-  }, [awaitingConnection, launchOpened]);
+  useConnectionWait(working && answer !== undefined, () => {
+    setWorking(false);
+    // After `busy` nothing is known to have failed: the window belongs to an earlier request, so the
+    // notice offers the button again.
+    setLaunchFailed(launchOpened);
+  });
   useEffect(() => {
     if (inventory.result?.state !== "active") return;
     // Connected: what an earlier click still answers no longer matters, also after a later loss.
