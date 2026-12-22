@@ -36,6 +36,7 @@ import {
 } from "./customer-coding-task.mjs";
 import { editStoppedHalfway, isLost } from "./customer-halfway-edit.mjs";
 import { editHinderedFiles, editWithoutHardLinks } from "./customer-held-files.mjs";
+import { catchChanged, holdOpen } from "./windows-file-identity.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
@@ -381,6 +382,7 @@ async function editHindered(context, session) {
       await activateWorktree(current, worktree.workspaceId);
       return worktree.managedWorktreePath;
     },
+    ...{ catchChanged, holdOpen, wait: sleep },
     run: (repository, intent, plan) => runPlanned(context, current, repository, intent, plan),
     edit: (repository, beforeEdit) => runHeldEdit(context, current, repository, beforeEdit),
     restart: async (meanwhile, atOnce = false) => {

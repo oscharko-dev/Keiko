@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   addParts,
   changedParts,
+  editStoppedHalfway,
   halfwayEditPlan,
   halfwayVerdict,
   originalExists,
@@ -104,6 +105,31 @@ describe("an edit of several files that stops halfway", () => {
     const lines = [line("run-1", "FIRST"), line("run-1", SAID), line("run-2", "OTHER")];
     expect(refusedEditReason(lines, "run-1")).toBe(SAID);
     expect(refusedEditReason(lines, "run-3")).toBeUndefined();
+  });
+
+  it("reports a text that a broken run lost", async () => {
+    const parent = join(root, "projects");
+    mkdirSync(parent);
+    let caught = true;
+    const bench = {
+      local: async (project) => project,
+      worktree: async (project) => project,
+      wait: async () => undefined,
+      holdOpen: async () => ({ release: async () => true }),
+      catchChanged: async () => ({ release: async () => caught }),
+      run: async (project) => {
+        writeFileSync(join(project, "parts", "part-10.js"), "the text of the edit");
+        throw new Error("the server is gone");
+      },
+    };
+    const lost = `file-halfway-local-${LOST_AT_ONCE}`;
+    await expect(editStoppedHalfway(bench, parent)).resolves.toBe(lost);
+    caught = false;
+    rmSync(parent, { recursive: true });
+    mkdirSync(parent);
+    await expect(editStoppedHalfway(bench, parent)).resolves.toBe(
+      "file-halfway-local-not-measured",
+    );
   });
 
   it("names a lost text before anything else, and what nobody measured last", () => {

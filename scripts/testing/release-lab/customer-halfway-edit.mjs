@@ -5,7 +5,6 @@
 import { Buffer } from "node:buffer";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import {
   changeset,
@@ -17,7 +16,6 @@ import {
   withoutPaths,
   workingFiles,
 } from "./customer-coding-task.mjs";
-import { catchChanged, holdOpen } from "./windows-file-identity.mjs";
 
 // Two files would do. The ones between them give the other program the time to catch the first.
 const PARTS = Array.from({ length: 20 }, (_, index) => `parts/part-${String(index + 10)}.js`);
@@ -131,26 +129,28 @@ async function stopHalfway(bench, root, project, facts) {
     return holders.at(-1);
   };
   try {
-    await holding(holdOpen(join(root, LAST), "ReadWrite"));
+    await holding(bench.holdOpen(join(root, LAST), "ReadWrite"));
     const size = Buffer.byteLength(originalOf(FIRST));
-    const first = await holding(catchChanged(join(root, FIRST), size, 300_000));
+    const first = await holding(bench.catchChanged(join(root, FIRST), size, 300_000));
     const plan = halfwayEditPlan(root);
     try {
       Object.assign(facts, await bench.run(project, "Change the state of every part.", plan));
     } finally {
       // Also when the run broke: the files say what it did until then.
       facts.outcome = plan.outcome;
-      await sleep(TIDIED_MS);
+      await bench.wait(TIDIED_MS);
       facts.exists.afterRun = originalExists(root);
       facts.changed = changedParts(root);
       facts.leftBehind = workingFiles(root);
     }
     await bench.restart(async () => {
-      facts.caught = await first.release(true);
+      await first.release(true);
       await holders[0].release();
     });
   } finally {
-    for (const holder of holders) await holder.release(true);
+    // Also when the run or the restart broke; the first holder has nothing to tell.
+    for (const holder of holders) facts.caught = await holder.release(true);
+    facts.caught &&= holders.length === 2;
   }
 }
 
@@ -162,12 +162,12 @@ async function halfwayIn(bench, folder, select, facts) {
   const root = realpathSync(await select(project));
   typeIntoFirst(root);
   await stopHalfway(bench, root, project, facts);
-  await sleep(TIDIED_MS);
+  await bench.wait(TIDIED_MS);
   facts.exists.afterRestart = originalExists(root);
   await select(project);
   const plan = readFirstPlan();
   await bench.run(project, "Read the first part.", plan);
-  await sleep(TIDIED_MS);
+  await bench.wait(TIDIED_MS);
   facts.exists.afterRead = originalExists(root);
   facts.read = plan.outcome?.read;
 }
