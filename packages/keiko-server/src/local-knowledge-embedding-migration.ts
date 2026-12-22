@@ -62,6 +62,7 @@ import {
   runHandler,
   verifiedNewCapsuleEmbeddingIdentity,
 } from "./local-knowledge-handlers.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { errorKindOf, getServerLogger } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
@@ -281,6 +282,41 @@ const RUNS = new Map<string, MigrationRun>();
 // cancel that arrives while the start is still verifying the model marks its reservation, and the
 // start then stops before it records anything.
 const STARTING = new Map<string, { cancelled: boolean }>();
+
+function embeddingMigrationRunning(dbPath: string): boolean {
+  return RUNS.has(dbPath) || STARTING.has(dbPath);
+}
+
+export interface EmbeddingSelectionImpact {
+  readonly active: ReturnType<typeof readActiveCentralEmbedding>;
+  readonly running: boolean;
+  readonly podCount: number;
+  readonly documentCount: number;
+  readonly revision: string;
+}
+
+export function readEmbeddingSelectionImpact(deps: UiHandlerDeps): EmbeddingSelectionImpact {
+  const opened = openKnowledgeStoreForDeps(deps, { recover: false });
+  const { store, dbPath } = opened;
+  try {
+    const active = readActiveCentralEmbedding(store);
+    const pods = listCapsules(store).map(({ id }) => ({
+      id,
+      count: countFor(store, "documents", id),
+    }));
+    return {
+      active,
+      running: embeddingMigrationRunning(dbPath),
+      podCount: pods.length,
+      documentCount: pods.reduce((total, { count }) => total + count, 0),
+      revision: createHash("sha256")
+        .update(JSON.stringify([active, pods]))
+        .digest("hex"),
+    };
+  } finally {
+    opened.close();
+  }
+}
 
 export async function awaitEmbeddingMigrationRun(dbPath: string): Promise<void> {
   await RUNS.get(dbPath)?.done;
@@ -516,7 +552,7 @@ export function embeddingMigrationStatus(
   dbPath: string,
   correlationId: string = UNKNOWN_CORRELATION_ID,
 ): EmbeddingMigrationStatusResponse {
-  const running = RUNS.has(dbPath) || STARTING.has(dbPath);
+  const running = embeddingMigrationRunning(dbPath);
   if (!running) settleRunlessMigration(store, correlationId);
   const config = currentGatewayConfig(deps);
   const target = centralEmbeddingModel(config);
@@ -622,43 +658,43 @@ const REFUSAL_RESPONSES: Partial<
 > = {
   "already-running": {
     code: "MIGRATION_RUNNING",
-    message: "An embedding-model change is already running.",
+    message: "A search model change is already running.",
   },
-  "no-central-model": { code: "NO_EMBEDDING_MODEL", message: "No embedding model is configured." },
+  "no-central-model": { code: "NO_EMBEDDING_MODEL", message: "No search model is configured." },
   "migration-not-needed": {
     code: "MIGRATION_NOT_NEEDED",
-    message: "The configured embedding model is already the active one.",
+    message: "The configured search model is already active.",
   },
   "undecided-pods": {
     code: "MIGRATION_CHOICES_INCOMPLETE",
-    message: "Choose re-index, delete or leave for every Knowledge Pod.",
+    message: "Choose whether to process again, delete or leave each Knowledge Pod as it is.",
   },
   "unknown-pod": {
     code: "MIGRATION_CHOICES_INCOMPLETE",
-    message: "Choose re-index, delete or leave for every Knowledge Pod.",
+    message: "Choose whether to process again, delete or leave each Knowledge Pod as it is.",
   },
   "cancelled-while-starting": {
     code: "MIGRATION_CANCELLED",
-    message: "The embedding-model change was cancelled before it started.",
+    message: "The search model change was cancelled before it started.",
   },
   "pod-not-left-behind": {
     code: "MIGRATION_CHOICES_INCOMPLETE",
-    message: "Only Knowledge Pods that need a re-index can be re-indexed or deleted here.",
+    message: "You can process or delete pods here when they need to be processed again.",
   },
   "target-not-configured": {
     code: "NO_EMBEDDING_MODEL",
-    message: "The new embedding model is not configured.",
+    message: "The new search model is not configured.",
   },
   "target-changed": {
     code: "MIGRATION_TARGET_CHANGED",
-    message: "The embedding model changed since you chose. Review the change again.",
+    message: "The search model changed since you chose. Review the change again.",
   },
 };
 
 function refusalResponse(reason: MigrationRefusal): RouteResult {
   const response = REFUSAL_RESPONSES[reason] ?? {
     code: "MIGRATION_REFUSED",
-    message: "The embedding-model change was refused.",
+    message: "The search model change was refused.",
   };
   return conflictResult(response.code, response.message);
 }

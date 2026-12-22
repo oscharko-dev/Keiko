@@ -21,7 +21,8 @@ import type { LocalVaultKeychainAccess } from "@oscharko-dev/keiko-security/secr
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { emitServerDiagnostic, type ServerDiagnosticSink } from "./diagnostics-log.js";
 import { contentFreeErrorClass } from "@oscharko-dev/keiko-activity-log";
-import { savePrivateJson } from "./private-json.js";
+import { GatewayStorageRevision } from "./gateway-configuration-stamp.js";
+import { savePrivateJson, serializePrivateJson } from "./private-json.js";
 import {
   hasPlaintextGatewayCredentials,
   prepareSealedProviderApiKeys,
@@ -130,7 +131,7 @@ function prunableSecretRefs(ctx: SealGatewayConfigContext): readonly string[] {
 export function persistSealedGatewayConfig(
   raw: Record<string, unknown>,
   ctx: SealGatewayConfigContext,
-): void {
+): GatewayStorageRevision {
   const sealedProviders = prepareSealedProviderApiKeys({
     raw,
     env: ctx.env,
@@ -146,6 +147,8 @@ export function persistSealedGatewayConfig(
   const sealed = stripAndStoreFigmaToken(withSealedCredentials, ctx);
   // Read before the rewrite replaces it: what this config named is what it may give up.
   const previousRefs = prunableSecretRefs(ctx);
+  // Capture the bytes this save publishes so a later edit cannot become its accepted revision.
+  const revision = new GatewayStorageRevision(Buffer.from(serializePrivateJson(sealed), "utf8"));
   savePrivateJson(ctx.storagePath, sealed);
   pruneProviderCredentialVault(
     {
@@ -157,6 +160,7 @@ export function persistSealedGatewayConfig(
     sealedProviders.activeSecretRefs,
     previousRefs,
   );
+  return revision;
 }
 
 export interface MigrateCredentialsOptions {

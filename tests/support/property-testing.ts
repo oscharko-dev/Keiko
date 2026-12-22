@@ -396,12 +396,19 @@ export const LINEAR_RATIO_MAX = SCALING_FACTOR * 2;
 // what makes its time comparable at all.
 const REPETITIONS_MAX = 1 << 20;
 
+// The CPU time of this thread, not the wall clock: a busy runner pauses the thread for longer than a
+// whole measurement, and that pause says nothing about the rule.
+function threadCpuMs(): number {
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1_000;
+}
+
 function fastestMs(run: () => unknown): number {
   let fastest = Number.POSITIVE_INFINITY;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const started = performance.now();
+    const started = threadCpuMs();
     run();
-    fastest = Math.min(fastest, performance.now() - started);
+    fastest = Math.min(fastest, threadCpuMs() - started);
   }
   return fastest;
 }

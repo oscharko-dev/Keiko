@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../shared/Button";
+
 import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey as MessageKey,
@@ -31,7 +33,6 @@ import { providerLabelKey } from "./connector-labels";
 import { TextField } from "./TextField";
 import { VerifyConnectionStatus } from "./VerifyConnectionStatus";
 import { useConnectorOperation } from "./useConnectorOperation";
-import styles from "./connectors.module.css";
 
 export type AddConnectorClient = Pick<
   AtlassianConnectorsClient,
@@ -367,16 +368,12 @@ function EntryForm({
         </p>
       ) : null}
       <div className="acx-actions">
-        <button
-          type="submit"
-          className={`lk-btn lk-btn-primary ${styles.cmpPrimaryStep ?? ""}`}
-          disabled={busy}
-        >
+        <Button type="submit" variant="primary" disabled={busy}>
           {t(submitLabelKey(busy, controller.jiraLive, controller.verifying))}
-        </button>
-        <button type="button" className="lk-btn" onClick={onClose} disabled={busy}>
+        </Button>
+        <Button type="button" variant="default" onClick={onClose} disabled={busy}>
           {t("atlassianConnectors.add.cancel")}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -404,19 +401,14 @@ function VerifyPhase({
   return (
     <div className="acx-form" data-testid="acx-add-verify">
       <div className="acx-actions">
-        <button
-          type="button"
-          className={`lk-btn lk-btn-primary ${styles.cmpPrimaryStep ?? ""}`}
-          onClick={runVerify}
-          disabled={busy}
-        >
+        <Button type="button" variant="primary" onClick={runVerify} disabled={busy}>
           {busy
             ? t("atlassianConnectors.verify.verifying")
             : t("atlassianConnectors.verify.button")}
-        </button>
-        <button type="button" className="lk-btn" onClick={onClose}>
+        </Button>
+        <Button type="button" variant="default" onClick={onClose}>
           {t("atlassianConnectors.add.cancel")}
-        </button>
+        </Button>
       </div>
       {error !== undefined ? (
         <p className="acx-error" role="alert">

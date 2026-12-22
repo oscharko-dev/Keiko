@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../shared/Button";
+
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 // Issue #2245 (Epic #2238) — one configured connector: identity, health (last verify), verify /
 // manage-sync / delete controls, and the expandable scope+sync surface. The token is never part of
@@ -107,12 +109,12 @@ function DeleteConfirm({
         {t(live ? "atlassianConnectors.live.removeConfirm" : "atlassianConnectors.delete.confirm")}
       </span>
       <div className="acx-actions">
-        <button type="button" className="lk-btn lk-btn-danger" disabled={busy} onClick={onConfirm}>
+        <Button type="button" variant="danger" disabled={busy} onClick={onConfirm}>
           {t(live ? "atlassianConnectors.live.remove" : "atlassianConnectors.delete.confirmButton")}
-        </button>
-        <button ref={cancelRef} type="button" className="lk-btn" disabled={busy} onClick={onCancel}>
+        </Button>
+        <Button ref={cancelRef} type="button" variant="default" disabled={busy} onClick={onCancel}>
           {t(live ? "atlassianConnectors.live.keep" : "atlassianConnectors.delete.cancel")}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -128,30 +130,25 @@ function CardActions({
   const t = useTranslate();
   return (
     <div className="acx-actions">
-      <button type="button" className="lk-btn" disabled={ctrl.busy} onClick={ctrl.verify}>
+      <Button type="button" variant="default" disabled={ctrl.busy} onClick={ctrl.verify}>
         {ctrl.operation === "verify"
           ? t("atlassianConnectors.verify.verifying")
           : t("atlassianConnectors.verify.button")}
-      </button>
+      </Button>
       {canSync ? (
-        <button
+        <Button
           type="button"
-          className="lk-btn"
+          variant="default"
           aria-expanded={ctrl.expanded}
           disabled={ctrl.busy}
           onClick={ctrl.toggle}
         >
           {t("atlassianConnectors.list.manage")}
-        </button>
+        </Button>
       ) : null}
-      <button
-        type="button"
-        className="lk-btn lk-btn-danger"
-        disabled={ctrl.busy}
-        onClick={ctrl.askDelete}
-      >
+      <Button type="button" variant="danger" disabled={ctrl.busy} onClick={ctrl.askDelete}>
         {t("atlassianConnectors.list.delete")}
-      </button>
+      </Button>
     </div>
   );
 }

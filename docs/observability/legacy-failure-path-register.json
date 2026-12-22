@@ -6729,12 +6729,6 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "preparePendingAttachment",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
       "owner": "useChatSession",
       "kind": "unregistered-catch",
       "count": 7

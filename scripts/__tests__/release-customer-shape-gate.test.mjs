@@ -14,6 +14,8 @@ import { admitNpmRuntime } from "../testing/qualify-coding-workbench-customer-sh
 import { CUSTOMER_SHAPE_MODEL } from "../lib/customer-shape-litellm-twin.mjs";
 import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
 import {
+  assertNpmQualificationRun,
+  assertNpmReleaseRun,
   activityLogLines,
   assertCustomerShapeModelActivation,
   assertNpmReleaseReceipts,
@@ -25,6 +27,7 @@ import {
   npmWorkspaceSelectionPost,
   NPM_WORKSPACE_SELECTION_ERROR_CODES,
   qualifiedNpmArtifactSet,
+  stagedNpmRootArtifact,
   withNpmRuntimeFailureEvidence,
 } from "../lib/customer-shape-evidence.mjs";
 import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "../lib/coding-runtime-releases.mjs";
@@ -52,6 +55,10 @@ const pullRequestWorkflow = readFileSync(
     "workflows",
     "coding-workbench-customer-shape.yml",
   ),
+  "utf8",
+);
+const portableWorkflow = readFileSync(
+  resolve(import.meta.dirname, "..", "..", ".github", "workflows", "portable-assets.yml"),
   "utf8",
 );
 const qualifierPath = resolve(
@@ -126,11 +133,11 @@ function nativeArtifactFixture() {
     repository: { id: 7 },
   };
   const names = ["macos-arm64", "macos-x64", "windows-x64"];
+  // #4931: the stable tag build validates, stages and natively qualifies the npm root; the release
+  // dispatch authorizes the tag and runs the customer-shape and native-boundary qualifications.
   const jobs = [
-    "Authorize the publish of this tag",
+    "Validate the release inputs once",
     "Stage the single root npm tarball",
-    "Qualify staged Coding Workbench on customer shape",
-    "Prove the macOS native boundary / macOS native boundary from the model's shell",
     ...names.map(
       (name) =>
         `Qualify the selected npm runtimes on their native targets / Qualify fresh npm runtime admission on ${name}`,
@@ -147,7 +154,20 @@ function nativeArtifactFixture() {
   const receipts = names.map((name, index) =>
     artifactForRun(run, 61 + index, `npm-runtime-release-60-1-${name}`),
   );
-  return { run, jobs, stage, receipts };
+  const releaseRun = { ...run, id: 202 };
+  const releaseJobs = [
+    "Authorize the publish of this tag",
+    "Qualify staged Coding Workbench on customer shape",
+    "Prove the macOS native boundary / macOS native boundary from the model's shell",
+  ].map((name) => ({
+    name,
+    run_id: releaseRun.id,
+    run_attempt: 1,
+    head_sha: run.head_sha,
+    status: "completed",
+    conclusion: "success",
+  }));
+  return { run, jobs, stage, receipts, release: { releaseRun, releaseJobs } };
 }
 
 const ADMISSION_TIMESTAMP = Date.parse("2026-12-16T03:05:31Z");
@@ -1044,15 +1064,22 @@ describe("npm runtime admission failure evidence", () => {
 
 describe("native npm runtime qualification", () => {
   it("requires the reusable three-target qualification before exposing publication credentials", () => {
-    const release = parse(workflow);
-    expect(release.jobs["qualify-npm-runtime"]).toMatchObject({
-      needs: ["authorize", "stage-npm-root"],
+    // #4931: the stable tag build qualifies the staged root, and release-advance starts the publish
+    // only after that build succeeded; release-publish.mjs re-derives every receipt from it.
+    const tagBuild = parse(portableWorkflow);
+    expect(tagBuild.jobs["qualify-npm-runtime"]).toMatchObject({
+      needs: ["release-inputs", "stage-npm-root"],
       permissions: { contents: "read" },
       uses: "./.github/workflows/coding-workbench-customer-shape.yml",
       with: { qualify_npm_runtime: true },
     });
-    expect(release.jobs.publish.needs).toContain("qualify-npm-runtime");
-    expect(release.jobs.publish.if).toContain("needs.qualify-npm-runtime.result == 'success'");
+    expect(tagBuild.jobs["qualify-npm-runtime"].if).toContain(
+      "needs.stage-npm-root.result == 'success'",
+    );
+    expect(tagBuild.jobs["qualify-npm-runtime"].if).toContain("!contains(github.ref_name, '-')");
+    const release = parse(workflow);
+    expect(release.jobs["qualify-npm-runtime"]).toBeUndefined();
+    expect(release.jobs["stage-npm-root"]).toBeUndefined();
     const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
     expect(native.permissions).toEqual({ contents: "read" });
     expect(native.environment).toBeUndefined();
@@ -1095,9 +1122,10 @@ describe("native npm runtime qualification", () => {
   });
 
   it("does not accept failed native attempts even when they published diagnostics", () => {
-    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
     const diagnostic = artifactForRun(run, 99, "npm-runtime-failure-1-windows-x64");
     const input = {
+      ...release,
       run,
       jobs,
       stage,
@@ -1131,7 +1159,7 @@ describe("native npm runtime qualification", () => {
   // original times, while its artifacts keep the attempt that executed it (1.5.16 run 49995429997).
   // GitHub is the producer of this shape, so the fixture restates it from that run's jobs payload.
   function partialRerunFixture({ restageInSecondAttempt = false } = {}) {
-    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
     const executed = jobs.map((job, index) => ({
       ...job,
       id: 1_000 + index,
@@ -1157,6 +1185,7 @@ describe("native npm runtime qualification", () => {
     );
     const rerunReceipt = artifactForRun(run, 70, "npm-runtime-release-60-2-macos-x64");
     return {
+      ...release,
       run: { ...run, run_attempt: 2 },
       jobs: [...firstAttempt, ...secondAttempt],
       stage,
@@ -1183,7 +1212,7 @@ describe("native npm runtime qualification", () => {
   it("binds every artifact to the attempt that executed its job after a partial re-run", () => {
     expect(() =>
       qualifiedNpmArtifactSet(partialRerunFixture({ restageInSecondAttempt: true })),
-    ).toThrow("the tagged release attempt did not authorize and stage its npm root");
+    ).toThrow("the stable tag build did not validate and stage its npm root");
     const input = partialRerunFixture();
     expect(() =>
       qualifiedNpmArtifactSet({
@@ -1215,7 +1244,7 @@ describe("native npm runtime qualification", () => {
       ...input,
       jobs: input.jobs.map((job) => (stagedOriginal(job) ? change(job) : job)),
     });
-    const refusal = "the tagged release attempt did not authorize and stage its npm root";
+    const refusal = "the stable tag build did not validate and stage its npm root";
     for (const change of [
       (job) => ({ ...job, started_at: "2026-12-17T06:50:59Z" }),
       (job) => ({ ...job, conclusion: "failure" }),
@@ -1253,13 +1282,17 @@ describe("native npm runtime qualification", () => {
   // #4804: the release skips a macOS qualification the pull request proved on the same tree. The
   // publisher accepts that skip only for a job its own fresh derivation names as proven.
   it("accepts a skipped macOS qualification only when the publisher proved it from the pull request", () => {
-    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
     const boundary =
       "Prove the macOS native boundary / macOS native boundary from the model's shell";
     const customer = "Qualify staged Coding Workbench on customer shape";
     const input = (change, treeProvenJobs) => ({
       run,
-      jobs: jobs.flatMap((job) => ([boundary, customer].includes(job.name) ? change(job) : [job])),
+      jobs,
+      releaseRun: release.releaseRun,
+      releaseJobs: release.releaseJobs.flatMap((job) =>
+        [boundary, customer].includes(job.name) ? change(job) : [job],
+      ),
       stage,
       artifactId: stage.id,
       artifacts: [stage, ...receipts],
@@ -1293,21 +1326,133 @@ describe("native npm runtime qualification", () => {
     }
   });
 
+  // #4931: the qualification and the publisher are two runs; each is bound on its own facts.
+  it("binds the qualification to the successful stable tag build and the publish to its release", () => {
+    const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
+    const repository = { id: 7, full_name: "oscharko-dev/Keiko" };
+    const expected = {
+      runId: 101,
+      releaseRunId: 202,
+      tag: "v1.5.15",
+      commit: run.head_sha,
+      repository: repository.full_name,
+    };
+    const tagBuild = {
+      ...run,
+      repository,
+      head_repository: repository,
+      path: ".github/workflows/portable-assets.yml@refs/tags/v1.5.15",
+      event: "push",
+      status: "completed",
+      conclusion: "success",
+    };
+    const dispatch = {
+      ...tagBuild,
+      id: 202,
+      path: ".github/workflows/release.yml",
+      event: "workflow_dispatch",
+      status: "in_progress",
+      conclusion: null,
+    };
+    expect(() => assertNpmQualificationRun(tagBuild, expected)).not.toThrow();
+    expect(() => assertNpmReleaseRun(dispatch, expected)).not.toThrow();
+    for (const change of [
+      { path: ".github/workflows/release.yml" },
+      { event: "workflow_dispatch" },
+      { status: "in_progress" },
+      { conclusion: "failure" },
+      { head_branch: "v1.5.14" },
+      { head_sha: "b".repeat(40) },
+      { id: 102 },
+    ]) {
+      expect(() => assertNpmQualificationRun({ ...tagBuild, ...change }, expected)).toThrow(
+        "successful stable build",
+      );
+    }
+    for (const change of [
+      { path: ".github/workflows/portable-assets.yml" },
+      { event: "push" },
+      { id: 101 },
+      { head_sha: "b".repeat(40) },
+    ]) {
+      expect(() => assertNpmReleaseRun({ ...dispatch, ...change }, expected)).toThrow(
+        "authorized release workflow",
+      );
+    }
+    const input = {
+      ...release,
+      run,
+      jobs,
+      stage,
+      artifactId: stage.id,
+      artifacts: [stage, ...receipts],
+      archiveLimit: 10_000,
+      receiptLimit: 10_000,
+    };
+    expect(qualifiedNpmArtifactSet(input).receipts).toHaveLength(3);
+    const unauthorized = release.releaseJobs.map((job) =>
+      job.name === "Authorize the publish of this tag" ? { ...job, conclusion: "failure" } : job,
+    );
+    expect(() => qualifiedNpmArtifactSet({ ...input, releaseJobs: unauthorized })).toThrow(
+      "did not authorize the publish",
+    );
+    expect(() => qualifiedNpmArtifactSet({ ...input, releaseJobs: undefined })).toThrow(
+      "no verified jobs",
+    );
+    const laterRelease = [...release.releaseJobs, { ...release.releaseJobs[0], run_attempt: 2 }];
+    expect(() => qualifiedNpmArtifactSet({ ...input, releaseJobs: laterRelease })).toThrow(
+      "release run changed attempt",
+    );
+    const unvalidated = jobs.map((job) =>
+      job.name === "Validate the release inputs once" ? { ...job, conclusion: "skipped" } : job,
+    );
+    expect(() => qualifiedNpmArtifactSet({ ...input, jobs: unvalidated })).toThrow(
+      "did not validate and stage",
+    );
+  });
+
+  it("names the newest unexpired staged root of the tag build and refuses ambiguity", () => {
+    const { run } = nativeArtifactFixture();
+    const second = { ...run, run_attempt: 2 };
+    const first = artifactForRun(run, 60, "npm-root-release-1");
+    const restaged = artifactForRun(run, 80, "npm-root-release-2");
+    const receipt = artifactForRun(run, 61, "npm-runtime-release-60-1-windows-x64");
+    expect(stagedNpmRootArtifact([receipt, first], second)).toBe(first);
+    expect(stagedNpmRootArtifact([first, restaged, receipt], second)).toBe(restaged);
+    expect(stagedNpmRootArtifact([first, restaged], run)).toBe(first);
+    expect(stagedNpmRootArtifact([first, { ...restaged, expired: true }], second)).toBe(first);
+    for (const artifacts of [
+      [],
+      [receipt],
+      [first, { ...first, id: 90 }],
+      [{ ...first, name: "npm-root-release-0" }],
+      [{ ...first, name: "npm-root-release-1-x" }],
+      [{ ...first, id: 0 }],
+      undefined,
+    ]) {
+      expect(() => stagedNpmRootArtifact(artifacts, second)).toThrow(
+        "no unique staged npm root artifact",
+      );
+    }
+  });
+
   it("uses one credential-free staged tarball for tagged native qualification and publishing", () => {
-    const release = parse(workflow);
-    const stage = release.jobs["stage-npm-root"];
+    const tagBuild = parse(portableWorkflow);
+    const stage = tagBuild.jobs["stage-npm-root"];
     expect(stage).toMatchObject({
-      needs: "authorize",
+      needs: "release-inputs",
       "runs-on": "ubuntu-latest",
       permissions: { contents: "read" },
     });
     expect(stage.environment).toBeUndefined();
+    expect(stage.if).toContain("needs.release-inputs.result == 'success'");
+    expect(stage.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(stage.steps.some((step) => step.run?.includes("--stage-release-root"))).toBe(true);
-    expect(release.jobs["qualify-npm-runtime"].with).toMatchObject({
+    expect(tagBuild.jobs["qualify-npm-runtime"].with).toMatchObject({
       staged_root_artifact_id: "${{ needs.stage-npm-root.outputs.artifact-id }}",
       staged_root_sha256: "${{ needs.stage-npm-root.outputs.sha256 }}",
     });
-    expect(release.jobs.publish.needs).toContain("stage-npm-root");
+    const release = parse(workflow);
     const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
     const build = native.steps.find((step) => step.name === "Build the unpublished root package");
     expect(build.if).toBe("${{ inputs.npm_runtime_candidate }}");
@@ -1317,11 +1462,18 @@ describe("native npm runtime qualification", () => {
       ),
     ).toBe(true);
     const publish = release.jobs.publish.steps.find((step) => step.name === "Publish package");
-    expect(publish.env.KEIKO_NPM_PRODUCT_SHA256).toBe("${{ needs.stage-npm-root.outputs.sha256 }}");
     expect(publish.env.KEIKO_NPM_RELEASE_RUN_ID).toBe("${{ github.run_id }}");
-    expect(publish.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID).toBe(
-      "${{ needs.stage-npm-root.outputs.artifact-id }}",
+    expect(publish.env.KEIKO_PORTABLE_ASSETS_RUN_ID).toBe("${{ env.PORTABLE_ASSETS_RUN_ID }}");
+    expect(release.jobs.publish.env.PORTABLE_ASSETS_RUN_ID).toBe(
+      "${{ needs.authorize.outputs.run-id }}",
     );
+    expect(publish.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID).toBeUndefined();
+    // The stage digest now reaches the publisher through the receipts: each native job admits the
+    // downloaded root only against the stage job's output and records it (#4931).
+    expect(publish.env.KEIKO_NPM_PRODUCT_SHA256).toBeUndefined();
+    const admission = native.steps.find((step) => step.id === "native-admission");
+    expect(admission.env.STAGED_ROOT_SHA256).toBe("${{ inputs.staged_root_sha256 }}");
+    expect(admission.run).toContain("$env:STAGED_ROOT_SHA256");
     expect(publish.env.KEIKO_NPM_PRODUCT_TARBALL).toBeUndefined();
     expect(publish.env.KEIKO_NPM_RUNTIME_RECEIPT_DIR).toBeUndefined();
   });

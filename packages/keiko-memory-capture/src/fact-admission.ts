@@ -41,10 +41,6 @@ export const FACT_DROP_REASONS = [
 
 export type FactDropReason = (typeof FACT_DROP_REASONS)[number];
 
-export const FACT_SUBJECTS = ["self", "team", "other", "unclear"] as const;
-
-export type FactSubject = (typeof FACT_SUBJECTS)[number];
-
 export interface ProposedFact {
   readonly body: string;
   readonly evidence: string;

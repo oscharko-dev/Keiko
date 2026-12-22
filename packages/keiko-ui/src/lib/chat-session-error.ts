@@ -1,3 +1,10 @@
+/** An abort proven to precede the stream POST. A later AbortError says nothing about admission. */
+export class ChatStreamAdmissionCancelled extends DOMException {
+  constructor() {
+    super("The chat turn was cancelled before dispatch.", "AbortError");
+  }
+}
+
 export const DRAFT_ATTACHMENTS_UNSAVED_ERROR = "DRAFT_ATTACHMENTS_UNSAVED";
 export const ATTACHMENT_CLEANUP_DEFERRED_ERROR = "ATTACHMENT_CLEANUP_DEFERRED";
 export const SKILL_SELECTION_UNAVAILABLE_ERROR = "SKILL_SELECTION_UNAVAILABLE";

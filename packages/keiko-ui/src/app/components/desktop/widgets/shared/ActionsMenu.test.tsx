@@ -39,6 +39,30 @@ describe("ActionsMenu", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("uses a shared Button for an opted-in visible trigger and restores keyboard focus", async () => {
+    const { container } = render(
+      <ActionsMenu
+        label="Create pod"
+        items={items(vi.fn())}
+        disabled={false}
+        trigger={<span>Create pod</span>}
+        triggerVariant="primary"
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Create pod" });
+    expect(trigger).toHaveAttribute("data-variant", "primary");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Create pod" });
+    expect(trigger).toHaveAttribute("aria-controls", menu.id);
+    expect(screen.getByRole("menuitem", { name: "Run a deep check" })).toHaveFocus();
+    expect(await axe(container)).toHaveNoViolations();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("moves with the arrow keys, wraps, and closes on Escape back to the trigger", () => {
     render(<ActionsMenu label="More actions" items={items(vi.fn())} disabled={false} />);
     const trigger = screen.getByRole("button", { name: "More actions" });

@@ -34,12 +34,14 @@ import {
   settleInterruptedEmbeddingMigration,
   listEmbeddingMigrationPods,
   readActiveCentralEmbedding,
+  readActiveCentralEmbeddingEpoch,
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   reopenChangedPods,
   startEmbeddingMigration,
   type ReembedPodIntoShadowOptions,
 } from "./embedding-migration.js";
+import { writeMeta } from "./embedding-migration-record.js";
 import { deterministicVector } from "./indexing/_support.js";
 import { runIndexingJob } from "./indexing/orchestrator.js";
 import { createDefaultParserRegistry } from "./parsers/index.js";
@@ -196,6 +198,34 @@ describe("central embedding-model migration (#4821)", () => {
     const changed = { modelId: "m-2", provider: "p-2" };
     expect(adoptActiveCentralEmbedding(store, changed)).toEqual(changed);
     expect(readActiveCentralEmbedding(store)).toEqual(changed);
+  });
+
+  it("starts legacy active records at epoch zero and advances only for a published cutover", async () => {
+    const store = await twoPodStore();
+    writeMeta(store._internal.db, "central_embedding:active", {
+      modelId: DEFAULT_EMBEDDING.modelId,
+      provider: DEFAULT_EMBEDDING.provider,
+    });
+    const selections = [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ] as const;
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(0);
+    startEmbeddingMigration(store, TARGET, selections);
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: false, reason: "pods-not-ready" });
+    cancelEmbeddingMigration(store);
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(0);
+    startEmbeddingMigration(store, TARGET, selections);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(0);
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(1);
+    expect(readActiveCentralEmbedding(store)?.modelId).toBe(TARGET.modelId);
+    startEmbeddingMigration(store, DEFAULT_EMBEDDING, selections);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(DEFAULT_EMBEDDING)));
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(2);
+    expect(readActiveCentralEmbedding(store)?.modelId).toBe(DEFAULT_EMBEDDING.modelId);
   });
 
   it("embeds into the shadow table while the old vectors keep answering, then cuts over at once", async () => {

@@ -22,7 +22,6 @@ import {
   auditSegmentRunId,
   listMemoryAuditDays,
   MAX_SEGMENT_EVENTS,
-  memoryAuditDaySegments,
   readMemoryAuditDayUnverified,
   readVerifiedMemoryAuditDay,
   verifyMemoryAuditHashChain,
@@ -57,6 +56,12 @@ function nodeStore(): NodeEvidenceStore {
   const dir = mkdtempSync(join(tmpdir(), "keiko-audit-ledger-"));
   dirs.push(dir);
   return createNodeEvidenceStore(dir);
+}
+
+function expectRotatedDay(store: NodeEvidenceStore): void {
+  const day = store.scope([MEMORY_AUDIT_NAMESPACE, DAY]);
+  if (day === undefined) throw new Error("Missing audit day");
+  expect(listMemoryAuditDays(day, NOW)).toEqual([[DAY, [0, 1]]]);
 }
 
 // A second process: its own object, so its own remembered position, over the same files.
@@ -255,11 +260,8 @@ describe("memory audit ledger segments", () => {
     for (let index = 0; index < total; index += 1) {
       appendMemoryAuditEvents(store, DAY, [recall(index)]);
     }
-    expect(memoryAuditDaySegments(store, DAY)).toEqual([
-      DAY,
-      auditSegmentRunId(DAY, 1),
-      auditSegmentRunId(DAY, 2),
-    ]);
+    expect(listMemoryAuditDays(store, NOW)).toEqual([[DAY, [0, 1, 2]]]);
+    expect(store.list()).toContain(auditSegmentRunId(DAY, 2));
     // The largest write of the whole day is one full segment, not the day.
     expect(Math.max(...writes.map((write) => write.events ?? 0))).toBe(MAX_SEGMENT_EVENTS);
     expect(writes.filter((write) => write.events !== undefined)).toHaveLength(total);
@@ -342,8 +344,7 @@ describe("memory audit ledger segments", () => {
         DAY,
         Array.from({ length: committed }, (_, sequence) => recall(sequence)),
       );
-      const segments = memoryAuditDaySegments(store, DAY);
-      const checkpointId = store.list().find((id) => !segments.includes(id));
+      const checkpointId = store.list().find((id) => id === `${DAY}.tail`);
       const checkpoint = checkpointId === undefined ? undefined : store.get(checkpointId);
       if (checkpoint === undefined || checkpointId === undefined)
         throw new Error("Missing checkpoint");
@@ -442,7 +443,7 @@ describe("memory audit ledger segments", () => {
 
     const ids = eventIds(files);
     expect(ids).toEqual(Array.from({ length: seedCount + 4 }, (_, index) => recall(index).eventId));
-    expect(memoryAuditDaySegments(files, DAY)).toHaveLength(2);
+    expectRotatedDay(files);
   });
 
   // Real processes on one folder, under the store's own file locks, appending at the same time.
@@ -492,7 +493,7 @@ describe("memory audit ledger segments", () => {
     const ids = eventIds(store);
     expect(ids).toHaveLength(4 * perProcess);
     expect(new Set(ids).size).toBe(4 * perProcess);
-    expect(memoryAuditDaySegments(store, DAY)).toHaveLength(2);
+    expectRotatedDay(store);
   }, 60_000);
 
   it("verifies and keeps accepting events after a crash mid-append", () => {
@@ -514,7 +515,7 @@ describe("memory audit ledger segments", () => {
     expect(eventIds(files)).toHaveLength(MAX_SEGMENT_EVENTS);
     appendMemoryAuditEvents(sameFiles(files), DAY, [recall(5_001)]);
     expect(eventIds(files).at(-1)).toBe("evt-5001");
-    expect(memoryAuditDaySegments(files, DAY)).toHaveLength(2);
+    expect(listMemoryAuditDays(files, NOW)).toEqual([[DAY, [0, 1]]]);
   });
 
   it("keeps the chain when a process ends right after its new segment was written", () => {
@@ -536,7 +537,7 @@ describe("memory audit ledger segments", () => {
     }).toThrow("process ended after the write");
     appendMemoryAuditEvents(sameFiles(files), DAY, [recall(6_001)]);
     expect(eventIds(files).slice(-2)).toEqual(["evt-6000", "evt-6001"]);
-    expect(memoryAuditDaySegments(files, DAY)).toHaveLength(2);
+    expect(listMemoryAuditDays(files, NOW)).toEqual([[DAY, [0, 1]]]);
   });
 
   it("appends into an empty segment left by a writability check", () => {
@@ -549,7 +550,7 @@ describe("memory audit ledger segments", () => {
     expect(eventIds(store)).toHaveLength(MAX_SEGMENT_EVENTS);
     appendMemoryAuditEvents(sameFiles(store), DAY, [recall(7_000)]);
     expect(eventIds(store).at(-1)).toBe("evt-7000");
-    expect(memoryAuditDaySegments(store, DAY)).toHaveLength(2);
+    expect(listMemoryAuditDays(store, NOW)).toEqual([[DAY, [0, 1]]]);
   });
 
   it("refuses to read or extend a day with a deleted segment", () => {
@@ -571,7 +572,7 @@ describe("memory audit ledger segments", () => {
     }).toThrow(/missing a segment/u);
     expect(store.get(auditSegmentRunId(DAY, 1))).toBeUndefined();
     store.delete(DAY);
-    expect(() => memoryAuditDaySegments(store, DAY)).toThrow(/missing a segment/u);
+    expect(() => readVerifiedMemoryAuditDay(store, DAY)).toThrow(/missing a segment/u);
   });
 
   it("refuses a day whose middle segment was edited, instead of reading a forked chain", () => {

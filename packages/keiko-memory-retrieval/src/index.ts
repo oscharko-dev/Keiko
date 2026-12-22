@@ -50,11 +50,9 @@ export {
 export {
   MIN_BACKGROUND_DOCUMENTS,
   wordBackgroundState,
-  commonWordsOf,
   poolWordsOf,
   tokenize,
   lexicalRelevance,
-  sharedInformativeWordCount,
   type CommonWords,
   type PoolWords,
 } from "./relevance.js";

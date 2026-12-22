@@ -134,6 +134,8 @@ export interface RetrievalDiagnostics {
   readonly vectorIndex: RetrievalVectorIndexDiagnostics;
   readonly embeddingLaneCount?: number;
   readonly embeddingLanes?: readonly RetrievalEmbeddingLaneDiagnostics[];
+  // A central-model mismatch refuses the entire pod, unlike a dense-lane failure with lexical fallback.
+  readonly refusedCentralEmbeddingCapsuleIds?: readonly KnowledgeCapsuleId[];
 }
 
 export interface RetrievalVectorIndexDiagnostics {

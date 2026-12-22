@@ -69,8 +69,11 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticRecord,
 } from "./diagnostics-log.js";
-import type { RerankSelection } from "./grounded-rerank-facade.js";
-import { requestRerankerProbe, rerankerProbePassed } from "./gateway-reranker-probe.js";
+import {
+  requestRerankerProbe,
+  rerankerProbePassed,
+  type RerankerProbeSelection,
+} from "./gateway-reranker-probe.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { readBoundedRequestBody, RequestBodyTooLargeError } from "./bounded-request-body.js";
 import {
@@ -1341,7 +1344,7 @@ export async function initializeConfiguredEmbeddingReadiness(
 // Maps one reranker selection onto its probe result. Extracted so `probeReranker` stays inside the
 // 50-line ceiling now that its catch reports through the diagnostic sink.
 function rerankerSelectionResult(
-  selection: RerankSelection<string>,
+  selection: RerankerProbeSelection,
   start: number,
 ): GatewayReadinessProbeResult {
   if (selection.diagnostics.status !== "applied") {
@@ -1359,8 +1362,8 @@ function rerankerSelectionResult(
     passed ? "passed" : "unsupported",
     start,
     passed
-      ? "Reranker returned the expected top document for a two-item probe."
-      : "Reranker answered, but did not rank the expected document first.",
+      ? "Reranker distinguished the matching document in a two-item probe."
+      : "Reranker answered, but its results did not distinguish the matching document.",
   );
 }
 

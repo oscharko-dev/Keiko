@@ -140,8 +140,7 @@
   background: var(--feedback-danger-surface);
 }
 
-.cmpMigrationDeleteWarning,
-.cmpMigrationError {
+.cmpMigrationDeleteWarning {
   margin: 0;
   font-size: var(--text-body-sm);
   font-weight: 600;

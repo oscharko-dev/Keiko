@@ -31,7 +31,6 @@ import {
   planSalienceWindow,
   SALIENCE_FACT_TYPES,
   SALIENCE_SYSTEM_PROMPT,
-  salienceWindowMessages,
   type SalienceWindowPlan,
 } from "./salience-window.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
@@ -88,20 +87,6 @@ interface RawSalienceItem {
 }
 
 // ─── Extraction prompt ───────────────────────────────────────────────────────
-/** The learner call for one message and the known facts it numbers, exactly as given. */
-export function buildSalienceMessages(
-  userText: string,
-  assistantText: string | undefined,
-  known: readonly KnownFact[] = [],
-  previousUserText?: string,
-): readonly SalienceModelMessage[] {
-  return salienceWindowMessages(
-    [{ userText, ...(assistantText === undefined ? {} : { assistantText }) }],
-    known,
-    previousUserText,
-  );
-}
-
 function buildLegacyUserPrompt(messages: readonly SalienceModelMessage[]): string {
   return messages
     .filter((message) => message.role !== "system")

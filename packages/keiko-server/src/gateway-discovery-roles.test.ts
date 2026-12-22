@@ -11,26 +11,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GatewaySetupEmbeddingChangeResponse } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
+import type { GatewayReadinessReport } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   ERROR_CODES,
   createDefaultChatCapability,
   createDefaultEmbeddingCapability,
   parseGatewayConfig,
+  toolCallingConfigurationFingerprint,
   type LiteLLMRerankRequest,
   type RerankOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
-import { buildUiHandlerDeps, currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import {
+  buildUiHandlerDeps,
+  currentGatewayConfig,
+  type RuntimeGatewayConfig,
+  type UiHandlerDeps,
+} from "./deps.js";
 import {
   MAX_DISCOVERED_MODELS,
+  handleApplyGatewayVerifiedCapabilities,
   handleGatewaySetup,
   normalizeDiscoveryPayloadForSetup,
   parseModelDiscovery,
+  persistAdoptedContextWindow,
+  persistObservedCitationBehaviour,
+  reconcileGatewayContextWindowReadiness,
+  reconcileGatewayToolCallingReadiness,
 } from "./gateway-setup.js";
 import { configuredEmbeddingModelIds } from "./local-knowledge-handlers.js";
 import { createServerLogger, getServerLogger, setServerLogger } from "./observability/index.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { stopConfiguredConversationReadiness } from "./gateway-readiness.js";
-import type { RouteContext } from "./routes.js";
+import type { RouteContext, RouteResult } from "./routes.js";
 
 // Discovery puts EVERY model into the right place — for both gateways. These tests pin the roles a
 // LiteLLM-style `/model/info` inventory resolves to (chat, embedding, voice, rerank, unsupported),
@@ -392,12 +405,17 @@ interface SetupFixture {
 async function setupFixture(
   payload: readonly Record<string, unknown>[],
   port: RerankPort,
+  env: Readonly<Record<string, string>> = {},
+  saved?: Record<string, unknown>,
 ): Promise<SetupFixture> {
+  const uiDir = await tempDir("keiko-rerank-ui-");
+  const configPath = saved === undefined ? undefined : join(uiDir, "keiko.config.json");
+  if (configPath !== undefined) writeFileSync(configPath, JSON.stringify(saved));
   const deps = buildUiHandlerDeps({
-    configPath: undefined,
+    configPath,
     evidenceDir: await tempDir("keiko-rerank-ev-"),
-    env: { ...VAULT_ENV },
-    uiDbPath: join(await tempDir("keiko-rerank-ui-"), "keiko-ui.db"),
+    env: { ...VAULT_ENV, ...env },
+    uiDbPath: join(uiDir, "ui.db"),
     // The REAL classifier drives the roles: stubbing the discovery result would assert the fixture.
     gatewayModelDiscovery: () =>
       Promise.resolve(normalizeDiscoveryPayloadForSetup({ data: payload })),
@@ -423,6 +441,564 @@ const CHAT_AND_RERANKER: readonly Record<string, unknown>[] = [
   { model_name: "house-reranker", model_info: { mode: "rerank" } },
 ];
 
+describe("Setup verifies the effective reranker before wiring it", () => {
+  const savedEndpoint = "https://llm-gateway.example.com/v1";
+  const temporaryEndpoint = "https://temporary-reranker.example.invalid/v1";
+  const temporaryAlias = "temporary-reranker";
+  const temporaryKey = "synthetic-temporary-reranker-key";
+  const env = {
+    KEIKO_RERANKER_MODEL_ID: temporaryAlias,
+    KEIKO_RERANKER_BASE_URL: temporaryEndpoint,
+    KEIKO_RERANKER_API_KEY: temporaryKey,
+    KEIKO_RERANKER_API_KEY_HEADER_NAME: "X-Api-Key",
+    KEIKO_RERANKER_API: "tei",
+    KEIKO_RERANKER_TIMEOUT_MS: "1777",
+  };
+
+  function submit(deps: UiHandlerDeps): Promise<RouteResult> {
+    return handleGatewaySetup(
+      ctx({
+        baseUrl: savedEndpoint,
+        apiKey: "synthetic-shared-gateway-key",
+        deploymentNames: ["qwen-chat", "house-reranker"],
+      }),
+      deps,
+    );
+  }
+
+  it.each([
+    { source: "effective", denied: temporaryAlias, attempted: [temporaryAlias] },
+    { source: "durable", denied: "house-reranker", attempted: [temporaryAlias, "house-reranker"] },
+  ])(
+    "keeps a discovered reranker off when the $source target denies verification",
+    async ({ denied, attempted }) => {
+      const port = scriptedRerankPort((request) =>
+        request.modelId === denied
+          ? { ok: false, kind: "proxy-blocked-by-policy" }
+          : rankedByQuery(request),
+      );
+      const { deps } = await setupFixture(CHAT_AND_RERANKER, port, env);
+      const result = await submit(deps);
+      expect(result).toMatchObject({
+        status: 200,
+        body: { unsupportedModels: [{ id: "house-reranker", reason: "rerank" }] },
+      });
+      expect(port.requests.map(({ modelId }) => modelId)).toEqual(attempted);
+      expect(port.requests[0]).toMatchObject({
+        endpoint: temporaryEndpoint,
+        modelId: temporaryAlias,
+        api: "tei",
+        apiKey: temporaryKey,
+        apiKeyHeaderName: "x-api-key",
+      });
+      expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+      const saved = readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8");
+      expect(saved).not.toContain(temporaryKey);
+      expect(JSON.parse(saved) as unknown).not.toHaveProperty("reranker");
+    },
+  );
+
+  it("does not send the setup credential to a different reranker origin", async () => {
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, port, {
+      KEIKO_RERANKER_BASE_URL: temporaryEndpoint,
+    });
+    const result = await submit(deps);
+    expect(result).toMatchObject({
+      status: 200,
+      body: { unsupportedModels: [{ id: "house-reranker", reason: "rerank" }] },
+    });
+    expect(port.requests).toEqual([]);
+    expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+  });
+
+  it("proves both targets and writes only the durable reranker on successful setup and re-save", async () => {
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, port, env);
+    expect((await submit(deps)).status).toBe(200);
+    expect(port.requests.map(({ endpoint, modelId }) => ({ endpoint, modelId }))).toEqual([
+      { endpoint: temporaryEndpoint, modelId: temporaryAlias },
+      { endpoint: savedEndpoint, modelId: "house-reranker" },
+    ]);
+    expect(currentGatewayConfig(deps)?.reranker).toMatchObject({
+      baseUrl: temporaryEndpoint,
+      modelId: temporaryAlias,
+      api: "tei",
+      apiKey: temporaryKey,
+      timeoutMs: 1777,
+    });
+    expect((await submit(deps)).status).toBe(200);
+    expect(port.requests).toHaveLength(2);
+    const saved = readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8");
+    expect(saved).not.toContain(temporaryAlias);
+    expect(saved).not.toContain(temporaryEndpoint);
+    expect(saved).not.toContain(temporaryKey);
+    expect(JSON.parse(saved) as unknown).toMatchObject({
+      reranker: { modelId: "house-reranker", baseUrl: savedEndpoint, timeoutMs: 120000 },
+    });
+  });
+});
+
+describe("Gateway metadata saves keep temporary connection settings in memory", () => {
+  const modelId = "qwen-chat";
+  const savedReranker = {
+    modelId: "house-reranker",
+    api: "cohere",
+    baseUrl: "https://llm-gateway.example.invalid/v1",
+    apiKeyHeaderName: "authorization",
+    timeoutMs: 1_000,
+  };
+  const savedGateway = {
+    providers: [
+      {
+        modelId,
+        baseUrl: savedReranker.baseUrl,
+        apiKey: "synthetic-metadata-gateway-key",
+        capability: createDefaultChatCapability(modelId),
+      },
+    ],
+    reranker: { ...savedReranker, apiKey: "synthetic-metadata-reranker-key" },
+  };
+  const liveReranker = {
+    modelId: "temporary-reranker",
+    api: "tei",
+    baseUrl: "https://temporary-reranker.example.invalid/v1",
+    apiKeyHeaderName: "x-api-key",
+    timeoutMs: 7_788,
+  };
+  const savedEmbedding = {
+    modelId: "vectors-secondary",
+    baseUrl: "https://vectors.example.invalid/v1",
+    apiKeyHeaderName: "authorization",
+    endpointStyle: "openai-compatible",
+    realtimeAuthMode: "api-key",
+  };
+  const liveEmbedding = {
+    modelId: savedEmbedding.modelId,
+    baseUrl: "https://temporary-vectors.example.invalid/v1",
+    apiKey: "synthetic-metadata-temporary-vector-key",
+    apiKeyHeaderName: "x-api-key",
+    endpointStyle: "azure-openai-deployment",
+    apiVersion: "2025-01-01-preview",
+    realtimeAuthMode: "ephemeral-session",
+  };
+  const env = {
+    KEIKO_RERANKER_MODEL_ID: liveReranker.modelId,
+    KEIKO_RERANKER_API: liveReranker.api,
+    KEIKO_RERANKER_BASE_URL: liveReranker.baseUrl,
+    KEIKO_RERANKER_API_KEY_HEADER_NAME: liveReranker.apiKeyHeaderName,
+    KEIKO_RERANKER_TIMEOUT_MS: String(liveReranker.timeoutMs),
+    KEIKO_RERANKER_API_KEY: "synthetic-metadata-temporary-key",
+    KEIKO_MODEL_VECTORS_SECONDARY_BASE_URL: liveEmbedding.baseUrl,
+    KEIKO_MODEL_VECTORS_SECONDARY_API_KEY: liveEmbedding.apiKey,
+    KEIKO_MODEL_VECTORS_SECONDARY_API_KEY_HEADER_NAME: liveEmbedding.apiKeyHeaderName,
+    KEIKO_MODEL_VECTORS_SECONDARY_ENDPOINT_STYLE: liveEmbedding.endpointStyle,
+    KEIKO_MODEL_VECTORS_SECONDARY_API_VERSION: liveEmbedding.apiVersion,
+    KEIKO_MODEL_VECTORS_SECONDARY_REALTIME_AUTH_MODE: liveEmbedding.realtimeAuthMode,
+  };
+  const checkedAt = "2026-08-02T08:00:00.000Z";
+  const report: GatewayReadinessReport = {
+    modelId,
+    checkedAt,
+    overallStatus: "ready",
+    probes: [{ name: "tool_calling", status: "passed", latencyMs: 0, evidence: "" }],
+    verifiedCapabilities: { testedContextTokens: 8192 },
+  };
+
+  function liveGateway(deps: UiHandlerDeps): RuntimeGatewayConfig {
+    const holder = deps.gatewayConfig;
+    if (holder === undefined) throw new Error("Expected a gateway configuration holder.");
+    return holder;
+  }
+
+  function saveSettings(deps: UiHandlerDeps): Promise<RouteResult> {
+    return handleGatewaySetup(ctx({ preserveExisting: true, timeoutMs: 40_000 }), deps);
+  }
+
+  async function disableStreaming(deps: UiHandlerDeps): Promise<RouteResult> {
+    liveGateway(deps).recordVerifiedCapability(modelId, { streaming: false }, checkedAt);
+    return handleApplyGatewayVerifiedCapabilities(
+      {
+        ...ctx({ fields: { streaming: false } }),
+        params: { modelId },
+      },
+      deps,
+    );
+  }
+
+  async function sourceFixture(): Promise<UiHandlerDeps> {
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, answeringRerankPort(), env, {
+      ...savedGateway,
+      providers: [
+        ...savedGateway.providers,
+        {
+          ...savedEmbedding,
+          apiKey: "synthetic-metadata-vector-key",
+          capability: createDefaultEmbeddingCapability(savedEmbedding.modelId),
+        },
+      ],
+      retrieval: { embeddingModelId: savedEmbedding.modelId },
+    });
+    return deps;
+  }
+
+  function recordCitation(deps: UiHandlerDeps): void {
+    const holder = liveGateway(deps);
+    const provider = holder.current()?.providers[0];
+    if (provider === undefined) throw new Error("Expected the fixture Chat model.");
+    expect(
+      persistObservedCitationBehaviour(
+        deps,
+        modelId,
+        "never",
+        holder.generation(),
+        toolCallingConfigurationFingerprint(provider),
+      ),
+    ).toBe(true);
+  }
+
+  it.each([
+    {
+      source: "Setup metadata",
+      update: async (deps: UiHandlerDeps): Promise<void> => {
+        expect((await saveSettings(deps)).status).toBe(200);
+      },
+      savedChange: { providers: [{ modelId, timeoutMs: 40_000 }] },
+    },
+    {
+      source: "verified capability patch",
+      update: async (deps: UiHandlerDeps): Promise<void> => {
+        expect((await disableStreaming(deps)).status).toBe(200);
+      },
+      savedChange: { capabilities: [{ id: modelId, streaming: false }] },
+    },
+    {
+      source: "an adopted context window",
+      update: (deps: UiHandlerDeps): void => {
+        expect(persistAdoptedContextWindow(deps, modelId, 8192, "metadata-window").state).toBe(
+          "adopted",
+        );
+      },
+      savedChange: { capabilities: [{ id: modelId, contextWindow: 8192 }] },
+    },
+    {
+      source: "a verified context window",
+      update: (deps: UiHandlerDeps): void => {
+        reconcileGatewayContextWindowReadiness(deps, report, liveGateway(deps).generation());
+      },
+      savedChange: { capabilities: [{ id: modelId, contextWindow: 8192 }] },
+    },
+    {
+      source: "tool-calling readiness",
+      update: (deps: UiHandlerDeps): void => {
+        reconcileGatewayToolCallingReadiness(deps, report, liveGateway(deps).generation());
+      },
+      savedChange: { capabilities: [{ id: modelId, toolCalling: true }] },
+    },
+    {
+      source: "a citation observation",
+      update: recordCitation,
+      savedChange: {
+        capabilities: [{ id: modelId, citationBehaviour: "never" }],
+      },
+    },
+  ])("retains the declared connections when saving $source", async ({ update, savedChange }) => {
+    const deps = await sourceFixture();
+    await update(deps);
+    const bytes = readFileSync(liveGateway(deps).storagePath, "utf8");
+    const config = JSON.parse(bytes) as {
+      providers: { modelId: string }[];
+      capabilities: { id: string }[];
+    };
+    expect({
+      providers: config.providers.filter((provider) => provider.modelId === modelId),
+      capabilities: config.capabilities.filter((capability) => capability.id === modelId),
+    }).toMatchObject(savedChange);
+    expect(config).toMatchObject({ reranker: savedReranker });
+    const storedEmbedding = config.providers.find(
+      (provider) => provider.modelId === savedEmbedding.modelId,
+    );
+    expect(storedEmbedding).toMatchObject(savedEmbedding);
+    expect(storedEmbedding).not.toHaveProperty("apiVersion");
+    expect(bytes).not.toContain(env.KEIKO_RERANKER_API_KEY);
+    expect(bytes).not.toContain(liveEmbedding.apiKey);
+    expect(currentGatewayConfig(deps)?.reranker).toMatchObject(liveReranker);
+    expect(
+      currentGatewayConfig(deps)?.providers.find(
+        (provider) => provider.modelId === liveEmbedding.modelId,
+      ),
+    ).toMatchObject(liveEmbedding);
+  });
+
+  const drift = [
+    {
+      reason: "edited",
+      bytes: JSON.stringify({ ...savedGateway, grounding: { maxRerankCandidates: 24 } }),
+    },
+    { reason: "deleted", bytes: undefined },
+    { reason: "invalid", bytes: "{" },
+  ];
+  it.each(drift)("keeps a $reason durable source intact", async ({ bytes }) => {
+    const deps = await sourceFixture();
+    const holder = liveGateway(deps);
+    const current = holder.current();
+    if (bytes === undefined) rmSync(holder.storagePath);
+    else writeFileSync(holder.storagePath, bytes);
+    expect((await saveSettings(deps)).status).toBe(409);
+    expect((await disableStreaming(deps)).status).toBe(409);
+    expect(holder.current()).toBe(current);
+    expect(holder.verifiedCapability(modelId)?.fields.streaming).toBe(false);
+    expect(persistAdoptedContextWindow(deps, modelId, 8192, "metadata-window").state).toBe(
+      "adopted",
+    );
+    expect(holder.current()?.capabilities?.[0]?.contextWindow).toBe(8192);
+    expect(
+      existsSync(holder.storagePath) ? readFileSync(holder.storagePath, "utf8") : undefined,
+    ).toBe(bytes);
+  });
+
+  it("keeps metadata writable for a first in-memory configuration without a reranker", async () => {
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, answeringRerankPort(), env);
+    const holder = liveGateway(deps);
+    holder.set(parseGatewayConfig({ providers: savedGateway.providers }), true);
+    expect(existsSync(holder.storagePath)).toBe(false);
+    expect((await saveSettings(deps)).status).toBe(200);
+    expect((await disableStreaming(deps)).status).toBe(200);
+    const saved = JSON.parse(readFileSync(holder.storagePath, "utf8")) as unknown;
+    expect(saved).toMatchObject({
+      providers: [{ modelId, timeoutMs: 40_000 }],
+      capabilities: [{ id: modelId, streaming: false }],
+    });
+    expect(saved).not.toHaveProperty("reranker");
+  });
+
+  it("retains the declared reranker when its credential is supplied by the environment", async () => {
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, answeringRerankPort(), env, {
+      ...savedGateway,
+      reranker: savedReranker,
+    });
+    expect((await saveSettings(deps)).status).toBe(200);
+    const saved = JSON.parse(readFileSync(liveGateway(deps).storagePath, "utf8")) as {
+      reranker?: unknown;
+    };
+    expect(saved.reranker).toEqual(savedReranker);
+    expect(currentGatewayConfig(deps)?.reranker).toMatchObject(liveReranker);
+  });
+
+  it("keeps temporary connection fields out of the first environment-only Gateway save", async () => {
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, answeringRerankPort(), {
+      KEIKO_MODEL_QWEN_CHAT_BASE_URL: savedReranker.baseUrl,
+      KEIKO_MODEL_QWEN_CHAT_API_KEY: "synthetic-bootstrapped-credential",
+      KEIKO_MODEL_QWEN_CHAT_ENDPOINT_STYLE: liveEmbedding.endpointStyle,
+      KEIKO_MODEL_QWEN_CHAT_API_VERSION: liveEmbedding.apiVersion,
+    });
+    const holder = liveGateway(deps);
+    expect(existsSync(holder.storagePath)).toBe(false);
+    expect((await saveSettings(deps)).status).toBe(200);
+    const saved = JSON.parse(readFileSync(holder.storagePath, "utf8")) as {
+      providers: Record<string, unknown>[];
+    };
+    expect(saved.providers[0]).toMatchObject({ modelId, timeoutMs: 40_000 });
+    for (const field of ["baseUrl", "apiKey", "endpointStyle", "apiVersion"])
+      expect(saved.providers[0]).not.toHaveProperty(field);
+    expect(holder.current()?.providers[0]).toMatchObject({
+      baseUrl: savedReranker.baseUrl,
+      endpointStyle: liveEmbedding.endpointStyle,
+      apiVersion: liveEmbedding.apiVersion,
+    });
+  });
+
+  it("keeps an alias discovered only at a temporary endpoint in the runtime catalog", async () => {
+    const alias = "temporary-discovered-chat";
+    const { deps } = await setupFixture(
+      [
+        { model_name: modelId, model_info: { mode: "chat" } },
+        { model_name: alias, model_info: { mode: "chat" } },
+      ],
+      answeringRerankPort(),
+      { KEIKO_MODEL_QWEN_CHAT_BASE_URL: liveEmbedding.baseUrl },
+      {
+        providers: savedGateway.providers.map((provider) => ({
+          ...provider,
+          tokenCounter: "litellm",
+          catalogOrigin: "discovered",
+        })),
+      },
+    );
+    const holder = liveGateway(deps);
+    await deps.waitForStartupGatewayCatalog?.();
+    expect(
+      holder.current()?.providers.find((provider) => provider.modelId === alias),
+    ).toMatchObject({
+      baseUrl: liveEmbedding.baseUrl,
+      apiKeySourceModelId: modelId,
+    });
+    expect((await saveSettings(deps)).status).toBe(200);
+    const bytes = readFileSync(holder.storagePath, "utf8");
+    expect(JSON.parse(bytes) as unknown).toMatchObject({
+      providers: [{ modelId, baseUrl: savedReranker.baseUrl, timeoutMs: 40_000 }],
+    });
+    expect(bytes).not.toContain(alias);
+    expect(holder.current()?.providers.map((provider) => provider.modelId)).toContain(alias);
+    holder.recordVerifiedCapability(alias, { streaming: false }, checkedAt);
+    const result = await handleApplyGatewayVerifiedCapabilities(
+      { ...ctx({ fields: { streaming: false } }), params: { modelId: alias } },
+      deps,
+    );
+    expect(result.status).toBe(409);
+    expect(holder.verifiedCapability(alias)?.fields.streaming).toBe(false);
+    expect(readFileSync(holder.storagePath, "utf8")).toBe(bytes);
+  });
+});
+
+describe("Setup keeps environment connection data separate from gateway declarations", () => {
+  const savedEndpoint = "https://declared-gateway.example.invalid/v1";
+  const temporaryEndpoint = "https://temporary-gateway.example.invalid/v1";
+  const provider = {
+    modelId: "qwen-chat",
+    baseUrl: savedEndpoint,
+    apiKey: "synthetic-declared-gateway-key",
+  };
+
+  it("retains the declared reranker when a different provider requires an environment credential", async () => {
+    const embedding = "vectors-secondary";
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(
+      [...CHAT_AND_RERANKER, { model_name: embedding, model_info: { mode: "embedding" } }],
+      port,
+      {
+        KEIKO_MODEL_VECTORS_SECONDARY_API_KEY: "synthetic-secondary-key",
+        KEIKO_RERANKER_BASE_URL: temporaryEndpoint,
+        KEIKO_RERANKER_API_KEY: "synthetic-temporary-reranker-key",
+        KEIKO_RERANKER_MODEL_ID: "temporary-reranker",
+      },
+      {
+        providers: [
+          provider,
+          {
+            modelId: embedding,
+            baseUrl: savedEndpoint,
+            capability: createDefaultEmbeddingCapability(embedding),
+          },
+        ],
+        reranker: {
+          modelId: "house-reranker",
+          baseUrl: savedEndpoint,
+          apiKey: "synthetic-declared-reranker-key",
+        },
+      },
+    );
+    const result = await handleGatewaySetup(
+      ctx({
+        preserveExisting: true,
+        baseUrl: provider.baseUrl,
+        apiKey: provider.apiKey,
+        deploymentNames: [provider.modelId, embedding, "house-reranker"],
+        embeddingModelIds: [embedding],
+      }),
+      deps,
+    );
+    expect(result.status).toBe(200);
+    const saved = readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8");
+    expect(JSON.parse(saved) as unknown).toMatchObject({
+      reranker: { modelId: "house-reranker", baseUrl: savedEndpoint },
+    });
+    expect(saved).not.toContain(temporaryEndpoint);
+    expect(currentGatewayConfig(deps)?.reranker).toMatchObject({
+      modelId: "temporary-reranker",
+      baseUrl: temporaryEndpoint,
+    });
+    expect(port.requests).toEqual([]);
+  });
+
+  it.each([
+    { source: "replacement transcription", voice: { voiceSpeechToTextModelId: "new-voice" } },
+    {
+      source: "added speech output",
+      voice: { voiceSpeechOutputModelId: "new-voice", voiceOutputVoiceId: "ash" },
+    },
+  ])("uses the declared source for $source", async ({ voice }) => {
+    const { deps } = await setupFixture(
+      CHAT_AND_RERANKER,
+      answeringRerankPort(),
+      {
+        KEIKO_MODEL_AZURE_STT_BASE_URL: temporaryEndpoint,
+        KEIKO_MODEL_AZURE_STT_API_VERSION: "2025-09-01-preview",
+      },
+      {
+        providers: [
+          provider,
+          {
+            modelId: "azure-stt",
+            baseUrl: savedEndpoint,
+            apiKey: "synthetic-declared-voice-key",
+            endpointStyle: "azure-openai-deployment",
+            apiVersion: "2025-03-01-preview",
+            capability: {
+              kind: "voice",
+              supportsSpeechInput: true,
+              voiceProviderLocality: "azure-foundry",
+            },
+          },
+        ],
+      },
+    );
+    expect((await handleGatewaySetup(ctx({ preserveExisting: true, ...voice }), deps)).status).toBe(
+      200,
+    );
+    const bytes = readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8");
+    const saved = JSON.parse(bytes) as { providers: { modelId: string }[] };
+    expect(saved.providers.find(({ modelId }) => modelId === "new-voice")).toMatchObject({
+      baseUrl: savedEndpoint,
+      apiVersion: "2025-03-01-preview",
+      endpointStyle: "azure-openai-deployment",
+    });
+    expect(bytes).not.toContain(temporaryEndpoint);
+    expect(
+      currentGatewayConfig(deps)?.providers.find(({ modelId }) => modelId === "new-voice")?.baseUrl,
+    ).toBe(savedEndpoint);
+  });
+});
+
+it("keeps an environment-only audio credential bound to its original deployment", async () => {
+  const { deps } = await setupFixture(
+    CHAT_AND_RERANKER,
+    answeringRerankPort(),
+    { KEIKO_MODEL_AZURE_STT_API_KEY: "synthetic-environment-only-audio" },
+    {
+      providers: [
+        {
+          modelId: "qwen-chat",
+          baseUrl: "https://declared-gateway.example.invalid/v1",
+          apiKey: "synthetic-declared-gateway-key",
+        },
+        {
+          modelId: "azure-stt",
+          baseUrl: "https://declared-audio.example.invalid/v1",
+          endpointStyle: "azure-openai-deployment",
+          apiVersion: "2025-03-01-preview",
+          capability: {
+            kind: "voice",
+            supportsSpeechInput: true,
+            voiceProviderLocality: "azure-foundry",
+          },
+        },
+      ],
+    },
+  );
+  const storagePath = deps.gatewayConfig?.storagePath ?? "";
+  const before = readFileSync(storagePath, "utf8");
+  const result = await handleGatewaySetup(
+    ctx({ preserveExisting: true, voiceSpeechToTextModelId: "another-stt" }),
+    deps,
+  );
+  expect(result.status).toBe(400);
+  expect(readFileSync(storagePath, "utf8")).toBe(before);
+  expect(currentGatewayConfig(deps)?.providers.some(({ modelId }) => modelId === "azure-stt")).toBe(
+    true,
+  );
+});
+
 describe("reranker wiring from discovery", () => {
   it("wires a discovered reranker that passes the live two-document probe", async () => {
     const port = answeringRerankPort();
@@ -447,7 +1023,7 @@ describe("reranker wiring from discovery", () => {
       endpoint: "https://llm-gateway.example.com/v1",
       // The matching document is NOT first, so an engine answering in input order cannot pass.
       documents: ["unrelated beta", "alpha readiness match"],
-      topN: 1,
+      topN: 2,
     });
     // The reranker is not a chat or embedding provider, and it is no longer "unsupported".
     expect(config?.providers.map((provider) => provider.modelId)).toEqual(["qwen-chat"]);
@@ -455,6 +1031,178 @@ describe("reranker wiring from discovery", () => {
     expect(result.body).toMatchObject({
       config: { reranker: { modelId: "house-reranker" } },
     });
+  });
+
+  it.each([
+    { model: "house-quality", info: { mode: "rerank" } },
+    { model: "bge-reranker-house", info: {} },
+  ])(
+    "wires the named reranker $model without offering it as chat or embedding",
+    async ({ model, info }) => {
+      const port = answeringRerankPort();
+      const { deps } = await setupFixture(
+        [
+          { model_name: "qwen-chat", model_info: { mode: "chat" } },
+          { model_name: "bge-m3", model_info: { mode: "embedding" } },
+          { model_name: model, model_info: info },
+        ],
+        port,
+      );
+
+      const result = await handleGatewaySetup(
+        ctx({
+          baseUrl: "https://llm-gateway.example.com/v1",
+          apiKey: "example-secret-token",
+          deploymentNames: ["qwen-chat", "bge-m3", model],
+        }),
+        deps,
+      );
+
+      expect(result.status).toBe(200);
+      const config = currentGatewayConfig(deps);
+      expect(config?.reranker?.modelId).toBe(model);
+      expect(config?.providers.map((provider) => provider.modelId)).toEqual([
+        "qwen-chat",
+        "bge-m3",
+      ]);
+      expect(configuredEmbeddingModelIds(config)).toEqual(["bge-m3"]);
+      expect(port.requests.map((request) => request.modelId)).toEqual([model]);
+    },
+  );
+
+  it("probes declared named rerankers before inferred ones and stays within the submitted list", async () => {
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(
+      [
+        { model_name: "qwen-chat", model_info: { mode: "chat" } },
+        { model_name: "a-inferred-reranker" },
+        { model_name: "z-house-quality", model_info: { mode: "rerank" } },
+        { model_name: "a-unselected-reranker", model_info: { mode: "rerank" } },
+      ],
+      port,
+    );
+
+    const result = await handleGatewaySetup(
+      ctx({
+        baseUrl: "https://llm-gateway.example.com/v1",
+        apiKey: "example-secret-token",
+        deploymentNames: ["qwen-chat", "a-inferred-reranker", "z-house-quality"],
+      }),
+      deps,
+    );
+
+    expect(result.status).toBe(200);
+    expect(port.requests.map((request) => request.modelId)).toEqual(["z-house-quality"]);
+    expect(result.body).toMatchObject({
+      unsupportedModels: [{ id: "a-inferred-reranker", reason: "rerank" }],
+    });
+  });
+
+  it.each([
+    { info: { mode: "chat" }, assertedEmbedding: false, role: "chat" },
+    { info: { mode: "embedding" }, assertedEmbedding: false, role: "embedding" },
+    { info: {}, assertedEmbedding: true, role: "embedding" },
+    { info: { mode: "rerank" }, assertedEmbedding: true, role: "rerank" },
+  ])(
+    "uses the declared $role role before a name inference",
+    async ({ info, assertedEmbedding, role }) => {
+      const model = "house-reranker";
+      const { deps } = await setupFixture(
+        [
+          { model_name: "qwen-chat", model_info: { mode: "chat" } },
+          { model_name: model, model_info: info },
+        ],
+        answeringRerankPort(),
+      );
+
+      const result = await handleGatewaySetup(
+        ctx({
+          baseUrl: "https://llm-gateway.example.com/v1",
+          apiKey: "example-secret-token",
+          deploymentNames: ["qwen-chat", model],
+          ...(assertedEmbedding ? { embeddingModelIds: [model] } : {}),
+        }),
+        deps,
+      );
+
+      expect(result.status).toBe(200);
+      const config = currentGatewayConfig(deps);
+      const configuredRole =
+        config?.reranker?.modelId === model
+          ? "rerank"
+          : config?.capabilities?.find(({ id }) => id === model)?.kind;
+      expect(configuredRole).toBe(role);
+    },
+  );
+
+  it("keeps a named alias with mixed reranker and chat replicas out of both roles", async () => {
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(
+      [...CHAT_AND_RERANKER, { model_name: "house-reranker", model_info: { mode: "chat" } }],
+      port,
+    );
+
+    const result = await handleGatewaySetup(
+      ctx({
+        baseUrl: "https://llm-gateway.example.com/v1",
+        apiKey: "example-secret-token",
+        deploymentNames: ["qwen-chat", "house-reranker"],
+      }),
+      deps,
+    );
+
+    expect(result.status).toBe(200);
+    expect(port.requests).toHaveLength(0);
+    expect(currentGatewayConfig(deps)?.providers.map(({ modelId }) => modelId)).toEqual([
+      "qwen-chat",
+    ]);
+    expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+    expect(result.body).toMatchObject({
+      unsupportedModels: [{ id: "house-reranker", reason: "not-chat-capable" }],
+    });
+  });
+
+  it("keeps a named reranker out of chat after a correctly ordered probe with tied scores", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const port = scriptedRerankPort((request) => {
+      const ranked = rankedByQuery(request);
+      if (!ranked.ok) return ranked;
+      return {
+        ok: true,
+        value: {
+          ...ranked.value,
+          results: ranked.value.results.map(({ index }) => ({ index, relevanceScore: 0.6 })),
+        },
+      };
+    });
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, port);
+    const result = await handleGatewaySetup(
+      ctx({
+        baseUrl: "https://llm-gateway.example.com/v1",
+        apiKey: "example-secret-token",
+        deploymentNames: ["qwen-chat", "house-reranker"],
+      }),
+      deps,
+    );
+
+    expect(result.status).toBe(200);
+    expect(port.requests.map((request) => request.modelId)).toEqual(["house-reranker"]);
+    expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+    expect(currentGatewayConfig(deps)?.providers.map((provider) => provider.modelId)).toEqual([
+      "qwen-chat",
+    ]);
+    expect(result.body).toMatchObject({
+      unsupportedModels: [{ id: "house-reranker", reason: "rerank" }],
+    });
+    const events = sink.events.filter((event) => event.op === "gateway.reranker.setup.resolved");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      correlationId: "corr-discovery-roles",
+      extra: { outcome: "probe-failed", candidateCount: 1, probedCount: 1 },
+    });
+    expect(JSON.stringify(events)).not.toContain("house-reranker");
+    expect(JSON.stringify(events)).not.toContain("alpha readiness match");
   });
 
   it("seals the wired reranker credential like every provider key", async () => {
@@ -1183,14 +1931,28 @@ describe("a reranker stored as an embedding model", () => {
     );
   }
 
+  async function approveReclassification(deps: UiHandlerDeps): Promise<RouteResult> {
+    const body = { preserveExisting: true, apiKey: "rotated-token" };
+    const previous = currentGatewayConfig(deps);
+    const preview = await handleGatewaySetup(ctx(body), deps);
+    expect(preview.status).toBe(202);
+    const { embeddingChange } = preview.body as GatewaySetupEmbeddingChangeResponse;
+    expect(embeddingChange).toMatchObject({ fromModelId: "bge-reranker-v2-m3", toModelId: null });
+    expect(currentGatewayConfig(deps)).toBe(previous);
+    return handleGatewaySetup(
+      ctx({
+        ...body,
+        embeddingSelection: { action: "confirm", revision: embeddingChange.revision },
+      }),
+      deps,
+    );
+  }
+
   it("re-classifies it as a reranker on a preserve-mode save and wires it after the probe", async () => {
     const { deps } = await setupFixture(CHAT_ONLY, rerankerHostedAt(GATEWAY_A));
     storeRerankerAsEmbedding(deps);
 
-    const result = await handleGatewaySetup(
-      ctx({ preserveExisting: true, apiKey: "rotated-token" }),
-      deps,
-    );
+    const result = await approveReclassification(deps);
 
     expect(result.status).toBe(200);
     const config = currentGatewayConfig(deps);
@@ -1211,10 +1973,7 @@ describe("a reranker stored as an embedding model", () => {
     const { deps } = await setupFixture(CHAT_ONLY, rerankerHostedAt());
     storeRerankerAsEmbedding(deps);
 
-    const result = await handleGatewaySetup(
-      ctx({ preserveExisting: true, apiKey: "rotated-token" }),
-      deps,
-    );
+    const result = await approveReclassification(deps);
 
     expect(result.status).toBe(200);
     const config = currentGatewayConfig(deps);

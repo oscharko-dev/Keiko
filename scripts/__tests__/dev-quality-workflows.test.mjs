@@ -436,12 +436,14 @@ describe("dev quality workflows", () => {
     }
     // The release judges the pins only because its tarball stage runs the whole prepack chain
     // before npm publish; packing with --ignore-scripts there would leave every pin unenforced.
-    const release = parse(readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8"), {
-      maxAliasCount: 0,
-    });
-    const stage = release.jobs["stage-npm-root"];
+    // #4931: the stable tag build stages the tarball, and its qualification gates the publish.
+    const tagBuild = parse(
+      readFileSync(resolve(root, ".github/workflows/portable-assets.yml"), "utf8"),
+      { maxAliasCount: 0 },
+    );
+    const stage = tagBuild.jobs["stage-npm-root"];
     expect(stage.steps.filter((step) => step.run === "npm run prepack")).toHaveLength(1);
-    expect(release.jobs.publish.needs).toContain("stage-npm-root");
+    expect(tagBuild.jobs["qualify-npm-runtime"].needs).toContain("stage-npm-root");
   });
 
   it("checks both committed performance documents nightly without running a hosted measurement", () => {
@@ -534,12 +536,24 @@ describe("dev quality workflows", () => {
     });
     expect(sonarDevWorkflow.permissions).toEqual({});
     const job = sonarDevWorkflow.jobs.analyze;
-    expect(job.if.trim().split(/\s*&&\s*/u)).toEqual([
+    const gate = sonarDevWorkflow.jobs.coverage;
+    // docs/qa/hotfix-lane.md: the dev push of a hotfix merge measured no coverage; the analysis
+    // waits for the next dev push instead of failing on a missing artifact.
+    expect(job.needs).toBe("coverage");
+    expect(gate.permissions).toEqual({ actions: "read" });
+    expect(gate.steps[0].run).toContain('.conclusion == "skipped"');
+    const devGuard = [
       "github.event.workflow_run.conclusion == 'success'",
       "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
       "github.event.workflow_run.head_branch == 'dev'",
       "github.event.workflow_run.head_repository.full_name == github.repository",
       "github.event.workflow_run.head_sha == github.sha",
+    ];
+    expect(gate.if.trim().split(/\s*&&\s*/u)).toEqual(devGuard);
+    // The job holding the Sonar token repeats the guard itself, never only through `needs`.
+    expect(job.if.trim().split(/\s*&&\s*/u)).toEqual([
+      "needs.coverage.outputs.present == 'true'",
+      ...devGuard,
     ]);
     expect(job.permissions).toEqual({ actions: "read", contents: "read" });
     // A skipped pull-request completion, or an older dev completion that the job condition would
@@ -940,7 +954,7 @@ describe("dev quality workflows", () => {
     // tree, so SonarCloud's branch history keeps moving. The clause is pinned exactly together with
     // `!cancelled()` and the guard, so none of the three can be altered without failing here.
     expect(coverageJob).toContain(
-      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}",
+      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
     );
     expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
     expect(coverageJob).toContain("needs.coverage-packages.result");

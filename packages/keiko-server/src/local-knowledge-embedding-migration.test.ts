@@ -13,6 +13,7 @@ import type {
   KnowledgeCapsuleId,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
+import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
   addSourceToCapsule,
   deleteCapsule,
@@ -41,6 +42,7 @@ import {
   createBufferedServerLogSink,
   type BufferedServerLogSink,
 } from "../../../tests/support/buffered-server-log.js";
+import { deferred } from "./_support.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
   awaitEmbeddingMigrationRun,
@@ -53,10 +55,13 @@ import {
   awaitDetachedCapsuleIndexing,
   handleCreateLocalKnowledgeCapsule,
   handleStartLocalKnowledgeCapsuleIndexing,
+  handleUpdateLocalKnowledgeCapsule,
   resolveNewCapsuleEmbeddingIdentity,
 } from "./local-knowledge-handlers.js";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import { createServerLogger, setServerLogger, type ServerLogEvent } from "./observability/index.js";
+import type { GroundedAnswer } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { handleLocalKnowledgeGroundedAsk } from "./local-knowledge-grounded-qa.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
@@ -239,7 +244,179 @@ function podModel(tmp: string, capsuleId: string): string | undefined {
   }
 }
 
+const CHAT_MODEL = "migration-fixture-chat";
+
+async function askMigrationPod(
+  deps: UiHandlerDeps,
+  tmp: string,
+  pod: { readonly id: string; readonly name: string },
+): Promise<{ readonly answer: GroundedAnswer; readonly requestedModels: readonly string[] }> {
+  const config = deps.config;
+  const request = deps.localKnowledgeEmbeddingRequest;
+  if (config === undefined || request === undefined)
+    throw new TypeError("Expected fixture gateway");
+  const project = deps.store.createProject(tmp, "Migration question");
+  const created = deps.store.createChat(project.path, pod.name, CHAT_MODEL);
+  const chat = deps.store.updateChat(created.id, {
+    localKnowledgeScope: {
+      kind: "capsule",
+      capsuleId: pod.id as KnowledgeCapsuleId,
+      connectedAtMs: 1,
+    },
+  });
+  const requestedModels: string[] = [];
+  const result = await handleLocalKnowledgeGroundedAsk(
+    chat,
+    {
+      chatId: chat.id,
+      content: `What is the ${pod.name} termination period?`,
+      modelId: CHAT_MODEL,
+    },
+    {
+      ...deps,
+      config: { ...config, providers: [...config.providers, provider(CHAT_MODEL)] },
+      modelPortFactory: () => ({
+        call: (): ReturnType<ModelPort["call"]> =>
+          Promise.resolve({
+            modelId: CHAT_MODEL,
+            content: `The ${pod.name} termination period is documented [1].`,
+            finishReason: "stop",
+            toolCalls: [],
+            structuredOutput: null,
+            usage: {
+              requestId: "migration-question",
+              promptTokens: 1,
+              completionTokens: 1,
+              latencyMs: 1,
+              costClass: "medium",
+            },
+          }),
+      }),
+      localKnowledgeEmbeddingRequest: (call) => {
+        if (call.input.includes("termination period")) requestedModels.push(call.modelId);
+        return request(call);
+      },
+    },
+    new AbortController().signal,
+  );
+  expect(result.status).toBe(200);
+  return { answer: result.body as GroundedAnswer, requestedModels };
+}
+
+async function expectMigrationAnswer(
+  deps: UiHandlerDeps,
+  tmp: string,
+  pod: { readonly id: string; readonly name: string },
+  modelId: string,
+): Promise<void> {
+  const { answer, requestedModels } = await askMigrationPod(deps, tmp, pod);
+  expect(requestedModels).toEqual([modelId]);
+  expect(answer).toMatchObject({
+    groundingKind: "local-knowledge",
+    noEvidence: false,
+    citations: [{ lineage: { capsuleId: pod.id } }],
+  });
+}
+
 describe("central embedding-model migration routes (#4821)", () => {
+  it("uses the central model for creates and patches carrying per-Pod model fields", async () => {
+    const tmp = tempWorkspace();
+    const deps = depsFor(tmp, NEW_MODEL);
+    const perPodModels = {
+      embeddingModelId: OLD_MODEL,
+      embeddingModelIdentity: {
+        provider: "openai",
+        modelId: OLD_MODEL,
+        vectorDimensions: vectorFor(OLD_MODEL).vector.length,
+        vectorMetric: "cosine",
+      },
+      rerankerModelId: "foreign-reranker",
+      reranker: { modelId: "foreign-reranker" },
+    };
+    const created = await handleCreateLocalKnowledgeCapsule(
+      ctx("POST", { displayName: "Central model fixture", ...perPodModels }),
+      deps,
+    );
+    expect(created.status).toBe(201);
+    const createdPod = (created.body as { readonly capsule: { readonly id: string } }).capsule;
+    expect(createdPod).toMatchObject({ embeddingModelIdentity: { modelId: NEW_MODEL } });
+    expect(JSON.stringify(created.body)).not.toContain("foreign-reranker");
+    const updated = await handleUpdateLocalKnowledgeCapsule(
+      {
+        ...ctx("PATCH", { displayName: "Renamed central model fixture", ...perPodModels }),
+        params: { capsuleId: createdPod.id },
+      },
+      deps,
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({
+      capsule: {
+        displayName: "Renamed central model fixture",
+        embeddingModelIdentity: { modelId: NEW_MODEL },
+      },
+    });
+    expect(JSON.stringify(updated.body)).not.toContain("foreign-reranker");
+    expect(podModel(tmp, createdPod.id)).toBe(NEW_MODEL);
+  });
+
+  it("answers from the old active indexes until every selected shadow index can cut over", async () => {
+    const tmp = tempWorkspace();
+    const old = depsFor(tmp, OLD_MODEL);
+    const alpha = { id: await indexedPod(old, tmp, "alpha"), name: "alpha" };
+    const beta = { id: await indexedPod(old, tmp, "beta"), name: "beta" };
+    const left = { id: await indexedPod(old, tmp, "retained"), name: "retained" };
+    const changed = depsFor(tmp, NEW_MODEL);
+    const request = changed.localKnowledgeEmbeddingBatchRequest;
+    if (request === undefined) throw new TypeError("Expected fixture batch adapter");
+    const entered = deferred<boolean>();
+    const release = deferred<undefined>();
+    let migrationBatches = 0;
+    const deps: UiHandlerDeps = {
+      ...changed,
+      localKnowledgeEmbeddingBatchRequest: async (call) => {
+        if (
+          call.modelId === NEW_MODEL &&
+          call.inputs.some((input) => input.includes("termination period"))
+        ) {
+          migrationBatches += 1;
+          if (migrationBatches === 2) {
+            entered.resolve(true);
+            await release.promise;
+          }
+        }
+        return request(call);
+      },
+    };
+    const choices = [
+      { capsuleId: alpha.id, choice: "reindex" },
+      { capsuleId: beta.id, choice: "reindex" },
+      { capsuleId: left.id, choice: "leave" },
+    ];
+    const started = await handleStartEmbeddingMigration(
+      ctx("POST", { targetModelId: NEW_MODEL, pods: choices }),
+      deps,
+    );
+    expect(started.status).toBe(202);
+    const run = awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    try {
+      expect(await Promise.race([entered.promise, run.then(() => false)])).toBe(true);
+      await expectMigrationAnswer(deps, tmp, alpha, OLD_MODEL);
+      await expectMigrationAnswer(deps, tmp, beta, OLD_MODEL);
+    } finally {
+      release.resolve(undefined);
+      await run;
+    }
+    await expectMigrationAnswer(deps, tmp, alpha, NEW_MODEL);
+    await expectMigrationAnswer(deps, tmp, beta, NEW_MODEL);
+    const refused = await askMigrationPod(deps, tmp, left);
+    expect(refused.requestedModels).toEqual([]);
+    expect(refused.answer).toMatchObject({
+      noEvidence: true,
+      noEvidenceReason: "incompatible-embedding-identity",
+      citations: [],
+    });
+  });
+
   it("keeps the old model active after a configuration change until the person decides", async () => {
     const tmp = tempWorkspace();
     const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");

@@ -9,12 +9,12 @@
 // CompositionError code `incompatible-embedding-identity`), which the capsule-set route maps to a
 // 400; this comment described that gate for a release in which it did not exist (0.3.0 audit).
 
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
-import { createPortal } from "react-dom";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { CAPSULE_SET_MAX_MEMBERS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { NATIVE_DIALOG_STYLE } from "@/app/components/desktop/native-element-styles";
+import { KnowledgePodDialog } from "./knowledge-pod-dialog";
 import {
   knowledgePodGuidanceText,
   useLocalKnowledgeTranslate as useTranslate,
@@ -171,7 +171,6 @@ export function CapsuleSetComposeDialog({
   onCreated,
   createImpl = createCapsuleSet,
 }: CapsuleSetComposeDialogProps): ReactNode {
-  const titleId = useId();
   const nameId = useId();
   const errorId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -215,94 +214,70 @@ export function CapsuleSetComposeDialog({
   const nameInvalid = error === t("localKnowledge.set.validation.nameRequired");
   const selectionInvalid = error === t("localKnowledge.set.validation.selectionRequired");
 
-  return createPortal(
-    <div className="mc-dialog-backdrop">
-      <dialog
-        ref={dialogRef}
-        className="mc-dialog"
-        open
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        style={NATIVE_DIALOG_STYLE}
-      >
-        <h2 id={titleId} className="mc-dialog-title">
-          {t("localKnowledge.set.createTitle")}
-        </h2>
-        <form onSubmit={(event) => void handleSubmit(event)}>
-          <label className="mc-dialog-field" htmlFor={nameId}>
-            <span className="mc-dialog-label">{t("localKnowledge.set.nameLabel")}</span>
-            <input
-              id={nameId}
-              className={podRowStyles.cmpDialogInput}
-              value={name}
-              disabled={busy}
-              autoComplete="off"
-              aria-invalid={nameInvalid}
-              aria-describedby={nameInvalid ? errorId : undefined}
-              onChange={(event) => {
-                setName(event.target.value);
-                if (error !== null) setError(null);
-              }}
-            />
-          </label>
-          <fieldset
-            className="lk-compose-fieldset"
+  return (
+    <KnowledgePodDialog dialogRef={dialogRef} title={t("localKnowledge.set.createTitle")}>
+      <form onSubmit={(event) => void handleSubmit(event)}>
+        <label className="mc-dialog-field" htmlFor={nameId}>
+          <span className="mc-dialog-label">{t("localKnowledge.set.nameLabel")}</span>
+          <input
+            id={nameId}
+            className={podRowStyles.cmpDialogInput}
+            value={name}
             disabled={busy}
-            aria-invalid={selectionInvalid}
-            aria-describedby={selectionInvalid ? errorId : undefined}
-          >
-            <legend className="mc-dialog-label">
-              {t("localKnowledge.set.membersLegend", {
-                selected: selected.size,
-                max: CAPSULE_SET_MAX_MEMBERS,
-              })}
-            </legend>
-            {capsules.length === 0 ? (
-              <p className="lkd-empty-note">{t("localKnowledge.set.emptyMembers")}</p>
-            ) : (
-              <ul
-                className="lk-compose-member-list"
-                aria-label={t("localKnowledge.set.selectableMembers")}
-              >
-                {capsules.map((capsule) => (
-                  <MemberCheckbox
-                    key={capsule.id}
-                    capsule={capsule}
-                    checked={selected.has(capsule.id)}
-                    disabled={busy}
-                    onToggle={toggle}
-                  />
-                ))}
-              </ul>
-            )}
-          </fieldset>
-          {error !== null ? (
-            <div id={errorId} role="alert" aria-live="assertive" className="mc-dialog-error">
-              {error}
-            </div>
-          ) : null}
-          <div className="mc-dialog-actions">
-            <button
-              type="button"
-              className="lk-btn lk-btn-ghost"
-              disabled={busy}
-              onClick={onCancel}
+            autoComplete="off"
+            aria-invalid={nameInvalid}
+            aria-describedby={nameInvalid ? errorId : undefined}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (error !== null) setError(null);
+            }}
+          />
+        </label>
+        <fieldset
+          className="lk-compose-fieldset"
+          disabled={busy}
+          aria-invalid={selectionInvalid}
+          aria-describedby={selectionInvalid ? errorId : undefined}
+        >
+          <legend className="mc-dialog-label">
+            {t("localKnowledge.set.membersLegend", {
+              selected: selected.size,
+              max: CAPSULE_SET_MAX_MEMBERS,
+            })}
+          </legend>
+          {capsules.length === 0 ? (
+            <p className="lkd-empty-note">{t("localKnowledge.set.emptyMembers")}</p>
+          ) : (
+            <ul
+              className="lk-compose-member-list"
+              aria-label={t("localKnowledge.set.selectableMembers")}
             >
-              {t("common.cancel")}
-            </button>
-            <button
-              type="submit"
-              className="lk-btn lk-btn-primary"
-              disabled={busy}
-              aria-busy={busy}
-            >
-              {busy ? t("localKnowledge.create.creating") : t("localKnowledge.set.submit")}
-            </button>
+              {capsules.map((capsule) => (
+                <MemberCheckbox
+                  key={capsule.id}
+                  capsule={capsule}
+                  checked={selected.has(capsule.id)}
+                  disabled={busy}
+                  onToggle={toggle}
+                />
+              ))}
+            </ul>
+          )}
+        </fieldset>
+        {error !== null ? (
+          <div id={errorId} role="alert" aria-live="assertive" className="mc-dialog-error">
+            {error}
           </div>
-        </form>
-      </dialog>
-    </div>,
-    document.body,
+        ) : null}
+        <div className="mc-dialog-actions">
+          <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy} aria-busy={busy}>
+            {busy ? t("localKnowledge.create.creating") : t("localKnowledge.set.submit")}
+          </Button>
+        </div>
+      </form>
+    </KnowledgePodDialog>
   );
 }

@@ -18,18 +18,13 @@ import type {
   GovernanceContext,
   GovernanceErrorCode,
   SelectMemoriesForForgetOptions,
-  SuppressionOptions,
-  SuppressionReason,
-  SuppressionResult,
 } from "./index.js";
 import {
   buildExpirationUpdate,
   buildForgetOperations,
   buildPinOperation,
   buildUnpinOperation,
-  FORGET_SELECTOR_KINDS,
   GovernanceError,
-  isMemorySuppressedFromRetrieval,
   KEIKO_MEMORY_GOVERNANCE_VERSION,
   selectMemoriesForForget,
 } from "./index.js";
@@ -55,7 +50,6 @@ describe("public barrel", () => {
     expect(typeof buildExpirationUpdate).toBe("function");
     expect(typeof buildPinOperation).toBe("function");
     expect(typeof buildUnpinOperation).toBe("function");
-    expect(typeof isMemorySuppressedFromRetrieval).toBe("function");
   });
 
   it("exports GovernanceError as a class", () => {
@@ -65,20 +59,9 @@ describe("public barrel", () => {
     );
   });
 
-  it("exports FORGET_SELECTOR_KINDS as a frozen tuple of every selector kind", () => {
-    expect(FORGET_SELECTOR_KINDS).toEqual([
-      "by-id",
-      "by-scope",
-      "by-type",
-      "by-source-conversation",
-      "by-time-window",
-    ]);
-  });
-
   it("does not expose any unexpected runtime exports", () => {
     expect(Object.keys(Barrel).sort()).toEqual(
       [
-        "FORGET_SELECTOR_KINDS",
         "GovernanceError",
         "KEIKO_MEMORY_GOVERNANCE_VERSION",
         "MEMORY_MAINTENANCE_DEFAULTS",
@@ -88,8 +71,6 @@ describe("public barrel", () => {
         "buildUnpinOperation",
         "acceptFreshMemoryCapture",
         "effectiveStrength",
-        "isMemorySuppressedFromRetrieval",
-        "planAcknowledgedArchivedForgets",
         "planMemoryMaintenance",
         "scopeCoordinateKey",
         "selectMemoriesForForget",
@@ -105,9 +86,6 @@ describe("public barrel", () => {
     pin<GovernanceContext>();
     pin<GovernanceErrorCode>();
     pin<SelectMemoriesForForgetOptions>();
-    pin<SuppressionOptions>();
-    pin<SuppressionReason>();
-    pin<SuppressionResult>();
     // The pins above are compile-time only: `pin<T>()` is erased, so the real check is that
     // `tsc` can resolve each re-export. What IS observable at runtime is whether the barrel
     // loads at all — a circular or broken re-export throws here. The previous

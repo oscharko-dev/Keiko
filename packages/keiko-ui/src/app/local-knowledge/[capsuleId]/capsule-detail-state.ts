@@ -9,6 +9,19 @@ import { formatError } from "../format-error";
 import { beginPodSelectionEvidence } from "../pod-selection-evidence";
 
 type DetailLoadStatus = "loading" | "ready" | "error";
+type DetailLoad = "foreground" | "refresh" | "poll";
+type EvidenceSettlement = ReturnType<typeof beginPodSelectionEvidence>;
+type FinishReplacement = (nextData: CapsuleDetail | null) => boolean;
+
+interface DetailWork {
+  readonly settleEvidence?: EvidenceSettlement;
+}
+
+interface DetailScope {
+  readonly capsuleId: KnowledgeCapsuleId;
+  pending: DetailWork | null;
+  ready: boolean;
+}
 
 export interface CapsuleDetailState {
   readonly data: CapsuleDetail | null;
@@ -19,15 +32,37 @@ export interface CapsuleDetailState {
   readonly reload: () => void;
   /** Re-reads the pod without swapping the page for its loading state; a failure stays visible. */
   readonly refresh: () => void;
-  readonly replaceData: (nextData: CapsuleDetail) => void;
+  /** Begins a snapshot-producing mutation; its completion reports whether it still owns the view. */
+  readonly beginReplacement: () => FinishReplacement;
 }
 
-// A foreground load swaps the page for its loading state; polling and a keep-view re-read do not.
-function isForegroundLoad(opts: {
-  readonly quiet?: boolean;
-  readonly keepView?: boolean;
-}): boolean {
-  return opts.quiet !== true && opts.keepView !== true;
+function beginWork(scope: DetailScope, quiet: boolean): DetailWork {
+  scope.pending?.settleEvidence?.("stale");
+  const work: DetailWork = quiet ? {} : { settleEvidence: beginPodSelectionEvidence() };
+  scope.pending = work;
+  return work;
+}
+
+function startRead(
+  scope: DetailScope | null,
+  capsuleId: KnowledgeCapsuleId,
+  requested: DetailLoad,
+): { readonly scope: DetailScope; readonly mode: DetailLoad; readonly work: DetailWork } | null {
+  if (scope?.capsuleId !== capsuleId) return null;
+  // Quiet polling can follow the active snapshot, but never displace a user's request.
+  if (requested === "poll" && scope.pending !== null) return null;
+  const mode = requested === "refresh" && !scope.ready ? "foreground" : requested;
+  return { scope, mode, work: beginWork(scope, mode === "poll") };
+}
+
+function finishCurrentWork(
+  current: DetailScope | null,
+  scope: DetailScope,
+  work: DetailWork,
+): boolean {
+  if (current !== scope || scope.pending !== work) return false;
+  scope.pending = null;
+  return true;
 }
 
 export function useCapsuleDetail(
@@ -38,75 +73,63 @@ export function useCapsuleDetail(
   const [loadStatus, setLoadStatus] = useState<DetailLoadStatus>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const activeScope = useRef<{
-    readonly capsuleId: KnowledgeCapsuleId;
-    readonly settled: ReturnType<typeof beginPodSelectionEvidence>;
-  } | null>(null);
+  const activeScope = useRef<DetailScope | null>(null);
 
   // A keep-view re-read keeps the pod on screen (a connect just succeeded, say) and says so inline;
   // a quiet poll stays silent; any other load replaces the page with its error.
-  const settleFailure = useCallback(
-    (
-      error: unknown,
-      opts: { readonly quiet?: boolean; readonly keepView?: boolean },
-      scope: NonNullable<typeof activeScope.current>,
-    ): void => {
-      if (opts.quiet === true) return;
-      if (opts.keepView === true) {
-        setRefreshError(formatError(error));
-      } else {
-        setLoadError(formatError(error));
-        setLoadStatus("error");
-      }
-      scope.settled("failed");
-    },
-    [],
-  );
+  const settleFailure = useCallback((error: unknown, mode: DetailLoad, work: DetailWork): void => {
+    if (mode === "poll") return;
+    if (mode === "refresh") {
+      setRefreshError(formatError(error));
+    } else {
+      setLoadError(formatError(error));
+      setLoadStatus("error");
+    }
+    work.settleEvidence?.("failed");
+  }, []);
 
   const load = useCallback(
-    async (opts: { readonly quiet?: boolean; readonly keepView?: boolean } = {}): Promise<void> => {
-      const scope = activeScope.current;
-      if (scope?.capsuleId !== capsuleId) return;
+    async (requested: DetailLoad = "foreground"): Promise<void> => {
+      const read = startRead(activeScope.current, capsuleId, requested);
+      if (read === null) return;
+      const { scope, mode, work } = read;
       if (capsuleId === "") {
+        scope.pending = null;
         setData(null);
         setLoadError("No Knowledge Pod selected.");
         setLoadStatus("error");
-        scope.settled("unavailable");
+        work.settleEvidence?.("unavailable");
         return;
       }
-      if (isForegroundLoad(opts)) {
+      if (mode === "foreground") {
+        scope.ready = false;
         setLoadStatus("loading");
         setLoadError(null);
         setRefreshError(null);
       }
       try {
         const result = await fetchImpl(capsuleId);
-        if (activeScope.current !== scope) {
-          scope.settled("stale");
-          return;
-        }
+        if (!finishCurrentWork(activeScope.current, scope, work)) return;
+        scope.ready = true;
         setData(result);
         setRefreshError(null);
         setLoadStatus("ready");
-        scope.settled("applied");
+        work.settleEvidence?.("applied");
       } catch (error) {
-        if (activeScope.current !== scope) {
-          scope.settled("stale");
-          return;
-        }
-        settleFailure(error, opts, scope);
+        if (!finishCurrentWork(activeScope.current, scope, work)) return;
+        settleFailure(error, mode, work);
       }
     },
     [capsuleId, fetchImpl, settleFailure],
   );
 
   useEffect(() => {
-    const scope = { capsuleId, settled: beginPodSelectionEvidence() };
+    const scope: DetailScope = { capsuleId, pending: null, ready: false };
     activeScope.current = scope;
     void load();
     return (): void => {
       if (activeScope.current === scope) activeScope.current = null;
-      scope.settled("cancelled");
+      scope.pending?.settleEvidence?.("cancelled");
     };
   }, [capsuleId, load]);
 
@@ -127,7 +150,7 @@ export function useCapsuleDetail(
     const startPolling = (): void => {
       if (timer !== null) return;
       timer = window.setInterval(() => {
-        void load({ quiet: true });
+        void load("poll");
       }, 2_000);
     };
     const stopPolling = (): void => {
@@ -139,7 +162,7 @@ export function useCapsuleDetail(
       if (isHidden()) {
         stopPolling();
       } else {
-        void load({ quiet: true });
+        void load("poll");
         startPolling();
       }
     };
@@ -156,26 +179,35 @@ export function useCapsuleDetail(
   }
 
   function refresh(): void {
-    void load({ keepView: true });
+    void load("refresh");
   }
 
   const replacementScope = activeScope.current;
-  function replaceData(nextData: CapsuleDetail): void {
-    const settled = beginPodSelectionEvidence();
+  function beginReplacement(): FinishReplacement {
     if (
       replacementScope === null ||
       activeScope.current !== replacementScope ||
       replacementScope.capsuleId !== capsuleId ||
-      nextData.capsule.id !== capsuleId
+      !replacementScope.ready
     ) {
-      settled("stale");
-      return;
+      return () => false;
     }
-    setData(nextData);
-    setLoadError(null);
-    setLoadStatus("ready");
-    settled("applied");
+    const work = beginWork(replacementScope, false);
+    return (nextData): boolean => {
+      if (!finishCurrentWork(activeScope.current, replacementScope, work)) return false;
+      if (nextData === null) {
+        work.settleEvidence?.("failed");
+        return true;
+      }
+      if (nextData.capsule.id !== capsuleId) {
+        work.settleEvidence?.("stale");
+        return false;
+      }
+      setData(nextData);
+      work.settleEvidence?.("applied");
+      return true;
+    };
   }
 
-  return { data, loadStatus, loadError, refreshError, reload, refresh, replaceData };
+  return { data, loadStatus, loadError, refreshError, reload, refresh, beginReplacement };
 }

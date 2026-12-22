@@ -20,7 +20,6 @@ export type {
   GovernanceContext,
   SelectMemoriesForForgetOptions,
 } from "./types.js";
-export { FORGET_SELECTOR_KINDS } from "./types.js";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 export { GovernanceError, type GovernanceErrorCode } from "./errors.js";
@@ -37,25 +36,14 @@ export { buildExpirationUpdate, supersededValidity } from "./retention.js";
 // ─── Pin / unpin ───────────────────────────────────────────────────
 export { buildPinOperation, buildUnpinOperation } from "./status-ops.js";
 
-// ─── Retrieval suppression ───────────────────────────────────────────────────
-export {
-  isMemorySuppressedFromRetrieval,
-  type SuppressionOptions,
-  type SuppressionReason,
-  type SuppressionResult,
-} from "./suppression.js";
-
 // ─── Maintenance planner (#204) ──────────────────────────────────────────────
 export {
   acceptFreshMemoryCapture,
   effectiveStrength,
-  planAcknowledgedArchivedForgets,
   planMemoryMaintenance,
   MEMORY_MAINTENANCE_DEFAULTS,
-  type AcknowledgedArchivedForgetCandidate,
   type MemoryAccessStatLike,
   type MemoryMaintenancePlan,
   type MemoryMaintenancePolicy,
-  type PlanAcknowledgedArchivedForgetsOptions,
   type PlanMaintenanceOptions,
 } from "./maintenance.js";

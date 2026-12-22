@@ -1,7 +1,7 @@
 # Customer-shape Coding Workbench release qualification
 
-Issue #3594 adds a required macOS qualification job before npm publication in `release.yml`. Run it
-locally with:
+The release requires a macOS qualification of the staged Coding Workbench customer journey.
+Run the same qualification locally with:
 
 ```bash
 npm run qualify:coding-workbench:customer-shape
@@ -39,13 +39,11 @@ published in the run timeline. If the sidecar already delivered a terminal failu
 additional event is suppressed and the line records `publicationReason: terminal-run`; the browser proof still
 requires the failure to be visible. The gate reports duration and no prompt body.
 
-The publication job depends on the successful macOS qualification job, so a red, absent, or timed-out
-lane prevents publication. The qualification job installs Chromium; the qualifier provisions pinned
-Yarn 4.9.1 through the installable smoke machinery. The separate Ubuntu publication job builds its
-own workspace packages before importing the publisher. The lane does not call Azure or
-a customer's LiteLLM endpoint, and it does not need a customer repository, credentials, or export.
-The same staged package and Yarn machinery are used by `smoke:install`; no second packaging format
-is introduced.
+The qualification job installs Chromium and provisions pinned Yarn 4.9.1 through the installable
+smoke machinery. The separate Ubuntu publication job builds its own workspace packages before
+importing the publisher. The lane uses a local twin and synthetic repositories, so the runner needs
+no customer endpoint, credentials, or export. `smoke:install` uses the same staged package and Yarn
+machinery.
 
 The `Coding Workbench customer-shape qualification` workflow also runs this command on macOS 15
 for relevant `dev` pull requests. This measures the candidate before a release tag is requested.
@@ -58,6 +56,18 @@ On failure, the qualifier prints a bounded summary of registered Activity Log op
 start or handshake codes, and local twin request flags before deleting its temporary state. Values
 outside the reviewed vocabularies are redacted. An empty request list means the turn did not reach
 the local LiteLLM twin; inspect the runtime start or handshake code before changing the gateway.
+
+## Proof at publication
+
+The tag's release can use the pull request's qualification when the tag tree equals the tree on
+the merged pull request's head. It requires one successful GitHub Actions check named
+**Qualify staged Coding Workbench on macOS 15**, bound to a pull-request run of
+`coding-workbench-customer-shape.yml` in this repository on that head. The publisher verifies the
+same evidence independently before accepting a skipped release job. A change to the tagged tree
+or absent, ambiguous or unreadable evidence means the macOS qualification runs again. Publication
+requires a passing run or the verified proof. The macOS native boundary has its own check, and the
+staged npm tarball's native runtime qualification runs on every release.
+See [ADR-0178 D7](../adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md#d7--the-release-reuses-the-pull-requests-macos-qualifications-of-the-same-tree-4804).
 
 The live counterpart of this gate — real coding tasks completed by a self-hosted Gemma model behind
 LiteLLM — is the manual lab in

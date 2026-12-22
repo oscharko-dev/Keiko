@@ -1,12 +1,12 @@
+import { statesSameFact } from "@oscharko-dev/keiko-memory-capture";
 import { describe, expect, it } from "vitest";
 
 import { retrievalRequestSignals } from "./memory-retrieval-signals.js";
-import { statesOneFact } from "./memory-same-fact.js";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 
 // #4698 lab: two values of one question lie at cosine 0.994 with the lab's embedding model. The one
 // "same fact" rule keeps them two facts, on the save path and in recall alike.
-describe("statesOneFact", () => {
+describe("statesSameFact", () => {
   it.each([
     [
       "The batch window for project Atlas starts at 02:20",
@@ -22,14 +22,14 @@ describe("statesOneFact", () => {
     // No word list decides that "the" carries nothing: an added word is a second statement.
     ["I write Atlas in Rust.", "I write the Atlas in Rust."],
   ])("keeps two different values apart: %s / %s", (a, b) => {
-    expect(statesOneFact(a, b)).toBe(false);
+    expect(statesSameFact(a, b)).toBe(false);
   });
 
   it.each([
     ["Bevorzugt Tabellen", "Bevorzugt Tabellen."],
     ["the user prefers postgres", "The user prefers Postgres."],
   ])("calls a proven restatement one fact: %s / %s", (a, b) => {
-    expect(statesOneFact(a, b)).toBe(true);
+    expect(statesSameFact(a, b)).toBe(true);
   });
 });
 
@@ -39,7 +39,7 @@ describe("retrievalRequestSignals", () => {
   it("hands the diversity vectors over only together with the one same-fact rule", () => {
     const fields = retrievalRequestSignals({ strengthById: new Map(), embeddingById });
     expect(fields.embeddingById).toBe(embeddingById);
-    expect(fields.sameFact).toBe(statesOneFact);
+    expect(fields.sameFact).toBe(statesSameFact);
   });
 
   it("passes neither without vectors, so a vault without embeddings ranks byte-identically", () => {

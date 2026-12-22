@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "../shared/Button";
 import {
   useEffect,
   useId,
@@ -85,17 +87,17 @@ function UpdateButtons({
     mode === "rename" ? "atlassianConnectors.live.saving" : "atlassianConnectors.verify.verifying";
   return (
     <div className="acx-actions">
-      <button type="submit" className="lk-btn lk-btn-primary" disabled={busy || unconfirmed}>
+      <Button type="submit" variant="primary" disabled={busy || unconfirmed}>
         {t(busy ? busyLabel : saveLabel)}
-      </button>
+      </Button>
       {unconfirmed ? (
-        <button type="button" className="lk-btn" disabled={busy} onClick={refresh}>
+        <Button type="button" variant="default" disabled={busy} onClick={refresh}>
           {t("atlassianConnectors.live.refresh")}
-        </button>
+        </Button>
       ) : null}
-      <button type="button" className="lk-btn" disabled={busy} onClick={close}>
+      <Button type="button" variant="default" disabled={busy} onClick={close}>
         {t("atlassianConnectors.add.cancel")}
-      </button>
+      </Button>
     </div>
   );
 }

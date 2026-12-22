@@ -15,7 +15,8 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
-import { currentGatewayConfig, type UiHandlerDeps } from "../deps.js";
+import type { UiHandlerDeps } from "../deps.js";
+import { currentGatewayConfig } from "../redaction-secrets.js";
 
 // A truncated sha-256 (16 hex characters, 64 bits): collision-free across every model a single
 // process configures, short enough to read at the start of a line, and — being a one-way digest —

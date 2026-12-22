@@ -2,13 +2,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
-import {
-  openKnowledgeStore,
-  resolveKnowledgeStorePath,
-  updateCapsuleState,
-} from "@oscharko-dev/keiko-local-knowledge";
+import { updateCapsuleState, type KnowledgeStore } from "@oscharko-dev/keiko-local-knowledge";
 import {
   deterministicVector,
   seedCapsuleWithVectors,
@@ -20,6 +17,7 @@ import {
   toolCallingConfigurationFingerprint,
   verifyEmbeddingCapability,
   type GatewayConfig,
+  type RerankerConfig,
 } from "@oscharko-dev/keiko-model-gateway";
 import {
   buildRedactor,
@@ -29,6 +27,7 @@ import {
 } from "./deps.js";
 import { installKnowledgeChatCatalogRuntime } from "./knowledge-chat-catalog.js";
 import { createEmbeddingAdapter } from "./local-knowledge-grounded-qa.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { handleGroundedAsk } from "./grounded-qa.js";
 import { mockRequest, mockResponse } from "./_support.js";
 import { createRunRegistry } from "./runs.js";
@@ -142,7 +141,17 @@ function readyGateway(config: GatewayConfig): RuntimeGatewayConfig {
   return holder;
 }
 
-async function fixture(hybrid = false): Promise<{
+interface GroundedFixtureOptions {
+  readonly config?: GatewayConfig;
+  readonly contentRedaction?: ContentRedactionPolicy;
+  readonly podText?: string;
+  readonly distinctPods?: boolean;
+}
+
+async function fixture(
+  hybrid = false,
+  options: GroundedFixtureOptions = {},
+): Promise<{
   readonly deps: UiHandlerDeps;
   readonly chatIds: readonly [string, string];
 }> {
@@ -151,7 +160,7 @@ async function fixture(hybrid = false): Promise<{
   mkdirSync(root);
   writeFileSync(join(root, "validation.ts"), "export const alphaValidationPolicy = true;\n");
   vi.stubEnv("KEIKO_STATE_DIR", join(directory, "state"));
-  const config = fixtureConfig();
+  const config = options.config ?? fixtureConfig();
   const store = createInMemoryUiStore();
   store.createProject(root, "Embedding logging");
   const chats = [store.createChat(root, "Alpha", MODEL), store.createChat(root, "Beta", MODEL)];
@@ -170,6 +179,7 @@ async function fixture(hybrid = false): Promise<{
       store,
       uiDbPath: join(directory, "state/ui.db"),
       redactor: buildRedactor({}, config),
+      contentRedaction: options.contentRedaction ?? "redact",
       registry: createRunRegistry(),
       evidenceStore: createInMemoryEvidenceStore(),
       modelPortFactory: model,
@@ -188,6 +198,7 @@ async function fixture(hybrid = false): Promise<{
     deps,
     chats.map((chat) => chat.id),
     hybrid ? root : undefined,
+    options,
   );
   const first = chats[0];
   const second = chats[1];
@@ -199,20 +210,26 @@ async function connectPods(
   deps: UiHandlerDeps,
   chatIds: readonly string[],
   folderRoot: string | undefined,
+  options: GroundedFixtureOptions,
 ): Promise<void> {
-  const store = openKnowledgeStore({
-    dbPath: resolveKnowledgeStorePath({
-      runtimeStateDir: join(deps.uiDbPath ?? "", ".."),
-    }),
-  });
+  const handle = openKnowledgeStoreForDeps(deps);
+  const { store } = handle;
   try {
-    const pod = await seedCapsuleWithVectors(store, {
-      text: "The alpha validation policy is documented.",
-    });
-    updateCapsuleState(store, pod.capsuleId, "ready");
-    for (const chatId of chatIds)
+    const pod = await seedFixturePod(
+      store,
+      "alpha",
+      options.podText ??
+        (options.distinctPods === true ? undefined : "The alpha validation policy is documented."),
+    );
+    for (const [index, chatId] of chatIds.entries()) {
+      const connected =
+        options.distinctPods === true && index > 0
+          ? await seedFixturePod(store, "beta", options.podText)
+          : pod;
       deps.store.updateChat(chatId, {
-        localKnowledgeScopes: [{ kind: "capsule", capsuleId: pod.capsuleId, connectedAtMs: 1 }],
+        localKnowledgeScopes: [
+          { kind: "capsule", capsuleId: connected.capsuleId, connectedAtMs: 1 },
+        ],
         ...(folderRoot === undefined
           ? {}
           : {
@@ -226,9 +243,26 @@ async function connectPods(
               ],
             }),
       });
+    }
   } finally {
-    store.close();
+    handle.close();
   }
+}
+
+async function seedFixturePod(
+  store: KnowledgeStore,
+  label: string,
+  text = `The alpha validation policy is documented. Pod fixture: ${label}.`,
+): ReturnType<typeof seedCapsuleWithVectors> {
+  const pod = await seedCapsuleWithVectors(store, {
+    capsuleId: `cap-${label}`,
+    sourceId: `src-${label}`,
+    documentId: `doc-${label}`,
+    text,
+    chunkingOptions: { maxTokens: 128, minTokens: 0, overlapTokens: 0 },
+  });
+  updateCapsuleState(store, pod.capsuleId, "ready");
+  return pod;
 }
 
 function ask(
@@ -456,4 +490,158 @@ describe("default grounded pod embedding activity", () => {
       ),
     ).toHaveLength(0);
   });
+});
+
+function rerankerConfig(modelId: string): RerankerConfig {
+  return {
+    modelId,
+    baseUrl: "https://pod-rerank.example.invalid/v1",
+    apiKey: "fixture-rerank-key",
+    timeoutMs: 1000,
+  };
+}
+
+interface NativeRerankCall {
+  readonly model: string;
+  readonly documents: readonly string[];
+}
+
+function readRerankCall(init: RequestInit | undefined): NativeRerankCall {
+  if (typeof init?.body !== "string") throw new TypeError("Expected native rerank JSON body");
+  const body: unknown = JSON.parse(init.body);
+  if (
+    body === null ||
+    typeof body !== "object" ||
+    !("model" in body) ||
+    typeof body.model !== "string" ||
+    !("documents" in body) ||
+    !Array.isArray(body.documents)
+  )
+    throw new TypeError("Expected model and passages");
+  const documents: unknown[] = body.documents;
+  if (!documents.every((value): value is string => typeof value === "string")) {
+    throw new TypeError("Expected string passages");
+  }
+  return { model: body.model, documents };
+}
+
+function installNativeTransport(calls: NativeRerankCall[]): ReturnType<typeof vi.fn> {
+  const transport = vi.fn((url: string, init?: RequestInit): Promise<Response> => {
+    switch (new URL(url).pathname) {
+      case "/v1/embeddings":
+        return Promise.resolve(embeddingResponse(dispatchedInput(init)));
+      case "/v1/rerank":
+        calls.push(readRerankCall(init));
+        return Promise.resolve(Response.json({ results: [{ index: 0, relevance_score: 0.9 }] }));
+      default:
+        throw new TypeError("Unexpected gateway path");
+    }
+  });
+  vi.stubGlobal("fetch", transport);
+  return transport;
+}
+
+function activeIndexRows(deps: UiHandlerDeps): readonly unknown[] {
+  const handle = openKnowledgeStoreForDeps(deps);
+  const { store } = handle;
+  try {
+    return store._internal.db
+      .prepare("SELECT * FROM vectors ORDER BY capsule_id, chunk_id, embedding_model_id")
+      .all();
+  } finally {
+    handle.close();
+  }
+}
+
+describe("central models on the grounded Pod API (#4821)", () => {
+  it("uses a changed central reranker for the next answer in each Pod without rebuilding either index", async () => {
+    const initial = { ...fixtureConfig(), reranker: rerankerConfig("reranker-before") };
+    const { deps, chatIds } = await fixture(false, { config: initial, distinctPods: true });
+    const calls: NativeRerankCall[] = [];
+    installNativeTransport(calls);
+    const indexes = activeIndexRows(deps);
+    expect(indexes).toHaveLength(2);
+    for (const chatId of chatIds) {
+      expect((await ask(deps, chatId, "before-reranker-change")).status).toBe(200);
+    }
+
+    const runtime = deps.gatewayConfig;
+    if (runtime === undefined) throw new TypeError("Missing runtime gateway config");
+    const observed = runtime.verifiedCapability(MODEL);
+    if (observed === undefined) throw new TypeError("Missing verified chat model");
+    runtime.set({ ...initial, reranker: rerankerConfig("reranker-after") }, true);
+    runtime.recordVerifiedCapability(MODEL, observed.fields, observed.checkedAt);
+    for (const chatId of chatIds) {
+      expect((await ask(deps, chatId, "after-reranker-change")).status).toBe(200);
+    }
+
+    expect(calls.map((call) => call.model)).toEqual([
+      "reranker-before",
+      "reranker-before",
+      "reranker-after",
+      "reranker-after",
+    ]);
+    for (const [index, label] of ["alpha", "beta", "alpha", "beta"].entries()) {
+      expect(calls[index]?.documents.join(" ")).toContain(`Pod fixture: ${label}`);
+    }
+    expect(activeIndexRows(deps)).toEqual(indexes);
+  });
+
+  it.each([false, true])(
+    "applies native embedding egress before transport (private network allowed: %s)",
+    async (allowPrivateNetwork) => {
+      const initial = fixtureConfig();
+      // Model a stricter deployment egress policy applied to a previously approved endpoint.
+      const config: GatewayConfig = {
+        ...initial,
+        providers: initial.providers.map((provider) =>
+          provider.modelId === EMBEDDING_MODEL
+            ? { ...provider, baseUrl: "https://10.100.40.2/v1" }
+            : provider,
+        ),
+        egress: { allowPrivateNetwork },
+      };
+      const { deps, chatIds } = await fixture(false, { config });
+      const sink = capture();
+      const transport = installNativeTransport([]);
+      const answer = await ask(deps, chatIds[0], "pod-private-embedding");
+      expect(answer.status).toBe(200);
+      const refused = sink.events.filter((event) => event.op === "embedding.request.failed");
+      if (allowPrivateNetwork) {
+        expect(transport).toHaveBeenCalled();
+        expect(refused).toHaveLength(0);
+      } else {
+        expect(transport).not.toHaveBeenCalled();
+        expect(refused).toEqual([
+          expect.objectContaining({
+            correlationId: "pod-private-embedding",
+            errorKind: "permission-denied",
+          }),
+        ]);
+      }
+      expect(sink.lines().join("\n")).not.toContain("10.100.40.2");
+    },
+  );
+
+  it.each(["redact", "preserve"] as const)(
+    "projects passages through the %s policy and credential floor before native reranking",
+    async (contentRedaction) => {
+      const phone = "+49 30 00000001";
+      const config = { ...fixtureConfig(), reranker: rerankerConfig("reranker-redaction") };
+      const { deps, chatIds } = await fixture(false, {
+        config,
+        contentRedaction,
+        podText: `The alpha validation policy is documented. Contact ${phone}. Credential fixture-secret.`,
+      });
+      const calls: NativeRerankCall[] = [];
+      installNativeTransport(calls);
+      expect((await ask(deps, chatIds[0], "pod-reranking-redaction")).status).toBe(200);
+
+      expect(calls).toHaveLength(1);
+      const passage = calls[0]?.documents.join(" ") ?? "";
+      expect(passage).toContain("The alpha validation policy is documented.");
+      expect(passage).not.toContain("fixture-secret");
+      expect(passage.includes(phone)).toBe(contentRedaction === "preserve");
+    },
+  );
 });

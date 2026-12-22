@@ -93,8 +93,9 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       expect(card).toHaveTextContent("Lab Jirahttps://jira.example.invalidReady");
       expect(card).not.toHaveTextContent(/consent|Connection verified|Added|Health/u);
       expect(within(card).getByTestId("acx-verify-status")).toBeEmptyDOMElement();
-      expect(within(card).getByRole("button", { name: "Add to workspace" })).toHaveClass(
-        "lk-btn-primary",
+      expect(within(card).getByRole("button", { name: "Add to workspace" })).toHaveAttribute(
+        "data-variant",
+        "primary",
       );
     },
   );
@@ -137,11 +138,13 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     );
     const card = await screen.findByTestId("acx-connector");
     expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Not verified yet");
-    expect(within(card).getByRole("button", { name: "Verify connection" })).toHaveClass(
-      "lk-btn-primary",
+    expect(within(card).getByRole("button", { name: "Verify connection" })).toHaveAttribute(
+      "data-variant",
+      "primary",
     );
-    expect(within(card).getByRole("button", { name: "Add to workspace" })).not.toHaveClass(
-      "lk-btn-primary",
+    expect(within(card).getByRole("button", { name: "Add to workspace" })).toHaveAttribute(
+      "data-variant",
+      "ghost",
     );
     await userEvent.click(within(card).getByRole("button", { name: "More actions: Lab Jira" }));
     expect(screen.queryByRole("menuitem", { name: "Verify connection" })).toBeNull();

@@ -226,6 +226,18 @@ function isCapsuleRetrievalScopeValid(store: KnowledgeStore, capsule: KnowledgeC
 }
 
 // ─── Search → grounding bridge ───────────────────────────────────────────────
+function rejectedGroundingReason(search: SearchOutcome): RetrievalNoEvidenceReason {
+  const reason = search.noEvidenceReason;
+  if (reason === "policy-denied") return reason;
+  if (
+    reason === "incompatible-embedding-identity" &&
+    (search.diagnostics.refusedCentralEmbeddingCapsuleIds?.length ?? 0) > 0
+  ) {
+    return reason;
+  }
+  return "answer-grounding-rejected";
+}
+
 function finaliseWithGrounding(
   search: SearchOutcome,
   policy: CapsuleAnswerGroundingPolicy,
@@ -235,8 +247,7 @@ function finaliseWithGrounding(
     return {
       references: [],
       noEvidence: true,
-      reason:
-        search.noEvidenceReason === "policy-denied" ? "policy-denied" : "answer-grounding-rejected",
+      reason: rejectedGroundingReason(search),
       diagnostics: search.diagnostics,
     };
   }

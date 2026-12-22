@@ -473,8 +473,11 @@ describe("runReleaseAdvance", () => {
   });
 
   it("dispatches nothing while a required check is still running", () => {
+    // #4931: a running check first looks for the tree-identical pull-request proof; without one
+    // the advance keeps waiting.
     const github = fakeGithub({
       [CHECKS_PATH]: ok({ check_runs: [checkRun("ci"), checkRun("ui", null, "in_progress")] }),
+      [`repos/${REPO}/commits/${SHA}`]: NOT_FOUND,
     });
     const result = runReleaseAdvance({ env: ENV, runGh: github.runGh, runNpm: NPM_MISSING });
     expect(result.line).toBe(`Release ${TAG}: wait, waiting for ui.`);
@@ -488,18 +491,28 @@ describe("runReleaseAdvance", () => {
   // never published by itself again. Both now reach one verdict.
   describe("a gate the dev run reused from the pull request (ADR-0178)", () => {
     const TREE = "c".repeat(40);
-    const APP = { id: 15368 };
+    const APP = { id: 15368, slug: "github-actions" };
     const HEAD_CHECKS = `repos/${REPO}/commits/${OTHER}/check-runs?filter=latest&per_page=100&page=1`;
+    const HEAD_RUNS = `repos/${REPO}/actions/runs?head_sha=${OTHER}&event=pull_request&per_page=100`;
+    const PR_SUITE = { id: 5 };
+    const pullRequestRun = (event = "pull_request") =>
+      ok({ workflow_runs: [{ check_suite_id: PR_SUITE.id, event, head_sha: OTHER }] });
+    const MERGED_PULL = {
+      head: { sha: OTHER },
+      merged_at: "2026-12-21T13:03:56Z",
+      merge_commit_sha: SHA,
+    };
     const reused = { ...checkRun("ui", "skipped"), app: APP };
-    const proven = { ...checkRun("ui"), app: APP };
+    const proven = { ...checkRun("ui"), app: APP, check_suite: PR_SUITE };
 
     function reusedEvidence(overrides = {}) {
       return fakeGithub({
         [CHECKS_PATH]: ok({ check_runs: [checkRun("ci"), reused] }),
         [`repos/${REPO}/commits/${SHA}`]: ok({ commit: { tree: { sha: TREE } } }),
-        [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([{ head: { sha: OTHER } }]),
+        [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([MERGED_PULL]),
         [`repos/${REPO}/commits/${OTHER}`]: ok({ commit: { tree: { sha: TREE } } }),
         [HEAD_CHECKS]: ok({ check_runs: [proven] }),
+        [HEAD_RUNS]: pullRequestRun(),
         ...overrides,
       });
     }
@@ -514,6 +527,42 @@ describe("runReleaseAdvance", () => {
         `Release ${TAG}: publish started, ${TAG} at ${SHA} is built and green.`,
       );
       expect(github.calls.at(-1)).toContain(`ref=${TAG}`);
+    });
+
+    // #4931: the publish does not wait for a dev run of a gate the pull request passed on the tree.
+    it("starts the publish while the dev run of a proven gate is still running or not reported", () => {
+      const running = { ...checkRun("ui", null, "in_progress"), app: APP };
+      for (const checks of [[checkRun("ci"), running], [checkRun("ci")]]) {
+        const github = reusedEvidence({
+          [CHECKS_PATH]: ok({ check_runs: checks }),
+          [HEAD_CHECKS]: ok({
+            check_runs: [{ ...proven, app: { ...APP, slug: "github-actions" } }],
+          }),
+        });
+        expect(advance(github)).toContain("publish started");
+      }
+    });
+
+    // CodeRabbit on #4945: a workflow_dispatch run on the merged head reports the same check names,
+    // but its coverage jobs check out dev, so it proves nothing about the head's tree.
+    it("keeps waiting when only a workflow_dispatch run on the head proved the gate", () => {
+      const running = { ...checkRun("ui", null, "in_progress"), app: APP };
+      for (const runs of [pullRequestRun("workflow_dispatch"), NOT_FOUND]) {
+        const github = reusedEvidence({
+          [CHECKS_PATH]: ok({ check_runs: [checkRun("ci"), running] }),
+          [HEAD_RUNS]: runs,
+        });
+        expect(advance(github)).toBe(`Release ${TAG}: wait, waiting for ui.`);
+      }
+    });
+
+    it("keeps waiting for a running gate the identical tree did not prove", () => {
+      const running = { ...checkRun("ui", null, "in_progress"), app: APP };
+      const github = reusedEvidence({
+        [CHECKS_PATH]: ok({ check_runs: [checkRun("ci"), running] }),
+        [HEAD_CHECKS]: ok({ check_runs: [{ ...proven, conclusion: "cancelled" }] }),
+      });
+      expect(advance(github)).toBe(`Release ${TAG}: wait, waiting for ui.`);
     });
 
     it("finds the evidence on a later page of the head's check runs", () => {
@@ -543,6 +592,39 @@ describe("runReleaseAdvance", () => {
       [
         "a different app produced the same-named success",
         { [HEAD_CHECKS]: ok({ check_runs: [{ ...proven, app: { id: 1 } }] }) },
+      ],
+      [
+        "the pull request only contains the commit and was not merged as it",
+        {
+          [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([
+            { ...MERGED_PULL, merged_at: null },
+            { ...MERGED_PULL, merge_commit_sha: OTHER },
+          ]),
+        },
+      ],
+      [
+        "a newer run of the gate on the head failed",
+        {
+          [HEAD_CHECKS]: ok({
+            check_runs: [
+              {
+                ...proven,
+                completed_at: "2026-12-21T10:20:00Z",
+                started_at: "2026-12-21T10:00:00Z",
+              },
+              {
+                ...proven,
+                completed_at: "2026-12-21T10:10:00Z",
+                conclusion: "failure",
+                started_at: "2026-12-21T10:05:00Z",
+              },
+            ],
+          }),
+        },
+      ],
+      [
+        "only a workflow_dispatch run on the head proved it",
+        { [HEAD_RUNS]: pullRequestRun("workflow_dispatch") },
       ],
       [
         "the head did not conclude success either",

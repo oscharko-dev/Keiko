@@ -105,13 +105,14 @@ import type {
   GatewayDiscoveredModelMetadata,
   GatewayDiscoveredModels,
   GatewayModelDiscoveryOutput,
+  GatewaySetupRoleHint,
   GatewaySetupTestResult,
   GatewaySetupToolCallingObservation,
   RuntimeGatewayConfig,
   UiHandlerDeps,
   VerifiedModelCapabilityFields,
 } from "./deps.js";
-import { currentGatewayConfig, currentGatewayEgressConfig } from "./deps.js";
+import { currentGatewayEgressConfig } from "./deps.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
@@ -137,6 +138,18 @@ import { persistSealedGatewayConfig } from "./credentialPersistence.js";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
 import { probeGatewayToolCalling, transientGatewayStatus } from "./gateway-tool-calling-probe.js";
 import { requestRerankerProbe, rerankerProbePassed } from "./gateway-reranker-probe.js";
+import {
+  captureGatewayConfiguration,
+  projectConfiguredGateway,
+  readGatewayConfigurationStorage,
+  sameGatewayStorageRevision,
+} from "./gateway-configuration-stamp.js";
+import {
+  cancelGatewaySetupEmbeddingSelection,
+  publishGatewaySetupWhenApproved,
+  readGatewaySetupEmbeddingAction,
+  type GatewaySetupEmbeddingSelection,
+} from "./gateway-setup-embedding-selection.js";
 
 const MODEL_REASONING_EFFORT_SET: ReadonlySet<string> = new Set(MODEL_REASONING_EFFORTS);
 
@@ -1306,7 +1319,7 @@ function currentOcrModelIds(config: GatewayConfig | undefined): readonly string[
 // treating position zero as the primary would break the connection-identity comparison: an
 // embedding that shared the CHAT gateway would classify as dedicated and be restored with its
 // obsolete credential after a rotation (review finding on #3037).
-function storedPrimaryGatewayProvider(
+export function storedPrimaryGatewayProvider(
   config: GatewayConfig | undefined,
 ): ModelProviderConfig | undefined {
   const kindOf = (provider: ModelProviderConfig): string | undefined =>
@@ -1498,12 +1511,19 @@ export function rawConfigFromCurrent(
     ...(config.capabilities === undefined
       ? {}
       : { capabilities: config.capabilities.map(stripDerivedVoicePersonas) }),
-    ...(config.grounding === undefined ? {} : { grounding: config.grounding }),
     ...(config.reranker === undefined ? {} : { reranker: config.reranker }),
+    ...retrievalRoleConfigFields(config),
     ...(config.retrieval === undefined ? {} : { retrieval: config.retrieval }),
     ...(figmaAccessToken === undefined ? {} : { figma: { accessToken: figmaAccessToken } }),
     ...operatorPolicyBlocks(config),
     ...codingOperatorSwitches(config),
+  };
+}
+
+function retrievalRoleConfigFields(config: GatewayConfig | undefined): Record<string, unknown> {
+  return {
+    ...(config?.grounding === undefined ? {} : { grounding: config.grounding }),
+    ...(config?.rerankerDisabled === true ? { rerankerDisabled: true } : {}),
   };
 }
 
@@ -1895,14 +1915,20 @@ export function modelIdFromDiscoveryItem(item: unknown): string | undefined {
 export function parseModelDiscovery(
   payload: unknown,
   correlationId?: string,
-  options?: { readonly allowEmpty: boolean; readonly recordMerges?: boolean },
+  options?: {
+    readonly allowEmpty: boolean;
+    readonly recordMerges?: boolean;
+    readonly selectedDeploymentNames?: readonly string[] | undefined;
+    readonly allowRerankInventory?: boolean | undefined;
+  },
 ): GatewayDiscoveredModels {
+  const { allowEmpty = false, recordMerges } = options ?? {};
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
     throw new Error("model discovery response must contain a data array");
   }
   // An alias may route to any deployment. Its usable geometry is their intersection; list order
   // must never grant the largest deployment's capabilities to its smaller peers.
-  const entries = discoveryEntries(payload.data, options?.allowEmpty === true);
+  const entries = discoveryEntries(payload.data, allowEmpty);
   // LiteLLM declares audio roles in /model/info. Preserve the existing chat/embedding discovery
   // contract while routing these declarations to Voice setup; a Whisper alias is never a chat model.
   const voiceEntries = entries.filter((entry) => entry.kind === "voice");
@@ -1924,16 +1950,19 @@ export function parseModelDiscovery(
   const boundedVoice = voiceEntries.slice(0, MAX_DISCOVERED_MODELS);
   // A read that is only an input to a later, merged read records nothing: the alias lines describe
   // the discovery RESULT, and a LiteLLM gateway is read twice (/model/info, then the listing).
-  if (options?.recordMerges !== false)
+  if (recordMerges !== false)
     for (const entry of [
       ...usable,
       ...boundedVoice,
       ...unsupported.slice(0, MAX_DISCOVERED_MODELS),
     ])
       logDiscoveryMerge(entry, correlationId);
-  if (options?.allowEmpty !== true)
-    assertDiscoveryYieldedUsableModels([...usable, ...boundedVoice], unsupported);
-  return discoveredModelLists(usable, boundedVoice, unsupported, wasTruncated);
+  if (!allowEmpty)
+    assertDiscoveryYieldedUsableModels([...usable, ...boundedVoice], unsupported, options);
+  return {
+    ...discoveredModelLists(usable, boundedVoice, unsupported, wasTruncated),
+    ...discoverySetupRoleHints(entries),
+  };
 }
 
 function discoveryEntries(data: readonly unknown[], runtime: boolean): ClassifiedDiscoveryModel[] {
@@ -2171,11 +2200,35 @@ function rerankCandidateList(
   return rerankModelIds.length === 0 ? {} : { rerankModelIds };
 }
 
+function discoverySetupRole(
+  entry: ClassifiedDiscoveryModel,
+): GatewaySetupRoleHint["role"] | undefined {
+  if (entry.deploymentConflict === true) return "conflict";
+  if (entry.reason === "rerank")
+    return entry.declaredNonChat === true ? "declared-rerank" : undefined;
+  if (!isLikelyRerankModelId(entry.id)) return undefined;
+  return entry.kind === "chat" || entry.kind === "embedding" ? entry.kind : "unsupported";
+}
+
+function discoverySetupRoleHints(
+  entries: readonly ClassifiedDiscoveryModel[],
+): Pick<GatewayDiscoveredModels, "setupRoleHints"> {
+  const setupRoleHints = entries.flatMap((entry) => {
+    const role = discoverySetupRole(entry);
+    return role === undefined ? [] : [{ id: entry.id, role }];
+  });
+  return setupRoleHints.length === 0 ? {} : { setupRoleHints };
+}
+
 function assertDiscoveryYieldedUsableModels(
   usable: readonly ClassifiedDiscoveryModel[],
   unsupported: readonly UnsupportedDiscoveryModel[],
+  options?: {
+    readonly selectedDeploymentNames?: readonly string[] | undefined;
+    readonly allowRerankInventory?: boolean | undefined;
+  },
 ): void {
-  if (usable.length > 0) return;
+  if (usable.length > 0 || hasNamedRoleEvidence(unsupported, options)) return;
   const terminal =
     unsupported.length > 0
       ? discoveryTerminal(
@@ -2184,6 +2237,22 @@ function assertDiscoveryYieldedUsableModels(
         )
       : discoveryTerminal("model discovery returned no model ids", "DISCOVERY_EMPTY");
   throw terminal;
+}
+
+function hasNamedRoleEvidence(
+  unsupported: readonly UnsupportedDiscoveryModel[],
+  options?: {
+    readonly selectedDeploymentNames?: readonly string[] | undefined;
+    readonly allowRerankInventory?: boolean | undefined;
+  },
+): boolean {
+  const selected = new Set(options?.selectedDeploymentNames);
+  return unsupported.some(
+    (entry) =>
+      (options?.allowRerankInventory === true && entry.reason === "rerank") ||
+      (selected.has(entry.id) &&
+        (entry.reason === "rerank" || discoverySetupRole(entry) !== undefined)),
+  );
 }
 
 // Tags a discovery terminal so the caller can tell "this gateway has no /model/info" (fall back to
@@ -2297,24 +2366,24 @@ interface LiteLlmModelInformation {
   readonly payload: unknown;
 }
 
+interface LiteLlmModelInfoOptions {
+  readonly signal: AbortSignal;
+  readonly deadlineAt: number;
+  readonly trace: SetupDiscoveryTrace;
+  readonly recordMerges: boolean;
+  readonly selectedDeploymentNames?: readonly string[] | undefined;
+  readonly allowRerankInventory?: boolean | undefined;
+}
+
 async function discoverLiteLlmModelInfo(
   baseUrl: string,
   apiKey: string,
   apiKeyHeaderName: string,
   egress: GatewayEgressConfig | undefined,
   correlationId: string | undefined,
-  {
-    signal,
-    deadlineAt,
-    trace,
-    recordMerges,
-  }: {
-    readonly signal: AbortSignal;
-    readonly deadlineAt: number;
-    readonly trace: SetupDiscoveryTrace;
-    readonly recordMerges: boolean;
-  },
+  info: LiteLlmModelInfoOptions,
 ): Promise<LiteLlmModelInformation | undefined> {
+  const { signal, deadlineAt, trace } = info;
   const endpoints = modelInfoEndpointCandidates(baseUrl);
   for (const [index, endpoint] of endpoints.entries()) {
     trace.discoverySource = index === 0 ? "model-info" : "model-group-info";
@@ -2329,8 +2398,8 @@ async function discoverLiteLlmModelInfo(
         discoveryManagementSignal(signal, deadlineAt, endpoints.length - index),
       );
       const discovered = parseModelDiscovery(payload, correlationId, {
+        ...info,
         allowEmpty: false,
-        recordMerges,
       });
       trace[outcomeKey] = "available";
       return {
@@ -2365,6 +2434,8 @@ interface DefaultGatewayDiscoveryOptions {
   readonly callerSignal?: AbortSignal | undefined;
   readonly metadataOnly: boolean;
   readonly allowEmpty: boolean;
+  readonly selectedDeploymentNames?: readonly string[] | undefined;
+  readonly allowRerankInventory?: boolean | undefined;
 }
 
 async function defaultGatewayModelDiscovery(
@@ -2376,7 +2447,7 @@ async function defaultGatewayModelDiscovery(
   trace: SetupDiscoveryTrace,
   options: DefaultGatewayDiscoveryOptions,
 ): Promise<GatewayDiscoveredModels> {
-  const { callerSignal, metadataOnly, allowEmpty } = options;
+  const { callerSignal, metadataOnly } = options;
   const apiKeyHeaderName = requestedApiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME;
   // One existing discovery budget covers the management fallbacks and model list together.
   const deadlineAt = Date.now() + DISCOVERY_TIMEOUT_MS;
@@ -2384,6 +2455,7 @@ async function defaultGatewayModelDiscovery(
     AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
     ...(callerSignal === undefined ? [] : [callerSignal]),
   ]);
+  const metadataOptions = { ...options, signal, deadlineAt, trace, recordMerges: metadataOnly };
   const litellmModels = await discoverLiteLlmModelInfo(
     baseUrl,
     apiKey,
@@ -2392,7 +2464,7 @@ async function defaultGatewayModelDiscovery(
     correlationId,
     // Only the metadata-only path returns this read as the result; otherwise the merged listing
     // below is parsed (and recorded) instead.
-    { signal, deadlineAt, trace, recordMerges: metadataOnly },
+    metadataOptions,
   );
   // Explicit human deployment names remain authoritative on gateways without a models route.
   if (litellmModels !== undefined && metadataOnly) return litellmModels.models;
@@ -2406,7 +2478,7 @@ async function defaultGatewayModelDiscovery(
       correlationId,
       signal,
     );
-    const discovered = listedDiscoveryResult(payload, litellmModels, correlationId, allowEmpty);
+    const discovered = listedDiscoveryResult(payload, litellmModels, correlationId, options);
     trace.modelListOutcome = "available";
     return litellmModels === undefined ? discovered : withLiteLlmTokenCounter(discovered);
   } catch (cause) {
@@ -2427,17 +2499,43 @@ function withLiteLlmTokenCounter(discovered: GatewayDiscoveredModels): GatewayDi
   };
 }
 
+export async function discoverGatewayRerankers(
+  deps: UiHandlerDeps,
+  provider: ModelProviderConfig,
+  correlationId: string,
+  signal: AbortSignal,
+): Promise<readonly string[]> {
+  const args = [
+    provider.baseUrl,
+    provider.apiKey,
+    provider.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME,
+    currentGatewayEgressConfig(deps),
+    correlationId,
+  ] as const;
+  const discovered = await awaitSetupOperation(
+    deps.gatewayModelDiscovery?.(...args) ??
+      defaultGatewayModelDiscovery(...args, createSetupDiscoveryTrace(), {
+        callerSignal: signal,
+        metadataOnly: true,
+        allowEmpty: false,
+        allowRerankInventory: true,
+      }),
+    signal,
+  );
+  return normalizeDiscoveryResult(discovered).rerankModelIds ?? [];
+}
+
 function listedDiscoveryResult(
   payload: unknown,
   metadata: Awaited<ReturnType<typeof discoverLiteLlmModelInfo>>,
   correlationId: string | undefined,
-  allowEmpty: boolean,
+  options: DefaultGatewayDiscoveryOptions,
 ): GatewayDiscoveredModels {
-  if (allowEmpty) assertRuntimeListingComplete(payload);
+  if (options.allowEmpty) assertRuntimeListingComplete(payload);
   return parseModelDiscovery(
     metadata === undefined ? payload : listedCatalogWithMetadata(payload, metadata.payload),
     correlationId,
-    { allowEmpty },
+    options,
   );
 }
 
@@ -3724,7 +3822,7 @@ export async function defaultGatewayEmbeddingProbe(
   );
 }
 
-function gatewayEmbeddingProbe(
+export function gatewayEmbeddingProbe(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
   signal?: AbortSignal,
@@ -3758,7 +3856,7 @@ const DEFAULT_RERANKER_TIMEOUT_MS = 120_000;
 // egress policy, spend guard and activity-log line all apply to a discovered engine exactly as
 // they do to a configured one. Any failure — a refused request, a wrong ranking, a thrown
 // transport error, an exhausted request budget — is "not admitted", never a failed setup.
-function gatewayRerankerProbe(
+export function gatewayRerankerProbe(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
   signal?: AbortSignal,
@@ -3868,7 +3966,7 @@ function persistGatewayConfig(
   deps: UiHandlerDeps,
   correlationId: string | undefined = UNKNOWN_CORRELATION_ID,
 ): void {
-  persistSealedGatewayConfig(
+  const revision = persistSealedGatewayConfig(
     { ...raw, schemaVersion: GATEWAY_CONFIG_SCHEMA_VERSION },
     {
       env: deps.env,
@@ -3878,6 +3976,8 @@ function persistGatewayConfig(
       diagnostics: deps.diagnostics,
     },
   );
+  const holder = deps.gatewayConfig;
+  if (holder?.storagePath === storagePath) holder.recordStoredConfiguration?.(revision);
 }
 
 interface SetupRequest {
@@ -3916,6 +4016,7 @@ interface SetupRequest {
    * one can prove that a reranker rides the gateway connection (audit of #4464).
    */
   readonly storedReranker: RerankerConfig | undefined;
+  readonly storedRerankerDeclaration: Record<string, unknown> | undefined;
   /**
    * Model ids whose stored capability kind is `ocr-vision` — the rebuild neither chat-probes
    * nor re-derives them; the stored providers are restored verbatim, exactly like voice
@@ -3935,6 +4036,7 @@ interface SetupRequest {
   readonly workflowEligibleModelIds: readonly string[];
   readonly workflowEligibleModelIdsConfigured: boolean;
   readonly voiceProviders: readonly SetupVoiceProvider[];
+  readonly voiceConnectionEdits: VoiceConnectionEdits | undefined;
   readonly figmaAccessToken: string | undefined;
   readonly verifyGateway: boolean;
   readonly verifyFigmaCredential: boolean;
@@ -3948,6 +4050,10 @@ interface SetupModelLists {
   readonly embeddingModelIds: readonly string[] | undefined;
   readonly workflowEligibleModelIds: readonly string[];
 }
+
+type SetupSubmission = SetupRequest & {
+  readonly embeddingSelection: GatewaySetupEmbeddingSelection;
+};
 
 interface SetupGatewayCredentials {
   readonly baseUrl: string;
@@ -3972,6 +4078,7 @@ interface SetupVoiceProvider {
   readonly apiKey: string;
   /** Setup-only provenance: rebase this connection onto the verified primary URL candidate. */
   readonly followsSetupGateway?: boolean | undefined;
+  readonly inheritedConnectionModelId?: string | undefined;
   readonly apiKeyHeaderName: string;
   readonly timeoutMs: number | undefined;
   /** False for a timeout nobody named (carried from a stored default); absent when submitted. */
@@ -5410,9 +5517,15 @@ function providerForVoiceRoles(
   raw: Record<string, unknown>,
   existingProviders: readonly SetupVoiceProvider[],
   submittedEndpoint: VoiceProviderEndpointOptions | undefined,
+  declared: VoiceConnectionTemplates,
 ): SetupVoiceProvider {
   const existing = existingProviders.find((provider) => provider.modelId === modelId);
-  const template = voiceProviderTemplate(modelId, capabilities, existingProviders);
+  const active = voiceProviderTemplate(modelId, capabilities, existingProviders);
+  const inherited =
+    existing === undefined
+      ? (voiceProviderTemplate(modelId, capabilities, declared.providers) ?? declared.fallback)
+      : undefined;
+  const template = inherited ?? active;
   const connection = voiceProviderConnection(raw, defaults, template, submittedEndpoint);
   const capabilityTemplate =
     template !== undefined && sameBaseUrlIdentity(connection.baseUrl, template.baseUrl)
@@ -5428,6 +5541,7 @@ function providerForVoiceRoles(
     ...connection,
     modelId,
     capabilities,
+    ...(inherited === undefined ? {} : { inheritedConnectionModelId: inherited.modelId }),
     ...(rawCapability === undefined ? {} : { rawCapability }),
     ...configuredProviderVoiceProfiles(raw, capabilities, existing),
   };
@@ -5439,6 +5553,7 @@ function providersForVoiceRoles(
   raw: Record<string, unknown>,
   options: VoiceSetupOptions,
   existingProviders: readonly SetupVoiceProvider[],
+  declared: VoiceConnectionTemplates,
 ): readonly SetupVoiceProvider[] {
   return [...voiceCapabilitiesByModel(roleIds)].map(([modelId, capabilities]) =>
     providerForVoiceRoles(
@@ -5458,6 +5573,7 @@ function providersForVoiceRoles(
       raw,
       existingProviders,
       options.submittedEndpoint,
+      declared,
     ),
   );
 }
@@ -5830,6 +5946,7 @@ function readSetupVoiceProviders(
   raw: Record<string, unknown>,
   env: EnvSource,
   current: GatewayConfig | undefined,
+  stored: DurableStoredGatewayView,
   preserveExisting: boolean,
   correlationId: string | undefined,
   gateway: SetupGatewayCredentials,
@@ -5859,9 +5976,7 @@ function readSetupVoiceProviders(
     roleIds,
     connection,
   ]);
-  if (routeError !== undefined) {
-    return routeError;
-  }
+  if (routeError !== undefined) return routeError;
   return assembleVoiceProvidersForSetup({
     connection: connection as { readonly baseUrl: string; readonly apiKey: string },
     options,
@@ -5871,6 +5986,9 @@ function readSetupVoiceProviders(
     roleIds: roleIds as VoiceRoleModelIds,
     raw,
     existingVoiceProviders,
+    declaredVoice: preserveExisting ? stored.config : undefined,
+    declarations: stored.declarations,
+    correlationId,
     env,
   });
 }
@@ -5884,7 +6002,15 @@ interface VoiceProviderAssembly {
   readonly roleIds: VoiceRoleModelIds;
   readonly raw: Record<string, unknown>;
   readonly existingVoiceProviders: readonly SetupVoiceProvider[];
+  readonly declaredVoice: GatewayConfig | undefined;
+  readonly declarations: GatewayMetadataDeclarations | undefined;
+  readonly correlationId: string | undefined;
   readonly env: EnvSource;
+}
+
+interface VoiceConnectionTemplates {
+  readonly providers: readonly SetupVoiceProvider[];
+  readonly fallback: SetupVoiceProvider | undefined;
 }
 
 function assembleVoiceProvidersForSetup(
@@ -5899,19 +6025,56 @@ function assembleVoiceProvidersForSetup(
     input.gateway,
     input.sharedGateway,
   );
+  // A new deployment inherits the declared connection, not the environment overrides that
+  // belong to the previous model ID. Existing roles still rehydrate under their own overrides.
+  const storedVoice = setupVoiceProvidersFromCurrent(input.declaredVoice);
+  const declared = {
+    providers: storedVoice,
+    fallback: storedVoice.find(({ modelId }) => modelId === input.existing?.modelId),
+  };
   const generated = providersForVoiceRoles(
     input.roleIds,
     defaults,
     input.raw,
     input.options,
     input.existingVoiceProviders,
+    declared,
   );
   const providers = mergeUntouchedVoiceProviders(
     generated,
     input.existingVoiceProviders,
     input.raw,
   );
+  if (providers.some((provider) => inheritsScopedVoiceEnvironment(provider, input))) {
+    return endpointMigrationError(
+      "A new audio deployment needs its own connection settings when the previous deployment depends on environment overrides.",
+      input.correlationId,
+    );
+  }
   return validatedVoiceProviders(providers, input.env);
+}
+
+function inheritsScopedVoiceEnvironment(
+  provider: SetupVoiceProvider,
+  input: VoiceProviderAssembly,
+): boolean {
+  const sourceId = provider.inheritedConnectionModelId;
+  if (sourceId === undefined) return false;
+  const declared = input.declarations?.providers.get(sourceId);
+  return PROVIDER_CONNECTION_ENV.some(([field, suffix, submitted]) => {
+    const value = provider[field];
+    const durableValue =
+      field === "apiKey" && declared !== undefined
+        ? declaresProviderCredential(declared)
+        : declared?.[field] === value;
+    return (
+      value !== undefined &&
+      !durableValue &&
+      !hasNonBlankStringField(input.raw, submitted) &&
+      value === providerEnvironmentValue(input.env, sourceId, suffix) &&
+      value !== providerEnvironmentValue(input.env, provider.modelId, suffix)
+    );
+  });
 }
 
 interface ResolvedSetupModelLists {
@@ -6062,6 +6225,20 @@ function storedRestoreListsForSetup(
   };
 }
 
+function submittedVoiceConnectionEdits(
+  input: SetupRequestAssembly,
+): VoiceConnectionEdits | undefined {
+  const fields = new Set<ProviderConnectionField>(
+    VOICE_CONNECTION_FIELDS.flatMap(([field, fields]) =>
+      hasNonBlankStringField(input.raw, field) ? fields : [],
+    ),
+  );
+  if (fields.size === 0) return undefined;
+  const submitted = submittedVoiceRoleTargets(input.raw, input.current);
+  const targets = submitted.length === 0 ? selectedVoiceProviders(input.current) : submitted;
+  return { fields, modelIds: new Set(targets.map(({ modelId }) => modelId)) };
+}
+
 function assembleSetupRequest(input: SetupRequestAssembly): SetupRequest | RouteResult {
   const voiceModelIdError = validateVoiceModelIdSeparation(
     input.voiceProviders,
@@ -6083,10 +6260,12 @@ function assembleSetupRequest(input: SetupRequestAssembly): SetupRequest | Route
     submittedEmbeddingModelIds: input.modelLists.embeddingModelIds ?? [],
     stored: input.storedView.config,
     storedReranker: input.storedView.reranker,
+    storedRerankerDeclaration: input.storedView.rerankerDeclaration,
     ...storedRestoreListsForSetup(input),
     workflowEligibleModelIds: resolved.workflowEligibleModelIds,
     workflowEligibleModelIdsConfigured: hasListField(input.raw, "workflowEligibleModelIds"),
     voiceProviders: input.voiceProviders,
+    voiceConnectionEdits: submittedVoiceConnectionEdits(input),
     figmaAccessToken: input.figmaAccessToken ?? input.current?.figma?.accessToken,
     verifyGateway: setupRequiresGatewayVerification(
       input.raw,
@@ -6111,9 +6290,7 @@ function readSetupRequest(
   const stored = storedView.config;
   const preserveExisting = shouldPreserveExisting(raw, current);
   const credentials = readSetupGatewayCredentials(raw, env, current, stored, preserveExisting);
-  if (isRouteResult(credentials)) {
-    return credentials;
-  }
+  if (isRouteResult(credentials)) return credentials;
   const timeoutMs = optionalSetupPositiveInt(raw.timeoutMs, "timeoutMs");
   if (!timeoutMs.ok) {
     return timeoutMs.routeError;
@@ -6130,6 +6307,7 @@ function readSetupRequest(
     raw,
     env,
     current,
+    storedView,
     preserveExisting,
     correlationId,
     credentials,
@@ -6231,6 +6409,7 @@ interface SetupVerificationInput {
   readonly stored: GatewayConfig | undefined;
   /** The reranker the parsed stored file names — see {@link SetupRequest}. */
   readonly storedReranker: RerankerConfig | undefined;
+  readonly storedRerankerDeclaration: Record<string, unknown> | undefined;
   /** Stored `ocr-vision` ids restored verbatim instead of probed — see {@link SetupRequest}. */
   readonly storedOcrModelIds: readonly string[];
   /** Dedicated-connection embedding ids restored verbatim — see {@link SetupRequest}. */
@@ -6262,11 +6441,14 @@ interface SetupCandidateModels {
   readonly voiceSpeechOutputModelIds?: readonly string[];
   readonly voiceRealtimeModelIds?: readonly string[];
   readonly unsupportedModels?: readonly GatewayUnsupportedDiscoveredModel[];
+  readonly setupRoleHints?: readonly GatewaySetupRoleHint[] | undefined;
   // Rerank engines discovery recognised, in probe order (declared before name-inferred, then by id).
   // The admitted view drops the list and carries the decision instead: `reranker`.
   readonly rerankModelIds?: readonly string[];
   /** Admitted view only: the reranker block the rebuild persists (owned, or a probed engine). */
   readonly reranker?: RerankerConfig;
+  /** Accepted declaration carried through a rebuild without serializing its runtime overlays. */
+  readonly rerankerDeclaration?: Record<string, unknown>;
   /** Admitted view only: how the reranker was resolved — see {@link VerifiedSetup}. */
   readonly rerankerResolution?: RerankerSetupResolution;
   readonly imageInputModelIds: readonly string[];
@@ -6322,7 +6504,11 @@ function testedImageInputModelIds(
   return merged;
 }
 
-function validationConfigForSetup(input: SetupVerificationInput): GatewayConfig {
+function validationConfigForSetup(
+  input: SetupVerificationInput,
+  reranker?: RerankerConfig,
+  env = input.env,
+): GatewayConfig {
   const validationRawConfig = buildRawConfig(input.baseUrl, input.apiKey, ["setup-validation"], {
     apiKeyHeaderName: input.apiKeyHeaderName,
     endpointStyle: input.endpointStyle,
@@ -6330,10 +6516,11 @@ function validationConfigForSetup(input: SetupVerificationInput): GatewayConfig 
     imageInputModelIds: input.imageInputModelIds,
     timeoutMs: input.timeoutMs,
   });
+  if (reranker !== undefined) validationRawConfig.reranker = reranker;
   return parseGatewayConfig(
     withInheritedEgress(validationRawConfig, input.egress),
-    input.env,
-    linkLocalGatewayOverrideOptions(input.env),
+    env,
+    linkLocalGatewayOverrideOptions(env),
   );
 }
 
@@ -6382,6 +6569,7 @@ function normalizeDiscoveryResult(result: GatewayModelDiscoveryOutput): SetupCan
         ? { unsupportedModels: result.unsupportedModels }
         : {}),
       ...(result.rerankModelIds !== undefined ? { rerankModelIds: result.rerankModelIds } : {}),
+      setupRoleHints: result.setupRoleHints,
     };
   }
   return normalizeLegacyDiscoveryResult(result);
@@ -6394,9 +6582,51 @@ interface DeploymentNameRoles {
   readonly restoredVerbatimModelIds: readonly string[];
 }
 
+function rerankModelIdsForDeploymentNames(
+  candidateNames: readonly string[],
+  submittedEmbeddingSet: ReadonlySet<string>,
+  roleHints: ReadonlyMap<string, GatewaySetupRoleHint["role"]>,
+  discovered?: SetupCandidateModels,
+): readonly string[] {
+  const selected = new Set(candidateNames);
+  const reportedRerankers = new Set(discovered?.rerankModelIds);
+  // The gateway's declared-first order applies to the submitted subset. A name alone cannot
+  // overrule a submitted embedding role or a gateway declaration of another role.
+  const listed = [...reportedRerankers].filter(
+    (id) =>
+      selected.has(id) &&
+      (!submittedEmbeddingSet.has(id) || roleHints.get(id) === "declared-rerank"),
+  );
+  const inferred = candidateNames.filter(
+    (id) =>
+      !roleHints.has(id) &&
+      !reportedRerankers.has(id) &&
+      !submittedEmbeddingSet.has(id) &&
+      isLikelyRerankModelId(id),
+  );
+  return [...listed, ...inferred.sort((left, right) => left.localeCompare(right, "en"))];
+}
+
+function unsupportedNamedModels(
+  candidateNames: readonly string[],
+  roleHints: ReadonlyMap<string, GatewaySetupRoleHint["role"]>,
+  discovered?: SetupCandidateModels,
+): readonly GatewayUnsupportedDiscoveredModel[] {
+  const reasons = new Map(
+    (discovered?.unsupportedModels ?? []).map(({ id, reason }) => [id, reason]),
+  );
+  return candidateNames.flatMap((id) => {
+    const role = roleHints.get(id);
+    return role === "conflict" || role === "unsupported"
+      ? [{ id, reason: reasons.get(id) ?? "not-chat-capable" }]
+      : [];
+  });
+}
+
 function candidateModelsFromDeploymentNames(
   deploymentNames: readonly string[],
   roles: DeploymentNameRoles,
+  discovered?: SetupCandidateModels,
 ): SetupCandidateModels {
   // Stored kinds win over the name heuristic: a preserve-mode rebuild must not chat-probe a
   // verified embedding or OCR deployment out of the config (review findings on #3031). Stored
@@ -6406,24 +6636,25 @@ function candidateModelsFromDeploymentNames(
   const candidateNames = deploymentNames.filter((modelId) => !restoredSet.has(modelId));
   const storedEmbeddingSet = new Set(roles.storedEmbeddingModelIds);
   const submittedEmbeddingSet = new Set(roles.submittedEmbeddingModelIds);
-  // A STORED embedding id that names a rerank engine is not an asserted role: field incident
-  // (LiteLLM customer, 2026-08) — a declared `rerank` endpoint was filed as the gateway's embedding
-  // model, and treating every stored id as asserted kept it there through every later save. It is
-  // re-classified as a rerank candidate (probed, and wired only when nobody owns a reranker). A
-  // client-submitted embedding id stays an explicit assertion.
-  const rerankModelIds = candidateNames.filter(
-    (modelId) =>
-      storedEmbeddingSet.has(modelId) &&
-      !submittedEmbeddingSet.has(modelId) &&
-      isLikelyRerankModelId(modelId),
+  const roleHints = new Map(discovered?.setupRoleHints?.map(({ id, role }) => [id, role]));
+  const rerankModelIds = rerankModelIdsForDeploymentNames(
+    candidateNames,
+    submittedEmbeddingSet,
+    roleHints,
+    discovered,
   );
-  const rerankSet = new Set(rerankModelIds);
-  const modelIds = candidateNames.filter((modelId) => !rerankSet.has(modelId));
+  const unsupportedModels: readonly GatewayUnsupportedDiscoveredModel[] = [
+    ...unsupportedNamedModels(candidateNames, roleHints, discovered),
+    ...rerankModelIds.map((id) => ({ id, reason: "rerank" as const })),
+  ];
+  const unsupportedSet = new Set(unsupportedModels.map(({ id }) => id));
+  const modelIds = candidateNames.filter((modelId) => !unsupportedSet.has(modelId));
   const embeddingModelIds = modelIds.filter(
     (modelId) =>
-      storedEmbeddingSet.has(modelId) ||
       submittedEmbeddingSet.has(modelId) ||
-      isLikelyEmbeddingModelId(modelId),
+      roleHints.get(modelId) === "embedding" ||
+      (roleHints.get(modelId) !== "chat" &&
+        (storedEmbeddingSet.has(modelId) || isLikelyEmbeddingModelId(modelId))),
   );
   const embeddingSet = new Set(embeddingModelIds);
   return {
@@ -6432,12 +6663,8 @@ function candidateModelsFromDeploymentNames(
     embeddingModelIds,
     imageInputModelIds: [],
     modelMetadata: {},
-    ...(rerankModelIds.length === 0
-      ? {}
-      : {
-          rerankModelIds,
-          unsupportedModels: rerankModelIds.map((id) => ({ id, reason: "rerank" as const })),
-        }),
+    ...(rerankModelIds.length === 0 ? {} : { rerankModelIds }),
+    ...(unsupportedModels.length === 0 ? {} : { unsupportedModels }),
   };
 }
 
@@ -6467,7 +6694,7 @@ async function candidateModelIdsForSetup(
   validationConfig: GatewayConfig,
 ): Promise<SetupCandidateModels> {
   if (input.deploymentNames.length > 0) {
-    const selected = candidateModelsFromDeploymentNames(input.deploymentNames, {
+    const roles: DeploymentNameRoles = {
       storedEmbeddingModelIds: input.storedEmbeddingModelIds,
       submittedEmbeddingModelIds: input.submittedEmbeddingModelIds,
       restoredVerbatimModelIds: [
@@ -6477,8 +6704,8 @@ async function candidateModelIdsForSetup(
         // must not join the verbatim-restore list below.
         ...input.storedVoiceModelIds,
       ],
-    });
-    return enrichSelectedDeploymentMetadata(input, validationConfig, selected);
+    };
+    return discoverSelectedDeployments(input, validationConfig, roles);
   }
   return withStoredEmbeddingOrder(await discoverSetupModels(input, validationConfig), input.stored);
 }
@@ -6645,24 +6872,34 @@ function selectedModelCountOf(selected: SetupCandidateModels | undefined): numbe
 function selectedModelCountOf(selected: SetupCandidateModels | undefined): number | undefined {
   return selected === undefined
     ? undefined
-    : selected.chatModelIds.length + selected.embeddingModelIds.length;
+    : selected.modelIds.length + (selected.rerankModelIds?.length ?? 0);
 }
 
 function selectedMetadataCounts(
   selected: SetupCandidateModels,
   discovered: SetupCandidateModels,
 ): SetupMetadataSelectionCounts {
-  const allDiscovered = new Set(discovered.modelIds);
+  const allDiscovered = new Set(
+    [
+      discovered.modelIds,
+      discovered.rerankModelIds,
+      discovered.unsupportedModels?.map(({ id }) => id),
+      discovered.voiceSpeechInputModelIds,
+      discovered.voiceSpeechOutputModelIds,
+      discovered.voiceRealtimeModelIds,
+    ].flatMap((ids) => ids ?? []),
+  );
   let metadataEnrichedModelCount = 0;
   let roleMismatchModelCount = 0;
   let notDiscoveredModelCount = 0;
   const groups = [
     [selected.chatModelIds, discovered.chatModelIds],
     [selected.embeddingModelIds, discovered.embeddingModelIds],
+    [selected.rerankModelIds, discovered.rerankModelIds],
   ] as const;
   for (const [selectedIds, discoveredIds] of groups) {
     const compatible = new Set(discoveredIds);
-    for (const id of selectedIds) {
+    for (const id of selectedIds ?? []) {
       if (!allDiscovered.has(id)) notDiscoveredModelCount++;
       else if (!compatible.has(id)) roleMismatchModelCount++;
       else if (Object.keys(discovered.modelMetadata[id] ?? {}).length > 0)
@@ -6677,15 +6914,17 @@ function selectedMetadataCounts(
   };
 }
 
-async function enrichSelectedDeploymentMetadata(
+async function discoverSelectedDeployments(
   input: SetupVerificationInput,
   validationConfig: GatewayConfig,
-  selected: SetupCandidateModels,
+  roles: DeploymentNameRoles,
 ): Promise<SetupCandidateModels> {
+  const selected = candidateModelsFromDeploymentNames(input.deploymentNames, roles);
   try {
     const discovered = await discoverSetupModels(input, validationConfig, selected);
     reportDiscoveryTruncation(input.diagnostics, input.correlationId, discovered);
-    return { ...selected, modelMetadata: selectedDeploymentMetadata(selected, discovered) };
+    const reconciled = candidateModelsFromDeploymentNames(input.deploymentNames, roles, discovered);
+    return { ...reconciled, modelMetadata: selectedDeploymentMetadata(reconciled, discovered) };
   } catch (cause) {
     input.signal?.throwIfAborted();
     if (discoveryProgrammingFailure(cause)) throw cause;
@@ -6729,7 +6968,7 @@ function finalRawConfigForSetup(
     // Every top-level block the rebuild does not itself produce survives from the current
     // configuration — a reranker or egress topology must not vanish because an unrelated
     // capability was updated (review finding on #3031).
-    ...(input.current?.grounding === undefined ? {} : { grounding: input.current.grounding }),
+    ...retrievalRoleConfigFields(input.current),
     ...rerankerBlockForSetup(admittedModels),
     ...(input.current?.egress === undefined ? {} : { egress: input.current.egress }),
     ...(input.figmaAccessToken === undefined
@@ -6738,12 +6977,20 @@ function finalRawConfigForSetup(
     ...operatorPolicyBlocks(input.current),
     ...codingOperatorSwitches(input.current),
   };
+  return finishSetupProviders(rawConfigWithOptionalBlocks, input, admittedModels);
+}
+
+function finishSetupProviders(
+  raw: Record<string, unknown>,
+  input: SetupVerificationInput,
+  admittedModels: SetupCandidateModels,
+): Record<string, unknown> {
   // Verbatim restoration reads the DURABLE stored view: restored values are what the FILE
   // holds, so a transient per-model env override neither hides a sharing relationship nor gets
   // baked into the rebuilt persisted config (review finding on #3037).
   const voiceProviders = discoveredVoiceProvidersForSetup(input, admittedModels);
-  return applyStoredDedicatedProviders(
-    applyVoiceProviders(rawConfigWithOptionalBlocks, voiceProviders, input),
+  const rebuilt = applyStoredDedicatedProviders(
+    applyVoiceProviders(raw, voiceProviders, input),
     input.stored,
     [...input.storedOcrModelIds, ...input.storedDedicatedEmbeddingModelIds],
     {
@@ -6754,6 +7001,7 @@ function finalRawConfigForSetup(
       apiVersion: input.apiVersion,
     },
   );
+  return retainAdmittedEmbeddingChoice(rebuilt, input.current?.retrieval?.embeddingModelId);
 }
 
 // The rebuild's reranker block is whatever `admitRerankerCandidates` decided: the reranker an
@@ -6935,6 +7183,47 @@ function storedDedicatedProviderRaw(
   };
 }
 
+function rawEmbeddingModelId(provider: unknown): string | undefined {
+  if (!isRecord(provider) || !isRecord(provider.capability)) return undefined;
+  return provider.capability.kind === "embedding" && typeof provider.modelId === "string"
+    ? provider.modelId
+    : undefined;
+}
+
+function retainAdmittedEmbeddingChoice(
+  raw: Record<string, unknown>,
+  modelId: string | undefined,
+): Record<string, unknown> {
+  if (modelId === undefined || !Array.isArray(raw.providers)) return raw;
+  const providers: readonly unknown[] = raw.providers;
+  return providers.some((provider) => rawEmbeddingModelId(provider) === modelId)
+    ? { ...raw, retrieval: { embeddingModelId: modelId } }
+    : raw;
+}
+
+function restoreEmbeddingProviderOrder(
+  providers: readonly unknown[],
+  stored: GatewayConfig,
+): readonly unknown[] {
+  // Equal-cost embedding models use stored order. Restoring a dedicated provider after rebuilding
+  // the shared ones must not change the default during a connection-only credential update.
+  const knownOrder = new Map(stored.providers.map(({ modelId }, index) => [modelId, index]));
+  const orderedEmbeddings = providers
+    .flatMap((provider) => {
+      const modelId = rawEmbeddingModelId(provider);
+      return modelId === undefined
+        ? []
+        : [{ order: knownOrder.get(modelId) ?? knownOrder.size, provider }];
+    })
+    .sort((left, right) => left.order - right.order)
+    .values();
+  return providers.map((provider) =>
+    rawEmbeddingModelId(provider) === undefined
+      ? provider
+      : (orderedEmbeddings.next().value?.provider ?? provider),
+  );
+}
+
 /**
  * A verified rebuild only re-derives chat and embedding providers onto the setup-wide
  * connection; stored `ocr-vision` providers (no probe, no setup field) and embedding providers
@@ -6969,7 +7258,13 @@ function applyStoredDedicatedProviders(
     ];
   });
   if (restored.length === 0) return rawConfig;
-  return { ...rawConfig, providers: [...providers, ...restored] };
+  const combined = [...providers, ...restored];
+  return {
+    ...rawConfig,
+    providers: restored.some((provider) => rawEmbeddingModelId(provider) !== undefined)
+      ? restoreEmbeddingProviderOrder(combined, current)
+      : combined,
+  };
 }
 
 function skippedModelIdsForSetup(
@@ -7454,6 +7749,7 @@ const MAX_RERANKER_PROBES = 3;
 interface RerankerAdmission {
   /** The reranker block the rebuild persists; absent when there is none. */
   readonly reranker?: RerankerConfig;
+  readonly rerankerDeclaration?: Record<string, unknown>;
   /** The discovered engine that was wired; it leaves the "unsupported" report. */
   readonly admittedModelId?: string;
   /**
@@ -7463,11 +7759,15 @@ interface RerankerAdmission {
   readonly resolution?: RerankerSetupResolution;
 }
 
-// Stored or current: either view means an operator (or an earlier setup) already chose a reranker,
-// and a discovered engine must never displace that choice. The runtime view wins; a reranker only
-// the durable file names still survives the rewrite.
+// A discovered engine must respect an already owned reranker. The durable block represents that
+// owner when it rehydrates to the live binding. Keep a reranker that only the file names as well.
 function ownedReranker(input: SetupVerificationInput): RerankerConfig | undefined {
-  return input.current?.reranker ?? input.stored?.reranker;
+  const live = input.current?.reranker;
+  const durable = input.storedReranker;
+  if (live === undefined) return durable ?? input.stored?.reranker;
+  if (durable === undefined) return live;
+  const rehydrated = rerankerValidationConfig(input, durable, input.env)?.reranker;
+  return rehydrated !== undefined && sameRerankerBinding(live, rehydrated) ? durable : live;
 }
 
 // A reranker that rode the stored gateway connection (same endpoint AND credential — exactly what a
@@ -7484,8 +7784,12 @@ function rebasedReranker(input: SetupVerificationInput, reranker: RerankerConfig
   // nothing either — on a first setup, or over a file that cannot be parsed, the durable view is
   // the running configuration itself — so it keeps its own connection and carries no mark.
   const durable = input.storedReranker;
+  const declaration = input.storedRerankerDeclaration;
   if (
     durable === undefined ||
+    declaration === undefined ||
+    !hasNonBlankStringField(declaration, "baseUrl") ||
+    !declaresProviderCredential(declaration) ||
     !sharesStoredGatewayConnection(durable, storedPrimaryGatewayProvider(input.stored))
   ) {
     const { credentialOrigin: _unproved, ...own } = reranker;
@@ -7498,6 +7802,23 @@ function rebasedReranker(input: SetupVerificationInput, reranker: RerankerConfig
     apiKeyHeaderName: input.apiKeyHeaderName,
     credentialOrigin: "gateway-connection",
   };
+}
+
+function carriedRerankerDeclaration(
+  input: SetupVerificationInput,
+  owned: RerankerConfig,
+  carried: RerankerConfig,
+): { readonly rerankerDeclaration?: Record<string, unknown> } {
+  if (owned !== input.storedReranker || input.storedRerankerDeclaration === undefined) return {};
+  const { credentialOrigin: _origin, ...saved } = input.storedRerankerDeclaration;
+  const marked =
+    carried.credentialOrigin === undefined
+      ? saved
+      : { ...saved, credentialOrigin: carried.credentialOrigin };
+  if (sameRerankerBinding(owned, carried)) return { rerankerDeclaration: marked };
+  const { apiKeySecretRef: _previousKey, ...moved } = marked;
+  const { baseUrl, apiKey, apiKeyHeaderName } = carried;
+  return { rerankerDeclaration: { ...moved, baseUrl, apiKey, apiKeyHeaderName } };
 }
 
 // The reranker block a discovered engine persists: the verified setup connection, nothing else.
@@ -7515,29 +7836,83 @@ function discoveredRerankerBlockFor(
   };
 }
 
-// The config a reranker is probed under: its own block on the verified setup connection, and the
-// egress policy the request validated under unless the block states its own.
-function withProbeEgress(input: SetupVerificationInput, reranker: RerankerConfig): RerankerConfig {
-  return reranker.egress === undefined && input.egress !== undefined
-    ? { ...reranker, egress: input.egress }
-    : reranker;
+function sameRerankerBinding(left: RerankerConfig, right: RerankerConfig): boolean {
+  return (
+    left.modelId === right.modelId &&
+    left.baseUrl === right.baseUrl &&
+    left.apiKey === right.apiKey &&
+    (left.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME) ===
+      (right.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME) &&
+    (left.api ?? "cohere") === (right.api ?? "cohere") &&
+    left.timeoutMs === right.timeoutMs
+  );
 }
 
-function probeRerankerOn(
+function rerankerValidationConfig(
   input: SetupVerificationInput,
-  validationConfig: GatewayConfig,
   reranker: RerankerConfig,
-): Promise<boolean> {
-  return input.rerankerProbe({ ...validationConfig, reranker: withProbeEgress(input, reranker) });
+  env: EnvSource,
+): GatewayConfig | undefined {
+  try {
+    return validationConfigForSetup(input, reranker, env);
+  } catch (error) {
+    // The setup resolution reports failed verification without exposing provider settings.
+    if (error instanceof ConfigInvalidError) return undefined;
+    throw error;
+  }
+}
+
+interface SetupRerankerProbes {
+  readonly count: () => number;
+  readonly verify: (block: RerankerConfig) => Promise<RerankerConfig | undefined>;
+}
+
+function setupRerankerProbes(input: SetupVerificationInput): SetupRerankerProbes {
+  let probedCount = 0;
+  const durableEnv = Object.fromEntries(
+    Object.entries(input.env).filter(([name]) => !RERANKER_CONNECTION_OVERRIDES.has(name)),
+  );
+  async function attempt(config: GatewayConfig): Promise<boolean> {
+    if (probedCount >= MAX_RERANKER_PROBES) return false;
+    probedCount++;
+    return input.rerankerProbe(config);
+  }
+  return {
+    count: () => probedCount,
+    async verify(block): Promise<RerankerConfig | undefined> {
+      const active = rerankerValidationConfig(input, block, input.env);
+      const saved = rerankerValidationConfig(input, block, durableEnv);
+      if (active?.reranker === undefined || saved?.reranker === undefined) return undefined;
+      if (!canProbeRerankerBinding(active.reranker, saved.reranker, input.env)) return undefined;
+      if (!(await attempt(active))) return undefined;
+      if (!sameRerankerBinding(active.reranker, saved.reranker) && !(await attempt(saved)))
+        return undefined;
+      return active.reranker;
+    },
+  };
+}
+
+function canProbeRerankerBinding(
+  active: RerankerConfig,
+  saved: RerankerConfig,
+  env: EnvSource,
+): boolean {
+  // An overridden origin needs its own operator-provided credential. The submitted gateway key
+  // was authorized for the saved origin and must never be forwarded as a fallback.
+  return (
+    new URL(active.baseUrl).origin === new URL(saved.baseUrl).origin ||
+    (env.KEIKO_RERANKER_API_KEY?.length ?? 0) > 0
+  );
 }
 
 async function admitRerankerCandidates(
   input: SetupVerificationInput,
-  validationConfig: GatewayConfig,
   candidates: readonly string[],
 ): Promise<RerankerAdmission> {
+  if (input.current?.rerankerDisabled === true) return {};
   const owned = ownedReranker(input);
-  if (owned === undefined) return admitDiscoveredRerankers(input, validationConfig, candidates, 0);
+  const probes = setupRerankerProbes(input);
+  if (owned === undefined) return admitDiscoveredRerankers(input, probes, candidates);
   const carried = rebasedReranker(input, owned);
   const candidateCount = candidates.length;
   // Exact strings, not the base-URL identity: the rerank request appends `/rerank` to the stored
@@ -7548,6 +7923,7 @@ async function admitRerankerCandidates(
     // to verify — the model is hosted where it always was.
     return {
       reranker: carried,
+      ...carriedRerankerDeclaration(input, owned, carried),
       ...(candidateCount === 0
         ? {}
         : { resolution: { outcome: "kept-existing", candidateCount, probedCount: 0 } }),
@@ -7556,36 +7932,42 @@ async function admitRerankerCandidates(
   // It rode the gateway to a NEW endpoint. Nothing says that gateway hosts this model, so it is
   // verified there before it is repointed; when it does not answer it is no longer owned, and
   // discovery on the new gateway decides.
-  if (await probeRerankerOn(input, validationConfig, carried)) {
+  if ((await probes.verify(carried)) !== undefined) {
     return {
       reranker: carried,
-      resolution: { outcome: "kept-existing", candidateCount, probedCount: 1 },
+      ...carriedRerankerDeclaration(input, owned, carried),
+      resolution: { outcome: "kept-existing", candidateCount, probedCount: probes.count() },
     };
   }
-  return admitDiscoveredRerankers(input, validationConfig, candidates, 1);
+  return admitDiscoveredRerankers(input, probes, candidates, true);
 }
 
 async function admitDiscoveredRerankers(
   input: SetupVerificationInput,
-  validationConfig: GatewayConfig,
+  probes: SetupRerankerProbes,
   candidates: readonly string[],
-  alreadyProbed: number,
+  carriedFailed = false,
 ): Promise<RerankerAdmission> {
   const candidateCount = candidates.length;
-  if (candidateCount === 0 && alreadyProbed === 0) return {};
-  let probedCount = alreadyProbed;
+  if (candidateCount === 0 && !carriedFailed) return {};
   for (const modelId of candidates.slice(0, MAX_RERANKER_PROBES)) {
-    probedCount += 1;
+    if (probes.count() >= MAX_RERANKER_PROBES) break;
     const block = discoveredRerankerBlockFor(input, modelId);
-    if (await probeRerankerOn(input, validationConfig, block)) {
+    const verified = await probes.verify(block);
+    if (verified !== undefined) {
       return {
         reranker: block,
         admittedModelId: modelId,
-        resolution: { outcome: "wired", wiredModelId: modelId, candidateCount, probedCount },
+        resolution: {
+          outcome: "wired",
+          wiredModelId: verified.modelId,
+          candidateCount,
+          probedCount: probes.count(),
+        },
       };
     }
   }
-  return { resolution: { outcome: "probe-failed", candidateCount, probedCount } };
+  return { resolution: { outcome: "probe-failed", candidateCount, probedCount: probes.count() } };
 }
 
 // The admitted view of the candidates: the reranker decision travels with it, and the engine that
@@ -7602,6 +7984,9 @@ function withRerankerAdmission(
   return {
     ...admitted,
     ...(admission.reranker === undefined ? {} : { reranker: admission.reranker }),
+    ...(admission.rerankerDeclaration === undefined
+      ? {}
+      : { rerankerDeclaration: admission.rerankerDeclaration }),
     ...(admission.resolution === undefined ? {} : { rerankerResolution: admission.resolution }),
     ...(stillUnsupported.length === 0 ? {} : { unsupportedModels: stillUnsupported }),
   };
@@ -7780,7 +8165,6 @@ async function verifySetupCandidate(input: SetupVerificationInput): Promise<Veri
   input.signal?.throwIfAborted();
   const rerankerAdmission = await admitRerankerCandidates(
     input,
-    validationConfig,
     candidateModels.rerankModelIds ?? [],
   );
   const admittedModels = withRerankerAdmission(
@@ -7834,7 +8218,9 @@ function verifiedSetupFromChatAdmission(
     ],
   );
   return verifiedSetupResult(
-    parsedConfig.rawConfig,
+    admittedModels.rerankerDeclaration === undefined
+      ? parsedConfig.rawConfig
+      : { ...parsedConfig.rawConfig, reranker: admittedModels.rerankerDeclaration },
     parsedConfig.config,
     testResult,
     admittedModels,
@@ -8232,7 +8618,7 @@ interface ParsedSetupBody {
   readonly parsed: unknown;
 }
 
-async function readJsonSetupBody(ctx: RouteContext): Promise<ParsedSetupBody | RouteResult> {
+export async function readJsonSetupBody(ctx: RouteContext): Promise<ParsedSetupBody | RouteResult> {
   let bodyText: string;
   try {
     bodyText = await readBody(ctx.req);
@@ -8283,6 +8669,18 @@ function reportRerankerResolution(
 }
 
 function finalizeVerifiedCandidate(
+  verified: VerifiedSetup,
+  current: GatewayConfig | undefined,
+  deps: UiHandlerDeps,
+  gatewayConfig: RuntimeGatewayConfig,
+  request: SetupSubmission,
+): RouteResult {
+  return publishGatewaySetupWhenApproved(request.embeddingSelection, verified.config, deps, () =>
+    publishVerifiedCandidate(verified, current, deps, gatewayConfig, request),
+  );
+}
+
+function publishVerifiedCandidate(
   verified: VerifiedSetup,
   current: GatewayConfig | undefined,
   deps: UiHandlerDeps,
@@ -8347,6 +8745,7 @@ function storedRestoreState(
   SetupRequest,
   | "stored"
   | "storedReranker"
+  | "storedRerankerDeclaration"
   | "storedEmbeddingModelIds"
   | "storedOcrModelIds"
   | "storedDedicatedEmbeddingModelIds"
@@ -8355,6 +8754,7 @@ function storedRestoreState(
   return {
     stored: request.stored,
     storedReranker: request.storedReranker,
+    storedRerankerDeclaration: request.storedRerankerDeclaration,
     storedEmbeddingModelIds: request.storedEmbeddingModelIds,
     storedOcrModelIds: request.storedOcrModelIds,
     storedDedicatedEmbeddingModelIds: request.storedDedicatedEmbeddingModelIds,
@@ -8364,7 +8764,7 @@ function storedRestoreState(
 
 async function trySetupCandidate(
   baseUrl: string,
-  request: SetupRequest,
+  request: SetupSubmission,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
   seams: SetupSeams,
@@ -8396,7 +8796,8 @@ async function trySetupCandidate(
     ),
     tester: seams.tester,
     discovery: seams.discovery,
-    env: deps.env,
+    // The verified and published bindings must resolve against the same operator overrides.
+    env: { ...deps.env },
     egress: egressForCandidateValidation(deps),
     figmaAccessToken: request.figmaAccessToken,
     current,
@@ -8465,19 +8866,16 @@ const PER_MODEL_CONNECTION_OVERRIDE_RE =
 // that equals the gateway key for one session made a separately vaulted reranker look like it
 // shared the gateway credential (review finding on #4464).
 const RERANKER_CONNECTION_OVERRIDES: ReadonlySet<string> = new Set([
+  "KEIKO_RERANKER_MODEL_ID",
   "KEIKO_RERANKER_BASE_URL",
   "KEIKO_RERANKER_API_KEY",
   "KEIKO_RERANKER_API_KEY_HEADER_NAME",
+  "KEIKO_RERANKER_API",
+  "KEIKO_RERANKER_TIMEOUT_MS",
 ]);
 
 function isTransientConnectionOverride(name: string): boolean {
   return PER_MODEL_CONNECTION_OVERRIDE_RE.test(name) || RERANKER_CONNECTION_OVERRIDES.has(name);
-}
-
-function withoutPerModelEnvOverrides(env: EnvSource): EnvSource {
-  return Object.fromEntries(
-    Object.entries(env).filter(([name]) => !isTransientConnectionOverride(name)),
-  );
 }
 
 // The DURABLE connection identities for preserve-mode classification: the persisted file at
@@ -8493,6 +8891,8 @@ function withoutPerModelEnvOverrides(env: EnvSource): EnvSource {
 interface DurableStoredGatewayView {
   readonly config: GatewayConfig | undefined;
   readonly reranker: RerankerConfig | undefined;
+  readonly rerankerDeclaration: Record<string, unknown> | undefined;
+  readonly declarations: GatewayMetadataDeclarations | undefined;
 }
 
 function durableStoredGatewayView(
@@ -8501,24 +8901,58 @@ function durableStoredGatewayView(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
 ): DurableStoredGatewayView {
-  const parsed =
-    current === undefined
-      ? undefined
-      : durableStoredGatewayConfig(storagePath, deps, correlationId);
-  return parsed === undefined
-    ? { config: current, reranker: undefined }
-    : { config: parsed, reranker: parsed.reranker };
+  const declarations = current === undefined ? undefined : storedGatewayDeclarations(storagePath);
+  if (declarations === undefined)
+    return { config: current, reranker: undefined, rerankerDeclaration: undefined, declarations };
+  const parsed = loadStoredGatewayConfig(
+    storagePath,
+    deps,
+    correlationId,
+    environmentForStoredGateway(deps.env, declarations),
+  );
+  // A provider that needs an environment connection must never erase the independent stored role.
+  const withReranker =
+    parsed ??
+    loadStoredGatewayConfig(
+      storagePath,
+      deps,
+      correlationId,
+      environmentForStoredGateway(deps.env, declarations, true),
+    );
+  const reranker = withReranker?.reranker;
+  return {
+    config: withFileDeclaredProtocol(parsed ?? withReranker, storagePath) ?? current,
+    reranker,
+    declarations: withReranker === undefined ? undefined : declarations,
+    rerankerDeclaration:
+      reranker === undefined || !isRecord(declarations.reranker)
+        ? undefined
+        : declarations.reranker,
+  };
+}
+
+export function rehydratedGatewayConfigForUpdate(
+  current: GatewayConfig,
+  gatewayConfig: RuntimeGatewayConfig,
+  deps: UiHandlerDeps,
+  correlationId: string,
+): GatewayConfig | undefined {
+  const { storagePath } = gatewayConfig;
+  if (existsSync(storagePath))
+    return loadStoredGatewayConfig(storagePath, deps, correlationId, deps.env);
+  return gatewayConfig.storedConfigurationRevision?.() === undefined ? current : undefined;
 }
 
 // The persisted file, parsed; undefined when nothing is stored or the file cannot be parsed.
-function durableStoredGatewayConfig(
+function loadStoredGatewayConfig(
   storagePath: string,
   deps: UiHandlerDeps,
   correlationId: string | undefined,
+  env: EnvSource,
 ): GatewayConfig | undefined {
   if (!existsSync(storagePath)) return undefined;
   try {
-    const parsed = loadConfigFromFile(storagePath, withoutPerModelEnvOverrides(deps.env), {
+    return loadConfigFromFile(storagePath, env, {
       ...linkLocalGatewayOverrideOptions(deps.env),
       secretResolver: createProviderSecretResolver({
         configPath: storagePath,
@@ -8529,17 +8963,64 @@ function durableStoredGatewayConfig(
         ),
       }),
     });
-    // Inside the success path on purpose: on a fall-back the returned config is the RUNTIME one,
-    // and rewriting it from a file the parser just rejected would apply records from an invalid
-    // configuration to a valid view (review finding on #3046).
-    return withFileDeclaredProtocol(parsed, storagePath);
   } catch (error) {
     if (error instanceof GatewayError) return undefined;
     throw error;
   }
 }
 
-// What the FILE itself declares as each provider's protocol. `durableStoredGatewayConfig` parses
+function storedGatewayDeclarations(storagePath: string): GatewayMetadataDeclarations | undefined {
+  const stored = readGatewayConfigurationStorage(storagePath);
+  if (stored === undefined) return undefined;
+  try {
+    return parseMetadataGatewayDeclarations(stored.bytes);
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof ConfigInvalidError) return undefined;
+    throw error;
+  }
+}
+
+function declaresProviderCredential(provider: Record<string, unknown>): boolean {
+  return (
+    hasNonBlankStringField(provider, "apiKey") ||
+    hasNonBlankStringField(provider, "apiKeySecretRef")
+  );
+}
+
+function requiredConnectionEnvironment(
+  declarations: GatewayMetadataDeclarations,
+): ReadonlySet<string> {
+  const required = new Set<string>();
+  for (const [modelId, provider] of declarations.providers) {
+    if (!hasNonBlankStringField(provider, "baseUrl"))
+      required.add(providerEnvironmentName(modelId, "BASE_URL"));
+    if (!declaresProviderCredential(provider))
+      required.add(providerEnvironmentName(modelId, "API_KEY"));
+  }
+  if (isRecord(declarations.reranker)) {
+    const reranker = declarations.reranker;
+    if (!hasNonBlankStringField(reranker, "baseUrl")) required.add("KEIKO_RERANKER_BASE_URL");
+    if (!hasNonBlankStringField(reranker, "modelId")) required.add("KEIKO_RERANKER_MODEL_ID");
+    if (!declaresProviderCredential(reranker)) required.add("KEIKO_RERANKER_API_KEY");
+  }
+  return required;
+}
+
+function environmentForStoredGateway(
+  env: EnvSource,
+  declarations: GatewayMetadataDeclarations,
+  onlyReranker = false,
+): EnvSource {
+  const required = requiredConnectionEnvironment(declarations);
+  const temporary = onlyReranker
+    ? (name: string): boolean => RERANKER_CONNECTION_OVERRIDES.has(name)
+    : isTransientConnectionOverride;
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => required.has(name) || !temporary(name)),
+  );
+}
+
+// What the FILE itself declares as each provider's protocol. The stored gateway view parses
 // with the environment applied — deliberately, because a stored Azure provider whose api version
 // arrives only through KEIKO_MODEL_<ID>_API_VERSION needs it to parse at all (#3040) — so the
 // parsed protocol can be an env value the file never contained. Inheriting THAT on a rotation
@@ -8607,19 +9088,25 @@ function fileDeclaredProviderRecords(
 ): ReadonlyMap<string, Record<string, unknown>> | undefined {
   try {
     const parsed: unknown = JSON.parse(readFileSync(storagePath, "utf8"));
-    if (!isRecord(parsed) || !Array.isArray(parsed.providers)) return undefined;
-    return new Map(
-      parsed.providers.flatMap((entry) =>
-        isRecord(entry) && typeof entry.modelId === "string"
-          ? ([[entry.modelId, entry]] as const)
-          : [],
-      ),
-    );
+    return isRecord(parsed) ? declaredProviderRecords(parsed.providers) : undefined;
   } catch {
     // An unreadable or malformed file leaves the durable view exactly as parsed — the same
     // fall-back durableStoredGatewayView makes for that state.
     return undefined;
   }
+}
+
+function declaredProviderRecords(
+  providers: unknown,
+): ReadonlyMap<string, Record<string, unknown>> | undefined {
+  if (!Array.isArray(providers)) return undefined;
+  return new Map(
+    providers.flatMap((entry) =>
+      isRecord(entry) && typeof entry.modelId === "string"
+        ? ([[entry.modelId, entry]] as const)
+        : [],
+    ),
+  );
 }
 
 function validateWorkflowEligibleModelIds(
@@ -8704,7 +9191,7 @@ function withImageFlagPatch(request: SetupRequest, config: GatewayConfig): Gatew
 }
 
 function saveExistingConfigUpdate(
-  request: SetupRequest,
+  request: SetupSubmission,
   current: GatewayConfig,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
@@ -8715,32 +9202,68 @@ function saveExistingConfigUpdate(
     request,
     withWorkflowEligibilityPatch(request, current),
   );
+  const declarations = readMetadataGatewayDeclarations(updatedCurrent, gatewayConfig, deps.env);
   const rawConfig = applyVoiceProviders(
     rawConfigFromCurrent(updatedCurrent, request.figmaAccessToken, request.timeoutMs),
     request.voiceProviders,
     storedPrimaryGatewayProvider(updatedCurrent),
   );
-  const persistedRawConfig = withPersistedGatewayEgress(rawConfig, gatewayConfig.storagePath, deps);
+  const prepared = prepareExistingGatewayUpdate(rawConfig, gatewayConfig, deps);
+  return publishGatewaySetupWhenApproved(request.embeddingSelection, prepared.active, deps, () => {
+    const raw = withMetadataGatewayDeclarations(prepared.raw, declarations, deps.env, {
+      voiceEdits: request.voiceConnectionEdits,
+      modelIds: request.workflowEligibleModelIdsConfigured ? request.workflowEligibleModelIds : [],
+    });
+    const update = { ...prepared, raw };
+    publishExistingGatewayUpdate(update, gatewayConfig, deps, request.correlationId);
+    const { config } = prepared;
+    logVoiceSetupResolution(config, request.correlationId);
+    recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
+    return setupSuccessResult(
+      config,
+      config.providers.map((provider) => provider.modelId),
+      [],
+    );
+  });
+}
+
+export interface PreparedGatewayUpdate {
+  readonly raw: Record<string, unknown>;
+  readonly config: GatewayConfig;
+  readonly active: GatewayConfig;
+}
+
+export function prepareExistingGatewayUpdate(
+  raw: Record<string, unknown>,
+  holder: RuntimeGatewayConfig,
+  deps: UiHandlerDeps,
+): PreparedGatewayUpdate {
+  const persisted = withPersistedGatewayEgress(raw, holder.storagePath, deps);
   const config = parseGatewayConfig(
-    withInheritedEgress(persistedRawConfig, currentGatewayEgressConfig(deps)),
+    withInheritedEgress(persisted, currentGatewayEgressConfig(deps)),
     deps.env,
     linkLocalGatewayOverrideOptions(deps.env),
   );
-  persistGatewayConfig(persistedRawConfig, gatewayConfig.storagePath, deps, request.correlationId);
-  if (gatewayConfig.replaceConfigured === undefined)
-    gatewayConfig.set(config, true, request.correlationId);
-  else gatewayConfig.replaceConfigured(config, request.correlationId);
-  logVoiceSetupResolution(config, request.correlationId);
-  recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
-  return setupSuccessResult(
-    config,
-    config.providers.map((provider) => provider.modelId),
-    [],
-  );
+  const active =
+    holder.replaceConfigured === undefined
+      ? config
+      : projectConfiguredGateway(holder.current(), holder.configured?.(), config);
+  return { raw: persisted, config, active };
+}
+
+export function publishExistingGatewayUpdate(
+  prepared: PreparedGatewayUpdate,
+  holder: RuntimeGatewayConfig,
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): void {
+  persistGatewayConfig(prepared.raw, holder.storagePath, deps, correlationId);
+  if (holder.replaceConfigured === undefined) holder.set(prepared.config, true, correlationId);
+  else holder.replaceConfigured(prepared.config, correlationId, prepared.active);
 }
 
 async function verifyAndSaveExistingConfigUpdate(
-  request: SetupRequest,
+  request: SetupSubmission,
   current: GatewayConfig,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
@@ -8750,7 +9273,12 @@ async function verifyAndSaveExistingConfigUpdate(
     return figmaFailure;
   }
   request.signal?.throwIfAborted();
-  return saveExistingConfigUpdate(request, current, deps, gatewayConfig);
+  try {
+    return saveExistingConfigUpdate(request, current, deps, gatewayConfig);
+  } catch (error) {
+    if (!(error instanceof GatewayMetadataSourceChangedError)) throw error;
+    return gatewayMetadataSourceChanged(deps, request.correlationId, error);
+  }
 }
 
 function shouldRequireDeploymentNames(
@@ -8770,7 +9298,7 @@ function shouldRequireDeploymentNames(
 }
 
 async function verifyAndSaveGatewaySetup(
-  request: SetupRequest,
+  request: SetupSubmission,
   current: GatewayConfig | undefined,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
@@ -8786,6 +9314,7 @@ async function verifyAndSaveGatewaySetup(
           callerSignal: request.signal,
           metadataOnly: request.deploymentNames.length > 0,
           allowEmpty: false,
+          selectedDeploymentNames: request.deploymentNames,
         })),
   };
   const figmaFailure = await verifySubmittedFigmaCredential(request, deps);
@@ -8834,7 +9363,7 @@ interface SetupCandidateAttempts {
 
 async function attemptSetupCandidates(
   baseUrlCandidates: readonly string[],
-  request: SetupRequest,
+  request: SetupSubmission,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
   seams: SetupSeams,
@@ -8868,7 +9397,7 @@ async function attemptSetupCandidates(
 
 function temporaryAdmissionOrFailure(
   failures: SetupCandidateFailure[],
-  request: SetupRequest,
+  request: SetupSubmission,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
   current: GatewayConfig | undefined,
@@ -8922,39 +9451,52 @@ export async function handleGatewaySetup(
     return gatewayUnavailableResult();
   }
   const { gatewayConfig } = deps;
-  const current = gatewayConfig.configured?.() ?? currentGatewayConfig(deps);
+  const bodyResult = await readJsonSetupBody(ctx);
+  if ("status" in bodyResult) return bodyResult;
+  const action = readGatewaySetupEmbeddingAction(bodyResult.parsed, ctx.correlationId);
+  if (action !== undefined && "status" in action) return action;
+  if (action?.action === "cancel")
+    return cancelGatewaySetupEmbeddingSelection(ctx, gatewayConfig, action.revision);
+  return runGatewaySetup(ctx, deps, gatewayConfig, bodyResult.parsed, action?.revision);
+}
+
+async function runGatewaySetup(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  gatewayConfig: RuntimeGatewayConfig,
+  body: unknown,
+  revision: string | undefined,
+): Promise<RouteResult> {
+  const stamp = captureGatewayConfiguration(gatewayConfig);
+  const current = gatewayConfig.configured?.() ?? stamp.current;
   const storedView = durableStoredGatewayView(
     current,
     gatewayConfig.storagePath,
     deps,
     ctx.correlationId,
   );
-  const bodyResult = await readJsonSetupBody(ctx);
-  if ("status" in bodyResult) {
-    return bodyResult;
-  }
-  const request = readSetupRequest(
-    bodyResult.parsed,
-    deps.env,
-    current,
-    storedView,
-    ctx.correlationId,
-  );
+  const request = readSetupRequest(body, deps.env, current, storedView, ctx.correlationId);
   if ("status" in request) {
     return request;
   }
   const cancellation = createRequestCancellation(ctx, "Gateway setup client disconnected.");
-  const cancellableRequest = { ...request, signal: cancellation.signal };
+  const submission: SetupSubmission = {
+    ...request,
+    signal: cancellation.signal,
+    embeddingSelection: {
+      holder: gatewayConfig,
+      stamp,
+      workbenchSlot: ctx.workbenchSlot,
+      correlationId: ctx.correlationId,
+      signal: cancellation.signal,
+      revision,
+    },
+  };
   try {
     if (!request.verifyGateway && current !== undefined) {
-      return await verifyAndSaveExistingConfigUpdate(
-        cancellableRequest,
-        current,
-        deps,
-        gatewayConfig,
-      );
+      return await verifyAndSaveExistingConfigUpdate(submission, current, deps, gatewayConfig);
     }
-    return await verifyAndSaveGatewaySetup(cancellableRequest, current, deps, gatewayConfig);
+    return await verifyAndSaveGatewaySetup(submission, current, deps, gatewayConfig);
   } finally {
     cancellation.dispose();
   }
@@ -9165,14 +9707,362 @@ function withPersistedGatewayEgress(
   return withEgress;
 }
 
+const GATEWAY_METADATA_SOURCE_CHANGED =
+  "The saved gateway configuration changed. Reload it before saving changes.";
+
+export class GatewayMetadataSourceChangedError extends ConfigInvalidError {
+  constructor(readonly reason: "source-changed" | "temporary-provider" = "source-changed") {
+    super(
+      reason === "source-changed"
+        ? GATEWAY_METADATA_SOURCE_CHANGED
+        : "Configure the discovered model’s connection in Gateway Setup before saving its settings.",
+    );
+  }
+}
+
+function gatewayMetadataSourceChanged(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  error: GatewayMetadataSourceChangedError,
+): RouteResult {
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "gateway.config.save",
+      source: "gateway-setup.metadata",
+      error,
+      redact: () => error.message,
+    }),
+  );
+  return {
+    status: 409,
+    body: errorBody("GATEWAY_CONFIG_STALE", error.message, correlationId),
+  };
+}
+
+const PROVIDER_CONNECTION_ENV = [
+  ["baseUrl", "BASE_URL", "voiceBaseUrl"],
+  ["apiKey", "API_KEY", "voiceApiKey"],
+  ["apiKeyHeaderName", "API_KEY_HEADER_NAME", "voiceApiKeyHeaderName"],
+  ["endpointStyle", "ENDPOINT_STYLE", "voiceEndpointStyle"],
+  ["apiVersion", "API_VERSION", "voiceApiVersion"],
+  ["realtimeAuthMode", "REALTIME_AUTH_MODE", "voiceRealtimeAuthMode"],
+] as const;
+
+const PROVIDER_CONNECTION_FIELDS = [
+  ...PROVIDER_CONNECTION_ENV.map(([field]) => field),
+  "apiKeySecretRef",
+  "apiKeySourceModelId",
+  "credentialOrigin",
+] as const;
+type ProviderConnectionField = (typeof PROVIDER_CONNECTION_FIELDS)[number];
+
+const VOICE_CONNECTION_FIELDS = [
+  ["voiceBaseUrl", ["baseUrl", "credentialOrigin"]],
+  ["voiceApiKey", ["apiKey", "apiKeySecretRef", "apiKeySourceModelId", "credentialOrigin"]],
+  ["voiceApiKeyHeaderName", ["apiKeyHeaderName", "credentialOrigin"]],
+  ["voiceEndpointStyle", ["endpointStyle"]],
+  ["voiceApiVersion", ["apiVersion"]],
+  ["voiceRealtimeAuthMode", ["realtimeAuthMode"]],
+] as const satisfies readonly (readonly [string, readonly ProviderConnectionField[]])[];
+
+interface VoiceConnectionEdits {
+  readonly fields: ReadonlySet<ProviderConnectionField>;
+  readonly modelIds: ReadonlySet<string>;
+}
+
+export interface GatewayMetadataDeclarations {
+  readonly providers: ReadonlyMap<string, Record<string, unknown>>;
+  readonly reranker: unknown;
+  readonly rerankerDisabled: unknown;
+}
+
+export function canSaveRerankerGatewayConnection(
+  connection: ModelProviderConfig,
+  declarations: GatewayMetadataDeclarations | undefined,
+  gatewayConfig: RuntimeGatewayConfig,
+  deps: UiHandlerDeps,
+  correlationId: string,
+): boolean {
+  const { modelId, baseUrl, apiKey, apiKeyHeaderName } = connection;
+  const declared = declarations?.providers.get(modelId);
+  if (declared === undefined) {
+    return (
+      baseUrl !== providerEnvironmentValue(deps.env, modelId, "BASE_URL") &&
+      apiKey !== providerEnvironmentValue(deps.env, modelId, "API_KEY") &&
+      apiKeyHeaderName !== providerEnvironmentValue(deps.env, modelId, "API_KEY_HEADER_NAME")
+    );
+  }
+  if (
+    declared.baseUrl !== baseUrl ||
+    normalizeApiKeyHeaderName(declared.apiKeyHeaderName, "apiKeyHeaderName") !== apiKeyHeaderName
+  )
+    return false;
+  const keySource =
+    typeof declared.apiKeySourceModelId === "string"
+      ? declarations?.providers.get(declared.apiKeySourceModelId)
+      : declared;
+  return (
+    keySource !== undefined &&
+    declaredGatewayCredential(keySource, gatewayConfig, deps, correlationId) === apiKey
+  );
+}
+
+function declaredGatewayCredential(
+  provider: Record<string, unknown>,
+  gatewayConfig: RuntimeGatewayConfig,
+  deps: UiHandlerDeps,
+  correlationId: string,
+): string | undefined {
+  if (typeof provider.apiKeySecretRef === "string") {
+    return createProviderSecretResolver({
+      configPath: gatewayConfig.storagePath,
+      env: deps.env,
+      securityLogSink: bindSecurityLogCorrelation(processServerLogSink(), correlationId),
+    })(provider.apiKeySecretRef);
+  }
+  return trimmedSubmittedString(provider, "apiKey") ?? deps.env.KEIKO_DEFAULT_API_KEY;
+}
+
+function providerEnvironmentValue(
+  env: EnvSource,
+  modelId: string,
+  suffix: (typeof PROVIDER_CONNECTION_ENV)[number][1],
+): string | undefined {
+  const perModel = env[providerEnvironmentName(modelId, suffix)];
+  const value =
+    perModel !== undefined && perModel.length > 0 ? perModel : env[`KEIKO_DEFAULT_${suffix}`];
+  return suffix === "API_KEY_HEADER_NAME" ? value?.trim().toLowerCase() : value;
+}
+
+function providerEnvironmentName(
+  modelId: string,
+  suffix: (typeof PROVIDER_CONNECTION_ENV)[number][1],
+): string {
+  const token = modelId.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
+  return `KEIKO_MODEL_${token}_${suffix}`;
+}
+
+function hasGatewayProviderOverrides(config: GatewayConfig, env: EnvSource): boolean {
+  return config.providers.some(({ modelId }) =>
+    PROVIDER_CONNECTION_ENV.some(
+      ([, suffix]) => (providerEnvironmentValue(env, modelId, suffix)?.length ?? 0) > 0,
+    ),
+  );
+}
+
+export function readMetadataGatewayDeclarations(
+  config: GatewayConfig,
+  gatewayConfig: RuntimeGatewayConfig,
+  env: EnvSource,
+): GatewayMetadataDeclarations | undefined {
+  const acceptedRevision = gatewayConfig.storedConfigurationRevision?.();
+  const hasRerankerOverrides = [...RERANKER_CONNECTION_OVERRIDES].some(
+    (name) => (env[name]?.length ?? 0) > 0,
+  );
+  if (
+    acceptedRevision === undefined &&
+    !hasRerankerOverrides &&
+    !hasGatewayProviderOverrides(config, env)
+  )
+    return undefined;
+  const stored = readGatewayConfigurationStorage(gatewayConfig.storagePath);
+  if (!sameGatewayStorageRevision(stored?.revision, acceptedRevision))
+    throw new GatewayMetadataSourceChangedError();
+  if (stored === undefined) {
+    if (hasRerankerOverrides && config.reranker !== undefined)
+      throw new GatewayMetadataSourceChangedError();
+    return undefined;
+  }
+  return parseMetadataGatewayDeclarations(stored.bytes);
+}
+
+function parseMetadataGatewayDeclarations(bytes: Buffer): GatewayMetadataDeclarations {
+  // The accepted file records operator choices and sealed references before environment overlays.
+  // Keeping the original declaration also supports a credential supplied only by the environment.
+  const source: unknown = JSON.parse(bytes.toString("utf8"));
+  if (!isRecord(source)) throw new GatewayMetadataSourceChangedError();
+  const providers = declaredProviderRecords(source.providers);
+  if (providers === undefined) throw new GatewayMetadataSourceChangedError();
+  return { providers, reranker: source.reranker, rerankerDisabled: source.rerankerDisabled };
+}
+
+function withoutProviderEnvironmentValues(
+  provider: Record<string, unknown>,
+  modelId: string,
+  env: EnvSource,
+  edited: ReadonlySet<ProviderConnectionField> | undefined,
+): Record<string, unknown> {
+  const transient = new Set<string>();
+  for (const [field, suffix] of PROVIDER_CONNECTION_ENV) {
+    const value = providerEnvironmentValue(env, modelId, suffix);
+    if (value !== undefined && value === provider[field] && edited?.has(field) !== true)
+      transient.add(field);
+  }
+  return Object.fromEntries(Object.entries(provider).filter(([field]) => !transient.has(field)));
+}
+
+function authoredProviderField(
+  field: ProviderConnectionField,
+  provider: Record<string, unknown>,
+  edited: ReadonlySet<ProviderConnectionField> | undefined,
+): boolean {
+  return (
+    edited?.has(field) === true ||
+    (field === "apiVersion" &&
+      edited?.has("endpointStyle") === true &&
+      provider.endpointStyle !== "azure-openai-deployment")
+  );
+}
+
+function providerConnectionForMetadataSave(
+  provider: Record<string, unknown>,
+  modelId: string,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+  voiceEdits: VoiceConnectionEdits | undefined,
+): Record<string, unknown> {
+  const edited = voiceEdits?.modelIds.has(modelId) === true ? voiceEdits.fields : undefined;
+  const original = saved?.providers.get(modelId);
+  if (original === undefined)
+    return withoutProviderEnvironmentValues(provider, modelId, env, edited);
+  const unchanged = new Set<string>(
+    PROVIDER_CONNECTION_FIELDS.filter((field) => !authoredProviderField(field, provider, edited)),
+  );
+  return Object.fromEntries([
+    ...Object.entries(provider).filter(([field]) => !unchanged.has(field)),
+    ...Object.entries(original).filter(([field]) => unchanged.has(field)),
+  ]);
+}
+
+function aliasInheritsTemporaryConnection(
+  modelId: string,
+  provider: Record<string, unknown>,
+  current: ReadonlyMap<string, Record<string, unknown>>,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+): boolean {
+  const sourceId = provider.apiKeySourceModelId;
+  if (typeof sourceId !== "string" || saved?.providers.has(modelId) === true) return false;
+  const source = current.get(sourceId);
+  if (source === undefined) return false;
+  const declared = saved?.providers.get(sourceId);
+  return PROVIDER_CONNECTION_ENV.some(([field, suffix]) => {
+    if (field === "apiKey") return false;
+    const active = source[field];
+    const durable =
+      declared?.[field] ?? (field === "apiKeyHeaderName" ? DEFAULT_API_KEY_HEADER_NAME : undefined);
+    return (
+      active !== undefined &&
+      active === provider[field] &&
+      active !== durable &&
+      active === providerEnvironmentValue(env, sourceId, suffix) &&
+      active !== providerEnvironmentValue(env, modelId, suffix)
+    );
+  });
+}
+
+export function canSaveDiscoveredGatewayAlias(
+  provider: ModelProviderConfig,
+  source: ModelProviderConfig,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+): boolean {
+  if (provider.baseUrl !== source.baseUrl || !catalogConnectionMatches(provider, source))
+    return false;
+  const sources = new Map([[source.modelId, { ...source }]]);
+  if (aliasInheritsTemporaryConnection(provider.modelId, { ...provider }, sources, saved, env))
+    return false;
+  return PROVIDER_CONNECTION_ENV.every(([field, suffix]) => {
+    const override = env[providerEnvironmentName(provider.modelId, suffix)];
+    if (override === undefined || override.length === 0) return true;
+    const value =
+      field === "apiKeyHeaderName"
+        ? override.trim().toLowerCase() || DEFAULT_API_KEY_HEADER_NAME
+        : override;
+    return value === provider[field];
+  });
+}
+
+interface GatewayMetadataSaveScope {
+  readonly voiceEdits?: VoiceConnectionEdits | undefined;
+  readonly modelIds?: readonly string[];
+  readonly rerankerEdited?: boolean;
+}
+
+function withMetadataProviders(
+  raw: Record<string, unknown>,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+  scope: GatewayMetadataSaveScope,
+): Record<string, unknown> {
+  const current = declaredProviderRecords(raw.providers);
+  if (current === undefined) return raw;
+  const runtimeOnly = new Set<string>();
+  const providers: Record<string, unknown>[] = [];
+  for (const [modelId, provider] of current) {
+    if (aliasInheritsTemporaryConnection(modelId, provider, current, saved, env))
+      runtimeOnly.add(modelId);
+    else
+      providers.push(
+        providerConnectionForMetadataSave(provider, modelId, saved, env, scope.voiceEdits),
+      );
+  }
+  // An alias listed at an overridden endpoint has no independent durable transport. Preserve it
+  // in the live catalog, and decline a save addressed to it until it has a configured connection.
+  const selected = isRecord(raw.retrieval) ? raw.retrieval.embeddingModelId : undefined;
+  const requested = [...(scope.modelIds ?? []), selected];
+  if (requested.some((id) => typeof id === "string" && runtimeOnly.has(id)))
+    throw new GatewayMetadataSourceChangedError("temporary-provider");
+  const capabilities: readonly unknown[] | undefined = Array.isArray(raw.capabilities)
+    ? raw.capabilities
+    : undefined;
+  return {
+    ...raw,
+    providers,
+    ...(capabilities === undefined
+      ? {}
+      : {
+          capabilities: capabilities.filter(
+            (entry) =>
+              !isRecord(entry) || typeof entry.id !== "string" || !runtimeOnly.has(entry.id),
+          ),
+        }),
+  };
+}
+
+export function withMetadataGatewayDeclarations(
+  raw: Record<string, unknown>,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+  scope: GatewayMetadataSaveScope,
+): Record<string, unknown> {
+  const updates = withMetadataProviders(raw, saved, env, scope);
+  if (saved === undefined || scope.rerankerEdited === true) return updates;
+  const { reranker: _effective, rerankerDisabled: _disabled, ...metadata } = updates;
+  return {
+    ...metadata,
+    ...(saved.reranker === undefined ? {} : { reranker: saved.reranker }),
+    ...(saved.rerankerDisabled === undefined ? {} : { rerankerDisabled: saved.rerankerDisabled }),
+  };
+}
+
 function rawConfigForVerifiedCapabilityUpdate(
   updated: GatewayConfig,
-  storagePath: string,
+  gatewayConfig: RuntimeGatewayConfig,
   deps: UiHandlerDeps,
+  modelId: string,
 ): Record<string, unknown> {
-  const configured = deps.gatewayConfig?.forPersistence?.(updated) ?? updated;
+  const configured = gatewayConfig.forPersistence?.(updated) ?? updated;
+  const declarations = readMetadataGatewayDeclarations(configured, gatewayConfig, deps.env);
   const raw = rawConfigFromCurrent(configured, configured.figma?.accessToken);
-  return withPersistedGatewayEgress(raw, storagePath, deps);
+  return withMetadataGatewayDeclarations(
+    withPersistedGatewayEgress(raw, gatewayConfig.storagePath, deps),
+    declarations,
+    deps.env,
+    { modelIds: [modelId] },
+  );
 }
 
 function persistVerifiedCapabilityUpdate(
@@ -9184,8 +10074,8 @@ function persistVerifiedCapabilityUpdate(
   consumeObservation = true,
   correlationId: string | undefined = UNKNOWN_CORRELATION_ID,
 ): RouteResult {
-  const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig.storagePath, deps);
   try {
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps, modelId);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
   } catch (error) {
     // A live negative tool verdict must take effect even if its durable evidence cannot be saved.
@@ -9201,6 +10091,8 @@ function persistVerifiedCapabilityUpdate(
         correlationId,
       );
     }
+    if (consumeObservation && error instanceof GatewayMetadataSourceChangedError)
+      return gatewayMetadataSourceChanged(deps, correlationId, error);
     throw error;
   }
   return applyVerifiedCapabilityUpdate(
@@ -9468,7 +10360,7 @@ export function persistObservedCitationBehaviour(
   if (stored.citationBehaviour === citationBehaviour) return true;
   const updated = withObservedCitationBehaviour(current, stored, citationBehaviour);
   try {
-    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig.storagePath, deps);
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps, modelId);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
     refine.call(gatewayConfig, updated, correlationId);
     return true;
@@ -9532,7 +10424,7 @@ function applyContextWindowRefinement(
       return;
     }
     gatewayConfig.refine(updated, correlationId);
-    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig.storagePath, deps);
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps, modelId);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
   } catch (error) {
     emitServerDiagnostic(

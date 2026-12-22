@@ -181,6 +181,11 @@ Branch protection on `dev` allows pushes only from these two accounts; it grants
 required check or review rule. Publishing a release and dismissing a review stay with `oscharko`
 (ADR-0135).
 
+Integration goes through native auto-merge only (2026-12-21, #4931): a head merged before its
+required checks concluded leaves `dev` no proof to reuse, so `dev` runs the full matrix and the
+release waits for it (Keiko 1.7.2: more than 60 minutes). Auto-merge merges the moment the checks
+succeed on the exact head (ADR-0178 D8).
+
 ## Pods are configured in one place (2026-12-03)
 
 A Jira Pod and a GitHub Pod are created, checked, renewed and removed in the Knowledge Pods hub
