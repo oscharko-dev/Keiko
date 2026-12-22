@@ -587,6 +587,7 @@ describe("customer environment release workflow", () => {
         "replaced-programs-more",
         "replaced-programs-refused",
         "replaced-programs-other",
+        "replaced-programs-short",
         "cold-starts",
         "large-project",
       ],

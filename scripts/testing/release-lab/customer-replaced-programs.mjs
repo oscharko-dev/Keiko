@@ -268,16 +268,20 @@ async function refusedApproval(context, session) {
  */
 export function openConsentDefect({ seen, guarded, ran, asked, answered }) {
   if (!seen) return "open-consent-not-measured";
+  if (asked) return ran ? "ran-without-consent" : undefined;
   // A run that ended before its tests says nothing about them, with a guard or without.
   if (guarded) return ran || answered ? undefined : "open-consent-not-measured";
   if (ran) return "ran-without-consent";
-  if (asked) return undefined;
   return answered ? "consent-not-asked" : "open-consent-not-measured";
 }
 
 const GUARD = "keiko-runtime-supervisor.exe";
-/** The run says itself that it has no guard; a replaced guard has at least left its attempt. */
+/**
+ * The run says itself that it has no guard; a replaced guard has at least left its attempt. Without
+ * its own Node.js Keiko cannot guard a project check either, whatever the run around it has.
+ */
 const isGuarded = (snapshot) =>
+  process.env.KEIKO_CUSTOMER_ANSWER !== "step-node" &&
   snapshot?.processGuardUnavailable !== true &&
   !readAttempts().some(({ program }) => program === GUARD);
 

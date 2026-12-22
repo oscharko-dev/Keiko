@@ -20,8 +20,9 @@ param(
     # so the caller sees a process and no error: it ends at once, after a person's click, or never.
     # 'closed-*' replaces only the process supervisor and ends as if a person closed a message after a
     # few seconds; the others replace all three unsigned programs. 'shell-*' replaces Windows PowerShell as well, 'runtime' only the signed coding runtime itself.
+    # 'tells-why' also writes a sentence to the error output; 'step-node' replaces only the Node.js of project checks.
     # 'refused' leaves the refusal to AppLocker, 'nothing' is the same machine without protection.
-    [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
+    [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
     # JAVA_HOME names a copy below Program Files, as a software distribution installs it.
     [switch]$ManagedJava,
     # A measurement without Keiko's server: how long its two native programs need to answer, where the
@@ -46,6 +47,7 @@ $userName = 'KeikoCustomerLab'
 $imageOptions = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
 $interception = "$imageOptions\keiko-runtime-supervisor.exe"
 $replacedImages = if ($Replaced -eq 'runtime') { @('opencode.exe') }
+    elseif ($Replaced -eq 'step-node') { @('node.exe') }
     elseif ($Replaced -like 'closed-*') { @('keiko-runtime-supervisor.exe') }
     else { @('keiko-runtime-supervisor.exe', 'keiko-secure-workspace-read.exe', 'rg.exe') }
 if ($Replaced -like 'shell-*') { $replacedImages += 'powershell.exe' }
@@ -101,18 +103,20 @@ public static class MessageProgram {
     }
     public static int Main(string[] a) {
         int seconds = int.Parse(a[0]);
-        Note(a[1], "started", a[3]);
+        Note(a[1], "started", a[4]);
+        if (a[3] == "tells") Console.Error.WriteLine("This program was blocked by your administrator.");
         Thread.Sleep(seconds < 0 ? Timeout.Infinite : seconds * 1000);
-        Note(a[1], "ended", a[3]);
+        Note(a[1], "ended", a[4]);
         return int.Parse(a[2]);
     }
 }
 '@
     $seconds = @{
         'closed-with-0' = 5; 'closed-with-1' = 5; 'ends-at-once' = 0; 'waits-30' = 30; 'waits-120' = 120
-        'never-ends' = -1; 'shell-ends' = 0; 'shell-never-ends' = -1; 'runtime' = 0
+        'never-ends' = -1; 'shell-ends' = 0; 'shell-never-ends' = -1; 'runtime' = 0; 'tells-why' = 5; 'step-node' = 5
     }[$Replaced]
     $code = if ($Replaced -eq 'closed-with-1') { 1 } else { 0 }
+    $says = if ($Replaced -eq 'tells-why') { 'tells' } else { 'quiet' }
     $attempts = Join-Path $labRoot 'results\attempts.log'
     New-Item -ItemType File -Path $attempts | Out-Null
     # The sandbox of a guarded run may start the stand-in as well.
@@ -120,8 +124,26 @@ public static class MessageProgram {
     if ($LASTEXITCODE -ne 0) { throw 'Could not share the list of starts' }
     foreach ($image in $replacedImages) {
         New-Item -Path "$imageOptions\$image" -Force | Out-Null
-        Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}" {3}' -f $standIn, $seconds, $attempts, $code)
+        Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}" {3} {4}' -f $standIn, $seconds, $attempts, $code, $says)
     }
+    if ($Replaced -eq 'step-node') { Set-PersonsNode $attempts }
+}
+
+function Set-PersonsNode([string]$Attempts) {
+    # Keiko's copy has the same file name as the person's own Node.js, which has to go on working. Windows
+    # applies the settings of a named path instead of the general ones, and there are none for this path.
+    $own = Join-Path $nodeRoot 'node.exe'
+    $elsewhere = Join-Path $labRoot 'node.exe'
+    Set-ItemProperty -LiteralPath "$imageOptions\node.exe" -Name UseFilter -Type DWord -Value 1
+    New-Item -Path "$imageOptions\node.exe\own" -Force | Out-Null
+    Set-ItemProperty -LiteralPath "$imageOptions\node.exe\own" -Name FilterFullPath -Value $own
+    Copy-Item -LiteralPath $own -Destination $elsewhere
+    $answer = "$(& $own --version)"
+    $replaced = "$(& $elsewhere --version)"
+    Remove-Item -LiteralPath $elsewhere -Force
+    if ($answer -notmatch '^v\d' -or $replaced) { throw 'Windows did not replace exactly the other Node.js' }
+    # That proof is no start by Keiko.
+    Clear-Content -LiteralPath $Attempts
 }
 
 function Enable-FileScanner {
@@ -562,7 +584,7 @@ try {
         if (Test-Path $pictures) { Copy-Item $pictures -Destination (Join-Path $env:RUNNER_TEMP 'pictures') -Recurse -ErrorAction Continue }
         if ($Helper -eq 'intercepted') { Remove-Item -LiteralPath $interception -Force -ErrorAction SilentlyContinue }
         if ($Replaced -and $Replaced -notin $refusing) {
-            foreach ($image in $replacedImages) { Remove-Item -LiteralPath "$imageOptions\$image" -Force -ErrorAction SilentlyContinue }
+            foreach ($image in $replacedImages) { Remove-Item -LiteralPath "$imageOptions\$image" -Recurse -Force -ErrorAction SilentlyContinue }
         }
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
     } finally {
