@@ -2,7 +2,7 @@
 
 Reference for [PR #4923](https://github.com/oscharko-dev/Keiko/pull/4923). The design source is [PR #4922 as merged into `dev` at `b26006576`](https://github.com/oscharko-dev/Keiko/tree/b260065762cbaea011c62412579183db7354aad2/design-system). This design tree is byte-identical to the original reviewed reference at `c6dc63566`. The product was built with the repository's static UI builder.
 
-These are the historical comparison sheets from before the frame completion pass. The [approved Workbench frame](../../coding-workbench-frame.html) governs the current change. The installed-package proof accompanies the coordinator handoff.
+These are the historical comparison sheets from before the frame completion pass. The [approved Workbench frame](../../coding-workbench-frame.html) governs the current change.
 
 Each sheet pairs the archived reference and the running product at **390 × 844** and **1440 × 900**, in light and dark, with English and German product copy. The 11 sheets contain 88 comparison pairs. Each reference keeps its original pixels and is labelled with its anchor and what the anchor actually covers. EN reference captures are reused next to DE product captures. Open a sheet at full size to read the narrow controls and transcript text.
 
@@ -22,13 +22,13 @@ Each sheet pairs the archived reference and the running product at **390 × 844*
 
 ## Design gaps
 
-- Design gap: Frame - `coding-workbench-frame.html` is absent from the merged design tree. The transcript study and migration decisions leave full state layouts, long-session navigation, disclosure styling and interrupt ordering unresolved. The current frame and approved docking order remain the product baseline.
+- Design gap: Frame - the comparison predates [`coding-workbench-frame.html`](../../coding-workbench-frame.html), which now settles the state layouts, navigation and interrupt order.
 - Design gap: Empty, Ready, Done, Stopped and Error - the merged design tree supplies artwork, partial state samples or severity guidance. The transcript study places setup guidance above the avatar, while the setup pattern gives repository-only onboarding its own card. The unbound view uses the setup card and the bound Ready view shows the desk scene.
-- Design gap: Question and review - the text specifies neutral decisions and a dock above the composer. The final B8 card, review and information controls are absent from this reference. The final B8 treatments await Olli’s approval in [#4876](https://github.com/oscharko-dev/Keiko/issues/4876).
+- Design gap: Question and review - the text specifies neutral decisions and a dock above the composer. The final B8 card, review and information controls are absent from this reference. The frame page now defines them.
 - Design gap: History - the guide calls for a fork parent link, while the current history contract stores no durable parent reference. The reference contains no treatment for prior, imported or unavailable parents. A transcript Find interaction for retained and windowed output is also unspecified.
-- Design gap: Menus - the merged design tree supplies generic overlays and keyboard behavior. The final Workbench-specific overflow and information design awaits the B8 decision.
+- Design gap: Menus - the merged design tree supplies generic overlays and keyboard behavior. The frame page now defines the Workbench overflow menu.
 - Design gap: Composer - the reference's two-line empty draft and 14 px inset conflict with the accepted one-line narrow draft and 75% default-height transcript. The 14 px prototype measured 578.5 px of a 794 px window. The accepted 6 px inset measured 594.5 px, within the existing 2 px tolerance for the 75% target. The keyboard focus ring uses the product focus tokens and input modality.
-- Design gap: Composer - the approved narrow Chat model icon and the labelled Workbench model picker remain an open shared-design choice. The older Chat attachment placement and legacy caption markup live in the Task 2 adapter. [PR #4928](https://github.com/oscharko-dev/Keiko/pull/4928) also changes that attachment slot. The Workbench uses shared caption markup and places accepted attachments above the draft and refusals beneath it.
+- Design gap: Composer - the approved narrow Chat model icon and the labelled Workbench model picker remain an open shared-design choice. The Workbench uses shared caption markup and places accepted attachments above the draft and refusals beneath it.
 - Design gap: Review palette - neutral removed-line styling remains pending in the merged decision register for the shared editor palette and its visual evidence. The transcript tool summary’s removal counts use neutral text. Inline review still uses the shared editor palette.
 - Design gap: Error and verification - the generic mapping marks a check that could not start as error. The owner decision for [#4878](https://github.com/oscharko-dev/Keiko/issues/4878) and [#4876](https://github.com/oscharko-dev/Keiko/issues/4876) keeps governed checks that never ran as amber to-dos and preserves the unverified outcome.
 - Design gap: Localization - Workbench reference captions and selectors in the captured specimen pages are English. The setup-hint guidance supplies some DE copy. Product screenshots cover both locales with native product layout. The scripted English question and Git fixture content appear verbatim, as runtime content does.
@@ -38,11 +38,9 @@ Each sheet pairs the archived reference and the running product at **390 × 844*
 - Static UI index SHA-256 `2fe4db99adcea87a6c856c2ec5a8f4a46b62c7928a6ca2fb19c607875654ed0b` identifies the product captures on `31ea426de`. Chromium covered 24 runtime scenarios, eight History and menu variants, and 32 setup, Ready and composer captures. The mounted backend and isolated Git workspaces served the product. A scripted model and OpenCode child exercised questions, cancellation and actual settled success and failure. Done uses a read-only task. The composer captures sent zero drafts.
 - The narrow viewer proof focused its reading region, scrolled a long line by keyboard and returned focus with Escape. Editor and line-reference actions remained reachable in the inline diff. The mounted History backend handled import, list, detail and export.
 - The focused product checks passed 691 UI tests and 229 server tests. The targeted memory-admission run passed 23 tests. Chromium passed nine frame and selector tests, and WebKit passed two frame tests. The narrow keyboard fixture waits for the real local binding response before exercising the enabled control (`40dbf3538`).
-- Reviewer-auditors cleared state and severity, shared composer, selector focus, History and single-file review. Their final scoped reviews cleared the rebase changes, including the settled-run action guards and history ordering.
 
 ## Integration recheck
 
 - `dev` brings the 1.7.1 version display and bilingual startup-memory wait copy from [#4929](https://github.com/oscharko-dev/Keiko/pull/4929). The existing polite status row presents the revised copy. The normal Workbench states retain their layout, spacing and severity semantics.
 - The post-rebase keyboard pass exposed a focus loss when the repository catalog refreshed or a new binding temporarily locked the selection controls. The repository menu keeps the add actions available during an empty catalog read. Temporary binding and branch refreshes use the shared busy state, close stale menus and preserve keyboard focus. Active-run locks still disable selection.
-- The source review carried forward all design gaps above. Chat attachment placement and caption parity remain in the Task 2 adapter and [PR #4928](https://github.com/oscharko-dev/Keiko/pull/4928).
-- PR #4923 delivery goes through the coordinator.
+- The source review carried forward all design gaps above.

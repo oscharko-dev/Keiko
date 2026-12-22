@@ -94,7 +94,7 @@ export function eventsWithRestoredSettlement(
 // ..._MAX_MESSAGES_PER_TURN messages, the whole feed to at most ..._MAX_UTF8_BYTES over at most
 // ..._MAX_TURNS turns, and one text segment holds at most ..._TEXT_SEGMENT_CHARS characters of text
 // free of bidi, zero-width and control characters. Coding History keeps up to 65,536 characters per
-// message and lists up to 200 messages per task, so the restored feed is held to the same bounds,
+// message and lists up to 200 rows per page, so the restored feed is held to the same bounds,
 // measured the way the contract measures them (UTF-8 bytes of the serialized object).
 //
 // The feed carries the newest messages of the run that those bounds admit, packed into as many
@@ -250,7 +250,7 @@ function* newestRestorableMessages(
 interface RestoreContext {
   readonly runId: string;
   readonly updatedAt: string;
-  /** Coding History cut the task's stored messages: older ones exist that it no longer lists. */
+  /** Coding History cut the task's stored messages: older ones exist that no cursor reaches. */
   readonly historyCut: boolean;
 }
 

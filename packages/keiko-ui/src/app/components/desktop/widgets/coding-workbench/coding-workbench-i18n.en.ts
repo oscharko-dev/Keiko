@@ -933,7 +933,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.resize": "Resize the changed files list",
   "codingWorkbench.changes.diff.title": "Selected file diff",
   "codingWorkbench.changes.diff.open": "Open file diff",
-  "codingWorkbench.changes.diff.close": "Close file diff",
+  "codingWorkbench.changes.diff.close": "Close changes",
   "codingWorkbench.changes.diff.region": "Run-scoped file diff",
   "codingWorkbench.changes.diff.loading": "Loading the selected file diff…",
   "codingWorkbench.changes.diff.empty": "No text diff is available for this changed file.",

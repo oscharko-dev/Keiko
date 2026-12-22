@@ -2433,11 +2433,11 @@ export function isClientDiagnosticAnswerSpeech(
 // After a reload the Coding Workbench rebuilds a settled run's conversation from Coding History and
 // shows the newest part of it in the timeline, within the safe-activity contract's own bounds. What
 // the feed cannot carry stays in the transcript above it, so the only text shown nowhere is a
-// message cut to the per-message bound and what Coding History itself never listed — and those two
+// message cut to the per-message bound and what Coding History itself could not read — and those two
 // alone make the page say the activity is truncated. Counts only — never a message, a path or a
 // run name — so the log tells where every message of the run went and whether the page said so.
 
-/** Bounds the message and turn counts: Coding History lists at most 200 messages per task. */
+/** Bounds the message and turn counts: Coding History reads a task page by page, 200 rows a page. */
 export const CLIENT_CODING_RUN_RESTORE_COUNT_MAX = 100_000;
 /**
  * Bounds the sizes: the feed's bytes, and the transcript's characters — 200 messages of 65,536

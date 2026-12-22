@@ -3405,8 +3405,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     `failed`), the closed reason, byte and message counts and digests of the task and its fork source;
     never a path, a message or a session id. A refused or failed line keeps its diagnostic frames
     and cause chain under the run's correlation id.
-  - **The Workbench.** Fork task (on the loaded task) and Fork from here (on each user message of the
-    previous conversation) are the person's own requests: a notice announces the pending fork and
+  - **The Workbench.** Fork task (on the loaded task) and Fork from here (on each message the person
+    wrote in the previous conversation) are the person's own requests: a notice announces the pending fork and
     can cancel it, it ends with the run or task it was made against, it is not offered while a run is
     active, and the next start carries the fork instead of the conversation id.
   - **Terminal retention.** After its process is reaped, a failed or cancelled native run may retain

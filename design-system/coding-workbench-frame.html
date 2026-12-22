@@ -29,8 +29,14 @@
         display: grid;
         gap: 12px;
       }
+      .wf-stage fieldset {
+        min-width: 0;
+        margin: 0;
+      }
       .wf-switch {
         display: flex;
+        padding: 0;
+        border: 0;
         flex-wrap: wrap;
         gap: 8px;
       }
@@ -583,6 +589,14 @@
         color: var(--fg-muted);
         line-height: 1.6;
       }
+      .wf-name {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
       .wf-hidden {
         display: none !important;
       }
@@ -763,7 +777,7 @@
           </p>
         </div>
         <div class="wf-stage">
-          <div class="wf-switch" role="group" aria-label="Specimen state">
+          <fieldset class="wf-switch" aria-label="Specimen state">
             <button type="button" data-state="running" aria-pressed="true">
               <span data-de="Läuft">Running</span>
             </button>
@@ -773,7 +787,7 @@
             <button type="button" data-state="done" aria-pressed="false">
               <span data-de="Fertig, zur Prüfung">Done, ready to review</span>
             </button>
-          </div>
+          </fieldset>
 
           <figure
             class="wf-win"
@@ -811,13 +825,10 @@
                   ><span class="ico" data-licon="plus" data-size="14" aria-hidden="true"></span
                   ><span data-de="Neue Aufgabe">New task</span></span
                 >
-                <span
-                  class="wf-btn ghost"
-                  role="img"
-                  aria-label="More"
-                  data-de-label="Weitere Aktionen"
+                <span class="wf-btn ghost"
                   ><span class="ico" data-licon="ellipsis" data-size="14" aria-hidden="true"></span
-                ></span>
+                  ><span class="wf-name" data-de="Weitere Aktionen">More</span></span
+                >
               </span>
             </div>
 
@@ -922,7 +933,7 @@
                     >
                   </div>
                 </div>
-                <div class="wf-hint wf-warn wf-hidden" data-only="done" role="status">
+                <output class="wf-hint wf-warn wf-hidden" data-only="done">
                   <span
                     class="ico wf-todo"
                     data-licon="alert"
@@ -943,7 +954,7 @@
                     <span class="wf-btn" data-de="Erneut prüfen">Check again</span>
                     <span class="wf-btn ghost" data-de="Details">Details</span>
                   </span>
-                </div>
+                </output>
                 <div class="wf-prose wf-hidden" data-only="done">
                   <span
                     data-de="Fertig, aber nicht vollständig geprüft: Die Typprüfung konnte nicht laufen. formatDuration zeigt unter 10 s eine Nachkommastelle und für ungültige Werte einen Strich. Alle 7 Tests laufen durch."
@@ -999,7 +1010,7 @@
 
             <div class="wf-dock">
               <div class="wf-dock-in">
-                <div class="wf-ask wf-hidden" data-only="ask" role="group" aria-label="Decision">
+                <fieldset class="wf-ask wf-hidden" data-only="ask" aria-label="Decision">
                   <div class="q" data-de="Darf Keiko diesen Befehl ausführen?">
                     May Keiko run this command?
                   </div>
@@ -1024,7 +1035,7 @@
                       >Deny and tell Keiko…</span
                     >
                   </div>
-                </div>
+                </fieldset>
                 <div class="wf-status">
                   <span class="dot live" data-only="running"></span
                   ><span class="dot you wf-hidden" data-only="ask"></span
@@ -1048,15 +1059,13 @@
                     Reply to Keiko, or ask for the next change…
                   </div>
                   <div class="bar">
-                    <span class="wf-chip" role="img" aria-label="Attach" data-de-label="Anhängen"
-                      >＋</span
+                    <span class="wf-chip"
+                      ><span aria-hidden="true">＋</span
+                      ><span class="wf-name" data-de="Anhängen">Attach</span></span
                     >
                     <span class="wf-chip mono">deepseek-4.1-flash</span>
-                    <span
-                      class="wf-chip"
-                      role="img"
-                      aria-label="Model speed"
-                      data-de-label="Modellgeschwindigkeit"
+                    <span class="wf-chip"
+                      ><span class="wf-name" data-de="Modellgeschwindigkeit">Model speed</span
                       ><svg
                         width="14"
                         height="14"
@@ -1069,13 +1078,10 @@
                         <path d="M3.5 14a6.5 6.5 0 1 1 13 0" />
                         <path d="M10 14l3-4" /></svg
                     ></span>
-                    <span
-                      class="wf-chip"
-                      role="img"
-                      aria-label="Connectors"
-                      data-de-label="Verbindungen"
+                    <span class="wf-chip"
                       ><span class="ico" data-licon="plug" data-size="13" aria-hidden="true"></span
-                    ></span>
+                      ><span class="wf-name" data-de="Verbindungen">Connectors</span></span
+                    >
                     <span class="wf-chip"
                       ><span
                         class="ico"
@@ -1348,7 +1354,7 @@
             </tr>
             <tr>
               <td>Schedules, Inbox (CodingWorkbenchSchedules, Inbox)</td>
-              <td>⋯ menu; a waiting inbox item adds a quiet count on ⋯</td>
+              <td>⋯ menu</td>
               <td>Schedules / Zeitpläne; Inbox / Eingang</td>
             </tr>
             <tr>
@@ -1362,18 +1368,17 @@
             <tr>
               <td>CI readiness, commit review, delivery review, draft delivery</td>
               <td>
-                Turn summary "Prepare commit" opens the existing delivery flow; CI readiness stays
-                in it
+                Turn summary "Prepare commit" drafts the request in the composer; Keiko's commit
+                proposal then opens the existing delivery flow, and CI readiness stays in it
               </td>
               <td>Prepare commit / Commit vorbereiten</td>
             </tr>
             <tr>
               <td>Undo / revert (CodingWorkbenchRevert)</td>
               <td>
-                Turn summary "Undo this turn"; review "Revert file"; both confirm once with Cancel
-                focused
+                Turn summary and Changes "Undo last turn"; it confirms once with Cancel focused
               </td>
-              <td>Undo this turn / Diesen Schritt rückgängig machen</td>
+              <td>Undo last turn / Letzten Schritt rückgängig machen</td>
             </tr>
             <tr>
               <td>Attachments, @ file references, slash menu, dictation</td>
@@ -1942,13 +1947,16 @@ Please also check empty values.</textarea>
             <h3>Keyboard</h3>
             <ul>
               <li>
-                Enter sends, Shift+Enter breaks a line, Esc stops a run (asks once while it writes
-                files).
+                Enter sends, Ctrl/⌘+Enter queues while a run works, Shift+Enter breaks a line, Esc
+                stops a run (asks first unless the step only reads).
               </li>
-              <li>1–4 answer the decision card; Up and Down move between rows, Enter opens one.</li>
+              <li>
+                1–4 answer a question, 1 and 2 approve or deny a request; Up and Down move between
+                rows, Enter opens one.
+              </li>
               <li>Ctrl/⌘+Shift+D opens Review, Ctrl/⌘+F finds in the transcript.</li>
               <li>
-                A typed message while the run works is queued and shown as "Sends after this step".
+                A message queued while the run works is listed above the composer as "Queued".
               </li>
             </ul>
           </div>
@@ -2110,7 +2118,7 @@ Please also check empty values.</textarea>
               <td>G19</td>
               <td><span class="wf-sev low">Low</span></td>
               <td>Composer opens three lines tall when empty.</td>
-              <td>One line that grows to twelve.</td>
+              <td>One line that grows with the text, then scrolls.</td>
             </tr>
             <tr>
               <td>G20</td>
@@ -2209,7 +2217,7 @@ Please also check empty values.</textarea>
             <tr>
               <td>Queued follow-up while the agent works</td>
               <td>Claude Code, Grok Build</td>
-              <td>Adopted: "Sends after this step".</td>
+              <td>Adopted: listed above the composer as "Queued".</td>
             </tr>
             <tr>
               <td>Notification when a session in the background needs you</td>
@@ -2234,7 +2242,13 @@ Please also check empty values.</textarea>
           <h2>What each new element reads, and what is still missing</h2>
           <p>
             Honest UI: an element ships only with a source. Checked against the safe-activity
-            contract (<code>keiko-contracts/src/coding-safe-activity.ts</code>) on 2026-12-18.
+            contract (<code>keiko-contracts/src/coding-safe-activity.ts</code>) on 2026-12-22.
+          </p>
+          <p>
+            Approved here and not built yet: "Allow for this task" and "Deny and tell Keiko…" on the
+            decision card, the scope switch "This turn · Whole task", "Revert file", free-text line
+            comments, a waiting count on ⋯, collapsed earlier turns and the single tool-name
+            catalog.
           </p>
         </div>
         <table class="wf-tbl">
@@ -2289,24 +2303,24 @@ Please also check empty values.</textarea>
               <td>Per run today; per turn needs turn timestamps</td>
             </tr>
             <tr>
-              <td>Undo this turn</td>
-              <td>Today's Undo works per run</td>
-              <td>Needs new work</td>
+              <td>Undo last turn</td>
+              <td>The runtime's snapshot of the newest turn</td>
+              <td>Available; one file alone needs new work</td>
             </tr>
             <tr>
-              <td>Queued follow-up ("Sends after this step")</td>
-              <td>None</td>
-              <td>Needs new work</td>
+              <td>Queued follow-up</td>
+              <td>The runtime's own inbox of waiting messages</td>
+              <td>Available</td>
             </tr>
             <tr>
               <td>Line comments sent to Keiko together</td>
-              <td>Diff line references exist</td>
-              <td>Needs new work</td>
+              <td>Diff line references, collected into one draft</td>
+              <td>References available; comment text needs new work</td>
             </tr>
             <tr>
               <td>Find in the transcript, collapsed earlier turns</td>
               <td>Client only</td>
-              <td>Needs new work</td>
+              <td>Find available; collapsed turns need new work</td>
             </tr>
           </tbody>
         </table>

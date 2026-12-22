@@ -974,7 +974,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.resize": "Breite der Dateiliste anpassen",
   "codingWorkbench.changes.diff.title": "Diff der ausgewählten Datei",
   "codingWorkbench.changes.diff.open": "Datei-Diff öffnen",
-  "codingWorkbench.changes.diff.close": "Datei-Diff schließen",
+  "codingWorkbench.changes.diff.close": "Änderungen schließen",
   "codingWorkbench.changes.diff.region": "Laufbezogenes Datei-Diff",
   "codingWorkbench.changes.diff.loading": "Diff der ausgewählten Datei wird geladen…",
   "codingWorkbench.changes.diff.empty": "Für diese geänderte Datei ist kein Text-Diff verfügbar.",

@@ -579,12 +579,12 @@ drive path consistently for the duration of the session.
 | Field             | Value                                                                             |
 | ----------------- | --------------------------------------------------------------------------------- |
 | Severity          | Medium                                                                            |
-| Surface           | Terminal widget, `keiko verify`, run engine                                       |
+| Surface           | Coding Workbench checks, `keiko verify`, run engine                               |
 | Stable identifier | `COMMAND_DENIED` / `CWD_OUTSIDE_PROJECT` / `TIMEOUT` / `EXECUTION_LIMIT_EXCEEDED` |
 
 **Symptom**
 
-A command executed from the Terminal widget or from a workflow returns
+A command that Keiko runs for a check or a workflow returns
 one of:
 
 - `COMMAND_DENIED` — the requested binary or argument shape is not in
