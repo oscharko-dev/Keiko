@@ -1,3 +1,4 @@
+import { tinyPdf } from "./support/tiny-pdf.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 // Issue #2246 (Epic #2238) — the BROADER cross-connector governance smoke, one continuous flow:
 // register connector → verify → scope → sync → grounded ask citing connector content → trigger a
@@ -305,6 +306,49 @@ function groundedStubBody(path: string, method: string, grounded: boolean): unkn
     : undefined;
 }
 
+// The preview answers for the one citation above. Only the API is stubbed: the PDF.js worker comes from
+// Keiko's own server, which has to serve it with a type the browser runs.
+const PDF_DOCUMENT_LABEL = "deployment-runbook.pdf";
+const PDF_DISPLAY = {
+  documentLabel: PDF_DOCUMENT_LABEL,
+  pageNumber: 1,
+  anchorQuality: "page-only",
+};
+
+async function installPdfPreviewStubs(page: Page): Promise<void> {
+  await page.route("**/api/local-knowledge/citation-preview/**", async (route: Route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/document")) {
+      await route.fulfill({ body: tinyPdf(), contentType: "application/pdf" });
+    } else if (path.endsWith("/status")) {
+      const [{ stableId, marker }] = GROUNDED_ANSWER.citations;
+      await route.fulfill({
+        json: {
+          citations: [
+            { stableId, marker, markerIndex: 1, state: "available", display: PDF_DISPLAY },
+          ],
+        },
+      });
+    } else if (path.endsWith("/open")) {
+      await route.fulfill({
+        json: {
+          outcome: "authorized",
+          display: PDF_DISPLAY,
+          session: {
+            handle: "preview-session-1",
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            reused: false,
+            byteLength: tinyPdf().byteLength,
+            contentType: "application/pdf",
+          },
+        },
+      });
+    } else {
+      await route.fulfill({ json: { ok: true } });
+    }
+  });
+}
+
 async function installGroundedStubs(page: Page): Promise<void> {
   let grounded = false;
   await page.route("**/api/**", async (route: Route) => {
@@ -379,34 +423,58 @@ test.describe("Atlassian connectors cross-cutting @smoke", () => {
     test.use({ viewport: { width: 1280, height: 960 } });
 
     test("grounded ask cites synced connector content", async ({ page }) => {
-      // Parity with the sibling journey in this file: without it a chunk-load rejection or a
-      // hydration error in this path is swallowed and surfaces only as an absent locator.
-      const assertNoPageErrors = collectPageErrors(page);
-      await seedGroundedChatWindow(page);
-      await installGroundedStubs(page);
-      // The chat surface binds through a lazy chunk and a SEQUENTIAL session bootstrap, and every one
-      // of those requests is intercepted by installGroundedStubs — so each is a driver round trip
-      // rather than a loopback hop. Await them explicitly, or the whole bootstrap is charged to the
-      // budget of the single composer assertion below.
-      const bootstrapped = Promise.all(
-        ["/api/models", "/api/projects", "/api/chats", "/api/chats/messages"].map((pathname) =>
-          page.waitForResponse((response) => new URL(response.url()).pathname === pathname),
-        ),
-      );
-      // Page errors have to be checked on the FAILURE path too: if navigation, the bootstrap, the
-      // chunk, the bind, the composer lookup or the citation assertion fails first, an assertion at
-      // the end never runs and the real page error is hidden behind an absent locator or a timeout —
-      // the exact symptom this spec repairs.
-      try {
-        await page.goto("/");
-        await bootstrapped;
-        await runGroundedAsk(page);
-      } finally {
-        assertNoPageErrors();
-      }
+      await askGrounded(page);
+    });
+
+    test("opens the cited page of a PDF in Keiko", async ({ page }) => {
+      const workerTypes: (string | undefined)[] = [];
+      page.on("response", (response) => {
+        if (/\/pdf\.worker\.[^/]*mjs$/u.test(response.url())) {
+          workerTypes.push(response.headers()["content-type"]);
+        }
+      });
+      await askGrounded(page, async () => {
+        await installPdfPreviewStubs(page);
+      });
+      await page.getByRole("button", { name: /· Open PDF$/u }).click();
+
+      const preview = page.getByRole("region", { name: new RegExp(PDF_DOCUMENT_LABEL, "u") });
+      await expect(preview.locator("canvas").first()).toBeVisible();
+      await expect(page.getByText("Preview failed")).toHaveCount(0);
+      expect(workerTypes[0]).toMatch(/^text\/javascript/u);
     });
   });
 });
+
+// Asks one grounded question in the seeded chat and shows its citations.
+async function askGrounded(page: Page, prepare?: () => Promise<void>): Promise<void> {
+  // Parity with the sibling journey in this file: without it a chunk-load rejection or a
+  // hydration error in this path is swallowed and surfaces only as an absent locator.
+  const assertNoPageErrors = collectPageErrors(page);
+  await seedGroundedChatWindow(page);
+  await installGroundedStubs(page);
+  await prepare?.();
+  // The chat surface binds through a lazy chunk and a SEQUENTIAL session bootstrap, and every one
+  // of those requests is intercepted by installGroundedStubs — so each is a driver round trip
+  // rather than a loopback hop. Await them explicitly, or the whole bootstrap is charged to the
+  // budget of the single composer assertion below.
+  const bootstrapped = Promise.all(
+    ["/api/models", "/api/projects", "/api/chats", "/api/chats/messages"].map((pathname) =>
+      page.waitForResponse((response) => new URL(response.url()).pathname === pathname),
+    ),
+  );
+  // Page errors have to be checked on the FAILURE path too: if navigation, the bootstrap, the
+  // chunk, the bind, the composer lookup or the citation assertion fails first, an assertion at
+  // the end never runs and the real page error is hidden behind an absent locator or a timeout —
+  // the exact symptom this spec repairs.
+  try {
+    await page.goto("/");
+    await bootstrapped;
+    await runGroundedAsk(page);
+  } finally {
+    assertNoPageErrors();
+  }
+}
 
 // The journey body, so the caller can guarantee the page-error assertion runs whatever fails.
 async function runGroundedAsk(page: Page): Promise<void> {
