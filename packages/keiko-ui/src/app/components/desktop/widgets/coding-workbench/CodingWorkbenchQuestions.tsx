@@ -34,7 +34,7 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
-import { actionFailureAlert } from "./codingWorkbenchLabels";
+import { actionFailureAlert, cx } from "./codingWorkbenchLabels";
 import { activateDecisionKey } from "./CodingWorkbenchFrameActions";
 import styles from "./CodingWorkbenchWindow.module.css";
 
@@ -307,37 +307,40 @@ function QuestionRequestForm({
           ? request.questions[0]?.question
           : t("codingWorkbench.questions.requestTitle")}
       </h3>
-      {request.questions.map((question, index) => (
-        <QuestionField
-          key={`${request.id}-${String(index)}`}
-          requestId={request.id}
-          index={index}
-          question={question}
-          showPrompt={!singleQuestion}
-          selected={selections[index] ?? []}
-          customValue={customValues[index] ?? ""}
-          disabled={busy}
-          setSelections={setSelections}
-          setCustomValues={setCustomValues}
-          choose={direct === undefined ? undefined : choose}
-          t={t}
-        />
-      ))}
-      {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
-      <div className={styles.controls}>
-        {direct !== undefined ? null : (
-          <button className={styles.button} type="submit" disabled={busy}>
-            {t("codingWorkbench.questions.answer")}
+      <div className={styles.cmpDecisionBody}>
+        {request.questions.map((question, index) => (
+          <QuestionField
+            key={`${request.id}-${String(index)}`}
+            requestId={request.id}
+            index={index}
+            question={question}
+            showPrompt={!singleQuestion}
+            selected={selections[index] ?? []}
+            customValue={customValues[index] ?? ""}
+            disabled={busy}
+            setSelections={setSelections}
+            setCustomValues={setCustomValues}
+            choose={direct === undefined ? undefined : choose}
+            t={t}
+          />
+        ))}
+        {/* Answer buttons of their own scroll as a list; a form's Send stays in view with its message. */}
+        <div className={cx(styles.controls, direct === undefined && styles.cmpDecisionAnswers)}>
+          {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
+          {direct !== undefined ? null : (
+            <button className={styles.button} type="submit" disabled={busy}>
+              {t("codingWorkbench.questions.answer")}
+            </button>
+          )}
+          <button
+            className={styles.button}
+            type="button"
+            disabled={busy}
+            onClick={() => void onReject(request.id)}
+          >
+            {t("codingWorkbench.questions.reject")}
           </button>
-        )}
-        <button
-          className={styles.button}
-          type="button"
-          disabled={busy}
-          onClick={() => void onReject(request.id)}
-        >
-          {t("codingWorkbench.questions.reject")}
-        </button>
+        </div>
       </div>
     </form>
   );

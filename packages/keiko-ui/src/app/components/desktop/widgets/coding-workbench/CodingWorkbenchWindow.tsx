@@ -4797,11 +4797,14 @@ function followAfter<A extends readonly unknown[]>(
   };
 }
 
+/** A card that waits for an answer. Its answers stay in view below the title, never over it. */
 function DecisionSection({
   labelledBy,
+  title,
   children,
 }: {
   readonly labelledBy: string;
+  readonly title: ReactNode;
   readonly children: ReactNode;
 }): ReactNode {
   return (
@@ -4810,7 +4813,8 @@ function DecisionSection({
       className={cx(styles.card, styles.permission)}
       onKeyDown={activateDecisionKey}
     >
-      {children}
+      {title}
+      <div>{children}</div>
     </WorkbenchSection>
   );
 }
@@ -4845,6 +4849,24 @@ function ExpiredApprovalNotice({
   );
 }
 
+function ApprovalTitle({
+  request,
+  review,
+  native,
+  t,
+}: {
+  readonly request: CodingWorkbenchRuntimePendingPermission;
+  readonly review: UseCodingWorkbenchApprovalReviewResult;
+  readonly native: boolean;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <PanelTitle eyebrow={approvalEyebrow(request, t)} id="permission-title" focusable>
+      {approvalTitle(request, native ? review.review : null, branchOf(review), t)}
+    </PanelTitle>
+  );
+}
+
 function PermissionPrompt({
   state,
   research,
@@ -4872,10 +4894,10 @@ function PermissionPrompt({
   // Less is more (#3907, owner): the card leads with what the agent wants to do and the decision.
   // Every bounded policy fact stays one click away in the collapsed details, never off the card.
   return (
-    <DecisionSection labelledBy="permission-title">
-      <PanelTitle eyebrow={approvalEyebrow(request, t)} id="permission-title" focusable>
-        {approvalTitle(request, native ? approvalReview.review : null, branchOf(approvalReview), t)}
-      </PanelTitle>
+    <DecisionSection
+      labelledBy="permission-title"
+      title={<ApprovalTitle request={request} review={approvalReview} native={native} t={t} />}
+    >
       <ApprovalReviewContent
         kind={request.actionKind}
         native={native}
@@ -5080,7 +5102,7 @@ function ApprovalDecisionControls({
           {t(unboundNoteKey)}
         </output>
       )}
-      <div className={styles.controls}>
+      <div className={cx(styles.controls, styles.cmpDecisionAnswers)}>
         <WorkbenchDecisionButton
           shortcut="1"
           disabled={busy || !evidenceBound}
@@ -5145,14 +5167,18 @@ export function ChangesetReviewPanel({
   const failureCode = review.deliveryFailure?.code;
   const ErrorMark = Icons.error;
   return (
-    <DecisionSection labelledBy="changeset-review-title">
-      <PanelTitle
-        eyebrow={t("codingWorkbench.changesetReview.eyebrow")}
-        id="changeset-review-title"
-        focusable
-      >
-        {t("codingWorkbench.changesetReview.title")}
-      </PanelTitle>
+    <DecisionSection
+      labelledBy="changeset-review-title"
+      title={
+        <PanelTitle
+          eyebrow={t("codingWorkbench.changesetReview.eyebrow")}
+          id="changeset-review-title"
+          focusable
+        >
+          {t("codingWorkbench.changesetReview.title")}
+        </PanelTitle>
+      }
+    >
       <p className={styles.helpText}>{t("codingWorkbench.changesetReview.help")}</p>
       {review.deliveryFailed ? (
         <p className={styles.alert} role="alert" data-decision-failure-code={failureCode}>
@@ -5172,7 +5198,7 @@ export function ChangesetReviewPanel({
           />
         )}
       </div>
-      <div className={styles.controls}>
+      <div className={cx(styles.controls, styles.cmpDecisionAnswers)}>
         {review.deliveryFailed ? (
           <button
             className={cx(styles.button, styles.buttonPrimary)}
