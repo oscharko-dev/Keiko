@@ -141,6 +141,8 @@ try {
         $env:GITHUB_RUN_ATTEMPT = $config.Attempt
         $env:KEIKO_CUSTOMER_CASE = $Case
         $env:KEIKO_CUSTOMER_BUILD_COMMIT = $config.BuildCommit
+        $env:KEIKO_CUSTOMER_PLAIN_DRIVE = $config.PlainDrive
+        $env:KEIKO_CUSTOMER_ATTEMPTS = Join-Path $output 'attempts.log'
         $env:CI = 'true'
         # Trust the administrator-provisioned fixture checkout for this child only.
         $env:GIT_CONFIG_COUNT = '1'

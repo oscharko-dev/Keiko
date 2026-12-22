@@ -16,18 +16,29 @@ import { qualifyDailyStart } from "./customer-daily-start.mjs";
 import { assertMacHost } from "./customer-mac-host.mjs";
 import { installRequestedPackage } from "./customer-package.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
-import { archiveVersion, PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
+import {
+  archiveVersion,
+  customerProfile,
+  profileCases,
+  releaseIdentity,
+} from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
+import { qualifyReplacedPrograms } from "./customer-replaced-programs.mjs";
 import {
   qualifyRecovery,
   qualifySmallMachine,
   qualifyWorkbenchBoundary,
 } from "./customer-workbench.mjs";
 
-const APPLOCKER_PROFILES = new Set(["windows-application-control", "windows-daily-start"]);
+const APPLOCKER_PROFILES = new Set([
+  "windows-application-control",
+  "windows-daily-start",
+  "windows-replaced-programs",
+]);
 const SCENARIOS = {
   "windows-application-control": qualifyWorkbenchBoundary,
   "windows-daily-start": qualifyDailyStart,
+  "windows-replaced-programs": qualifyReplacedPrograms,
   "macos-seatbelt": qualifyWorkbenchBoundary,
   "macos-daily-start": qualifyDailyStart,
   "workbench-recovery": qualifyRecovery,
@@ -123,13 +134,13 @@ async function executeCase({ profile, output, identity, test, stage }) {
 function inputs() {
   const [profile, directory, archive, sha256] = process.argv.slice(2);
   if (
-    !Object.hasOwn(PROFILES, profile) ||
+    !Object.hasOwn(SCENARIOS, profile) ||
     directory === undefined ||
     (archive === undefined) !== (sha256 === undefined)
   ) {
     throw new Error("usage: customer-environment.mjs PROFILE OUTPUT [TARBALL SHA256]");
   }
-  if (process.platform !== PROFILES[profile].platform)
+  if (process.platform !== customerProfile(profile).platform)
     throw new Error("unexpected scenario platform");
   const stage =
     archive === undefined

@@ -16,12 +16,13 @@ import {
   heldEditDefect,
   heldEditPlan,
   heldFileVerdict,
+  lateHoldVerdict,
   offeredToolsPlan,
   singleCheckDefect,
   singleCheckPlan,
   WRAPPERS,
 } from "../testing/release-lab/customer-coding-task.mjs";
-import { letGoAfterFirstTouch } from "../testing/release-lab/customer-workbench.mjs";
+import { letGoAfterFirstTouch } from "../testing/release-lab/customer-held-files.mjs";
 
 const RED = { status: "failed", reasonCode: "VERIFICATION_FAILED" };
 // As the installed product answers a refused edit: the code stands only in the evidence.
@@ -318,6 +319,32 @@ describe("customer coding task", () => {
         expect(driveHeld(finishing).outcome.usable).toBe(true);
         expect(readFileSync(join(root, SOURCE), "utf8")).toContain(body);
       }
+    });
+
+    it("judges a file caught at a moment nobody chose by what stays in the end", () => {
+      const done = { held: true, outcome: { usable: true } };
+      const refused = (more) => ({
+        held: true,
+        outcome: { usable: false, untouched: true, reason: "EDIT_WRITE_NOT_APPLIED", ...more },
+      });
+      const left = { usable: false, disk: "file-left-behind", untouched: false, finished: true };
+      const verdict = (first, later = done, remaining = []) =>
+        lateHoldVerdict({ first, later, remaining });
+      expect(verdict(done)).toBeUndefined();
+      expect(verdict(refused())).toBeUndefined();
+      expect(verdict(refused({ disk: "file-left-behind" }))).toBeUndefined();
+      // The edit is finished, only the old file is still there while the other program has it.
+      expect(verdict({ held: true, outcome: left })).toBeUndefined();
+      expect(verdict(done, done, [".keiko-remove.0.tmp"])).toBe("file-still-left-behind");
+      expect(verdict(refused({ untouched: false }))).toBe("changed-despite-refusal");
+      expect(verdict(refused({ reason: "EDIT_ROLLBACK_INCOMPLETE" }))).toBe("wrong-reason");
+      expect(verdict(refused({ disk: "unexpected" }))).toBe("unexpected");
+      expect(verdict(done, {})).toBe("later-edit-not-measured");
+      expect(verdict(done, refused())).toBe("later-edit-refused");
+      expect(verdict({ held: true })).toBe("not-measured");
+      expect(verdict({ held: true, outcome: { ...left, finished: false } })).toBe("not-on-disk");
+      expect(verdict({ ...refused(), held: false })).toBe("refused");
+      expect(verdict({ ...done, held: false })).toBeUndefined();
     });
 
     it("lets go only after a working file of Keiko appeared or an answer came first", async () => {

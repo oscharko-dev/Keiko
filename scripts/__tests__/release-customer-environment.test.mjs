@@ -126,7 +126,7 @@ describe("customer environment verdict", () => {
 
   it("runs the same Windows controls in the AppLocker job as the receipts expect", () => {
     const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
-    for (const profile of [windowsProfile, "windows-daily-start"]) {
+    for (const profile of [windowsProfile, "windows-daily-start", "windows-replaced-programs"]) {
       const [, names] = new RegExp(`'${profile}' = ('.*')`, "u").exec(script);
       const controls = names.split(",").map((name) => name.trim().replaceAll("'", ""));
       expect(controls.toSorted()).toEqual(
@@ -567,7 +567,7 @@ describe("customer environment release workflow", () => {
       default: false,
     });
     expect(calibration).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
+      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && inputs.customer_profile != 'replaced-programs' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
     });
@@ -583,6 +583,7 @@ describe("customer environment release workflow", () => {
         "host-facts",
         "guard",
         "artifact-gateway",
+        "replaced-programs",
       ],
       default: "all",
     });
@@ -600,11 +601,13 @@ describe("customer environment release workflow", () => {
       "stage-customer-candidate":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_candidate != ''",
       "customer-candidate":
-        "${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' }}",
+        "${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && inputs.customer_profile != 'replaced-programs' }}",
       "measure-cleanup":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && (inputs.customer_profile == 'cleanup' || inputs.customer_profile == 'cleanup-busy') && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-guard":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'guard' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
+      "measure-replaced-programs":
+        "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'replaced-programs' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-artifact-gateway":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'artifact-gateway' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-host-facts":

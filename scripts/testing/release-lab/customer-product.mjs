@@ -9,7 +9,11 @@ import {
 } from "../qualify-coding-workbench-customer-shape.mjs";
 import { addCodingProject } from "./customer-coding-task.mjs";
 
-const CODING_PROFILES = new Set(["windows-application-control", "macos-seatbelt"]);
+const CODING_PROFILES = new Set([
+  "windows-application-control",
+  "macos-seatbelt",
+  "windows-replaced-programs",
+]);
 
 /** One installed product with its own state, project, gateway settings and port. */
 export async function setupProduct(root, profile, artifact, twin) {

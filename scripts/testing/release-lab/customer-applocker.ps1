@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256,
-    [ValidateSet('windows-application-control', 'windows-daily-start')]
+    [ValidateSet('windows-application-control', 'windows-daily-start', 'windows-replaced-programs')]
     [string]$CustomerProfile = 'windows-application-control',
     # A measurement instead of the gate's cases: how long the cleanup of a run takes. It may allow
     # the supervisor, by the hash of exactly that file. 'intercepted' also allows it, but Windows
@@ -16,6 +16,10 @@ param(
     # The hosted image names toolchain folders of its administrator, such as JAVA_HOME. Without them
     # the measurement tells whether one of those folders decides about a project's own tests.
     [switch]$WithoutToolHomes,
+    # What happens to a start of our programs. Some protection starts its own message program instead,
+    # so the caller sees a process and no error: it ends at once, after a person's click, or never.
+    # 'runtime' replaces the signed coding runtime itself. 'refused' leaves the refusal to AppLocker.
+    [ValidateSet('ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'runtime', 'refused')][string]$Replaced,
     # JAVA_HOME names a copy below Program Files, as a software distribution installs it.
     [switch]$ManagedJava
 )
@@ -25,16 +29,20 @@ Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
 if (($WithoutPolicy -or $WithoutToolHomes -or $ManagedJava) -and !$GuardOnly) { throw 'Only the guard measurement changes the machine of a case' }
 if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
+if ([bool]$Replaced -ne ($CustomerProfile -eq 'windows-replaced-programs')) { throw 'Replaced programs are a profile of their own' }
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
-$interception = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\keiko-runtime-supervisor.exe'
+$imageOptions = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
+$interception = "$imageOptions\keiko-runtime-supervisor.exe"
+$replacedImages = if ($Replaced -eq 'runtime') { @('opencode.exe') } else { @('keiko-runtime-supervisor.exe', 'keiko-secure-workspace-read.exe', 'rg.exe') }
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
 # Under Program Files, where the script rules of a managed machine allow it.
 $worker = Join-Path $nodeRoot 'customer-applocker-worker.ps1'
+$plainDisk = Join-Path $labRoot 'plain.vhdx'
 # A path with a space, as an administrator installs it.
 $mavenRoot = Join-Path $nodeRoot 'maven'
 # A Java below Program Files: every program may read it, only an administrator may change it.
@@ -63,6 +71,35 @@ function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid,
     return $false
 }
 
+function Set-ReplacedPrograms {
+    # Windows starts the stand-in under its own name, with the refused command line behind these arguments.
+    $standIn = Join-Path $nodeRoot 'message-program.exe'
+    Add-Type -OutputAssembly $standIn -OutputType ConsoleApplication -Language CSharp -TypeDefinition @'
+using System; using System.IO; using System.Threading;
+public static class MessageProgram {
+    static void Note(string file, string what, string image) {
+        for (int i = 0; i < 50; i++) {
+            try { File.AppendAllText(file, DateTime.UtcNow.ToString("o") + " " + what + " " + Path.GetFileName(image) + "\r\n"); return; }
+            catch (IOException) { Thread.Sleep(20); }
+        }
+    }
+    public static int Main(string[] a) {
+        int seconds = int.Parse(a[0]);
+        Note(a[1], "started", a[2]);
+        Thread.Sleep(seconds < 0 ? Timeout.Infinite : seconds * 1000);
+        Note(a[1], "ended", a[2]);
+        return 0;
+    }
+}
+'@
+    $seconds = @{ 'ends-at-once' = 0; 'runtime' = 0; 'waits-30' = 30; 'waits-120' = 120; 'never-ends' = -1 }[$Replaced]
+    $attempts = Join-Path $labRoot 'results\attempts.log'
+    foreach ($image in $replacedImages) {
+        New-Item -Path "$imageOptions\$image" -Force | Out-Null
+        Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}"' -f $standIn, $seconds, $attempts)
+    }
+}
+
 function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password) {
     $latest = Get-WinEvent -LogName $eventLog -MaxEvents 1 -ErrorAction SilentlyContinue
     $after = if ($latest) { $latest.RecordId } else { 0 }
@@ -71,7 +108,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Case -like '*-programs-allowed') { 30 } else { 12 })
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 50 } elseif ($Case -like '*-programs-allowed') { 30 } else { 12 })
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -209,7 +246,11 @@ function Write-Refusals([datetime]$Began) {
     try {
         Start-Sleep -Seconds 5
         $names = @(Get-WinEvent -FilterHashtable @{ LogName = $eventLog; Id = 8004; StartTime = $Began } -ErrorAction SilentlyContinue |
-            ForEach-Object { "$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)" -replace '^.*\\', '' })
+            Sort-Object TimeCreated | ForEach-Object {
+                $name = "$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)" -replace '^.*\\', ''
+                if ($Replaced) { Write-Host "refused $($_.TimeCreated.ToUniversalTime().ToString('o')) $name" }
+                $name
+            })
         Write-Host "programs AppLocker refused: $(($names | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
     } catch { Write-Host "no list of refused programs: $($_.Exception.GetType().Name)" }
 }
@@ -229,6 +270,28 @@ function Move-ContainerClient {
     if ($clients.Count -eq 0) { throw 'Expected the Docker client of the hosted image' }
     Copy-Item -LiteralPath $clients[0] -Destination (Join-Path $folder.FullName 'docker.exe')
     foreach ($client in $clients) { Remove-Item -LiteralPath $client -Force }
+}
+
+function Invoke-DiskPart([string[]]$Lines) {
+    $script = Join-Path $labRoot 'diskpart.txt'
+    $Lines | Set-Content -LiteralPath $script -Encoding ascii
+    & "$env:SystemRoot\System32\diskpart.exe" /s $script | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "diskpart ended with $LASTEXITCODE" }
+}
+
+function Add-PlainDrive {
+    # A drive as on a USB stick: exFAT knows neither hard links nor access rights. Without it one
+    # printed measurement is missing and no case changes.
+    try {
+        if (Test-Path 'K:\') { throw 'the letter K is taken' }
+        Invoke-DiskPart "create vdisk file=""$plainDisk"" maximum=256 type=expandable", 'attach vdisk',
+            'create partition primary', 'format fs=exfat label=KEIKO quick', 'assign letter=K'
+        if ((Get-Volume -DriveLetter K).FileSystem -ne 'exFAT') { throw 'the drive has another file system' }
+        return 'K:\'
+    } catch {
+        Write-Host "no drive without hard links: $($_.Exception.Message)"
+        return ''
+    }
 }
 
 function Install-LabPrerequisites([string]$Sid) {
@@ -281,6 +344,7 @@ function Install-LabPrerequisites([string]$Sid) {
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
         WithoutToolHomes = [bool]$WithoutToolHomes; JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
+        PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts) { Add-PlainDrive } else { '' })
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
@@ -297,6 +361,16 @@ try {
     }
     $sid = (New-StandardAccount $userName $password).SID.Value
     Install-LabPrerequisites $sid
+    if ($Replaced -and $Replaced -ne 'refused') {
+        Set-ReplacedPrograms
+        try {
+            Invoke-CustomerCase $(if ($Archive) { 'staged' } else { 'negative' }) $sid '' $password
+        } finally {
+            $attempts = Join-Path $labRoot 'results\attempts.log'
+            if (Test-Path $attempts) { Get-Content $attempts | ForEach-Object { Write-Host "stand-in $_" } } else { Write-Host 'the stand-in was never started' }
+        }
+        return
+    }
     if ($WithoutPolicy) {
         $rules = @(([xml](Get-AppLockerPolicy -Effective -Xml)).AppLockerPolicy.RuleCollection | Where-Object { $_.ChildNodes.Count -gt 0 })
         if ($rules.Count -ne 0) { throw 'This machine already has AppLocker rules' }
@@ -374,6 +448,7 @@ try {
     $cases = @{
         'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed', 'negative-reader-missing'
         'windows-daily-start' = 'negative', 'negative-script-rules'
+        'windows-replaced-programs' = 'negative'
     }[$CustomerProfile]
     if ($GuardOnly) { $cases = @($cases -like '*-programs-allowed') }
     if (!$cases) { throw 'This profile has no case to measure' }
@@ -397,7 +472,7 @@ try {
         } catch {
             Write-Host $_.Exception.Message
             $failed += $case
-            if (!$GuardOnly) { Write-Refusals $caseBegan }
+            if (!$GuardOnly -and !$Replaced) { Write-Refusals $caseBegan }
             if ($CustomerProfile -eq 'windows-daily-start') {
                 # Explains a refused browser step. Never before a case: it would open the account's
                 # first browser window, which is what the case has to see.
@@ -405,7 +480,7 @@ try {
             }
         }
         # Both jobs of the guard measurement are compared, so a met expectation is explained too.
-        if ($GuardOnly) { Write-Refusals $caseBegan }
+        if ($GuardOnly -or $Replaced) { Write-Refusals $caseBegan }
     }
     if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
 } finally {
@@ -414,9 +489,15 @@ try {
         $receipts = Join-Path $labRoot 'results\receipts'
         if (Test-Path $receipts) { Copy-Item $receipts -Destination $OutputPath -Recurse }
         if ($Helper -eq 'intercepted') { Remove-Item -LiteralPath $interception -Force -ErrorAction SilentlyContinue }
+        if ($Replaced -and $Replaced -ne 'refused') {
+            foreach ($image in $replacedImages) { Remove-Item -LiteralPath "$imageOptions\$image" -Force -ErrorAction SilentlyContinue }
+        }
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
     } finally {
         Remove-StandardAccount $userName
+        if (Test-Path $plainDisk) {
+            try { Invoke-DiskPart "select vdisk file=""$plainDisk""", 'detach vdisk' } catch { Write-Host $_.Exception.Message }
+        }
         Remove-Item $labRoot, $nodeRoot, $javaRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

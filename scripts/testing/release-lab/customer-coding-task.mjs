@@ -492,6 +492,34 @@ export function singleCheckPlan(label) {
   return plan;
 }
 
+/** One search for a text that the finished project holds; its raw answer is kept. */
+export function searchPlan() {
+  const plan = { answer: undefined, mayAsk: () => false, next: undefined };
+  let asked = false;
+  plan.next = (_result, { content } = {}) => {
+    if (asked) {
+      plan.answer = String(content ?? "");
+      process.stdout.write(`search: ${withoutPaths(plan.answer).slice(0, 600)}\n`);
+      return undefined;
+    }
+    asked = true;
+    return toolCall({
+      name: "keiko_repository_search",
+      arguments: {
+        ...{ mode: "literal", query: "export function sum", caseSensitive: true },
+        ...{ includeGlobs: [], excludeGlobs: [], maxResults: 10 },
+      },
+    });
+  };
+  return plan;
+}
+
+/** An empty answer for a text that is there would tell the model that the project lacks it. */
+export function searchDefect({ answer }) {
+  if (answer === undefined) return "search-not-measured";
+  return answer.includes(SOURCE.split("/").at(-1)) ? undefined : "search-without-the-hit";
+}
+
 /** Notes what a run offers and tells its model, and calls nothing. */
 export function offeredToolsPlan() {
   const plan = { offered: undefined, shellTexts: [], mayAsk: () => false, next: undefined };
@@ -540,7 +568,8 @@ export function heldEditPlan(root, beforeEdit = () => undefined) {
       return toolCall(editStep.call(result, root));
     }
     const untouched = text(root, SOURCE) === before;
-    plan.outcome = { ...governedOutcome(editStep, result, root), untouched };
+    const finished = editStep.left(root);
+    plan.outcome = { ...governedOutcome(editStep, result, root), untouched, finished };
     return undefined;
   };
   return plan;
@@ -568,6 +597,32 @@ export function heldFileVerdict(first, later, staysHeld) {
   if (!first.held) return "not-measured";
   if (later.outcome === undefined) return "later-edit-not-measured";
   return later.outcome.usable ? undefined : "later-edit-refused";
+}
+
+/**
+ * An edit whose own working file another program caught for a while. Whether it is caught before or
+ * after the publication is luck, so a finished edit is as right as a clean refusal, and a file that
+ * was never caught proves nothing. While it is held the leftover cannot go; later it has to.
+ */
+export function lateHoldVerdict({ first, later, remaining }) {
+  if (first.outcome === undefined) return "not-measured";
+  if (!first.held) {
+    process.stdout.write("  no working file was caught, so this was an edit like any other\n");
+    return heldEditDefect(first.outcome, false);
+  }
+  const defect = caughtEditDefect(first.outcome);
+  if (defect !== undefined) return defect;
+  if (later.outcome === undefined) return "later-edit-not-measured";
+  if (remaining.length > 0) return "file-still-left-behind";
+  return later.outcome.usable ? undefined : "later-edit-refused";
+}
+
+function caughtEditDefect({ usable, untouched, disk, reason, finished }) {
+  if (disk !== undefined && disk !== "file-left-behind") return disk;
+  if (reason === "EDIT_ROLLBACK_INCOMPLETE") return "wrong-reason";
+  if (!usable && reason === undefined && !finished) return "not-on-disk";
+  const refused = !usable && reason !== undefined;
+  return refused && !untouched ? "changed-despite-refusal" : undefined;
 }
 
 const MAVEN_DOWNLOAD_MS = 120_000;

@@ -67,9 +67,24 @@ export const PROFILES = Object.freeze({
   },
 });
 
+// Another program answers in place of each program of ours, or its start is refused; the job counts
+// the starts. No profile of the gate: a release does not wait for these long answers.
+const MEASUREMENTS = Object.freeze({
+  "windows-replaced-programs": {
+    negative: { version: "1.7.2", verdict: "works-without-programs" },
+    positive: "works-without-programs",
+    platform: "win32",
+  },
+});
+
+export function customerProfile(profile) {
+  const known = [PROFILES, MEASUREMENTS].find((set) => Object.hasOwn(set, profile));
+  if (known === undefined) throw new Error("unknown customer environment profile");
+  return known[profile];
+}
+
 export function profileCases(profile, stagedVersion) {
-  if (!Object.hasOwn(PROFILES, profile)) throw new Error("unknown customer environment profile");
-  const { negative, positive, reference, conditions = {} } = PROFILES[profile];
+  const { negative, positive, reference, conditions = {} } = customerProfile(profile);
   if (stagedVersion !== undefined) {
     const staged = { version: stagedVersion, verdict: positive };
     return [

@@ -1,0 +1,76 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { searchDefect, searchPlan } from "../testing/release-lab/customer-coding-task.mjs";
+import {
+  attemptsIn,
+  countByProgram,
+  replacedVerdict,
+} from "../testing/release-lab/customer-replaced-programs.mjs";
+
+describe("programs that protection software replaces", () => {
+  it("counts every start by program and neither ends nor torn lines", () => {
+    const text = [
+      "2026-12-22T14:00:00.0000000Z started keiko-runtime-supervisor.exe",
+      "2026-12-22T14:00:30.0000000Z ended keiko-runtime-supervisor.exe",
+      "2026-12-22T14:00:31.0000000Z started KEIKO-RUNTIME-SUPERVISOR.EXE",
+      "2026-12-22T14:00:32.0000000Z started rg.exe",
+      "2026-12-22T14:0",
+      "",
+    ].join("\r\n");
+    expect(countByProgram(attemptsIn(text))).toEqual({
+      "keiko-runtime-supervisor.exe": 2,
+      "rg.exe": 1,
+    });
+  });
+
+  it("names the first thing a person could not do", () => {
+    const done = { state: "succeeded", told: "{}" };
+    const coded = { ...done, verdict: "task-completed" };
+    const all = {
+      ...{ first: done, second: done, found: done, later: done },
+      coding: [coded, coded, coded, coded],
+    };
+    expect(replacedVerdict(all)).toBe("works-without-programs");
+    const failed = { state: "failed", told: "{}" };
+    expect(replacedVerdict({ ...all, first: failed })).toBe("first-task-failed");
+    expect(replacedVerdict({ ...all, second: { broke: "x" } })).toBe("second-task-broke");
+    const refused = { ...done, verdict: "edits-refused" };
+    expect(replacedVerdict({ ...all, coding: [coded, refused, coded, coded] })).toBe(
+      "worktree-supervised-edits-refused",
+    );
+    expect(replacedVerdict({ ...all, coding: [coded, coded, coded, {}] })).toBe(
+      "worktree-full-access-broke",
+    );
+    expect(replacedVerdict({ ...all, coding: [{ ...coded, state: "failed" }] })).toBe(
+      "local-supervised-failed",
+    );
+    expect(replacedVerdict({ ...all, found: { ...done, defect: "search-without-the-hit" } })).toBe(
+      "search-without-the-hit",
+    );
+    expect(replacedVerdict({ ...all, found: { broke: "x" } })).toBe("search-broke");
+    expect(replacedVerdict({ ...all, later: { ...done, state: "no-end" } })).toBe(
+      "later-task-no-end",
+    );
+  });
+
+  it("takes an empty search for a text that is there as a defect", () => {
+    const answered = (content) => {
+      const plan = searchPlan();
+      expect(plan.next(undefined, {}).name).toBe("keiko_repository_search");
+      expect(plan.next(undefined, { content })).toBeUndefined();
+      return searchDefect(plan);
+    };
+    expect(answered('{"hits":[{"path":"src/sum.js"}]}')).toBeUndefined();
+    expect(answered('{"hits":[]}')).toBe("search-without-the-hit");
+    expect(searchDefect(searchPlan())).toBe("search-not-measured");
+  });
+
+  it("measures every answer the job script knows", () => {
+    const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
+    const [, known] = /\[ValidateSet\(([^)]*)\)\]\[string\]\$Replaced/u.exec(script);
+    const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
+    const [, measured] = / {8}answer:\n((?: {10}- .*\n)+)/u.exec(workflow);
+    const names = measured.match(/[\w-]+(?=\n)/gu);
+    expect(names.toSorted()).toEqual(known.replaceAll("'", "").split(", ").toSorted());
+  });
+});

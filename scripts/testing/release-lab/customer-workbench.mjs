@@ -20,7 +20,6 @@ import {
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import { requestRunStart, watchRunWithCleanup } from "../coding-workbench-lab/wb-run.mjs";
 import {
-  addCodingProject,
   addFinishedProject,
   addMavenProject,
   addWrapperProject,
@@ -28,20 +27,18 @@ import {
   codingTaskPlan,
   codingTaskVerdict,
   heldEditPlan,
-  heldFileVerdict,
   offeredToolsPlan,
   runMavenWithoutKeiko,
   singleCheckDefect,
   singleCheckPlan,
-  SOURCE,
   withoutPaths,
-  workingFiles,
   WRAPPERS,
 } from "./customer-coding-task.mjs";
+import { editHinderedFiles, editWithoutHardLinks } from "./customer-held-files.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
-import { holdOpen } from "./windows-file-identity.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
+export const FULL_ACCESS = { id: "autonomous-delivery", label: "Full access" };
 export const RUNS = "/api/coding-workbench/runtime/runs";
 const RUN_BUDGET_MS = 180_000;
 // A printed answer must not cost a case its own time.
@@ -80,11 +77,12 @@ export async function startWorkbench(
   repository,
   taskIntent,
   model = CUSTOMER_SHAPE_MODEL,
+  mode = MODE,
 ) {
   return requestRunStart(session, {
     repository: realpathSync(repository),
     text: taskIntent,
-    mode: MODE,
+    mode,
     model,
   });
 }
@@ -125,6 +123,25 @@ export async function selectRepository(session, repository) {
     realpathSync(repository),
     "main",
   );
+}
+
+/** Work in a checkout of its own, as the window sets it up; answers the folder of that checkout. */
+export async function selectWorktree(session, repository) {
+  const root = realpathSync(repository);
+  const requestedBy = "studio-operator";
+  const post = async (path, body) => {
+    const answer = await session.request("POST", path, body);
+    if (answer.status >= 300) throw new Error(`${path} answered HTTP ${answer.status}`);
+    return answer.json;
+  };
+  await post("/api/projects", { path: root });
+  const { instance } = await post("/api/task-workspaces", {
+    ...{ root, taskId: "customer-lab-task", baseBranch: "main", requestedBy },
+  });
+  await post("/api/task-workspaces/reconciliation", { root });
+  const { workspaceId } = instance;
+  await post("/api/task-workspaces/active", { workspaceId, requestedBy, acquireLock: false });
+  return instance;
 }
 
 function runLine(context, runId, op, fields) {
@@ -285,9 +302,10 @@ async function qualifyWindowsBoundary(context, session, first) {
     if (first?.state === "succeeded") task = await completeCodingTask(context, session);
   } finally {
     if (context.condition === "programs-allowed") {
-      further.push(await editHeldFiles(context, session));
       further.push(await offeredShell(context, session));
       further.push(await runSingleChecks(context, session));
+      // Last, because it restarts Keiko.
+      further.push(await editHindered(context, session));
     }
   }
   context.stop();
@@ -297,38 +315,6 @@ async function qualifyWindowsBoundary(context, session, first) {
   else assertWindowsIsolation(context, task.runId);
   if (task.verdict !== "task-completed") return task.verdict;
   return further.find((defect) => defect !== undefined) ?? boundary;
-}
-
-// Another program may have a file open that Keiko changes: an editor, a scanner, a sync client.
-const HELD_FILES = [
-  { holder: "sharing-everything", sharing: "ReadWrite, Delete" },
-  { holder: "refusing-delete", sharing: "ReadWrite" },
-  { holder: "letting-go", sharing: "ReadWrite", releaseAfterMs: 1_000 },
-];
-
-/** Edits a file in each of those states; answers the first defect, and every outcome is printed. */
-async function editHeldFiles(context, session) {
-  let first;
-  for (const held of HELD_FILES) {
-    const defect = await editHeldFile(context, session, held);
-    process.stdout.write(`file held by ${held.holder}: ${defect ?? "as expected"}\n`);
-    if (defect !== undefined) first ??= `held-file-${held.holder}-${defect}`;
-  }
-  return first;
-}
-
-/**
- * Lets go a moment after Keiko's first working file appears beside the held one. Counted from the
- * request instead, a slow start would have freed the file before Keiko ever touched it. An answer
- * that came first ends the wait, and the file was then held all the time.
- */
-export async function letGoAfterFirstTouch(root, hold, releaseAfterMs, answered) {
-  while (workingFiles(root).length === 0) {
-    if (answered()) return false;
-    await sleep(5);
-  }
-  await sleep(releaseAfterMs);
-  return hold.release();
 }
 
 async function runHeldEdit(context, session, repository, beforeEdit) {
@@ -347,53 +333,21 @@ async function runHeldEdit(context, session, repository, beforeEdit) {
   }
 }
 
-/** A person tries again once the other program is done. */
-async function editAgain(context, session, repository) {
-  try {
-    return await runHeldEdit(context, session, repository);
-  } catch (error) {
-    return { run: error.name };
-  }
-}
-
-async function editWhileHeld(context, session, repository, { sharing, releaseAfterMs }) {
-  const hold = await holdOpen(join(repository, SOURCE), sharing);
-  try {
-    let letGo = Promise.resolve(releaseAfterMs === undefined);
-    const beforeEdit = (answered) => {
-      letGo = letGoAfterFirstTouch(repository, hold, releaseAfterMs, answered);
-    };
-    const first = await runHeldEdit(
-      context,
-      session,
-      repository,
-      releaseAfterMs === undefined ? undefined : beforeEdit,
-    );
-    const asPlanned = await letGo;
-    return { ...first, held: asPlanned && (await hold.release()) };
-  } finally {
-    await hold.release();
-  }
-}
-
-async function editHeldFile(context, session, held) {
-  const { holder, releaseAfterMs } = held;
-  try {
-    const folder = join(dirname(context.repository), `held-${holder}`);
-    createRepository(folder, `https://code.example.invalid/team/held-${holder}.git`);
-    addCodingProject(folder);
-    const repository = realpathSync(folder);
-    await selectRepository(session, repository);
-    const first = await editWhileHeld(context, session, repository, held);
-    const leftBehind = workingFiles(repository);
-    const later = await editAgain(context, session, repository);
-    process.stdout.write(`${JSON.stringify({ holder, first, leftBehind, later })}\n`);
-    return heldFileVerdict(first, later, releaseAfterMs === undefined);
-  } catch (error) {
-    const reason = withoutPaths(`${error.name} ${error.code ?? ""} ${error.message}`).slice(0, 200);
-    process.stdout.write(`file held by ${holder}: ${reason}\n`);
-    return "not-measured";
-  }
+/** Edits files that something hinders. One state restarts Keiko, so the session changes. */
+async function editHindered(context, session) {
+  let current = session;
+  const bench = {
+    select: (repository) => selectRepository(current, repository),
+    edit: (repository, beforeEdit) => runHeldEdit(context, current, repository, beforeEdit),
+    restart: async (meanwhile) => {
+      context.stop();
+      await meanwhile();
+      context.start();
+      current = await pairCustomerProduct(context);
+    },
+  };
+  await editWithoutHardLinks(bench, process.env.KEIKO_CUSTOMER_PLAIN_DRIVE);
+  return editHinderedFiles(bench, dirname(context.repository));
 }
 
 /**
@@ -465,11 +419,10 @@ async function offeredShell(context, session) {
   try {
     await selectRepository(session, context.repository);
     context.twin.planToolSequence(plan);
-    const mode = { id: "autonomous-delivery", label: "Full access" };
-    const started = await requestRunStart(session, {
-      ...{ repository: realpathSync(context.repository), text: "Say what you can do." },
-      ...{ mode, model: CUSTOMER_SHAPE_MODEL },
-    });
+    const started = await startWorkbench(
+      ...[session, context.repository, "Say what you can do."],
+      ...[CUSTOMER_SHAPE_MODEL, FULL_ACCESS],
+    );
     await watchRun(session, admitted(started).runId, "none", REPORT_BUDGET_MS);
   } catch (error) {
     process.stdout.write(`full access: ${withoutPaths(error.message).slice(0, 200)}\n`);
@@ -580,7 +533,7 @@ const EDIT_OPS = new Set([
 ]);
 
 /** Whether the run's edits went through Keiko's own edit path, from what the server recorded. */
-function reportEditPath(context, runId) {
+export function reportEditPath(context, runId) {
   const lines = activityLogLines(context.stateDir).filter(
     ({ op, correlationId }) => correlationId === runId && EDIT_OPS.has(op),
   );

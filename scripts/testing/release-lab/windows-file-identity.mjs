@@ -76,23 +76,32 @@ export const holdScript = (file, sharing) =>
     "$f.Dispose()",
   ].join("; ");
 
-/** Another program that has the file open with the given sharing until its input ends. */
-export async function holdOpen(file, sharing, program = POWERSHELL) {
-  if (sharing === undefined) return { release: async () => true };
-  const script = holdScript(file, sharing);
+/** Starts another program and waits for the word that says it does its part. */
+async function otherProgram(script, word, program) {
   const child = spawn(program, ["-NoProfile", "-NonInteractive", "-Command", script], {
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,
   });
+  let said = "";
   const ended = new Promise((resolve) => child.once("close", resolve));
-  const held = await new Promise((resolve) => {
+  const ready = await new Promise((resolve) => {
     child.once("error", () => resolve(false));
-    child.stdout.once("data", (text) => resolve(text.toString("latin1").includes("held")));
+    child.stdout.setEncoding("latin1").on("data", (text) => {
+      said += text;
+      if (said.includes(word)) resolve(true);
+    });
     void ended.then(() => resolve(false));
   });
-  if (!held) throw new Error("the other program could not open the file");
-  // A holder that ended on its own has closed its input; whoever asks learns it from the answer.
+  if (!ready) throw new Error("the other program could not open the file");
+  // A program that ended on its own has closed its input; whoever asks learns it from the answer.
   child.stdin.on("error", () => undefined);
+  return { child, ended, hasSaid: (text) => said.includes(text) };
+}
+
+/** Another program that has the file open with the given sharing until its input ends. */
+export async function holdOpen(file, sharing, program = POWERSHELL) {
+  if (sharing === undefined) return { release: async () => true };
+  const { child, ended } = await otherProgram(holdScript(file, sharing), "held", program);
   let released;
   const letGo = async () => {
     const held = child.exitCode === null;
@@ -104,6 +113,29 @@ export async function holdOpen(file, sharing, program = POWERSHELL) {
     /** Ends the hold once, and says whether the file was held until then. */
     release: () => (released ??= letGo()),
     ended,
+  };
+}
+
+/** Waits for a file whose name matches, opens it as a scanner may, and keeps it for a while. */
+export const catchScript = (folder, pattern, holdMs) =>
+  [
+    "$ErrorActionPreference = 'Stop'",
+    "$end = [DateTime]::UtcNow.AddSeconds(120)",
+    "'watching'",
+    `while ([DateTime]::UtcNow -lt $end) { foreach ($name in [IO.Directory]::GetFiles('${folder}', '${pattern}')) { try { $f = [IO.File]::Open($name, 'Open', 'Read', 'ReadWrite') } catch { continue }; 'caught'; [Threading.Thread]::Sleep(${String(holdMs)}); $f.Dispose(); exit } }`,
+  ].join("; ");
+
+/** Another program that opens the next file of that name the moment it appears. */
+export async function catchOpen(folder, pattern, holdMs, program = POWERSHELL) {
+  const script = catchScript(folder, pattern, holdMs);
+  const { child, ended, hasSaid } = await otherProgram(script, "watching", program);
+  return {
+    /** Says whether it caught a file, once that file is free again; `atOnce` does not wait for it. */
+    release: async (atOnce = false) => {
+      if (atOnce || !hasSaid("caught")) child.kill();
+      await ended;
+      return hasSaid("caught");
+    },
   };
 }
 
