@@ -950,6 +950,9 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   // One complete point-of-use verification of the secure-read helper ran (the unchanged helper is
   // otherwise served from its identity-bound verdict); the run it served is not known here.
   "secure-read-helper-verified",
+  // The Workbench uses the workspace package's contained descriptor. The closed error class
+  // distinguishes a known absence from an OS refusal without recording a path or process text.
+  "secure-read-contained",
   // The point-of-use verification of the secure-read helper threw instead of answering; the read is
   // refused, and the closed error class, Keiko frames and cause chain say why.
   "secure-read-helper-verification-failed",

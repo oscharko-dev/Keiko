@@ -77,9 +77,10 @@ import type {
 import { createPackagedSecureWorkspaceTextReadPort } from "./packagedSecureWorkspaceTextRead.js";
 import type { ProductionCodingRuntimeResolverInput } from "./productionCodingRuntimeResolver.js";
 import { portableInstallLayoutPresent } from "./productionPortableCodingRuntime.js";
-import type {
-  SecureWorkspaceTextReadDeps,
-  SecureWorkspaceTextReadPort,
+import {
+  createContainedWorkspaceTextReadPort,
+  type SecureWorkspaceTextReadDeps,
+  type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 
 type ProductionOpenCodePorts = Pick<
@@ -796,11 +797,17 @@ function resolveSecureRead(
   if (input.secureWorkspaceTextRead !== undefined) return input.secureWorkspaceTextRead;
   if (input.resolveWorkspaceRoot === undefined) return undefined;
   try {
+    if ("readerUnavailable" in portable && portable.readerUnavailable !== undefined)
+      return createContainedWorkspaceTextReadPort({
+        unavailable: portable.readerUnavailable,
+        resolveWorkspaceRoot: input.resolveWorkspaceRoot,
+      });
     const safeCwd = join(input.runtimeStateDir, "coding-runtime", "secure-read");
     mkdirSync(safeCwd, { recursive: true, mode: 0o700 });
     if (isDevLaneRuntime(portable)) {
       if (!portable.secureRead) return undefined;
       return createDevLaneSecureWorkspaceTextReadPort({
+        allowContainedReadOnLaunchRefusal: true,
         binding: portable.secureRead,
         resolveWorkspaceRoot: input.resolveWorkspaceRoot,
         safeCwd,
@@ -808,6 +815,7 @@ function resolveSecureRead(
     }
     if ("evidenceClass" in portable) return undefined;
     return createPackagedSecureWorkspaceTextReadPort({
+      allowContainedReadOnLaunchRefusal: true,
       runtime: portable,
       resolveWorkspaceRoot: input.resolveWorkspaceRoot,
       safeCwd,

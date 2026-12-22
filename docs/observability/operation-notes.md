@@ -1541,6 +1541,14 @@ as `loopback-unavailable`, `secure-read-unavailable`, or `gateway-service-unqual
 read and failed. A refused approval always falls back to the compiled pin. Approvals carry no
 expiry; withdrawing one means removing its key in a Keiko release.
 
+For Workbench reads without the optional reader, a routine `server.diagnostic.observation`
+records `coding-runtime.workspace-read` and the source `secure-workspace-text-read.contained`.
+`ReaderMissing` or `ReaderPolicyRefused` is the discovery decision. `ReaderLaunchRefused` means
+the operating system refused to create the process and point-of-use verification still passed.
+The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt. The governed
+read records its own result after revalidating the live run. Neither reports the
+file contents, path or operating system error text.
+
 ## Parallel Chats and Coding Workbenches (2026-12-12)
 
 A refused further Chat or Coding Workbench window is recorded as the client stage `chat window

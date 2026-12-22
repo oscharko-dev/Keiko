@@ -1,4 +1,6 @@
 import { isAbsolute, win32 } from "node:path";
+import { HelperNotCreated } from "./nativeChildCreation.js";
+import { isCreationRefusal } from "./windowsUnguardedRuntime.js";
 import {
   SECURE_WORKSPACE_TEXT_READ_MAX_RESPONSE_BYTES,
   SECURE_WORKSPACE_NATIVE_MAX_RESPONSE_BYTES,
@@ -82,11 +84,26 @@ export const SECURE_WORKSPACE_TEXT_READ_MAX_LIVE = 8;
 
 export class SecureWorkspaceReadProcessError extends Error {
   public constructor(
-    readonly reason: "protocol-invalid" | "process-failed" | "cancelled",
+    readonly reason: "protocol-invalid" | "process-failed" | "cancelled" | "launch-refused",
     message = `secure-workspace-read-${reason}`,
   ) {
     super(message);
   }
+}
+
+// Only failure to create a process can be an OS launch refusal. Node reports Windows
+// application control as UNKNOWN. A disappearing executable is never a policy decision.
+async function launchFailure(cause: unknown): Promise<never> {
+  const failure = cause instanceof HelperNotCreated ? await cause.creationError : cause;
+  if (
+    failure instanceof Error &&
+    "code" in failure &&
+    isCreationRefusal(failure.code) &&
+    failure.code !== "ENOENT" &&
+    (failure.code !== "UNKNOWN" || process.platform === "win32")
+  )
+    throw new SecureWorkspaceReadProcessError("launch-refused");
+  throw new Error("secure-workspace-read-spawn-failed");
 }
 
 // eslint-disable-next-line max-lines-per-function
@@ -135,8 +152,8 @@ function runOneShot(
         cwd: deps.cwd,
         env: {},
       });
-    } catch {
-      reject(new Error("secure-workspace-read-spawn-failed"));
+    } catch (cause) {
+      resolve(launchFailure(cause));
       return;
     }
     child.stdout.on("data", (chunk) => {

@@ -356,8 +356,16 @@ binds the helper digest and supervisor source identity to the same exact qualifi
 different signature kind, workflow identity, receipt, helper, or source tree is rejected.
 
 The process port uses the fixed helper path, empty environment, no shell, no caller-controlled
-arguments, and a server-owned safe working directory. Failure to construct this port keeps the
-complete packaged runtime unavailable.
+arguments, and a server-owned safe working directory. An invalid binding or failed point-of-use
+verification keeps the read closed.
+
+For Coding Workbench only on Windows and macOS, a known missing or policy-refused reader selects
+the workspace package's contained descriptor for text. A creation refusal for a verified reader
+takes the same path only after a second verification. A helper that started keeps its own result.
+The server retains the deny list, live run binding before and after the operation, complete byte
+limit, strict UTF-8 decoding, no-follow path checks and rejection of hard links. Text snapshots
+retain the descriptor's size and modification time. This mode provides no native directory,
+stat or binary capability. Neither the run's platform controls nor permission decisions change.
 
 ### D6 — OpenCode is mandatory and remains behind Keiko
 

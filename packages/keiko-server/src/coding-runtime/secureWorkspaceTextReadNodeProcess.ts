@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
+import { requireCreatedChild } from "./nativeChildCreation.js";
 import { secureWorkspaceReadArtifactByteCap } from "./secureWorkspaceTextReadArtifact.js";
 import type { SecureWorkspaceTextReadArtifact } from "./secureWorkspaceTextReadArtifact.js";
 import {
@@ -72,13 +73,15 @@ function spawnNodeChild(
   args: readonly [],
   options: NodeSpawnOptions,
 ): ChildProcessWithoutNullStreams {
-  return nodeSpawn(command, [...args], {
+  const child = nodeSpawn(command, [...args], {
     cwd: options.cwd,
     env: {},
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
+  requireCreatedChild(child);
+  return child;
 }
 
 function nodeProcessSpawn(spawn: SecureWorkspaceReadNodeSpawn): SecureWorkspaceReadProcessSpawn {
