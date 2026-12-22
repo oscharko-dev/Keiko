@@ -1798,6 +1798,12 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     owns, so a swap between the check and the step is outside the pin's reach; the folder is never
     the execution root's. The pin is replaced, not extended, when a later build supersedes it, and
     the package drops the build when an official Node.js carries libuv 1.53.
+    Before it grants a private copy to a step, Keiko checks its pinned bytes and expects the
+    fixed version line from a probe that receives no project input or credentials. A refusal is
+    remembered for the installed file identity and pin while Keiko is open. If the check cannot
+    confirm Node.js, the isolated verification explains why it did not start. This is a check
+    on the copied image; the supervisor's process receipt reports ownership of the subsequent
+    step, and does not identify a Node.js process launched in that step.
   - **Maven projects (#4492).** Without a container runtime a Maven project had no verification
     step, so its tests never ran. On the step backend the verifier now plans one step for the
     `test` kind: `mvn -B -o -Dmaven.repo.local=.keiko-maven-repository

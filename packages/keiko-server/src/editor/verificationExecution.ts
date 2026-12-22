@@ -58,7 +58,10 @@ import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/m
 
 import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
-import { StepNodePinMismatchError } from "./verificationRunnerErrors.js";
+import {
+  StepNodePinMismatchError,
+  StepNodeStartUnavailableError,
+} from "./verificationRunnerErrors.js";
 import {
   nodeStepNodeCopyPorts,
   privateStepNode,
@@ -671,7 +674,8 @@ function verificationRuntimeTargetResolver(
 type StepScopeArgs = Pick<
   ExecuteVerificationArgs,
   "correlationId" | "diagnostics" | "stepNodeCopy"
->;
+> &
+  Partial<Pick<ExecuteVerificationArgs, "signal">>;
 
 /** The caller-facing input of {@link withGovernedWindowsStep}. */
 export interface GovernedWindowsStepArgs extends StepScopeArgs {
@@ -1032,7 +1036,29 @@ async function privateStepNodeFor(
 ): Promise<PrivateSupervisor> {
   const installed = supervisor?.stepNode;
   if (supervisor === undefined || installed === undefined) return { supervisor, node: undefined };
-  const node = await privateStepNode(installed, args.stepNodeCopy ?? nodeStepNodeCopyPorts);
+  const node = await privateStepNode(
+    installed,
+    args.stepNodeCopy ?? nodeStepNodeCopyPorts,
+    args.signal,
+  );
+  if (args.signal?.aborted === true) {
+    await disposeStepNode(args, node);
+    args.signal.throwIfAborted();
+  }
+  if (node.outcome === "start-unavailable") {
+    const failure = new StepNodeStartUnavailableError();
+    emitServerDiagnostic(
+      args.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: args.correlationId ?? UNKNOWN_CORRELATION_ID,
+        operation: "verification.step-node-copy",
+        source: `verification.step-node-copy.${node.startReason}`,
+        error: failure,
+        redact: () => failure.message,
+      }),
+    );
+    throw failure;
+  }
   if (node.stepNode === undefined) {
     reportStepNodeCopy(args, node);
     throw new StepNodePinMismatchError(node.outcome);
