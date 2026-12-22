@@ -144,7 +144,10 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     answer("failure");
     expect(await runMain()).toBe(1);
     expect(written).toContain("RED: 1 job(s) failed.");
-    answer("success", [{ name: "scan", outcome: "skipped", unchecked: "the action x" }]);
+    answer("success", [
+      { name: "scan", outcome: "skipped", unchecked: "the action x" },
+      { name: "lint", outcome: "success", command: true },
+    ]);
     expect(await runMain()).toBe(0);
     const results = runs().map(
       (run) => JSON.parse(readFileSync(join(root, "work", run, "result.json"), "utf8")).jobs[0],

@@ -25,7 +25,7 @@ function workflow(run, { on = { pull_request: {} }, runsOn = "ubuntu-latest" } =
 
 describe("the commands read from the workflows", () => {
   it("finds a check inside a longer script, once", () => {
-    const script = 'if npm run check:a -- --base "$BASE"; then\n  npm run check:b\nfi\nnpm ci';
+    const script = 'if npm run check:a -- --base "$BASE"; then\n  npm run check:b\nfi';
     expect(workflowCommands([workflow(script), workflow("npm run check:b")])).toEqual([
       "npm run check:a -- --base $BASE",
       "npm run check:b",
@@ -33,7 +33,7 @@ describe("the commands read from the workflows", () => {
   });
 
   it("reads continued lines whole and comments not at all", () => {
-    const script = "# npm run check:old\nnpm run check:a -- \\\n  --strict";
+    const script = "# npm run check:old\nnpm run check:a -- \\\n  --strict # why";
     expect(workflowCommands([workflow(script)])).toEqual(["npm run check:a -- --strict"]);
   });
 
@@ -42,6 +42,10 @@ describe("the commands read from the workflows", () => {
     expect(workflowCommands([workflow(run, { on: { schedule: [] } })])).toEqual([]);
     expect(workflowCommands([workflow(run, { runsOn: "windows-2025" })])).toEqual([]);
     expect(workflowCommands([workflow(run, { on: ["pull_request"] })])).toEqual([run]);
+    const matrix = JSON.parse(workflow(run, { runsOn: "${{ matrix.runner }}" }));
+    expect(workflowCommands([JSON.stringify(matrix)])).toEqual([]);
+    matrix.jobs.a.strategy = { matrix: { include: [{ runner: "ubuntu-latest" }] } };
+    expect(workflowCommands([JSON.stringify(matrix)])).toEqual([run]);
   });
 
   it.each([
@@ -49,6 +53,7 @@ describe("the commands read from the workflows", () => {
     "npm --workspace @x/y run typecheck",
     "node --disable-warning=A scripts/check-a.mjs",
     "node scripts/run-npm-audit-with-retry.mjs --omit=dev",
+    "node dist/cli/index.js evaluate --suite all",
   ])("runs %s", (command) => {
     expect(plan(workflowCommands([workflow(command)])).run).toEqual([command]);
   });
@@ -57,14 +62,21 @@ describe("the commands read from the workflows", () => {
     const { run } = plan(workflowCommands(FILES), "x64");
     expect(run).toContain("npm run check:editor-release-evidence");
     expect(run).toContain("npm run check:update-ui-evidence");
-    expect(plan(workflowCommands(FILES), "arm64").run).toContain(
-      "node scripts/check-editor-evidence-origin.mjs",
-    );
+    const elsewhere = plan(workflowCommands(FILES), "arm64");
+    expect(elsewhere.run).toContain("node scripts/check-editor-evidence-origin.mjs");
+    expect(elsewhere.leftOut).toContainEqual({
+      command: "npm run check:editor-release-evidence",
+      reason: "it needs an x64 processor",
+      partly: true,
+    });
     expect(PREPARATION.indexOf("npm run build:ui")).toBeGreaterThan(0);
   });
 
   it("names every command it does not run, and holds no unused exception", () => {
     const commands = workflowCommands(FILES);
+    for (const command of ["npm ci --ignore-scripts", "npm run lint", "npm run smoke:install"]) {
+      expect(commands).toContain(command);
+    }
     const { run, leftOut } = plan(commands, "x64");
     const named = [...run, ...leftOut.map(({ command }) => command), ...PREPARATION];
     expect(commands.filter((command) => !named.includes(command))).toEqual([]);

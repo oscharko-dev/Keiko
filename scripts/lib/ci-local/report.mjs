@@ -28,6 +28,11 @@ export function isPartial(job) {
   return (job.steps ?? []).some((step) => step.unchecked !== undefined);
 }
 
+/** True when the job answered something: all of it, or at least one command of a partial job. */
+function hasAnswer(job) {
+  return !isPartial(job) || job.steps.some((step) => step.command && step.outcome === "success");
+}
+
 /** Jobs the caller left out share one line; every job this machine cannot answer has its own. */
 function uncheckedJobs(jobs) {
   const open = jobs.filter((job) => job.result === undefined);
@@ -55,7 +60,7 @@ export function summarize(jobs, names = () => true) {
     partial: green.filter(isPartial),
     skipped: ran.filter((job) => job.result === "skipped"),
     unchecked: [...uncheckedJobs(jobs), ...ran.flatMap(uncheckedSteps)],
-    verdict: verdictOf(failed, green.filter(names)),
+    verdict: verdictOf(failed, green.filter(names).filter(hasAnswer)),
   };
 }
 

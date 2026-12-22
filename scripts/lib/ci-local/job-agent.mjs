@@ -114,18 +114,18 @@ class Job {
   }
 
   record(step, outcome, details = {}) {
-    const tolerated = outcome === "failure" && details.tolerated === true;
-    const conclusion = tolerated ? "success" : outcome;
+    const { unchecked, seconds, standIn, outputs = {}, tolerated = false } = details;
+    const conclusion = outcome === "failure" && tolerated ? "success" : outcome;
     if (conclusion === "failure") this.failed = true;
-    if (details.unchecked !== undefined) {
-      this.unchecked = true;
-      if (step.id !== undefined) this.uncheckedIds.add(step.id);
-    }
+    if (unchecked !== undefined) this.unchecked = true;
     if (step.id !== undefined) {
-      this.steps[step.id] = { outcome, conclusion, outputs: details.outputs ?? {} };
+      if (unchecked !== undefined) this.uncheckedIds.add(step.id);
+      this.steps[step.id] = { outcome, conclusion, outputs };
     }
-    const { unchecked, seconds, standIn } = details;
-    this.results.push({ name: step.label, outcome: conclusion, unchecked, seconds, standIn });
+    // A command answers something; a checkout or a download only prepares the job.
+    const command = step.uses === undefined;
+    const { label: name } = step;
+    this.results.push({ name, outcome: conclusion, command, unchecked, seconds, standIn });
   }
 
   /** Why nothing about this step can be known here, not even whether it would run. */

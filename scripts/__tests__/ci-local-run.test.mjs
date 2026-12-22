@@ -273,6 +273,15 @@ describe("the report", () => {
     expect(exitCode(summarize([skipped]))).toBe(2);
   });
 
+  it("does not call a job passed that only checked out the code", () => {
+    const checkout = { name: "checkout", outcome: "success", command: false };
+    const scan = { name: "scan", outcome: "skipped", unchecked: "the action x", command: false };
+    const only = { ...partial, steps: [checkout, scan] };
+    expect(exitCode(summarize([only]))).toBe(2);
+    const lint = { name: "lint", outcome: "success", command: true };
+    expect(exitCode(summarize([{ ...only, steps: [checkout, scan, lint] }]))).toBe(0);
+  });
+
   it("never lists a job with an unanswered step as passed", () => {
     const text = render([passed, partial]);
     expect(text.split("\nPASSED\n")[1]).toBe("  Lint (1.0 min)\n");

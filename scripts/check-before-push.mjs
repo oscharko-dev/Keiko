@@ -23,9 +23,11 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 
 const WORKFLOWS = join(".github", "workflows");
 const COMMAND = /\b(?:npm|node) [^\n;|&>)]+/gu;
-const SCRIPT = /^(?:npm (?:--workspace \S+ )?run |node (?:--\S+ )*scripts\/)/u;
-const CHECK =
-  /^(?:npm (?:--workspace \S+ )?run (?:-s )?(?:check:|verify:|typecheck|format:check)|node (?:--\S+ )*scripts\/(?:check-|run-npm-audit))/u;
+const CHECKS = [
+  /^npm (?:--workspace \S+ )?run (?:-s )?(?:check:|verify:|typecheck|format:check)/u,
+  /^node (?:--\S+ )*scripts\/(?:check-|run-npm-audit)/u,
+  /^node dist\/cli\/index\.js evaluate/u,
+];
 
 /** What the checks read. The packaged UI evidence can only be judged on a fresh build. */
 export const PREPARATION = Object.freeze([
@@ -49,7 +51,10 @@ export const LEFT_OUT = Object.freeze([
 ]);
 
 function isLinux(job) {
-  return typeof job["runs-on"] === "string" && job["runs-on"].startsWith("ubuntu-");
+  const runner = String(job["runs-on"]);
+  // A matrix names its runners itself; one Linux leg is enough.
+  const matrix = runner.includes("matrix.") ? JSON.stringify(job.strategy ?? {}) : "";
+  return runner.startsWith("ubuntu-") || matrix.includes('"ubuntu-');
 }
 
 function pullRequestJobs(files) {
@@ -63,27 +68,20 @@ function pullRequestJobs(files) {
 /** The commands of a step's script: comments removed, continued lines joined. */
 function commandsOf(script) {
   const lines = script.replaceAll("\\\n", " ").split("\n");
-  const text = lines.filter((line) => !line.trimStart().startsWith("#")).join("\n");
+  const text = lines.map((line) => ` ${line}`.split(" #")[0]).join("\n");
   const found = text.match(COMMAND) ?? [];
   return found.map((command) => command.trim().replaceAll('"', "").replaceAll(/\s+/gu, " "));
 }
 
-/** The distinct repository scripts the Linux jobs run, in workflow order. */
+/** The distinct npm and node commands the Linux jobs run, in workflow order. */
 export function workflowCommands(files) {
   const scripts = pullRequestJobs(files).flatMap(({ steps }) => steps.map(({ run }) => run ?? ""));
-  const found = scripts.flatMap(commandsOf).filter((command) => SCRIPT.test(command));
-  return [...new Set(found)];
+  return [...new Set(scripts.flatMap(commandsOf))];
 }
 
 function reasonToLeaveOut(command) {
-  if (!CHECK.test(command)) return "a build, test, lint or setup step";
+  if (!CHECKS.some((check) => check.test(command))) return "a build, test, lint or setup step";
   return LEFT_OUT.find((entry) => entry.command.test(command))?.reason;
-}
-
-/** The command that answers a check here: another one where the processor changes the answer. */
-function commandHere(command, arch) {
-  if (arch === "x64") return command;
-  return X64_ONLY_COMMANDS.find((entry) => entry.command === command)?.run ?? command;
 }
 
 /** Splits the commands into those that run now and those left out, with their reason. */
@@ -92,8 +90,13 @@ export function plan(commands, arch = process.arch) {
   const run = [];
   for (const command of commands.filter((entry) => !PREPARATION.includes(entry))) {
     const reason = reasonToLeaveOut(command);
-    if (reason === undefined) run.push(commandHere(command, arch));
-    else leftOut.push({ command, reason });
+    const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
+    if (reason !== undefined) leftOut.push({ command, reason });
+    else if (standIn === undefined || arch === "x64") run.push(command);
+    else {
+      run.push(standIn.run);
+      leftOut.push({ command, reason: "it needs an x64 processor", partly: true });
+    }
   }
   return { run, leftOut };
 }
@@ -194,6 +197,9 @@ function conclude(failed, leftOut) {
   }
   const count = `${String(leftOut.length)} other commands of the workflows`;
   console.log(`\nQuick checks passed. Not run: ${count}, with all tests and lint (--list).`);
+  for (const { command, reason } of leftOut.filter(({ partly }) => partly)) {
+    console.log(`Only partly checked: ${command} (${reason}).`);
+  }
   return 0;
 }
 
