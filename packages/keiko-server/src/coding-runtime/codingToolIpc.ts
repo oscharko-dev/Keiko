@@ -235,6 +235,8 @@ export type VerificationResourceLimitWord = (typeof VERIFICATION_RESOURCE_LIMIT_
 export interface VerificationNotRunStep {
   readonly kind: VerificationKind;
   readonly reason: VerificationNotRunReason;
+  /** A closed Windows preparation or supervisor explanation, checked again at projection. */
+  readonly windowsIssue?: string;
 }
 
 /**

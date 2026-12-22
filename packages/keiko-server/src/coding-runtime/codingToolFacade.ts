@@ -23,6 +23,7 @@ import {
   type VerifiedCommitResult,
 } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import { isVerificationKind } from "@oscharko-dev/keiko-contracts/runtime/editor-verification";
+import { closedWindowsStepIssue } from "@oscharko-dev/keiko-tools/internal/exec";
 import {
   boundedCodingRepositoryResult,
   isCodingRepositoryResult,
@@ -537,6 +538,10 @@ export function codingToolEditPresentation(
   });
 }
 
+// Only the checked explanation belongs in the live tool row. Never copy a delegate's
+// free-form detail into presentation or the Activity Log.
+const WINDOWS_STEP_EXPLANATIONS = new WeakMap<CodingToolResult, string>();
+
 // The closed refusal codes of a governed verification that were never a check failing (#3579): the
 // operator's package-script decision, a repository without a runnable step, and a run whose steps
 // were skipped, denied or cancelled. A failed dependency install is distinguished below from a
@@ -565,13 +570,25 @@ export function codingToolVerificationPresentation(
   }
   if (result.status !== "failed") return {};
   if (dependenciesUnavailable(result)) {
-    return Object.freeze({ verificationOutcome: "dependencies-unavailable" });
+    const issue = closedWindowsStepIssue(result.verificationFailure?.dependencies?.detail);
+    return verificationIssue("dependencies-unavailable", issue);
   }
   const verificationOutcome =
     result.reasonCode === undefined
       ? undefined
       : VERIFICATION_OUTCOME_BY_REASON.get(result.reasonCode);
-  return verificationOutcome === undefined ? {} : Object.freeze({ verificationOutcome });
+  if (verificationOutcome === undefined) return {};
+  return verificationIssue(verificationOutcome, WINDOWS_STEP_EXPLANATIONS.get(result));
+}
+
+function verificationIssue(
+  verificationOutcome: CodingSafeActivityVerificationOutcome,
+  issue: string | undefined,
+): CodingSafeActivityToolPresentation {
+  return Object.freeze({
+    verificationOutcome,
+    ...(issue === undefined ? {} : { errorText: { text: issue, truncated: false } }),
+  });
 }
 
 // ADR-0043 D17 fails the report when dependency setup fails for either consumer. The validated
@@ -1200,13 +1217,20 @@ function projectGovernedFailure(
   if (typeof reasonCode !== "string" || !forwardsReasonCode(request, reasonCode)) {
     return projected("failed");
   }
+  const { windowsIssue, ...notRun } = verificationNotRunDetail(
+    request,
+    reasonCode,
+    value,
+    hasShell,
+  );
   const result = {
     ...projected("failed", reasonCode, true),
     ...governedFailureCoaching(request, reasonCode, hasShell),
-    ...verificationNotRunDetail(request, reasonCode, value, hasShell),
+    ...notRun,
     ...verificationPackageDetail(request, reasonCode, value.packageCandidates),
     ...verificationResourceLimitDetail(request, reasonCode, value.resourceLimit),
   };
+  if (windowsIssue !== undefined) WINDOWS_STEP_EXPLANATIONS.set(result, windowsIssue);
   const verificationFailure =
     request.action === "verification" && reasonCode === "VERIFICATION_FAILED"
       ? codingToolVerificationFailure(value.verificationFailure)
@@ -1396,7 +1420,9 @@ const NOT_RUN_WORDS: Readonly<Record<VerificationNotRunReason, string>> = {
   skipped: "skipped",
 };
 
-function isNotRunStep(value: unknown): value is { kind: string; reason: VerificationNotRunReason } {
+function isNotRunStep(
+  value: unknown,
+): value is { kind: string; reason: VerificationNotRunReason; windowsIssue?: unknown } {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -1413,7 +1439,7 @@ function verificationNotRunDetail(
   reasonCode: string,
   { notRun, shellDependencies }: Record<string, unknown>,
   hasShell: boolean,
-): { readonly detail?: string } {
+): { readonly detail?: string; readonly windowsIssue?: string } {
   if (
     request.action !== "verification" ||
     (reasonCode !== "VERIFICATION_NOT_RUN" && reasonCode !== "VERIFICATION_ISOLATION_UNAVAILABLE")
@@ -1423,10 +1449,21 @@ function verificationNotRunDetail(
   const steps = Array.isArray(notRun) ? notRun.filter(isNotRunStep).slice(0, 5) : [];
   if (steps.length === 0) return {};
   const shell = hasShell && reasonCode === "VERIFICATION_NOT_RUN";
-  const named = steps.map((step) => `${step.kind} (${notRunWords(step.reason, shell)})`);
+  let windowsIssue: string | undefined;
+  const named = steps.map((step) => {
+    const issue =
+      step.reason === "denied" || step.reason === "isolation-unavailable"
+        ? closedWindowsStepIssue(step.windowsIssue)
+        : undefined;
+    windowsIssue ??= issue;
+    return step.kind + " (" + (issue ?? notRunWords(step.reason, shell)) + ")";
+  });
   const installed =
     shell && shellDependencies === "installed" ? ` ${SHELL_DEPENDENCIES_INSTALLED}` : "";
-  return { detail: `These verification steps did not run: ${named.join(", ")}.${installed}` };
+  return {
+    ...(windowsIssue === undefined ? {} : { windowsIssue }),
+    detail: `These verification steps did not run: ${named.join(", ")}.${installed}`,
+  };
 }
 
 // #4522, #4530: Keiko's installation for the run's own shell succeeded in this call. The shell's

@@ -1527,7 +1527,11 @@ describe("CodingToolFacade", () => {
         notRun: [
           { kind: "typecheck", reason: "script-missing" },
           { kind: "test", reason: "dependencies-unavailable" },
-          { kind: "lint", reason: "denied" },
+          {
+            kind: "lint",
+            reason: "denied",
+            windowsIssue: "Windows execution isolation refused the step: PRIVATE_RAW_DETAIL",
+          },
           { kind: "build", reason: "cancelled" },
           { kind: "targeted-test", reason: "skipped" },
         ],
@@ -3158,6 +3162,38 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
       },
     };
   }
+
+  it.each([true, false])(
+    "shows only a recognized Windows probe refusal for dependency setup (%s)",
+    async (recognized) => {
+      const detail = recognized
+        ? "Windows execution isolation refused the step: the supervisor refused the launch (99)"
+        : "private raw output";
+      const result = await modelResult({
+        outcome: "failed",
+        reasonCode: "VERIFICATION_FAILED",
+        verificationFailure: {
+          summary: dependencyBootstrapFailureSummary("failed"),
+          locations: [],
+          truncated: false,
+          dependencies: {
+            state: "failed",
+            lockfile: "absent",
+            exitCode: null,
+            durationMs: 1,
+            detail,
+          },
+        },
+      });
+      const row = codingToolVerificationPresentation(result);
+      expect(row.verificationOutcome).toBe("dependencies-unavailable");
+      expect(row.errorText?.text).toBe(recognized ? detail : undefined);
+      expect(result).toMatchObject({
+        status: "failed",
+        verificationFailure: { dependencies: { detail } },
+      });
+    },
+  );
 
   // #4522: a refused or failed installation for the run's own shell fails the report, but no check
   // ran; the card says so. A red step keeps "failed-check", and a summary the facade withholds

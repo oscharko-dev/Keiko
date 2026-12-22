@@ -73,12 +73,14 @@ import {
 } from "./pem-boundary-scan.js";
 import { buildWindowsShellInvocation, resolveSystemBinaryPath } from "./windows-shell.js";
 import {
+  STEP_PROTECTION,
   windowsStepFrames,
   windowsStepLaunch,
   windowsStepRefusal,
   windowsStepTerminateFrame,
   WindowsStepResponses,
   type WindowsStepLaunch,
+  type WindowsStepSetupFailure,
 } from "./windows-step.js";
 import { planWindowsStepNode, type WindowsStepNodeProbe } from "./windows-step-node.js";
 import {
@@ -89,6 +91,8 @@ import {
   type DarwinStepDescendantPorts,
   type DescendantSweepEvidence,
 } from "./darwin-step-custody.js";
+
+export { closedWindowsStepIssue } from "./windows-step.js";
 
 export interface SpawnOptions {
   readonly cwd: string;
@@ -1721,10 +1725,7 @@ async function prepareWindowsStepTarget(
     deadline.check();
     // Custody waits on Windows subprocesses. No workspace or toolchain grant can cross that wait.
     if (resolveCwd(deps, input.cwd) !== cwd) {
-      throw new CommandDeniedError(
-        "working directory changed during step preparation",
-        input.command,
-      );
+      throw new CommandDeniedError(STEP_PROTECTION.cwd, input.command);
     }
     validateRunCommandInput(input, deps);
     return bind(prepared);
@@ -2380,14 +2381,23 @@ const STEP_UNAVAILABLE = {
   "stopped-before-start": "the Windows step supervisor ended without reporting the step's exit",
 } as const;
 
-/** A refused copy or creation, or a stop before any protocol reply. START was never authorized. */
+/** Only a proven non-start. The Workbench must still authorize any host execution. */
 export class WindowsStepUnavailableError extends CommandDeniedError {
   public constructor(
     command: string,
     public readonly reason: keyof typeof STEP_UNAVAILABLE,
+    setupCode?: WindowsStepSetupFailure,
   ) {
-    super(`isolation unavailable: ${STEP_UNAVAILABLE[reason]}`, command);
+    const cause =
+      setupCode === undefined ? STEP_UNAVAILABLE[reason] : windowsStepRefusal(setupCode);
+    super("isolation unavailable: " + cause, command);
   }
+}
+
+function completeWindowsStepReply(ctx: ExecContext, step: WindowsStepState): boolean {
+  return (
+    ctx.state.spawnConfirmed && step.pipeFailed !== true && step.answers?.readableEnded === true
+  );
 }
 
 function stoppedBeforeStart(
@@ -2396,12 +2406,33 @@ function stoppedBeforeStart(
   code: number | null,
 ): boolean {
   return (
-    ctx.state.spawnConfirmed &&
+    completeWindowsStepReply(ctx, step) &&
     (code === null ? ctx.child.signalCode != null : code !== 0) &&
-    step.pipeFailed !== true &&
-    step.answers?.readableEnded === true &&
     step.responses.untouched()
   );
+}
+
+function refusedWindowsStep(
+  ctx: ExecContext,
+  step: WindowsStepState,
+  exit: number | null,
+  refusal: number,
+): Error {
+  const launched = step.responses.launched();
+  step.refused(refusal, launched);
+  if (launched)
+    return new Error(
+      "the Windows step supervisor failed after the step started (" + String(refusal) + ")",
+    );
+  const setup = step.responses.refusedSetup();
+  if (
+    setup !== undefined &&
+    exit === 1 &&
+    ctx.child.signalCode == null &&
+    completeWindowsStepReply(ctx, step)
+  )
+    return new WindowsStepUnavailableError(ctx.input.command, "stopped-before-start", setup);
+  return new CommandDeniedError(windowsStepRefusal(refusal), ctx.input.command);
 }
 
 // A Windows step's exit code is the one the supervisor reaped; the supervisor's own exit code only
@@ -2414,17 +2445,7 @@ function settledExitCode(ctx: ExecContext, code: number | null): number | null |
   // A step Keiko ended itself (an output flood) whose supervisor the grace escalation ended before
   // it reaped: the termination decides the result, as for any other ended command.
   if (ctx.state.terminalReason !== undefined) return code;
-  // Every refusal leaves its closed code on the step's correlation, launched or not (#4492).
-  if (answer.kind === "refused") step.refused(answer.code, step.responses.launched());
-  if (answer.kind === "refused" && !step.responses.launched()) {
-    return new CommandDeniedError(windowsStepRefusal(answer.code), ctx.input.command);
-  }
-  // An error after the launch is no refusal: the step ran, and its outcome is unknown.
-  if (answer.kind === "refused") {
-    return new Error(
-      `the Windows step supervisor failed after the step started (${String(answer.code)})`,
-    );
-  }
+  if (answer.kind === "refused") return refusedWindowsStep(ctx, step, code, answer.code);
   if (answer.kind === "pending" || answer.kind === "prepared") {
     return missingWindowsStepReply(ctx, step, code);
   }

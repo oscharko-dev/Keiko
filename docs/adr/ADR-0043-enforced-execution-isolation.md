@@ -1402,7 +1402,16 @@ project's install rules, then uses the same host target and receipt as an initia
 selection. Invalid metadata and other probe failures still stop the installation.
 If Windows refuses the copy or process creation, or the supervisor stops with a clean empty
 reply stream before START, the Workbench may select the host for the unstarted step and the
-remaining steps. It keeps the original private workspace, the remaining time on the step's
+remaining steps. The same applies when the verified supervisor's first and only response
+refuses Windows setup with code 2 (Job Object), 8 (directory access grant),
+14 (AppContainer profile) or 18 (interactive desktop). Its reply pipe must end cleanly
+and it must exit with code 1. Code 3 cannot distinguish a policy refusal at process
+creation from a technical failure and can also follow START. It remains terminal.
+No response after PREPARED, protection or protocol refusal, Stop, damaged reply or
+unknown code can authorize another backend. The Activity Log records the refusal code and
+launch phase as a warning.
+
+The Workbench keeps the original private workspace, the remaining time on the step's
 deadline and all prior results. It checks live authority and approved scripts again. Neither
 the dependency installation nor an earlier step runs again.
 Once START is authorized a missing launch acknowledgement leaves an uncertain result. Keiko

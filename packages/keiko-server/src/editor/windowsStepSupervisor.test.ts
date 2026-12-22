@@ -179,10 +179,12 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
     expect(lines[0]).toMatchObject({
       op: "editor.verification.windows-step-refused",
       correlationId: "step-refused-proof",
+      level: "warn",
+      errorKind: "unavailable",
       phase: "before-launch",
       refusalCode: 12,
     });
-    expect(lines[1]).toMatchObject({ phase: "after-launch", refusalCode: 10 });
+    expect(lines[1]).toMatchObject({ level: "warn", phase: "after-launch", refusalCode: 10 });
     expect(lines[2]).toMatchObject({
       correlationId: "step-refused-proof",
       phase: "before-launch",

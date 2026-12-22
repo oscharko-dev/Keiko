@@ -71,23 +71,34 @@ const DRIVE_PATH = /^[A-Za-z]:\\/u;
 // A drive's root directory, which would open the whole drive for reading.
 const DRIVE_ROOT = /^[A-Za-z]:\\$/u;
 
+export const STEP_PROTECTION = {
+  absolute: "step read root is not absolute",
+  drive: "step read root is not a drive path",
+  wholeDrive: "a step read root is a whole drive",
+  profile: "a step read root holds the whole user profile",
+  maven: "a step read root holds or sits in the Maven user folder",
+  unknownProfile: "the user profile folder is unknown",
+  workspaceProfile: "the execution root holds the whole user profile",
+  tooMany: "the step needs more directories than one tree may be granted",
+  toolchain:
+    "the step's toolchain folder is a whole drive, holds or sits in the Maven user folder or a credential store, holds a credential-named entry or cannot be read",
+  home: "a toolchain home granted to this run is no longer admitted: it is a whole drive, holds or sits in the Maven user folder or a credential store, holds a credential-named entry or cannot be read",
+  cwd: "working directory changed during step preparation",
+} as const;
+
 function refuseReadRoot(root: string, profile: string, command: string): void {
-  if (!win32.isAbsolute(root))
-    throw new CommandDeniedError("step read root is not absolute", command);
+  if (!win32.isAbsolute(root)) throw new CommandDeniedError(STEP_PROTECTION.absolute, command);
   if (!DRIVE_PATH.test(root)) {
-    throw new CommandDeniedError("step read root is not a drive path", command);
+    throw new CommandDeniedError(STEP_PROTECTION.drive, command);
   }
   if (DRIVE_ROOT.test(win32.normalize(root))) {
-    throw new CommandDeniedError("a step read root is a whole drive", command);
+    throw new CommandDeniedError(STEP_PROTECTION.wholeDrive, command);
   }
   if (contains(root, profile)) {
-    throw new CommandDeniedError("a step read root holds the whole user profile", command);
+    throw new CommandDeniedError(STEP_PROTECTION.profile, command);
   }
   if (touchesMavenUserDirectory(root, profile)) {
-    throw new CommandDeniedError(
-      "a step read root holds or sits in the Maven user folder",
-      command,
-    );
+    throw new CommandDeniedError(STEP_PROTECTION.maven, command);
   }
 }
 
@@ -107,10 +118,10 @@ export function windowsStepGrants(
   profile: string | undefined,
 ): readonly WindowsFilesystemGrant[] {
   if (profile === undefined || !DRIVE_PATH.test(profile)) {
-    throw new CommandDeniedError("the user profile folder is unknown", command);
+    throw new CommandDeniedError(STEP_PROTECTION.unknownProfile, command);
   }
   if (contains(executionRoot, profile)) {
-    throw new CommandDeniedError("the execution root holds the whole user profile", command);
+    throw new CommandDeniedError(STEP_PROTECTION.workspaceProfile, command);
   }
   const grants: WindowsFilesystemGrant[] = [
     { path: executionRoot, access: "modify", principal: "tree" },
@@ -121,10 +132,7 @@ export function windowsStepGrants(
     grants.push({ path: root, access: "read", principal: "tree" });
   }
   if (grants.length > WINDOWS_FILESYSTEM_GRANTS_MAX) {
-    throw new CommandDeniedError(
-      "the step needs more directories than one tree may be granted",
-      command,
-    );
+    throw new CommandDeniedError(STEP_PROTECTION.tooMany, command);
   }
   return grants;
 }
@@ -159,10 +167,7 @@ function admittedToolchain(
   if (contains(executionRoot, folder)) return folder;
   const admitted = supervisor.admitReadRoot(folder);
   if (admitted === undefined) {
-    throw new CommandDeniedError(
-      "the step's toolchain folder is a whole drive, holds or sits in the Maven user folder or a credential store, holds a credential-named entry or cannot be read",
-      command,
-    );
+    throw new CommandDeniedError(STEP_PROTECTION.toolchain, command);
   }
   return admitted;
 }
@@ -174,10 +179,7 @@ function readmittedHomes(supervisor: WindowsStepSupervisor, command: string): re
   return supervisor.readRoots.map((home) => {
     const admitted = supervisor.admitReadRoot(home);
     if (admitted === undefined) {
-      throw new CommandDeniedError(
-        "a toolchain home granted to this run is no longer admitted: it is a whole drive, holds or sits in the Maven user folder or a credential store, holds a credential-named entry or cannot be read",
-        command,
-      );
+      throw new CommandDeniedError(STEP_PROTECTION.home, command);
     }
     return admitted;
   });
@@ -410,6 +412,7 @@ export class WindowsStepResponses {
   private pending: Buffer = Buffer.alloc(0);
   private current: WindowsStepAnswer = { kind: "pending" };
   private started = false;
+  private prepared = false;
 
   public feed(chunk: Buffer): void {
     if (this.current.kind === "malformed") return;
@@ -426,13 +429,18 @@ export class WindowsStepResponses {
         this.pending.subarray(RESPONSE_HEADER, RESPONSE_HEADER + length),
         this.current.kind,
       );
-      if (this.current.kind === "launched") this.started = true;
+      this.recordPhase();
       this.pending = this.pending.subarray(RESPONSE_HEADER + length);
     }
     // The suspended supervisor must wait for START after PREPARED. A complete refusal may
     // already be queued; a partial frame cannot authorize a launch.
     if ((this.terminal() || this.current.kind === "prepared") && this.pending.length > 0)
       this.current = { kind: "malformed" };
+  }
+
+  private recordPhase(): void {
+    if (this.current.kind === "prepared") this.prepared = true;
+    if (this.current.kind === "launched") this.started = true;
   }
 
   private terminal(): boolean {
@@ -459,6 +467,13 @@ export class WindowsStepResponses {
     return encodeControlPacket(1);
   }
 
+  // Only an initial refusal can establish the step never reached PREPARED.
+  public refusedSetup(): WindowsStepSetupFailure | undefined {
+    const reply = this.current;
+    if (this.prepared || reply.kind !== "refused") return undefined;
+    return SETUP_FAILURES.find((code) => code === reply.code);
+  }
+
   /** Whether the supervisor reported the step launched, whatever it answered afterwards. */
   public launched(): boolean {
     return this.started;
@@ -467,7 +482,7 @@ export class WindowsStepResponses {
 
 function validResponseHeader(header: Buffer, length: number): boolean {
   return (
-    header.subarray(0, 4).toString("ascii") === "KRS1" &&
+    header.subarray(0, 4).toString("latin1") === "KRS1" &&
     header.readUInt16LE(4) === 1 &&
     length <= 16
   );
@@ -491,7 +506,18 @@ function decodeReapedStep(payload: Buffer, previous: WindowsStepAnswer["kind"]):
   return { kind: "reaped", exitCode: payload.readUInt32LE(0), activeProcesses: 0 };
 }
 
+// Only failures of Windows setup for --step-supervised-v2. Protocol, directory,
+// environment, Stop and other modes' replies cannot authorize a different backend.
+// ERROR_PROCESS_CREATE does not distinguish an OS policy refusal from a technical failure.
+const SETUP_FAILURES = [2, 8, 14, 18] as const;
+export type WindowsStepSetupFailure = (typeof SETUP_FAILURES)[number];
+
 const WINDOWS_STEP_REFUSALS: ReadonlyMap<number, string> = new Map([
+  [1, "the supervisor could not accept the step protocol"],
+  [2, "Windows could not create the step's Job Object"],
+  [3, "Windows could not start the protected process"],
+  [5, "Windows could not confirm that all processes had ended"],
+  [6, "the supervisor could not validate the directory grants"],
   [7, "a directory the step needs is missing or is a link"],
   [
     8,
@@ -499,6 +525,7 @@ const WINDOWS_STEP_REFUSALS: ReadonlyMap<number, string> = new Map([
       "administrator installed outside Program Files",
   ],
   [12, "the user environment could not be closed to the step"],
+  [14, "Windows could not create an AppContainer profile for the step"],
   // The words a Coding run gives refusals 18 and 19 (supervisorRefusal.ts, #4495).
   [
     18,
@@ -514,4 +541,21 @@ export function windowsStepRefusal(code: number): string {
   const reason =
     WINDOWS_STEP_REFUSALS.get(code) ?? `the supervisor refused the launch (${String(code)})`;
   return `Windows execution isolation refused the step: ${reason}`;
+}
+
+// The verification report retains only a redacted detail. Recover a closed explanation
+// for display, never arbitrary command output. This decision grants no execution authority.
+const STEP_WORDS: ReadonlySet<string> = new Set([
+  ...Object.values(STEP_PROTECTION),
+  ...Array.from(WINDOWS_STEP_REFUSALS.keys(), windowsStepRefusal),
+]);
+
+export function closedWindowsStepIssue(detail: unknown): string | undefined {
+  if (typeof detail !== "string" || detail.length > 512) return undefined;
+  const text = detail.replace(/^isolation unavailable: /u, "");
+  if (STEP_WORDS.has(text)) return text;
+  const match = /\(([0-9]{1,5})\)$/u.exec(text);
+  if (match === null) return undefined;
+  const code = Number(match[1]);
+  return code <= 65535 && text === windowsStepRefusal(code) ? text : undefined;
 }

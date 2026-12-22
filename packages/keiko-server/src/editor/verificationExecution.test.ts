@@ -30,6 +30,8 @@ import {
   scriptTableDigest,
 } from "@oscharko-dev/keiko-verification";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import * as tools from "@oscharko-dev/keiko-tools";
+import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { WindowsStepSupervisor } from "@oscharko-dev/keiko-contracts";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -574,6 +576,73 @@ describe("planIsolationProbe (#4496)", () => {
     profile: String.raw`C:\Users\dev`,
     admitReadRoot: (directory) => directory,
   };
+
+  function targetProbeRefusal(code: number): Error {
+    if (code === 8) return new WindowsStepUnavailableError("node", "stopped-before-start", 8);
+    const reason =
+      code === 7
+        ? "a directory the step needs is missing or is a link"
+        : code === 3
+          ? "Windows could not start the protected process"
+          : "the supervisor refused the launch (99)";
+    return new tools.CommandDeniedError(
+      "Windows execution isolation refused the step: " + reason,
+      "node",
+    );
+  }
+
+  it.each([3, 7, 8, 99])(
+    "preserves the Workbench target probe refusal %i without running a step",
+    async (code) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const refusal = targetProbeRefusal(code);
+      const command = vi.spyOn(tools, "runCommand").mockRejectedValue(refusal);
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-")));
+      const selected = vi.fn();
+      try {
+        const scripts = { typecheck: "tsc" };
+        await writeFile(
+          join(root, "package.json"),
+          JSON.stringify({ name: "fixture", scripts, dependencies: { "left-pad": "1.0.0" } }),
+        );
+        const workspace = detectWorkspaceAt(root);
+        const plan = buildVerificationPlan(workspace, detectScripts(workspace), {
+          only: ["typecheck"],
+        });
+        const { report } = await executeVerificationEnforced({
+          plan,
+          workspace,
+          signal: new AbortController().signal,
+          dependencyBootstrap: "auto",
+          approvedScriptsDigest: scriptTableDigest(scripts),
+          windowsWorkbenchHost: () => code !== 8,
+          onWindowsWorkbenchHost: selected,
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            installed: NONE,
+            durationMs: 0,
+            windowsStep: {
+              supervisor: STEP_SUPERVISOR,
+              probeWorkbench: () => Promise.resolve("started" as const),
+            },
+          },
+        });
+        expect(command).toHaveBeenCalledOnce();
+        expect(selected).not.toHaveBeenCalled();
+        expect(report.overallStatus).toBe("failed");
+        expect(report.results[0]?.status).toBe(code === 8 ? "denied" : "skipped");
+        if (code === 8) expect(report.results[0]?.detail).toBe(refusal.message);
+        expect(report.dependencies).toMatchObject({
+          state: code === 8 ? "refused" : "failed",
+          detail: refusal.message,
+        });
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("keeps a served Docker on Windows even when the supervisor is available", () => {
     expect(

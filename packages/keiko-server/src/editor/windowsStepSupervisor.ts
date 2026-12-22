@@ -617,7 +617,11 @@ function bindVerifiedCopy(
       drives.activityLog.write(
         activityLogEvent(
           WINDOWS_STEP_REFUSED_OPERATION,
-          { correlationId: drives.correlationId ?? UNKNOWN_CORRELATION_ID },
+          {
+            level: "warn",
+            errorKind: "unavailable",
+            correlationId: drives.correlationId ?? UNKNOWN_CORRELATION_ID,
+          },
           { phase: launched ? "after-launch" : "before-launch", refusalCode: code },
         ),
       );

@@ -1,3 +1,4 @@
+import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
@@ -2988,6 +2989,59 @@ describe("production managed worktree tools", () => {
       },
     });
   });
+
+  it.each([
+    [
+      new WindowsStepUnavailableError("node", "stopped-before-start", 8).message,
+      "outside Program Files",
+      "isolation-unavailable",
+    ],
+    [
+      "Windows execution isolation refused the step: Windows could not start the protected process",
+      "Windows could not start the protected process",
+      "not-run",
+    ],
+    [
+      "Windows execution isolation refused the step: a directory the step needs is missing or is a link",
+      "missing or is a link",
+      "not-run",
+    ],
+    [
+      "Windows execution isolation refused the step: the supervisor refused the launch (99)",
+      "refused the launch (99)",
+      "not-run",
+    ],
+    ["the user profile folder is unknown", "profile folder is unknown", "not-run"],
+  ] as const)(
+    "names a Windows step refusal in the model and tool row (%s)",
+    async (detail, cause, outcome) => {
+      const log: ServerLogEvent[] = [];
+      const [template] = failedVerificationReport().results;
+      if (template === undefined) throw new TypeError("fixture result missing");
+      const facade = verificationFacade({
+        toolProfile: "direct",
+        runToReport: () =>
+          Promise.resolve({
+            ...verificationReport("denied"),
+            results: [{ ...template, status: "denied", exitCode: null, detail }],
+          }),
+        records: [],
+        log,
+      });
+
+      const result = await executeVerification(facade, "windows-step-refusal");
+      expect(result.status).toBe("failed");
+      expect(result.status === "failed" && result.detail).toContain(cause);
+      const presentation = codingToolVerificationPresentation(result);
+      expect(presentation.verificationOutcome).toBe(outcome);
+      expect(presentation.errorText?.text).toContain(cause);
+      expect(presentation.errorText?.truncated).toBe(false);
+      expect(log).toContainEqual(
+        expect.objectContaining({ op: "coding-runtime.verification", errorKind: "unavailable" }),
+      );
+      expect(JSON.stringify(log)).not.toContain(cause);
+    },
+  );
 
   // Every closed reason for a step that never ran, named to the model and in the activity log
   // (PR #3452 review).

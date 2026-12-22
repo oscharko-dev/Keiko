@@ -1668,7 +1668,9 @@ do.
 
 ## Confined Windows verification steps and the step Node.js
 
-`editor.verification.windows-step-refused` records a closed refusal code and phase. Code zero
+`editor.verification.windows-step-refused` records a warning with the closed refusal code
+and launch phase. Only a complete, first-frame technical refusal with a clean channel and
+the expected exit can select the authorized host path. Code zero
 with `before-launch` records host refusal or loss of the supervisor before START. A missing
 acknowledgement after START does not establish a refusal.
 

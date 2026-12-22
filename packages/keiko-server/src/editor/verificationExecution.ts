@@ -19,7 +19,8 @@ import {
   resolveLocalDockerEndpoint,
   LocalDockerEndpointUnavailableError,
 } from "@oscharko-dev/keiko-sandbox";
-import { runCommand } from "@oscharko-dev/keiko-tools";
+import { CommandDeniedError, runCommand } from "@oscharko-dev/keiko-tools";
+import { closedWindowsStepIssue } from "@oscharko-dev/keiko-tools/internal/exec";
 import { detectContainerEngines } from "../runtime/containerEngineDetector.js";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
@@ -609,10 +610,11 @@ function targetedProjectFailureHandler(
 }
 
 function verificationRuntimeTargetResolver(
-  args: ExecuteVerificationArgs,
+  run: StepNodeRun,
   windowsStepSupervisor: VerificationDeps["windowsStepSupervisor"],
   sandboxAvailability: VerificationDeps["sandboxAvailability"],
 ): NonNullable<VerificationDeps["resolveDependencyInstallTarget"]> {
+  const { args } = run;
   return async () => {
     try {
       const target = await resolveVerificationRuntimeTarget({
@@ -633,6 +635,13 @@ function verificationRuntimeTargetResolver(
       workspaceAdmission(args, "runtime-target", "measured", target.runtimeIdentitySha256);
       return target;
     } catch (error) {
+      if (
+        windowsStepSupervisor &&
+        error instanceof CommandDeniedError &&
+        closedWindowsStepIssue(error.message) !== undefined
+      ) {
+        run.targetRefusal = error.message;
+      }
       workspaceAdmission(args, "runtime-target", "refused");
       throw error;
     }
@@ -931,12 +940,29 @@ async function disposeStepNode(
 }
 
 interface StepNodeRun {
+  targetRefusal?: string | undefined;
   workbench: WorkbenchBackend;
   readonly args: ExecuteVerificationArgs;
   readonly timed: TimedNetworkIsolationProbe;
   readonly resolvedStep: ResolvedWindowsStep | undefined;
   readonly stepNode: PrivateSupervisor;
   readonly activityLog: ServerLogSink;
+}
+
+// The generic installer groups probe failures. Retain the checked Windows reason only
+// for this attempt and only if the probe actually stopped this bootstrap.
+function withTargetRefusal(run: StepNodeRun, report: VerificationReport): VerificationReport {
+  const { dependencies } = report;
+  if (run.workbench !== "probed" || run.targetRefusal === undefined || !dependencies) return report;
+  if (dependencies.state !== "failed" && dependencies.refusalReason !== "install-target-invalid")
+    return report;
+  const detail = run.targetRefusal;
+  // The verifier mirrors an isolation refusal on each unstarted step. Preserve
+  // its denial prefix so the Workbench still blocks the run on the same rule.
+  const results = report.results.map((step) =>
+    step.status === "denied" && step.detail === dependencies.detail ? { ...step, detail } : step,
+  );
+  return { ...report, results, dependencies: { ...dependencies, detail } };
 }
 
 async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificationResult> {
@@ -952,7 +978,7 @@ async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificatio
   const deps = verificationDeps(run, probe, stepCopy);
   const { report, cleanup } = await runInStepCopy(args.plan, deps, stepCopy);
   return {
-    report,
+    report: withTargetRefusal(run, report),
     probe: run.workbench === "host" ? hostProbe : probe,
     probeDurationMs,
     ...windowsExecutionFields((windowsStep ?? resolvedStep)?.attestation, cleanup),
@@ -1081,7 +1107,7 @@ function executionPolicy(
     ...lateWorkbenchPolicy(run),
     networkEnforcement: VERIFICATION_NETWORK_ENFORCEMENT,
     resolveDependencyInstallTarget: verificationRuntimeTargetResolver(
-      run.args,
+      run,
       supervisor,
       runDeps.sandboxAvailability,
     ),

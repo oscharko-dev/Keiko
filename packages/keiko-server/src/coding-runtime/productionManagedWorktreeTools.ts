@@ -130,6 +130,7 @@ import {
 } from "./codingRepositorySearchHandler.js";
 import { detectWorkspaceAt, readWorkspaceFile } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import { closedWindowsStepIssue } from "@oscharko-dev/keiko-tools/internal/exec";
 import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
 import type {
   RepositorySemanticSearchLease,
@@ -2383,7 +2384,15 @@ function notRunSteps(report: VerificationReport): readonly VerificationNotRunSte
   return report.results
     .filter((result) => NOT_RUN_STATUSES.has(result.status))
     .slice(0, NOT_RUN_STEP_LIMIT)
-    .map((result) => ({ kind: result.kind, reason: notRunReason(result, dependencies) }));
+    .map((result) => {
+      const windowsIssue =
+        result.status === "denied" ? closedWindowsStepIssue(result.detail) : undefined;
+      return {
+        kind: result.kind,
+        reason: notRunReason(result, dependencies),
+        ...(windowsIssue === undefined ? {} : { windowsIssue }),
+      };
+    });
 }
 
 // The governed verifier's container cannot install for this host without replacing the native
@@ -2500,7 +2509,8 @@ function verificationNotRunErrorKind(
 ): ActivityLogErrorKind {
   if (steps.some((step) => step.reason === "cancelled")) return "cancelled";
   if (steps.some((step) => step.reason === "isolation-unavailable")) return "unavailable";
-  if (steps.some((step) => step.reason === "denied")) return "authority-denied";
+  if (steps.some((step) => step.reason === "denied" && step.windowsIssue === undefined))
+    return "authority-denied";
   return "unavailable";
 }
 

@@ -1755,16 +1755,87 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
   );
 
   it.each([
-    [8, false],
+    [2, /Job Object/u],
+    [8, /outside Program Files/u],
+    [14, /AppContainer profile/u],
+    [18, /signed-in desktop session/u],
+  ] as const)(
+    "identifies a complete Windows setup refusal %i before PREPARED",
+    async (code, cause) => {
+      const h = harness();
+      const run = runCommand(input(new AbortController().signal), h.deps);
+      h.child.emit("spawn");
+      answers(h.child).end(refused(code));
+      await settled();
+      h.child.emit("close", 1, null);
+      await expect(run).rejects.toMatchObject({
+        name: "WindowsStepUnavailableError",
+        reason: "stopped-before-start",
+      });
+      await expect(run).rejects.toThrow(cause);
+      expect(h.refusals).toEqual([{ code, launched: false }]);
+      expect(h.released()).toBe(1);
+    },
+  );
+
+  it("requires the exact protocol marker on a setup refusal", async () => {
+    const h = harness();
+    const run = runCommand(input(new AbortController().signal), h.deps);
+    h.child.emit("spawn");
+    const invalid = refused(2);
+    invalid.writeUInt8(0xcb, 0);
+    answers(h.child).end(invalid);
+    await settled();
+    h.child.emit("close", 1, null);
+    await expect(run).rejects.not.toBeInstanceOf(CommandDeniedError);
+    expect(h.refusals).toEqual([]);
+    expect(h.released()).toBe(1);
+  });
+
+  it.each(["prepared", "pipe-error", "open", "success", "wrong-exit"])(
+    "keeps incomplete or contradictory setup evidence closed (%s)",
+    async (variant) => {
+      const h = harness();
+      const run = runCommand(input(new AbortController().signal), h.deps);
+      h.child.emit("spawn");
+      const reply = answers(h.child);
+      if (variant === "pipe-error") reply.emit("error", new Error("pipe failure"));
+      reply.write(variant === "prepared" ? Buffer.concat([PREPARED, refused(2)]) : refused(2));
+      if (variant !== "open") reply.end();
+      await settled();
+      const exit = variant === "success" ? 0 : variant === "wrong-exit" ? 2 : 1;
+      h.child.emit("close", exit, null);
+      await expect(run).rejects.toMatchObject({ name: "CommandDeniedError" });
+      expect(h.released()).toBe(1);
+    },
+  );
+
+  it.each([
+    [0, false],
+    [1, false],
+    [3, false],
+    [4, false],
+    [5, false],
+    [6, false],
+    [7, false],
+    [9, false],
+    [10, false],
+    [11, false],
     [12, false],
-    [18, false],
+    [13, false],
+    [15, false],
+    [16, false],
+    [17, false],
     [19, false],
     [20, false],
-    [7, false],
     [99, false],
+    [2, true],
+    [3, true],
     [8, true],
+    [14, true],
+    [18, true],
   ] as const)(
-    "keeps supervisor refusal %i terminal regardless of START (authorized %s)",
+    "keeps protected, unknown or ambiguous supervisor refusal %i terminal (authorized %s)",
     async (code, authorized) => {
       const h = harness();
       const run = runCommand(input(new AbortController().signal), h.deps);
