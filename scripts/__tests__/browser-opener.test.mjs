@@ -163,7 +163,20 @@ describe("openPairedUrl", () => {
     });
     await expect(
       openPairedUrl(URL_WITH_PAIRING, { directory, security, platform, open }),
-    ).rejects.toThrow("the browser opener failed");
+    ).rejects.toMatchObject({ failure, message: "the browser opener failed" });
     expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("reports the second opener where both of them fail", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const answers = ["the browser opener ended with 1", "the browser opener ended with 2"];
+    const open = vi.fn(async () => {
+      throw Object.assign(new Error(answers[open.mock.calls.length - 1]), { failure: "exit" });
+    });
+    await expect(
+      openPairedUrl(URL_WITH_PAIRING, { directory, security, platform: "darwin", open }),
+    ).rejects.toMatchObject({ failure: "exit", message: answers[1] });
+    expect(open).toHaveBeenCalledTimes(2);
+    log.mockRestore();
   });
 });

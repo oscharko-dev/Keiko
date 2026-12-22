@@ -431,8 +431,6 @@ export const EN_MESSAGES = {
   "command.toggleTheme": "Toggle light / dark theme",
   "command.undoLabelled": "Undo: {label}",
 
-  // #3591: gateway failures on the desktop chat surfaces (format-error.ts). A slow gateway is not a
-  // broken gateway, and neither text blames the size of the request.
   "chat.modelSelectionUnavailable":
     "The selected model is temporarily unavailable. Choose another available model or wait for it to recover.",
   "chat.error.modelNotReady.action": "Open model verification",

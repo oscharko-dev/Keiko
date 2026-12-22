@@ -3186,6 +3186,8 @@
     "keiko-ui/app/components/desktop/figma-view-drag",
     "keiko-ui/app/components/desktop/format-error",
     "keiko-ui/app/components/desktop/format-error-i18n",
+    "keiko-ui/app/components/desktop/format-error-i18n.de",
+    "keiko-ui/app/components/desktop/format-error-i18n.en",
     "keiko-ui/app/components/desktop/github-result-view",
     "keiko-ui/app/components/desktop/grounded-retrieval-i18n",
     "keiko-ui/app/components/desktop/hooks/abortable-sleep",

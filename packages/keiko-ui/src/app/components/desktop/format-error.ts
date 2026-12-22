@@ -143,7 +143,7 @@ function isClarificationNeeded(code: string | undefined): boolean {
 // stream that started and then went silent. Shown for every GATEWAY_TIMEOUT regardless of the
 // raw provider message, so the customer-facing text is consistent and never blames prompt size.
 // An exhausted output budget (a reasoning model spending it before any content) gets the same
-// treatment; both texts live in `format-error-i18n.ts` (`chat.error.gateway*`), mirroring the Coding
+// treatment; both texts live in the `format-error-i18n` catalogs (`chat.error.gateway*`), mirroring the Coding
 // Workbench's `codingWorkbench.event.turnFailure.output-exhausted` copy.
 interface GatewayErrorKeys {
   readonly title: ErrorTextKey;
