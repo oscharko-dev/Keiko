@@ -66,6 +66,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import {
+  describeError,
   emitServerDiagnostic,
   type ServerDiagnosticSink,
   type ServerDiagnosticSummary,
@@ -1123,8 +1124,20 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
     for (const [listener, write] of recipients) {
       try {
         write?.(progress);
-      } catch {
+      } catch (error) {
         this.subscribers.delete(listener);
+        // Progress lives outside the feed. Recording a history drop would notify it again.
+        const { errorClass, frames, causeChain } = describeError(error);
+        emitServerDiagnostic(this.diagnostics, {
+          correlationId: correlationIdOrUnknown(progress.runId),
+          timestamp: instant(this.now()),
+          operation: "coding-runtime.safe-activity",
+          source: "coding-runtime.progress-subscriber",
+          errorClass,
+          frames,
+          causeChain,
+          message: "safe-activity-dropped-subscriber-rejected",
+        });
       }
     }
     if (this.subscribers.size === 0) this.subscriberRunId = undefined;

@@ -96,10 +96,12 @@ function firstTurnToolStates(
 // #4491: a user message Keiko dispatched itself keeps its closed origin in the feed; the person's
 // own message never carries one, and an origin on an assistant message is refused.
 describe("coding safe-activity projection: the origin of a user message", () => {
-  function openProjection(): ReturnType<typeof createCodingSafeActivityProjection> {
+  function openProjection(
+    record: (event: ServerDiagnosticRecord) => void = () => undefined,
+  ): ReturnType<typeof createCodingSafeActivityProjection> {
     const projection = createCodingSafeActivityProjection({
       now: () => 1_721_323_200_000,
-      diagnostics: { record: (): void => undefined },
+      diagnostics: { record },
     });
     projection.open({
       runId: RUN_ID,
@@ -109,6 +111,31 @@ describe("coding safe-activity projection: the origin of a user message", () => 
     });
     return projection;
   }
+
+  it("reports a broken progress subscriber once without interrupting or changing history", () => {
+    const record = vi.fn();
+    const projection = openProjection(record);
+    const healthy = vi.fn();
+    const before = projection.currentContent();
+    projection.subscribeContent(vi.fn(), () => {
+      throw new Error("private-progress-body");
+    });
+    projection.subscribeContent(vi.fn(), healthy);
+    const step = projection.beginModelStep?.(RUN_ID);
+    step?.write({ step: 1, chars: 4 });
+    step?.write({ step: 1, chars: 8 });
+    expect(healthy).toHaveBeenCalledTimes(2);
+    expect(projection.currentContent()).toEqual(before);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        correlationId: RUN_ID,
+        operation: "coding-runtime.safe-activity",
+        source: "coding-runtime.progress-subscriber",
+        errorClass: "Error",
+      }),
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain("private-progress-body");
+  });
 
   it("starts a subscriber attached during progress delivery on the next frame", () => {
     const projection = openProjection();
