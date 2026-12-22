@@ -34,6 +34,12 @@ function answers() {
   };
 }
 
+const spec = { name: "@oscharko-dev/keiko", version: "1.7.2" };
+
+function npm(publishedAt = "2026-12-21T13:55:00.000Z") {
+  return () => ({ status: 0, stdout: JSON.stringify({ "1.7.1": now, "1.7.2": publishedAt }) });
+}
+
 function gh(table) {
   return (args) => {
     const path = args.find((arg) => arg.startsWith("repos/"));
@@ -45,7 +51,7 @@ function gh(table) {
 
 describe("report-release-timing", () => {
   it("names the minutes from merge to npm and of every phase", () => {
-    expect(releaseTiming({ env, now, runGh: gh(answers()) }).line).toBe(
+    expect(releaseTiming({ env, now, runGh: gh(answers()), runNpm: npm(), spec }).line).toBe(
       "Release timing of v1.7.2: 92 min from merge to npm (merge to tag build 2, tag build 33, " +
         "tag build to publish 14, publish until npm serves it 43).",
     );
@@ -59,16 +65,35 @@ describe("report-release-timing", () => {
     ["an unreadable clock", {}, "later", /no usable start and end/u],
   ])("reports no number for %s", (_label, change, end, message) => {
     expect(() =>
-      releaseTiming({ env: { ...env, ...change }, now: end, runGh: gh(answers()) }),
+      releaseTiming({
+        env: { ...env, ...change },
+        now: end,
+        runGh: gh(answers()),
+        runNpm: npm(),
+        spec,
+      }),
     ).toThrow(message);
   });
 
   it("reports no number for a run without times or a failed read", () => {
     const table = answers();
     table[`repos/${REPOSITORY}/actions/runs/50807082260`] = {};
-    expect(() => releaseTiming({ env, now, runGh: gh(table) })).toThrow(/no usable start and end/u);
+    expect(() => releaseTiming({ env, now, runGh: gh(table), runNpm: npm(), spec })).toThrow(
+      /no usable start and end/u,
+    );
     table[`repos/${REPOSITORY}/actions/runs/50807082260`] = undefined;
-    expect(() => releaseTiming({ env, now, runGh: gh(table) })).toThrow(/stable tag build/u);
+    expect(() => releaseTiming({ env, now, runGh: gh(table), runNpm: npm(), spec })).toThrow(
+      /stable tag build/u,
+    );
+  });
+
+  // An owner may dispatch the publish again after a failure; it then skips what npm already holds.
+  it.each([
+    ["published by an earlier run", npm("2026-12-21T13:50:00.000Z"), /not published by this run/u],
+    ["npm cannot date", npm(null), /not published by this run/u],
+    ["of a failed lookup", () => ({ status: 1, stdout: "" }), /did not say when/u],
+  ])("reports no number for a version %s", (_label, runNpm, message) => {
+    expect(() => releaseTiming({ env, now, runGh: gh(answers()), runNpm, spec })).toThrow(message);
   });
 
   it("runs last in the publish job, after npm serves the version, and cannot fail the release", () => {

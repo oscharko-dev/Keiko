@@ -1,12 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { URL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 
 import { main, staleBaseProblem } from "../check-pull-request-base.mjs";
 
 const REPOSITORY = "owner/repo";
 const HEAD = "a".repeat(40);
+const BRANCH = "fix/a&b";
 const BEFORE = "2026-12-22T03:00:00Z";
 const CHANGED = "2026-12-22T03:10:00Z";
 const AFTER = "2026-12-22T03:20:00Z";
@@ -15,7 +18,11 @@ function edit(overrides = {}) {
   return {
     action: "edited",
     changes: { body: { from: "old" } },
-    pull_request: { number: 7, head: { sha: HEAD }, base: { ref: "dev" } },
+    pull_request: {
+      number: 7,
+      head: { ref: BRANCH, repo: { full_name: REPOSITORY }, sha: HEAD },
+      base: { ref: "dev" },
+    },
     ...overrides,
   };
 }
@@ -24,13 +31,25 @@ function baseChange(event = "base_ref_changed", createdAt = CHANGED) {
   return { event, created_at: createdAt };
 }
 
-/** Answers the two lookups the check makes and records every requested path. */
+/** A CI run of the pull request's own branch, as GitHub lists it. */
+function ciRun(createdAt, branch = BRANCH, repository = REPOSITORY) {
+  return {
+    created_at: createdAt,
+    head_branch: branch,
+    head_repository: { full_name: repository },
+  };
+}
+
+const OWN_PULL = { number: 7, closed_at: null };
+const PULLS_PATH = "repos/owner/repo/pulls?state=all&head=owner%3Afix%2Fa%26b&per_page=100";
+
+/** Answers the lookups the check makes and records every requested path. */
 function github({
   base = "dev",
   events = [],
-  runs = [{ created_at: BEFORE }],
+  runs = [ciRun(BEFORE)],
   pages,
-  pulls = [{ number: 7, head: { sha: HEAD } }],
+  pulls = [OWN_PULL],
 } = {}) {
   const paths = [];
   const runGh = (args) => {
@@ -39,7 +58,7 @@ function github({
     if (path === "repos/owner/repo/pulls/7") {
       return { status: 0, stdout: JSON.stringify({ base: { ref: base } }) };
     }
-    if (path === `repos/owner/repo/commits/${HEAD}/pulls?per_page=100`) {
+    if (path === PULLS_PATH) {
       return { status: 0, stdout: JSON.stringify(pulls) };
     }
     const page = Number(new globalThis.URLSearchParams(path.split("?")[1]).get("page") ?? "1");
@@ -80,7 +99,7 @@ describe("staleBaseProblem", () => {
   });
 
   it("refuses the base change itself, also beside a changed text", () => {
-    const { runGh } = github({ runs: [{ created_at: AFTER }] });
+    const { runGh } = github({ runs: [ciRun(AFTER)] });
     const changes = { base: { ref: { from: "dev" } }, title: { from: "old" } };
     expect(staleBaseProblem(edit({ changes }), REPOSITORY, runGh)).toContain(
       "Push a commit, or close and reopen",
@@ -99,37 +118,73 @@ describe("staleBaseProblem", () => {
       const events = [baseChange(event)];
       const verdict = (runs) =>
         staleBaseProblem(edit(), REPOSITORY, github({ events, runs }).runGh) === undefined;
-      expect(verdict([{ created_at: BEFORE }])).toBe(false);
+      expect(verdict([ciRun(BEFORE)])).toBe(false);
       expect(verdict([])).toBe(false);
-      expect(verdict([{ created_at: CHANGED }])).toBe(false);
-      expect(verdict([{ created_at: BEFORE }, { created_at: AFTER }])).toBe(true);
+      expect(verdict([ciRun(CHANGED)])).toBe(false);
+      expect(verdict([ciRun(BEFORE), ciRun(AFTER)])).toBe(true);
+      // The same commit on another branch, or on the same branch name of a fork.
+      expect(verdict([ciRun(AFTER, "other")])).toBe(false);
+      expect(verdict([ciRun(AFTER, BRANCH, "fork/repo")])).toBe(false);
     },
   );
 
-  // GitHub files the CI run of every pull request on one head under the same commit.
-  it("takes no CI run for its own while another pull request has the same head", () => {
-    const answers = { events: [baseChange()], runs: [{ created_at: AFTER }] };
-    const verdict = (pulls) =>
-      staleBaseProblem(edit(), REPOSITORY, github({ ...answers, pulls }).runGh);
-    const own = { number: 7, head: { sha: HEAD } };
-    expect(verdict([own, { number: 8, head: { sha: "b".repeat(40) } }])).toBeUndefined();
-    expect(verdict([own, { number: 8, state: "closed", head: { sha: HEAD } }])).toContain(
-      "another pull request has the same head",
+  it("takes no CI run for its own that another pull request of the branch may have started", () => {
+    const answers = { events: [baseChange()], runs: [ciRun(AFTER)] };
+    const verdict = (other) =>
+      staleBaseProblem(
+        edit(),
+        REPOSITORY,
+        github({ ...answers, pulls: [OWN_PULL, { number: 8, ...other }] }).runGh,
+      );
+    expect(verdict({ closed_at: BEFORE })).toBeUndefined();
+    for (const closedAt of [null, AFTER]) {
+      expect(verdict({ closed_at: closedAt })).toContain(
+        "another pull request uses the same branch",
+      );
+    }
+    const full = Array.from({ length: 100 }, () => ({ number: 8, closed_at: BEFORE }));
+    expect(() =>
+      staleBaseProblem(edit(), REPOSITORY, github({ ...answers, pulls: full }).runGh),
+    ).toThrow("too many pull requests");
+  });
+
+  it.each(["reopened", "ready_for_review"])(
+    "accepts %s after the base change by itself, because it started CI for this pull request",
+    (event) => {
+      const verdict = (createdAt) =>
+        staleBaseProblem(
+          edit(),
+          REPOSITORY,
+          github({ events: [baseChange(), { event, created_at: createdAt }], runs: [] }).runGh,
+        );
+      expect(verdict(AFTER)).toBeUndefined();
+      expect(verdict(CHANGED)).toBeDefined();
+      expect(verdict(BEFORE)).toBeDefined();
+    },
+  );
+
+  it("starts CI for every event it counts as a start", () => {
+    const ci = parse(
+      readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"),
+    );
+    expect(ci.on.pull_request.types).toEqual(
+      expect.arrayContaining(["reopened", "ready_for_review", "synchronize", "opened"]),
     );
   });
 
   it("judges the newest of several base changes", () => {
     const events = [baseChange("base_ref_changed", AFTER), baseChange("base_ref_changed", BEFORE)];
-    const { runGh } = github({ events, runs: [{ created_at: CHANGED }] });
+    const { runGh } = github({ events, runs: [ciRun(CHANGED)] });
     expect(staleBaseProblem(edit(), REPOSITORY, runGh)).toBeDefined();
   });
 
-  it("asks only for the pull-request runs of this head", () => {
-    const { paths, runGh } = github({ events: [baseChange()] });
+  it("asks only for the pull-request runs of this head and the pull requests of its branch", () => {
+    const { paths, runGh } = github({ events: [baseChange()], runs: [ciRun(AFTER)] });
     staleBaseProblem(edit(), REPOSITORY, runGh);
-    expect(paths.at(-1)).toBe(
+    expect(paths.slice(1)).toEqual([
       `repos/owner/repo/actions/workflows/ci.yml/runs?head_sha=${HEAD}&event=pull_request&per_page=100`,
-    );
+      PULLS_PATH,
+    ]);
   });
 
   it("reads a base change behind the first page and refuses an endless list", () => {
@@ -159,12 +214,26 @@ describe("staleBaseProblem", () => {
   it.each([
     ["an event list that is no list", { events: {} }],
     ["a base change without a time", { events: [{ event: "base_ref_changed" }] }],
-    ["a pull list that is no list", { events: [baseChange()], pulls: {} }],
+    ["a pull list that is no list", { events: [baseChange()], runs: [ciRun(AFTER)], pulls: {} }],
+    [
+      "a pull request without a closing time",
+      { events: [baseChange()], runs: [ciRun(AFTER)], pulls: [{ number: 8 }] },
+    ],
     ["a run list that is no list", { events: [baseChange()], runs: null }],
-    ["a run without a time", { events: [baseChange()], runs: [{}] }],
+    ["a run without a time", { events: [baseChange()], runs: [ciRun(undefined)] }],
   ])("throws on %s", (_description, answers) => {
     expect(() => staleBaseProblem(edit(), REPOSITORY, github(answers).runGh)).toThrow();
   });
+});
+
+it("fails closed when the head repository is gone and a base change must be judged", () => {
+  const gone = edit({
+    pull_request: { number: 7, head: { ref: BRANCH, repo: null, sha: HEAD }, base: { ref: "dev" } },
+  });
+  expect(staleBaseProblem(gone, REPOSITORY, github().runGh)).toBeUndefined();
+  expect(() =>
+    staleBaseProblem(gone, REPOSITORY, github({ events: [baseChange()] }).runGh),
+  ).toThrow("no usable head branch");
 });
 
 describe("main", () => {

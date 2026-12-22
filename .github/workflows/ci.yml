@@ -743,8 +743,8 @@ jobs:
           # Unchanged from the serial job: package tests read real repository history.
           fetch-depth: 0
           persist-credentials: false
-          # PR/push runs use their immutable commit. Manual Sonar runs bind this producer to `dev`
-          # so its coverage cannot be mixed with a scanner checkout from another revision.
+          # Every run, a dispatched one included, measures its own immutable commit, so its coverage
+          # cannot be mixed with a checkout of another revision.
           ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -873,8 +873,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          # PR/push runs use their immutable commit. Manual Sonar runs bind this producer to `dev`
-          # so its coverage cannot be mixed with a scanner checkout from another revision.
+          # Every run, a dispatched one included, measures its own immutable commit, so its coverage
+          # cannot be mixed with a checkout of another revision.
           ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -960,8 +960,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          # PR/push runs use their immutable commit. Manual Sonar runs bind this producer to `dev`
-          # so its coverage cannot be mixed with a scanner checkout from another revision.
+          # Every run, a dispatched one included, measures its own immutable commit, so its coverage
+          # cannot be mixed with a checkout of another revision.
           ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

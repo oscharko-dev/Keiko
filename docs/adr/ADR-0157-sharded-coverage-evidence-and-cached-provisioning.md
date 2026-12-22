@@ -250,7 +250,7 @@ need re-verifying — which is the documented, intended failure mode, not a regr
 
 Serializing the scan (D5, 2026-10-03) costs waiting, not evidence. The run whose `coverage-sonar`
 queues second reports up to one scan (about ten minutes) later. Since 2026-12-22 an edit starts no CI
-run and no scan, so only the runs of two heads can still meet here.
+run and no scan, so two scans meet here only when a push or a reopen replaces a run that is scanning.
 
 ## Alternatives rejected
 

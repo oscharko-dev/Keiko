@@ -6,10 +6,12 @@
 // It decides nothing: the package is already published when it runs, and the step may fail without
 // failing the release.
 
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readFound } from "./lib/github-api.mjs";
+import { spawnHostExecutable } from "./lib/host-command.mjs";
 import { runReleaseAutomationCli } from "./lib/release-automation-cli.mjs";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
@@ -37,18 +39,33 @@ function requireFirstAttempt(env) {
     throw new Error("only the first attempt of a publish is a measurement");
 }
 
+/** GitHub writes the squash commit at the merge, so its committer date is the merge time. */
+function mergeTime(runGh, repository, sha) {
+  return readFound(runGh, `repos/${repository}/commits/${sha}`, "the release commit")?.commit
+    ?.committer?.date;
+}
+
+/** A repeated publish run finds the version on npm and skips it, so its minutes measure no publish. */
+function requireOwnPublish(runNpm, spec, startedAt) {
+  const { name, version } = spec;
+  const result = runNpm(["view", name, "time", "--json", "--prefer-online"]);
+  if (result?.status !== 0) throw new Error("npm did not say when the version was published");
+  const publishedAt = Date.parse(JSON.parse(String(result.stdout))?.[version]);
+  if (!(publishedAt >= Date.parse(startedAt)))
+    throw new Error("the version was not published by this run");
+}
+
 /** Returns the report line; `now` is the moment npm was seen to serve the version. */
-export function releaseTiming({ env, now, runGh }) {
+export function releaseTiming({ env, now, runGh, runNpm, spec }) {
   requireFirstAttempt(env);
   const repository = env.GITHUB_REPOSITORY;
   const sha = requireMatch(env.GITHUB_SHA, COMMIT_SHA, "the release commit");
   const readRun = (id, label) =>
     readFound(runGh, `repos/${repository}/actions/runs/${requireMatch(id, RUN_ID, label)}`, label);
-  // GitHub writes the squash commit at the merge, so its committer date is the merge time.
-  const merged = readFound(runGh, `repos/${repository}/commits/${sha}`, "the release commit")
-    ?.commit?.committer?.date;
+  const merged = mergeTime(runGh, repository, sha);
   const build = readRun(env.PORTABLE_ASSETS_RUN_ID, "the stable tag build");
   const publish = readRun(env.GITHUB_RUN_ID, "the publish run");
+  requireOwnPublish(runNpm, spec, publish?.created_at);
   const phases = [
     ["merge to tag build", merged, build?.created_at],
     ["tag build", build?.created_at, build?.updated_at],
@@ -63,6 +80,12 @@ export function releaseTiming({ env, now, runGh }) {
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   process.exitCode = runReleaseAutomationCli("report-release-timing", ({ env, runGh }) =>
-    releaseTiming({ env, now: new Date().toISOString(), runGh }),
+    releaseTiming({
+      env,
+      now: new Date().toISOString(),
+      runGh,
+      runNpm: (args) => spawnHostExecutable("npm", args, { env }),
+      spec: JSON.parse(readFileSync("package.json", "utf8")),
+    }),
   );
 }

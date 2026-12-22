@@ -302,7 +302,11 @@ export function classifyRun(observation) {
   if (rejection !== undefined) return decisionFor(rejection.classification, rejection.reason, run);
   const decision = classifyJobs(run, observation);
   if (decision.classification !== INFRA || observation.isCurrent === true) return decision;
-  return decisionFor(SUPERSEDED, "a newer run, attempt or head replaced the judged one", decision);
+  return decisionFor(
+    SUPERSEDED,
+    "not confirmed as the current attempt of an open head or tag",
+    decision,
+  );
 }
 
 /**

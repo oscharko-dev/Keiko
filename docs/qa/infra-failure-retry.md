@@ -29,7 +29,9 @@ Both forms are read-only unless `--mode enforce` is passed explicitly; `dry-run`
 GITHUB_REPOSITORY=oscharko-dev/Keiko node scripts/check-infra-failure-signature.mjs --run-id 30157827347
 ```
 
-An offline bundle — the shape the committed fixtures use — classifies without any network access:
+An offline bundle — the shape the committed fixtures use — classifies without any network access. It
+must say with `"isCurrent": true` that the run was still the last word; without that field a run that
+qualifies is reported as `superseded`:
 
 ```bash
 node scripts/check-infra-failure-signature.mjs --input scripts/__tests__/fixtures/infra-failure-signature/infra-run-allowlisted.json
@@ -40,14 +42,14 @@ which defaults to `dry-run`; pick `enforce` only when the intent is to actually 
 
 ## Classification vocabulary
 
-| Classification      | Action    | Meaning                                                                                                     |
-| ------------------- | --------- | ----------------------------------------------------------------------------------------------------------- |
-| `infra`             | re-run    | Every failed job but the `ci` aggregate executed zero steps under a pinned signature, on an eligible lane   |
-| `genuine`           | no action | Another failed job executed a step, somebody cancelled the run or a job, or any malformed/unknown shape     |
-| `excluded-lane`     | no action | The workflow file path is not on `RERUN_ELIGIBLE_WORKFLOW_PATHS`, a dispatched run, or a dev portable build |
-| `already-attempted` | no action | The run is on its third attempt, or an attempt of it is still running                                       |
-| `superseded`        | no action | A closed or updated pull request, a newer run for the branch or tag, or a newer attempt                     |
-| `self-event`        | no action | The observer's own run                                                                                      |
+| Classification      | Action    | Meaning                                                                                                                            |
+| ------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `infra`             | re-run    | Every failed job but the `ci` aggregate executed zero steps under a pinned signature, on an eligible lane                          |
+| `genuine`           | no action | Another failed job executed a step, somebody cancelled the run or a job, or any malformed/unknown shape                            |
+| `excluded-lane`     | no action | The workflow file path is not on `RERUN_ELIGIBLE_WORKFLOW_PATHS`, a dispatched run, or a portable build that is no stable tag push |
+| `already-attempted` | no action | The run is on its third attempt, or an attempt of it is still running                                                              |
+| `superseded`        | no action | A closed or updated pull request, a newer run for the branch or tag, or a newer attempt                                            |
+| `self-event`        | no action | The observer's own run                                                                                                             |
 
 ## Observation window, 2026-07-20 → 2026-07-25
 

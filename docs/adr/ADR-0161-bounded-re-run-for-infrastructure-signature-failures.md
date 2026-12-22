@@ -109,7 +109,7 @@ pull-request, nightly and tag runs judge one committed tree. The first two are p
 arm64 job GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
 `portable-assets.yml` only the push of a stable tag (`vX.Y.Z`) qualifies; a dev rehearsal
 classifies `excluded-lane`. So does a dispatched run of every lane: it may carry other inputs, for
-example a published package from the live npm registry, and the person who started it is watching it. That build is re-run whole, never by its failed jobs, because its
+example a published package from the live npm registry, and the person who started it is watching it. The stable tag build is re-run whole, never by its failed jobs, because its
 npm root and its portable bundle must come from one attempt. That repeats the targets that had passed,
 the accepted price of the one-attempt rule. The tag build of 1.5.19 (run `50351243111`, 2026-12-18) lost
 its arm64 staging job to a missing runner; a person re-ran only the failed job, the

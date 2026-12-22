@@ -112,6 +112,8 @@ describe("action-advisory-watch", () => {
   it.each([
     ["an unreadable range", [{ vulnerable_version_range: "all before the fix" }]],
     ["two lines in one range", [{ vulnerable_version_range: "< 3.39.7, >= 4.0.0, < 4.39.7" }]],
+    ["two upper bounds", [{ vulnerable_version_range: "< 3.39.7, < 4.39.7" }]],
+    ["two single versions", [{ vulnerable_version_range: "= 4.39.5, = 4.39.6" }]],
     ["no affected versions at all", []],
   ])("reports an advisory with %s, so a person judges it", async (_label, vulnerabilities) => {
     const { api } = advisoryApi({ repository: [codeqlAdvisory({ vulnerabilities })] });

@@ -47,14 +47,15 @@ async function advisoryList(api, path) {
 }
 
 /**
- * An unreadable range counts as affected, so a person looks instead of nobody. That includes a range
- * no version can satisfy, for example two release lines written as one list.
+ * An unreadable range counts as affected, so a person looks instead of nobody. GitHub writes one range
+ * as at most a lower and an upper bound; a list with two bounds of one kind describes two release
+ * lines, which semver would read as "all of them at once".
  */
 function covers(vulnerability, version) {
-  const range = semver.validRange(
-    String(vulnerability?.vulnerable_version_range ?? "").replaceAll(",", " "),
-  );
-  if (range === null || semver.minVersion(range) === null) return true;
+  const bounds = String(vulnerability?.vulnerable_version_range ?? "").split(",");
+  const kinds = bounds.map((bound) => /^\s*[<>]?/u.exec(bound)[0].trim());
+  const range = semver.validRange(bounds.join(" "));
+  if (range === null || new Set(kinds).size !== kinds.length) return true;
   return semver.satisfies(version, range);
 }
 
