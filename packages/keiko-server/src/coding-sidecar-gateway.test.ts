@@ -11274,6 +11274,7 @@ describe("direct Windows Workbench shell offers", () => {
   it.each([false, true])(
     "requires a shell for the armed Windows Build challenge with MCP %s",
     async (withMcp) => {
+      const sink = captureServerLog("warn");
       const readiness = createOpenCodeGatewayReadinessRegistry();
       readiness.bindWindowsShell?.(RUN);
       if (withMcp) readiness.bindMappedMcpTools?.(RUN, [["docs_lookup"]]);
@@ -11290,6 +11291,14 @@ describe("direct Windows Workbench shell offers", () => {
       expect(await pending).toBe(false);
       expect(readiness.isVerified(RUN)).toBe(false);
       expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+      expect(
+        sink.events.find((event) => event.op === "coding-sidecar.gateway.rejected")?.extra,
+      ).toMatchObject({
+        expectedToolCount: modelVisibleTools().length + 1 + (withMcp ? 1 : 0),
+        receivedToolCount: tools.length,
+        missingToolCount: 1,
+        unexpectedToolCount: 0,
+      });
       const complete = readiness.waitForObservedRequest(RUN, new AbortController().signal);
       expect(
         await send(deps, [...tools, ...SHELL], OPENCODE_RUNTIME_READINESS_PROMPT),

@@ -3685,12 +3685,14 @@ function toolNameSetDigest(names: readonly string[]): string {
 
 function toolContractMismatch(
   tools: readonly ToolDefinition[] | undefined,
-  profile: OpenCodeToolProfile,
-  requireShell = false,
+  binding: GatewayToolBinding,
 ): GatewayRejectionEvidence {
-  const expected = new Set<string>(openCodeVisibleToolNames(profile));
-  if (requireShell) expected.add("shell");
+  const expected = new Set<string>(openCodeVisibleToolNames(binding.toolProfile));
   const received = new Set(tools?.map((tool) => tool.name) ?? []);
+  // A selected server can expose a subset of its aliases. Count only those it offered.
+  const { mcp, shell } = mappedToolSplit(tools, binding);
+  for (const tool of mcp) expected.add(tool.name);
+  if (binding.requireShell === true || shell.length > 0) expected.add("shell");
   const unexpected = [...received].filter((name) => !expected.has(name));
   const missing = [...expected].filter((name) => !received.has(name));
   return {
@@ -3707,6 +3709,7 @@ function refuseGatewayToolContract(
   deps: UiHandlerDeps,
   runId: string,
   parsed: CodingSidecarGatewayChatCompletionRequest,
+  binding: GatewayToolBinding,
 ): RouteResult {
   const { tools } = parsed;
   const { code, reason } = toolContractRejectionReason(tools);
@@ -3721,17 +3724,7 @@ function refuseGatewayToolContract(
     code,
   });
   const answer = forbiddenGatewayRequest();
-  logGatewayRejection(
-    ctx,
-    runId,
-    answer.status,
-    reason,
-    toolContractMismatch(
-      tools,
-      gatewayReadinessRegistry(deps)?.toolProfile ?? "direct",
-      gatewayReadinessRegistry(deps)?.windowsShellRequired?.(runId),
-    ),
-  );
+  logGatewayRejection(ctx, runId, answer.status, reason, toolContractMismatch(tools, binding));
   refuseReadinessChallenge(deps, runId, parsed);
   reportGatewayTurnRejection(ctx, deps, runId, answer);
   return answer;
@@ -6425,12 +6418,9 @@ function rejectUnmanagedGatewayToolContract(
 ): RouteResult | undefined {
   const declaresTools = parsed.tools !== undefined && parsed.tools.length > 0;
   const registry = gatewayReadinessRegistry(deps);
-  if (
-    !declaresTools ||
-    isExactManagedToolSet(parsed.tools, gatewayToolBinding(registry, authentication))
-  )
-    return undefined;
-  return refuseGatewayToolContract(ctx, deps, authentication.runId, parsed);
+  const binding = gatewayToolBinding(registry, authentication);
+  if (!declaresTools || isExactManagedToolSet(parsed.tools, binding)) return undefined;
+  return refuseGatewayToolContract(ctx, deps, authentication.runId, parsed, binding);
 }
 
 function runtimeGatewayAdmissionResponse(
@@ -6459,17 +6449,17 @@ function authenticatedGatewayAdmission(
   if (!isAdmittedManagedToolSet(parsed.tools, registry, authentication.runId, exact)) {
     return {
       kind: "handled",
-      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed),
+      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed, binding),
     };
   }
   const readiness = exact
-    ? gatewayReadinessResponse(ctx, deps, parsed, authentication.runId, modelAlias)
+    ? gatewayReadinessResponse(ctx, deps, parsed, authentication.runId, modelAlias, binding)
     : undefined;
   if (readiness !== undefined) return { kind: "handled", result: readiness };
   if (!mappedMcpRunVerified(registry, binding.mappedMcpTools, authentication.runId)) {
     return {
       kind: "handled",
-      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed),
+      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed, binding),
     };
   }
   if (exact) registry?.verifyObserved(authentication.runId);
@@ -6491,11 +6481,12 @@ function gatewayReadinessResponse(
   parsed: CodingSidecarGatewayChatCompletionRequest,
   runId: string,
   modelAlias: string,
+  binding: GatewayToolBinding,
 ): RouteResult | typeof STREAMING | undefined {
   if (!isRuntimeReadinessProbe(parsed)) return undefined;
   const registry = gatewayReadinessRegistry(deps);
   if (registry?.mappedMcpReadiness?.(runId, parsed.tools) === false)
-    return refuseGatewayToolContract(ctx, deps, runId, parsed);
+    return refuseGatewayToolContract(ctx, deps, runId, parsed, binding);
   return registry?.claim(runId) === true
     ? fixedReadinessResponse(ctx, deps, modelAlias, parsed.stream === true)
     : undefined;
@@ -6935,20 +6926,21 @@ function mappedMcpReadinessRefusal(
     return undefined;
   }
   const runId = authentication.runId;
-  if (!invalidMappedMcpReadiness(registry, authentication, parsed.tools)) return undefined;
-  return refuseGatewayToolContract(ctx, deps, runId, parsed);
+  const binding = gatewayToolBinding(registry, authentication);
+  if (!invalidMappedMcpReadiness(registry, binding, runId, parsed.tools)) return undefined;
+  return refuseGatewayToolContract(ctx, deps, runId, parsed, binding);
 }
 
 function invalidMappedMcpReadiness(
   registry: OpenCodeGatewayReadinessRegistry | undefined,
-  authentication: AuthenticatedGatewayRequest,
+  binding: GatewayToolBinding,
+  runId: string,
   tools: readonly ToolDefinition[] | undefined,
 ): boolean {
-  const binding = gatewayToolBinding(registry, authentication);
   return (
     binding.mappedMcpTools !== undefined &&
     gatewayToolContractStatus(tools, binding) === "mapped-mcp-invalid" &&
-    registry?.mappedMcpReadiness?.(authentication.runId, "invalid") === false
+    registry?.mappedMcpReadiness?.(runId, "invalid") === false
   );
 }
 
