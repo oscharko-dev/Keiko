@@ -72,6 +72,7 @@ described in the [release policy](docs/release/release-policy.md).
 - macOS: project checks can read the project's Git index and work with an npm installed through
   Homebrew. #4931
 - macOS: Keiko opens also in managed browsers that refuse local files. #4794 #4959
+- Chat and Coding Workbench: a picture you attach shows its preview above the input. #4931
 - Chat: queued messages keep their order when the computer's clock changes, and before you
   send a spoken question Keiko says when it would leave out attached files. #4928
 - Chat: a Jira draft that could not be read can be loaded again. #4959

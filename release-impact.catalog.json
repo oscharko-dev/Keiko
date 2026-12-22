@@ -6149,6 +6149,7 @@
         "Fixed: macOS: a Coding Workbench run starts also when Keiko's process supervisor is blocked; the macOS sandbox still applies. #4941",
         "Fixed: macOS: project checks can read the project's Git index and work with an npm installed through Homebrew. #4931",
         "Fixed: macOS: Keiko opens also in managed browsers that refuse local files. #4794 #4959",
+        "Fixed: Chat and Coding Workbench: a picture you attach shows its preview above the input. #4931",
         "Fixed: Chat: queued messages keep their order when the computer's clock changes, and before you send a spoken question Keiko says when it would leave out attached files. #4928",
         "Fixed: Chat: a Jira draft that could not be read can be loaded again. #4959",
         "Fixed: Knowledge Pods: a PDF cited in an answer opens in Keiko instead of showing \"Preview failed\". #4905",
