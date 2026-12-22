@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The quick check before a push (docs/qa/local-ci.md): the repository checks of the pull request's Linux
-// jobs that need neither a test run nor a container, in a few minutes and in this checkout.
+// jobs that need no container, and the tests that only read the repository, in this checkout.
 //
 //   npm run check:before-push              # build once, then every quick check
 //   npm run check:before-push -- --list    # what runs and what does not, without running it
@@ -8,8 +8,8 @@
 // The commands are read from the `run` steps of the Linux jobs in the pull_request workflows. A check
 // added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
 // ones that are too long or need something a checkout does not have. This is not
-// the pull request's CI: the test suites, lint and browsers run only in `npm run ci:local` and on
-// GitHub. Only the Activity Log gate brings its own tests along.
+// the pull request's CI: the other tests, lint and browsers run only in `npm run ci:local` and on
+// GitHub.
 
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
@@ -24,6 +24,7 @@ import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
+import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
 
 const WORKFLOWS = join(".github", "workflows");
 /** What separates the commands of a script, and the words that may stand before one. */
@@ -40,6 +41,8 @@ const CHECKS = [
 
 /** What the checks read. The packaged UI evidence can only be judged on a fresh build. */
 export const PREPARATION = Object.freeze([
+  // Some guards run the pinned search runtime; it is fetched once per checkout.
+  "npm run provision:usearch",
   "npm run build",
   "npm run prepare:bin",
   "npm run build:ui",
@@ -198,6 +201,26 @@ function report({ command, code, output, ms }) {
   if (code !== 0) console.log(output.trimEnd().split("\n").slice(-25).join("\n"));
 }
 
+/** Runs the tests that only read the repository, alone, and returns what to name as failed. */
+async function runReadingTests({ reading, others }, context) {
+  if (reading.length === 0) return [];
+  // Named by exclusion, so that the command stays short enough for Windows.
+  const left = others.map((file) => `--exclude=${file}`);
+  const command = ["node node_modules/vitest/vitest.mjs run", ...GUARD_FOLDERS, ...left].join(" ");
+  const workers = Math.max(2, Math.min(8, Math.floor(availableParallelism() / 2)));
+  const environment = {
+    KEIKO_VITEST_MAX_WORKERS: process.env.KEIKO_VITEST_MAX_WORKERS ?? String(workers),
+    ...context.environment,
+  };
+  const result = await execute(command, { ...context, environment });
+  const label = `the ${String(reading.length)} test files that only read the repository`;
+  // Vitest names each failed test on a line of its own, far above the end of its output.
+  const failures = result.output.split("\n").filter((line) => /^\s*FAIL /u.test(line));
+  if (result.code !== 0) console.log([...new Set(failures)].slice(0, 20).join("\n"));
+  report({ ...result, command: label });
+  return result.code === 0 ? [] : [label];
+}
+
 /** Runs the commands, `parallel` at once, prints each result and returns the failed ones. */
 async function runAll(commands, context, parallel) {
   const failed = [];
@@ -221,9 +244,12 @@ function gitIn(cwd) {
   };
 }
 
-function printPlan({ run, leftOut }) {
+function printPlan({ run, leftOut }, { reading, others }) {
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
+  console.log(`run       ${String(reading.length)} test files that only read the repository`);
   for (const { command, reason } of leftOut) console.log(`left out  ${command}: ${reason}`);
+  const reason = "they start programs or open sockets";
+  console.log(`left out  ${String(others.length)} test files of the same folders: ${reason}`);
 }
 
 function readWorkflows(cwd) {
@@ -265,7 +291,7 @@ function conclude(failed, leftOut) {
     return 1;
   }
   const count = `${String(leftOut.length)} other commands of the Linux jobs`;
-  console.log(`\nQuick checks passed. Not run: ${count}, with the test suites and lint (--list).`);
+  console.log(`\nQuick checks passed. Not run: ${count}, with the other tests and lint (--list).`);
   for (const { command, reason } of leftOut.filter(({ partly }) => partly)) {
     console.log(`Only partly checked: ${command} (${reason}).`);
   }
@@ -277,7 +303,7 @@ export async function main(argv, cwd) {
   const online = serviceCommands(workflows);
   const planned = plan(workflowCommands(workflows), process.arch, online);
   if (argv.includes("--list")) {
-    printPlan(planned);
+    printPlan(planned, readingTests(cwd));
     return 0;
   }
   const git = gitIn(cwd);
@@ -313,6 +339,8 @@ async function judge(planned, { base, evidence, git, cwd }) {
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
   const others = planned.run.filter((command) => !alone.includes(command));
   failed.push(...(await runAll(others, context, parallel)));
+  // Alone: the test runner uses the machine by itself.
+  failed.push(...(await runReadingTests(readingTests(cwd), context)));
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
   return conclude(failed, planned.leftOut);
 }

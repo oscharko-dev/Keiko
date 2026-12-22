@@ -42,8 +42,10 @@ the triggered workflows is accounted for. With `--job`, the jobs left out are on
 
 ## The quick check
 
-`npm run check:before-push` runs the repository checks of the same workflows without containers, test suites
-or lint, in this checkout and in a few minutes. Only the Activity Log gate brings its own tests along. It builds the packages and the UI once, because evidence such as
+`npm run check:before-push` runs the repository checks of the same workflows without containers or lint, and
+the tests that only read the repository, in this checkout and in a few minutes. Those are the guards in
+`scripts/__tests__`, `tests/architecture` and `tests/design-system` that open no socket and start no program
+but Git; a new one is included by itself. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it

@@ -218,7 +218,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   /** A checkout whose npm scripts are small programs; `scripts` replaces some of them. */
   function checkout(scripts = {}) {
     const pass = 'node -e ""';
-    const names = ["build", "prepare:bin", "build:ui", "verify:generated", "check:a"];
+    const names = ["provision:usearch", "build", "prepare:bin", "build:ui", "verify:generated"];
+    names.push("check:a");
     const all = { ...Object.fromEntries(names.map((name) => [name, pass])), ...scripts };
     mkdirSync(join(root, ".github", "workflows"), { recursive: true });
     const run = 'npm run check:a -- "$QUALITY_BASE_SHA" "${QUALITY_BASE_SHA}"\nnpm run lint';
@@ -408,6 +409,45 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("add", ".");
     git("commit", "--quiet", "-m", "typecheck");
     expect(await main([], root)).toBe(0);
+  }, 30_000);
+
+  /** A test runner that records how it was started and answers as the environment says. */
+  function fakeVitest() {
+    const runner = join(root, "node_modules", "vitest");
+    mkdirSync(runner, { recursive: true });
+    const script = [
+      'import { writeFileSync } from "node:fs";',
+      "const told = [process.env.KEIKO_VITEST_MAX_WORKERS, ...process.argv.slice(2)];",
+      'writeFileSync("started", told.join("\\n"));',
+      'console.log(" FAIL  scripts/__tests__/a.test.mjs > breaks");',
+      'console.log("more\\n".repeat(60));',
+      "process.exit(process.env.FAKE_RED ? 1 : 0);",
+    ];
+    writeFileSync(join(runner, "vitest.mjs"), script.join("\n"));
+  }
+
+  it("runs the tests that only read the repository, and names the one that fails", async () => {
+    checkout();
+    const folder = join(root, "scripts", "__tests__");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.test.mjs"), 'import "node:fs";\n');
+    writeFileSync(join(folder, "b.test.mjs"), 'import http from "node:http";\n');
+    fakeVitest();
+    writeFileSync(join(root, ".gitignore"), "started\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "tests");
+    vi.stubEnv("KEIKO_VITEST_MAX_WORKERS", "3");
+    expect(await main([], root)).toBe(0);
+    const [workers, ...args] = readFileSync(join(root, "started"), "utf8").split("\n");
+    expect(workers).toBe("3");
+    expect(args).toEqual(expect.arrayContaining(["run", "scripts/__tests__"]));
+    expect(args).toContain("--exclude=scripts/__tests__/b.test.mjs");
+    expect(printed).toContain("✔ the 1 test files that only read the repository");
+    vi.stubEnv("FAKE_RED", "1");
+    printed = "";
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("scripts/__tests__/a.test.mjs > breaks");
+    expect(printed).toContain("RED:\n  the 1 test files");
   }, 30_000);
 
   it("lists the plan without running anything", async () => {
