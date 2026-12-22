@@ -21,6 +21,19 @@ on the latest release is the supported way to receive fixes.
 
 To be notified, watch the repository on GitHub and choose **Releases** and **Security alerts**.
 
+## Before you update
+
+To go back after a database upgrade, you need a backup from before the update and the matching
+keys. Older versions refuse to open a newer database. Save your work and stop Keiko before
+copying the entire data folder to a secure location. Keep access to the keys used by that
+installation. If you have more than one Keiko data folder, back up each one you plan to use.
+The updater's recovery record cannot restore your data.
+
+Keiko 1.7.1 and 1.7.2 support database version 107. Opening the data folder with the Workbench
+update upgrades it to version 111. To return to either older release, stop Keiko and restore
+the matching pre-update data and keys. Changes made after the backup will be missing from the
+restored copy.
+
 ## How an update reaches you
 
 - **In the app.** Keiko checks for a newer release when it starts (see

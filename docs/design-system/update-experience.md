@@ -37,6 +37,9 @@ Nearest alternatives:
 
 - Startup notice: `.update-notice`, icon, plain-language title/body, `Review update`, and `Not now`.
 - Window summary: `.upd-summary`, kicker, focused title, current/target version, and tone.
+- For an available update, the focused heading describes the backup needed to return to an
+  older database version. Keep this guidance visible before the install button and manual steps,
+  even with patch notes collapsed. Hide it once a session takes over.
 - Primary action: `.upd-primary` with the recommended action and one primary or secondary CTA.
 - Status panels: `.upd-panel` for progress, terminal session outcome, manual path, state impact, and
   remediation.

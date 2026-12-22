@@ -6109,6 +6109,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.error.title": "Update-Status nicht verfügbar",
   "updates.error.load": "Update-Status konnte nicht vom lokalen Keiko-Backend geladen werden.",
   "updates.window.kicker": "Gesteuertes Update",
+  "updates.backupBeforeInstall":
+    "Um nach einem Datenbank-Upgrade zur alten Version zurückzukehren, brauchst du eine Sicherung von vor dem Update und die zugehörigen Schlüssel. Beende Keiko vor dem Update und kopiere den Datenordner.",
   "updates.primary.title": "Empfohlene Aktion",
   "updates.primary.available": "Prüfe die Statusauswirkungen und installiere, wenn du bereit bist.",
   "updates.primary.portableAvailable":

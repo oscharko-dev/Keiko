@@ -5809,6 +5809,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.error.title": "Update status unavailable",
   "updates.error.load": "Could not load update status from the local Keiko backend.",
   "updates.window.kicker": "Governed update",
+  "updates.backupBeforeInstall":
+    "To go back after a database upgrade, you need a pre-update backup and its matching keys. Stop Keiko and copy its data folder before updating.",
   "updates.primary.title": "Recommended action",
   "updates.primary.available": "Review the state impact, then install when you are ready.",
   "updates.primary.portableAvailable":
