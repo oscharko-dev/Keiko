@@ -33,7 +33,10 @@ import {
 } from "./verificationExecution.js";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import * as tools from "@oscharko-dev/keiko-tools";
-import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
+import {
+  WindowsStepToolchainError,
+  WindowsStepUnavailableError,
+} from "@oscharko-dev/keiko-tools/internal/exec";
 import {
   DEFAULT_VERIFICATION_LIMITS,
   ISOLATION_UNAVAILABLE_DENIAL_PREFIX,
@@ -1376,54 +1379,125 @@ describe("targeted Workbench tests on the Windows host", () => {
     },
   );
 
-  it.each(["mvn", "gradlew.bat"] as const)(
-    "asks again before a Windows host verification can run %s",
-    async (launcher) => {
+  const ADMIN_JAVA = String.raw`C:\Users\Administrator\jdk`;
+
+  function projectCheck(
+    check: "test" | "lint" | "typecheck" | "build" | "maven" | "gradle",
+  ): VerificationKind {
+    if (check === "maven") {
+      rmSync(join(workspaceRoot, "package.json"));
+      writeFileSync(join(workspaceRoot, "pom.xml"), "<project/>");
+      return "test";
+    }
+    const kind = check === "gradle" ? "test" : check;
+    writeFileSync(
+      join(workspaceRoot, "package.json"),
+      JSON.stringify({
+        name: "fixture",
+        scripts: { [kind]: check === "gradle" ? "./gradlew.bat test" : "node --version" },
+      }),
+    );
+    return kind;
+  }
+
+  it.each(
+    (["test", "lint", "typecheck", "build", "maven", "gradle"] as const).flatMap((check) =>
+      (["refused", "working"] as const).map((helper) => [check, helper] as const),
+    ),
+  )(
+    "protects the Full access %s check with a %s helper and an admin Java folder",
+    async (check, helper) => {
       const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
-      if (launcher === "mvn") {
-        rmSync(join(workspaceRoot, "package.json"));
-        writeFileSync(join(workspaceRoot, "pom.xml"), "<project/>");
-      } else {
-        writeFileSync(
-          join(workspaceRoot, "package.json"),
-          JSON.stringify({
-            name: "fixture",
-            scripts: { test: "./gradlew.bat test" },
+      const kind = projectCheck(check);
+      const command = vi.spyOn(tools, "runCommand").mockImplementation((request) =>
+        Promise.resolve({
+          command: request.command,
+          args: request.args,
+          stdout: "",
+          stderr: "",
+          exitCode: check === "maven" ? 1 : 0,
+          signal: null,
+          durationMs: 1,
+          timedOut: false,
+          truncated: false,
+        }),
+      );
+      if (check === "maven")
+        command.mockRejectedValueOnce(
+          new WindowsStepToolchainError("mvn", {
+            required: [],
+            optional: [ADMIN_JAVA],
+            names: ["JAVA_HOME"],
           }),
         );
-      }
-      const command = vi
-        .spyOn(tools, "runCommand")
-        .mockRejectedValue(new WindowsStepUnavailableError(launcher, "spawn-refused"));
       let trusted = true;
       const manager = makeManager({
         isWorkspaceTrustedForPackageScripts: () => trusted,
         execute: (args) => {
           expect(args.plan.steps).toMatchObject([
-            { kind: "test", command: launcher === "mvn" ? "mvn" : "npm" },
+            { kind, command: check === "maven" ? "mvn" : "npm" },
           ]);
           trusted = false;
           return executeVerificationEnforced({ ...args, dependencyBootstrap: "off" });
         },
-        probeIsolation: () => Promise.resolve(targetIsolation("initial")),
+        probeIsolation: () => Promise.resolve(adminJavaIsolation(helper)),
       });
       try {
-        await expect(
-          manager.runToReport(
-            target({ kinds: ["test"], targetPath: undefined }),
-            new AbortController().signal,
-          ),
-        ).rejects.toMatchObject({
-          code: "WORKSPACE_TRUST_REQUIRED",
-          trustRefusal: "root-not-trusted",
-        });
-        expect(command).not.toHaveBeenCalled();
+        const result = manager.runToReport(
+          target({ kinds: [kind], targetPath: undefined }),
+          new AbortController().signal,
+        );
+        if (helper === "refused") {
+          await expect(result).rejects.toMatchObject({
+            code: "WORKSPACE_TRUST_REQUIRED",
+            trustRefusal: "root-not-trusted",
+            trustScope: "host",
+          });
+          expect(command).not.toHaveBeenCalled();
+        } else {
+          const { report: outcome } = await result;
+          expect(outcome.results[0]?.status).toBe(check === "maven" ? "failed" : "passed");
+          expect(command).toHaveBeenCalledTimes(check === "maven" ? 2 : 1);
+          for (const [, deps] of command.mock.calls) {
+            expect(deps.windowsWorkbenchHost).toBeUndefined();
+            expect(deps.windowsStepSupervisor).toBeDefined();
+          }
+          if (check === "maven") expectNarrowedJava(command.mock.calls, outcome);
+        }
       } finally {
         command.mockRestore();
         platform.mockRestore();
       }
     },
   );
+
+  function expectNarrowedJava(
+    calls: readonly Parameters<typeof tools.runCommand>[],
+    outcome: VerificationReport,
+  ): void {
+    expect(calls[0]?.[1].windowsStepSupervisor?.readRoots).toContain(ADMIN_JAVA);
+    expect(calls[1]?.[1].windowsStepSupervisor?.readRoots).not.toContain(ADMIN_JAVA);
+    expect(outcome.results[0]?.detail).toContain("JAVA_HOME");
+  }
+
+  function adminJavaIsolation(helper: "refused" | "working"): TimedNetworkIsolationProbe {
+    const timed = targetIsolation("late");
+    const step = timed.windowsStep;
+    if (step === undefined) throw new Error("Missing step fixture");
+    return {
+      ...timed,
+      windowsStep: {
+        ...step,
+        probeWorkbench: () =>
+          Promise.resolve(helper === "working" ? "started" : "probe-silent-exit"),
+        supervisor: {
+          ...step.supervisor,
+          readRoots: [ADMIN_JAVA],
+          toolchainHomes: { JAVA_HOME: ADMIN_JAVA },
+        },
+      },
+    };
+  }
 
   function targetIsolation(stage: "initial" | "late"): TimedNetworkIsolationProbe {
     return {
