@@ -135,7 +135,9 @@ function growthMark(existing, body, writtenAt) {
 /** The same alarm, updated. The mark stands behind the first line, by which an alarm is known. */
 function updatedBody(existing, body, writtenAt) {
   const mark = growthMark(existing, body, writtenAt);
-  return mark === null ? body : body.replace("\n", `\n${mark}\n`);
+  if (mark === null) return body;
+  const [first, ...rest] = body.split("\n");
+  return [first, mark, ...rest].join("\n");
 }
 
 function alarmBody(alarm) {
