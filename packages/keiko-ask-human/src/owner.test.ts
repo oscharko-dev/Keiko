@@ -12,6 +12,7 @@ import {
   createInMemoryAskHumanStore,
   createRecordingAskHumanLogSink,
   createRecordingHumanChannel,
+  createSequenceIds,
 } from "./testing.js";
 
 async function askPending(
@@ -333,15 +334,21 @@ describe("responding and resuming", () => {
     const id = await askPending(owner, GUIDE, { ...RUN, parentCorrelationId: "corr-turn-0001" });
     await owner.respond(target(id), { action: "answer", text: "ok" });
     await owner.resume({ ...target(id), correlationId: "corr-resume-0001" });
-    // A later ask that repeats the question writes a line about the same request.
-    await owner.ask({ ...RUN, correlationId: "corr-repeat-0001" }, GUIDE);
+    // A later ask in another turn repeats the question: its line stays with that turn.
+    await owner.ask(
+      { ...RUN, correlationId: "corr-repeat-0001", parentCorrelationId: "corr-turn-0002" },
+      GUIDE,
+    );
+    // An end of the run without a parent of its own joins the asking call.
+    await owner.endRun({ ...RUN, correlationId: "corr-end-0001" });
     expect(
       log.lines.map((line) => [line.extra?.phase, line.correlationId, line.parentCorrelationId]),
     ).toEqual([
       ["requested", RUN.correlationId, "corr-turn-0001"],
       ["answered", "corr-target-0001", RUN.correlationId],
       ["resumed", "corr-resume-0001", RUN.correlationId],
-      ["answered", "corr-repeat-0001", RUN.correlationId],
+      ["answered", "corr-repeat-0001", "corr-turn-0002"],
+      ["run-ended", "corr-end-0001", undefined],
     ]);
   });
 
@@ -446,6 +453,31 @@ describe("store contention", () => {
 });
 
 describe("showing a request", () => {
+  it("shows a request another call opened meanwhile when this call retries", async () => {
+    const inner = createInMemoryAskHumanStore();
+    const racing = ownerFixture({ store: inner, ids: createSequenceIds("race") });
+    racing.channel.failPresentWith = new Error("offline");
+    let raced = false;
+    const store: AskHumanStore = {
+      ...inner,
+      commit: async (change) => {
+        if (!raced) {
+          raced = true;
+          // Another call opens a request first; its card could not be shown.
+          await racing.owner.ask(RUN, FACT);
+        }
+        return inner.commit(change);
+      },
+    };
+    const { owner, channel, log } = ownerFixture({ store });
+    await expect(owner.ask(RUN, GUIDE)).resolves.toMatchObject({
+      status: "duplicate",
+      openRequestId: "race-request-1",
+    });
+    expect(channel.presented.map((card) => card.requestId)).toEqual(["race-request-1"]);
+    expect(phases(log.lines)).not.toContain("channel-present");
+  });
+
   it("takes back a card that a late present showed for a request settled meanwhile", async () => {
     const recording = createRecordingHumanChannel();
     const late: { owner?: AskHumanOwner } = {};

@@ -41,8 +41,9 @@ owner keeps no state between calls: everything is in the store, so any process h
 can serve any call.
 
 `./scenarios` exports a table of behaviour scenarios and a runner. Every composition runs the same
-table against its own store, with the default limits and the runner's recording channel, log and
-clock; the package runs it against the in-memory store (`./testing`).
+table against its own store, with the default limits and the runner's recording channel, log, clock
+and id source, which a composition passes through unchanged; the package runs it against the
+in-memory store (`./testing`).
 
 ### D2 — Wire contract and closed results
 
@@ -161,13 +162,14 @@ Any other unexpected failure inside a call (a throwing clock, id source or floor
 
 Lines carry ids, digests, closed kinds, counts and durations, never the question, the why, the
 answer, the reference, titles, file names, paths or URLs, and never a request id a caller chose for
-an unknown request. A line's correlation id is always the call that writes it. A line about a
-request that another call asked (written by respond, resume, stop asking, end run, recover, or by a
-later ask that repeats it or shows it again) carries the asking call's correlation id as its parent,
-so the lines of one request join; every other line keeps its own call's parent correlation. A failing log sink never fails the request; the loss
-is counted as `port-sink-failed`. A hostile error only shortens the cause chain; the failure line is
-still written. The failure class `ask-human-request` binds both operations, and a fault-injection
-test proves each failure kind with a persisted line.
+an unknown request. A line's correlation id is always the call that writes it, and its parent is
+that call's own parent, so every line of a turn stays in the turn's closure. A call about a request
+that another call asked and that has no parent of its own (respond, resume, recover, or a run change
+outside a turn) takes the asking call's correlation id as parent, so the request's later lines join
+the turn that asked. `requestId` joins every line of one request. A failing log sink never fails the
+request; the loss is counted as `port-sink-failed`. A hostile error only shortens the cause chain;
+the failure line is still written. The failure class `ask-human-request` binds both operations, and
+a fault-injection test proves each failure kind with a persisted line.
 
 The `requestDigest` is an unsalted SHA-256 of the normalized call. It joins the lines of one
 request and must stay stable across processes, so it is not salted; it is a digest, never text.

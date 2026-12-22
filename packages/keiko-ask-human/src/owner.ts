@@ -304,16 +304,25 @@ function callScope(
   };
 }
 
+/** The call that writes a line: its own correlation and, when it has one, its parent's. */
+interface LineCall {
+  readonly correlationId: string;
+  readonly parentCorrelationId?: string | undefined;
+}
+
 /**
- * The scope of a line about a stored request, written by the call `correlationId`. When that call is
- * not the one that asked, the asking call's correlation becomes the parent, so the lines join.
+ * The scope of a line about a stored request, written by `call`. A call with its own parent (an
+ * ask or a run change inside a turn) keeps it, so the turn's lines stay together. A call without
+ * one (respond, resume, recover) takes the asking call as parent, so the request's lines join.
  */
-function recordScope(record: AskHumanRequestRecord, correlationId: string): AskHumanLogScope {
+function recordScope(record: AskHumanRequestRecord, call: LineCall): AskHumanLogScope {
+  const asking = call.correlationId === record.correlationId;
   return {
     surface: record.surface,
-    correlationId,
-    parentCorrelationId:
-      correlationId === record.correlationId ? record.parentCorrelationId : record.correlationId,
+    correlationId: call.correlationId,
+    parentCorrelationId: asking
+      ? record.parentCorrelationId
+      : (call.parentCorrelationId ?? record.correlationId),
     kind: record.kind,
     requestId: record.requestId,
   };
@@ -323,12 +332,12 @@ async function withdrawRecord(
   deps: Deps,
   record: AskHumanRequestRecord,
   reason: AskHumanWithdrawReason,
-  correlationId: string,
+  call: LineCall,
 ): Promise<void> {
   try {
     await deps.channel.withdraw(record.requestId, reason);
   } catch (error: unknown) {
-    recordAskHumanFailure(deps.log, recordScope(record, correlationId), "channel-withdraw", error);
+    recordAskHumanFailure(deps.log, recordScope(record, call), "channel-withdraw", error);
   }
 }
 
@@ -339,7 +348,7 @@ async function withdrawRecord(
 async function confirmShown(
   deps: Deps,
   record: AskHumanRequestRecord,
-  correlationId: string,
+  call: LineCall,
 ): Promise<void> {
   if (record.presentation === "pending") {
     const outcome = await deps.store.commit({
@@ -354,7 +363,7 @@ async function confirmShown(
   }
   const current = await deps.store.readRequest(record.requestId);
   if (current?.settlement !== undefined) {
-    await withdrawRecord(deps, current, "settled", correlationId);
+    await withdrawRecord(deps, current, "settled", call);
   }
 }
 
@@ -362,9 +371,9 @@ async function confirmShown(
 async function presentRecord(
   deps: Deps,
   record: AskHumanRequestRecord,
-  correlationId: string,
+  call: LineCall,
 ): Promise<boolean> {
-  const scope = recordScope(record, correlationId);
+  const scope = recordScope(record, call);
   try {
     await deps.channel.present(presentedRequest(record));
   } catch (error: unknown) {
@@ -372,7 +381,7 @@ async function presentRecord(
     return false;
   }
   try {
-    await confirmShown(deps, record, correlationId);
+    await confirmShown(deps, record, call);
   } catch (error: unknown) {
     // The person already sees the request; the next ask or recover shows it again, idempotently.
     recordAskHumanFailure(deps.log, scope, storeFailureKind(error), failureCause(error));
@@ -381,15 +390,11 @@ async function presentRecord(
 }
 
 /** Shows the run's open request again when no channel has accepted it yet. */
-async function reshowOpen(
-  deps: Deps,
-  run: AskHumanRunRecord,
-  correlationId: string,
-): Promise<void> {
+async function reshowOpen(deps: Deps, run: AskHumanRunRecord, call: LineCall): Promise<void> {
   if (run.state !== "active" || run.openRequestId === undefined) return;
   const open = await deps.store.readRequest(run.openRequestId);
   if (open?.presentation === "pending" && open.settlement === undefined) {
-    await presentRecord(deps, open, correlationId);
+    await presentRecord(deps, open, call);
   }
 }
 
@@ -427,7 +432,7 @@ async function gateCall(
   if (earlier?.settlement !== undefined) {
     const phase = SETTLEMENT_PHASES[earlier.settlement.outcome];
     // About a request another call asked: the line joins that request's lines.
-    recordAskHumanRequest(deps.log, recordScope(earlier, context.correlationId), phase, {
+    recordAskHumanRequest(deps.log, recordScope(earlier, context), phase, {
       requestDigest: digest,
       repeat: true,
     });
@@ -507,14 +512,14 @@ async function openRequest(
     requests: [{ next: record }],
   });
   if (outcome === "conflict") return CONFLICT;
-  recordAskHumanRequest(deps.log, recordScope(record, context.correlationId), "requested", {
+  recordAskHumanRequest(deps.log, recordScope(record, context), "requested", {
     requestDigest: digest,
     questionChars: codePointCount(input.question),
     optionCount: input.options?.length ?? 0,
     openCount: 1,
     requestCount: nextRun.requestCount,
   });
-  await presentRecord(deps, record, context.correlationId);
+  await presentRecord(deps, record, context);
   return { status: "pending", requestId: record.requestId };
 }
 
@@ -532,14 +537,15 @@ async function ask(
   }
   const { input } = validation;
   const digest = askHumanRepeatDigest(input);
-  // An unshown open request is shown again once per call, not once per contended retry.
-  let reshown = false;
+  // An unshown open request is shown again once per call and request, not once per contended
+  // retry; a request another call opened meanwhile still gets its turn.
+  let reshownId: string | undefined;
   return guarded(deps, callScope(context, { kind: input.kind }), "call", () =>
     retrying(async () => {
       const run = (await deps.store.readRun(runKey(context))) ?? freshRun(context);
-      if (!reshown) {
-        reshown = true;
-        await reshowOpen(deps, run, context.correlationId);
+      if (run.openRequestId !== reshownId) {
+        reshownId = run.openRequestId;
+        await reshowOpen(deps, run, context);
       }
       const gated = await gateCall(deps, context, run, input, digest);
       return gated ?? openRequest(deps, context, run, input, digest);
@@ -613,14 +619,14 @@ async function saveMaterial(
   deps: Deps,
   record: AskHumanRequestRecord,
   prepared: PreparedSettlement,
-  correlationId: string,
+  call: LineCall,
 ): Promise<void> {
   const { settlement } = prepared;
   if (!prepared.saveMaterial || settlement.outcome !== "answered") return;
   const { material } = settlement.answer;
   if (material.length === 0) return;
   // A composition without a sink saves nothing; the line still says so.
-  const scope = recordScope(record, correlationId);
+  const scope = recordScope(record, call);
   const saved = await savedBySink(deps, record, material, scope);
   recordAskHumanRequest(deps.log, scope, "saved-to-pod", {
     attachmentCount: material.length,
@@ -632,7 +638,7 @@ async function settleRecord(
   deps: Deps,
   record: AskHumanRequestRecord,
   prepared: PreparedSettlement,
-  correlationId: string,
+  call: LineCall,
 ): Promise<Attempt<AskHumanRespondOutcome>> {
   const run = (await deps.store.readRun(runKey(record))) ?? freshRun(record);
   const nextRun: AskHumanRunRecord = {
@@ -652,18 +658,13 @@ async function settleRecord(
   if (outcome === "conflict") return CONFLICT;
   recordAskHumanRequest(
     deps.log,
-    recordScope(record, correlationId),
+    recordScope(record, call),
     SETTLEMENT_PHASES[prepared.settlement.outcome],
     settlementDetails(record, prepared.settlement),
   );
   // The person may have answered from another process or window: every card of the request goes.
-  await withdrawRecord(
-    deps,
-    record,
-    prepared.stopAsking ? "stopped_asking" : "settled",
-    correlationId,
-  );
-  await saveMaterial(deps, record, prepared, correlationId);
+  await withdrawRecord(deps, record, prepared.stopAsking ? "stopped_asking" : "settled", call);
+  await saveMaterial(deps, record, prepared, call);
   return { accepted: true };
 }
 
@@ -689,12 +690,12 @@ async function respond(
       // An unknown id is never logged: it is caller-chosen text, not a request of this store.
       if (record?.surface !== target.surface)
         return refusedResponse(deps, scope, "unknown_request");
-      const lineScope = recordScope(record, target.correlationId);
+      const lineScope = recordScope(record, target);
       if (record.settlement !== undefined) {
         return refusedResponse(deps, lineScope, "already_settled");
       }
       prepared ??= prepareSettlement(deps, record, raw);
-      if (prepared.ok) return settleRecord(deps, record, prepared.value, target.correlationId);
+      if (prepared.ok) return settleRecord(deps, record, prepared.value, target);
       if (prepared.reason === "invalid_response") {
         return refusedResponse(deps, lineScope, "invalid_response");
       }
@@ -719,7 +720,7 @@ async function claimResume(
     return { resumed: false, result: { status: "unknown_request", requestId: target.requestId } };
   }
   if (record.settlement === undefined) {
-    if (record.presentation === "pending") await presentRecord(deps, record, target.correlationId);
+    if (record.presentation === "pending") await presentRecord(deps, record, target);
     return { resumed: false, result: { status: "pending", requestId: record.requestId } };
   }
   const result = settledResult(record, record.settlement);
@@ -733,7 +734,7 @@ async function claimResume(
     ],
   });
   if (outcome === "conflict") return CONFLICT;
-  recordAskHumanRequest(deps.log, recordScope(record, target.correlationId), "resumed", {
+  recordAskHumanRequest(deps.log, recordScope(record, target), "resumed", {
     waitMs: Math.max(0, record.settlement.settledAt - record.createdAt),
   });
   return { resumed: true, result };
@@ -801,12 +802,12 @@ async function finishRun(
   if (settled?.settlement !== undefined) {
     recordAskHumanRequest(
       deps.log,
-      recordScope(settled, context.correlationId),
+      recordScope(settled, context),
       SETTLEMENT_PHASES[settled.settlement.outcome],
       settlementDetails(settled, settled.settlement),
     );
     const reason = state === "ended" ? "run_ended" : "stopped_asking";
-    await withdrawRecord(deps, settled, reason, context.correlationId);
+    await withdrawRecord(deps, settled, reason, context);
   } else {
     // No open request: the line still records that the run stopped asking or ended.
     const phase = state === "ended" ? "run-ended" : "declined";
@@ -822,7 +823,7 @@ async function recover(
   let presented = 0;
   for (const record of open) {
     // One card after the other keeps the channel's order and its load bounded.
-    if (await presentRecord(deps, record, scope.correlationId)) presented += 1; // NOSONAR typescript:S9382 -- sequential by design
+    if (await presentRecord(deps, record, scope)) presented += 1; // NOSONAR typescript:S9382 -- sequential by design
   }
   const failed = open.length - presented;
   recordAskHumanRequest(deps.log, scope, "recovered", {

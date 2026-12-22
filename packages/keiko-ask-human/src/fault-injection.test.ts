@@ -147,6 +147,30 @@ describe("ask-human.request.failed lines", () => {
     expect(JSON.stringify(record)).not.toContain("disk gone");
   });
 
+  it("store-write: an unexpected failure inside a call, such as a throwing clock, is logged as store-write", async () => {
+    let broken = false;
+    const clock = {
+      now: (): number => {
+        if (broken) throw new SyntheticOutage("clock gone");
+        return Date.UTC(2026, 11, 22, 12, 0, 0);
+      },
+    };
+    const { owner, log } = ownerFixture({ clock });
+    const asked = await owner.ask(RUN, GUIDE);
+    if (asked.status !== "pending") throw new Error("expected pending");
+    broken = true;
+    const error = await owner
+      .respond(target(asked.requestId), { action: "dismiss" })
+      .catch((caught: unknown) => caught);
+    expect((error as AskHumanUnavailableError).failureKind).toBe("store-write");
+    const record = persisted(
+      (text) => expectActivityLogProof("ask-human.request.failed.store-write", text),
+      failureLine(log.lines, "store-write"),
+    );
+    expect(record).toMatchObject({ errorKind: "write-failed", correlationId: "corr-target-0001" });
+    expect(JSON.stringify(record)).not.toContain("clock gone");
+  });
+
   it("store-read: a failed read is a typed error and its own failure line, and nothing is shown", async () => {
     const inner = createInMemoryAskHumanStore();
     const store: AskHumanStore = {

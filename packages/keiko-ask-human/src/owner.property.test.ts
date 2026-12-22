@@ -128,12 +128,12 @@ async function expectRunInvariants(fixture: Fixture, pending: readonly string[][
   }
 }
 
-/** A card still on screen (shown and never withdrawn) always belongs to an unsettled request. */
+/** A card still on screen (its last event is a show) always belongs to an unsettled request. */
 async function expectCardsMatchRequests(fixture: Fixture): Promise<void> {
-  const withdrawn = new Set(fixture.channel.withdrawn.map((entry) => entry.requestId));
-  const visible = new Set(fixture.channel.presented.map((card) => card.requestId));
-  for (const id of visible) {
-    if (withdrawn.has(id)) continue;
+  const last = new Map<string, "present" | "withdraw">();
+  for (const event of fixture.channel.events) last.set(event.requestId, event.kind);
+  for (const [id, kind] of last) {
+    if (kind === "withdraw") continue;
     const request = await fixture.store.readRequest(id);
     expect(request?.settlement, "a visible card belongs to an unsettled request").toBeUndefined();
   }

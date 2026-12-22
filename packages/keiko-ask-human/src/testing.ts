@@ -15,6 +15,8 @@ export { createInMemoryAskHumanStore, type InMemoryAskHumanStore } from "./in-me
 export interface RecordingHumanChannel extends HumanChannel {
   readonly presented: AskHumanPresentedRequest[];
   readonly withdrawn: { readonly requestId: string; readonly reason: AskHumanWithdrawReason }[];
+  /** Every show and withdrawal in the order the channel received them. */
+  readonly events: { readonly kind: "present" | "withdraw"; readonly requestId: string }[];
   /** While set, `present` throws this error instead of recording. */
   failPresentWith: Error | undefined;
   /** While set, `withdraw` throws this error instead of recording. */
@@ -25,16 +27,19 @@ export function createRecordingHumanChannel(): RecordingHumanChannel {
   const channel: RecordingHumanChannel = {
     presented: [],
     withdrawn: [],
+    events: [],
     failPresentWith: undefined,
     failWithdrawWith: undefined,
     present: (request): Promise<void> => {
       if (channel.failPresentWith !== undefined) return Promise.reject(channel.failPresentWith);
       channel.presented.push(request);
+      channel.events.push({ kind: "present", requestId: request.requestId });
       return Promise.resolve();
     },
     withdraw: (requestId, reason): Promise<void> => {
       if (channel.failWithdrawWith !== undefined) return Promise.reject(channel.failWithdrawWith);
       channel.withdrawn.push({ requestId, reason });
+      channel.events.push({ kind: "withdraw", requestId });
       return Promise.resolve();
     },
   };
