@@ -36,7 +36,17 @@ RUN apt-get update \
         zstd \
     && rm -rf /var/lib/apt/lists/*
 
-# Node.js comes from the release archive, checked against the digest list of that release.
+# The uid of the hosted runner's account. The directories exist here so the named volumes mounted
+# over two of them inherit its ownership.
+RUN userdel --remove ubuntu 2>/dev/null || true; \
+    useradd --create-home --uid 1001 --shell /bin/bash runner \
+    && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \
+    && install -d -o runner -g runner \
+        /home/runner/work /home/runner/work/Keiko /home/runner/work/Keiko/Keiko \
+        /home/runner/work/_temp /home/runner/artifacts /home/runner/cache /home/runner/shared
+
+# Node.js comes from the release archive, checked against the digest list of that release. As on a
+# hosted runner it lies in the tool cache and belongs to the account, which jobs rely on.
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
       amd64) arch=x64 ;; \
@@ -49,18 +59,14 @@ RUN set -eux; \
     curl --proto '=https' --tlsv1.2 -fsSLO "${release}/${archive}"; \
     curl --proto '=https' --tlsv1.2 -fsSL "${release}/SHASUMS256.txt" -o SHASUMS256.txt; \
     grep " ${archive}\$" SHASUMS256.txt | sha256sum --check --strict; \
-    tar -xJf "${archive}" --strip-components=1 -C /usr/local --exclude='*.md' --exclude=LICENSE; \
+    home="/opt/hostedtoolcache/node/${NODE_VERSION}/${arch}"; \
+    install -d "${home}"; \
+    tar -xJf "${archive}" --strip-components=1 -C "${home}"; \
+    ln -s "${home}" /opt/hostedtoolcache/node/current; \
+    chown -R runner:runner /opt/hostedtoolcache; \
     rm -f "${archive}" SHASUMS256.txt
 
-# The uid of the hosted runner's account. The directories exist here so the named volumes mounted
-# over two of them inherit its ownership.
-RUN userdel --remove ubuntu 2>/dev/null || true; \
-    useradd --create-home --uid 1001 --shell /bin/bash runner \
-    && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \
-    && install -d -o runner -g runner \
-        /home/runner/work /home/runner/work/Keiko /home/runner/work/Keiko/Keiko \
-        /home/runner/work/_temp /home/runner/artifacts /home/runner/cache /home/runner/shared
-
+ENV PATH=/opt/hostedtoolcache/node/current/bin:$PATH
 ENV LANG=C.UTF-8
 USER runner
 WORKDIR /home/runner/work/Keiko/Keiko

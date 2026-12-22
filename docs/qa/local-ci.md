@@ -76,7 +76,7 @@ special cases, each with its reason:
   up to 4 processors and 16 GB. The memory limit matters: V8 sizes its heap from it, and with less than
   15 GB the heap limit falls from 8 GB to 2 GB.
 - **macOS jobs** for Apple silicon run directly on the Mac, in their own workspace, home directory and
-  environment, with their own npm cache and browsers. Your tokens and shell settings are not passed on.
+  environment, with their own copy of Node.js and npm, npm cache and browsers. Your tokens and shell settings are not passed on.
 - **Dependencies** are installed once per lockfile into an image that all Linux jobs share.
 - **No folder of your machine is mounted** into a container. The candidate lives in a Docker volume,
   so a container holds no file of the host open.

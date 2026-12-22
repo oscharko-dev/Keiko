@@ -101,9 +101,10 @@ export function matchesPreparedTree(job) {
 
 // ---- actions/setup-node ------------------------------------------------------------------------
 
-function setupNode(inputs, job) {
+function setupNode(inputs) {
   requireInputs("actions/setup-node", inputs, ["node-version", "package-manager-cache"]);
-  const installed = execFileSync(job.node, ["--version"], { encoding: "utf8" }).trim();
+  // The steps start the Node.js that runs this agent.
+  const installed = process.version;
   if (installed !== `v${inputs["node-version"]}`) {
     console.error(`Node.js ${inputs["node-version"]} is required, ${installed} is installed.`);
     return { ok: false, outputs: {} };

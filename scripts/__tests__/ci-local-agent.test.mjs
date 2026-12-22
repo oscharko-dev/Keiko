@@ -40,7 +40,6 @@ function specOf(steps, overrides = {}) {
     installCommand: "npm ci --ignore-scripts",
     prepared: false,
     git: resolveHostExecutable("git"),
-    node: process.execPath,
     job: { steps: steps.map((step) => ({ label: step.name ?? "step", ...step })) },
     contexts: {
       github: { event: { pull_request: { base } } },

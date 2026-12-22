@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   createWriteStream,
@@ -261,6 +262,18 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
       delete process.env.KEIKO_TEST_DEVELOPER_VALUE;
     }
     expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
+  });
+
+  it("gives a job its own Node.js and npm, because jobs write into that folder", async () => {
+    const program =
+      "const { dirname } = require('node:path');" +
+      "require('node:fs').mkdirSync(dirname(dirname(process.execPath)) + '/written');" +
+      "if (!process.execPath.startsWith(process.argv[1])) process.exit(1)";
+    const own = `test "$(npm --version)" = "${execFileSync("npm", ["--version"], { encoding: "utf8" }).trim()}"`;
+    const run = `node -e "${program}" "${join(root, "macos")}" && ${own} && npx --version`;
+    expect(await macLane().execute(jobOf([{ run }]), logFile())).toMatchObject({
+      result: "success",
+    });
   });
 
   it("carries the failure of a step", async () => {

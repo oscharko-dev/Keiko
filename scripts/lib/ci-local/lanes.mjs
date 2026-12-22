@@ -8,13 +8,17 @@ import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  constants,
   copyFileSync,
+  cpSync,
   createWriteStream,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -123,7 +127,6 @@ function agentSpec(job, contexts, paths, machine, tools) {
     manifests: tools.manifests,
     prepared: job.prepared && tools.prepared === true,
     git: tools.git,
-    node: tools.node,
     job: { steps: job.steps, outputs: definition.outputs },
     contexts: { ...contexts, needs, matrix, runner, strategy: {} },
     environment: runnerEnvironment(contexts.github, job, paths, machine),
@@ -291,7 +294,6 @@ export class LinuxLane {
     const machine = { os: "Linux", arch: this.limits.arch.toUpperCase() };
     const tools = {
       git: "/usr/bin/git",
-      node: "/usr/local/bin/node",
       prepared: this.prepared,
       manifests: this.manifests,
     };
@@ -398,13 +400,14 @@ export class MacLane {
     }
     for (const file of AGENT_FILES) copyFileSync(join(LIBRARY, file), join(root, file));
     const machine = { os: "macOS", arch: "ARM64" };
-    const tools = { git: resolveHostExecutable("git"), node: process.execPath };
+    const tools = { git: resolveHostExecutable("git") };
+    const node = privateNode(join(root, "node"));
     const spec = agentSpec(job, this.contexts, paths, machine, tools);
     let agent;
-    const code = await runLogged(process.execPath, [join(root, "job-agent.mjs")], {
+    const code = await runLogged(node, [join(root, "job-agent.mjs")], {
       log,
       input: JSON.stringify(spec),
-      env: macEnvironment(home, scratch, this.cache),
+      env: macEnvironment(home, scratch, this.cache, dirname(node)),
       started: (child) => {
         agent = child;
         this.agents.set(child, new Promise((ended) => child.once("exit", ended)));
@@ -417,9 +420,26 @@ export class MacLane {
   }
 }
 
+/**
+ * Copies this Node.js and its npm for one job. On a hosted runner the installation belongs to the job,
+ * and jobs write into it; here that must not reach the developer's own.
+ */
+function privateNode(target) {
+  const bin = join(target, "bin");
+  const npm = join(target, "lib", "node_modules", "npm");
+  const own = realpathSync(join(dirname(process.execPath), "npm"));
+  const copy = { recursive: true, mode: constants.COPYFILE_FICLONE };
+  cpSync(process.execPath, join(bin, "node"), copy);
+  cpSync(dirname(dirname(own)), npm, copy);
+  for (const name of ["npm", "npx"]) {
+    symlinkSync(join("..", "lib", "node_modules", "npm", "bin", `${name}-cli.js`), join(bin, name));
+  }
+  return join(bin, "node");
+}
+
 /** A clean account's environment: nothing of the developer's shell, tokens or settings. */
-function macEnvironment(home, temp, cache) {
-  const path = [dirname(process.execPath), "/opt/homebrew/bin", "/usr/bin", "/bin"];
+function macEnvironment(home, temp, cache, node) {
+  const path = [node, "/opt/homebrew/bin", "/usr/bin", "/bin"];
   return {
     HOME: home,
     LANG: "en_US.UTF-8",
