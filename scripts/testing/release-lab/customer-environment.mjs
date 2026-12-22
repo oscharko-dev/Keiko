@@ -1,14 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -25,7 +17,7 @@ import {
 } from "../qualify-coding-workbench-customer-shape.mjs";
 import { prepareArtifact } from "./prepare-artifact.mjs";
 import { addCodingProject } from "./customer-coding-task.mjs";
-import { PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
+import { archiveVersion, PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
 import {
   qualifyRecovery,
@@ -211,7 +203,7 @@ function inputs() {
       : {
           archive: resolve(archive),
           sha256,
-          version: JSON.parse(readFileSync("package.json", "utf8")).version,
+          version: archiveVersion(resolve(archive)),
         };
   return { profile, output: resolve(directory), identity: releaseIdentity(), stage };
 }

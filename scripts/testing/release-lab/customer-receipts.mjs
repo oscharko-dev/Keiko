@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { labVersion } from "./run.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/u;
@@ -50,11 +51,46 @@ export function profileCases(profile, stagedVersion) {
   ];
 }
 
+/** The version a packed root archive carries. A bare name keeps a drive letter from reading as a host. */
+export function archiveVersion(archive) {
+  const manifest = execFileSync("tar", ["-xOf", basename(archive), "package/package.json"], {
+    cwd: dirname(archive),
+    encoding: "utf8",
+  });
+  return JSON.parse(manifest).version;
+}
+
 /** `all` is the release's complete set; a calibration may dispatch one profile. */
 export function selectedProfiles(selection) {
   if (selection === "all") return Object.keys(PROFILES);
   if (!Object.hasOwn(PROFILES, selection)) throw new Error("unknown customer environment profile");
   return [selection];
+}
+
+/**
+ * What a summary may conclude: `controls` for published releases, `staged` for a release's own
+ * archive, `candidate` for an unreleased commit. Only `staged` may approve an archive.
+ */
+export function summaryLane({ stagedSha256, candidateCommit, selection, refType }) {
+  if (candidateCommit !== "") {
+    if (refType !== "branch" || stagedSha256 === "" || !COMMIT.test(candidateCommit)) {
+      throw new Error("only a branch calibration can qualify a candidate archive");
+    }
+    return { lane: "candidate", caller: "Customer environment candidate" };
+  }
+  if (stagedSha256 !== "") {
+    if (selection !== "all") {
+      throw new Error("a staged release archive requires every customer environment profile");
+    }
+    return { lane: "staged", caller: "Customer environment release gate" };
+  }
+  return {
+    lane: "controls",
+    caller:
+      refType === "tag"
+        ? "Customer environment reference controls"
+        : "Calibrate customer environment controls",
+  };
 }
 
 /**

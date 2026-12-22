@@ -13,6 +13,14 @@ on:
       profile:
         type: string
         default: all
+      # Only a branch calibration sets these, for an unreleased archive it staged itself. Such a run
+      # approves nothing for publication.
+      candidate_commit:
+        type: string
+        default: ""
+      candidate_version:
+        type: string
+        default: ""
       staged_root_artifact_id:
         type: string
       staged_root_sha256:
@@ -156,11 +164,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CUSTOMER_PROFILE_SELECTION: ${{ inputs.profile }}
+          CUSTOMER_CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+          CUSTOMER_CANDIDATE_VERSION: ${{ inputs.candidate_version }}
           STAGED_ARTIFACT_ID: ${{ inputs.staged_root_artifact_id }}
           STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
         run: node scripts/testing/release-lab/customer-summary.mjs "$RUNNER_TEMP/customer-results" "$STAGED_SHA256" "$STAGED_ARTIFACT_ID"
       - name: Retain the tag-build approval of the staged npm root
-        if: inputs.qualify_stage || (startsWith(github.ref, 'refs/tags/') && !inputs.tag_controls)
+        if: startsWith(github.ref, 'refs/tags/') && !inputs.tag_controls
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: customer-qualified-npm-root-${{ inputs.staged_root_artifact_id }}-${{ github.run_attempt }}

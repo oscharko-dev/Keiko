@@ -39,6 +39,10 @@ on:
           - workbench-memory
           - update
         default: all
+      customer_candidate:
+        description: "With calibrate_customer_environment: qualify this unreleased commit instead of the published controls"
+        type: string
+        default: ""
       published_install:
         description: "Also verify the published root package with npm, npx and Yarn on Windows x64 and Intel macOS"
         type: boolean
@@ -371,7 +375,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update'
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_candidate == ''
     permissions:
       actions: read
       contents: read
@@ -379,6 +383,76 @@ jobs:
     with:
       qualify_stage: false
       profile: ${{ inputs.customer_profile }}
+
+  stage-customer-candidate:
+    # Packs an unreleased commit the way a tag build does, so its archive can be qualified early.
+    name: Stage an unreleased npm root tarball
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_candidate != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.stage.outputs.sha256 }}
+      version: ${{ steps.stage.outputs.version }}
+    steps:
+      - name: Require an exact commit
+        env:
+          CANDIDATE: ${{ inputs.customer_candidate }}
+        run: |
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.customer_candidate }}
+          fetch-depth: 0
+      - name: Require a commit of this repository's own branches
+        run: git branch --remotes --contains HEAD | grep -q 'origin/'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Build and verify the governed package
+        run: npm run prepack
+      - name: Stage the unreleased root tarball
+        id: stage
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: |
+          node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
+          sha256="$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)"
+          version="$(node -p 'require("./package.json").version')"
+          test -n "$sha256" && test -n "$version"
+          printf 'sha256=%s\nversion=%s\n' "$sha256" "$version" >> "$GITHUB_OUTPUT"
+      - name: Retain the unreleased root tarball
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: customer-candidate-npm-root-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/keiko-root.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  customer-candidate:
+    name: Customer environment candidate
+    needs: stage-customer-candidate
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/customer-environment-release-gate.yml
+    with:
+      qualify_stage: true
+      profile: ${{ inputs.customer_profile }}
+      candidate_commit: ${{ inputs.customer_candidate }}
+      candidate_version: ${{ needs.stage-customer-candidate.outputs.version }}
+      staged_root_artifact_id: ${{ needs.stage-customer-candidate.outputs.artifact-id }}
+      staged_root_sha256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
 
   measure-update:
     # A measurement, not a gate: how a published release a standard account installed globally gets

@@ -1,15 +1,18 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  archiveVersion,
   assertCustomerReceipt,
   profileCases,
   profileDirectories,
   PROFILES,
   readCustomerProfile,
   selectedProfiles,
+  summaryLane,
 } from "../testing/release-lab/customer-receipts.mjs";
 import { endedAtRefusedSupervisor } from "../testing/release-lab/customer-workbench.mjs";
 
@@ -75,6 +78,18 @@ describe("customer environment verdict", () => {
     );
   });
 
+  it("reads the version a packed root archive carries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "customer-archive-test-"));
+    try {
+      mkdirSync(join(dir, "package"));
+      writeFileSync(join(dir, "package", "package.json"), JSON.stringify({ version: "9.8.7" }));
+      execFileSync("tar", ["-czf", "root.tgz", "package"], { cwd: dir });
+      expect(archiveVersion(join(dir, "root.tgz"))).toBe("9.8.7");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("selects one calibration profile or the complete release set", () => {
     expect(selectedProfiles("all")).toEqual(Object.keys(PROFILES));
     expect(selectedProfiles(windowsProfile)).toEqual([windowsProfile]);
@@ -125,6 +140,47 @@ describe("customer environment verdict", () => {
     };
     expect(() => assertCustomerReceipt({ ...receipt(row), ...change }, expected)).toThrow(
       "invalid or unexpected",
+    );
+  });
+});
+
+const candidate = {
+  stagedSha256: HEX,
+  candidateCommit: "c".repeat(40),
+  selection: windowsProfile,
+  refType: "branch",
+};
+
+describe("customer environment summary lane", () => {
+  it("never lets a candidate stand for a release archive", () => {
+    expect(summaryLane(candidate).lane).toBe("candidate");
+    for (const wrong of [
+      { refType: "tag" },
+      { stagedSha256: "" },
+      { candidateCommit: "main" },
+      { selection: "all", refType: undefined },
+    ]) {
+      expect(() => summaryLane({ ...candidate, ...wrong })).toThrow("candidate archive");
+    }
+  });
+
+  it("approves a release archive only with every profile", () => {
+    const release = { ...candidate, candidateCommit: "", selection: "all", refType: "tag" };
+    expect(summaryLane(release).lane).toBe("staged");
+    expect(() => summaryLane({ ...release, selection: windowsProfile })).toThrow("every customer");
+    expect(summaryLane({ ...release, stagedSha256: "" }).lane).toBe("controls");
+  });
+
+  it("names the calling job of every lane as the workflows do", () => {
+    const jobsOf = (file) => parse(readFileSync(`.github/workflows/${file}`, "utf8")).jobs;
+    const portable = jobsOf("portable-assets.yml");
+    const manual = jobsOf("coding-workbench-customer-shape.yml");
+    const release = { ...candidate, candidateCommit: "", selection: "all", refType: "tag" };
+    const controls = { ...release, stagedSha256: "" };
+    expect(summaryLane(release).caller).toBe(portable["customer-environment"].name);
+    expect(summaryLane(controls).caller).toBe(portable["customer-controls"].name);
+    expect(summaryLane({ ...controls, refType: "branch" }).caller).toBe(
+      manual["calibrate-customer-environment"].name,
     );
   });
 });
@@ -238,7 +294,7 @@ describe("customer environment release workflow", () => {
       default: false,
     });
     expect(calibration).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update'",
+      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_candidate == ''",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
     });
@@ -258,6 +314,9 @@ describe("customer environment release workflow", () => {
         "${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate && !inputs.calibrate_customer_environment }}",
       "qualify-npm-runtime":
         "${{ (inputs.qualify_npm_runtime || inputs.npm_runtime_candidate) && !inputs.calibrate_customer_environment }}",
+      "stage-customer-candidate":
+        "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_candidate != ''",
+      "customer-candidate": undefined,
       "measure-update":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'update'",
     });
@@ -269,6 +328,36 @@ describe("customer environment release workflow", () => {
       contents: "read",
     });
     expect(calibration.permissions).toEqual({ actions: "read", contents: "read" });
+  });
+
+  it("packs an unreleased commit exactly as the tag build does", () => {
+    const { jobs } = parse(
+      readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8"),
+    );
+    const portable = parse(readFileSync(".github/workflows/portable-assets.yml", "utf8"));
+    const commands = (job) => job.steps.map(({ run }) => run).filter((run) => run !== undefined);
+    const candidateRun = commands(jobs["stage-customer-candidate"]).join("\n");
+    const packing = commands(portable.jobs["stage-npm-root"])
+      .slice(1)
+      .flatMap((run) => run.split("\n"))
+      .filter((line) => /^(?:npm|node|sha256=)/u.test(line));
+    expect(packing.length).toBeGreaterThan(3);
+    for (const line of packing) expect(candidateRun).toContain(line);
+    expect(jobs["stage-customer-candidate"].steps).toContainEqual(
+      expect.objectContaining({ id: "stage", env: { KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1" } }),
+    );
+    expect(jobs["customer-candidate"]).toMatchObject({
+      name: summaryLane({ ...candidate, stagedSha256: HEX }).caller,
+      needs: "stage-customer-candidate",
+      uses: "./.github/workflows/customer-environment-release-gate.yml",
+      with: {
+        qualify_stage: true,
+        candidate_commit: "${{ inputs.customer_candidate }}",
+        staged_root_artifact_id: "${{ needs.stage-customer-candidate.outputs.artifact-id }}",
+        staged_root_sha256: "${{ needs.stage-customer-candidate.outputs.sha256 }}",
+        candidate_version: "${{ needs.stage-customer-candidate.outputs.version }}",
+      },
+    });
   });
 
   it("requires the complete standard runner profile set without optional lane failures", () => {
@@ -310,7 +399,7 @@ describe("customer environment release workflow", () => {
     expect(summary.env.CUSTOMER_PROFILE_SELECTION).toBe("${{ inputs.profile }}");
     expect(required.steps.at(-1)).toMatchObject({
       name: "Retain the tag-build approval of the staged npm root",
-      if: requireStage.if,
+      if: "startsWith(github.ref, 'refs/tags/') && !inputs.tag_controls",
       with: {
         name: "customer-qualified-npm-root-${{ inputs.staged_root_artifact_id }}-${{ github.run_attempt }}",
       },

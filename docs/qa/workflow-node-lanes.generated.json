@@ -26,6 +26,7 @@
     ".github/workflows/coding-workbench-customer-shape.yml:qualify",
     ".github/workflows/coding-workbench-customer-shape.yml:qualify-npm-runtime",
     ".github/workflows/coding-workbench-customer-shape.yml:repository-relay",
+    ".github/workflows/coding-workbench-customer-shape.yml:stage-customer-candidate",
     ".github/workflows/customer-environment-release-gate.yml:exercise",
     ".github/workflows/customer-environment-release-gate.yml:required",
     ".github/workflows/e2e-extended.yml:code-task-e2e",
