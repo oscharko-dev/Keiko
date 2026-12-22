@@ -1377,8 +1377,9 @@ approved the native boundary instead at Gate G1 of #4493 on 2026-11-25 ("Go, Kin
 the Workbench exception below was added for #4931. On Windows the verifier selects the
 execution-root boundary (D9) in this order:
 
-1. a container runtime, Docker before Podman, exactly as before: a host that has one keeps its
-   container path unchanged;
+1. a container runtime, Docker before Podman. If Podman is selected for a Windows Workbench
+   check, the existing engine detector first checks the machine. Only a confirmed stopped
+   daemon permits reselection. A policy denial or inconclusive probe does not.
 2. without one, the pinned runtime supervisor's step backend (`windows-appcontainer`, D21);
 3. without a usable supervisor, only a live Windows Coding Workbench may use an approved
    host step. The editor, workflow checks and other callers retain the strict refusal.

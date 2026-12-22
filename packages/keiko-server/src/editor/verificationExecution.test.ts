@@ -17,6 +17,7 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server as NetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as engines from "../runtime/containerEngineDetector.js";
 import { describe, expect, it, vi } from "vitest";
 import type { VerificationReport } from "@oscharko-dev/keiko-contracts";
 import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
@@ -1028,6 +1029,63 @@ describe("executeVerificationEnforced — every server execution is bound to app
 });
 
 describe("Windows Workbench step availability", () => {
+  it.each([
+    ["not-running", "daemon-not-running", true],
+    ["available", undefined, false],
+    ["policy-blocked", "policy-blocked", false],
+    ["missing", "probe-timed-out", false],
+  ] as const)(
+    "checks the selected Podman machine before starting a step (%s)",
+    async (state, reason, host) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const detect = vi.spyOn(engines, "detectContainerEngines").mockResolvedValue({
+        schemaVersion: "1",
+        generatedAtMs: 1,
+        deadlineMs: engines.DEFAULT_CONTAINER_PROBE_DEADLINE_MS,
+        engines: [
+          {
+            engine: "podman",
+            state,
+            ...(reason === undefined ? {} : { unavailableReason: reason }),
+          },
+        ],
+        anyAvailable: state === "available",
+      });
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-podman-")));
+      const probeWorkbench = vi.fn(() => Promise.resolve("missing" as const));
+      try {
+        const result = await executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          correlationId: "workbench-step",
+          windowsWorkbenchHost: () => true,
+          isolation: {
+            probe: { available: true, backend: "container-podman" },
+            durationMs: 1,
+            installed: {
+              bubblewrap: false,
+              unshare: false,
+              seatbelt: false,
+              docker: true,
+              podman: true,
+            },
+            windowsStep: { supervisor: undefined, probeWorkbench },
+          },
+        });
+        expect(result.networkEnforcement).toBe(host ? "inherit" : "enforce-or-fail-closed");
+        expect(detect).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ engines: ["podman"] }),
+        );
+        expect(probeWorkbench).toHaveBeenCalledTimes(host ? 1 : 0);
+      } finally {
+        detect.mockRestore();
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each([
     ["win32", "none", false, "missing", true, true],
     ["win32", "none", false, "policy-refused", true, true],

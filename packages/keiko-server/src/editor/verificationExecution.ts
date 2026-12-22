@@ -19,6 +19,8 @@ import {
   resolveLocalDockerEndpoint,
   LocalDockerEndpointUnavailableError,
 } from "@oscharko-dev/keiko-sandbox";
+import { runCommand } from "@oscharko-dev/keiko-tools";
+import { detectContainerEngines } from "../runtime/containerEngineDetector.js";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import {
@@ -832,10 +834,53 @@ async function workbenchBackend(
   return "host";
 }
 
+// A Podman CLI can be present while its Windows machine is stopped. An ambiguous
+// answer or a policy denial cannot authorize another backend.
+async function servedWorkbenchStep(
+  args: ExecuteVerificationArgs,
+  timed: TimedNetworkIsolationProbe,
+): Promise<TimedNetworkIsolationProbe> {
+  if (
+    !args.windowsWorkbenchHost ||
+    currentPlatform() !== "win32" ||
+    !timed.probe.available ||
+    timed.probe.backend !== "container-podman" ||
+    timed.windowsStep?.probeWorkbench === undefined
+  )
+    return timed;
+  args.signal.throwIfAborted();
+  const started = Date.now();
+  const result = await detectContainerEngines({
+    engines: ["podman"],
+    runCommand,
+    workspace: args.workspace,
+    processEnv: process.env,
+    now: Date.now,
+    activityLog: args.activityLog,
+  });
+  args.signal.throwIfAborted();
+  const durationMs = timed.durationMs + Math.max(0, Date.now() - started);
+  if (result.engines[0]?.unavailableReason !== "daemon-not-running")
+    return { ...timed, durationMs };
+  // Docker was already passed over. Keep the decision pinned through launch.
+  const installed = {
+    ...isolationAvailability("win32", timed.windowsStep, timed.installed),
+    docker: false,
+    podman: false,
+  };
+  const probe = planIsolationProbe(
+    args.probeCwd ?? args.workspace.root,
+    installed,
+    "win32",
+    () => false,
+  );
+  return { ...timed, installed, probe, durationMs };
+}
+
 async function executeExclusiveVerification(
   args: ExecuteVerificationArgs,
 ): Promise<ExecuteVerificationResult> {
-  const timed =
+  const selected =
     args.isolation ??
     (await timedNetworkIsolationProbe(
       args.probeCwd ?? args.workspace.root,
@@ -843,6 +888,7 @@ async function executeExclusiveVerification(
       args.correlationId,
       args.sharedHostPlatform,
     ));
+  const timed = await servedWorkbenchStep(args, selected);
   const activityLog = args.activityLog ?? processServerLogSink();
   const workbench = await workbenchBackend(args, timed, activityLog);
   const resolvedStep =
