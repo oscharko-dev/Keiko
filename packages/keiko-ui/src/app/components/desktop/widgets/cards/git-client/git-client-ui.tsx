@@ -47,6 +47,11 @@ function toneColor(tone: PillTone): string {
   }
 }
 
+export interface BranchReadFailure {
+  readonly message: string;
+  readonly timedOut: boolean;
+}
+
 export function GitReadTimeout({
   onRetry,
   label,

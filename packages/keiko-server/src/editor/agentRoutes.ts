@@ -3056,6 +3056,7 @@ function queryGitMachineReason(result: RouteResult): EditorAgentQueryGitMachineR
     case "unsafe-repository":
       return "unsafe-repository";
     case "git-error":
+    case "timeout":
     case "unknown":
     case "repository-root-outside-root":
       return "git-error";

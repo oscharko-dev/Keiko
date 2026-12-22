@@ -16,16 +16,12 @@ import {
   SUBTLE_TEXT_STYLE,
   disabledStyle,
 } from "./git-client-styles";
+import type { BranchReadFailure } from "./git-client-ui";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const BranchIcon = Icons.branch;
 const PlusIcon = Icons.plus;
 const HEADER_ACCENT_ICON_STYLE = { color: "var(--text-accent)" } satisfies CSSProperties;
-
-export interface BranchReadFailure {
-  readonly message: string;
-  readonly timedOut: boolean;
-}
 
 interface BranchSelectorProps {
   readonly branches: readonly GitBranchListEntry[];

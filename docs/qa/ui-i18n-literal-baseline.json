@@ -29,11 +29,6 @@
       "Copy",
       "Copy code block"
     ],
-    "packages/keiko-ui/src/app/components/desktop/VoiceDialogMode.tsx": [
-      "Speak",
-      "Stop",
-      "Voice profile"
-    ],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/AgentGateCard.tsx": [
       "Approval required",
       "Keiko escalated to you"

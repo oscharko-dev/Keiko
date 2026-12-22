@@ -2110,10 +2110,55 @@ function ownsFilesSelection(cfg: Record<string, unknown>, root: string | undefin
   );
 }
 
+interface ReplacedSelection {
+  readonly root: string | undefined;
+  readonly settled: boolean;
+}
+
+// One replacement stays noted until it is settled and the discarded selection is gone.
+function noteReplacedSelection(
+  noted: ReplacedSelection | null,
+  root: string | undefined,
+  discarded: boolean,
+): ReplacedSelection | null {
+  const kept = noted?.root === root ? noted : null;
+  if (discarded) return kept ?? { root, settled: false };
+  return kept?.settled === true ? null : kept;
+}
+
+// The Files widget clears a selection it was not given as soon as it mounts, often before the project
+// manifest has loaded. The replacement is therefore noted when it is seen and reported once it is
+// known that the project has one root: in a project with several, a selection in another root of the
+// same project was not replaced.
+function useReplacedSelectionReport(
+  root: string | undefined,
+  discarded: boolean,
+  accessible: boolean,
+  {
+    loading,
+    manifest,
+    pathReadAuthority,
+  }: Pick<ReturnType<typeof useWorkspaceManifest>, "loading" | "manifest" | "pathReadAuthority">,
+): void {
+  const noted = useRef<ReplacedSelection | null>(null);
+  // A manifest that could not be read says nothing about the number of roots.
+  const settled = accessible && !loading && pathReadAuthority === "available";
+  const hasOneRoot = manifest === null || manifest.roots.length <= 1;
+  useEffect(() => {
+    const current = noteReplacedSelection(noted.current, root, discarded);
+    noted.current = current;
+    if (current === null || current.settled || !settled) return;
+    noted.current = { root, settled };
+    if (hasOneRoot)
+      reportFilesScopeDecision(newClientCorrelationId(), { decision: "root-replaced" });
+  }, [discarded, hasOneRoot, root, settled]);
+}
+
 function useFilesSelection(
   cfg: Record<string, unknown>,
   root: string | undefined,
-  active: boolean,
+  accessible: boolean,
+  workspace: ReturnType<typeof useWorkspaceManifest>,
 ): {
   readonly resolvedRoot?: string | undefined;
   readonly activeFilePath?: string | undefined;
@@ -2123,12 +2168,12 @@ function useFilesSelection(
   const replaced = !ownsFilesSelection(cfg, root);
   const activeFilePath = str(cfg, "activeFilePath");
   const initialDirectoryPath = str(cfg, "activeDirectoryPath");
+  // Without a root there is nothing the selection could have been replaced by.
   const discarded =
-    replaced && (activeFilePath !== undefined || initialDirectoryPath !== undefined);
-  useEffect(() => {
-    if (active && discarded)
-      reportFilesScopeDecision(newClientCorrelationId(), { decision: "root-replaced" });
-  }, [active, discarded, root]);
+    root !== undefined &&
+    replaced &&
+    (activeFilePath !== undefined || initialDirectoryPath !== undefined);
+  useReplacedSelectionReport(root, discarded, accessible, workspace);
   return replaced ? {} : { resolvedRoot, activeFilePath, initialDirectoryPath };
 }
 
@@ -2151,7 +2196,7 @@ export function FilesWindowSessionHost({
   const managedAccess = managedTaskWorkspaceAccess(ctx, root, workspace);
   const manifest = workspace.manifest;
   const hasMultipleRoots = manifest !== null && manifest.roots.length > 1;
-  const selection = useFilesSelection(cfg, root, managedAccess === null && !hasMultipleRoots);
+  const selection = useFilesSelection(cfg, root, managedAccess === null, workspace);
   if (managedAccess !== null) {
     return (
       <ManagedTaskWorkspaceUnavailable

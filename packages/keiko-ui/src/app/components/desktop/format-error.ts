@@ -10,8 +10,7 @@
 
 import type { ChatPathErrorCode } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api";
-import { readStoredLocale, translate, type I18nTranslate } from "@/lib/i18n";
-import type { MessageKey } from "@/lib/i18n-messages.en";
+import { errorTextForSelectedLocale, type ErrorTextKey } from "./format-error-i18n";
 
 export interface UserErrorNotice {
   readonly title: string;
@@ -144,12 +143,12 @@ function isClarificationNeeded(code: string | undefined): boolean {
 // stream that started and then went silent. Shown for every GATEWAY_TIMEOUT regardless of the
 // raw provider message, so the customer-facing text is consistent and never blames prompt size.
 // An exhausted output budget (a reasoning model spending it before any content) gets the same
-// treatment; both texts live in the i18n catalogs (`chat.error.gateway*`), mirroring the Coding
+// treatment; both texts live in the `format-error-i18n` catalogs (`chat.error.gateway*`), mirroring the Coding
 // Workbench's `codingWorkbench.event.turnFailure.output-exhausted` copy.
 interface GatewayErrorKeys {
-  readonly title: MessageKey;
-  readonly message: MessageKey;
-  readonly remediation: MessageKey;
+  readonly title: ErrorTextKey;
+  readonly message: ErrorTextKey;
+  readonly remediation: ErrorTextKey;
 }
 
 export const GATEWAY_ERROR_KEYS: Readonly<Record<string, GatewayErrorKeys>> = {
@@ -382,15 +381,15 @@ export const CHAT_ERROR_CODE_TABLE: Readonly<Record<ChatPathErrorCode, ErrorCode
   STREAMING_UNSUPPORTED: { neverShown: "the client falls back to the buffered request" },
 };
 
-function groupKeyOf(group: ErrorGroup, part: keyof GatewayErrorKeys): MessageKey | undefined {
+function groupKeyOf(group: ErrorGroup, part: keyof GatewayErrorKeys): ErrorTextKey | undefined {
   if (part === "message" && GROUPS_KEEPING_SERVER_MESSAGE.has(group)) return undefined;
-  return `chat.error.group.${group}.${part}` as MessageKey;
+  return `chat.error.group.${group}.${part}` as ErrorTextKey;
 }
 
 function groupKeysForCode(
   code: string | undefined,
   part: keyof GatewayErrorKeys,
-): MessageKey | undefined {
+): ErrorTextKey | undefined {
   if (code === undefined) return undefined;
   const entry = (CHAT_ERROR_CODE_TABLE as Readonly<Record<string, ErrorCodeEntry | undefined>>)[
     code
@@ -398,14 +397,9 @@ function groupKeysForCode(
   return entry !== undefined && "group" in entry ? groupKeyOf(entry.group, part) : undefined;
 }
 
-// This module is not a component, so it cannot take the translate hook; it resolves the selected
-// locale itself and translates through the same pure entry point the provider uses.
-const translateForSelectedLocale: I18nTranslate = (key, values) =>
-  translate(readStoredLocale(), key, values);
-
 // Codes whose server text is English-only but whose notice needs no separate title or remediation:
 // the localized message already names the remedy.
-export const CODE_MESSAGE_KEYS: Readonly<Record<string, MessageKey>> = {
+export const CODE_MESSAGE_KEYS: Readonly<Record<string, ErrorTextKey>> = {
   CONVERSATION_OVERSIZED_CONTEXT: "chat.error.attachmentOversized.message",
 };
 
@@ -415,9 +409,9 @@ function gatewayErrorText(
 ): string | undefined {
   const own = code === undefined ? undefined : GATEWAY_ERROR_KEYS[code]?.[part];
   const key = own ?? groupKeysForCode(code, part);
-  if (key !== undefined) return translateForSelectedLocale(key);
+  if (key !== undefined) return errorTextForSelectedLocale(key);
   const messageKey = part === "message" && code !== undefined ? CODE_MESSAGE_KEYS[code] : undefined;
-  return messageKey === undefined ? undefined : translateForSelectedLocale(messageKey);
+  return messageKey === undefined ? undefined : errorTextForSelectedLocale(messageKey);
 }
 
 function friendlyMessageForCode(

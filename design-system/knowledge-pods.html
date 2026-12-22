@@ -1092,10 +1092,13 @@
           <h2>All pods in one list</h2>
           <p>
             One window, one primary button, one list grouped by kind. A group appears only when it
-            has a pod. Each row shows its state in words and offers one next step, delete, and a
-            menu for everything else. The pod's name opens its page, by click or by Enter; dragging
-            the row places it on the canvas. Header and list share one width, so Create pod sits at
-            the list's right edge.
+            has a pod. The Jira and GitHub groups also appear when their list could not be read: the
+            group says so and offers Retry. While the list is read again, Retry stays in place,
+            inert, and keeps the focus; afterwards the group stays, takes that focus and shows its
+            pods or that there are none yet. Each row shows its state in words and offers one next
+            step, delete, and a menu for everything else. The pod's name opens its page, by click or
+            by Enter; dragging the row places it on the canvas. Header and list share one width, so
+            Create pod sits at the list's right edge.
           </p>
         </div>
         <figure class="kp-win mock" id="mock-overview" lang="en" aria-label="Knowledge Pods window">

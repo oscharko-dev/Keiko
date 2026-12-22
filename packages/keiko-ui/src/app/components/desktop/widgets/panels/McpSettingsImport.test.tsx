@@ -1,10 +1,20 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { ApiError } from "@/lib/api";
 import { bffFetchJson } from "@/lib/http";
 import type { McpSettingsSnapshot } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { McpSettingsPanel } from "./McpSettingsPanel";
+import { useMcpServerChoices } from "../../useMcpServerChoices";
 
 vi.mock("@/lib/http", () => ({
   bffFetchJson: vi.fn(),
@@ -85,6 +95,25 @@ it("previews before saving and puts focus back on the opener after saving", asyn
   expect(await screen.findByRole("button", { name: "Import JSON" })).toHaveFocus();
   const servers = screen.getByRole("list", { name: "Your servers" });
   expect(within(servers).getByRole("button", { name: "Check connection" })).toBeDisabled();
+});
+
+it("refreshes the mapped catalog only after confirmed import settles", async () => {
+  const confirmed = deferred<{ kind: "saved"; snapshot: McpSettingsSnapshot }>();
+  api.mockResolvedValueOnce(preview).mockReturnValueOnce(confirmed.promise);
+  const fetchChoices = vi.fn().mockResolvedValueOnce(empty).mockResolvedValue(saved);
+  const choices = renderHook(() => useMcpServerChoices(fetchChoices));
+  await waitFor(() => expect(choices.result.current.catalogStatus).toBe("confirmed"));
+  const json = await openImport();
+  fireEvent.change(json, { target: { value: text } });
+  review();
+  await screen.findByRole("heading", { name: "Servers to add" });
+  expect(choices.result.current.catalogStatus).toBe("confirmed");
+  add();
+  expect(choices.result.current.catalogStatus).toBe("checking");
+  expect(fetchChoices).toHaveBeenCalledTimes(1);
+  await act(async () => confirmed.resolve({ kind: "saved", snapshot: saved }));
+  expect(choices.result.current.catalogStatus).toBe("confirmed");
+  expect(fetchChoices).toHaveBeenCalledTimes(2);
 });
 
 it("keeps an import failure when an earlier status poll answers after it", async () => {

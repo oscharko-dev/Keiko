@@ -586,7 +586,7 @@ describe("the aggregator still fails closed", () => {
     expect(job.strategy.matrix.include).toEqual([
       { platform_target: "linux-x64", runner: "ubuntu-latest" },
       { platform_target: "windows-x64", runner: "windows-latest" },
-      { platform_target: "macos-arm64", runner: "macos-15" },
+      { platform_target: "macos-arm64", runner: "macos-26" },
       { platform_target: "macos-x64", runner: "macos-15-intel" },
     ]);
     expect(job.steps.at(-1).run).toBe(

@@ -39,10 +39,11 @@ the code and update the affected ADR sections together. Do not preserve a defect
 ADR recorded it, and do not create a new ADR merely to correct existing text.
 
 No change is pushed before a reviewer who did not write it has checked it against the whole system,
-not only the diff. Hard blockers are fixed before the push; every other finding goes, with a
-severity, into the day's `Review follow-ups YYYY-MM-DD` issue, and each push gets a review note on
-its pull request. Development sprints alternate with consolidation periods in which the team works
-off those follow-ups. [AGENTS.md §11](AGENTS.md) is the authoritative text of these rules.
+not only the diff. Hard blockers and every confirmed defect the change itself introduces are fixed
+before the push; every other finding goes, with a severity, into the day's `Review follow-ups
+YYYY-MM-DD` issue, and each push gets a review note on its pull request. Development sprints
+alternate with consolidation periods in which the team works off those follow-ups. [AGENTS.md
+§11](AGENTS.md) is the authoritative text of these rules.
 
 ## Small, verifiable changes
 
@@ -63,7 +64,9 @@ analysis for authorization, persistence, migrations, updater, supply-chain and w
 Dependabot opens pull requests for security updates only; routine version updates are switched off in
 [`.github/dependabot.yml`](.github/dependabot.yml). About once a month a maintainer collects the
 version updates of npm packages and pinned GitHub Actions in one pull request, which passes the same
-checks as every other change. The `ignore` entries of that file name what stays held back and why, and
+checks as every other change. GitHub raises no Dependabot alert for an action pinned to a commit SHA,
+so its security pull requests cover npm packages only and a fixed action arrives through this
+collection. The `ignore` entries of that file name what stays held back and why, and
 `github/codeql-action/init` and `/analyze` always move together.
 
 ## Local development and feature contracts

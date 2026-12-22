@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
   boundedPowerShellTimeoutMs,
   WINDOWS_PROGRAM_STARTED_MARKER,
@@ -25,12 +26,31 @@ describe("resolveWindowsUrlOpener", () => {
     );
     expect(opener.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
     expect(opener.args).toHaveLength(4);
-    expect(programOf(opener.args).slice(-3)).toEqual([
-      "$keikoUrl = [Console]::In.ReadLine()",
-      "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+    expect(programOf(opener.args).slice(-4)).toEqual([
+      "$keikoUrl = ''",
+      "foreach ($line in $input) { $keikoUrl = $line; break }",
+      "if ($keikoUrl -eq '') { exit 3 }",
       "Start-Process -FilePath $keikoUrl",
     ]);
   });
+
+  // AppLocker and WDAC script rules put PowerShell into Constrained Language Mode, which refuses
+  // methods of non-core types: `[Console]::In.ReadLine()` read nothing, and no browser ever opened.
+  it.each([undefined, "msedge.exe"] as const)(
+    "uses no .NET call outside the block that only full language mode runs (%s)",
+    (app) => {
+      const program = programOf(resolveWindowsUrlOpener(URL, ENV, app).args);
+      const guard = program.indexOf(
+        "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {",
+      );
+      const end = program.indexOf("}", guard);
+      expect(guard).toBeGreaterThan(-1);
+      expect(end).toBeGreaterThan(guard);
+      const everywhere = [...program.slice(0, guard), ...program.slice(end + 1)].join("\n");
+      expect(everywhere).toContain("Start-Process");
+      expect(everywhere).not.toMatch(/::|\]\$|\.\w+\(|New-Object|Add-Type/u);
+    },
+  );
 
   // ADR-0141: an argument list is readable by every process of the user. The pairing URL travels on
   // the opener's standard input only, so neither the arguments nor the program they carry name it.
@@ -47,10 +67,15 @@ describe("resolveWindowsUrlOpener", () => {
     const opener = resolveWindowsUrlOpener(URL, ENV);
     const program = programOf(opener.args);
     expect(WINDOWS_URL_OPENER_TIMEOUT_MS).toBe(5_000);
-    expect(program[0]).toContain(WINDOWS_PROGRAM_STARTED_MARKER);
-    expect(program[1]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)");
+    // PowerShell's first use of a module can take longer than the whole 5 s, so the one module the
+    // program needs is loaded before the marker that starts the limit.
+    expect(program[0]).toBe("Import-Module Microsoft.PowerShell.Management -ErrorAction Stop");
+    expect(program[2]).toContain(WINDOWS_PROGRAM_STARTED_MARKER);
+    expect(program[3]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)");
     expect(opener.timeoutMs).toBe(boundedPowerShellTimeoutMs(5_000));
     expect(opener.timeoutMs).toBeGreaterThan(20_000);
+    // A page waits for the server's answer longer than the opener may take.
+    expect(opener.timeoutMs).toBeLessThan(CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS);
   });
 
   it("names a fixed browser executable and passes the URL read from stdin as its argument", () => {

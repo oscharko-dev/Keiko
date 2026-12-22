@@ -1410,6 +1410,13 @@ bind the new sources. The captures were not kept; the committed Linux captures s
 ## Git remotes failure text — 2026-12-22 (#4952)
 
 The optional message catalogs gained one text for a failed Git remotes read, and the shared UI API
-passes cancellation and the correlation id to that read. No updater text or layout changed. All nine
+passes cancellation and the correlation id to that read, and cancellation to the blame read. No updater text or layout changed. All nine
 Chromium cases passed on Linux x64 with Node 26.15.1, and the three records bind the new sources. The
 captures were not kept; the committed Linux captures stay.
+
+## Connector lists and chat error texts — 2026-12-22 (#4931)
+
+The message catalogs gained texts for connector lists, Jira drafts and voices, and the chat error texts
+moved out of the base catalog into the module that shows them. No updater text or layout changed. All
+nine Chromium cases passed on Linux x64 with Node 26.15.1, and the three records bind the new sources.
+The captures were not kept; the committed captures stay.

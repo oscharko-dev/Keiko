@@ -5,6 +5,7 @@
 #   ./docker/gates/run-sonar.sh              # findings on files changed against origin/dev
 #   ./docker/gates/run-sonar.sh --all        # every finding in the project
 #   ./docker/gates/run-sonar.sh --base main  # diff against a different base
+#   ./docker/gates/run-sonar.sh --new-lines  # only findings on lines added since the base
 #   ./docker/gates/run-sonar.sh --stop       # stop this repository/port's server
 #   ./docker/gates/run-sonar.sh --check-types  # only verify the scanner can resolve types (exit 0 or 2)
 #
@@ -61,6 +62,7 @@ analysis_scope="${changed_scope}"
 report_scope="${changed_scope}"
 base="origin/dev"
 action="scan"
+new_lines=0
 
 while [[ $# -gt 0 ]]; do
   argument="$1"
@@ -70,6 +72,7 @@ while [[ $# -gt 0 ]]; do
       report_scope="all"
       ;;
     --stop) action="stop" ;;
+    --new-lines) new_lines=1 ;;
     --check-types) action="check-types" ;;
     --base)
       base="${2:?--base needs a ref}"
@@ -469,9 +472,14 @@ if [[ -z "${ce_ok}" ]]; then
 fi
 
 say "Collecting findings"
+new_since=""
+if ((new_lines)); then
+  new_since="$(git -C "${repo_root}" merge-base "${base}" HEAD)"
+fi
 issues="$(ask -u "${token}": \
   "${host}/api/issues/search?componentKeys=${project}&resolved=false&ps=500")"
 
 printf '%s' "${issues}" |
+  KEIKO_SONAR_NEW_SINCE="${new_since}" \
   KEIKO_SONAR_SCOPE="${report_scope}" KEIKO_SONAR_CHANGED_JSON="${changed_json}" \
     node "${repo_root}/scripts/report-local-sonar-findings.mjs"
