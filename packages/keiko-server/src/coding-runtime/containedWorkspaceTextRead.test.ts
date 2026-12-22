@@ -492,6 +492,89 @@ describe("Windows Workbench reader identification before the request", () => {
     expect(probe.kill).not.toHaveBeenCalled();
   });
 
+  it("reads exact binary bytes and file information after a confirmed refusal", async () => {
+    const probe = readerProbeChild(Buffer.alloc(0));
+    const launchRead = vi.fn(() => readerClose());
+    const port = windowsPort(launchRead, undefined, true, () => probe.child);
+    const io = port.nativeFileIO;
+    if (!io) throw new Error("Missing file primitives");
+    writeFileSync(join(root, "image.bin"), Buffer.from([255, 0, 170]));
+    const req = { relativePath: "image.bin" };
+    await expect(io.readBytes(req)).resolves.toMatchObject({
+      ok: true,
+      bytes: Buffer.from([255, 0, 170]),
+      info: { type: "file", size: 3 },
+    });
+    await expect(io.readBytes({ ...req, range: { offset: 1, length: 1 } })).resolves.toMatchObject({
+      ok: true,
+      bytes: Buffer.from([0]),
+    });
+    await expect(io.stat(req)).resolves.toMatchObject({
+      ok: true,
+      info: { type: "file", size: 3 },
+    });
+    expect(launchRead).not.toHaveBeenCalled();
+    expect(probe.input).not.toHaveBeenCalled();
+  });
+
+  it("applies the same deny list, regular-file and size checks to the binary fallback", async () => {
+    const probe = readerProbeChild(Buffer.alloc(0));
+    const port = windowsPort(
+      () => readerClose(),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    const io = port.nativeFileIO;
+    if (!io) throw new Error("Missing file primitives");
+    writeFileSync(join(root, ".env"), "PRIVATE_BYTES");
+    mkdirSync(join(root, "other"));
+    writeFileSync(join(root, "other", "private.bin"), "PRIVATE_BYTES");
+    symlinkSync(join(root, "other"), join(root, "junction"), "junction");
+    for (const relativePath of [".env", "junction/private.bin", "a.txt:stream"]) {
+      await expect(io.readBytes({ relativePath })).resolves.toMatchObject({
+        ok: false,
+        reason: "denied",
+      });
+      await expect(io.stat({ relativePath })).resolves.toMatchObject({
+        ok: false,
+        reason: "denied",
+      });
+    }
+    writeFileSync(join(root, "large.bin"), Buffer.alloc(SECURE_WORKSPACE_TEXT_READ_MAX_BYTES + 1));
+    await expect(
+      io.readBytes({
+        relativePath: "large.bin",
+        range: { offset: 0, length: 1 },
+      }),
+    ).resolves.toMatchObject({ ok: false, reason: "too-large" });
+    await expect(io.list({ relativePath: "other" })).resolves.toEqual({
+      ok: false,
+      reason: "native-io-unavailable",
+    });
+  });
+
+  it("keeps raw bytes and metadata unavailable after a valid probe and a broken reader", async () => {
+    const probe = readerProbeChild(
+      encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+    );
+    const port = windowsPort(
+      () => readerClose("partial"),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    await expect(port.readText(request)).resolves.toEqual({ ok: false, reason: "process-failed" });
+    await expect(port.nativeFileIO?.readBytes(request)).resolves.toEqual({
+      ok: false,
+      reason: "native-io-unavailable",
+    });
+    await expect(port.nativeFileIO?.stat(request)).resolves.toEqual({
+      ok: false,
+      reason: "native-io-unavailable",
+    });
+  });
+
   it("keeps a silent probe waiting without authorizing the fallback or killing the process", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
@@ -592,38 +675,44 @@ describe("Windows Workbench reader identification before the request", () => {
     );
   });
 
-  it("does not return content if a parent turns into a junction at open", async () => {
-    const probe = readerProbeChild(Buffer.alloc(0));
-    const port = windowsPort(
-      () => readerClose(),
-      undefined,
-      true,
-      () => probe.child,
-    );
-    const real = join(root, "real");
-    const moved = join(root, "moved");
-    const other = join(root, "other");
-    mkdirSync(real);
-    mkdirSync(other);
-    writeFileSync(join(real, "read.txt"), "safe");
-    writeFileSync(join(other, "read.txt"), "PRIVATE_BYTES");
-    const originalOpen = fs.openSync;
-    const open = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-      if (path === join(real, "read.txt")) {
-        renameSync(real, moved);
-        symlinkSync(other, real, "junction");
-      }
-      return originalOpen(path, flags, mode);
-    });
-    syncBuiltinESMExports();
-    try {
-      const result = await port.readText({ relativePath: "real/read.txt" });
-      expect(result.ok).toBe(false);
-      expect(JSON.stringify(result)).not.toContain("PRIVATE_BYTES");
-      expect(open.mock.calls.some(([path]) => path === join(real, "read.txt"))).toBe(true);
-    } finally {
-      open.mockRestore();
+  it.each(["text", "bytes"] as const)(
+    "does not return %s if a parent turns into a junction at open",
+    async (kind) => {
+      const probe = readerProbeChild(Buffer.alloc(0));
+      const port = windowsPort(
+        () => readerClose(),
+        undefined,
+        true,
+        () => probe.child,
+      );
+      const real = join(root, "real");
+      const moved = join(root, "moved");
+      const other = join(root, "other");
+      mkdirSync(real);
+      mkdirSync(other);
+      writeFileSync(join(real, "read.txt"), "safe");
+      writeFileSync(join(other, "read.txt"), "PRIVATE_BYTES");
+      const originalOpen = fs.openSync;
+      const open = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+        if (path === join(real, "read.txt")) {
+          renameSync(real, moved);
+          symlinkSync(other, real, "junction");
+        }
+        return originalOpen(path, flags, mode);
+      });
       syncBuiltinESMExports();
-    }
-  });
+      try {
+        const path = { relativePath: "real/read.txt" };
+        const result = await (kind === "text"
+          ? port.readText(path)
+          : port.nativeFileIO?.readBytes(path));
+        expect(result?.ok).toBe(false);
+        expect(JSON.stringify(result)).not.toContain("PRIVATE_BYTES");
+        expect(open.mock.calls.some(([path]) => path === join(real, "read.txt"))).toBe(true);
+      } finally {
+        open.mockRestore();
+        syncBuiltinESMExports();
+      }
+    },
+  );
 });

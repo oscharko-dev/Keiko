@@ -279,7 +279,16 @@ type ContainedTextResult =
   | Extract<SecureWorkspaceTextReadResult, { readonly ok: false }>
   | Extract<SecureWorkspaceTextSnapshotResult, { readonly ok: true }>;
 
-function recordContainedRead(input: ContainedTextInput, result: ContainedTextResult): void {
+type ContainedFileFailure = Extract<ContainedTextResult, { readonly ok: false }>;
+type ContainedFileResult =
+  | { readonly ok: true; readonly bytes: Buffer; readonly info: SecureWorkspaceTextSnapshotInfo }
+  | ContainedFileFailure;
+
+function recordContainedRead(
+  input: Pick<ContainedTextInput, "runId" | "unavailable">,
+  result: { readonly ok: boolean },
+  operation: "TEXT" | "BYTES" | "STAT" = "TEXT",
+): void {
   emitServerDiagnostic(undefined, {
     correlationId: correlationIdOrUnknown(input.runId),
     timestamp: new Date().toISOString(),
@@ -287,7 +296,7 @@ function recordContainedRead(input: ContainedTextInput, result: ContainedTextRes
     source: "secure-workspace-text-read.contained",
     errorClass: READER_UNAVAILABLE[input.unavailable],
     message: "secure-read-contained",
-    code: result.ok ? "TEXT_READ" : "TEXT_REFUSED",
+    code: operation + (result.ok ? "_READ" : "_REFUSED"),
     diagnosticOutcome: "routine",
   });
 }
@@ -317,29 +326,19 @@ function acceptableDescriptor(stat: WorkspaceDescriptorUtf8Read["stat"], rootId:
   );
 }
 
-function descriptorResult(
-  read: WorkspaceDescriptorUtf8Read,
-  rootId: string,
-  snapshot: boolean,
-): ContainedTextResult {
+function descriptorResult(read: WorkspaceDescriptorUtf8Read, rootId: string): ContainedFileResult {
   const { bytes, stat, sizeBytes } = read;
-  if (bytes === undefined) return { ok: false, reason: "denied" };
-  try {
-    if (!acceptableDescriptor(stat, rootId)) return { ok: false, reason: "denied" };
-    const { mtimeMs } = stat;
-    if (
-      bytes.length !== sizeBytes ||
-      sizeBytes !== stat.size ||
-      mtimeMs === undefined ||
-      !Number.isFinite(mtimeMs)
-    )
-      return { ok: false, reason: "unstable" };
-    const value = decodeSecureWorkspaceText(bytes, snapshot);
-    if (!value.ok) return value;
-    return { ...value, info: Object.freeze({ type: "file", size: sizeBytes, mtimeMs }) };
-  } finally {
-    bytes.fill(0);
-  }
+  if (bytes === undefined || !acceptableDescriptor(stat, rootId))
+    return { ok: false, reason: "denied" };
+  const { mtimeMs } = stat;
+  if (
+    bytes.length !== sizeBytes ||
+    sizeBytes !== stat.size ||
+    mtimeMs === undefined ||
+    !Number.isFinite(mtimeMs)
+  )
+    return { ok: false, reason: "unstable" };
+  return { ok: true, bytes, info: Object.freeze({ type: "file", size: sizeBytes, mtimeMs }) };
 }
 
 function descriptorFailure(cause: unknown): Extract<ContainedTextResult, { readonly ok: false }> {
@@ -355,8 +354,10 @@ function descriptorFailure(cause: unknown): Extract<ContainedTextResult, { reado
  * walk can establish absence for an edit. A positive read must also pass the workspace port's
  * independent parent lineage, canonical name, single-link and complete descriptor checks.
  */
-async function readContainedDescriptor(input: ContainedTextInput): Promise<ContainedTextResult> {
-  const { root, relativePath, signal, byteCap, snapshot } = input;
+async function readContainedDescriptor(
+  input: Pick<ContainedTextInput, "root" | "relativePath" | "signal" | "byteCap">,
+): Promise<ContainedFileResult> {
+  const { root, relativePath, signal, byteCap } = input;
   const target = resolveWithinWorkspace(root, relativePath);
   const identity = rootIdentity(root, target);
   if (identity === undefined) return { ok: false, reason: "workspace-unavailable" };
@@ -369,18 +370,31 @@ async function readContainedDescriptor(input: ContainedTextInput): Promise<Conta
   const read = nodeWorkspaceFs.readFileUtf8WithinRootSameDescriptor;
   if (read === undefined) return { ok: false, reason: "denied" };
   const descriptor = read(root, target, byteCap, "reject", "complete");
+  let keepBytes = false;
   try {
     if (rootIdentity(root, target) !== identity)
       return { ok: false, reason: "workspace-unavailable" };
-    return descriptorResult(descriptor, identity, snapshot);
+    const result = descriptorResult(descriptor, identity);
+    keepBytes = result.ok;
+    return result;
   } finally {
-    descriptor.bytes?.fill(0);
+    if (!keepBytes) descriptor.bytes?.fill(0);
+  }
+}
+
+function decodeContainedText(file: ContainedFileResult, snapshot: boolean): ContainedTextResult {
+  if (!file.ok) return file;
+  try {
+    const value = decodeSecureWorkspaceText(file.bytes, snapshot);
+    return value.ok ? { ...value, info: file.info } : value;
+  } finally {
+    file.bytes.fill(0);
   }
 }
 
 async function readContainedText(input: ContainedTextInput): Promise<ContainedTextResult> {
   try {
-    const result = await readContainedDescriptor(input);
+    const result = decodeContainedText(await readContainedDescriptor(input), input.snapshot);
     recordContainedRead(input, result);
     return result;
   } catch (cause) {
@@ -546,7 +560,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   ): Promise<SecureWorkspaceNativeBytesResult> {
     const material = await resolveVerifiedReadMaterial(this.deps, request.runId);
     if (!material.ok) return material;
-    if (material.verifiedArtifact.nativeProtocol !== "KSR3/KSS3")
+    if (!this.supportsNativeOperation(operation, material.verifiedArtifact))
       return { ok: false, reason: "native-io-unavailable" };
     if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
     if (request.isCurrent?.() === false) return { ok: false, reason: "denied" };
@@ -569,6 +583,18 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     }
   }
 
+  private supportsNativeOperation(
+    operation: SecureWorkspaceNativeOperation,
+    artifact: SecureWorkspaceTextReadArtifact,
+  ): boolean {
+    return (
+      artifact.nativeProtocol === "KSR3/KSS3" ||
+      (operation !== "list" &&
+        this.deps.allowContainedReadOnLaunchRefusal === true &&
+        artifact.target === "win32-x64")
+    );
+  }
+
   private async nativeAcquired(
     request: SecureWorkspaceNativeBytesRequest,
     operation: SecureWorkspaceNativeOperation,
@@ -584,6 +610,75 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     if (verified === undefined) return { ok: false, reason: "artifact-unverified" };
     const refusal = await this.nativePreflight(request, signal, root);
     if (refusal !== undefined) return refusal;
+    const start = await readerStartRefusal(this.deps, verified, signal);
+    if (signal.aborted || start === "probe-failed")
+      return processRunFailure(undefined, signal, request.signal);
+    if (start !== undefined)
+      return this.nativeContainedRead(request, operation, signal, root, verified, start);
+    if (verified.nativeProtocol !== "KSR3/KSS3")
+      return { ok: false, reason: "native-io-unavailable" };
+    return this.nativeRequest(request, operation, signal, root, verified);
+  }
+
+  private async nativeContainedRead(
+    request: SecureWorkspaceNativeBytesRequest,
+    operation: SecureWorkspaceNativeOperation,
+    signal: AbortSignal,
+    root: string,
+    verified: SecureWorkspaceTextReadArtifact,
+    unavailable: WindowsLaunchRefusal,
+  ): Promise<SecureWorkspaceNativeBytesResult> {
+    if (operation === "list") return { ok: false, reason: "native-io-unavailable" };
+    if (!allowedContainedPath(request)) return { ok: false, reason: "denied" };
+    const checked = await resolveTextReader(this.deps, signal);
+    if (checked === undefined || checked === "missing")
+      return { ok: false, reason: "artifact-unverified" };
+    const preflight = await this.nativePreflight(request, signal, root);
+    if (preflight !== undefined) return preflight;
+    const input = {
+      root,
+      signal,
+      unavailable,
+      runId: request.runId,
+      relativePath: request.relativePath,
+      byteCap: secureWorkspaceReadArtifactByteCap(verified),
+    };
+    let result: SecureWorkspaceNativeBytesResult;
+    try {
+      const file = await readContainedDescriptor(input);
+      result = await this.finishContainedFile(request, operation, signal, root, file);
+    } catch (cause) {
+      result = descriptorFailure(cause);
+    }
+    recordContainedRead(input, result, operation === "read" ? "BYTES" : "STAT");
+    return result;
+  }
+
+  private async finishContainedFile(
+    request: SecureWorkspaceNativeBytesRequest,
+    operation: "read" | "stat",
+    signal: AbortSignal,
+    root: string,
+    file: ContainedFileResult,
+  ): Promise<SecureWorkspaceNativeBytesResult> {
+    if (!file.ok) return file;
+    try {
+      const refusal = await this.nativePreflight(request, signal, root);
+      if (refusal !== undefined) return refusal;
+      const slice = containedFileRange(operation, file.bytes, request.range);
+      return { ok: true, info: file.info, bytes: Buffer.from(slice) };
+    } finally {
+      file.bytes.fill(0);
+    }
+  }
+
+  private async nativeRequest(
+    request: SecureWorkspaceNativeBytesRequest,
+    operation: SecureWorkspaceNativeOperation,
+    signal: AbortSignal,
+    root: string,
+    verified: SecureWorkspaceTextReadArtifact,
+  ): Promise<SecureWorkspaceNativeBytesResult> {
     const input: SecureWorkspaceNativeRequest = {
       root,
       relativePath: request.relativePath,
@@ -1182,6 +1277,16 @@ function validNativeContent(
       ? decoded.info.size
       : Math.min(request.range.length, Math.max(0, decoded.info.size - request.range.offset));
   return decoded.bytes.byteLength === size;
+}
+
+function containedFileRange(
+  operation: "read" | "stat",
+  bytes: Buffer,
+  range: SecureWorkspaceNativeBytesRequest["range"],
+): Buffer {
+  if (operation === "stat") return bytes.subarray(0, 0);
+  if (range === undefined) return bytes;
+  return bytes.subarray(range.offset, range.offset + range.length);
 }
 
 function nativeListResult(

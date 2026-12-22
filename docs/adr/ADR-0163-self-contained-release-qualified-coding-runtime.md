@@ -385,9 +385,12 @@ npm copy can participate in selection. Neither
 consumer may run an unverified helper.
 
 The server retains the deny list, live run binding before and after the operation, complete byte
-limit, strict UTF-8 decoding, no-follow path checks and rejection of hard links. Text snapshots
-retain the descriptor's size and modification time. This mode provides no native directory,
-stat or binary capability. Neither the run's platform controls nor permission decisions change.
+limit, no-follow path checks and rejection of hard links. Text is decoded as strict UTF-8.
+Text snapshots retain the descriptor's size and modification time. A definite Windows probe
+refusal also admits regular-file metadata and raw bytes within the same full-file size limit.
+These calls use the same verified descriptor and recheck the run before returning results.
+Directory listing still requires the native protocol: Node's directory stream exposes no opened
+directory identity for the post-open check. The run's platform and permission controls still apply.
 
 ### D6 — OpenCode is mandatory and remains behind Keiko
 
