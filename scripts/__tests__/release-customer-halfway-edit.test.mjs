@@ -1,0 +1,87 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  addParts,
+  changedParts,
+  halfwayEditPlan,
+  halfwayVerdict,
+  originalExists,
+  readFirstPlan,
+  typeIntoFirst,
+} from "../testing/release-lab/customer-halfway-edit.mjs";
+
+describe("an edit of several files that stops halfway", () => {
+  let root;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "keiko-halfway-"));
+    execFileSync("git", ["init", "--quiet", root]);
+    addParts(root);
+    typeIntoFirst(root);
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  const asked = () => halfwayEditPlan(root).next(undefined).arguments.changeset;
+
+  it("asks for one edit of every part, the typed one first, each as it stands on the disk", () => {
+    const { edits, files } = asked();
+    expect(edits).toHaveLength(20);
+    expect(files.map(({ file }) => file)).toEqual(edits.map(({ file }) => file));
+    for (const { file, oldString } of edits) {
+      expect(readFileSync(join(root, file), "utf8").split(oldString)).toHaveLength(2);
+    }
+    expect(readFileSync(join(root, edits[0].file), "utf8")).toContain("Typed by the person");
+    expect(changedParts(root)).toEqual([]);
+  });
+
+  it("finds the typed text under any name, but not inside Git", () => {
+    const [{ file }] = asked().edits;
+    expect(originalExists(root)).toBe(true);
+    renameSync(join(root, file), join(root, "parts", ".keiko-remove.1.tmp"));
+    writeFileSync(join(root, file), "the text of the edit");
+    expect(originalExists(root)).toBe(true);
+    expect(changedParts(root)).toEqual([0]);
+    mkdirSync(join(root, ".git", "kept"));
+    renameSync(join(root, "parts", ".keiko-remove.1.tmp"), join(root, ".git", "kept", "one"));
+    expect(originalExists(root)).toBe(false);
+  });
+
+  it("notes the answers and ends the run after them", () => {
+    const edit = halfwayEditPlan(root);
+    edit.next(undefined);
+    expect(edit.next({ status: "failed", reasonCode: "EDIT_ROLLBACK_INCOMPLETE" })).toBeUndefined();
+    expect(edit.outcome).toEqual({ status: "failed", reason: "EDIT_ROLLBACK_INCOMPLETE" });
+    const read = readFirstPlan();
+    expect(read.next(undefined).name).toBe("keiko_workspace_read");
+    expect(read.next({ status: "denied" })).toBeUndefined();
+    expect(read.outcome).toEqual({ read: false });
+  });
+
+  const kept = {
+    caught: true,
+    outcome: { status: "failed", reason: "EDIT_ROLLBACK_INCOMPLETE" },
+    exists: { afterRun: true, afterRestart: true, afterRead: true },
+    changed: [0],
+    read: true,
+  };
+  const failed = (reason) => ({ status: "failed", reason });
+  const without = (moment) => ({ exists: { ...kept.exists, [moment]: false } });
+  it.each([
+    ["the original kept beside it", {}, undefined],
+    ["a file put back after all", { changed: [], outcome: failed("EDIT_BUSY") }, undefined],
+    ["a first file nobody caught", { caught: false }, "not-measured"],
+    ["a run without an answer", { outcome: undefined }, "not-measured"],
+    ["an original gone after the run", without("afterRun"), "original-lost-after-the-run"],
+    ["one gone after a restart", without("afterRestart"), "original-lost-after-a-restart"],
+    ["one gone after a read", without("afterRead"), "original-lost-after-a-read"],
+    ["a refused edit called done", { outcome: { status: "completed" } }, "reported-as-done"],
+    ["free files left changed", { changed: [0, 3] }, "others-not-put-back"],
+    ["damage without a word", { outcome: failed("EDIT_BUSY") }, "damage-not-reported"],
+    ["damage claimed for whole files", { changed: [] }, "wrong-reason"],
+    ["a read that failed", { read: false }, "read-not-measured"],
+  ])("judges %s", (_name, facts, verdict) => {
+    expect(halfwayVerdict({ ...kept, ...facts })).toBe(verdict);
+  });
+});

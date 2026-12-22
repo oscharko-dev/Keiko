@@ -34,6 +34,7 @@ import {
   withoutPaths,
   WRAPPERS,
 } from "./customer-coding-task.mjs";
+import { editStoppedHalfway } from "./customer-halfway-edit.mjs";
 import { editHinderedFiles, editWithoutHardLinks } from "./customer-held-files.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 
@@ -126,22 +127,31 @@ export async function selectRepository(session, repository) {
   );
 }
 
+const REQUESTED_BY = "studio-operator";
+
+async function postWorkspace(session, path, body) {
+  const answer = await session.request("POST", path, body);
+  if (answer.status >= 300) throw new Error(`${path} answered HTTP ${answer.status}`);
+  return answer.json;
+}
+
+/** Makes a worktree the one in use, also again after a restart. */
+export function activateWorktree(session, workspaceId) {
+  const body = { workspaceId, requestedBy: REQUESTED_BY, acquireLock: false };
+  return postWorkspace(session, "/api/task-workspaces/active", body);
+}
+
 /** Work in a checkout of its own, as the window sets it up; answers the folder of that checkout. */
 export async function selectWorktree(session, repository) {
   const root = realpathSync(repository);
-  const requestedBy = "studio-operator";
-  const post = async (path, body) => {
-    const answer = await session.request("POST", path, body);
-    if (answer.status >= 300) throw new Error(`${path} answered HTTP ${answer.status}`);
-    return answer.json;
-  };
+  const requestedBy = REQUESTED_BY;
+  const post = (path, body) => postWorkspace(session, path, body);
   await post("/api/projects", { path: root });
   const { instance } = await post("/api/task-workspaces", {
     ...{ root, taskId: "customer-lab-task", baseBranch: "main", requestedBy },
   });
   await post("/api/task-workspaces/reconciliation", { root });
-  const { workspaceId } = instance;
-  await post("/api/task-workspaces/active", { workspaceId, requestedBy, acquireLock: false });
+  await activateWorktree(session, instance.workspaceId);
   return instance;
 }
 
@@ -318,16 +328,20 @@ async function qualifyWindowsBoundary(context, session, first) {
   return further.find((defect) => defect !== undefined) ?? boundary;
 }
 
+async function runPlanned(context, session, repository, intent, plan) {
+  context.twin.planToolSequence(plan);
+  const started = admitted(await startWorkbench(session, repository, intent));
+  const watched = onlyExpectedApprovals(session, plan);
+  return (await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS))?.state;
+}
+
 async function runHeldEdit(context, session, repository, beforeEdit) {
   let over = false;
   const answered = () => over || plan.outcome !== undefined;
   const plan = heldEditPlan(repository, () => beforeEdit?.(answered));
-  context.twin.planToolSequence(plan);
   try {
-    const started = admitted(await startWorkbench(session, repository, "Change the sum."));
-    const watched = onlyExpectedApprovals(session, plan);
-    const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
-    return { run: finished?.state, outcome: plan.outcome };
+    const run = await runPlanned(context, session, repository, "Change the sum.", plan);
+    return { run, outcome: plan.outcome };
   } finally {
     // A run that ended without an answer must not leave the wait for Keiko's first touch behind.
     over = true;
@@ -337,8 +351,19 @@ async function runHeldEdit(context, session, repository, beforeEdit) {
 /** Edits files that something hinders. One state restarts Keiko, so the session changes. */
 async function editHindered(context, session) {
   let current = session;
+  let worktree;
   const bench = {
     select: (repository) => selectRepository(current, repository),
+    local: async (repository) => {
+      await selectRepository(current, repository);
+      return repository;
+    },
+    worktree: async (repository) => {
+      worktree ??= await selectWorktree(current, repository);
+      await activateWorktree(current, worktree.workspaceId);
+      return worktree.managedWorktreePath;
+    },
+    run: (repository, intent, plan) => runPlanned(context, current, repository, intent, plan),
     edit: (repository, beforeEdit) => runHeldEdit(context, current, repository, beforeEdit),
     restart: async (meanwhile, atOnce = false) => {
       if (atOnce) await killKeiko(context);
@@ -350,7 +375,9 @@ async function editHindered(context, session) {
     },
   };
   await editWithoutHardLinks(bench, process.env.KEIKO_CUSTOMER_PLAIN_DRIVE);
-  return editHinderedFiles(bench, dirname(context.repository));
+  const parent = dirname(context.repository);
+  const halfway = await editStoppedHalfway(bench, parent);
+  return (await editHinderedFiles(bench, parent)) ?? halfway;
 }
 
 /**

@@ -34,7 +34,7 @@ const TEST_TEXT = [
   "",
 ].join("\n");
 
-function commit(root, files, message) {
+export function commit(root, files, message) {
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
   git("add", ...files);
   git(
@@ -146,7 +146,7 @@ function replaceBody(from, to, digest) {
 const text = (root, file) =>
   existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : undefined;
 const holds = (file, part) => (root) => text(root, file)?.includes(part) === true;
-const digestOf = (root, file) =>
+export const digestOf = (root, file) =>
   createHash("sha256")
     .update(text(root, file) ?? "")
     .digest("hex");
@@ -355,7 +355,7 @@ function usesNativeTools(offered) {
 
 const CLOSED_CODE = /^[A-Za-z0-9_-]{1,64}$/u;
 
-function closedCode(value) {
+export function closedCode(value) {
   return typeof value === "string" && CLOSED_CODE.test(value) ? value : undefined;
 }
 
@@ -390,7 +390,7 @@ function rightAnswer({ proves, refusal }, result, reason) {
 }
 
 /** A refused edit names its code only in the evidence, a verification in both places. */
-function resultCode(result) {
+export function resultCode(result) {
   const evidence = Array.isArray(result?.evidence) ? result.evidence : [];
   return closedCode(result?.reasonCode ?? evidence.find((entry) => entry?.code)?.code);
 }

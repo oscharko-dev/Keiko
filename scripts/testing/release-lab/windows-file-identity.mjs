@@ -118,18 +118,30 @@ export async function holdOpen(file, sharing, program = labPowerShell()) {
   };
 }
 
-/** Waits for a file whose name matches, opens it as a scanner may, and keeps it for a while. */
-export const catchScript = (folder, pattern, holdMs) =>
+/** Looks for a file until `find` opens one as `$f`, says so, and keeps it for a while. */
+const watchScript = (find, holdMs) =>
   [
     "$ErrorActionPreference = 'Stop'",
     "$end = [DateTime]::UtcNow.AddSeconds(120)",
     "'watching'",
-    `while ([DateTime]::UtcNow -lt $end) { foreach ($name in [IO.Directory]::GetFiles('${folder}', '${pattern}')) { try { $f = [IO.File]::Open($name, 'Open', 'Read', 'ReadWrite') } catch { continue }; 'caught'; [Threading.Thread]::Sleep(${String(holdMs)}); $f.Dispose(); exit } }`,
+    `while ([DateTime]::UtcNow -lt $end) { ${find} 'caught'; [Threading.Thread]::Sleep(${String(holdMs)}); $f.Dispose(); exit } }`,
   ].join("; ");
 
-/** Another program that opens the next file of that name the moment it appears. */
-export async function catchOpen(folder, pattern, holdMs, program = labPowerShell()) {
-  const script = catchScript(folder, pattern, holdMs);
+/** Waits for a file whose name matches, and opens it as a scanner may. */
+export const catchScript = (folder, pattern, holdMs) =>
+  watchScript(
+    `foreach ($name in [IO.Directory]::GetFiles('${folder}', '${pattern}')) { try { $f = [IO.File]::Open($name, 'Open', 'Read', 'ReadWrite') } catch { continue };`,
+    holdMs,
+  );
+
+/** Waits until a file has another size than before; asking for the size does not hold the file. */
+export const catchChangedScript = (file, size, holdMs) =>
+  watchScript(
+    `foreach ($name in '${file}') { try { if ([IO.FileInfo]::new($name).Length -eq ${String(size)}) { continue }; $f = [IO.File]::Open($name, 'Open', 'Read', 'ReadWrite') } catch { continue };`,
+    holdMs,
+  );
+
+async function catching(script, program) {
   const { child, ended, hasSaid, says } = await otherProgram(script, "watching", program);
   return {
     /** Resolves the moment it has a file open, or with `false` when it never caught one. */
@@ -142,6 +154,14 @@ export async function catchOpen(folder, pattern, holdMs, program = labPowerShell
     },
   };
 }
+
+/** Another program that opens the next file of that name the moment it appears. */
+export const catchOpen = (folder, pattern, holdMs, program = labPowerShell()) =>
+  catching(catchScript(folder, pattern, holdMs), program);
+
+/** Another program that opens a file the moment somebody else changed it. */
+export const catchChanged = (file, size, holdMs, program = labPowerShell()) =>
+  catching(catchChangedScript(file, size, holdMs), program);
 
 /** One replacement: which step failed, and what each file kept of its id and creation time. */
 export async function replacementFacts(folder, order, sharing) {
