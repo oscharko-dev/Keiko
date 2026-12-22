@@ -1713,12 +1713,18 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     therefore gives each granted directory a `subst` drive letter in the user's logon session
     (`subst.exe` from System32, letters from `Z:` down, a refused letter skipped), and
     keiko-tools names the image, the working directory, the arguments and every variable through
-    those letters; the grants keep the real paths, where the access entries live. A `.cmd`
-    launcher's command line reaches cmd.exe caret-escaped, so a granted directory that ends an
-    argument is followed by `^"` rather than `"`; it is named through its letter all the same
-    (#4492: Maven's `-Dmaven.repo.local.tail` kept the real profile path, and the resolver's
-    `toRealPath` walk ended in a `NullPointerException`). The walk then starts at the granted
-    directory itself. The letters are removed when the step ends; a step
+    those letters. The grants keep the real paths, where the access entries live. For a `.cmd`
+    or `.bat` launcher, Keiko checks the original path and arguments and identifies npm shims
+    before mapping. It substitutes the granted roots in the launcher path and each raw argument
+    before assembling the escaped command line. The verified System32 `cmd.exe` keeps its
+    original path even when a grant overlaps it. Spaces and apostrophes inside a raw argument
+    can continue a folder name. Commas and semicolons separate paths only before a drive-absolute
+    entry or, for commas, inside Maven's `-Dmaven.repo.local.tail` list.
+    Each `PATH` entry is mapped only if the entire directory belongs to a grant.
+    A shim still receives the escaping its second parse requires. Spaces, brackets, ampersands and
+    carets in the real folder cannot hide the grant from the mapping. A directory at the end of an argument
+    such as Maven's `-Dmaven.repo.local.tail` is named through its letter too (#4492). The walk
+    starts at the granted directory itself. The letters are removed when the step ends. A step
     without free letters is refused as isolation unavailable, and
     `editor.verification.windows-step-drives` records the counts. Measured the same day: Node.js
     `require` and `realpath`, `npm -v`, `java -version`, `javac --release 21` and an offline

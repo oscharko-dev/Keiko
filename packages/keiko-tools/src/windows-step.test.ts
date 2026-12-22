@@ -1,10 +1,10 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   WindowsStepNode,
   WindowsStepNodeDecision,
@@ -23,7 +23,7 @@ import {
   windowsExecutionRoot,
   workspaceFsOf,
 } from "./exec.js";
-import { buildWindowsShellInvocation } from "./windows-shell.js";
+import { buildWindowsShellInvocation, planWindowsShellInvocation } from "./windows-shell.js";
 import {
   quoteWindowsArgument,
   throughWindowsStepDrives,
@@ -295,6 +295,64 @@ describe("windowsStepFrames", () => {
     expect(text).toContain(String.raw`N:\npm.cmd`);
   });
 
+  it("maps only complete PATH directories, including quoted paths and resolved junctions", () => {
+    const root = String.raw`C:\Tools`;
+    const link = String.raw`C:\Junction`;
+    const sibling = String.raw`C:\Tools (old)\bin`;
+    const outside = String.raw`C:\Tools\..\elsewhere`;
+    const ungranted = String.raw`D:\Other`;
+    const untouched = [
+      String.raw`"C:\Tools (old)\bin"`,
+      String.raw`prefix=C:\Tools\bin`,
+      String.raw`\\server\tools`,
+      ".",
+    ];
+    const paths = [
+      sibling,
+      link,
+      ungranted,
+      outside,
+      ...untouched,
+      String.raw`"C:\Tools"`,
+      String.raw`"C:\Tools\bin"`,
+      String.raw`C:\Tools\nested\bin`,
+    ];
+    const asked: string[] = [];
+    const launch: WindowsStepLaunch = {
+      image: String.raw`C:\Tools\run.exe`,
+      args: [],
+      grants: [],
+      recoveryHandle: "0123456789abcdef0123456789abcdef",
+    };
+    const text = windowsStepFrames(
+      launch,
+      root,
+      { Path: paths.join(";") },
+      [
+        { root, drive: "L:" },
+        { root: String.raw`C:\Tools\nested`, drive: "J:" },
+      ],
+      (entry) => {
+        asked.push(entry);
+        if (entry === link) return String.raw`C:\Tools\bin`;
+        return entry === ungranted ? sibling : undefined;
+      },
+    ).toString("utf8");
+    expect(asked).toEqual([sibling, link, ungranted, outside]);
+    expect(text).toContain(
+      [
+        sibling,
+        String.raw`L:\bin`,
+        ungranted,
+        outside,
+        ...untouched,
+        String.raw`"L:\."`,
+        String.raw`"L:\bin"`,
+        String.raw`J:\bin`,
+      ].join(";"),
+    );
+  });
+
   // #4492: only PATH (in any case Windows writes it) is resolved, and a real folder no grant
   // covers leaves the entry exactly as written.
   it("resolves only the search path, in any case, and keeps an ungranted real folder as written", () => {
@@ -440,31 +498,46 @@ describe("throughWindowsStepDrives", () => {
     );
   });
 
-  // #4492: a Maven step runs `mvn.cmd`, whose arguments reach cmd.exe caret-escaped. The repository
-  // tail ends its argument, so the escaped closing quote (`^"`) followed the root and the real
-  // profile path reached Java, whose `toRealPath` cannot walk `C:\Users` inside the AppContainer.
-  it("names a root before a caret-escaped ending in a cmd.exe command line through its letter", () => {
+  // #4492: the production step maps the raw Maven repository before the wrapper adds
+  // a closing quote. The npm shim still needs its second escaping pass.
+  it("maps a raw Maven tail and list before rendering each launch packet", () => {
     const repository = String.raw`C:\Users\dev\.m2\repository`;
     const drives = [{ root: repository, drive: "L:" }];
     const wrapped = (command: string): string => {
-      const invocation = buildWindowsShellInvocation(
+      const plan = planWindowsShellInvocation(
         command,
-        ["-o", `-Dmaven.repo.local.tail=${repository}`, `-Dlist=${repository},x`],
+        ["-o", `-Dmaven.repo.local.tail=${repository}`, `-Dmaven.repo.local.tail=${repository},x`],
         TRUSTED_WINDOWS,
       );
-      return throughWindowsStepDrives(invocation.args.at(-1) ?? "", drives);
+      const frames = windowsStepFrames(
+        {
+          image: plan.command,
+          args: plan.args,
+          recoveryHandle: "0123456789abcdef0123456789abcdef",
+          grants: [{ path: repository, access: "read", principal: "tree" }],
+        },
+        String.raw`C:\proj`,
+        {},
+        drives,
+      );
+      const grantsAt = 12 + frames.readUInt32LE(8);
+      expect(frames.subarray(grantsAt).toString("utf8")).toContain(repository);
+      return frames.subarray(0, grantsAt).toString("utf8");
     };
     const line = wrapped(String.raw`C:\maven\bin\mvn.cmd`);
     expect(line).not.toContain(repository);
     expect(line).toContain(String.raw`^"-Dmaven.repo.local.tail=L:\.^"`);
-    expect(line).toContain(String.raw`-Dlist=L:\^,x`);
+    expect(line).toContain(String.raw`-Dmaven.repo.local.tail=L:\^,x`);
     const shim = wrapped(String.raw`C:\proj\node_modules\.bin\tool.cmd`);
     expect(shim).not.toContain(repository);
     expect(shim).toContain(String.raw`-Dmaven.repo.local.tail=L:\.^^^"`);
   });
 
-  it("keeps a root followed by a literal caret, a dangling caret or an escaped name character", () => {
+  it("keeps literal carets in native quoted arguments and environment values", () => {
     for (const value of [
+      String.raw`"C:\work\repo^"`,
+      String.raw`C:\work\repo^ (old)\bin`,
+      String.raw`C:\work\repo^\bin`,
       String.raw`C:\work\repo^^x`,
       String.raw`C:\work\repo^`,
       String.raw`C:\work\repo^(x`,
@@ -714,6 +787,146 @@ function authorizeFixtureStep(h: Harness): void {
   answers(h.child).write(PREPARED);
   expect(h.written().subarray(launchBytes)).toEqual(START_FRAME);
 }
+
+describe("Windows command scripts in the step launch packet", () => {
+  const profile = String.raw`C:\Users\First Last`;
+  const project = String.raw`${profile}\Project (A) [1] & ^pilot`;
+
+  async function scriptLaunch(path: string, args: string[]): Promise<string> {
+    const h = harness({
+      profile,
+      resolveExecutable: () => path,
+      commandRules: [{ executable: "wrapper" }],
+    });
+    onTestFinished(() => {
+      rmSync(h.deps.workspace.root, { recursive: true, force: true });
+    });
+    mkdirSync(join(h.deps.workspace.root, "run"));
+    const files = workspaceFsOf(h.deps);
+    const fs: WorkspaceFs = {
+      ...files,
+      // Preserve a physical directory for home custody while the injected supervisor receives
+      // the simulated Windows grant and arguments.
+      canonicalWorkspaceRoot: files.realPath,
+      realPath: (entry) => (entry === h.deps.workspace.root ? project : files.realPath(entry)),
+    };
+    const run = runCommand(
+      { ...input(new AbortController().signal), command: "wrapper", args, cwd: "run" },
+      { ...h.deps, fs },
+    );
+    // If admission rejects before either stream is wired, await its rejection instead of
+    // trying to use the fake child or leaving a rejected promise unobserved.
+    const rejected = run.then(
+      () => undefined,
+      (error: unknown) => ({ error }),
+    );
+    await settled();
+    if (h.spawned.length === 0) {
+      const failure = await rejected;
+      throw new Error("Windows script fixture did not reach its supervisor", {
+        cause: failure?.error,
+      });
+    }
+    const text = launchText(h);
+    authorizeFixtureStep(h);
+    answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
+    await settled();
+    h.child.emit("close", 0, null);
+    expect((await run).exitCode).toBe(0);
+    expect(h.acquired[0]?.[0]).toBe(project);
+    expect(h.written().subarray(h.written().indexOf("KGG1")).toString("utf8")).toContain(project);
+    expect(text).toContain(String.raw`\System32\cmd.exe`);
+    expect(text).not.toContain(profile);
+    expect(text).not.toContain(String.raw`C:\Users\First^ Last`);
+    return text;
+  }
+
+  it.each(["gradlew.bat", "mvnw.cmd"])(
+    "maps a project under a spaced Windows profile before escaping %s",
+    async (launcher) => {
+      const file = String.raw`src\one (two) [3] & ^four\test.java`;
+      const text = await scriptLaunch(`${project}\\${launcher}`, [
+        `-Dinput=${project}\\${file}`,
+        project,
+      ]);
+      const expected = buildWindowsShellInvocation(
+        `K:\\${launcher}`,
+        [`-Dinput=K:\\${file}`, String.raw`K:\.`],
+        TRUSTED_WINDOWS,
+      );
+      expect(text).toContain(expected.args[3]);
+    },
+  );
+
+  it("escapes the launcher once and keeps a sibling of the granted root", async () => {
+    const launcher = "tool (a) [b] & ^c.cmd";
+    const sibling = String.raw`C:\Tools2\file (x) [y] & ^z.txt`;
+    const caret = String.raw`C:\Tools^ (old)\note.txt`;
+    const spaced = String.raw`C:\Tools (old)\file.txt`;
+    const text = await scriptLaunch(`C:\\Tools\\${launcher}`, [
+      String.raw`C:\Tools\lib\file`,
+      sibling,
+      caret,
+      spaced,
+      `${project}\\src`,
+    ]);
+    const expected = buildWindowsShellInvocation(
+      `L:\\${launcher}`,
+      [String.raw`L:\lib\file`, sibling, caret, spaced, String.raw`K:\src`],
+      TRUSTED_WINDOWS,
+    );
+    expect(text).toContain(expected.args[3]);
+  });
+
+  it("keeps punctuation inside raw Windows sibling names and maps explicit path lists", async () => {
+    const siblings = [
+      String.raw`C:\Tools,old\x`,
+      String.raw`C:\Tools;old\x`,
+      String.raw`C:\Tools'old\x`,
+      String.raw`-Dinput=C:\Tools,old\x`,
+      String.raw`-Dinput=C:\Tools;old\x`,
+      String.raw`-Dinput=C:\Tools'old\x`,
+    ];
+    const text = await scriptLaunch(String.raw`C:\Tools\mvn.cmd`, [
+      ...siblings,
+      String.raw`C:\Tools;D:\libs`,
+      String.raw`C:\Tools,C:\Tools\bin`,
+      String.raw`-Dlist=C:\Tools,x`,
+      String.raw`-Dmaven.repo.local.tail=C:\Tools,other`,
+    ]);
+    const expected = buildWindowsShellInvocation(
+      String.raw`L:\mvn.cmd`,
+      [
+        ...siblings,
+        String.raw`L:\;D:\libs`,
+        String.raw`L:\,L:\bin`,
+        String.raw`-Dlist=C:\Tools,x`,
+        String.raw`-Dmaven.repo.local.tail=L:\,other`,
+      ],
+      TRUSTED_WINDOWS,
+    );
+    expect(text).toContain(expected.args[3]);
+  });
+
+  it("retains the verified cmd.exe image when a grant overlaps the system directory", async () => {
+    const text = await scriptLaunch(String.raw`C:\Windows\wrapper.cmd`, []);
+    const expected = buildWindowsShellInvocation(String.raw`L:\wrapper.cmd`, [], TRUSTED_WINDOWS);
+    expect(text).toContain(expected.command);
+    expect(text).not.toContain(String.raw`L:\System32\cmd.exe`);
+    expect(text).toContain(expected.args[3]);
+  });
+
+  it("retains both npm shim parses when the mapped drive hides node_modules/.bin", async () => {
+    const path = String.raw`C:\Tools (node)\node_modules\.bin\tool.cmd`;
+    const text = await scriptLaunch(path, [`${project}\\a & ^b`]);
+    const expected = buildWindowsShellInvocation(
+      String.raw`C:\tools\node_modules\.bin\tool.cmd`,
+      [String.raw`K:\a & ^b`],
+      TRUSTED_WINDOWS,
+    );
+    expect(text).toContain(expected.args[3]?.replace(String.raw`C:\tools\node_modules\.bin`, "L:"));
+  });
+});
 
 describe("Windows step start admission", () => {
   it("authorizes the suspended step once after a complete PREPARED frame", async () => {

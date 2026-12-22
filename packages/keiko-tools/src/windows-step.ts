@@ -14,14 +14,15 @@ import {
   type WindowsFilesystemGrant,
 } from "@oscharko-dev/keiko-contracts/runtime/native-runtime-wire";
 import { CommandDeniedError } from "./errors.js";
+import type { WindowsInvocationPlan } from "./windows-shell.js";
 import { prependWindowsSearchPath, windowsPathContains } from "./windows-step-paths.js";
 
 /** What one supervised step needs once its environment is known. */
 export interface WindowsStepLaunch {
   /** The step's own image: the resolved executable, or cmd.exe for a command script. */
   readonly image: string;
-  /** Arguments already quoted for `image`; the supervisor joins them verbatim. */
-  readonly args: readonly string[];
+  /** Native arguments are quoted. A command script is rendered after drive mapping. */
+  readonly args: WindowsInvocationPlan["args"];
   readonly grants: readonly WindowsFilesystemGrant[];
   readonly optional?: WindowsOptionalGrants | undefined;
   readonly omitted?: readonly HomeName[] | undefined;
@@ -315,11 +316,7 @@ function stepGrants(
 }
 
 export function windowsStepLaunch(
-  invocation: {
-    readonly command: string;
-    readonly args: readonly string[];
-    readonly windowsVerbatimArguments: boolean;
-  },
+  invocation: WindowsInvocationPlan,
   executable: string,
   executionRoot: string,
   supervisor: WindowsStepSupervisor,
@@ -328,17 +325,18 @@ export function windowsStepLaunch(
 ): WindowsStepLaunch {
   return {
     image: invocation.command,
-    args: invocation.windowsVerbatimArguments
-      ? invocation.args
-      : invocation.args.map(quoteWindowsArgument),
+    args:
+      typeof invocation.args === "function"
+        ? invocation.args
+        : invocation.args.map(quoteWindowsArgument),
     ...stepGrants(executable, executionRoot, supervisor, command, stepNodeDirectory),
     recoveryHandle: randomBytes(16).toString("hex"),
     ...(stepNodeDirectory === undefined ? {} : { pathPrefix: stepNodeDirectory }),
   };
 }
 
-// The characters that end a path inside an argument or a variable: a separator continues it into
-// the granted directory, anything else ends it there.
+// A separator continues a path inside a grant. Delimiters in serialized text and
+// those inside a single raw argument have different meanings.
 const PATH_SEPARATORS = new Set(["\\", "/"]);
 const PATH_ENDINGS = new Set(['"', "'", ";", ",", "|", "<", ">", " ", "\t", "\r", "\n"]);
 // A root right after a letter or digit is part of another word (`XC:\work`), never the path; an
@@ -364,15 +362,20 @@ function rootAt(value: string, index: number, root: string): boolean {
   return true;
 }
 
-// The character that follows a path at `index` as the program reads it. A command line for a
-// `.cmd` script reaches cmd.exe caret-escaped (windows-shell.ts): an odd run of carets escapes the
-// character after it (`^"`, or `^^^"` for an npm shim), an even run is a literal caret and so part
-// of the name, and a caret that escapes nothing ends no path (#4492).
-function nextCharacter(value: string, index: number): string {
-  let end = index;
-  while (value.charAt(end) === "^") end++;
-  const escaped = value.charAt(end);
-  return (end - index) % 2 === 1 && escaped !== "" ? escaped : value.charAt(index);
+// Only a drive-absolute entry is resolved: a relative one would resolve against Keiko's own folder,
+// not the step's, and a share (`\\server\share`) can stall the server while it answers (#4492). A
+// mapped network drive letter is drive-absolute and can stall the same way; executable resolution
+// already probes every PATH entry with the same exposure.
+const DRIVE_ABSOLUTE = /^[A-Za-z]:[\\/]/u;
+
+// A space, apostrophe, comma or semicolon can continue a Windows folder name. A raw
+// argument only separates roots at an explicit list boundary. The serialized command
+// and environment retain their existing delimiter rules.
+function endsPath(value: string, index: number, next: string, rawArgument: boolean): boolean {
+  if (!rawArgument) return next === "" || PATH_ENDINGS.has(next);
+  if (next !== "," && next !== ";") return next === '"';
+  if (DRIVE_ABSOLUTE.test(value.slice(index + 1, index + 4))) return true;
+  return next === "," && value.startsWith("-Dmaven.repo.local.tail=");
 }
 
 // The drive and how much of the value it replaces at `index`, or undefined for no granted root.
@@ -380,12 +383,15 @@ function driveAt(
   value: string,
   index: number,
   drives: readonly WindowsStepDrive[],
+  rawArgument: boolean,
 ): { readonly replacement: string; readonly length: number } | undefined {
   if (index > 0 && NAME_CHARACTER.test(value.charAt(index - 1))) return undefined;
   for (const { root, drive } of drives) {
     if (!rootAt(value, index, root)) continue;
-    const next = nextCharacter(value, index + root.length);
-    if (next === "" || PATH_ENDINGS.has(next)) {
+    // Carets are literal here. The wrapper quotes each raw argument only after mapping.
+    const end = index + root.length;
+    const next = value.charAt(end) || (rawArgument ? '"' : "");
+    if (endsPath(value, end, next, rawArgument)) {
       // `"X:\"` would read back as an escaped quote; `X:\.` names the same directory.
       return {
         replacement: next === '"' ? `${drive}${win32.sep}.` : `${drive}${win32.sep}`,
@@ -404,6 +410,7 @@ function driveAt(
 export function throughWindowsStepDrives(
   value: string,
   drives: readonly WindowsStepDrive[],
+  rawArgument = false,
 ): string {
   if (drives.length === 0) return value;
   const ordered = drives
@@ -413,7 +420,7 @@ export function throughWindowsStepDrives(
   let result = "";
   let index = 0;
   while (index < value.length) {
-    const found = driveAt(value, index, ordered);
+    const found = driveAt(value, index, ordered, rawArgument);
     if (found === undefined) {
       result += value.charAt(index);
       index++;
@@ -428,11 +435,23 @@ export function throughWindowsStepDrives(
 /** The real folder a search-path entry names (through a junction or link), or undefined. */
 export type WindowsStepRealPath = (entry: string) => string | undefined;
 
-// Only a drive-absolute entry is resolved: a relative one would resolve against Keiko's own folder,
-// not the step's, and a share (`\\server\share`) can stall the server while it answers (#4492). A
-// mapped network drive letter is drive-absolute and can stall the same way; executable resolution
-// already probes every PATH entry with the same exposure.
-const DRIVE_ABSOLUTE = /^[A-Za-z]:[\\/]/u;
+// Each PATH entry is one directory. A space or comma can be part of that directory's
+// name. Use the same Windows containment check as the grant owner for both the lexical
+// and real forms, including the parent-step rule.
+function throughSearchDirectory(
+  entry: string,
+  ordered: readonly WindowsStepDrive[],
+): string | undefined {
+  const quoted = entry.startsWith('"') && entry.endsWith('"');
+  const path = quoted ? entry.slice(1, -1) : entry;
+  if (!DRIVE_ABSOLUTE.test(path) || path.includes('"')) return undefined;
+  const grant = ordered.find(({ root }) => DRIVE_ABSOLUTE.test(root) && contains(root, path));
+  if (!grant) return undefined;
+  const suffix = win32.relative(grant.root, path);
+  const mapped = grant.drive + win32.sep + suffix;
+  if (!quoted) return mapped;
+  return '"' + mapped + (suffix === "" ? "." : "") + '"';
+}
 
 /**
  * A search path with each entry named through its drive letter. An entry no granted root names
@@ -445,15 +464,15 @@ function throughSearchPath(
   drives: readonly WindowsStepDrive[],
   realPath: WindowsStepRealPath,
 ): string {
+  const ordered = [...drives].sort((a, b) => b.root.length - a.root.length);
   return value
     .split(";")
     .map((entry) => {
-      const named = throughWindowsStepDrives(entry, drives);
-      if (named !== entry || !DRIVE_ABSOLUTE.test(entry)) return named;
+      const named = throughSearchDirectory(entry, ordered);
+      if (named !== undefined) return named;
+      if (!DRIVE_ABSOLUTE.test(entry) || entry.includes('"')) return entry;
       const real = realPath(entry);
-      if (real === undefined) return entry;
-      const throughReal = throughWindowsStepDrives(real, drives);
-      return throughReal === real ? entry : throughReal;
+      return real === undefined ? entry : (throughSearchDirectory(real, ordered) ?? entry);
     })
     .join(";");
 }
@@ -491,6 +510,12 @@ export function windowsStepFrames(
   realPath: WindowsStepRealPath = (): undefined => undefined,
 ): Buffer {
   const through = (value: string): string => throughWindowsStepDrives(value, drives);
+  // For a script the image is the verified System32 interpreter itself.
+  const executable = typeof launch.args === "function" ? launch.image : through(launch.image);
+  const args =
+    typeof launch.args === "function"
+      ? launch.args((part) => throughWindowsStepDrives(part, drives, true))
+      : launch.args.map(through);
   const carried = Object.fromEntries(
     withStepNodeFirst(env, launch.pathPrefix)
       .filter(
@@ -504,8 +529,8 @@ export function windowsStepFrames(
   );
   return Buffer.concat([
     encodeLaunchPacket(
-      { recoveryHandle: launch.recoveryHandle, args: launch.args.map(through), env: carried },
-      { executable: through(launch.image), cwd: through(cwd) },
+      { recoveryHandle: launch.recoveryHandle, args, env: carried },
+      { executable, cwd: through(cwd) },
     ),
     encodeWindowsGatewayGrants(launch.grants),
   ]);
