@@ -401,6 +401,17 @@ describe("placement", () => {
     expect(placement(job("macos-15", [{ run: "npm test" }]), null, MAC)).toEqual({ lane: "macos" });
   });
 
+  it.each(["macos-latest", "macos-15", "macos-26"])("runs %s on the Mac", (runner) => {
+    expect(placement(job(runner), null, MAC)).toEqual({ lane: "macos" });
+  });
+
+  it.each(["macos-15-intel", "macos-26-intel", "macos-26-large"])(
+    "needs an Intel Mac: %s",
+    (label) => {
+      expect(placement(job(label), null, MAC).reason).toBe("needs an Intel Mac");
+    },
+  );
+
   it("refuses runners, containers and hosts it cannot reproduce", () => {
     expect(placement(job(["self-hosted"]), null, MAC).reason).toContain("does not offer");
     expect(placement(job("gpu-large"), null, MAC).reason).toContain("gpu-large");
