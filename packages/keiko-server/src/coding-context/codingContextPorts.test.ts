@@ -359,6 +359,10 @@ interface FakeGhChildOptions {
 
 // No `pid`: the exec boundary kills the whole process GROUP on a flood, and a fabricated pid in a
 // unit test would signal an unrelated real process group on the host.
+// Node gives every started child a process id. This one is above every kernel's limit, so ending the
+// fake child never reaches a real process.
+const UNUSED_PID = 2 ** 30;
+
 function fakeGhChild(options: FakeGhChildOptions): unknown {
   const stdoutListeners: ((chunk: Buffer) => void)[] = [];
   const stderrListeners: ((chunk: Buffer) => void)[] = [];
@@ -388,7 +392,7 @@ function fakeGhChild(options: FakeGhChildOptions): unknown {
       return child;
     },
     kill: (): boolean => true,
-    pid: undefined,
+    pid: UNUSED_PID,
   };
   queueMicrotask(() => {
     for (const listener of stdoutListeners) {
@@ -433,7 +437,7 @@ function fakeGhChildThatOutlivesItsTimeout(closeAfterMs: number): unknown {
       return child;
     },
     kill: (): boolean => true,
-    pid: undefined,
+    pid: UNUSED_PID,
   };
   const timer = setTimeout(() => {
     for (const listener of closeListeners) listener(null, "SIGTERM");
