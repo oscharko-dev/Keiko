@@ -58,6 +58,14 @@ Repository traps are in [AGENTS.md §9](AGENTS.md). Review follows the existing
 permission to skip required checks or the owner's integration authorization. Use deeper boundary
 analysis for authorization, persistence, migrations, updater, supply-chain and workflow changes.
 
+## Dependency updates
+
+Dependabot opens pull requests for security updates only; routine version updates are switched off in
+[`.github/dependabot.yml`](.github/dependabot.yml). About once a month a maintainer collects the
+version updates of npm packages and pinned GitHub Actions in one pull request, which passes the same
+checks as every other change. The `ignore` entries of that file name what stays held back and why, and
+`github/codeql-action/init` and `/analyze` always move together.
+
 ## Local development and feature contracts
 
 Setup, the local gate loop and the touched-area gates are in [AGENTS.md §2 and §3](AGENTS.md).

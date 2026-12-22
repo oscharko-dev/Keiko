@@ -618,11 +618,10 @@ tighter certificate and transparency-log checks) is taken after the 7-day cooldo
 - `ws` 8.23.2 closes two remote denial-of-service advisories, GHSA-rx28-c24h-x234 (memory
   exhaustion through fragmented messages) and GHSA-w7p6-25gg-jppr (an uncaught exception after an
   error), in the server's and the tools' WebSocket dependency
-- `github/codeql-action` v4.39.6 (`init` and `analyze` together), a release without user-facing
-  changes; the tag resolves to the pinned commit. GHSA-r4rr-x8p7-qv2x (tokens passed to `init`
-  could be exposed in later steps, debug artifacts or the cache) is fixed in v4.39.7 (2026-12-14),
-  which is inside the cooldown and follows with the next group. Keiko's CodeQL workflow passes no
-  registry or external repository token to `init`, so the advisory's exposure path is not in use
+- `github/codeql-action` v4.39.7 (`init` and `analyze` together); the tag resolves to the pinned
+  commit `536ab0cf`. It fixes GHSA-r4rr-x8p7-qv2x (tokens passed to `init` could be exposed in later
+  steps, debug artifacts or the cache). Keiko's CodeQL workflow passes no registry or external
+  repository token to `init`, so the advisory's exposure path is not in use
 - `corepack` 0.37.0 no longer accepts a registry from an env file when a token or password is set
 - `sigstore` 5.0.2, `@sigstore/verify` 4.1.5 (the tighter certificate and transparency-log checks
   that the #4667 section deferred past the cooldown) and `@sigstore/sign` 5.1.2
@@ -669,7 +668,7 @@ guaranteed version-mismatch failure.
 | `actions/create-github-app-token`  | v3.4.0  | f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc | current     |
 | `actions/setup-dotnet`             | v6.1.0  | 0f4a354dd5547a28c70b7853dbd95d5b67886e73 | current     |
 | `actions/dependency-review-action` | v5.0.1  | bbc44d14a204704ccc493733616cd1e93a0321ec | current     |
-| `github/codeql-action`             | v4.39.6 | 819595899d1cfe1cc8699600736abce75d59edb3 | current     |
+| `github/codeql-action`             | v4.39.7 | 536ab0cf61cdc964bbc218ac93b5274e7c297b2c | current     |
 | `google/osv-scanner-action`        | v2.7.1  | 32d3cd482bdadfb38b186c0ad1b031902d55d932 | current     |
 | `zizmorcore/zizmor-action`         | v0.9.2  | 1b4550e929643b8b26a62303c6bd64814271a4f1 | current     |
 
