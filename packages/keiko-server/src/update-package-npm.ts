@@ -46,7 +46,7 @@ const NPM_FAILURES: Readonly<Record<string, NpmFailure>> = {
 };
 
 const NETWORK_CODE =
-  /^(?:E5\d\d|E407|ECONN\w*|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_SOCKET_TIMEOUT|EPROTO|\w*(?:CERT|SSL|TLS)\w*)$/u;
+  /^(?:E5\d\d|E407|ECONN\w*|UNABLE_TO_\w+|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_SOCKET_TIMEOUT|EPROTO|\w*(?:CERT|SSL|TLS)\w*)$/u;
 
 export function npmFailureOf(result: Pick<CommandResult, "stderr" | "stdout">): NpmFailure {
   const code = NPM_ERROR_CODE.exec(result.stderr)?.[1] ?? NPM_ERROR_CODE.exec(result.stdout)?.[1];
@@ -56,7 +56,7 @@ export function npmFailureOf(result: Pick<CommandResult, "stderr" | "stdout">): 
 
 const ENVIRONMENT_REFERENCE = /\$\{([A-Za-z_]\w*)\??\}/gu;
 // Names that change how the process itself runs, not what npm is configured with.
-const PROCESS_CONTROL = /^(?:NODE_|LD_|DYLD_|PATH$|HOME$|SHELL$|COMSPEC$)/iu;
+const PROCESS_CONTROL = /^(?:NODE_(?!AUTH_TOKEN$)|LD_|DYLD_|PATH$|HOME$|SHELL$|COMSPEC$)/iu;
 
 /**
  * The environment values the person's own npm configuration names as `${NAME}`, typically the
@@ -76,6 +76,26 @@ export function referencedNpmEnvironment(
       if (value !== undefined) out[name] = value;
     }
   }
+  return out;
+}
+
+const HOME_FILE_SETTING =
+  /^\s*((?:\/\/\S+:)?(?:cafile|certfile|keyfile))\s*=\s*"?(?:~|\$\{(?:HOME|USERPROFILE)\})[\\/]([^"\r\n]*?)"?\s*$/gmu;
+
+/**
+ * The certificate files the person's npm configuration names below their home folder. npm runs with
+ * an empty home folder of its own, so it would look for them there and refuse the registry.
+ */
+export function homeCertificateFiles(
+  realHome: string,
+  api: Pick<typeof posix, "join">,
+  texts: readonly (string | undefined)[],
+): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const text of texts)
+    for (const [, setting, path] of (text ?? "").matchAll(HOME_FILE_SETTING))
+      if (setting !== undefined && path !== undefined)
+        out[`npm_config_${setting}`] = api.join(realHome, path);
   return out;
 }
 
@@ -104,9 +124,10 @@ export function packageNpmEnvironment(
   const globalConfig =
     packageSourceEnvValue(env, "npm_config_globalconfig") ??
     api.join(installation.prefix, "etc", "npmrc");
+  const realHome = options.realHome ?? homedir();
   const files = readNpmConfigFiles(
     {
-      realHome: options.realHome ?? homedir(),
+      realHome,
       env: { ...env, npm_config_globalconfig: globalConfig },
       platform,
       execPath: options.execPath ?? process.execPath,
@@ -115,10 +136,15 @@ export function packageNpmEnvironment(
   );
   return {
     ...referencedNpmEnvironment(env, [files.user, files.global]),
+    // The person's own file wins over the installation's, as it does in npm.
+    ...homeCertificateFiles(realHome, api, [files.global, files.user]),
     ...updateCommandEnvironment(env, egress, options),
     npm_config_globalconfig: globalConfig,
     npm_config_prefix: installation.prefix,
     npm_config_cache: api.join(installation.work, "cache"),
+    // The reason of a failure is read from npm's error lines, whatever the person's own setting is.
+    npm_config_loglevel: "notice",
+    npm_config_color: "false",
     npm_config_audit: "false",
     npm_config_fund: "false",
     npm_config_update_notifier: "false",

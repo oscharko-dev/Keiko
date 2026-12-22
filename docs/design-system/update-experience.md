@@ -67,8 +67,9 @@ Supported state variants:
   as a calm progress state; a refusal names its reason and the manual way.
 - Restart required. The panel says what a restart ends and what stays before it offers `Restart
 Keiko`; the command for a terminal stays available beside it.
-- Restarting, then either "Keiko was restarted" for the window that stays behind, or, when no new
-  version answers in time, the command for a terminal.
+- Restarting, then either "Keiko has restarted" for the window that stays behind, or, after one minute
+  with the old version still answering or three minutes without an answer, the command for a terminal.
+  Another running Keiko of the same installation is named instead, because only the person can stop it.
 - Remediation pending/completed/deferred.
 - Failed, cancelled, and succeeded session outcomes.
 

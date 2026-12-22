@@ -334,30 +334,56 @@ export async function runUpdatePreflight(
   return candidate === undefined ? report : { ...report, candidate };
 }
 
-function impactNotLoaded(report: UpdatePreflightReport): boolean {
-  return report.blockers.some(({ code }) => code === "release-impact-not-loaded");
+/** A check that could not read something now; an earlier report is not worth less than it. */
+function readingFailed(report: UpdatePreflightReport): boolean {
+  // The portable kind reads its release from GitHub and does not use the registry.
+  const source =
+    report.registryStatus === "not-used" ? report.releaseMetadataStatus : report.registryStatus;
+  return (
+    source === "unavailable" ||
+    source === "malformed" ||
+    report.blockers.some(({ code }) => code.startsWith("package-"))
+  );
 }
 
 export function createUpdatePreflightService(
   options: UpdatePreflightRuntimeOptions = {},
 ): UpdatePreflightService {
-  let startupPromise: Promise<UpdatePreflightReport> | undefined;
+  let latest: Promise<UpdatePreflightReport> | undefined;
+  // A candidate is valid for minutes, the window may be opened again hours later.
+  const withLiveCandidate = (
+    deps: UiHandlerDeps,
+    report: UpdatePreflightReport,
+    correlationId: string | undefined,
+  ): UpdatePreflightReport => {
+    const { candidate, ...bare } = report;
+    const now = (options.clock?.() ?? new Date()).getTime();
+    if (candidate === undefined || Date.parse(candidate.expiresAt) > now) return report;
+    const mode = installModeForPreflight(deps, options);
+    const renewed = options.candidateAuthority?.issue(bare, mode, correlationId);
+    return renewed === undefined ? bare : { ...bare, candidate: renewed };
+  };
   return {
-    getStartupReport(deps, correlationId): Promise<UpdatePreflightReport> {
-      startupPromise ??= runUpdatePreflight(deps, options, correlationId, "passive");
-      return startupPromise;
+    async getStartupReport(deps, correlationId): Promise<UpdatePreflightReport> {
+      latest ??= runUpdatePreflight(deps, options, correlationId, "passive");
+      const cached = await latest;
+      const report = withLiveCandidate(deps, cached, correlationId);
+      if (report !== cached) latest = Promise.resolve(report);
+      return report;
     },
     async runManualCheck(deps, correlationId): Promise<UpdatePreflightReport> {
       const report = await runUpdatePreflight(deps, options, correlationId);
-      // The startup report could not name yet what this check has read. A failed reading is not
-      // kept: the next time the person opens the updates it is tried again.
-      const startup = await startupPromise?.catch(() => undefined);
-      if (startup !== undefined && impactNotLoaded(startup) && report.impact !== undefined)
-        startupPromise = Promise.resolve(report);
+      if (latest === undefined || !readingFailed(report)) latest = Promise.resolve(report);
       return report;
     },
+    // Asks again before the update starts. It never loads a version the person has not seen.
     runValidationCheck(deps): Promise<UpdatePreflightReport> {
-      return runUpdatePreflight(deps, { ...options, candidateAuthority: undefined });
+      return runUpdatePreflight(
+        deps,
+        { ...options, candidateAuthority: undefined },
+        undefined,
+        "passive",
+      );
     },
   };
 }

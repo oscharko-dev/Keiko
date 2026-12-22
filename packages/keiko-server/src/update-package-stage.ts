@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { chmod, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,12 +13,18 @@ import {
 import type { ServerLogSink } from "./observability/index.js";
 import {
   ACTIVATION_FAILURE_CODES,
+  ACTIVATION_LOCK_FILE,
   ACTIVATOR_FILE,
+  commandsPointHere,
   installedVersion,
   PENDING_FILE,
+  productionActivatorPorts,
   readPendingActivation,
   RESULT_FILE,
+  RUNNING_FOLDER,
+  runningPorts,
   stagedPackageRoot,
+  takeLock,
   writeDurably,
   type PackageActivationOutcome,
   type PackageActivationReason,
@@ -62,8 +68,11 @@ export class PackageStageError extends Error {
 export interface PackageStage {
   /** What npm needs to install into the prepared prefix. */
   readonly environment: Readonly<Record<string, string>>;
-  /** Checks what npm installed and hands it to the next start; throws `PackageStageError`. */
-  readonly publish: () => Promise<void>;
+  /**
+   * Checks what npm installed and hands it to the next start. Throws `PackageStageError` and leaves
+   * nothing behind when it is not usable or the person cancelled until the very last step.
+   */
+  readonly publish: (cancelled: () => boolean) => Promise<void>;
   readonly discard: (reason: "npm-failed" | "cancelled") => Promise<void>;
 }
 
@@ -74,10 +83,20 @@ export interface PackageUpdateStager {
     request: PackageStageRequest,
   ) => Promise<PackageStage | undefined>;
   readonly covers: (mode: UpdateInstallMode) => boolean;
+  /**
+   * Records that this process runs from the installation and listens on the port, so that no other
+   * start moves the folder away from under it.
+   */
+  readonly announce: (mode: UpdateInstallMode, port: number) => void;
+  /** The ports of the other Keikos that run from the same installation. */
+  readonly otherPorts: (mode: UpdateInstallMode) => Promise<readonly number[]>;
   /** Whether the prepared version still waits for a start. */
   readonly isPending: (mode: UpdateInstallMode, sessionId: string) => boolean;
-  /** How the last switch ended, reported once. */
-  readonly takeResult: (mode: UpdateInstallMode) => PackageActivationResult | undefined;
+  /** How the switch of this update ended, reported once and only to the Keiko that prepared it. */
+  readonly takeResult: (
+    mode: UpdateInstallMode,
+    sessionId: string | undefined,
+  ) => PackageActivationResult | undefined;
   /**
    * Frees what an ended update left behind. Never while a prepared version waits, and only after a
    * day: another Keiko of the same installation may be preparing an update right now.
@@ -87,6 +106,8 @@ export interface PackageUpdateStager {
 
 export interface PackageUpdateStagerOptions {
   readonly environment: (installation: PackageInstallation) => Readonly<Record<string, string>>;
+  /** npm installed another content of this version than the one reviewed. */
+  readonly onReviewOutdated?: ((targetVersion: string) => void) | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly platform?: NodeJS.Platform | undefined;
@@ -164,8 +185,8 @@ function assertReviewed(staged: string, request: PackageStageRequest): void {
 }
 
 async function flushFile(path: string): Promise<void> {
-  const handle = await open(path, "r+").catch(() => undefined);
-  if (handle === undefined) return;
+  // Windows flushes only through a writable handle; elsewhere a read-only file is opened for reading.
+  const handle = await open(path, "r+").catch(() => open(path, "r"));
   try {
     await handle.sync();
   } finally {
@@ -211,18 +232,27 @@ async function writeActivator(work: string, source: string): Promise<void> {
   await chmod(target, 0o755);
 }
 
+/** Held from the first change in the work folder until the update is published or discarded. */
+const STAGE_LOCK_FILE = "stage.lock";
+/** About 22 s: longer than an abandoned lock takes to be recognised. */
+const STAGE_LOCK_POLLS = 90;
+
 async function publishStage(
   installation: PackageInstallation,
   stageId: string,
   request: PackageStageRequest,
-  options: Pick<PackageUpdateStagerOptions, "platform" | "activatorSource">,
+  options: Pick<PackageUpdateStagerOptions, "platform" | "activatorSource" | "diagnostics">,
+  cancelled: () => boolean,
 ): Promise<void> {
   const { work, packageRoot } = installation;
   const staged = stagedPackageRoot(work, stageId, options.platform ?? process.platform);
   assertReviewed(staged, request);
   if (missingRuntimes(packageRoot, staged).length > 0)
     throw new PackageStageError("runtime-missing");
-  await rm(join(work, "cache"), REMOVE);
+  // Only disk space: a file still held open is removed with the other leftovers later.
+  await rm(join(work, "cache"), REMOVE).catch((error: unknown) => {
+    reportFailure(options.diagnostics, request.correlationId, error);
+  });
   await flushTree(join(work, stageId));
   await writeActivator(work, options.activatorSource ?? ACTIVATOR_SOURCE);
   rmSync(join(work, RESULT_FILE), { force: true });
@@ -234,6 +264,8 @@ async function publishStage(
     fromVersion: request.currentVersion,
     targetVersion: request.targetVersion,
   };
+  // The last moment to cancel; nothing is awaited between this and the record the next start reads.
+  if (cancelled()) throw new PackageStageError("cancelled");
   writeDurably(join(work, PENDING_FILE), `${JSON.stringify(pending)}\n`);
 }
 
@@ -258,37 +290,49 @@ class NpmPackageStage implements PackageStage {
   public readonly environment: Readonly<Record<string, string>>;
   private readonly prefix: string;
   private readonly startedAt = performance.now();
+  private discarded = false;
 
   public constructor(
     private readonly installation: PackageInstallation,
     private readonly stageId: string,
     private readonly request: PackageStageRequest,
     private readonly options: PackageUpdateStagerOptions,
+    private readonly release: () => void,
   ) {
     this.prefix = join(installation.work, stageId);
     this.environment = { ...options.environment(installation), npm_config_prefix: this.prefix };
   }
 
-  public readonly publish = async (): Promise<void> => {
+  public readonly publish = async (cancelled: () => boolean): Promise<void> => {
     try {
-      await publishStage(this.installation, this.stageId, this.request, this.options);
+      await publishStage(this.installation, this.stageId, this.request, this.options, cancelled);
       this.record("none");
+      this.release();
     } catch (error) {
       const refusal =
         error instanceof PackageStageError ? error : new PackageStageError("write-failed");
       if (refusal !== error)
         reportFailure(this.options.diagnostics, this.request.correlationId, error);
-      this.record(refusal.reason);
-      await rm(this.prefix, REMOVE);
+      if (refusal.reason === "impact-mismatch")
+        this.options.onReviewOutdated?.(this.request.targetVersion);
+      await this.discard(refusal.reason);
       throw refusal;
     }
   };
 
-  public readonly discard = async (reason: "npm-failed" | "cancelled"): Promise<void> => {
+  public readonly discard = async (reason: Exclude<PackageStageReason, "none">): Promise<void> => {
+    if (this.discarded) return;
+    this.discarded = true;
     this.record(reason);
-    await rm(join(this.installation.work, PENDING_FILE), { force: true });
-    // The cache stays for the retry; a later start without an open update removes it.
-    await rm(this.prefix, REMOVE);
+    try {
+      // The cache stays for the retry; a later start without an open update removes it.
+      await rm(this.prefix, REMOVE);
+    } catch (error) {
+      // A program still holds a file. The next update or a later start removes the folder.
+      reportFailure(this.options.diagnostics, this.request.correlationId, error);
+    } finally {
+      this.release();
+    }
   };
 
   private record(reason: PackageStageReason): void {
@@ -302,38 +346,109 @@ class NpmPackageStage implements PackageStage {
   }
 }
 
+/** Drops an earlier update. Never while a start is switching to it. */
+async function clearFormerUpdate(work: string): Promise<void> {
+  const release = await takeLock(join(work, ACTIVATION_LOCK_FILE), productionActivatorPorts());
+  if (release === undefined) throw new PackageStageError("in-progress-elsewhere");
+  try {
+    await rm(join(work, PENDING_FILE), { force: true });
+    await removeFormerStages(work);
+  } finally {
+    release();
+  }
+}
+
 async function prepareStage(
   installation: PackageInstallation,
   request: PackageStageRequest,
   options: PackageUpdateStagerOptions,
 ): Promise<PackageStage> {
   const { work } = installation;
-  await mkdir(work, { recursive: true });
-  await rm(join(work, PENDING_FILE), { force: true });
-  await removeFormerStages(work);
+  let release: (() => void) | undefined;
+  try {
+    await mkdir(work, { recursive: true });
+    release = await takeLock(
+      join(work, STAGE_LOCK_FILE),
+      productionActivatorPorts(),
+      STAGE_LOCK_POLLS,
+    );
+    if (release === undefined) throw new PackageStageError("in-progress-elsewhere");
+    await clearFormerUpdate(work);
+  } catch (error) {
+    release?.();
+    throw refusedPreparation(error, request, options);
+  }
   // Short: Windows paths below it are already long.
-  return new NpmPackageStage(installation, `s${randomBytes(3).toString("hex")}`, request, options);
+  const stageId = `s${randomBytes(3).toString("hex")}`;
+  return new NpmPackageStage(installation, stageId, request, options, release);
+}
+
+function refusedPreparation(
+  error: unknown,
+  request: PackageStageRequest,
+  options: PackageUpdateStagerOptions,
+): PackageStageError {
+  const refusal =
+    error instanceof PackageStageError ? error : new PackageStageError("write-failed");
+  if (refusal !== error) reportFailure(options.diagnostics, request.correlationId, error);
+  recordPackageStage(options.activityLog, {
+    correlationId: request.correlationId,
+    sessionId: request.sessionId,
+    targetVersion: request.targetVersion,
+    reason: refusal.reason,
+    durationMs: 0,
+  });
+  return refusal;
+}
+
+const PERMISSION_CODES: ReadonlySet<unknown> = new Set(["EACCES", "EPERM", "EROFS"]);
+
+function announceRunning(work: string, port: number, options: PackageUpdateStagerOptions): void {
+  const folder = join(work, RUNNING_FOLDER);
+  const { isProcessAlive } = productionActivatorPorts();
+  try {
+    mkdirSync(folder, { recursive: true });
+    for (const name of readdirSync(folder))
+      if (!isProcessAlive(Number.parseInt(name, 10))) rmSync(join(folder, name), { force: true });
+    const entry = JSON.stringify({ pid: process.pid, port });
+    writeDurably(join(folder, `${String(process.pid)}.json`), `${entry}\n`);
+  } catch (error) {
+    // Where this account may not write, it cannot install an update either.
+    if (PERMISSION_CODES.has((error as NodeJS.ErrnoException).code)) return;
+    reportFailure(options.diagnostics, "", error);
+  }
 }
 
 function takeActivationResult(
   work: string,
+  sessionId: string | undefined,
   activityLog: ServerLogSink | undefined,
 ): PackageActivationResult | undefined {
   const path = join(work, RESULT_FILE);
   const result = jsonFile(path);
-  if (!isResult(result)) return undefined;
+  if (!isResult(result) || result.sessionId !== sessionId) return undefined;
   rmSync(path, { force: true });
   recordPackageActivation(activityLog, result);
   return result;
 }
 
-async function removeWorkFolder(work: string, options: PackageUpdateStagerOptions): Promise<void> {
+const NEVER_LEFTOVER: ReadonlySet<string> = new Set([
+  RUNNING_FOLDER,
+  ACTIVATION_LOCK_FILE,
+  STAGE_LOCK_FILE,
+]);
+
+async function removeEndedUpdate(work: string, options: PackageUpdateStagerOptions): Promise<void> {
   if (!existsSync(work) || existsSync(join(work, PENDING_FILE))) return;
   try {
     const age = (options.now ?? Date.now)() - (await stat(work)).mtimeMs;
-    if (age >= LEFTOVER_AGE_MS) await rm(work, REMOVE);
+    // A `keiko` command that could not be restored still starts through this folder.
+    if (age < LEFTOVER_AGE_MS || commandsPointHere(work, options.platform ?? process.platform))
+      return;
+    for (const name of await readdir(work))
+      if (!NEVER_LEFTOVER.has(name)) await rm(join(work, name), REMOVE);
   } catch (error) {
-    reportFailure(options.diagnostics, "update-package-leftovers", error);
+    reportFailure(options.diagnostics, "", error);
   }
 }
 
@@ -348,17 +463,27 @@ export function createPackageUpdateStager(
       const installation = npmInstallationOf(mode, options.platform);
       return installation === undefined ? undefined : prepareStage(installation, request, options);
     },
+    announce: (mode, port): void => {
+      const work = workOf(mode);
+      if (work !== undefined) announceRunning(work, port, options);
+    },
+    otherPorts: async (mode): Promise<readonly number[]> => {
+      const work = workOf(mode);
+      return work === undefined ? [] : runningPorts(work, productionActivatorPorts(), process.pid);
+    },
     isPending: (mode, sessionId): boolean => {
       const work = workOf(mode);
       return work !== undefined && readPendingActivation(work)?.sessionId === sessionId;
     },
-    takeResult: (mode): PackageActivationResult | undefined => {
+    takeResult: (mode, sessionId): PackageActivationResult | undefined => {
       const work = workOf(mode);
-      return work === undefined ? undefined : takeActivationResult(work, options.activityLog);
+      return work === undefined
+        ? undefined
+        : takeActivationResult(work, sessionId, options.activityLog);
     },
     removeLeftovers: async (mode): Promise<void> => {
       const work = workOf(mode);
-      if (work !== undefined) await removeWorkFolder(work, options);
+      if (work !== undefined) await removeEndedUpdate(work, options);
     },
   };
 }

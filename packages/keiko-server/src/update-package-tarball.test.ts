@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { checkProperty } from "../../../tests/support/property-testing.js";
+import {
+  assertFrequencyFloor,
+  checkProperty,
+  propertySettings,
+} from "../../../tests/support/property-testing.js";
 import { tarball } from "./test-support/npm-registry.js";
 import { PackageTarballError, readPackageTarball } from "./update-package-tarball.js";
 
@@ -26,6 +30,13 @@ afterAll(() => {
 function read(bytes: Buffer): Promise<ReadonlyMap<string, string>> {
   writeFileSync(archive, bytes);
   return readPackageTarball(archive, [MANIFEST, CATALOG], LIMIT);
+}
+
+/** Makes the checksum of the header at `offset` fit its bytes again. */
+function seal(bytes: Buffer, offset: number): void {
+  bytes.write("        ", offset + 148);
+  const sum = bytes.subarray(offset, offset + 512).reduce((total, byte) => total + byte, 0);
+  bytes.write(`${sum.toString(8).padStart(6, "0")}\0 `, offset + 148);
 }
 
 async function reasonOf(bytes: Buffer): Promise<string> {
@@ -60,6 +71,15 @@ describe("readPackageTarball", () => {
     expect(await reasonOf(tarball({ "package.json": "x".repeat(LIMIT + 1) }))).toBe("oversized");
   });
 
+  it("stops at the bound for the whole archive, whatever its entries claim", async () => {
+    // Compresses to almost nothing, so the archive's own size says nothing about it.
+    writeFileSync(archive, tarball({ "big.txt": "x".repeat(200_000), "package.json": "{}" }));
+    await expect(readPackageTarball(archive, [MANIFEST], LIMIT, 100_000)).rejects.toMatchObject({
+      reason: "oversized",
+    });
+    expect((await readPackageTarball(archive, [MANIFEST], LIMIT, 300_000)).size).toBe(1);
+  });
+
   it("refuses an archive that ends early, also between two entries", async () => {
     const whole = gunzipSync(tarball({ "package.json": "{}" }));
     // One header and one body block; the empty end blocks are missing.
@@ -75,28 +95,61 @@ describe("readPackageTarball", () => {
     expect(await reasonOf(gzipSync(damaged))).toBe("malformed");
   });
 
+  it("looks at regular files only", async () => {
+    for (const type of ["1", "2", "5"]) {
+      const archived = gunzipSync(tarball({ "package.json": "{}" }));
+      archived.write(type, 156);
+      seal(archived, 0);
+      expect(await read(gzipSync(archived))).toEqual(new Map());
+    }
+  });
+
+  it("reports an archive that is not there as unreadable", async () => {
+    await expect(
+      readPackageTarball(join(folder, "missing.tgz"), [MANIFEST], LIMIT),
+    ).rejects.toMatchObject({ reason: "malformed" });
+  });
+
   it("answers any damaged archive with the original text or a refusal, never a part of it", async () => {
     const text = JSON.stringify({ version: "1.7.3", notes: "n".repeat(900) });
-    const whole = gunzipSync(tarball({ "other.txt": "o".repeat(600), "package.json": text }));
+    const original = gunzipSync(tarball({ "other.txt": "o".repeat(600), "package.json": text }));
+    const name = "damaged package archive";
+    let whole = 0;
+    let refused = 0;
     await checkProperty({
-      name: "damaged package archive",
-      runs: 150,
+      name,
+      runs: 300,
       generate: (random) => ({
-        end: random.chance(0.5) ? whole.length : random.integer(0, whole.length),
+        end: random.chance(0.5) ? original.length : random.integer(0, original.length),
         // Header bytes only: the content itself is covered by npm's integrity value.
-        flip: random.integer(0, 511) + random.pick([0, 1_536]),
-        value: random.integer(0, 255),
+        header: random.pick([0, 1_536]),
+        flip: random.pick([random.integer(0, 511), random.integer(100, 160)]),
+        value: random.pick([0, 0x20, 0x30 + random.integer(0, 9), random.integer(0, 255)]),
+        // A header whose checksum fits again is what gets past the first guard.
+        sealed: random.chance(0.7),
       }),
-      property: async ({ end, flip, value }) => {
-        const bytes = Buffer.from(whole);
-        bytes[flip] = value;
+      property: async ({ end, header, flip, value, sealed }) => {
+        const bytes = Buffer.from(original);
+        bytes[header + flip] = value;
+        if (sealed) seal(bytes, header);
         const outcome = await read(gzipSync(bytes.subarray(0, end))).catch((error: unknown) => {
-          if (error instanceof PackageTarballError) return new Map<string, string>();
+          if (error instanceof PackageTarballError) return error;
           throw error;
         });
-        const found = outcome.get(MANIFEST);
-        if (found !== undefined) expect(found).toBe(text);
+        const found = outcome instanceof PackageTarballError ? undefined : outcome.get(MANIFEST);
+        if (outcome instanceof PackageTarballError) refused += 1;
+        if (found === text) whole += 1;
+        // A changed size field may name less of the content; that part is never valid JSON.
+        if (found !== undefined && found !== text)
+          expect(() => JSON.parse(found) as unknown).toThrow();
       },
     });
+    // The property says nothing if no archive gets as far as the content.
+    const { runs } = propertySettings({ name, runs: 300 });
+    for (const [what, count] of [
+      ["whole", whole],
+      ["refused", refused],
+    ] as const)
+      assertFrequencyFloor({ what, count, runs, share: 0.1, validatedRuns: 300 });
   });
 });

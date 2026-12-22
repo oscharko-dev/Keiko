@@ -195,7 +195,7 @@ function runningKeiko(
     localState: createUpdateLocalStateManager({ stateDir: join(root, "state") }),
     activityLog,
   });
-  session.settleAfterRestart?.();
+  session.settleAfterRestart?.(1);
   const update = async (): Promise<void> => {
     const review = await updates.impact.review(mode, NEW, "review-correlation");
     if (review?.status !== "reviewed") throw new Error("the new version was not reviewed");

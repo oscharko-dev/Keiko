@@ -156,12 +156,15 @@ export function handleRetryUpdateSession(ctx: RouteContext, deps: UiHandlerDeps)
   }
 }
 
-function handleRestartForUpdate(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+async function handleRestartForUpdate(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
   const guard = requireUpdateSession(deps);
   if (isRouteResult(guard)) return guard;
   if (guard.restart === undefined) return noUpdateSessionDeps();
   try {
-    return { status: 202, body: guard.restart() };
+    return { status: 202, body: await guard.restart() };
   } catch (error) {
     if (error instanceof UpdateSessionError) return toRouteResult(error, ctx.correlationId);
     throw error;

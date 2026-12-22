@@ -748,6 +748,21 @@ describe("keiko update CLI", () => {
     expect(session.getStatusCallCount()).toBeGreaterThan(0);
   });
 
+  it("waits as long as the update itself runs, also for hours", async () => {
+    const c = makeIo();
+    const session = fakeSessionManager(baseStatus(), updateSession(), 400);
+    const code = await runUpdate(["apply"], c, {
+      preflight: fakePreflight(baseReport()).preflight,
+      session: session.manager,
+      remediation: fakeRemediation(),
+      sleep: () => Promise.resolve(),
+      pollIntervalMs: 60_000,
+    });
+    expect(code).toBe(0);
+    expect(session.getStatusCallCount()).toBeGreaterThan(400);
+    expect(c.out()).toContain("Update apply result: restart-required");
+  });
+
   it("starts safe apply and reports restart-required without raw logs", async () => {
     const c = makeIo();
     const session = fakeSessionManager(baseStatus(), updateSession());

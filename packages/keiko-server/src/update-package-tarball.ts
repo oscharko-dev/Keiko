@@ -54,6 +54,7 @@ class TarballReader {
   public constructor(
     private readonly wanted: ReadonlySet<string>,
     private readonly maxFileBytes: number,
+    private readonly maxUnpackedBytes: number,
   ) {}
 
   public done(): boolean {
@@ -62,7 +63,7 @@ class TarballReader {
 
   public push(chunk: Buffer): void {
     this.unpacked += chunk.length;
-    if (this.unpacked > MAX_UNPACKED_BYTES) throw new PackageTarballError("oversized");
+    if (this.unpacked > this.maxUnpackedBytes) throw new PackageTarballError("oversized");
     this.pending = this.pending.length === 0 ? chunk : Buffer.concat([this.pending, chunk]);
     while (!this.done() && this.step());
   }
@@ -111,8 +112,9 @@ export async function readPackageTarball(
   path: string,
   wanted: readonly string[],
   maxFileBytes: number,
+  maxUnpackedBytes: number = MAX_UNPACKED_BYTES,
 ): Promise<ReadonlyMap<string, string>> {
-  const reader = new TarballReader(new Set(wanted), maxFileBytes);
+  const reader = new TarballReader(new Set(wanted), maxFileBytes, maxUnpackedBytes);
   const source = createReadStream(path);
   const archive = source.pipe(createGunzip());
   source.once("error", (error) => archive.destroy(error));

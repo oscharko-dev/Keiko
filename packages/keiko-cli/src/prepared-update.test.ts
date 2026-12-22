@@ -1,6 +1,6 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import {
   ACTIVATION_ENV,
   ACTIVATION_STATE_DIR_ENV,
 } from "@oscharko-dev/keiko-server/runtime/update-package-activator";
+import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 import { runLifecycleCli } from "./lifecycle.js";
 import {
   finishedOrSwitched,
@@ -46,6 +47,10 @@ function installation(name: string, prepared: boolean): { cli: string; activator
     cli: join(nodeModules, "@oscharko-dev", "keiko", "dist", "cli", "index.js"),
     activator: join(work, "activate.mjs"),
   };
+}
+
+function updateFolderOf(cli: string): string {
+  return join(cli, "..", "..", "..", "..", "..", ".keiko-update");
 }
 
 interface Spawned {
@@ -89,9 +94,13 @@ describe("preparedUpdateFor", () => {
     const marked = { KEIKO_CLI_BIN_PATH: cli, [PACKAGE_ACTIVATION_ENV]: "1" };
     expect(await preparedUpdateFor(marked)).toBeUndefined();
     expect(await preparedUpdateFor({})).toBeUndefined();
-    expect(
-      await preparedUpdateFor({ KEIKO_CLI_BIN_PATH: join(root, "checkout", "dist", "index.js") }),
-    ).toBeUndefined();
+    expect(await preparedUpdateFor({ KEIKO_CLI_BIN_PATH: "" })).toBeUndefined();
+    // A checkout, although an update waits where its command file would point to.
+    const checkout = join(root, "checkout", "a", "packages", "keiko", "dist", "cli", "index.js");
+    const work = join(root, "checkout", "a", ".keiko-update");
+    mkdirSync(work, { recursive: true });
+    cpSync(updateFolderOf(cli), work, { recursive: true });
+    expect(await preparedUpdateFor({ KEIKO_CLI_BIN_PATH: checkout })).toBeUndefined();
   });
 });
 
@@ -158,5 +167,71 @@ describe("keiko start with a prepared update", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.args).toEqual([activator, "start", "--port", "4391", "--no-open"]);
     expect(calls[0]?.options.env?.[ACTIVATION_STATE_DIR_ENV]).toBe(join(root, "one", ".keiko"));
+  });
+
+  const start = (
+    calls: Spawned[],
+    patch: Parameters<typeof runLifecycleCli>[4],
+    env: Readonly<Record<string, string>>,
+    err = vi.fn(),
+  ): ReturnType<typeof runLifecycleCli> =>
+    runLifecycleCli("start", ["--port", "4391", "--no-open"], { out: vi.fn(), err }, env, {
+      cwd: join(root, "one"),
+      platform: () => "linux",
+      sleep: () => Promise.resolve(),
+      isPortAvailable: () => Promise.resolve(true),
+      spawnFn: spawning({ exit: 1 }, calls),
+      securityLogSink: { write: vi.fn() },
+      ...patch,
+    });
+
+  it("does not switch for a start that would be refused anyway", async () => {
+    const { cli } = installation("one", true);
+    const calls: Spawned[] = [];
+    const err = vi.fn();
+    const code = await start(
+      calls,
+      { isPortAvailable: () => Promise.resolve(false) },
+      { KEIKO_CLI_BIN_PATH: cli },
+      err,
+    );
+    expect(code).toBe(1);
+    expect(calls).toEqual([]);
+    expect(err).toHaveBeenCalled();
+  });
+
+  it("starts Keiko itself after the switch, and that Keiko may switch again later", async () => {
+    const { cli } = installation("one", true);
+    const calls: Spawned[] = [];
+    await start(
+      calls,
+      { fetchImpl: () => Promise.reject(new Error("not up")) },
+      { KEIKO_CLI_BIN_PATH: cli, [PACKAGE_ACTIVATION_ENV]: "1" },
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toContain("ui");
+    // Inherited, the mark would make every later restart from inside Keiko skip its update.
+    expect(calls[0]?.options.env).not.toHaveProperty(PACKAGE_ACTIVATION_ENV);
+  });
+
+  it("leaves a Keiko that already runs alone", async () => {
+    const { cli } = installation("one", true);
+    const state = join(root, "one", ".keiko");
+    mkdirSync(state, { recursive: true });
+    const calls: Spawned[] = [];
+    writeFileSync(join(state, "ui.pid"), `${String(process.pid)}\n${"ab".repeat(16)}\n`);
+    const healthy = { status: "ok", version: SDK_VERSION, launchId: "ab".repeat(16) };
+    const code = await start(
+      calls,
+      {
+        isProcessAlive: () => true,
+        fetchImpl: () => Promise.resolve(Response.json(healthy)),
+        killProcess: vi.fn(),
+        verifyLaunchIdentity: () => true,
+      },
+      { KEIKO_CLI_BIN_PATH: cli },
+    );
+    expect(code).toBe(0);
+    expect(calls).toEqual([]);
   });
 });

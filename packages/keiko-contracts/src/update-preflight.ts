@@ -86,6 +86,7 @@ export const UPDATE_PREFLIGHT_BLOCKER_CODES = [
   "package-disk-space-low",
   "package-sign-in-required",
   "package-checksum-mismatch",
+  "package-unreadable",
   "package-download-failed",
 ] as const;
 

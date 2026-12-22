@@ -395,8 +395,18 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
       "An unreadable command file is classified as no link; readShim then reads it as a file or finds none.",
     "packages/keiko-server/src/update-package-activator.ts:readShim":
       "A command file this platform does not have, or one that cannot be read, is not Keiko's to repoint and is left alone.",
-    "packages/keiko-server/src/update-package-activator.ts:lockHolder":
-      "A lock file that vanished while it was read belongs to a switch that just ended.",
+    "packages/keiko-server/src/update-package-activator.ts:readText":
+      "A lock file that vanished while it was read belongs to a switch or a preparation that just ended.",
+    "packages/keiko-server/src/update-package-activator.ts:lockSign":
+      "A lock file that vanished while it was read belongs to a switch or a preparation that just ended.",
+    "packages/keiko-server/src/update-package-activator.ts:removeAbandoned":
+      "Another start took the abandoned lock aside first; the caller tries again to take the lock.",
+    "packages/keiko-server/src/update-package-activator.ts:heldBy":
+      "One missed sign of life of a held lock; the next one follows two seconds later, and a lock counts as abandoned only after about 20 seconds without any.",
+    "packages/keiko-server/src/update-package-activator.ts:restoreShims":
+      "The `keiko` command still leads through the activator and works. The person is told on the terminal, and the next command, or the next update, restores the file.",
+    "packages/keiko-server/src/update-package-activator.ts:isMissing":
+      "ENOENT is the question asked; every other failure means that something is installed, which the caller then classifies as installation-changed in result.json.",
     "packages/keiko-server/src/update-package-activator.ts:switchFolders":
       "The failure ends the switch with the old version in place; its closed file system code is carried as failureCode in result.json, which the next Keiko writes as update.package.activation with the update's correlation id.",
     "packages/keiko-server/src/update-package-activator.ts:databasesBelow":
@@ -413,8 +423,10 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
       "The switching process runs outside Keiko and has no log port. It prints the closed file system code and exits with 1; the pending record stays, so the next start repairs the installation and its outcome is logged.",
     "packages/keiko-server/src/update-package-review.ts:parsed":
       "Pure JSON validation of untrusted package content; the caller refuses the package and records package-mismatch or impact-missing on update.package.review.",
-    "packages/keiko-server/src/update-package-review.ts:runReview":
+    "packages/keiko-server/src/update-package-review.ts:measured":
       "refusalOf reports an unexpected error through emitServerDiagnostic, and settle records every refusal with its closed reason on update.package.review.",
+    "packages/keiko-server/src/update-package-review.ts:removeReviewFolder":
+      "refusalOf reports the failure through emitServerDiagnostic as update.package.review; what was read stays valid, and a later start removes the folder.",
     "packages/keiko-server/src/update-package-stage.ts:jsonFile":
       "A missing or cut-off file is absent data; publish then refuses the stage and records the closed reason on update.package.stage.",
   }),

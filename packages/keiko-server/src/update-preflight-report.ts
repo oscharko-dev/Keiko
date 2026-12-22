@@ -138,6 +138,7 @@ const MANUAL_BLOCKER_CODES = new Set<UpdatePreflightBlocker["code"]>([
   "package-disk-space-low",
   "package-sign-in-required",
   "package-checksum-mismatch",
+  "package-unreadable",
   "package-download-failed",
 ]);
 

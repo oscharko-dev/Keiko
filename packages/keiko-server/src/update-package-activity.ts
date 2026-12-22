@@ -95,6 +95,7 @@ const UPDATE_PACKAGE_STAGE_OPERATION = defineActivityLogOperation({
         "impact-mismatch",
         "runtime-missing",
         "write-failed",
+        "in-progress-elsewhere",
       ],
     },
     ...SESSION_STEP_FIELDS,
@@ -190,7 +191,8 @@ export type PackageStageReason =
   | "version-mismatch"
   | "impact-mismatch"
   | "runtime-missing"
-  | "write-failed";
+  | "write-failed"
+  | "in-progress-elsewhere";
 
 const REVIEW_ERROR_KIND: Readonly<Record<PackageReviewReason, ActivityLogErrorKind | undefined>> = {
   none: undefined,
@@ -219,6 +221,7 @@ const STAGE_ERROR_KIND: Readonly<Record<PackageStageReason, ActivityLogErrorKind
   "impact-mismatch": "validation-failed",
   "runtime-missing": "validation-failed",
   "write-failed": "write-failed",
+  "in-progress-elsewhere": "conflict",
 };
 
 const COMPLETE = { completeness: "complete", loss: "none" } as const;

@@ -13,7 +13,7 @@ import { gatewayLatest } from "./nexus.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const KEIKO_PACKAGE = "@oscharko-dev/keiko";
-// The version the lab's update session reports as running, so every gateway release is newer.
+// The version the lab's installation reports as running. The gateway's latest must be newer.
 const LAB_CURRENT_VERSION = "1.7.0";
 const NPM_PACKAGE = { name: "left-pad", version: "1.3.0" };
 const PYTHON_PACKAGE = { name: "six", version: "1.17.0" };
@@ -198,6 +198,11 @@ async function inAppUpdate(ctx) {
   const mode = await load(ctx, "packages/keiko-server/dist/update-install-mode.js");
   const target = await gatewayLatest(ctx.nexus, ctx.credentials, KEIKO_PACKAGE);
   expectThat(target !== undefined, "gateway-has-no-keiko-release");
+  const registry = await load(ctx, "packages/keiko-server/dist/update-preflight-registry.js");
+  expectThat(
+    registry.compareSemver(target, LAB_CURRENT_VERSION) > 0,
+    `gateway-latest-not-newer-than-${LAB_CURRENT_VERSION}`,
+  );
   const installation = labInstallation(ctx, mode);
   const manager = await labUpdateManager(ctx, installation, target);
   manager.start({

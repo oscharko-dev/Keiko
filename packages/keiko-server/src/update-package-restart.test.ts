@@ -24,16 +24,18 @@ afterEach(() => {
 
 describe("createKeikoRestarter", () => {
   it("runs the installed command outside this process tree, without one-time launch facts", async () => {
-    // It waits for its starter to end, then says who its parent is and what it was given.
+    // It says who its parent is and what it was given.
     const cli = `
       const { readFileSync, writeFileSync, renameSync } = require("node:fs");
       const out = process.env.KEIKO_TEST_OUT;
+      // A direct child would be ended together with the server's process tree.
+      const serverChild = process.ppid === Number(process.env.KEIKO_TEST_SERVER);
       const once = ${JSON.stringify([
         KEIKO_UI_LAUNCH_ID_ENV,
         CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
         CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV,
       ])}.filter((name) => name in process.env);
-      writeFileSync(out + ".tmp", JSON.stringify({ args: process.argv.slice(2), once }));
+      writeFileSync(out + ".tmp", JSON.stringify({ args: process.argv.slice(2), once, serverChild }));
       renameSync(out + ".tmp", out);`;
     mkdirSync(join(root, "dist", "cli"), { recursive: true });
     writeFileSync(join(root, "dist", "cli", "index.js"), cli);
@@ -43,6 +45,7 @@ describe("createKeikoRestarter", () => {
       env: {
         ...process.env,
         KEIKO_TEST_OUT: out,
+        KEIKO_TEST_SERVER: String(process.pid),
         [KEIKO_UI_LAUNCH_ID_ENV]: "launch",
         [CODING_APP_SESSION_LAUNCHER_SECRET_ENV]: "once",
         [CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV]: "once",
@@ -58,7 +61,11 @@ describe("createKeikoRestarter", () => {
     // The started command must outlive the process it was started from.
     await new Promise((resolveExit) => relay?.once("exit", resolveExit));
     const seen = await vi.waitFor(() => JSON.parse(readFileSync(out, "utf8")) as unknown, 10_000);
-    expect(seen).toEqual({ args: ["restart", "--port", "4100", "--open"], once: [] });
+    expect(seen).toEqual({
+      args: ["restart", "--port", "4100", "--open"],
+      once: [],
+      serverChild: false,
+    });
   });
 
   it("hands nothing over when the installation is unknown", () => {

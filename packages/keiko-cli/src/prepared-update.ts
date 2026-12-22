@@ -72,6 +72,18 @@ async function startWithPreparedUpdate(
       windowsHide: true,
     },
   );
+  // The terminal sends Ctrl-C to the activator too, which finishes the step it is in. Ending here
+  // first would give the prompt back while folders are still being moved.
+  const waitForActivator = (): void => undefined;
+  process.on("SIGINT", waitForActivator);
+  try {
+    return await exitCodeOf(child);
+  } finally {
+    process.removeListener("SIGINT", waitForActivator);
+  }
+}
+
+function exitCodeOf(child: ChildProcess): Promise<number> {
   return new Promise((resolveExit) => {
     child.once("error", () => {
       resolveExit(1);

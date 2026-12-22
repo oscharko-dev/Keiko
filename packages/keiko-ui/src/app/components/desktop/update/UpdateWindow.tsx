@@ -43,6 +43,9 @@ import { Icons } from "../Icons";
 import {
   actionStatusLabel,
   canRestartItself,
+  restartRefusalText,
+  returnsByItself,
+  runsInTerminal,
   featureStateLabel,
   impactInput,
   isManualUpdatePath,
@@ -119,8 +122,10 @@ interface RemediationProjection {
 const COPY_PRESSED_RESET_MS = 240;
 const COPY_FEEDBACK_RESET_MS = 900;
 const POLL_DELAYS_MS = [2_500, 5_000, 10_000, 20_000] as const;
-// The running Keiko still answers for a moment. After about a minute it has not restarted.
-const RESTART_POLL_LIMIT = 24;
+// The running Keiko still answers for a moment; after a minute it has not restarted. One that no
+// longer answers is switching and starting, which protection software can slow down.
+const RESTART_ANSWERING_LIMIT_MS = 60_000;
+const RESTART_SILENT_LIMIT_MS = 180_000;
 const KEIKO_RELEASES_PAGE_URL = "https://github.com/oscharko-dev/Keiko/releases";
 
 const DEFAULT_API: UpdateWindowApi = {
@@ -842,15 +847,22 @@ function ProgressPanel({ session }: { readonly session: ReturnType<typeof sessio
   );
 }
 
-function RestartRequiredDetails({ session }: { readonly session: UpdateSession }): ReactNode {
+function RestartRequiredDetails({
+  session,
+  restartFailed,
+}: {
+  readonly session: UpdateSession;
+  readonly restartFailed: boolean;
+}): ReactNode {
   const t = useTranslate();
   const commands = restartCommands(session, t);
   const byHand = !canRestartItself(session);
   return (
-    <details className="upd-details upd-restart-details" open={byHand}>
+    <details className="upd-details upd-restart-details" open={byHand || restartFailed}>
       <summary>{t(byHand ? "updates.restart.summary" : "updates.restart.summaryByHand")}</summary>
       <div className="upd-details-body">
         {byHand ? <p>{t("updates.restart.ready", { version: session.targetVersion })}</p> : null}
+        {runsInTerminal(session) ? <p>{t("updates.restart.stopFirst")}</p> : null}
         <p>
           {commands.length > 0
             ? t("updates.restart.instructions")
@@ -892,9 +904,11 @@ function RestartVerificationFeedback({
 function SessionOutcomePanel({
   session,
   patchNotesReport,
+  restartFailed,
 }: {
   readonly session: ReturnType<typeof sessionForDisplay>;
   readonly patchNotesReport: UpdatePreflightReport;
+  readonly restartFailed: boolean;
 }): ReactNode {
   const t = useTranslate();
   if (session === undefined || isSessionInProgress(session)) return null;
@@ -917,7 +931,7 @@ function SessionOutcomePanel({
     );
   }
   if (session.phase === "restart-required") {
-    return <RestartRequiredDetails session={session} />;
+    return <RestartRequiredDetails session={session} restartFailed={restartFailed} />;
   }
   return (
     <section
@@ -935,9 +949,11 @@ function SessionOutcomePanel({
 
 function ImpactPanel({
   report,
+  session,
   remediation,
 }: {
   readonly report: UpdatePreflightReport;
+  readonly session: UpdateSessionStatus;
   readonly remediation: UpdateRemediationStatusReport;
 }): ReactNode {
   const t = useTranslate();
@@ -951,7 +967,7 @@ function ImpactPanel({
         <strong id="updates-impact-title">{t("updates.impact.title")}</strong>
         <span>{t("updates.impact.body")}</span>
       </div>
-      {impacts.length > 0 && report.installabilitySource !== "github-release-asset" ? (
+      {impacts.length > 0 && returnsByItself(report, session) ? (
         <p>{t("updates.impact.goingBack")}</p>
       ) : null}
       {impacts.length > 0 ? (
@@ -1823,10 +1839,11 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
   const reviewStartedRef = useRef(false);
   const [restarting, setRestarting] = useState(false);
   const restartingRef = useRef(false);
-  const restartPollsRef = useRef(0);
+  const [restartFailed, setRestartFailed] = useState(false);
+  const restartStartedRef = useRef(0);
   const noteRestarting = useCallback((next: boolean): void => {
     restartingRef.current = next;
-    restartPollsRef.current = 0;
+    restartStartedRef.current = Date.now();
     setRestarting(next);
   }, []);
 
@@ -1836,7 +1853,8 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
       const isCurrent = (): boolean => generation === refreshGeneration.current;
       const manual = source === "manual";
       setBusy(manual ? "checking" : undefined);
-      if (!restartingRef.current) {
+      // A poll only observes: what the last action said stays until the person acts again.
+      if (!restartingRef.current && source !== "poll") {
         setCheckFeedback(manual ? checkingMessage(readyStateRef.current?.report, t) : undefined);
       }
       try {
@@ -1926,13 +1944,25 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
     if (visibleSession?.phase !== "restart-required") {
       noteRestarting(false);
       setCheckFeedback(undefined);
-      return;
     }
-    restartPollsRef.current += 1;
-    if (restartPollsRef.current <= RESTART_POLL_LIMIT) return;
-    noteRestarting(false);
-    setCheckFeedback(t("updates.restart.notStarted"));
-  }, [noteRestarting, restarting, state, t, visibleSession]);
+  }, [noteRestarting, restarting, state, visibleSession]);
+  useEffect((): (() => void) | undefined => {
+    if (!restarting) return undefined;
+    const limit = reconnecting ? RESTART_SILENT_LIMIT_MS : RESTART_ANSWERING_LIMIT_MS;
+    const timer = window.setTimeout(
+      () => {
+        reportClientDiagnostic("update-window: restart-timed-out");
+        noteRestarting(false);
+        setReconnecting(false);
+        setRestartFailed(true);
+        setCheckFeedback(
+          t(reconnecting ? "updates.restart.noAnswer" : "updates.restart.notStarted"),
+        );
+      },
+      Math.max(0, limit - (Date.now() - restartStartedRef.current)),
+    );
+    return (): void => window.clearTimeout(timer);
+  }, [noteRestarting, reconnecting, restarting, t]);
   useEffect(() => {
     if (state.status !== "ready" || !(restarting || isSessionInProgress(visibleSession)))
       return undefined;
@@ -1973,17 +2003,25 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
 
   const restartKeiko = useCallback(async (): Promise<void> => {
     setBusy("restart");
+    setRestartFailed(false);
     try {
       await api.restart();
       noteRestarting(true);
       setCheckFeedback(t("updates.restart.running"));
-    } catch {
+    } catch (error) {
       reportClientDiagnostic("update-window: restart-refused");
-      setCheckFeedback(t("updates.restart.notStarted"));
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code === "UPDATE_RESTART_NOT_PENDING") {
+        // The update ended meanwhile, in another window or a terminal: show what is true now.
+        await refresh("initial");
+        return;
+      }
+      setRestartFailed(code !== "UPDATE_RESTART_OTHER_RUNNING");
+      setCheckFeedback(t(restartRefusalText(code)));
     } finally {
       setBusy(undefined);
     }
-  }, [api, noteRestarting, t]);
+  }, [api, noteRestarting, refresh, t]);
 
   const startAndRefresh = useCallback(
     async (claim: UpdateSessionClaimRequest): Promise<void> => {
@@ -2115,7 +2153,11 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         </div>
       ) : null}
       <ProgressPanel session={visibleSession} />
-      <SessionOutcomePanel session={visibleSession} patchNotesReport={patchNotesReport} />
+      <SessionOutcomePanel
+        session={visibleSession}
+        patchNotesReport={patchNotesReport}
+        restartFailed={restartFailed}
+      />
       <ManualPath
         report={report}
         session={session}
@@ -2124,7 +2166,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         onInstructionsOpenChange={setManualInstructionsOpen}
         onCheck={() => void refresh("manual")}
       />
-      <ImpactPanel report={report} remediation={remediation} />
+      <ImpactPanel report={report} session={session} remediation={remediation} />
       {shouldShowRemediation ? (
         <RemediationPanel
           report={report}

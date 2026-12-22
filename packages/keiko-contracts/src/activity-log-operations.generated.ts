@@ -61327,6 +61327,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "impact-mismatch",
           "runtime-missing",
           "write-failed",
+          "in-progress-elsewhere",
         ],
       },
       targetVersion: {
@@ -62137,7 +62138,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["started", "transition", "persistence-failed"],
+        values: ["started", "transition", "restart-requested", "persistence-failed"],
       },
       completedBytes: {
         type: "integer",
@@ -62172,6 +62173,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "portable-version-verification-failed",
           "restart-version-mismatch",
           "package-verification-failed",
+          "package-preparation-failed",
+          "package-update-elsewhere",
           "package-activation-failed",
         ],
       },

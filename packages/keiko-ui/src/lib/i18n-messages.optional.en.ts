@@ -5854,10 +5854,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.restart.summaryByHand": "Restart it yourself",
   "updates.restart.running": "Keiko is restarting. It opens in a new browser window in a moment.",
   "updates.restart.notStarted": "Keiko did not restart by itself. Use the command below.",
+  "updates.restart.noAnswer":
+    "Keiko does not answer yet. If no browser window opens, use the command below.",
+  "updates.restart.otherRunning":
+    "Another Keiko from the same installation is still running. Stop it first, then restart this one.",
+  "updates.restart.stopFirst": "First stop Keiko in the terminal it runs in with Ctrl+C.",
   "updates.restart.reopenedTitle": "Keiko has restarted",
   "updates.restart.reopenedBody": "Keiko opened in a new browser window. You can close this one.",
   "updates.restart.summary": "Restart instructions",
-  "updates.restart.ready": "Keiko {version} is installed. Finish with one restart.",
+  "updates.restart.ready": "Keiko {version} is ready. Finish with one restart.",
   "updates.restart.notDetected":
     "Restart not detected yet. Run the restart command, then try Verify restart again.",
   "updates.restart.verifyHelp": "When Keiko opens again, click Verify restart.",
@@ -5910,7 +5915,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.progress.label": "Update progress",
   "updates.impact.title": "Impact",
   "updates.impact.goingBack":
-    "After the first start of the new version, an earlier version may no longer be able to open this data. Until then Keiko returns to the current version by itself if the new one does not start.",
+    "If the new version does not start, Keiko returns to the current one by itself, as long as this data was not converted yet. After that, an earlier version may no longer be able to open it.",
   "updates.impact.body": "This update affects local state.",
   "updates.manualReview.title": "Local-state risk before install",
   "updates.manualReview.body":
@@ -5943,10 +5948,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "npm could not install Keiko {version}. The current version is unchanged.",
   "updates.package.failed.verification":
     "The downloaded Keiko {version} is incomplete or not the version you reviewed. It was discarded; the current version is unchanged.",
+  "updates.package.failed.preparation":
+    "Keiko could not write version {version} beside the current one, which is unchanged. Check the free disk space and try again.",
+  "updates.package.failed.elsewhere":
+    "Another Keiko from the same installation is preparing an update. Wait until it has finished and try again.",
+  "updates.package.failed.other":
+    "The update to Keiko {version} did not finish. The current version is unchanged; you can try again.",
   "updates.package.failed.activation":
-    "Keiko {version} could not be started or switched in. The previous version keeps running and nothing was lost.",
+    "Keiko {version} could not be started or switched in. The installed version stays in use and nothing was lost.",
   "updates.package.issue.npmUnavailable":
-    "npm could not be started on this computer. Ask your IT whether npm is allowed, or install the new version as described below.",
+    "npm could not be started on this computer. Ask your IT whether npm is allowed for this account, then check again.",
   "updates.package.issue.folderNotWritable":
     "This account may not write to the folder Keiko is installed in. Nothing was changed. Ask the person who installed Keiko to run the command below.",
   "updates.package.issue.diskSpaceLow":
@@ -5955,6 +5966,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Your npm registry asks for a sign-in or does not allow this account to load Keiko. Sign in to npm in a terminal and check again.",
   "updates.package.issue.checksumMismatch":
     "The downloaded package does not match its published checksum. Keiko discarded it. Check again later.",
+  "updates.package.issue.unreadable":
+    "The downloaded package could not be read, so Keiko cannot tell what it changes. Keiko discarded it.",
   "updates.package.issue.downloadFailed":
     "Keiko could not load the new version from your npm registry. Check the connection and check again.",
   "updates.manual.default":

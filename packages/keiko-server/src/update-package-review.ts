@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, rm, rmdir, stat, statfs } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, rmdir, stat, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
   ReleaseImpactCatalog,
@@ -60,6 +60,8 @@ export interface PackageReviewer {
     request: Pick<PackageReviewRequest, "targetVersion">,
   ) => PackageReview | undefined;
   readonly review: (request: PackageReviewRequest) => Promise<PackageReview>;
+  /** The registry served other content than the one reviewed: the next check reads it again. */
+  readonly forget: (targetVersion: string) => void;
 }
 
 export interface PackageReviewerOptions {
@@ -94,7 +96,7 @@ const BLOCKER_FOR: Readonly<
   other: "package-download-failed",
   "folder-not-writable": "package-folder-not-writable",
   "disk-space-low": "package-disk-space-low",
-  "package-malformed": "package-checksum-mismatch",
+  "package-malformed": "package-unreadable",
   "package-mismatch": "one-click-ineligible",
   "impact-missing": "release-impact-missing",
 };
@@ -110,8 +112,9 @@ async function assertWritable(folder: string): Promise<void> {
   try {
     await mkdir(probe);
     await rmdir(probe);
-  } catch {
-    throw new ReviewRefusal("folder-not-writable");
+  } catch (error) {
+    const full = error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOSPC";
+    throw new ReviewRefusal(full ? "disk-space-low" : "folder-not-writable");
   }
 }
 
@@ -224,14 +227,54 @@ async function fetchCatalog(
   options: PackageReviewerOptions,
 ): Promise<ReleaseImpactCatalog> {
   await assertInstallable(request.installation, options.freeBytes ?? availableBytes);
-  const folder = join(request.installation.work, "review");
-  await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-  await mkdir(folder, { recursive: true });
+  await mkdir(request.installation.work, { recursive: true });
+  // One folder per review: another Keiko of this installation may be reading a package right now.
+  const folder = await mkdtemp(join(request.installation.work, "review-"));
   try {
     const archive = await packPackage(request, options.runNpm, folder);
     return await readCatalog(archive, request.targetVersion);
   } finally {
+    await removeReviewFolder(folder, request.correlationId, options.diagnostics);
+  }
+}
+
+/** What was read stands even when the archive is still held open; a later start removes it. */
+async function removeReviewFolder(
+  folder: string,
+  correlationId: string | undefined,
+  diagnostics: ServerDiagnosticSink | undefined,
+): Promise<void> {
+  try {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    refusalOf(error, correlationId, diagnostics);
+  }
+}
+
+/** Runs one review and records how it ended, whatever that was. */
+async function measured(
+  request: PackageReviewRequest,
+  options: PackageReviewerOptions,
+  read: () => Promise<PackageReview>,
+): Promise<PackageReview> {
+  const startedAt = performance.now();
+  const settle = (reason: PackageReviewReason, packageBytes?: number): void => {
+    recordPackageReview(options.activityLog, {
+      correlationId: request.correlationId,
+      targetVersion: request.targetVersion,
+      reason,
+      packageBytes,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+  };
+  try {
+    const review = await read();
+    settle("none");
+    return review;
+  } catch (error) {
+    const refusal = refusalOf(error, request.correlationId, options.diagnostics);
+    settle(refusal.reason, refusal.packageBytes);
+    return { status: "refused", code: BLOCKER_FOR[refusal.reason] };
   }
 }
 
@@ -239,38 +282,28 @@ export function createPackageReviewer(options: PackageReviewerOptions): PackageR
   const reviewed = new Map<string, PackageReview>();
   const running = new Map<string, Promise<PackageReview>>();
 
-  const runReview = async (request: PackageReviewRequest): Promise<PackageReview> => {
-    const startedAt = performance.now();
-    const settle = (reason: PackageReviewReason, packageBytes?: number): void => {
-      recordPackageReview(options.activityLog, {
-        correlationId: request.correlationId,
-        targetVersion: request.targetVersion,
-        reason,
-        packageBytes,
-        durationMs: Math.round(performance.now() - startedAt),
-      });
-    };
-    try {
+  const runReview = (request: PackageReviewRequest): Promise<PackageReview> =>
+    measured(request, options, async () => {
+      const known = reviewed.get(request.targetVersion);
+      if (known !== undefined) {
+        // What the version changes is known; whether it still can be installed here may have changed.
+        await assertInstallable(request.installation, options.freeBytes ?? availableBytes);
+        return known;
+      }
       const review: PackageReview = {
         status: "reviewed",
         catalog: await fetchCatalog(request, options),
       };
-      settle("none");
-      // A published version never changes: one download answers every later question about it.
       reviewed.set(request.targetVersion, review);
       return review;
-    } catch (error) {
-      const refusal = refusalOf(error, request.correlationId, options.diagnostics);
-      settle(refusal.reason, refusal.packageBytes);
-      return { status: "refused", code: BLOCKER_FOR[refusal.reason] };
-    }
-  };
+    });
 
   return {
     known: (request) => reviewed.get(request.targetVersion),
+    forget: (targetVersion): void => {
+      reviewed.delete(targetVersion);
+    },
     review: (request): Promise<PackageReview> => {
-      const known = reviewed.get(request.targetVersion);
-      if (known !== undefined) return Promise.resolve(known);
       const current = running.get(request.targetVersion);
       if (current !== undefined) return current;
       const started = runReview(request).finally(() => running.delete(request.targetVersion));

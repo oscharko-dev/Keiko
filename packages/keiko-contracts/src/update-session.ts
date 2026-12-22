@@ -337,6 +337,8 @@ export type UpdateSessionFailureReason =
   | "portable-version-verification-failed"
   | "restart-version-mismatch"
   | "package-verification-failed"
+  | "package-preparation-failed"
+  | "package-update-elsewhere"
   | "package-activation-failed";
 
 export const UPDATE_SESSION_FAILURE_REASONS: readonly UpdateSessionFailureReason[] = Object.freeze([
@@ -358,6 +360,8 @@ export const UPDATE_SESSION_FAILURE_REASONS: readonly UpdateSessionFailureReason
   "portable-version-verification-failed",
   "restart-version-mismatch",
   "package-verification-failed",
+  "package-preparation-failed",
+  "package-update-elsewhere",
   "package-activation-failed",
 ] as const satisfies readonly UpdateSessionFailureReason[]);
 

@@ -1,10 +1,13 @@
 import { existsSync, readdirSync } from "node:fs";
+import { posix, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CommandResult } from "@oscharko-dev/keiko-tools";
+import { checkProperty, type Random } from "../../../tests/support/property-testing.js";
 import type { PackageInstallation } from "./update-package-layout.js";
 import { packageInstallationAt } from "./update-package-layout.js";
 import {
   createNpmRunner,
+  homeCertificateFiles,
   npmFailureOf,
   packageNpmEnvironment,
   referencedNpmEnvironment,
@@ -38,6 +41,14 @@ describe("npmFailureOf", () => {
     ["EINTEGRITY", "checksum"],
     ["ENOSPC", "disk-full"],
     ["EACCES", "permission"],
+    ["EPERM", "permission"],
+    ["EROFS", "permission"],
+    ["EAI_AGAIN", "network"],
+    ["ETIMEDOUT", "network"],
+    ["ERR_SOCKET_TIMEOUT", "network"],
+    ["UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "network"],
+    ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "network"],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "network"],
     ["E503", "network"],
     ["E407", "network"],
     ["ECONNREFUSED", "network"],
@@ -47,6 +58,37 @@ describe("npmFailureOf", () => {
   ])("reads %s as %s", (code, expected) => {
     expect(npmFailureOf(result(`npm warn x\nnpm error code ${code}\nnpm error y`))).toBe(expected);
     expect(npmFailureOf(result(`npm ERR! code ${code}\n`))).toBe(expected);
+  });
+
+  it("reads the code from the output when the error stream has none", () => {
+    expect(npmFailureOf(result("npm warn x", "npm error code E404\n"))).toBe("not-found");
+  });
+
+  it("never takes text around the code line for the reason", async () => {
+    const noise = (random: Random): string =>
+      Array.from({ length: random.integer(0, 4) }, () =>
+        random.pick([
+          "npm error 403 Forbidden",
+          "npm warn code E404",
+          " npm error code E401",
+          "npm error codeE401",
+          "npm error code",
+          "code ENOSPC",
+          "",
+        ]),
+      ).join(random.pick(["\n", "\r\n"]));
+    await checkProperty({
+      name: "npm failure code",
+      generate: (random) => ({
+        before: noise(random),
+        after: noise(random),
+        named: random.chance(0.5),
+      }),
+      property: ({ before, after, named }) => {
+        const text = [before, ...(named ? ["npm error code EINTEGRITY"] : []), after].join("\n");
+        expect(npmFailureOf(result(text))).toBe(named ? "checksum" : "other");
+      },
+    });
   });
 
   it("claims nothing when npm named no code", () => {
@@ -65,10 +107,79 @@ describe("referencedNpmEnvironment", () => {
   });
 
   it("never passes on a value that changes how the process itself runs", () => {
-    const names = ["NODE_OPTIONS", "node_path", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "Path"];
+    const names = [
+      "NODE_OPTIONS",
+      "node_path",
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES",
+      "Path",
+      "HOME",
+      "SHELL",
+      "ComSpec",
+    ];
     const env = Object.fromEntries(names.map((name) => [name, "x"]));
     const text = names.map((name) => `a=\${${name}}`).join("\n");
     expect(referencedNpmEnvironment(env, [text])).toEqual({});
+  });
+});
+
+describe("referencedNpmEnvironment, for any configuration", () => {
+  it("answers only with names the text refers to and never with a process control", async () => {
+    const names = ["CORP_TOKEN", "NODE_AUTH_TOKEN", "NODE_OPTIONS", "LD_PRELOAD", "PATH", "ABSENT"];
+    const env = Object.fromEntries(names.slice(0, 5).map((name) => [name, `value of ${name}`]));
+    await checkProperty({
+      name: "referenced npm environment",
+      generate: (random) =>
+        Array.from({ length: random.integer(0, 6) }, () => ({
+          name: random.pick(names),
+          around: random.pick([
+            ["${", "}"],
+            ["${", "?}"],
+            ["$", ""],
+            ["{", "}"],
+            ["${", ""],
+          ] as const),
+        })),
+      property: (parts) => {
+        const text = parts
+          .map(({ name, around }) => `k=${around[0]}${name}${around[1]}`)
+          .join("\n");
+        const expected = new Set(
+          parts
+            .filter(({ around }) => around[0] === "${" && around[1] !== "")
+            .map(({ name }) => name)
+            .filter((name) => name === "CORP_TOKEN" || name === "NODE_AUTH_TOKEN"),
+        );
+        const found = referencedNpmEnvironment(env, [text]);
+        expect(new Set(Object.keys(found))).toEqual(expected);
+        for (const [name, value] of Object.entries(found)) expect(value).toBe(env[name]);
+      },
+    });
+  });
+});
+
+describe("homeCertificateFiles", () => {
+  it("resolves the certificate files below the person's own home folder", () => {
+    const text = [
+      "cafile=~/corp/ca.pem",
+      '//r.example.test/:certfile = "${HOME}/corp/me.crt"',
+      "//r.example.test/:keyfile=${USERPROFILE}/corp/me.key",
+      "; cafile=~/commented.pem",
+      "prefix=~/npm",
+    ].join("\r\n");
+    expect(homeCertificateFiles("/home/sample", posix, [text, undefined])).toEqual({
+      npm_config_cafile: "/home/sample/corp/ca.pem",
+      "npm_config_//r.example.test/:certfile": "/home/sample/corp/me.crt",
+      "npm_config_//r.example.test/:keyfile": "/home/sample/corp/me.key",
+    });
+    const windows = homeCertificateFiles(String.raw`C:\Users\sample`, win32, [
+      String.raw`cafile=~\corp\ca.pem`,
+    ]);
+    expect(windows).toEqual({ npm_config_cafile: String.raw`C:\Users\sample\corp\ca.pem` });
+  });
+
+  it("leaves a file named in full to npm", () => {
+    expect(homeCertificateFiles("/home/sample", posix, ["cafile=/etc/corp/ca.pem"])).toEqual({});
   });
 });
 
@@ -107,6 +218,63 @@ describe("packageNpmEnvironment", () => {
       npm_config_prefix: "/opt/n",
       npm_config_cache: "/opt/n/lib/node_modules/.keiko-update/cache",
       CORP_TOKEN: "one",
+    });
+  });
+});
+
+describe("packageNpmEnvironment behind a company gateway", () => {
+  const environment = (
+    env: Readonly<Record<string, string>>,
+    files: Readonly<Record<string, string>>,
+    egress?: Parameters<typeof packageNpmEnvironment>[2],
+  ): Readonly<Record<string, string>> =>
+    packageNpmEnvironment(
+      installationAt("/opt/n/lib/node_modules/@oscharko-dev/keiko", "linux"),
+      env,
+      egress,
+      {
+        platform: "linux",
+        realHome: "/home/sample",
+        execPath: "/opt/n/bin/node",
+        read: (path) => files[path],
+      },
+    );
+
+  it("hands npm the proxy and the certificate authority Keiko itself uses", () => {
+    const merged = environment(
+      {},
+      {},
+      {
+        httpsProxy: "http://proxy.example.test:3128",
+        noProxy: ["r.example.test", ".corp"],
+        caBundlePath: "/etc/corp/ca.pem",
+      },
+    );
+    expect(merged).toMatchObject({
+      npm_config_https_proxy: "http://proxy.example.test:3128",
+      npm_config_noproxy: "r.example.test,.corp",
+      NODE_EXTRA_CA_CERTS: "/etc/corp/ca.pem",
+    });
+  });
+
+  it("lets the person's own certificate setting win over the installation's", () => {
+    const merged = environment(
+      {},
+      {
+        "/home/sample/.npmrc": "cafile=~/mine.pem",
+        "/opt/n/etc/npmrc": "cafile=~/shared.pem",
+      },
+    );
+    expect(merged.npm_config_cafile).toBe("/home/sample/mine.pem");
+  });
+
+  it("keeps npm's output readable and quiet whatever the person configured", () => {
+    expect(environment({ npm_config_loglevel: "silent" }, {})).toMatchObject({
+      npm_config_loglevel: "notice",
+      npm_config_color: "false",
+      npm_config_audit: "false",
+      npm_config_fund: "false",
+      npm_config_update_notifier: "false",
     });
   });
 });

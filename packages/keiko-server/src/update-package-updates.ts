@@ -76,6 +76,7 @@ export function createPackageUpdates(options: {
     },
     stager: createPackageUpdateStager({
       environment,
+      onReviewOutdated: reviewer.forget,
       activityLog,
       diagnostics,
       activatorSource: options.activatorSource,

@@ -6156,12 +6156,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.restart.running":
     "Keiko startet neu. Es öffnet sich gleich in einem neuen Browserfenster.",
   "updates.restart.notStarted": "Keiko hat nicht von selbst neu gestartet. Nutze den Befehl unten.",
+  "updates.restart.noAnswer":
+    "Keiko antwortet noch nicht. Öffnet sich kein Browserfenster, nutze den Befehl unten.",
+  "updates.restart.otherRunning":
+    "Ein anderes Keiko aus derselben Installation läuft noch. Beende es zuerst und starte dann dieses neu.",
+  "updates.restart.stopFirst": "Beende Keiko zuerst mit Strg+C in dem Terminal, in dem es läuft.",
   "updates.restart.reopenedTitle": "Keiko wurde neu gestartet",
   "updates.restart.reopenedBody":
     "Keiko hat sich in einem neuen Browserfenster geöffnet. Dieses Fenster kannst du schließen.",
   "updates.restart.summary": "Neustart-Anweisungen",
-  "updates.restart.ready":
-    "Keiko {version} ist installiert. Schließe das Update mit einem Neustart ab.",
+  "updates.restart.ready": "Keiko {version} ist bereit. Ein Neustart schließt das Update ab.",
   "updates.restart.notDetected":
     "Neustart noch nicht erkannt. Führe den Neustart-Befehl aus und klicke danach erneut auf Neustart prüfen.",
   "updates.restart.verifyHelp": "Wenn Keiko wieder geöffnet ist, klicke auf Neustart prüfen.",
@@ -6214,7 +6218,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.progress.label": "Update-Fortschritt",
   "updates.impact.title": "Auswirkung",
   "updates.impact.goingBack":
-    "Nach dem ersten Start der neuen Version kann eine ältere Version diese Daten möglicherweise nicht mehr öffnen. Bis dahin kehrt Keiko von selbst zur aktuellen Version zurück, falls die neue nicht startet.",
+    "Startet die neue Version nicht, kehrt Keiko von selbst zur aktuellen zurück, solange diese Daten noch nicht umgewandelt wurden. Danach kann eine ältere Version sie möglicherweise nicht mehr öffnen.",
   "updates.impact.body": "Dieses Update betrifft lokalen Zustand.",
   "updates.manualReview.title": "Lokales Zustandsrisiko vor Installation",
   "updates.manualReview.body":
@@ -6250,10 +6254,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "npm konnte Keiko {version} nicht installieren. Die aktuelle Version ist unverändert.",
   "updates.package.failed.verification":
     "Das geladene Keiko {version} ist unvollständig oder nicht die geprüfte Version. Es wurde verworfen; die aktuelle Version ist unverändert.",
+  "updates.package.failed.preparation":
+    "Keiko konnte Version {version} nicht neben die aktuelle schreiben; die aktuelle ist unverändert. Prüfe den freien Speicherplatz und versuche es erneut.",
+  "updates.package.failed.elsewhere":
+    "Ein anderes Keiko aus derselben Installation bereitet gerade ein Update vor. Warte, bis es fertig ist, und versuche es erneut.",
+  "updates.package.failed.other":
+    "Das Update auf Keiko {version} wurde nicht abgeschlossen. Die aktuelle Version ist unverändert; du kannst es erneut versuchen.",
   "updates.package.failed.activation":
-    "Keiko {version} ließ sich nicht starten oder nicht einwechseln. Die vorherige Version läuft weiter, es ging nichts verloren.",
+    "Keiko {version} ließ sich nicht starten oder nicht einwechseln. Die installierte Version bleibt in Gebrauch, es ging nichts verloren.",
   "updates.package.issue.npmUnavailable":
-    "npm ließ sich auf diesem Computer nicht starten. Frage deine IT, ob npm erlaubt ist, oder installiere die neue Version wie unten beschrieben.",
+    "npm ließ sich auf diesem Computer nicht starten. Frage deine IT, ob npm für dieses Konto erlaubt ist, und prüfe dann erneut.",
   "updates.package.issue.folderNotWritable":
     "Dieses Konto darf nicht in den Ordner schreiben, in dem Keiko installiert ist. Es wurde nichts geändert. Bitte die Person, die Keiko installiert hat, den Befehl unten auszuführen.",
   "updates.package.issue.diskSpaceLow":
@@ -6262,6 +6272,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Deine npm-Registry verlangt eine Anmeldung oder erlaubt diesem Konto nicht, Keiko zu laden. Melde dich in einem Terminal bei npm an und prüfe erneut.",
   "updates.package.issue.checksumMismatch":
     "Das geladene Paket passt nicht zu seiner veröffentlichten Prüfsumme. Keiko hat es verworfen. Prüfe später erneut.",
+  "updates.package.issue.unreadable":
+    "Das geladene Paket ließ sich nicht lesen, daher weiß Keiko nicht, was es ändert. Keiko hat es verworfen.",
   "updates.package.issue.downloadFailed":
     "Keiko konnte die neue Version nicht aus deiner npm-Registry laden. Prüfe die Verbindung und dann das Update erneut.",
   "updates.manual.default":

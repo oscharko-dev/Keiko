@@ -29,7 +29,8 @@ This issue closes four gaps:
    modes. If the installation target cannot be attested, the updater must show manual instructions
    only.
 4. Update state, evidence, and recovery artifacts must stay in Keiko-owned local runtime state and
-   must not become a general backup or a shared package cache.
+   must not become a general backup or a shared package cache. An npm update keeps the staged version
+   and its npm cache beside the installed package for as long as that update takes (below).
 
 This ADR reuses existing boundaries rather than creating a parallel release system:
 
@@ -57,8 +58,10 @@ Scope boundary for Issue #1689:
 
 Keiko will expose a governed update flow with four rules:
 
-1. Update checks are read-only and may inspect only anonymous public metadata plus local state
-   inventory.
+1. Update checks change nothing that is installed. They send no local inventory and no identifier of
+   the person or the installation. A configured registry receives only the credential the person's npm
+   configuration names for it. A check a person asks for may also download the target package to read
+   what it changes (npm updates below); the check at startup reads version metadata only.
 2. Supported update execution requires an explicit user confirmation inside Keiko.
 3. Supported public releases follow a safe forward-migration path by default.
 4. Emergency breaking exceptions require a separate human-approved path and are excluded from the
@@ -77,7 +80,7 @@ Keiko's reviewed release-impact catalog.
 - `packageName` and `packageVersion` identify the exact package release.
 - `distTag` identifies the release channel used for the candidate and must be `latest` for v1
   automatic eligibility.
-- `registry` identifies the public package registry used for the anonymous metadata lookup.
+- `registry` identifies the public package registry the release was published to.
 - `releaseTag` identifies the Git tag or release label that corresponds to the published package
   version.
 - `publishGates` records the release gates that were satisfied before the package was published,
@@ -189,15 +192,28 @@ An npm update therefore has three steps, each of which can be interrupted at any
    so an interrupted install left no working Keiko. The staged version must be the target, carry the
    catalog the person confirmed, and contain every platform runtime the running version has. Ending
    npm here, by a person, a time limit or a power loss, damages nothing.
-3. **Switch at the restart.** The next `keiko start` or `keiko restart`, once no Keiko of this
-   installation runs, hands over to `activate.mjs`. That file is a copy outside the folders it
-   renames and imports only Node.js modules. It renames the installed version away and the staged one
-   into place, starts it, and removes the old version only after that start succeeded. Files that
-   protection software holds are waited for up to about 20 seconds; then the old version returns.
-   While the installation folder is missing the `keiko` command points to `activate.mjs`, so the next
-   call completes or reverts an interrupted switch. A new version that does not start is replaced by
-   the old one, unless its start changed a store's schema: an older Keiko refuses such a store, so
-   Keiko then stays on the new version and says so.
+3. **Switch at the restart.** The next `keiko start` or `keiko restart` hands over to `activate.mjs`.
+   That file is a copy outside the folders it renames and imports only Node.js modules. It renames
+   the installed version away and the staged one into place, starts it, and removes the old version
+   only after that start succeeded. Files that protection software holds are waited for up to about 20
+   seconds; then the old version returns. While the installation folder is missing the `keiko` command
+   points to `activate.mjs`, so the next call completes or reverts an interrupted switch. `keiko ui`,
+   which runs in a terminal, never switches: the update waits for the next `keiko start`.
+
+The folder is moved only while no other Keiko runs from it. Every Keiko that listens writes its
+process number and port to `.keiko-update/running/`, whatever its state directory is, and counts as
+running while that process lives and answers on that port. While another one runs, the old version
+starts, the update stays prepared, and the person is told which port to stop. A Keiko older than this
+rule writes no such file and is not seen. Preparing and switching each hold a lock file whose holder
+touches it every two seconds, so two Keikos never prepare or switch at once and a lock left by a power
+loss is recognised after about 20 seconds, although its process number may belong to another program by then.
+
+A new version that does not start is stopped and replaced by the old one. The new version stays, and
+Keiko says why, in three cases: its start changed the schema of a store, which an older Keiko then
+refuses to open; it could not be stopped; or its folder could not be moved away. The schema versions of
+all SQLite stores are recorded before the first start (`stores.json`), so a first start that was
+interrupted after a migration still counts. A conversion that changes the content of a store but not its
+schema is not recognised; a release that makes one has to say so in its reviewed catalog entry.
 
 Every npm call names the prefix of the installation that runs. npm's own Windows default is
 `${APPDATA}\npm`; Keiko's command runner passes a reduced environment, so npm took that text as a
@@ -320,8 +336,9 @@ Security review for this feature must cover:
 
 - command execution: fixed argv, no shell, one active session, fail-closed command selection, and
   no guessed commands,
-- external metadata: anonymous registry lookups only, through the shared outbound egress layer and
-  existing proxy/custom-CA configuration, with no browser-direct registry or GitHub fetches,
+- external metadata: registry lookups through the shared outbound egress layer and existing
+  proxy/custom-CA configuration, with no credential but the one configured for that registry and with
+  no browser-direct registry or GitHub fetches,
 - snapshots: local-only recovery artifacts, not packages or general backups,
 - remediation: explicit user confirmation for supported updates, documented human approval for
   emergency breaking exceptions, and user-visible warning text for exception paths,
@@ -339,7 +356,7 @@ Implementation work under this ADR must satisfy these gates before it is conside
 - release-impact metadata is resolved from a reviewed catalog entry bound to the npm `latest`
   package version and release tag,
 - supported public-release updates require explicit confirmation,
-- update checks stay anonymous and do not export local inventory,
+- update checks do not export local inventory,
 - supported public releases prefer forward migration or remediation,
 - remediation uses the closed vocabulary in this ADR and records resumable local status,
 - breaking exceptions require documented human approval and warning text,

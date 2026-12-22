@@ -87,8 +87,10 @@ The current root package version must have at least one reviewed `latest` entry 
 
 When a previous stable tag contains a bundled release-impact catalog, `npm run check:release-impact` compares published rows from that tag against the current catalog. Published rows must remain byte-for-byte equivalent after JSON normalization; corrections and superseding records are additive and must reference retained catalog entry ids.
 
-An npm installation reads this catalog out of the version it is about to install (ADR-0099, npm updates), and one invalid
-or missing stable entry between the installed and the target version refuses the update. A release that migrates a
+An npm installation reads this catalog out of the version it is about to install (ADR-0099, npm updates). The update is
+refused when the target version has no reviewed entry, when any stable entry is invalid or duplicated, or when one names
+a version above the target. A version between the installed one and the target that has no entry is not noticed there:
+its changes would be missing from what the person reads, so every published stable version needs its entry. A release that migrates a
 store must say in `stateImpact` that the previous version cannot open that store afterwards: the update window shows it
 before the update, and Keiko does not go back to the old version once a store was migrated.
 

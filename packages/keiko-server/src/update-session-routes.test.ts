@@ -134,10 +134,10 @@ class RestartingUpdateSessionManager extends FakeUpdateSessionManager {
   public restartError: UpdateSessionError | undefined;
   public restarts = 0;
 
-  public readonly restart = (): UpdateSession => {
-    if (this.restartError !== undefined) throw this.restartError;
+  public readonly restart = (): Promise<UpdateSession> => {
+    if (this.restartError !== undefined) return Promise.reject(this.restartError);
     this.restarts += 1;
-    return session("0.2.12", "restart-required");
+    return Promise.resolve(session("0.2.12", "restart-required"));
   };
 }
 

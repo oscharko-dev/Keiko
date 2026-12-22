@@ -9,13 +9,16 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveKnowledgeStorePath } from "@oscharko-dev/keiko-local-knowledge";
 import { resolveMemoryDbPath } from "@oscharko-dev/keiko-memory-vault";
 import { resolveUiDbPath } from "./store/paths.js";
@@ -23,13 +26,17 @@ import {
   ACTIVATION_ENV,
   ACTIVATION_STATE_DIR_ENV,
   ACTIVATOR_FILE,
+  commandsPointHere,
   installedVersion,
   packageLocations,
   productionActivatorPorts,
   readPendingActivation,
   runPackageActivation,
+  runningPorts,
   stagedPackageRoot,
+  startCode,
   storeFiles,
+  takeLock,
   UPDATE_WORK_FOLDER,
   type ActivatorPorts,
 } from "./update-package-activator.js";
@@ -155,6 +162,7 @@ function ports(
     sleep: (): Promise<void> => Promise.resolve(),
     now: () => 1_000,
     isProcessAlive: () => false,
+    answersOn: () => Promise.resolve(false),
     print: (line) => recorded.printed.push(line),
     runKeiko: (cli, args, env): Promise<number | undefined> => {
       const version = installedVersion(dirname(dirname(dirname(cli))));
@@ -190,6 +198,20 @@ function expectOriginalCommands(installation: Installation): void {
 
 function failWith(code: string): never {
   throw Object.assign(new Error(code), { code });
+}
+
+/** Another Keiko of the same installation, as it makes itself known. */
+function otherKeiko(installation: Installation, pid: number, port: number): void {
+  const folder = join(installation.work, "running");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, `${String(pid)}.json`), JSON.stringify({ pid, port }));
+}
+
+function storeWith(path: string, sql: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const database = new DatabaseSync(path);
+  database.exec(sql);
+  database.close();
 }
 
 describe("package activation", () => {
@@ -465,12 +487,228 @@ describe("package activation", () => {
     expect(installed(installation)).toBe(OLD);
   });
 
-  it("stays on the new version when that cannot be stopped", async () => {
+  it("stays on the new version when neither version can stop it", async () => {
     const installation = install();
     const run = ports(installation, {}, () => 1);
     expect(await runPackageActivation(installation.work, ["start"], run)).toBe(1);
+    expect(run.runs.map(({ version, args }) => [version, args[0]])).toEqual([
+      [NEW, "start"],
+      [NEW, "stop"],
+      [OLD, "stop"],
+    ]);
     expect(installed(installation)).toBe(NEW);
     expect(result(installation)).toMatchObject({ reason: "stop-failed" });
+  });
+
+  it("goes back from a version that cannot even load, stopping with the previous one", async () => {
+    const installation = install();
+    const run = ports(installation, {}, (version) => (version === NEW ? 1 : 0));
+    expect(await runPackageActivation(installation.work, ["start"], run)).toBe(0);
+    expect(installed(installation)).toBe(OLD);
+    expect(result(installation)).toMatchObject({ outcome: "rolled-back", reason: "start-failed" });
+  });
+
+  it.each([
+    ["schema", "ALTER TABLE a ADD COLUMN name TEXT"],
+    ["version number alone", "PRAGMA user_version = 20"],
+  ])("remembers a %s changed by a first start that was interrupted", async (_name, migration) => {
+    const installation = install();
+    const store = join(installation.stateDir, "ui", "keiko-ui.db");
+    storeWith(store, "CREATE TABLE a (id INTEGER)");
+    const interrupted = ports(installation, {
+      runKeiko: () => {
+        storeWith(store, migration);
+        return Promise.resolve(undefined);
+      },
+    });
+    expect(await runPackageActivation(installation.work, ["start"], interrupted)).toBe(130);
+    const failing = ports(installation, {}, (version) => (version === NEW ? 1 : 0));
+    expect(await runPackageActivation(installation.work, ["start"], failing)).toBe(1);
+    expect(installed(installation)).toBe(NEW);
+    expect(result(installation)).toMatchObject({ reason: "stores-migrated" });
+    expect(existsSync(join(installation.work, "stores.json"))).toBe(false);
+  });
+
+  it("starts the old version while another Keiko of the installation still runs", async () => {
+    const installation = install();
+    otherKeiko(installation, 77, 2000);
+    const alive = { isProcessAlive: (pid: number): boolean => pid === 77 };
+    const blocked = ports(installation, {
+      ...alive,
+      answersOn: (port) => Promise.resolve(port === 2000),
+    });
+    expect(await runPackageActivation(installation.work, ["start"], blocked)).toBe(0);
+    expect(blocked.runs).toEqual([{ version: OLD, args: ["start"] }]);
+    // Marked, so that this start does not hand over to the waiting update again.
+    expect(blocked.environments[0]?.[ACTIVATION_ENV]).toBe("1");
+    expect(blocked.printed.join(" ")).toContain("still running (port 2000)");
+    expect(readPendingActivation(installation.work)).toBeDefined();
+
+    // The process number alone may belong to any other program by now.
+    const ended = ports(installation, alive);
+    expect(await runPackageActivation(installation.work, ["start"], ended)).toBe(0);
+    expect(installed(installation)).toBe(NEW);
+  });
+
+  it("never moves the new version from under a Keiko that an interrupted start left running", async () => {
+    const installation = install();
+    await runPackageActivation(
+      installation.work,
+      ["start"],
+      ports(installation, {}, () => undefined),
+    );
+    otherKeiko(installation, 77, 2000);
+    const run = ports(
+      installation,
+      { isProcessAlive: () => true, answersOn: () => Promise.resolve(true) },
+      () => 1,
+    );
+    expect(await runPackageActivation(installation.work, ["start"], run)).toBe(1);
+    expect(run.runs).toEqual([{ version: NEW, args: ["start"] }]);
+    expect(installed(installation)).toBe(NEW);
+    expect(readPendingActivation(installation.work)).toBeUndefined();
+  });
+
+  it.each([
+    ["an unusual version", "package.json", JSON.stringify({ version: "1.8.0-rc.1" })],
+    ["a cut-off package file", "package.json", "{"],
+    ["no command file", "dist/cli/index.js", undefined],
+  ])("leaves an installation with %s alone and drops the update", async (_name, file, content) => {
+    const installation = install();
+    const { installed: folder } = packageLocations(installation.work, "linux");
+    if (content === undefined) rmSync(join(folder, file));
+    else writeFileSync(join(folder, file), content);
+    writeFileSync(join(folder, "kept"), "");
+    await runPackageActivation(installation.work, ["start"], ports(installation));
+    expect(existsSync(join(folder, "kept"))).toBe(true);
+    expect(result(installation)).toMatchObject({ reason: "installation-changed" });
+    expect(readPendingActivation(installation.work)).toBeUndefined();
+  });
+
+  it("treats an empty installation folder like a missing one", async () => {
+    const installation = install();
+    const { installed: folder } = packageLocations(installation.work, "linux");
+    rmSync(folder, { recursive: true });
+    mkdirSync(folder);
+    expect(await runPackageActivation(installation.work, ["start"], ports(installation))).toBe(0);
+    expect(installed(installation)).toBe(NEW);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "leaves a linked development version in place, also an empty one",
+    async () => {
+      const installation = install();
+      const { installed: folder } = packageLocations(installation.work, "linux");
+      const linked = temporaryFolder();
+      rmSync(folder, { recursive: true });
+      symlinkSync(linked, folder);
+      await runPackageActivation(installation.work, ["start"], ports(installation));
+      expect(readlinkSync(folder)).toBe(linked);
+      expect(result(installation)).toMatchObject({ reason: "installation-changed" });
+    },
+  );
+
+  it("does not prove a version a person installed, whatever an older update left behind", async () => {
+    const installation = install();
+    writePackage(packageLocations(installation.work, "linux").installed, NEW);
+    writePackage(join(installation.work, "previous"), "1.6.0");
+    const run = ports(installation, {}, () => 1);
+    expect(await runPackageActivation(installation.work, ["start"], run)).toBe(1);
+    expect(installed(installation)).toBe(NEW);
+    expect(result(installation)).toMatchObject({ outcome: "activated", reason: "none" });
+    expect(existsSync(join(installation.work, "previous"))).toBe(false);
+  });
+
+  it("says what happened when going back was cut off between its two renames", async () => {
+    const installation = install();
+    const { installed: folder, failed, previous } = packageLocations(installation.work, "linux");
+    renameSync(folder, previous);
+    rmSync(join(installation.work, STAGE), { recursive: true });
+    writePackage(failed, NEW);
+    const run = ports(installation);
+    expect(await runPackageActivation(installation.work, ["status"], run)).toBe(0);
+    expect(installed(installation)).toBe(OLD);
+    expect(result(installation)).toMatchObject({ outcome: "rolled-back", reason: "start-failed" });
+    expect(run.printed.join(" ")).toContain(`went back to ${OLD}`);
+  });
+
+  it("has the result on the disk before the new version starts", async () => {
+    const installation = install();
+    let atStart: unknown;
+    const run = ports(installation, {
+      runKeiko: () => {
+        atStart = result(installation);
+        return Promise.resolve(0);
+      },
+    });
+    await runPackageActivation(installation.work, ["start"], run);
+    expect(atStart).toMatchObject({ outcome: "activated", sessionId: "session-1" });
+  });
+
+  it.each([
+    ["the hand-over", { [ACTIVATION_STATE_DIR_ENV]: "/a", KEIKO_STATE_DIR: "/c" }, "/a"],
+    ["the argument", { [ACTIVATION_STATE_DIR_ENV]: "", KEIKO_STATE_DIR: "/c" }, "/b"],
+  ])("stops the new version in the state directory of %s", async (_name, env, expected) => {
+    const installation = install();
+    const run = ports(installation, { env }, (version, args) =>
+      version === NEW && args[0] === "start" ? 1 : 0,
+    );
+    await runPackageActivation(installation.work, ["start", "--state-dir", "/b"], run);
+    expect(run.runs[1]?.args).toEqual(["stop", "--state-dir", resolve(expected)]);
+  });
+
+  it("falls back to the environment's state directory, and an empty one names none", async () => {
+    for (const [named, expected] of [
+      ["/c", resolve("/c")],
+      ["", resolve(".keiko")],
+    ] as const) {
+      const installation = install();
+      const run = ports(installation, { env: { KEIKO_STATE_DIR: named } }, (version, args) =>
+        version === NEW && args[0] === "start" ? 1 : 0,
+      );
+      await runPackageActivation(installation.work, ["start"], run);
+      expect(run.runs[1]?.args).toEqual(["stop", "--state-dir", expected]);
+    }
+  });
+
+  it.each(["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"])(
+    "waits out %s on a command file as well",
+    async (code) => {
+      const installation = install("win32");
+      let refusals = 3;
+      const run = ports(installation, {
+        rename: (from, to) => {
+          if (to.endsWith("keiko.cmd") && !from.includes("shims") && refusals > 0) {
+            refusals -= 1;
+            failWith(code);
+          }
+          renameSync(from, to);
+        },
+      });
+      expect(await runPackageActivation(installation.work, ["start"], run)).toBe(0);
+      expect(refusals).toBe(0);
+      expect(installed(installation)).toBe(NEW);
+      expectOriginalCommands(installation);
+    },
+  );
+
+  it("keeps a working command when its file cannot be restored, until the next one can", async () => {
+    const installation = install("win32");
+    const command = join(installation.prefix, "keiko.cmd");
+    let switched = false;
+    const run = ports(installation, {
+      rename: (from, to) => {
+        if (switched && to === command) failWith("EBUSY");
+        renameSync(from, to);
+        if (from.includes(STAGE)) switched = true;
+      },
+    });
+    expect(await runPackageActivation(installation.work, ["start"], run)).toBe(0);
+    expect(installed(installation)).toBe(NEW);
+    expect(commandsPointHere(installation.work, "win32")).toBe(true);
+    await runPackageActivation(installation.work, ["status"], ports(installation));
+    expect(commandsPointHere(installation.work, "win32")).toBe(false);
+    expectOriginalCommands(installation);
   });
 
   it("does not judge the new version by a start the person interrupted", async () => {
@@ -511,24 +749,32 @@ describe("package activation", () => {
     expect(readFileSync(join(installation.prefix, "keiko.cmd"), "utf8")).toBe(wrapper);
   });
 
-  it("waits for a live switch, takes over a dead one and gives up in the end", async () => {
-    const live = install();
-    writeFileSync(join(live.work, "activate.lock"), "4242");
-    let clock = 0;
-    const blocked = ports(live, {
+  it("takes over the lock of a switch that ended, and leaves none behind", async () => {
+    const installation = install();
+    writeFileSync(join(installation.work, "activate.lock"), "4242 abandoned");
+    expect(await runPackageActivation(installation.work, ["start"], ports(installation))).toBe(0);
+    expect(installed(installation)).toBe(NEW);
+    expect(existsSync(join(installation.work, "activate.lock"))).toBe(false);
+  });
+
+  it("does nothing while another start is switching", async () => {
+    const installation = install();
+    const lock = join(installation.work, "activate.lock");
+    writeFileSync(lock, "4242 live");
+    let beat = 1;
+    const blocked = ports(installation, {
       isProcessAlive: () => true,
-      now: () => clock,
-      sleep: (ms) => {
-        clock += ms * 40;
+      sleep: () => {
+        beat += 1;
+        utimesSync(lock, beat, beat);
         return Promise.resolve();
       },
     });
-    expect(await runPackageActivation(live.work, ["start"], blocked)).toBe(1);
+    expect(await runPackageActivation(installation.work, ["start"], blocked)).toBe(1);
     expect(blocked.runs).toEqual([]);
-    expect(installed(live)).toBe(OLD);
-    expect(await runPackageActivation(live.work, ["start"], ports(live))).toBe(0);
-    expect(installed(live)).toBe(NEW);
-    expect(existsSync(join(live.work, "activate.lock"))).toBe(false);
+    expect(blocked.printed.join(" ")).toContain("finishing an update");
+    expect(installed(installation)).toBe(OLD);
+    expect(readFileSync(lock, "utf8")).toBe("4242 live");
   });
 
   it.each([
@@ -542,5 +788,140 @@ describe("package activation", () => {
     const run = ports(installation);
     await runPackageActivation(installation.work, ["start"], run);
     expect(run.runs).toEqual([{ version: OLD, args: ["start"] }]);
+  });
+});
+
+describe("takeLock", () => {
+  const waiting = { sleep: (): Promise<void> => Promise.resolve() };
+
+  function lockPath(content?: string): string {
+    const path = join(temporaryFolder(), "a.lock");
+    if (content !== undefined) writeFileSync(path, content);
+    return path;
+  }
+
+  it.each(["4242 somebody", "", "not a number"])(
+    "recognises a silent lock (%j) although its process number is in use",
+    async (content) => {
+      const path = lockPath(content);
+      let polls = 0;
+      const release = await takeLock(path, {
+        isProcessAlive: () => true,
+        sleep: () => {
+          polls += 1;
+          return Promise.resolve();
+        },
+      });
+      expect(release).toBeDefined();
+      // About 20 s, never at once: the holder may only be slow.
+      expect(polls * 250).toBeGreaterThanOrEqual(20_000);
+      release?.();
+      expect(existsSync(path)).toBe(false);
+    },
+  );
+
+  it("shows signs of life while it is held", async () => {
+    vi.useFakeTimers();
+    try {
+      const path = lockPath();
+      const release = await takeLock(path, { ...waiting, isProcessAlive: () => true });
+      utimesSync(path, 1, 1);
+      vi.advanceTimersByTime(2_000);
+      expect(statSync(path).mtimeMs).toBeGreaterThan(1_000);
+      release?.();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives back only its own lock", async () => {
+    const path = lockPath();
+    const release = await takeLock(path, { ...waiting, isProcessAlive: () => true });
+    writeFileSync(path, "99 somebody else");
+    release?.();
+    expect(readFileSync(path, "utf8")).toBe("99 somebody else");
+  });
+
+  it("lets exactly one of many starts take over an abandoned lock at a time", async () => {
+    const path = lockPath("4242 abandoned");
+    let holders = 0;
+    let most = 0;
+    const nextTurn = (): Promise<void> =>
+      new Promise((resolveTurn) => {
+        setImmediate(resolveTurn);
+      });
+    await Promise.all(
+      Array.from({ length: 8 }, async () => {
+        const release = await takeLock(
+          path,
+          { sleep: nextTurn, isProcessAlive: (pid) => pid !== 4242 },
+          5_000,
+        );
+        expect(release).toBeDefined();
+        holders += 1;
+        most = Math.max(most, holders);
+        await nextTurn();
+        holders -= 1;
+        release?.();
+      }),
+    );
+    expect(most).toBe(1);
+  });
+});
+
+describe("runningPorts", () => {
+  it("names the others only, and only while they listen", async () => {
+    const installation = install();
+    expect(await runningPorts(installation.work, ports(installation))).toEqual([]);
+    otherKeiko(installation, 1, 2001);
+    otherKeiko(installation, 2, 2002);
+    otherKeiko(installation, 3, 2003);
+    writeFileSync(join(installation.work, "running", "broken.json"), "{");
+    writeFileSync(join(installation.work, "running", "4.json"), JSON.stringify({ pid: "4" }));
+    const probe = {
+      isProcessAlive: (pid: number): boolean => pid !== 2,
+      answersOn: (port: number): Promise<boolean> => Promise.resolve(port !== 2003),
+    };
+    expect(await runningPorts(installation.work, probe)).toEqual([2001]);
+    expect(await runningPorts(installation.work, probe, 1)).toEqual([]);
+  });
+
+  it("asks the real port", async () => {
+    const server = createServer();
+    await new Promise<void>((resolveListen) => {
+      server.listen(0, "127.0.0.1", resolveListen);
+    });
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("no port");
+    const { answersOn } = productionActivatorPorts();
+    expect(await answersOn(address.port)).toBe(true);
+    await new Promise((resolveClose) => server.close(resolveClose));
+    expect(await answersOn(address.port)).toBe(false);
+  });
+});
+
+describe("the real command runner", () => {
+  it.each([
+    [0, null, 0],
+    [3, null, 3],
+    [130, null, undefined],
+    [143, null, undefined],
+    // Windows ends a console program with this code on Ctrl-C.
+    [3_221_225_786, null, undefined],
+    [null, "SIGKILL", undefined],
+    [null, null, 1],
+  ] as const)("reads exit %s, signal %s as %s", (code, signal, expected) => {
+    expect(startCode(code, signal)).toBe(expected);
+  });
+
+  it("hands the arguments and the environment on and reports the exit code", async () => {
+    const script = join(temporaryFolder(), "cli.mjs");
+    writeFileSync(
+      script,
+      "process.exitCode = process.argv[2] === 'start' ? Number(process.env.SAMPLE) : 1;",
+    );
+    const { runKeiko } = productionActivatorPorts();
+    expect(await runKeiko(script, ["start"], { ...process.env, SAMPLE: "7" })).toBe(7);
   });
 });

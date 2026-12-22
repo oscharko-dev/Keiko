@@ -286,6 +286,8 @@ const PACKAGE_REVIEW_MESSAGES = {
     "Your npm registry asks for a sign-in or does not allow this account to download Keiko.",
   "package-checksum-mismatch":
     "The downloaded package does not match its published checksum. It was discarded.",
+  "package-unreadable":
+    "The downloaded package could not be read, so Keiko cannot tell what it changes. It was discarded.",
   "package-download-failed": "The new version could not be downloaded from your npm registry.",
 } as const satisfies Partial<Record<UpdatePreflightBlocker["code"], string>>;
 

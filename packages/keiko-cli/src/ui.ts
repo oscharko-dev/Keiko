@@ -1859,7 +1859,7 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   const exit = armExitEvidence(server, io, launch, stateDir);
   await reconcileAfterListen({ ...recoveryContext, current: recoveryCurrent, server });
   if (recoveryCurrent !== undefined) readiness.open = true;
-  recoveryContext.handlerDeps.updateSession?.settleAfterRestart?.();
+  recoveryContext.handlerDeps.updateSession?.settleAfterRestart?.(parsed.port);
   await importLegacyAuditAfterRecovery(options, isRealLaunch, activityLog);
   // Printed before the (possibly filesystem-probing, on the real launch path) `process.started`
   // write below, so the operator's terminal reports "listening" the instant it is true rather

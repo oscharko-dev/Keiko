@@ -23,6 +23,7 @@ import {
   productionUpdateFacts,
   type UpdateRuntimeFacts,
 } from "./update-install-mode.js";
+import type { PackageStageReason } from "./update-package-activity.js";
 
 const LOG_PREVIEW_BYTES = 4_096;
 const UPDATE_TIMEOUT_MS = 5 * 60_000;
@@ -145,6 +146,8 @@ const RETRYABLE_FAILURES: ReadonlySet<UpdateSessionFailureReason> = new Set([
   "timed-out",
   "spawn-error",
   "package-verification-failed",
+  "package-preparation-failed",
+  "package-update-elsewhere",
   "package-activation-failed",
   "portable-download-failed",
   "portable-sidecar-verification-failed",
@@ -156,6 +159,17 @@ const RETRYABLE_FAILURES: ReadonlySet<UpdateSessionFailureReason> = new Set([
 
 export function retryableFailure(reason: UpdateSessionFailureReason): boolean {
   return RETRYABLE_FAILURES.has(reason);
+}
+
+const STAGE_FAILURES: Partial<Record<PackageStageReason, UpdateSessionFailureReason>> = {
+  cancelled: "cancelled",
+  "write-failed": "package-preparation-failed",
+  "in-progress-elsewhere": "package-update-elsewhere",
+};
+
+/** Why the new version could not be prepared, in the words of the update session. */
+export function failureFromStage(reason: PackageStageReason): UpdateSessionFailureReason {
+  return STAGE_FAILURES[reason] ?? "package-verification-failed";
 }
 
 export function failureFromError(error: unknown): UpdateSessionFailureReason {
@@ -173,6 +187,10 @@ const FAILURE_MESSAGES: Partial<Record<UpdateSessionFailureReason, string>> = {
     "Restart not detected yet. Run the restart command, then try Verify restart again.",
   "package-verification-failed":
     "The downloaded version is incomplete or not the one you reviewed. It was discarded; the current version stays in use.",
+  "package-preparation-failed":
+    "The new version could not be written beside the current one, which stays in use. Check the free disk space and try again.",
+  "package-update-elsewhere":
+    "Another Keiko of this installation is preparing an update. Wait until it has finished and try again.",
   "package-activation-failed": "The previous version stays in use. Nothing was lost.",
   "portable-preflight-ineligible":
     "The portable update candidate is no longer eligible. Re-run update preflight.",

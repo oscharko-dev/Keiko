@@ -2558,8 +2558,13 @@ the target version and a closed `reason`, never a path, a registry or npm's own 
   `kept-after-failed-start` (it did not start, but had already migrated a store or could not be stopped
   or moved away). `failureCode` is the file system's own closed code when moving a folder failed. The process that
   switches runs outside Keiko and writes no log. It leaves `result.json`, and the Keiko that starts
-  next records it under the update's own correlation id. A missing line after `staged` means that
-  Keiko was not started since.
+  next with the same state directory records it once under the update's own correlation id. A new
+  version that listened and then failed leaves two lines, `activated` and then `rolled-back`. No line
+  after `staged` means one of three things: Keiko was not started since; it was started while another
+  Keiko of the installation still ran, or with `keiko ui`, so the update still waits; or another
+  Keiko or a person replaced the update. `update.session.lifecycle` then still shows no end of that update.
+- `update.session.lifecycle` with `eventKind` `restart-requested`: a person asked for the restart in the
+  update window and it was handed over, which explains the end of the process that follows.
 
 ## Operator capability
 
