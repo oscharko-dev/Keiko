@@ -3,8 +3,10 @@
 # paths of a hosted runner, and the exact Node.js pair CI installs. Everything else a job needs is
 # installed by the job's own workflow steps, as on GitHub.
 #
-# The hosted image carries far more software. A job that silently relied on some of it fails here,
-# which is a visible difference and never a false pass.
+# The hosted image carries far more software. A job that relies on some of it fails here. A test that
+# skips itself without its tool, such as the PowerShell parser tests, passes here unanswered. The
+# reverse is worse: a tool GitHub's image lacks hides a missing install step, so none is added here
+# that the hosted image does not have.
 FROM ubuntu:26.04
 
 ARG NODE_VERSION=26.13.1
@@ -20,11 +22,11 @@ RUN apt-get update \
         iproute2 \
         jq \
         lsof \
+        openssh-client \
         openssl \
         pkg-config \
         procps \
         python3 \
-        ripgrep \
         rsync \
         sqlite3 \
         sudo \
@@ -37,7 +39,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # The uid of the hosted runner's account. The directories exist here so the named volumes mounted
-# over two of them inherit its ownership.
+# over the last three inherit its ownership.
 RUN userdel --remove ubuntu 2>/dev/null || true; \
     useradd --create-home --uid 1001 --shell /bin/bash runner \
     && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \

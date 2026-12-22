@@ -117,7 +117,8 @@ if [[ ! -f "${repo_root}/node_modules/@types/node/package.json" ]]; then
     printf '  SonarJS cannot resolve types without node_modules, so type-dependent rules (S2871, S4043, ...)\n' >&2
     printf '  would stay silent and this run could PASS on code CI reports. Not scanning.\n' >&2
     printf '  Fix one of: (1) npm ci && npm run build:packages in this checkout, or (2) run\n' >&2
-    printf '  docker compose -f docker/gates/docker-compose.yml run --rm gates npm ci --ignore-scripts\n' >&2
+    printf '  docker compose -f docker/gates/docker-compose.yml run --rm gates \\\n' >&2
+    printf '    bash -c "npm ci --ignore-scripts && npm run build:packages"\n' >&2
     printf '  once and set KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME to its\n' >&2
     printf '  <compose project>_gates-node-modules volume. See docs/qa/local-sonar.md.\n' >&2
     exit 2

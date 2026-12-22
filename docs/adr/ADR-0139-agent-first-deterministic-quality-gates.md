@@ -77,7 +77,7 @@ be enforced deterministically at PR time through the committed D12 evidence docu
 measured under the controlled environment with the full sample count.
 
 Separately, focused developer pre-flight regression pins run in the version-pinned local Linux
-gate container, outside every required CI context. The mandatory local `fast` suite runs the
+gate container, outside every required CI context. `npm run gates:local:performance` runs the
 workspace-pattern algorithm pin and the physical-line public-handler pin sequentially, setting
 `KEIKO_ENFORCE_WALL_CLOCK_BUDGETS=1` only for those child processes. The latter measures the actual
 handler, workspace file reads and Activity Log with a bounded provider fixture; it is not a

@@ -14,11 +14,6 @@ if [[ $# -eq 0 ]]; then
   exit 64
 fi
 
-# The named image can predate a toolchain update; never qualify that stale runtime.
-node scripts/check-runtime-toolchain.mjs --exact
-if [[ ! -x node_modules/.bin/vitest ]]; then
-  printf '▶ installing workspaces (first run in this container volume)\n'
-  npm ci --ignore-scripts
-fi
+./docker/gates/install-if-empty.sh
 npm run build:packages
 exec npx vitest run "$@"

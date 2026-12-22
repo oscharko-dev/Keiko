@@ -1,7 +1,7 @@
 # Local gate environment
 
-A committed Linux container for work that needs CI's userland by hand: an interactive shell, one test
-file, and the wall-clock pins no hosted run judges. To run the pull request's CI before a push, use
+A committed Linux container with the pinned toolchain for work by hand: an interactive shell, one test
+file, and the wall-clock pins no hosted run judges. It is Debian, not the Ubuntu of GitHub's runners. To run the pull request's CI before a push, use
 `npm run ci:local` ([`local-ci.md`](local-ci.md)).
 
 ## Usage
@@ -10,6 +10,9 @@ file, and the wall-clock pins no hosted run judges. To run the pull request's CI
 npm run gates:local:shell          # interactive session in the container
 npm run gates:local:performance    # the wall-clock pins described below, on an idle machine
 ```
+
+The shell starts without dependencies on a new machine: run `npm ci --ignore-scripts` in it once. The
+performance command does that itself.
 
 The container runs as the image's non-root `node` user. If you used an earlier build, its named
 volumes are root-owned and `npm ci` inside will fail with `Permission denied`; recreate them once
@@ -53,8 +56,8 @@ docker compose -f docker/gates/docker-compose.yml build gates
 docker compose -f docker/gates/docker-compose.yml run --rm gates npm ci --ignore-scripts
 ```
 
-`run-vitest.sh` and the Sonar runner check the exact Node/npm pair before installation or verification and fail on a
-stale image. A narrow Linux test selection installs and builds first when its volumes are empty:
+`run-vitest.sh` and `npm run gates:local:performance` check the exact Node/npm pair first and fail on a stale
+image. A narrow Linux test selection installs and builds first when its volumes are empty:
 
 ```bash
 docker compose -f docker/gates/docker-compose.yml run --rm gates \
@@ -121,8 +124,8 @@ shipped graph, unit and UI suites, the release smoke E2E, builds and the package
 behave identically to CI because they depend on the source tree, not on the machine.
 
 The **coverage ratchet** is deterministic too, but it is not in the list above, because it is
-evaluated exactly once against all three suites' summaries at once (ADR-0158 D2) and this container
-deliberately does not run the twenty-minute package suite. Run it where its inputs exist:
+evaluated exactly once against all three suites' summaries at once (ADR-0158 D2), and no command of this
+container runs those suites. Run it where its inputs exist:
 `npm run test:coverage:quality` measures all three suites and then judges them in one pass. What
 each ruler answers is in [`coverage-truth-model.md`](coverage-truth-model.md).
 
