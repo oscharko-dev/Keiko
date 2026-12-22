@@ -968,7 +968,10 @@ describe("reopening the running dev browser", () => {
   });
   it.each([
     ["opened", "opened a connected browser"],
-    ["busy", "is still busy with an earlier request; if no window appears, try again in two minutes"],
+    [
+      "busy",
+      "is still busy with an earlier request; if no window appears, try again in two minutes",
+    ],
     ["failed", "browser connection unavailable; restart Keiko"],
   ])("tells the developer what %s means", async (state, sentence) => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);

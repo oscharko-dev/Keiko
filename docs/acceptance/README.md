@@ -111,11 +111,6 @@ opaque refs, digests, required tools, spend budget ── CLI arguments         
                                                                             (contract-validated JSON)
 ```
 
-This is a point-in-time qualification. The committed manifest is bound to its frozen September 2026
-source and to the tool inventory of that source, no workflow runs its check, and the check is
-expected to refuse it on a later tree. A changed inventory needs a new qualification run, never an
-edited manifest.
-
 The descriptor lists two kinds of registered scenario: `scenarios` that actually ran (a receipt is
 required; its absence is a pipeline error) and `blocked` rows that carry their closed reason
 directly — issue #3390 contract-correction 1 keeps a row `blocked` only while its external
