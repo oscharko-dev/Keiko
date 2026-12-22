@@ -1,3 +1,8 @@
+import type { InterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
+import {
+  windowsProcessObservation,
+  type RuntimeSandboxObservation,
+} from "./runtimeSandboxObservation.js";
 import type { Readable, Writable } from "node:stream";
 import type {
   LongLivedRuntimeArchitecture,
@@ -83,6 +88,8 @@ export interface RuntimeProcessTree {
   /** Present only for duplex runtimes such as the Codex app-server transport. */
   readonly stdin?: Writable | undefined;
   onTreeExit(callback: (code: number | null) => void): void;
+  /** After control drain, distinguish the runtime outcome from its supervisor's exit. */
+  runtimeExitCode?(observed: number | null): number | null;
   /** A closed reason the backend gave for ending the tree before it ran, when it gave one. */
   failureReason?(): string | undefined;
   /** #4931: present when the tree runs without the platform's process guard (ADR-0043 D21). */
@@ -95,6 +102,7 @@ export type RuntimeTreeSignal = "force" | "graceful";
 
 /** Server-owned permission to finish preparation and spawn, checked in the last synchronous step. */
 export interface RuntimeSpawnAdmission {
+  readonly onWindowsRoot?: ((root: InterruptedWindowsRoot) => void) | undefined;
   readonly signal: AbortSignal;
   readonly beforeSpawn: () => void;
 }
@@ -112,6 +120,8 @@ export interface RuntimeProcessBackend {
     admission: RuntimeSpawnAdmission,
   ): Promise<RuntimeProcessTree>;
   processGuardUnavailable?(tree: RuntimeProcessTree): boolean;
+  rootExitWithoutTable?(tree: RuntimeProcessTree): boolean;
+  supervisorExitOnly?(tree: RuntimeProcessTree): boolean;
   signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void;
   waitForCompleteTreeExit(tree: RuntimeProcessTree, timeoutMs: number): Promise<boolean>;
   reconcileTreeExit(tree: RuntimeProcessTree): Promise<boolean>;
@@ -133,7 +143,7 @@ export type RuntimeSupervisorSpawnResult =
   | {
       readonly ok: true;
       readonly tree: RuntimeProcessTree;
-      readonly sandboxAttestation: LongLivedRuntimeSandboxAttestation;
+      readonly sandboxAttestation: RuntimeSandboxObservation;
       readonly processGuardUnavailable?: true | undefined;
     }
   | {
@@ -142,8 +152,16 @@ export type RuntimeSupervisorSpawnResult =
         | "runtime-profile-open"
         | "runtime-unqualified"
         | "runtime-egress-unenforceable"
+        | "workspace-volume-unsupported"
         | "spawn-failed";
     };
+
+/** A verified Windows supervisor started, but its AppContainer cannot resolve this workspace. */
+export class WindowsWorkspaceVolumeUnsupported extends Error {
+  public constructor() {
+    super("workspace-volume-unsupported:non-system-volume");
+  }
+}
 
 export interface RuntimeReapReceipt {
   readonly runId: string;
@@ -151,11 +169,34 @@ export interface RuntimeReapReceipt {
   readonly treeBindingId: string;
 }
 
+/** A plain child or supervisor exited. This receipt never certifies complete tree cleanup. */
+export interface RuntimeRootExitReceipt {
+  readonly rootOnly: true;
+  readonly runId: string;
+  readonly treeId: string;
+  readonly treeBindingId: string;
+}
+export type RuntimeShutdownReceipt = RuntimeReapReceipt | RuntimeRootExitReceipt;
+
 export type RuntimeTreeExitResult =
   | { readonly status: "reaped"; readonly receipt: RuntimeReapReceipt }
+  | { readonly status: "root-exited"; readonly receipt: RuntimeRootExitReceipt }
   | { readonly status: "recovery-required" };
 
 const VALID_REAP_RECEIPTS = new WeakSet<RuntimeReapReceipt>();
+const VALID_ROOT_EXITS = new WeakSet<RuntimeRootExitReceipt>();
+
+export function verifyRuntimeRootExitReceipt(
+  receipt: RuntimeRootExitReceipt,
+  runId: string,
+  treeBindingId: string,
+): boolean {
+  return (
+    VALID_ROOT_EXITS.has(receipt) &&
+    receipt.runId === runId &&
+    receipt.treeBindingId === treeBindingId
+  );
+}
 
 export function verifyRuntimeReapReceipt(
   receipt: RuntimeReapReceipt,
@@ -216,6 +257,7 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
   private readonly ownedRunIds = new WeakMap<RuntimeProcessTree, string>();
   private readonly ownedTreeBindingIds = new WeakMap<RuntimeProcessTree, string>();
   private readonly reapedReceipts = new WeakMap<RuntimeProcessTree, RuntimeReapReceipt>();
+  private readonly rootExits = new WeakMap<RuntimeProcessTree, RuntimeRootExitReceipt>();
   private spawning = false;
 
   public constructor(
@@ -281,8 +323,7 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       const tree = this.backend.spawnOwnedTree(request, preflight.sandbox);
       return this.recordOwnedTree(request, tree, preflight.sandbox);
     } catch (error) {
-      recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
-      return { ok: false, failureCode: "spawn-failed" };
+      return recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
     } finally {
       this.spawning = false;
     }
@@ -300,8 +341,7 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       const tree = await spawnAsync(request, preflight.sandbox, admission);
       return this.recordOwnedTree(request, tree, preflight.sandbox);
     } catch (error) {
-      recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
-      return { ok: false, failureCode: "spawn-failed" };
+      return recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
     } finally {
       this.spawning = false;
     }
@@ -331,7 +371,9 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
     this.ownedTreeBindingIds.set(tree, request.treeBindingId);
     const isolation = tree.isolation?.();
     const sandboxAttestation =
-      isolation === undefined ? sandbox.attestation : { ...sandbox.attestation, isolation };
+      isolation === undefined
+        ? sandbox.attestation
+        : windowsProcessObservation(sandbox.attestation);
     return {
       ok: true,
       tree,
@@ -368,6 +410,8 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
   public async reconcile(tree: RuntimeProcessTree): Promise<RuntimeTreeExitResult> {
     const receipt = this.reapedReceipts.get(tree);
     if (receipt !== undefined) return { status: "reaped", receipt };
+    const rootExit = this.rootExits.get(tree);
+    if (rootExit !== undefined) return { status: "root-exited", receipt: rootExit };
     this.assertOwned(tree);
     return this.recordExit(tree, await this.backend.reconcileTreeExit(tree));
   }
@@ -376,24 +420,50 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
     if (!this.ownedTrees.has(tree)) throw new Error("runtime-tree-not-owned");
   }
 
+  private canReleaseRoot(tree: RuntimeProcessTree): boolean {
+    if (this.backend.identity.platform !== "win32") return false;
+    if (
+      this.backend.identity.backend === "windows-job-object" &&
+      this.backend.supervisorExitOnly?.(tree) === true
+    )
+      return true;
+    return (
+      tree.isolation?.() === "process-guard-unavailable" &&
+      this.backend.processGuardUnavailable?.(tree) === true &&
+      this.backend.rootExitWithoutTable?.(tree) === true
+    );
+  }
+
   private recordExit(tree: RuntimeProcessTree, reaped: boolean): RuntimeTreeExitResult {
-    if (reaped) {
-      this.ownedTrees.delete(tree);
-      const runId = this.ownedRunIds.get(tree);
-      const treeBindingId = this.ownedTreeBindingIds.get(tree);
-      if (runId === undefined || treeBindingId === undefined) {
-        throw new Error("runtime-tree-binding-missing");
-      }
-      const receipt = Object.freeze({ runId, treeId: tree.treeId, treeBindingId });
-      VALID_REAP_RECEIPTS.add(receipt);
-      this.reapedReceipts.set(tree, receipt);
-      return { status: "reaped", receipt };
+    if (!reaped && !this.canReleaseRoot(tree)) return { status: "recovery-required" };
+    const runId = this.ownedRunIds.get(tree);
+    const treeBindingId = this.ownedTreeBindingIds.get(tree);
+    if (runId === undefined || treeBindingId === undefined) {
+      throw new Error("runtime-tree-binding-missing");
     }
-    return { status: "recovery-required" };
+    this.ownedTrees.delete(tree);
+    const binding = { runId, treeId: tree.treeId, treeBindingId };
+    if (!reaped) {
+      const receipt = Object.freeze({ ...binding, rootOnly: true as const });
+      VALID_ROOT_EXITS.add(receipt);
+      this.rootExits.set(tree, receipt);
+      return { status: "root-exited", receipt };
+    }
+    const receipt = Object.freeze(binding);
+    VALID_REAP_RECEIPTS.add(receipt);
+    this.reapedReceipts.set(tree, receipt);
+    return { status: "reaped", receipt };
   }
 }
 
-function recordSpawnFailure(sink: ServerLogSink, runId: string, error: unknown): void {
+function recordSpawnFailure(
+  sink: ServerLogSink,
+  runId: string,
+  error: unknown,
+): RuntimeSupervisorSpawnResult {
+  // The backend logged this admission refusal before attempting the runtime launch.
+  if (error instanceof WindowsWorkspaceVolumeUnsupported)
+    return { ok: false, failureCode: "workspace-volume-unsupported" };
   const errorKind: ActivityLogErrorKind =
     error instanceof TypeError ? "validation-failed" : "internal";
   sink.write(
@@ -407,6 +477,7 @@ function recordSpawnFailure(sink: ServerLogSink, runId: string, error: unknown):
       },
     ),
   );
+  return { ok: false, failureCode: "spawn-failed" };
 }
 
 function runtimeSandboxRequest(

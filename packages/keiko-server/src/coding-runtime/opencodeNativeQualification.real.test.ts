@@ -26,7 +26,7 @@ import {
 } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -43,6 +43,20 @@ import {
 } from "@oscharko-dev/keiko-sandbox";
 import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
 import type { CodingSafeActivitySignal } from "./codingSafeActivityProjection.js";
+import {
+  NATIVE_EFFECT_FIXTURE_RUN_ID,
+  realNativeRuntime,
+} from "../tool-catalog/__fixtures__/nativeEffectRuntimeFixture.js";
+import { releaseNativeToolWrites } from "./nativeWriteGate.js";
+import { stagedFunctionalPortable } from "./opencodeFunctionalHarness/_support.js";
+import { createOpenCodeV2ApprovalRequests } from "./opencodeV2ApprovalRequests.js";
+import {
+  createAndEchoV2Session,
+  createToolBridge,
+  nativeToolSettlementObserver,
+  preparedRun,
+  type OpenCodeToolBridgeResponse,
+} from "./opencodeRuntimeComposition.js";
 import { createCodingToolNativeSettlementFacet } from "./codingToolNativeEffect.js";
 import {
   buildOpenCodeLaunchProfile,
@@ -863,7 +877,7 @@ function lastToolResult(gateway: Stub): string {
 
 /** Runs one scripted tool call as one model turn and returns what the model received. */
 async function scriptedTurn(
-  run: Run,
+  run: Pick<Run, "gateway" | "client" | "sessionId">,
   call: ScriptedCall,
   prompt = "Run the scripted call.",
 ): Promise<string> {
@@ -1908,6 +1922,567 @@ describe("pinned native OpenCode shell commands the scanner cannot read, and her
   );
 });
 
+type NativeOwner = ReturnType<typeof realNativeRuntime>;
+type FileBridge = ReturnType<typeof createToolBridge>;
+type FilePolicyRequest = NonNullable<ReturnType<typeof parseOpenCodeNativePolicyRequest>>;
+type FileIdentity = Pick<FilePolicyRequest, "runId" | "sessionID">;
+
+interface FileEvidence {
+  readonly ledger: CodingRuntimeRunEffortLedger;
+  readonly outcomes: (readonly string[] | undefined)[];
+  readonly edits: string[];
+  readonly replies: { request: FilePolicyRequest; answer: OpenCodeToolBridgeResponse }[];
+  readonly log: ReturnType<typeof createBufferedServerLogSink>;
+  // Negative controls change one producer identity without changing the owner of the receiving port.
+  foreign?: Partial<FileIdentity> | undefined;
+}
+
+interface FileTurn extends Pick<Run, "gateway" | "client" | "sessionId" | "fixture"> {
+  readonly runId: string;
+  readonly projection: ReturnType<typeof createOpenCodeV2HistoryProjection>;
+  checkpoint: number;
+  readonly evidence: FileEvidence;
+  readonly settle: (signal: CodingSafeActivitySignal) => void;
+}
+
+function mintFileOwner(runId: string): { owner: NativeOwner; evidence: FileEvidence } {
+  const evidence: FileEvidence = {
+    ledger: new CodingRuntimeRunEffortLedger(),
+    log: createBufferedServerLogSink(),
+    replies: [],
+    outcomes: [],
+    edits: [],
+  };
+  evidence.ledger.begin(runId);
+  const owner = realNativeRuntime(50, "autonomous-delivery", undefined, {
+    runId,
+    onToolSettled: (action, status) => {
+      if (action === "edit") evidence.edits.push(status);
+    },
+    observeEditOutcome: (outcome) => {
+      if (outcome.kind !== "applied") return;
+      evidence.outcomes.push(outcome.changedPaths);
+      evidence.ledger.edit(runId, outcome.changedPaths);
+    },
+  });
+  return { owner, evidence };
+}
+
+async function forwardFileRequest(
+  bridge: FileBridge | undefined,
+  evidence: FileEvidence,
+  recorded: Recorded,
+  response: ServerResponse,
+): Promise<void> {
+  if (!bridge) throw new Error("file bridge unavailable");
+  const headers = new Headers();
+  if (recorded.authorization !== undefined) headers.set("authorization", recorded.authorization);
+  const body =
+    evidence.foreign === undefined
+      ? recorded.body
+      : { ...object(recorded.body), ...evidence.foreign };
+  const answer = await bridge.publicPort.handle({
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+  const request = parseOpenCodeNativePolicyRequest(body);
+  if (request) evidence.replies.push({ request, answer });
+  response.writeHead(answer.status, { "Content-Type": "application/json" }).end(answer.body);
+}
+
+function bindFileBridge(
+  run: ReturnType<typeof preparedRun>,
+  owner: NativeOwner,
+  evidence: FileEvidence,
+  port: number,
+): FileBridge {
+  return createToolBridge(
+    {
+      mappedPlan: () => false,
+      mcpRecovery: () => Promise.reject(new Error("no MCP in file qualification")),
+      capability: owner.capability,
+      facade: owner.facade,
+      activityLog: evidence.log,
+      resolveWorkspaceRootAccess: undefined,
+      settleTool: undefined,
+      diagnostics: undefined,
+    },
+    undefined,
+    `http://127.0.0.1:${String(port)}/native-policy`,
+    { approvals: createOpenCodeV2ApprovalRequests(), runs: new Map([[run.runId, run]]) },
+  );
+}
+
+function fileRegistration(
+  fixture: Fixture,
+  owner: NativeOwner,
+  launched: Launched,
+): ReturnType<typeof preparedRun> {
+  if (!RESOURCE_ROOT) throw new Error("fixture-root-missing");
+  const root = basename(RESOURCE_ROOT) === "payload" ? dirname(RESOURCE_ROOT) : RESOURCE_ROOT;
+  const portable = stagedFunctionalPortable(fixture.root, root);
+  const config = readFileSync(join(openCodeConfigDirectory(fixture.state), "opencode.json"));
+  const { runId, workspaceRoot } = owner.context();
+  if (!runId || workspaceRoot !== fixture.workspace) throw new Error("fixture-owner-mismatch");
+  return preparedRun(
+    runId,
+    fixture.state,
+    workspaceRoot,
+    launched.password,
+    createHash("sha256").update(config).digest("hex"),
+    portable.sidecar,
+    "autonomous-delivery",
+  );
+}
+
+function fileRunFixture(owner: NativeOwner): Fixture {
+  const workspace = owner.context().workspaceRoot;
+  const root = dirname(workspace);
+  const state = join(root, "cycle-state");
+  mkdirSync(state, { mode: 0o700 });
+  writeFileSync(join(workspace, "value.cjs"), "module.exports = 40 + 2;\n");
+  writeFileSync(join(workspace, "old.txt"), "keep me\n");
+  writeFileSync(
+    join(workspace, "project.test.cjs"),
+    "require('node:test')('correct value', () => " +
+      "require('node:assert/strict').equal(require('./value.cjs'), 42));\n",
+  );
+  return { workspace, root, state };
+}
+
+// Functional public-interface qualification on other hosts. Only the Mac launch is a Seatbelt
+// proof. The provider emits fixed file-tool calls, and no shell tool is admitted on any host.
+function launchFileRun(
+  fixture: Fixture,
+  ports: { gateway: number; facade: number },
+  owner: NativeOwner,
+  modelAlias: string | undefined,
+): Launched {
+  if (BINARY === undefined || RESOURCE_ROOT === undefined)
+    throw new Error("fixture-binary-missing");
+  const binary = realpathSync(BINARY);
+  const options: LaunchOptions = {
+    ...PRODUCTION_LAUNCH,
+    mode: "autonomous-delivery",
+    modelAlias,
+    env: {
+      KEIKO_CODING_RUN_ID: owner.context().runId ?? NATIVE_EFFECT_FIXTURE_RUN_ID,
+      KEIKO_TOOL_FACADE_CAPABILITY: owner.capability,
+    },
+  };
+  if (process.platform === "darwin") {
+    return launch(fixture, binary, realpathSync(RESOURCE_ROOT), ports, options);
+  }
+  const profile = buildOpenCodeLaunchProfile({
+    executable: binary,
+    stateRoot: fixture.state,
+    toolProfile: "native",
+    contextGeometry: {
+      contextWindowTokens: 32_768,
+      maxInputTokens: 24_000,
+      maxOutputTokens: 4_096,
+    },
+  });
+  if (!profile.ok) throw new Error("fixture-profile-invalid");
+  materializePrivateConfiguration(fixture, options, profile.config);
+  const password = profile.env.OPENCODE_SERVER_PASSWORD;
+  if (password === undefined) throw new Error("fixture-password-missing");
+  const child = spawn(binary, [...profile.args], {
+    cwd: fixture.workspace,
+    env: {
+      ...profile.env,
+      ...boundConfigurationEnv(profile.env, options),
+      PATH: dirname(process.execPath),
+      SystemRoot: process.env.SystemRoot,
+      KEIKO_MODEL_GATEWAY_URL: "http://127.0.0.1:" + String(ports.gateway) + "/v1",
+      KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
+      KEIKO_TOOL_FACADE_URL: "http://127.0.0.1:" + String(ports.facade) + "/native-policy",
+      KEIKO_CODING_MODE: options.mode,
+      ...options.env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return { child, password };
+}
+
+function expectFileAdvertisement(gateway: GatewayStub, alias: string): void {
+  expect(object(gateway.requests[0]?.body)?.model).toBe(alias);
+  const advertised = advertisedToolNames(gateway);
+  if (alias === "coding") {
+    expect(advertised).toEqual(expect.arrayContaining(["edit", "write"]));
+    expect(advertised).not.toContain("patch");
+  } else {
+    expect(advertised).toContain("patch");
+  }
+}
+
+function fileSettlement(
+  run: ReturnType<typeof preparedRun>,
+  owner: NativeOwner,
+  evidence: FileEvidence,
+): FileTurn["settle"] {
+  const settle = nativeToolSettlementObserver(
+    { toolProfile: "native", toolFacade: owner.facade, activityLog: evidence.log },
+    run,
+    undefined,
+  );
+  if (!settle) throw new Error("missing native settlement owner");
+  return settle;
+}
+
+async function withFileTurn(
+  alias: "coding" | "gpt-5-fixture",
+  body: (run: FileTurn) => Promise<void>,
+  runId = "run-4934",
+): Promise<void> {
+  const { owner, evidence } = mintFileOwner(runId);
+  const servers: Stub[] = [];
+  let launched: Launched | undefined;
+  let run: ReturnType<typeof preparedRun> | undefined;
+  let bridge: FileBridge | undefined;
+  try {
+    const fixture = fileRunFixture(owner);
+    const gateway = await startGateway();
+    servers.push(gateway);
+    const facade = await startStub((_self, recorded, response) => {
+      void forwardFileRequest(bridge, evidence, recorded, response).catch(() =>
+        response.writeHead(500).end(),
+      );
+    });
+    servers.push(facade);
+    launched = launchFileRun(
+      fixture,
+      { gateway: gateway.port, facade: facade.port },
+      owner,
+      alias === "coding" ? undefined : alias,
+    );
+    const endpoint = await childEndpoint(launched.child);
+    const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
+    await assertRealBinaryOpenCodeIdentity(client);
+    const sessionId = await createAndEchoV2Session(client, fixture.workspace, undefined);
+    if (!sessionId) throw new Error("fixture-session-invalid");
+    run = fileRegistration(fixture, owner, launched);
+    run.client = client;
+    run.sessionId = sessionId;
+    run.ready = true;
+    bridge = bindFileBridge(run, owner, evidence, facade.port);
+    await bridge.start();
+    const settle = fileSettlement(run, owner, evidence);
+    const projection = createOpenCodeV2HistoryProjection({
+      runId,
+      activityLog: evidence.log,
+      toolProfile: "native",
+    });
+    await body({
+      fixture,
+      gateway,
+      client,
+      sessionId,
+      runId,
+      evidence,
+      settle,
+      projection,
+      checkpoint: -1,
+    });
+    expectFileAdvertisement(gateway, alias);
+  } finally {
+    if (launched !== undefined) await stopChild(launched.child);
+    await bridge?.close();
+    await run?.agentImages?.work;
+    if (run) releaseNativeToolWrites(run);
+    await Promise.all(servers.map(closeStub));
+    owner.dispose();
+  }
+}
+
+async function settleFileHistory(run: FileTurn): Promise<readonly CodingSafeActivitySignal[]> {
+  const { projection } = run;
+  const messages = await run.client.messages(run.sessionId);
+  const events = projection.project(
+    run.sessionId,
+    messages,
+    run.checkpoint < 0 ? undefined : run.checkpoint,
+  );
+  run.checkpoint += events.length;
+  const signals = events.flatMap((event) => projection.takeSignal(event) ?? []);
+  for (const signal of signals) run.settle(signal);
+  return signals;
+}
+
+async function refusedFileChange(
+  run: FileTurn,
+  tool: "edit" | "write",
+  source?: FilePolicyRequest["source"],
+): Promise<void> {
+  const messages = object(run.gateway.requests.at(-1)?.body)?.messages;
+  const reply = Array.isArray(messages)
+    ? messages
+        .map(object)
+        .filter((msg) => msg?.role === "tool")
+        .at(-1)
+    : undefined;
+  const callId = reply?.tool_call_id;
+  expect(typeof callId).toBe("string");
+  if (source) expect(callId).toBe(source.id);
+  const history = await settleFileHistory(run);
+  const rows = history.flatMap((signal) =>
+    signal.kind === "tool" && signal.tool === tool
+      ? [{ id: signal.callId, state: signal.state, messageId: signal.messageId }]
+      : [],
+  );
+  expect(rows).toMatchObject([{ id: callId, state: "denied" }]);
+  expect(rows[0]?.messageId).toBeTruthy();
+  if (source) expect(rows[0]?.messageId).toBe(source.messageID);
+  expect(run.evidence.edits).not.toContain("completed");
+  expect(run.evidence.ledger.verificationRevision(run.runId)).toBe(0);
+}
+
+async function acceptedFileChange(
+  run: FileTurn,
+  call: ScriptedCall,
+  files: readonly string[],
+): Promise<void> {
+  const { replies, log, edits, outcomes } = run.evidence;
+  const before = {
+    asks: replies.length,
+    events: log.events.length,
+    edits: edits.length,
+    applied: outcomes.length,
+  };
+  await scriptedTurn(run, call);
+  const asks = replies.slice(before.asks).filter(({ request }) => request.permission === "edit");
+  expect(asks).toHaveLength(1);
+  const ask = asks[0];
+  const source = ask?.request.source;
+  if (!ask || !source) throw new Error("missing native edit invocation");
+  expect(ask.request).toMatchObject({ runId: run.runId, sessionID: run.sessionId });
+  expect(ask.answer.status).toBe(200);
+  expect(parseJson(ask.answer.body)).toMatchObject({ effect: "allow" });
+  expect(
+    log.events
+      .slice(before.events)
+      .find((event) => event.op === "coding-runtime.native-policy.decided"),
+  ).toMatchObject({
+    correlationId: run.runId,
+    extra: { permission: "edit", outcome: "allowed", invocationCharge: "charged" },
+  });
+  const history = await settleFileHistory(run);
+  expect(history).toContainEqual(
+    expect.objectContaining({
+      kind: "tool",
+      messageId: source.messageID,
+      callId: source.id,
+      tool: call.name,
+      state: "succeeded",
+    }),
+  );
+  expect(edits.slice(before.edits)).toEqual(["completed"]);
+  expect(outcomes.slice(before.applied)).toEqual([files]);
+}
+
+function expectNativeProjectTest(run: FileTurn, status: 0 | 1): void {
+  const child = spawnSync(process.execPath, ["--test", "--test-reporter=tap", "project.test.cjs"], {
+    cwd: run.fixture.workspace,
+    encoding: "utf8",
+  });
+  expect(child.error).toBeUndefined();
+  expect(child.signal).toBeNull();
+  expect(child.status).toBe(status);
+  expect(child.stdout).toContain(
+    status === 0 ? "ok 1 - correct value" : "not ok 1 - correct value",
+  );
+  expect(child.stdout).toContain("# fail " + String(status));
+}
+
+const patchOf = (...hunks: readonly string[]): ScriptedCall => ({
+  name: "patch",
+  arguments: { patchText: ["*** Begin Patch", ...hunks, "*** End Patch"].join("\n") },
+});
+
+describe("Workbench native file cycle through public OpenCode tools", () => {
+  const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
+  const value = "value.cjs";
+  const edit = (oldString: string, newString: string): ScriptedCall => ({
+    name: "edit",
+    arguments: { path: value, oldString, newString },
+  });
+  const text = (run: FileTurn, file: string): string =>
+    readFileSync(join(run.fixture.workspace, file), "utf8");
+
+  it.skipIf(skip)(
+    "refuses another minted run or session, another project's file and a file outside both roots",
+    async () => {
+      await withFileTurn("coding", async (owner) => {
+        await withFileTurn(
+          "coding",
+          async (peer) => {
+            expect(peer.runId).not.toBe(owner.runId);
+            expect(peer.sessionId).not.toBe(owner.sessionId);
+            expect(peer.fixture.workspace).not.toBe(owner.fixture.workspace);
+            const outside = join(owner.fixture.root, "outside.txt");
+            writeFileSync(outside, "unrelated file\n");
+            await scriptedTurn(peer, read(value));
+            await acceptedFileChange(peer, edit("40 + 2", "39 + 3"), [value]);
+            await scriptedTurn(owner, read(value));
+            const unchanged = (): void => {
+              expect(text(owner, value)).toBe("module.exports = 40 + 2;\n");
+              expect(text(peer, value)).toBe("module.exports = 39 + 3;\n");
+              expect(readFileSync(outside, "utf8")).toBe("unrelated file\n");
+              expect(owner.evidence.outcomes).toEqual([]);
+            };
+            const { replies } = owner.evidence;
+            for (const foreign of [{ runId: peer.runId }, { sessionID: peer.sessionId }]) {
+              const before = replies.length;
+              owner.evidence.foreign = foreign;
+              await scriptedTurn(owner, edit("40 + 2", "0"));
+              owner.evidence.foreign = undefined;
+              const asks = replies
+                .slice(before)
+                .filter(({ request }) => request.permission === "edit");
+              expect(asks.map(({ answer }) => answer)).toMatchObject([
+                { status: 403, rejection: "approval-unavailable" },
+              ]);
+              const source = asks[0]?.request.source;
+              if (!source) throw new Error("Missing native refusal identity");
+              await refusedFileChange(owner, "edit", source);
+              unchanged();
+            }
+            for (const path of [join(peer.fixture.workspace, value), outside]) {
+              const before = replies.length;
+              // The shipped permission floor rejects external_directory inside OpenCode,
+              // before an edit request can reach the policy bridge.
+              const answer = await scriptedTurn(owner, {
+                name: "write",
+                arguments: { path, content: "replacement\n" },
+              });
+              expect(answer.includes("permission.rejected")).toBe(true);
+              expect(answer.includes("external_directory")).toBe(true);
+              expect(replies.slice(before)).toEqual([]);
+              await refusedFileChange(owner, "write");
+              unchanged();
+            }
+            await acceptedFileChange(owner, edit("40 + 2", "41 + 1"), [value]);
+            expect(text(owner, value)).toBe("module.exports = 41 + 1;\n");
+          },
+          "run-4935",
+        );
+      });
+    },
+    120_000,
+  );
+
+  it.skipIf(skip)(
+    "replaces exact text through the shipping coding alias",
+    async () => {
+      await withFileTurn("coding", async (run) => {
+        await scriptedTurn(run, read(value));
+        await acceptedFileChange(run, edit("40 + 2", "39 + 3"), [value]);
+        expect(text(run, value)).toBe("module.exports = 39 + 3;\n");
+      });
+    },
+    120_000,
+  );
+
+  it.skipIf(skip)(
+    "overwrites the whole file through the shipping coding alias",
+    async () => {
+      await withFileTurn("coding", async (run) => {
+        await scriptedTurn(run, read("old.txt"));
+        const content = "entirely\nnew text\n";
+        await acceptedFileChange(run, { name: "write", arguments: { path: "old.txt", content } }, [
+          "old.txt",
+        ]);
+        expect(text(run, "old.txt")).toBe(content);
+      });
+    },
+    120_000,
+  );
+
+  it.skipIf(skip)(
+    "creates a new file through the shipping coding alias",
+    async () => {
+      await withFileTurn("coding", async (run) => {
+        const input = { path: "new.txt", content: "created\n" };
+        await acceptedFileChange(run, { name: "write", arguments: input }, [input.path]);
+        expect(text(run, input.path)).toBe(input.content);
+      });
+    },
+    120_000,
+  );
+
+  it.skipIf(skip)(
+    "reads, edits, fails a project test, repairs and passes through the shipping coding alias",
+    async () => {
+      await withFileTurn("coding", async (run) => {
+        expect(await scriptedTurn(run, read(value))).toContain("40 + 2");
+        await acceptedFileChange(run, edit("40 + 2", "40 + 1"), [value]);
+        expect(run.evidence.ledger.verificationRevision(run.runId)).toBe(1);
+        expect(text(run, value)).toBe("module.exports = 40 + 1;\n");
+        expectNativeProjectTest(run, 1);
+        expect(await scriptedTurn(run, read(value))).toContain("40 + 1");
+        await acceptedFileChange(run, edit("40 + 1", "41 + 1"), [value]);
+        expect(run.evidence.ledger.verificationRevision(run.runId)).toBe(2);
+        expect(text(run, value)).toBe("module.exports = 41 + 1;\n");
+        expectNativeProjectTest(run, 0);
+      });
+    },
+    120_000,
+  );
+
+  // OpenCode only offers patch under an eligible alias. These are producer controls for that
+  // public tool. The production gateway offers coding, whose actual advertisement is pinned above.
+  it.skipIf(skip)(
+    "patch qualification control deletes a file",
+    async () => {
+      await withFileTurn("gpt-5-fixture", async (run) => {
+        await acceptedFileChange(run, patchOf("*** Delete File: old.txt"), ["old.txt"]);
+        expect(existsSync(join(run.fixture.workspace, "old.txt"))).toBe(false);
+      });
+    },
+    120_000,
+  );
+
+  it.skipIf(skip)(
+    "patch qualification control renames a file",
+    async () => {
+      await withFileTurn("gpt-5-fixture", async (run) => {
+        const move = patchOf(
+          "*** Update File: old.txt",
+          "*** Move to: moved.txt",
+          "@@",
+          "-keep me",
+          "+keep me",
+        );
+        await acceptedFileChange(run, move, ["old.txt", "moved.txt"]);
+        expect(existsSync(join(run.fixture.workspace, "old.txt"))).toBe(false);
+        expect(text(run, "moved.txt")).toBe("keep me\n");
+      });
+    },
+    120_000,
+  );
+
+  it.skipIf(skip)(
+    "patch qualification control changes multiple files in a single tool call",
+    async () => {
+      await withFileTurn("gpt-5-fixture", async (run) => {
+        const batch = patchOf(
+          "*** Update File: old.txt",
+          "@@",
+          "-keep me",
+          "+changed",
+          "*** Add File: second.txt",
+          "+created",
+        );
+        await acceptedFileChange(run, batch, ["old.txt", "second.txt"]);
+        expect(text(run, "old.txt")).toBe("changed\n");
+        expect(text(run, "second.txt")).toBe("created\n");
+      });
+    },
+    120_000,
+  );
+});
+
 describe("pinned native OpenCode patch (T08)", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
   const files = {
@@ -1916,10 +2491,6 @@ describe("pinned native OpenCode patch (T08)", () => {
     "src/move-me.ts": "export const m = 1;\n",
     "delete-me.txt": "gone\n",
   };
-  const patchOf = (...hunks: readonly string[]): ScriptedCall => ({
-    name: "patch",
-    arguments: { patchText: ["*** Begin Patch", ...hunks, "*** End Patch"].join("\n") },
-  });
   const ALL_FOUR_OPERATIONS = patchOf(
     "*** Add File: added.txt",
     "+added line",

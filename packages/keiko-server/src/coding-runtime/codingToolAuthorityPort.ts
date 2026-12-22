@@ -1,3 +1,5 @@
+import { approvalRequestIsLive } from "./approvalRequest.js";
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import type { ToolAuthorityAvailability } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import { createHash } from "node:crypto";
@@ -171,6 +173,7 @@ interface CodingToolAuthorityPortOptions {
 
 interface RuntimeCodingToolFacadeOptions extends CodingToolFacadeOptions {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  readonly windowsMappedShell?: boolean | undefined;
   readonly nativeTextRead?: CodingToolReadEditPorts["nativeTextRead"] | undefined;
   readonly nativeFileIO?: GovernedNativeFileIO | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;
@@ -583,8 +586,7 @@ function producerBinding(
   return {
     runId: context.runId,
     envelopeDigest: context.envelopeDigest,
-    workspaceId: context.liveFacts.binding.workspaceId,
-    workspaceRootDigest: context.liveFacts.binding.workspaceRootDigest,
+    ...projectedWorkspace(context.liveFacts.binding),
     expiresAt: context.authorityExpiresAt,
   };
 }
@@ -756,6 +758,7 @@ function revalidateEnvelope(
   approvalVerified: boolean,
 ): CodingWorkbenchRuntimeAuthorityEnvelope | undefined {
   const trusted = context();
+  if (!approvalRequestIsLive(request, Infinity, Date.parse(trusted.nowIso))) return undefined;
   const resolved = authority.revalidateCapabilityForMutation({
     capability,
     adapterKind: trusted.adapterKind,

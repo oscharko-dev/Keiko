@@ -214,9 +214,8 @@ async function verifyWindowsPath(
       "-NonInteractive",
       "-Command",
       windowsAuthenticodePublisherIdentityScript(),
-      path,
     ],
-    system.env,
+    { ...system.env, KEIKO_SIGNER_TARGET: path },
     signal,
     windowsAuthenticodeVerifierAssemblyInput(),
   );

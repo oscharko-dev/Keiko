@@ -429,6 +429,8 @@ export interface CodingHistoryTask {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly latestRunId?: string | undefined;
+  /** Only the latest run's own restoration receipt, never imported transcript content. */
+  readonly rollbackIncomplete?: true | undefined;
   /**
    * `imported` marks a task created from a saved file (#3904 AC4). It has no run of its own, so the
    * next message continues it as a new task (a fork) that carries its conversation as context.

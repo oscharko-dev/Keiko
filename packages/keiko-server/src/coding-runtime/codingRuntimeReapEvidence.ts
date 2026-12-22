@@ -5,8 +5,50 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
+import { correlationIdOrUnknown } from "../correlation.js";
+import {
+  describeError,
+  emitServerDiagnostic,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
+
+export interface RuntimeCleanupContext {
+  readonly runId: string;
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
+}
+
+// Literal sources keep these closed stages identifiable in a redacted support report.
+const CLEANUP_SOURCES = {
+  "authority-release": { source: "coding-runtime.authority-release" },
+  "codex-dispose": { source: "coding-runtime.codex-dispose" },
+  "lifecycle-dispose": { source: "coding-runtime.lifecycle-dispose" },
+  "windows-reader-stop": { source: "coding-runtime.windows-reader-stop" },
+  "windows-snapshot": { source: "coding-runtime.windows-snapshot" },
+  "windows-tree-stop": { source: "coding-runtime.windows-tree-stop" },
+  "windows-job-capture": { source: "coding-runtime.windows-job-capture" },
+} as const;
+
+export function reportRuntimeCleanupFailure(
+  context: RuntimeCleanupContext | undefined,
+  stage: keyof typeof CLEANUP_SOURCES,
+  error: unknown,
+): void {
+  const { errorClass, frames, causeChain } = describeError(error);
+  emitServerDiagnostic(context?.diagnostics, {
+    correlationId: correlationIdOrUnknown(context?.runId),
+    timestamp: new Date().toISOString(),
+    operation: "coding-runtime.lifecycle",
+    source: CLEANUP_SOURCES[stage].source,
+    errorClass,
+    frames,
+    causeChain,
+    message: "runtime-lifecycle-failed",
+  });
+}
+
 /** The steps by which the manager ends a run's process tree; each is recorded, none is silent. */
 export type RuntimeReapStage =
+  | "control-write-failed"
   | "graceful-timed-out"
   | "graceful-failed"
   | "forced"
@@ -14,7 +56,7 @@ export type RuntimeReapStage =
   | "recovery-required"
   | "recovery-mark-failed";
 
-export type RuntimeReapOutcome = "escalated" | "reaped" | "unproven" | "failed";
+export type RuntimeReapOutcome = "escalated" | "reaped" | "root-only" | "unproven" | "failed";
 
 export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -29,6 +71,7 @@ export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       values: [
+        "control-write-failed",
         "graceful-timed-out",
         "graceful-failed",
         "forced",
@@ -41,7 +84,7 @@ export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["escalated", "reaped", "unproven", "failed"],
+      values: ["escalated", "reaped", "root-only", "unproven", "failed"],
     },
     durationMs: { type: "integer", dataClass: "duration", required: true },
     frames: {

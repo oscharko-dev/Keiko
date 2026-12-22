@@ -1,5 +1,8 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
+import { relative, sep } from "node:path";
+import { proveWorkspacePathAbsent } from "./secureWorkspaceTextReadAbsence.js";
+import { requireCreatedChild } from "./nativeChildCreation.js";
 import { secureWorkspaceReadArtifactByteCap } from "./secureWorkspaceTextReadArtifact.js";
 import type { SecureWorkspaceTextReadArtifact } from "./secureWorkspaceTextReadArtifact.js";
 import {
@@ -26,7 +29,7 @@ export interface SecureWorkspaceReadNodeChild {
   readonly stdout: {
     on(event: "data" | "error", listener: ((chunk: Uint8Array) => void) | (() => void)): unknown;
   };
-  readonly stderr: { on(event: "data", listener: (chunk: Uint8Array) => void): unknown };
+  readonly stderr: SecureWorkspaceReadChild["stdout"];
   kill(signal: "SIGKILL"): boolean;
   on(event: "error" | "close", listener: (code?: number | null) => void): unknown;
   once(event: "close", listener: () => void): unknown;
@@ -44,11 +47,36 @@ export interface NodeSecureWorkspaceReadProcessFactoryOptions {
   readonly spawn?: SecureWorkspaceReadNodeSpawn | undefined;
 }
 
+// Use only the server-bound executable. The portable root contains runtime/,
+// while a staged development or npm binding starts at the runtime directory.
+async function missingReader(
+  binding: PortableSecureWorkspaceReadBinding,
+  artifact: SecureWorkspaceTextReadArtifact,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (artifact.target !== "win32-x64" || !sameArtifact(binding.artifact, artifact)) return false;
+  const relativePath = relative(binding.resourceRoot, binding.executable).split(sep).join("/");
+  if (
+    relativePath !== artifact.installRelativePath &&
+    "runtime/" + relativePath !== artifact.installRelativePath
+  )
+    return false;
+  const proof = await proveWorkspacePathAbsent({
+    root: binding.resourceRoot,
+    relativePath,
+    missingLeafOnly: true,
+    signal,
+  });
+  return proof === "absent";
+}
+
 export function createNodeSecureWorkspaceReadProcessFactory(
   options: NodeSecureWorkspaceReadProcessFactoryOptions,
 ): SecureWorkspaceTextReadProcessFactory {
   const spawn = nodeProcessSpawn(options.spawn ?? spawnNodeChild);
   return Object.freeze({
+    missing: (artifact: SecureWorkspaceTextReadArtifact, signal: AbortSignal | undefined) =>
+      missingReader(options.binding, artifact, signal),
     create: (artifact: SecureWorkspaceTextReadArtifact) => {
       if (!sameArtifact(options.binding.artifact, artifact))
         throw new Error("secure-workspace-read-artifact-mismatch");
@@ -72,13 +100,15 @@ function spawnNodeChild(
   args: readonly [],
   options: NodeSpawnOptions,
 ): ChildProcessWithoutNullStreams {
-  return nodeSpawn(command, [...args], {
+  const child = nodeSpawn(command, [...args], {
     cwd: options.cwd,
     env: {},
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
+  requireCreatedChild(child);
+  return child;
 }
 
 function nodeProcessSpawn(spawn: SecureWorkspaceReadNodeSpawn): SecureWorkspaceReadProcessSpawn {
@@ -99,12 +129,25 @@ function nodeOptions(cwd: string): NodeSpawnOptions {
   return Object.freeze(options);
 }
 
+function hasReadPipes(child: Partial<SecureWorkspaceReadNodeChild>): boolean {
+  if (child.stdin && child.stdout && child.stderr) return true;
+  child.stdin?.on("error", () => undefined);
+  child.stdout?.on("error", () => undefined);
+  child.stderr?.on("error", () => undefined);
+  return false;
+}
+
 function adaptNodeChild(child: SecureWorkspaceReadNodeChild): SecureWorkspaceReadChild {
+  // Node can emit the creation error on its next tick without providing any streams.
+  if (!hasReadPipes(child)) {
+    child.on("error", () => undefined);
+    throw new Error("secure-workspace-read-spawn-failed");
+  }
   const reaped = new Promise<void>((resolve) => child.once("close", resolve));
   // A helper that dies before reading its request surfaces EPIPE on the stdin stream. Without a
   // listener that asynchronous stream error is an uncaught exception in the server process; the
-  // close path already settles the one-shot run as a process failure, so the write error itself
-  // carries no additional signal.
+  // close path settles the read. An input write error alone proves neither failure nor success.
+  // Only a reaped silent exit with clean reply streams can count as a lost reader.
   child.stdin.on("error", () => undefined);
   return Object.freeze({
     stdin: { end: (data: Uint8Array) => child.stdin.end(data) },

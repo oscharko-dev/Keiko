@@ -73,10 +73,15 @@ The BFF resolves a run through one RunResolver. It uses the registered controlle
 and the exact ledger row for retained runs. A recovery Retry re-proves the predecessor's workspace
 and uses an available admission lane, while its scope stays attached to the predecessor. Across
 all lanes, only one explicit Retry prepares a successor for a recovered run. The ledger admits that
-successor for an open acknowledged predecessor only when the same transaction releases the
+successor for a legacy open acknowledged predecessor only when the same transaction releases the
 predecessor. Retry can also continue a predecessor already released before admission began.
 Schedule controls use the task's owning run and wake settlement uses the run that started the wake.
 Coding History and run-linked custody requests bypass Workbench selection.
+After recovery acknowledgement the next workspace selection or start asks the manager to
+reconcile a held runtime slot. The manager retains it until cleanup succeeds. If the switch
+is refused, Coding History can show the selected task's saved conversation read-only. Retrying
+the switch or returning to the current workspace cannot attach the selected task to a different
+workspace (#4944).
 Workbench windows keep selection and admission state and use the same public routes. The local
 host can be replaced at the port in a separate change.
 
@@ -129,8 +134,11 @@ state retention consult the whole run ledger.
 An interrupted run from a Workbench above a lowered limit reports `recovery-required` until
 the required proof of process-tree exit is available. The run remains addressable by id. Manual
 and scheduled continuations consult the same predecessor record and wait for acknowledgement.
-Acknowledgement releases the workspace lifecycle and scheduling guards. The ledger releases the
-acknowledged predecessor and retains its task lineage in the transaction that creates the successor.
+Acknowledgement closes the durable slot and advances the revision in the same write. The
+workspace, scheduling and automatic model-check guards use the same occupancy rule. A run holds
+its slot until it ends or the operator acknowledges recovery. Startup closes legacy confirmed
+rows before restoring the windows. The run stays available by ID. Continuing its task can still
+link it as a predecessor. A refusal names the hold in the Workbench and the Activity Log.
 An unacknowledged recovery holds its physical checkout for admissions from every Workbench, even
 when the interrupted run has only its persisted checkout digest. Changing the branch of a shared
 Local checkout writes the new binding and clears matching peer selections in one SQLite transaction.

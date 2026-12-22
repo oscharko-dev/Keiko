@@ -113,6 +113,150 @@ afterEach(() => {
   window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
 
+it.each(["en", "de"] as const)(
+  "names the edit refusal and the state of the files in %s",
+  async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const cases = [
+      [
+        {
+          refusalReason: "EDIT_PREPARE_FAILED",
+          editPrepareCause: "binding-unavailable",
+          failureOrigin: "keiko-refused",
+        },
+        "could not link the edit",
+        "diesem Lauf und Arbeitsbereich nicht zuordnen",
+      ],
+      [
+        {
+          refusalReason: "EDIT_PREPARE_FAILED",
+          editPrepareCause: "replacement-read-failed",
+          editReadReason: "denied",
+          affectedRelativePath: "src/changes.ts",
+          failureOrigin: "keiko-refused",
+        },
+        "Read access to the file was denied",
+        "Lesezugriff auf die Datei wurde verweigert",
+      ],
+      [
+        {
+          refusalReason: "EDIT_PREPARE_FAILED",
+          editPrepareCause: "editor-context-unavailable",
+          failureOrigin: "keiko-refused",
+        },
+        "could not link the edit",
+        "diesem Lauf und Arbeitsbereich nicht zuordnen",
+      ],
+      [
+        { refusalReason: "EDIT_WRITE_BUSY", failureOrigin: "keiko-refused" },
+        "Another change is still being written",
+        "Eine andere Änderung wird noch gespeichert",
+      ],
+      [
+        { refusalReason: "EDIT_WRITE_NOT_APPLIED", failureOrigin: "tool-error" },
+        "Keiko changed no files. Check folder access and whether another app has a file open.",
+        "Keiko hat keine Datei geändert. Prüfe den Ordnerzugriff und ob eine andere App eine Datei sperrt.",
+      ],
+      [
+        {
+          refusalReason: "EDIT_WRITE_NOT_APPLIED",
+          failureOrigin: "tool-error",
+          affectedRelativePath: "src/one.ts",
+        },
+        "Keiko changed no files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+        "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+      ],
+      [
+        {
+          refusalReason: "EDIT_WRITE_ROLLED_BACK",
+          failureOrigin: "tool-error",
+          affectedRelativePath: "src/two.ts",
+        },
+        "Keiko restored the files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+        "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+      ],
+      [
+        { refusalReason: "EDIT_LEASE_ROLLED_BACK", failureOrigin: "keiko-refused" },
+        "Write permission ended. Keiko restored the files",
+        "Die Schreibfreigabe endete. Keiko hat die Dateien wiederhergestellt",
+      ],
+      [
+        { refusalReason: "EDIT_CANCELLED_ROLLED_BACK", failureOrigin: "cancelled" },
+        "Edit cancelled. Keiko restored the files",
+        "Änderung abgebrochen. Keiko hat die Dateien wiederhergestellt",
+      ],
+      [
+        { refusalReason: "EDIT_WRITE_ROLLED_BACK", failureOrigin: "tool-error" },
+        "restored the previous files",
+        "die Dateien wiederhergestellt",
+      ],
+      [
+        { refusalReason: "EDIT_RESULT_UNAVAILABLE", failureOrigin: "tool-error" },
+        "could not confirm whether the edit took effect",
+        "unklar, ob die Änderung angewendet wurde",
+      ],
+    ] as const;
+    const container = renderTools(
+      cases.map(([presentation], index) => ({
+        callId: `edit-${String(index)}`,
+        tool: "keiko_changeset_edit",
+        state: "failed",
+        occurredAt: AT,
+        presentation,
+      })),
+    );
+    cases.forEach(([facts, en, de], index) => {
+      const entry = row(container, index);
+      expect(entry.dataset.failureOrigin).toBe(facts.failureOrigin);
+      expect(entry).toHaveTextContent(locale === "en" ? en : de);
+      expect(entry).not.toHaveTextContent(facts.refusalReason);
+      if ("affectedRelativePath" in facts)
+        expect(entry).toHaveTextContent(facts.affectedRelativePath);
+    });
+  },
+);
+
+it.each(["en", "de"] as const)(
+  "tells the person what to do for uncertain edits and missing reviews in %s",
+  async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const cases = [
+      ["TIMED_OUT", "timed-out", "Check the files", "Prüfe die Dateien"],
+      ["RESPONSE_TOO_LARGE", "tool-error", "Check the files", "Prüfe die Dateien"],
+      ["TRANSPORT_FAILURE", "tool-error", "Check the files", "Prüfe die Dateien"],
+      ["REDIRECT_BLOCKED", "keiko-refused", "Check the files", "Prüfe die Dateien"],
+      ["EDIT_TRANSPORT_ERROR", "tool-error", "Check the files", "Prüfe die Dateien"],
+      [
+        "EDIT_SESSION_LOOKUP_FAILED",
+        "tool-error",
+        "No edit was submitted. Reopen this task",
+        "Keine Änderung wurde gesendet. Öffne diese Aufgabe erneut",
+      ],
+      ["NO_ACTIVE_SESSION", "keiko-refused", "Reopen this task", "Öffne diese Aufgabe erneut"],
+      ["NO_ACTIVE_BRIDGE", "keiko-refused", "Reopen this task", "Öffne diese Aufgabe erneut"],
+      ["EDIT_REVIEW_REQUIRED", "keiko-refused", "new proposal", "neuen Vorschlag"],
+    ] as const;
+    const container = renderTools(
+      cases.map(([refusalReason, failureOrigin], index) => ({
+        callId: "transport-" + String(index),
+        tool: "keiko_changeset_edit",
+        state: "failed",
+        occurredAt: AT,
+        presentation: { refusalReason, failureOrigin },
+      })),
+    );
+    cases.forEach(([code, origin, en, de], index) => {
+      const entry = row(container, index);
+      expect(entry.dataset.failureOrigin).toBe(origin);
+      expect(entry).toHaveTextContent(locale === "en" ? en : de);
+      expect(entry).not.toHaveTextContent(code);
+      expect(entry).not.toHaveTextContent(/was stopped|wurde beendet|succeeded|erfolgreich/iu);
+    });
+  },
+);
+
 describe("a failed command's row", () => {
   // #4586: the row is the command line itself, verbatim and wrapped, never cut to one line.
   it("shows every command whole in its row, a multi-line one with its line breaks", () => {

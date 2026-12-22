@@ -1,10 +1,23 @@
-import { describe, expect, it, vi } from "vitest";
+import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
+import { privateWorkspaceId, editSessionId } from "./runtimeIdentifiers.js";
+import type { CodingToolProducerBinding } from "./codingToolFacadePorts.js";
+import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
+import type { RegisteredEditIdentity } from "./runtimeEditIdentity.js";
+import { editorAgentWorkspaceRootDigest } from "../editor/agentAuthorityRegistry.js";
+import {
+  runtimeEditIdentity,
+  reviewedEditIdentity,
+  type EditIdentity,
+} from "./runtimeEditIdentity.js";
+import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import type { EditorAgentAction, EditorAgentSessionSnapshot } from "@oscharko-dev/keiko-contracts";
 import { EDITOR_AGENT_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 
 import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 import {
+  type CodingRuntimeEditorMutationLeaseRegistration,
   createCodingRuntimeEditorMutationLeaseBroker,
   createCodingRuntimeEditorMutationLeaseCoordinator,
 } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
@@ -51,42 +64,127 @@ function action(runId = RUN_ID, sessionId = "session-1"): EditorAgentAction {
   };
 }
 
-function registration(mutationGuard: () => boolean = (): boolean => true): {
-  readonly authorityRef: { readonly runId: string; readonly envelopeDigest: string };
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
-  readonly requiresReview: boolean;
-  readonly mutationGuard: () => boolean;
-} {
-  return {
-    authorityRef: { runId: RUN_ID, envelopeDigest: ENVELOPE_DIGEST },
-    workspaceId: "workspace-1",
-    workspaceRootDigest: ROOT_DIGEST,
-    actionId: "edit-1",
-    idempotencyKey: "edit-key-1",
-    requiresReview: true,
-    mutationGuard,
-  };
+function registration(
+  mutationGuard: () => boolean = () => true,
+  runId = RUN_ID,
+): CodingRuntimeEditorMutationLeaseRegistration {
+  const edit = action(runId);
+  const id = runtimeEditIdentity(edit, {
+    runId,
+    envelopeDigest: ENVELOPE_DIGEST,
+    workspaceId: projectRuntimeAuthorityValue("workspace", privateWorkspaceId("workspace-1")),
+    workspaceRootDigest: editorAgentWorkspaceRootDigest(snapshot().workspaceRoot),
+  });
+  return { ...id, requiresReview: true, mutationGuard };
 }
 
-function request(overrides: Partial<ReturnType<typeof registration>> = {}): {
-  readonly authorityRef: { readonly runId: string; readonly envelopeDigest: string };
-  readonly workspaceRootDigest: string;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
-} {
+function request(overrides: Partial<EditIdentity> = {}): EditIdentity {
+  const authorityRef = overrides.authorityRef ?? registration().authorityRef;
   return {
-    authorityRef: { runId: RUN_ID, envelopeDigest: ENVELOPE_DIGEST },
-    workspaceRootDigest: ROOT_DIGEST,
-    actionId: "edit-1",
-    idempotencyKey: "edit-key-1",
+    ...reviewedEditIdentity(action(authorityRef.runId), authorityRef, snapshot().workspaceRoot),
     ...overrides,
   };
 }
 
 describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () => {
+  it("keeps private workspace keys out of a projected edit identity", () => {
+    type Direct = Parameters<typeof runtimeEditIdentity>;
+    type Reviewed = Parameters<typeof reviewedEditIdentity>;
+    expectTypeOf<RegisteredEditIdentity["runId"]>().not.toExtend<Direct[0]["sessionId"]>();
+    expectTypeOf<RegisteredEditIdentity["sessionId"]>().not.toExtend<Direct[1]["runId"]>();
+    expectTypeOf<RegisteredEditIdentity["runId"]>().not.toExtend<Reviewed[0]["sessionId"]>();
+    expectTypeOf<RegisteredEditIdentity["sessionId"]>().not.toExtend<Reviewed[1]["runId"]>();
+    expectTypeOf<PrivateWorkspaceId>().not.toExtend<RegisteredEditIdentity["workspaceId"]>();
+    expectTypeOf<RegisteredEditIdentity["workspaceId"]>().not.toExtend<PrivateWorkspaceId>();
+    expectTypeOf<string>().not.toExtend<RegisteredEditIdentity["workspaceId"]>();
+    expectTypeOf<string>().not.toExtend<PrivateWorkspaceId>();
+    expectTypeOf<PrivateWorkspaceId>().not.toExtend<CodingToolProducerBinding["workspaceId"]>();
+    expectTypeOf<CodingToolProducerBinding["workspaceId"]>().toEqualTypeOf<
+      RegisteredEditIdentity["workspaceId"]
+    >();
+    expectTypeOf<CodingToolProducerBinding["workspaceId"]>().not.toExtend<PrivateWorkspaceId>();
+    expectTypeOf<RegisteredEditIdentity["runId"]>().not.toExtend<
+      RegisteredEditIdentity["sessionId"]
+    >();
+    expectTypeOf<RegisteredEditIdentity["sessionId"]>().not.toExtend<
+      RegisteredEditIdentity["runId"]
+    >();
+    expectTypeOf<string>().not.toExtend<RegisteredEditIdentity["workspaceRootDigest"]>();
+    expectTypeOf<RegisteredEditIdentity["workspaceRootDigest"]>().not.toExtend<
+      Parameters<typeof editorAgentWorkspaceRootDigest>[0]
+    >();
+  });
+
+  it("rechecks the exact claimed lease through the broker before every effect", () => {
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    const broker = createCodingRuntimeEditorMutationLeaseBroker();
+    broker.attach(coordinator.lease);
+    let live = true;
+    coordinator.register({ ...registration(), mutationGuard: () => live });
+    expect(broker.allowsEffect(request())).toBe(false);
+    expect(broker.claim(request())).toBe(true);
+    expect(broker.allowsEffect(request())).toBe(true);
+    expect(broker.allowsEffect({ ...request(), idempotencyKey: "other" })).toBe(false);
+    live = false;
+    expect(broker.allowsEffect(request())).toBe(false);
+    expect(broker.complete(request(), false)).toBe(true);
+    live = true;
+    expect(broker.allowsEffect(request())).toBe(false);
+    coordinator.dispose();
+  });
+
+  it.each([
+    ["legacy", "rollback-incomplete"],
+    ["typed", { refused: "EDIT_ROLLBACK_INCOMPLETE" }],
+  ] as const)(
+    "latches %s incomplete rollback across the broker and an already claimed success",
+    async (_kind, failure) => {
+      const recordRollbackIncomplete = vi.fn();
+      const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+        recordRollbackIncomplete,
+        invocationRegistry: createCodingToolInvocationRegistry(),
+        cancelPendingByAuthorityRun: () => 0,
+      });
+      const broker = createCodingRuntimeEditorMutationLeaseBroker();
+      broker.attach(coordinator.lease);
+      const second = { ...registration(), actionId: "edit-2", idempotencyKey: "key-2" };
+      coordinator.register(registration());
+      coordinator.register(second);
+      const signal = new AbortController().signal;
+      const firstResult = coordinator.waitForMutation(request(), signal);
+      const secondResult = coordinator.waitForMutation(second, signal);
+      expect(broker.claim(request())).toBe(true);
+      expect(broker.claim(second)).toBe(true);
+      expect(broker.complete(request(), false, failure)).toBe(true);
+      // The write and its receipt must precede the terminal status, even with no tool reply.
+      expect(recordRollbackIncomplete).toHaveBeenCalledExactlyOnceWith(request().runId);
+      expect(broker.complete(second, true)).toBe(true);
+      await expect(firstResult).resolves.toBe("rollback-incomplete");
+      await expect(secondResult).resolves.toBe("succeeded");
+      await expect(coordinator.waitForIdle(signal)).resolves.toBe("idle-failed");
+      expect(coordinator.register(registration())).toBe(false);
+      coordinator.dispose();
+    },
+  );
+
+  it("counts failed browser review separately from a preclaim refusal", async () => {
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    const signal = new AbortController().signal;
+    expect(coordinator.register(registration())).toBe(true);
+    expect(coordinator.lease.complete(request(), false, { refused: "EDIT_WRITE_BUSY" })).toBe(true);
+    await expect(coordinator.waitForIdle(signal)).resolves.toBe("idle-succeeded");
+    expect(coordinator.register({ ...registration(), requiresReview: true })).toBe(true);
+    expect(coordinator.lease.complete(request(), false)).toBe(true);
+    await expect(coordinator.waitForIdle(signal)).resolves.toBe("idle-failed");
+    coordinator.dispose();
+  });
+
   it("keeps concurrent mutation verdicts bound to their own exact leases", async () => {
     const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
       invocationRegistry: createCodingToolInvocationRegistry(),
@@ -174,7 +272,57 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     // Settling the lease alone left the already-queued action in the agent registry, where it held
     // the session's only mutation slot until the 30-minute review timeout and refused every later
     // edit with MUTATION_IN_FLIGHT -- one cancelled edit costing the run all its remaining edits.
-    expect(cancelPendingByAuthorityRun).toHaveBeenCalledWith(RUN_ID);
+    expect(cancelPendingByAuthorityRun).toHaveBeenCalledWith(
+      RUN_ID,
+      expect.objectContaining({ ...request() }),
+    );
+    coordinator.dispose();
+  });
+
+  it("can approve A after B in the same run is cancelled before queueing", async () => {
+    const registry = createEditorAgentRegistry();
+    registry.registerSnapshot(snapshot(), CAPABILITY_DIGEST);
+    const disconnect = registry.connect("session-1", () => undefined);
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: registry.cancelPendingByAuthorityRun,
+    });
+    const first = action();
+    const next = { actionId: "edit-second", idempotencyKey: "key-second" };
+    expect(coordinator.register(registration())).toBe(true);
+    expect(coordinator.register({ ...registration(), ...next })).toBe(true);
+    expect(registry.queueAction(first, first, { runtimeOwned: true }).kind).toBe("queued");
+    const controller = new AbortController();
+    const pending = coordinator.waitForMutation(request(next), controller.signal);
+    controller.abort();
+    await expect(pending).resolves.toBe("cancelled");
+    expect(registry.takePendingAction(first.sessionId, first.actionId, CAPABILITY_DIGEST)).toBe(
+      first,
+    );
+    expect(coordinator.lease.claim(request())).toBe(true);
+    expect(coordinator.lease.complete(request(), true)).toBe(true);
+    await expect(coordinator.waitForIdle(new AbortController().signal)).resolves.toBe(
+      "idle-succeeded",
+    );
+    disconnect();
+    coordinator.dispose();
+  });
+
+  it("retains the claimed write receipt after the caller cancelled", async () => {
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    const controller = new AbortController();
+    coordinator.register(registration());
+    const receipt = coordinator.waitForMutation(request(), controller.signal, "effect");
+    expect(coordinator.lease.claim(request())).toBe(true);
+    controller.abort();
+    expect(coordinator.lease.complete(request(), false, "rollback-incomplete")).toBe(true);
+    await expect(receipt).resolves.toBe("rollback-incomplete");
+    await expect(coordinator.waitForIdle(new AbortController().signal)).resolves.toBe(
+      "idle-failed",
+    );
     coordinator.dispose();
   });
 
@@ -222,7 +370,7 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     const controller = new AbortController();
     await expect(
       coordinator.waitForMutation(
-        request({ workspaceRootDigest: "d".repeat(64) }),
+        request({ workspaceRootDigest: editorAgentWorkspaceRootDigest("/foreign-1") }),
         controller.signal,
       ),
     ).resolves.toBe("failed");
@@ -250,7 +398,18 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     };
 
     expect(coordinator.register(contentFreeRegistration)).toBe(true);
-    expect(coordinator.register({ ...registration(), workspaceId: "other-workspace" })).toBe(false);
+    expect(
+      coordinator.lease.matches({ ...request(), sessionId: editSessionId("foreign-session") }),
+    ).toBe(false);
+    expect(
+      coordinator.register({
+        ...registration(),
+        workspaceId: projectRuntimeAuthorityValue(
+          "workspace",
+          privateWorkspaceId("other-workspace"),
+        ),
+      }),
+    ).toBe(false);
     expect(coordinator.lease.matches(request())).toBe(true);
     expect(coordinator.lease.requiresReview(request())).toBe(true);
     expect(coordinator.lease.matches(request({ actionId: "other-action" }))).toBe(false);
@@ -265,9 +424,11 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
         request({ authorityRef: { runId: RUN_ID, envelopeDigest: ROOT_DIGEST } }),
       ),
     ).toBe(false);
-    expect(coordinator.lease.matches(request({ workspaceRootDigest: ENVELOPE_DIGEST }))).toBe(
-      false,
-    );
+    expect(
+      coordinator.lease.matches(
+        request({ workspaceRootDigest: editorAgentWorkspaceRootDigest("/foreign-2") }),
+      ),
+    ).toBe(false);
 
     const idle = coordinator.waitForIdle(new AbortController().signal);
     expect(coordinator.lease.claim(request())).toBe(true);
@@ -396,6 +557,74 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     expect(coordinator.lease.claim(request())).toBe(false);
   });
 
+  it.each(["matches", "requiresReview", "complete", "reject", "discard"] as const)(
+    "reports a failure in the matching lease port's %s stage",
+    (stage) => {
+      const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+        invocationRegistry: createCodingToolInvocationRegistry(),
+        cancelPendingByAuthorityRun: (): number => 0,
+      });
+      const broker = createCodingRuntimeEditorMutationLeaseBroker();
+      const fail = vi.fn((): never => {
+        throw new TypeError("private-lease-body");
+      });
+      broker.attach({ ...coordinator.lease, matches: () => true, [stage]: fail });
+      const record = vi
+        .spyOn(defaultServerDiagnosticSink, "record")
+        .mockImplementation(() => undefined);
+      try {
+        const result =
+          stage === "complete" ? broker.complete(request(), true) : broker[stage](request());
+        expect(result).toBe(stage === "requiresReview" ? undefined : false);
+        expect(fail).toHaveBeenCalledOnce();
+        expect(record).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            source: `coding-runtime.edit-lease.${stage}`,
+            correlationId: RUN_ID,
+            errorClass: "TypeError",
+          }),
+        );
+        expect(JSON.stringify(record.mock.calls)).not.toContain("private-lease-body");
+      } finally {
+        record.mockRestore();
+      }
+    },
+  );
+
+  it("reports failed guards and lease ports without including edit content", () => {
+    const fail = (): never => {
+      throw new TypeError("private-lease-body");
+    };
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: (): number => 0,
+    });
+    const broker = createCodingRuntimeEditorMutationLeaseBroker();
+    broker.attach({ ...coordinator.lease, matches: () => true, claim: fail, allowsEffect: fail });
+    const record = vi
+      .spyOn(defaultServerDiagnosticSink, "record")
+      .mockImplementation(() => undefined);
+    try {
+      expect(coordinator.register(registration(fail))).toBe(true);
+      expect(coordinator.lease.claim(request())).toBe(false);
+      expect(broker.claim(request())).toBe(false);
+      expect(broker.allowsEffect(request())).toBe(false);
+      expect(record).toHaveBeenCalledTimes(3);
+      for (const stage of ["guard", "claim", "effect"]) {
+        expect(record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            source: `coding-runtime.edit-lease.${stage}`,
+            correlationId: RUN_ID,
+            errorClass: "TypeError",
+          }),
+        );
+      }
+      expect(JSON.stringify(record.mock.calls)).not.toContain("private-lease-body");
+    } finally {
+      record.mockRestore();
+    }
+  });
+
   it("rejects old leases after restart or dispose, including a guard that throws", () => {
     const invocationRegistry = createCodingToolInvocationRegistry();
     const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
@@ -418,10 +647,7 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
       invocationRegistry: createCodingToolInvocationRegistry(),
       cancelPendingByAuthorityRun: (): number => 0,
     });
-    const replacement = {
-      ...registration(),
-      authorityRef: { runId: "replacement-run", envelopeDigest: ENVELOPE_DIGEST },
-    };
+    const replacement = registration(undefined, "replacement-run");
 
     expect(oldLease.matches(request())).toBe(false);
     expect(oldLease.claim(request())).toBe(false);
@@ -444,6 +670,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
     const detach = broker.attach({
       matches: () => true,
       requiresReview: () => false,
+      allowsEffect: vi.fn((): boolean => true),
       claim,
       complete,
       reject,
@@ -479,6 +706,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
     broker.attach({
       matches: () => true,
       requiresReview: () => true,
+      allowsEffect: vi.fn((): boolean => true),
       claim: firstClaim,
       complete: firstClaim,
       reject: firstClaim,
@@ -487,6 +715,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
     broker.attach({
       matches: () => true,
       requiresReview: () => false,
+      allowsEffect: vi.fn((): boolean => true),
       claim: secondClaim,
       complete: secondClaim,
       reject: secondClaim,
@@ -504,6 +733,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
       matches: (): never => {
         throw new Error("unavailable");
       },
+      allowsEffect: vi.fn((): boolean => true),
       claim: (): never => {
         throw new Error("unavailable");
       },
@@ -531,6 +761,7 @@ describe("coding-runtime editor mutation lease broker (Issue #2483)", () => {
     const port = {
       matches: (): boolean => true,
       requiresReview: (): boolean => true,
+      allowsEffect: vi.fn((): boolean => true),
       claim: (): boolean => true,
       complete: (): boolean => true,
       reject: (): boolean => true,

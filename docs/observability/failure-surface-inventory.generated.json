@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "51db26845d25f492d10aebd373914a1daff2528a628cf671b1995701417d3bdc"
+    "catalogDigest": "3fa7c4d593c83bdeac7a01325246a86ceb396cb99a0a3e635290947097ad5b01"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 853,
-    "proofCount": 879,
-    "resolvedProofCount": 879,
+    "operationCount": 857,
+    "proofCount": 883,
+    "resolvedProofCount": 883,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -613,6 +613,7 @@
         "pr-description.workbench.egress.denied",
         "runner.subscriber.failed",
         "runtime.confinement.failed",
+        "runtime.confinement.job-reconciled",
         "runtime.confinement.spawned",
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped",
@@ -797,12 +798,14 @@
         "editor.agent.action-queue",
         "editor.agent.bridge-registration",
         "editor.agent.changeset-byte-order-mark",
+        "editor.agent.changeset-cleanup",
         "editor.agent.changeset-provenance",
         "editor.assured-copy.completed",
         "editor.buffer-safety.state",
         "editor.local-history.rekey.completed",
         "editor.local-history.rekey.failed",
         "editor.producer-turn.completed",
+        "editor.runtime-changeset.denied",
         "editor.verification.dependencies",
         "editor.verification.execute",
         "editor.verification.script-binding",
@@ -811,6 +814,7 @@
         "editor.verification.windows-step-node",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
+        "editor.verification.windows-step-toolchain-roots",
         "editor.verification.workspace",
         "editor.workspace-watch.authority-revoked",
         "editor.workspace-watch.health-changed",
@@ -2456,6 +2460,9 @@
     "editor.agent.changeset-byte-order-mark.emitted-line": [
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
+    "editor.agent.changeset-cleanup.emitted-line": [
+      "packages/keiko-server/src/editor/agentRoutes.test.ts"
+    ],
     "editor.agent.changeset-provenance.emitted-line": [
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
@@ -2473,6 +2480,9 @@
     ],
     "editor.producer-turn.completed.emitted-line": [
       "packages/keiko-server/src/editor/agentProducerRoute.test.ts"
+    ],
+    "editor.runtime-changeset.denied.reason": [
+      "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
     "editor.verification.dependencies.emitted-line": [
       "packages/keiko-server/src/editor/verificationExecution.bootstrap.test.ts",
@@ -2499,6 +2509,9 @@
     ],
     "editor.verification.windows-step-supervisor.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepNode.test.ts",
+      "packages/keiko-server/src/editor/windowsStepSupervisor.test.ts"
+    ],
+    "editor.verification.windows-step-toolchain-roots.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepSupervisor.test.ts"
     ],
     "editor.verification.workspace.emitted-line": [
@@ -3587,6 +3600,9 @@
     "runtime.confinement.failed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts",
       "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.test.ts"
+    ],
+    "runtime.confinement.job-reconciled.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],
     "runtime.confinement.spawned.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts",

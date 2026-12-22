@@ -4,6 +4,7 @@ import type { SecurityLogEvent } from "./log-port.js";
 import type { WindowsPathIdentity, WindowsPathReader } from "./windows-owner-private-by-path.js";
 import {
   inspectWindowsOwnerPrivateFiles,
+  windowsOwnerInspectionDidNotStart,
   windowsOwnerPrivateDirectoryVerdict,
   windowsOwnerPrivateVerdict,
   type WindowsOwnerPrivateInspection,
@@ -14,6 +15,7 @@ import {
   WINDOWS_PROGRAM_STARTED_MARKER,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
+import { WindowsSystemBinaryMissingError } from "./windows-system-directory.js";
 
 // ADR-0182 D8: under PowerShell script rules the same question is answered by path.
 const USER = "S-1-5-21-1-2-3-1001";
@@ -110,6 +112,7 @@ function inspect(
   paths: readonly string[] = [FILE],
   reader: Partial<WindowsPathReader> = {},
   events: SecurityLogEvent[] = [],
+  resolveSystemBinary: () => string = () => WHOAMI,
 ): WindowsOwnerPrivateInspection {
   return inspectWindowsOwnerPrivateFiles(paths, {
     runner,
@@ -119,7 +122,7 @@ function inspect(
       ...reader,
     },
     resolvePowerShell: () => POWERSHELL,
-    resolveSystemBinary: () => WHOAMI,
+    resolveSystemBinary,
     securityLogSink: { write: (event): void => void events.push(event) },
   });
 }
@@ -587,6 +590,21 @@ describe("what proves that the permissions read are those of the object", () => 
         ? { status: 0, stdout: `"pc\\x","${account}"\r\n`, stderr: "" }
         : runner(command, args, options);
     expect(inspect(asOrdinary, ["C:\\"]).files[0]?.kind).toBe("facts");
+  });
+
+  it("does not call a missing whoami a check that never started: PowerShell has answered", () => {
+    const { runner } = host(machine());
+    const missing = new WindowsSystemBinaryMissingError();
+    let thrown: unknown;
+    try {
+      inspect(runner, [FILE], {}, [], () => {
+        throw missing;
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({ code: "account-unknown", cause: missing });
+    expect(windowsOwnerInspectionDidNotStart(thrown)).toBe(false);
   });
 
   it("keeps the reason when Windows does not start whoami", () => {

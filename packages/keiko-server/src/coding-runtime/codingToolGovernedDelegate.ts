@@ -5,6 +5,8 @@ import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/
 import type { CodingRuntimeCiResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-ci";
 import type { CodingRepositoryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-repository-search";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { isCodingSafeActivityPresentationPath } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { isDenied } from "@oscharko-dev/keiko-workspace";
 import type {
   AuxiliaryCapabilityOutcomeV1,
   VerifiedCommitResult,
@@ -12,11 +14,13 @@ import type {
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
 
-import type {
-  CodingToolDelegatePort,
-  CodingToolMutationGuard,
-  EditPrepareCause,
-  EditReadReason,
+import {
+  EDIT_PREPARE_CAUSES,
+  EDIT_READ_REASONS,
+  type CodingToolDelegatePort,
+  type CodingToolMutationGuard,
+  type EditPrepareCause,
+  type EditReadReason,
 } from "./codingToolFacadePorts.js";
 import type {
   CiRepairExecutionBudget,
@@ -58,6 +62,7 @@ export type GovernedCodingToolResult =
       readonly ci?: CodingRuntimeCiResult;
       readonly search?: CodingRepositoryResult;
       readonly verification?: CodingToolVerificationResult;
+      readonly windowsNotice?: string;
       readonly skills?: SkillDiscoveryResultV1 | undefined;
       /** Fresh server-only approval-store observation; the immutable domain receipt is unchanged. */
       readonly approvalDisposition?: "ready" | undefined;
@@ -73,8 +78,13 @@ export type GovernedCodingToolResult =
       readonly reasonCode?: string | undefined;
       readonly message?: string | undefined;
       readonly prepareCause?: EditPrepareCause | undefined;
+      readonly stage?: "session-list";
       readonly readReason?: EditReadReason | undefined;
+      /** Only the authenticated live UI may display this validated path. */
+      readonly affectedRelativePath?: string | undefined;
+      readonly windowsSharingPath?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
+      readonly windowsNotice?: string;
       /** The steps of a verification that never executed, each with its closed reason (F74). */
       readonly notRun?: readonly VerificationNotRunStep[] | undefined;
       /** Keiko installed the npm dependencies for the run's own shell while refusing (#4522). */
@@ -218,6 +228,13 @@ function governedFailureOutcome(
   if (result.reasonCode === undefined) return { outcome: "failed" };
   if (action === "verification") {
     const verification = verificationFailureOutcome(result, result.reasonCode);
+    if (result.windowsNotice !== undefined)
+      return {
+        outcome: "failed",
+        reasonCode: result.reasonCode,
+        ...verification,
+        windowsNotice: result.windowsNotice,
+      };
     if (verification !== undefined) return verification;
   }
   return action === "edit"
@@ -231,7 +248,7 @@ function governedFailureOutcome(
 function verificationFailureOutcome(
   result: Extract<GovernedCodingToolResult, { readonly status: "failed" }>,
   reasonCode: string,
-): unknown {
+): Record<string, unknown> | undefined {
   if (result.verificationFailure !== undefined) {
     return { outcome: "failed", reasonCode, verificationFailure: result.verificationFailure };
   }
@@ -254,6 +271,41 @@ function verificationFailureOutcome(
   return undefined;
 }
 
+export interface EditRefusalCause {
+  readonly prepareCause?: EditPrepareCause;
+  readonly readReason?: EditReadReason;
+  readonly affectedRelativePath?: string;
+  readonly windowsSharingPath?: string;
+}
+
+function sharingCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  const { reasonCode, windowsSharingPath } = value;
+  if (reasonCode !== "EDIT_WRITE_NOT_APPLIED" && reasonCode !== "EDIT_WRITE_ROLLED_BACK")
+    return undefined;
+  return isCodingSafeActivityPresentationPath(windowsSharingPath) && !isDenied(windowsSharingPath)
+    ? { windowsSharingPath }
+    : undefined;
+}
+
+/** Both the governed delegate and the facade's staged edit port use the same presentation checks. */
+export function editRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  if (value.reasonCode !== "EDIT_PREPARE_FAILED") return sharingCause(value);
+  const prepareCause = EDIT_PREPARE_CAUSES.find((word) => word === value.prepareCause);
+  if (prepareCause === undefined) return undefined;
+  const readReason = EDIT_READ_REASONS.find((word) => word === value.readReason);
+  if (readReason === undefined) return { prepareCause };
+  const cancelledRead = prepareCause === "cancelled" && readReason === "cancelled";
+  if (prepareCause !== "replacement-read-failed" && !cancelledRead) return { prepareCause };
+  const path = value.affectedRelativePath;
+  return {
+    prepareCause,
+    readReason,
+    ...(isCodingSafeActivityPresentationPath(path) && !isDenied(path)
+      ? { affectedRelativePath: path }
+      : {}),
+  };
+}
+
 // A refused edit keeps the editor route's sentence and, for a refusal raised while preparing the
 // edit, its closed cause: the facade decides what the model sees, and tells the run's refusal bound
 // the rest.
@@ -264,8 +316,8 @@ function editFailureOutcome(
     outcome: "failed",
     reasonCode: result.reasonCode,
     ...(result.message === undefined ? {} : { message: result.message }),
-    ...(result.prepareCause === undefined ? {} : { prepareCause: result.prepareCause }),
-    ...(result.readReason === undefined ? {} : { readReason: result.readReason }),
+    ...(result.stage === "session-list" ? { stage: result.stage } : {}),
+    ...editRefusalCause(result),
   };
 }
 
@@ -286,7 +338,11 @@ function verificationOutcome(
   result: Extract<GovernedCodingToolResult, { readonly status: "completed" }>,
 ): unknown {
   return action === "verification" && result.verification !== undefined
-    ? { outcome: "completed", verification: result.verification }
+    ? {
+        outcome: "completed",
+        verification: result.verification,
+        ...(result.windowsNotice === undefined ? {} : { windowsNotice: result.windowsNotice }),
+      }
     : undefined;
 }
 

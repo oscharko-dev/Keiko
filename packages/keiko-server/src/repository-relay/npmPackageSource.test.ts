@@ -61,6 +61,18 @@ describe("resolveNpmPackageSource", () => {
 });
 
 describe("mergedNpmConfig", () => {
+  it.each(["user", "global"])(
+    "counts no separator for an absent layer with a single %s file",
+    (layer) => {
+      const source = ("registry=" + NEXUS + "\n#").padEnd(262144, "x");
+      const atLimit = mergedNpmConfig({ ...FILES, [layer]: source });
+      expect(atLimit).toHaveLength(source.length);
+      expect(resolveNpmPackageSource(atLimit, {})).toMatchObject({ registryUrl: NEXUS });
+      const overLimit = mergedNpmConfig({ ...FILES, [layer]: source + "x" });
+      expect(resolveNpmPackageSource(overLimit, {})).toMatchObject({ status: "refused" });
+    },
+  );
+
   it("layers the global file, the user file and the environment in npm's precedence", () => {
     const merged = mergedNpmConfig(
       {

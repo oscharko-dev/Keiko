@@ -19,10 +19,21 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
+  discoverActivatedRuntime,
   discoverSupervisorRuntime,
   discoverSupervisorRuntimeCandidates,
   type SupervisorRuntimeDiscovery,
 } from "../coding-runtime/runtimeLaneDiscovery.js";
+import {
+  unavailableHelperPreparation,
+  unavailableWindowsSupervisor,
+  type HelperUnavailable,
+} from "../coding-runtime/windowsHelperAvailability.js";
+import {
+  probeWindowsHelperLaunch,
+  type HelperLaunchProbe,
+  type HelperLaunchProbeOutcome,
+} from "../coding-runtime/windowsUnguardedRuntime.js";
 import { sha256FileAsync, sha256FileSync } from "../file-sha256.js";
 import {
   discardVerifiedHelperCopy,
@@ -35,6 +46,7 @@ import {
   type ResolvedPortableOpenCodeRuntime,
 } from "../coding-runtime/productionOpenCodeBackend.js";
 import { NATIVE_HOME_DENIED_LOCATIONS } from "@oscharko-dev/keiko-sandbox";
+import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
 import { CommandDeniedError } from "@oscharko-dev/keiko-security";
 import { isCredentialNamedSegment } from "@oscharko-dev/keiko-workspace";
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "@oscharko-dev/keiko-verification";
@@ -142,6 +154,35 @@ const WINDOWS_STEP_REFUSED_OPERATION = defineActivityLogOperation({
   proofIds: ["editor.verification.windows-step-refused.emitted-line"],
   releaseImpact: "patch",
 });
+
+const WINDOWS_STEP_TOOLCHAIN_ROOTS_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "editor.verification.windows-step-toolchain-roots",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "editor.windowsStepSupervisor.omittedToolchainRoots",
+  fields: {
+    omittedCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "capability",
+  failureClasses: ["runtime-confinement-unavailable"],
+  proofIds: ["editor.verification.windows-step-toolchain-roots.emitted-line"],
+  releaseImpact: "patch",
+});
+
+function omittedToolchainRoots(scope: WindowsStepDriveScope, omittedCount: number): void {
+  if (!Number.isSafeInteger(omittedCount) || omittedCount <= 0) return;
+  scope.activityLog.write(
+    activityLogEvent(
+      WINDOWS_STEP_TOOLCHAIN_ROOTS_OPERATION,
+      { level: "info", correlationId: scope.correlationId ?? UNKNOWN_CORRELATION_ID },
+      { omittedCount },
+    ),
+  );
+}
 
 /** The toolchain homes a step reads besides its executable's own folder: Java's and Maven's. */
 const READ_ROOT_VARIABLES = ["JAVA_HOME", "MAVEN_HOME", "M2_HOME"] as const;
@@ -326,11 +367,28 @@ export function windowsReadRootAdmission(
 /** How many named homes each refusal left out, for the supervisor line. */
 export type WindowsReadRootRefusals = Readonly<Record<WindowsReadRootRefusal, number>>;
 
+type ToolchainName = (typeof READ_ROOT_VARIABLES)[number];
+
+// Group names after resolving each once. Admit each real directory once and retain every
+// alias to it, so a later grant can remove exactly the names that refer to that directory.
+function realToolchainHomes(
+  env: NodeJS.ProcessEnv,
+  host: WindowsReadRootHost,
+): ReadonlyMap<string, readonly ToolchainName[]> {
+  const homes = new Map<string, ToolchainName[]>();
+  for (const name of READ_ROOT_VARIABLES) {
+    const folder = host.realDirectory(env[name]);
+    if (folder !== undefined) homes.set(folder, [...(homes.get(folder) ?? []), name]);
+  }
+  return homes;
+}
+
 export function windowsStepReadRoots(
   env: NodeJS.ProcessEnv,
   host: WindowsReadRootHost = NODE_READ_ROOT_HOST,
 ): {
   readonly roots: readonly string[];
+  readonly toolchainHomes?: WindowsStepSupervisor["toolchainHomes"];
   readonly profile: string | undefined;
   readonly refused: WindowsReadRootRefusals;
 } {
@@ -338,19 +396,22 @@ export function windowsStepReadRoots(
   const refused = { "drive-root": 0, m2: 0, credential: 0, unlistable: 0 };
   if (profile === undefined) return { roots: Object.freeze([]), profile, refused };
   const admit = realReadRootAdmission(profile, host);
-  // Each real folder is judged and counted once, however many homes name it.
-  const folders = new Set<string>();
-  for (const name of READ_ROOT_VARIABLES) {
-    const folder = host.realDirectory(env[name]);
-    if (folder !== undefined) folders.add(folder);
-  }
   const roots: string[] = [];
-  for (const folder of folders) {
+  const toolchainHomes: Partial<Record<ToolchainName, string>> = {};
+  for (const [folder, names] of realToolchainHomes(env, host)) {
     const { root, refusal } = admit(folder);
-    if (root !== undefined) roots.push(root);
+    if (root !== undefined) {
+      roots.push(root);
+      for (const name of names) toolchainHomes[name] = root;
+    }
     if (refusal !== undefined) refused[refusal] += 1;
   }
-  return { roots: Object.freeze(roots), profile, refused: Object.freeze(refused) };
+  return {
+    roots: Object.freeze(roots),
+    ...(roots.length === 0 ? {} : { toolchainHomes: Object.freeze(toolchainHomes) }),
+    profile,
+    refused: Object.freeze(refused),
+  };
 }
 
 /**
@@ -423,8 +484,12 @@ export interface WindowsStepSupervisorInput {
   readonly mavenRepository?: ((env: NodeJS.ProcessEnv) => string | undefined) | undefined;
   /** Injectable for tests; defaults to `subst.exe` in this logon session. */
   readonly driveHost?: WindowsDriveHost | undefined;
+  /** Directory lookups for initial admission and the live checks on each step. */
+  readonly readRootHost?: WindowsReadRootHost | undefined;
   /** Injectable for tests; defaults to the step Node.js pin compiled into this server. */
   readonly stepNodePin?: (() => NpmLaneStepNodeApproval | undefined) | undefined;
+  /** A probe runs only for an authorized Workbench step, after its workspace wait. */
+  readonly probeHelperLaunch?: HelperLaunchProbe | undefined;
   /** Hermetic test seam: the clock the attestation durations are measured with. */
   readonly now?: (() => number) | undefined;
 }
@@ -524,9 +589,8 @@ function reportUnreadableSupervisor(
   return { outcome: "unreadable" };
 }
 
-// A copy that cannot be verified (its bytes miss the pin, or it cannot be written) is a supervisor
-// that cannot be governed: the step is refused as isolation unavailable, the same closed reason as
-// a host without a backend, and never run.
+// Every caller gets a denial. Only an attested Workbench can act on a typed non-start.
+// A changed digest, invalid file or unknown failure always stays a plain denial.
 function verifiedCopy(
   helperPath: string,
   pin: string,
@@ -543,6 +607,7 @@ function verifiedCopyRefusal(
   error: unknown,
   correlationId: string | undefined,
 ): CommandDeniedError {
+  const unavailable = unavailableHelperPreparation(error);
   emitServerDiagnostic(
     undefined,
     serverDiagnosticFromError({
@@ -550,9 +615,14 @@ function verifiedCopyRefusal(
       operation: "editor.verification.windows-step-supervisor.copy-refused",
       source: "editor.verification.windows-step-supervisor",
       error,
-      redact: () => "The Windows step supervisor could not be verified against its pin.",
+      redact: () =>
+        unavailable === undefined
+          ? "The Windows step supervisor could not be verified against its pin."
+          : "Windows could not prepare the step supervisor copy.",
     }),
   );
+  if (unavailable !== undefined)
+    return new WindowsStepUnavailableError("keiko-runtime-supervisor.exe", unavailable);
   return new CommandDeniedError(
     `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}the Windows step supervisor could not be verified against its pin`,
     "keiko-runtime-supervisor.exe",
@@ -581,8 +651,12 @@ function bindVerifiedCopy(
   discard: () => Promise<void>,
 ): WindowsStepSupervisorCopy {
   let mapped: readonly WindowsStepDrive[];
+  let released = false;
+  let stranded = false;
   try {
-    mapped = mapWindowsStepDrives(grantedRoots, drives);
+    mapped = mapWindowsStepDrives(grantedRoots, drives, (): void => {
+      stranded = true;
+    });
   } catch (error) {
     void discard();
     throw error;
@@ -591,14 +665,19 @@ function bindVerifiedCopy(
     path: copy.path,
     drives: mapped,
     release: (): void => {
-      unmapWindowsStepDrives(mapped, drives);
+      released = unmapWindowsStepDrives(mapped, drives) && !stranded;
       void discard();
     },
+    drivesReleased: (): boolean => released,
     refused: (code, launched): void => {
       drives.activityLog.write(
         activityLogEvent(
           WINDOWS_STEP_REFUSED_OPERATION,
-          { correlationId: drives.correlationId ?? UNKNOWN_CORRELATION_ID },
+          {
+            level: "warn",
+            errorKind: "unavailable",
+            correlationId: drives.correlationId ?? UNKNOWN_CORRELATION_ID,
+          },
           { phase: launched ? "after-launch" : "before-launch", refusalCode: code },
         ),
       );
@@ -665,6 +744,7 @@ function recordResolution(
 interface ResolutionPlan {
   readonly env: NodeJS.ProcessEnv;
   readonly readRoots: readonly string[];
+  readonly toolchainHomes?: WindowsStepSupervisor["toolchainHomes"];
   readonly profile: string | undefined;
   readonly refused: WindowsReadRootRefusals;
   readonly mavenRepository: string | undefined;
@@ -672,9 +752,21 @@ interface ResolutionPlan {
 
 function planResolution(input: WindowsStepSupervisorInput): ResolutionPlan {
   const env = input.env ?? process.env;
-  const { roots: readRoots, profile, refused } = windowsStepReadRoots(env);
+  const {
+    roots: readRoots,
+    toolchainHomes,
+    profile,
+    refused,
+  } = windowsStepReadRoots(env, input.readRootHost);
   const mavenRepository = (input.mavenRepository ?? windowsMavenRepository)(env);
-  return { env, readRoots, profile, refused, mavenRepository };
+  return {
+    env,
+    readRoots,
+    ...(toolchainHomes === undefined ? {} : { toolchainHomes }),
+    profile,
+    refused,
+    mavenRepository,
+  };
 }
 
 function stepNodeInput(
@@ -699,7 +791,7 @@ function finishResolution(
 ): WindowsStepSupervisor | undefined {
   const { env, readRoots, profile, refused, mavenRepository } = plan;
   // Checked again for each step's own toolchain folder, so a credential added later is seen too.
-  const admitReadRoot = windowsReadRootAdmission(profile);
+  const admitReadRoot = windowsReadRootAdmission(profile, input.readRootHost);
   recordResolution(input, {
     outcome: binary.outcome,
     readRoots,
@@ -723,6 +815,10 @@ function finishResolution(
     },
     prepare: (signal) => prepareStepSupervisorCopy(binary.helperPath, binary.pin, drives, signal),
     readRoots,
+    ...(plan.toolchainHomes === undefined ? {} : { toolchainHomes: plan.toolchainHomes }),
+    omittedToolchainRoots: (count): void => {
+      omittedToolchainRoots(drives, count);
+    },
     profile,
     admitReadRoot: (directory) => admitReadRoot(directory).root,
     mavenRepository,
@@ -731,7 +827,12 @@ function finishResolution(
 }
 
 /** A resolved supervisor and how long its two byte attestations took. */
+export type WorkbenchStepProbe = (
+  signal: AbortSignal,
+) => Promise<HelperLaunchProbeOutcome | HelperUnavailable | undefined>;
+
 export interface AttestedWindowsStepSupervisor {
+  readonly probeWorkbench?: WorkbenchStepProbe | undefined;
   readonly supervisor: WindowsStepSupervisor | undefined;
   readonly attestation: WindowsStepAttestationTimings;
 }
@@ -800,6 +901,51 @@ function attestPreferredSupervisor(
   );
 }
 
+// A failed strict discovery is ambiguous. Only a verified Workbench installation can
+// confirm that its optional image is absent. Never reinterpret a refused pin.
+function verifiedAbsence(input: WindowsStepSupervisorInput): HelperUnavailable | undefined {
+  const runtime =
+    input.runtime === undefined
+      ? discoverActivatedRuntime({
+          ...supervisorDiscoveryHost(input, input.env ?? process.env),
+          workbench: true,
+        })
+      : input.runtime();
+  return runtime === undefined ? undefined : unavailableWindowsSupervisor(runtime);
+}
+
+function workbenchStepProbe(
+  input: WindowsStepSupervisorInput,
+  binary: SupervisorBinary,
+): WorkbenchStepProbe {
+  return async (signal) => {
+    signal.throwIfAborted();
+    if (binary.outcome !== "available") {
+      return binary.outcome === "no-runtime" || binary.outcome === "unreadable"
+        ? verifiedAbsence(input)
+        : undefined;
+    }
+    const { correlationId } = input;
+    let copy: VerifiedHelperExecutionCopy;
+    try {
+      copy = await prepareVerifiedHelperExecutionCopy(binary.helperPath, binary.pin, {
+        correlationId,
+        signal,
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      const reason = unavailableHelperPreparation(error);
+      if (reason === undefined) throw error;
+      return reason;
+    }
+    try {
+      return await (input.probeHelperLaunch ?? probeWindowsHelperLaunch)(copy.path, signal);
+    } finally {
+      await discardCopy(copy, correlationId);
+    }
+  };
+}
+
 /**
  * The supervisor a verification run's steps are framed to on Windows, resolved without blocking the
  * event loop, with the duration of each attestation. A verification checks only what its steps
@@ -818,7 +964,11 @@ export async function attestWindowsStepSupervisor(
     discoveredCandidates(input, plan.env),
     input,
   );
-  return { supervisor: finishResolution(input, plan, binary, stepNode), attestation };
+  return {
+    supervisor: finishResolution(input, plan, binary, stepNode),
+    attestation,
+    probeWorkbench: workbenchStepProbe(input, binary),
+  };
 }
 
 /** The supervisor of `attestWindowsStepSupervisor`, without the timings. */

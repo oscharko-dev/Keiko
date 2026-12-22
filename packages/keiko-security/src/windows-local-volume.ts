@@ -18,6 +18,7 @@ import {
   windowsModuleImport,
   WindowsProgramHostStartError,
   WindowsProgramNotRunError,
+  windowsHostNeverAnswered,
   WindowsProgramWorkTimeoutError,
   type BoundedPowerShellResult,
   type BoundedPowerShellRun,
@@ -359,6 +360,12 @@ class WindowsLocalVolumeUnansweredError extends Error {
       { cause },
     );
   }
+}
+
+/** An optional caller may give up the operation that required this proof. This never establishes
+ * volume locality, and a host that identified itself must answer. */
+export function windowsLocalVolumeProgramDidNotStart(error: unknown): boolean {
+  return error instanceof WindowsLocalVolumeError && windowsHostNeverAnswered(error);
 }
 
 function learnedNothing(error: unknown): boolean {

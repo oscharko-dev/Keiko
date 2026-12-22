@@ -372,7 +372,13 @@ export class CodingRuntimeRunEffortLedger {
     const run = this.runs.get(runId);
     if (run === undefined) return;
     run.appliedEditCount = boundedSum(run.appliedEditCount, 1);
-    if (!editNeedsVerification(changedPaths)) return;
+    if (editNeedsVerification(changedPaths)) this.invalidateVerification(runId);
+  }
+
+  /** An incomplete rollback invalidates the same evidence without counting as an applied edit. */
+  invalidateVerification(runId: string): void {
+    const run = this.runs.get(runId);
+    if (run === undefined) return;
     run.verificationRequired = true;
     run.editRevision = boundedSum(run.editRevision, 1);
     for (const [target, state] of run.verificationTargets) {
@@ -451,6 +457,8 @@ export class CodingRuntimeRunEffortLedger {
           passed: selected.passed,
           selected: true,
           ...keptPassedBeforeEdit(selected),
+          // Execution clears a refusal. Only a current verdict can replace a measured failure.
+          ...failedWith(selected.passed, selected.failure),
         });
       }
     };

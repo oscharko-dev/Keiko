@@ -231,12 +231,17 @@ export {
 } from "./windows-vault-custody.js";
 export type { WindowsVaultCustodyOutcome } from "./windows-vault-custody.js";
 export {
+  windowsCreationUnavailable,
+  windowsHostResourcesExhausted,
+} from "./windows-process-creation.js";
+export {
   NO_POWERSHELL_MODULE_SEARCH,
   runBoundedPowerShellProgram,
   runBoundedPowerShellProgramAsync,
   setWindowsProgramObserver,
   windowsModuleImport,
   windowsProgramDidNotRun,
+  windowsHostNeverAnswered,
   WindowsProgramWorkTimeoutError,
 } from "./windows-powershell-program.js";
 export type {

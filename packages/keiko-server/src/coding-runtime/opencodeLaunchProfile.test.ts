@@ -1198,3 +1198,30 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
     expect(record(composed(profile).compaction).background).toBe(false);
   });
 });
+
+it.each([true, false])(
+  "enables only the Windows Workbench shell alongside the mapped tools (MCP %s)",
+  (mcp) => {
+    const profile = buildOpenCodeLaunchProfile({
+      executable: "/managed/opencode",
+      stateRoot: "/private/run",
+      ...CONTEXT_INPUT,
+      toolProfile: "direct",
+      windowsShell: true,
+      ...(mcp
+        ? { mappedMcpActions: ["docs_probe"], mcp: { servers: { docs: { type: "remote" } } } }
+        : {}),
+    });
+    if (!profile.ok) throw new Error("expected mapped launch profile");
+    const rules = v2Rules(record(JSON.parse(profile.env.OPENCODE_CONFIG_CONTENT ?? "{}")));
+    expect(finalPermissionAction(rules, "shell")).toBe("allow");
+    expect(finalPermissionAction(rules, "docs_probe")).toBe(mcp ? "allow" : "deny");
+    expect(finalPermissionAction(rules, "keiko_verification")).toBe("allow");
+    for (const other of ["external_directory", "edit", "write", "task", "execute", "bash"]) {
+      expect(finalPermissionAction(rules, other)).toBe("deny");
+    }
+    expect(
+      finalPermissionAction(v2Rules(createFixedOpenCodeV2Config(CONTEXT_GEOMETRY)), "shell"),
+    ).toBe("deny");
+  },
+);

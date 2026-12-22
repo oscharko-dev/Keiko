@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nullSecurityLogSink } from "./log-port.js";
 import { assertWindowsLocalVolumeAsync, WindowsLocalVolumeError } from "./windows-local-volume.js";
-import { inspectWindowsOwnerPrivateFilesAsync } from "./windows-owner-private.js";
+import {
+  inspectWindowsOwnerPrivateFilesAsync,
+  windowsOwnerInspectionDidNotStart,
+} from "./windows-owner-private.js";
 import type { WindowsPathReader } from "./windows-owner-private-by-path.js";
 import {
   WINDOWS_PROGRAM_FINISHED_MARKER,
@@ -27,6 +30,7 @@ ${body}
 const POWERSHELL = program(`
 const guarded = Buffer.from(process.argv.at(-1), "base64").toString("utf16le").includes("KEIKO_CONSTRAINED_LANGUAGE");
 note(guarded ? "guarded" : "constrained");
+if (fs.existsSync(__dirname + "/only-once")) fs.rmSync(__dirname + "/powershell.exe");
 const allowed = __dirname + "/full-answer";
 if (guarded && fs.existsSync(allowed)) process.stdout.write(fs.readFileSync(allowed, "utf8"));
 else console.log(guarded ? "KEIKO_CONSTRAINED_LANGUAGE" : fs.readFileSync(__dirname + "/answer", "utf8"));
@@ -93,6 +97,17 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
     expect(principal).toEqual({ userSid: USER, tokenOwnerSid: USER });
     expect(files).toMatchObject([{ kind: "facts", fileIndex: 42n, volumeSerial: 7n }]);
     expect(await calls()).toEqual(["guarded"]);
+  });
+
+  // Before the tests below: this process remembers from here on that the host is constrained.
+  it("counts the first host when Windows creates no second one", async () => {
+    await writeFile(join(root, "only-once"), "");
+    const refused: unknown = await inspect(signal).catch((error: unknown) => error);
+    expect(await calls()).toEqual(["guarded"]);
+    expect(refused).toMatchObject({ code: "ENOENT" });
+    expect(windowsOwnerInspectionDidNotStart(refused)).toBe(false);
+    const again: unknown = await inspect(signal).catch((error: unknown) => error);
+    expect(windowsOwnerInspectionDidNotStart(again)).toBe(true);
   });
 
   it("asks for the permissions and the account", async () => {

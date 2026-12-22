@@ -60,18 +60,20 @@ function fixtureManager(): CodingRuntimeManager {
 }
 
 interface ActorRun {
+  readonly manager: CodingRuntimeManager;
   readonly actor: CodingRuntimeOrchestrator;
   readonly complete: ReturnType<typeof deferred<CodingRuntimeTaskOutcome>>;
 }
 
 function fixtureRuntimeHost(
-  register: (runId: string, complete: ActorRun["complete"]) => void,
+  register: (runId: string, complete: ActorRun["complete"], manager: CodingRuntimeManager) => void,
   taskRefFor: (workspaceId: string) => string,
   prepare?: () => Promise<void>,
 ): runtimeControl.CodingRuntimeHost {
   const pending = new Map<string, ActorRun["complete"]>();
+  const manager = fixtureManager();
   return {
-    createManager: fixtureManager,
+    createManager: () => manager,
     launchResolver: {
       ...(prepare === undefined ? {} : { prepare }),
       resolve: ({ workspaceId }) => ({
@@ -99,7 +101,7 @@ function fixtureRuntimeHost(
         if (origin === "verification-continuation") return Promise.resolve({ ok: false });
         const complete = deferred<CodingRuntimeTaskOutcome>();
         pending.set(runId, complete);
-        register(runId, complete);
+        register(runId, complete, manager);
         const completion = complete.promise.finally(() => {
           pending.delete(runId);
         });
@@ -128,8 +130,8 @@ function observeProductionActors(
       // Keep the production Workbench graph and actor creation. Supply just the deterministic runtime
       // adapter at the end of those ports so starting a fixture does not launch a native process.
       const runtimeHost = fixtureRuntimeHost(
-        (runId, complete) => {
-          runs.set(runId, { actor: plane.orchestrator, complete });
+        (runId, complete, manager) => {
+          runs.set(runId, { actor: plane.orchestrator, complete, manager });
         },
         (workspaceId) => {
           const bound = input.workspaceLifecycle.getBoundWorkspace?.(workspaceId);
@@ -494,6 +496,36 @@ async function enterRecovery(scenario: VerificationScenario, run: Started): Prom
   });
 }
 
+async function stopWithLateRollback(scenario: VerificationScenario): Promise<Started> {
+  const run = await scenario.start("verified-before-stop");
+  const { actor, runId, manager } = run;
+  actor.observeEditOutcome(runId, { kind: "applied", changedPaths: ["src/fixture.ts"] });
+  await verify(run, "passed");
+  const stop = vi.spyOn(manager, "stop").mockResolvedValueOnce({
+    ok: false,
+    failureCode: "runtime-reap-unproven",
+    retryable: false,
+  });
+  try {
+    expect(await actor.stop(runId, { requestId: runId })).toMatchObject({
+      ok: true,
+      snapshot: { state: "recovery-required" },
+    });
+    expect(stop).toHaveBeenCalledOnce();
+  } finally {
+    stop.mockRestore();
+  }
+  // The passing check paid the earlier edit. Only the late receipt invalidates that check.
+  expect(scenario.recoveryCarriedDebt(runId)).toBe(false);
+  actor.observeEditOutcome(runId, { kind: "refused", reasonCode: "EDIT_ROLLBACK_INCOMPLETE" });
+  expect(await scenario.acknowledge(runId)).toMatchObject({
+    runId,
+    recoveryAcknowledged: true,
+    rollbackIncomplete: true,
+  });
+  return run;
+}
+
 async function requireRecovery(scenario: VerificationScenario, run: Started): Promise<void> {
   await enterRecovery(scenario, run);
   expect(await scenario.acknowledge(run.runId)).toMatchObject({
@@ -678,6 +710,38 @@ describe("verification debt across Workbench run actors", () => {
       },
     );
   });
+
+  it.each(["Start", "Retry", "Fork"] as const)(
+    "attributes a late rollback after failed Stop to the exact predecessor on %s",
+    async (next) => {
+      await runThroughWorkbench(async (scenario) => {
+        const prior = await stopWithLateRollback(scenario);
+        const taskId = historyTaskId(prior);
+        const run =
+          next === "Retry"
+            ? await scenario.retry(prior.runId, "retry-late-rollback")
+            : next === "Start"
+              ? await scenario.start("continue-late-rollback", taskId)
+              : await scenario.fork("fork-late-rollback", taskId);
+        expect(run.actor).not.toBe(prior.actor);
+        if (next === "Fork") expect(historyTaskId(run)).not.toBe(taskId);
+        else expect(scenario.predecessor(run.runId)).toBe(prior.runId);
+        await verify(run, "failed");
+        const settled = await scenario.settle(run);
+        expect(settled).toMatchObject(
+          next === "Fork"
+            ? { state: "succeeded" }
+            : {
+                state: "failed",
+                failureCode: "verification-not-evidenced",
+                verificationGap: "check-failed",
+              },
+        );
+        expect(settled).not.toHaveProperty("rollbackIncomplete");
+        expect(await scenario.read(prior.runId)).toMatchObject({ rollbackIncomplete: true });
+      });
+    },
+  );
 
   it.each(ownEditRecoveryChecks)(
     "settles %s after the interrupted run's own edit (predecessor verified: %s, successor check: %s)",

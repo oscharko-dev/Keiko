@@ -3295,8 +3295,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.jiraAdministrationWaiting":
     "The Jira Pod is not ready right now. The grant stays stored and applies again once the Pod is ready; you can switch it off here.",
   "chat.connectors.pods": "Pods",
-  "chat.connectors.podsUnsupported":
-    "Pods need OpenCode's own tools, which this coding runtime does not run.",
+  "chat.connectors.podsUnsupported": "This coding runtime does not offer Pods.",
   "chat.connectors.noPods": "No Jira Pods yet",
   "chat.connectors.attention": "Check",
   "chat.connectors.access": "Access",
@@ -5815,6 +5814,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.error.title": "Update status unavailable",
   "updates.error.load": "Could not load update status from the local Keiko backend.",
   "updates.window.kicker": "Governed update",
+  "updates.backupBeforeInstall":
+    "To go back after a database upgrade, you need a pre-update backup and its matching keys. Stop Keiko and copy its data folder before updating.",
   "updates.primary.title": "Recommended action",
   "updates.primary.available": "Review the state impact, then install when you are ready.",
   "updates.primary.portableAvailable":
@@ -7307,10 +7308,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.gauge.firstText": "First output after {time}",
   "modelSpeed.gauge.bounds":
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
-  "modelSpeed.gauge.last": "Last answer: {rate} tokens/s",
+  "modelSpeed.gauge.last": "Last measured speed: {rate} tokens/s",
   "modelSpeed.gauge.none": "No answer measured yet.",
+  "modelSpeed.gauge.unrated": "Output received. Too few samples to estimate speed.",
+  "modelSpeed.gauge.unratedLabel":
+    "Model speed. Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.live": "Shown live while the model answers.",
-  "modelSpeed.gauge.restLabel": "Model speed. Last answer: about {rate} tokens per second.",
+  "modelSpeed.gauge.restLabel": "Model speed. Last measured speed: about {rate} tokens per second.",
   "modelSpeed.gauge.noneLabel": "Model speed. No answer measured yet.",
   "modelWait.slow": "The model is answering slowly right now. Keiko keeps waiting.",
   "modelWait.retrying": "The model service is busy right now. Keiko keeps trying.",

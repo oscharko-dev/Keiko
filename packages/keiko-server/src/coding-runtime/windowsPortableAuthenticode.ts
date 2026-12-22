@@ -162,28 +162,20 @@ export function windowsSystemEnvironment(
   return resolveWindowsAuthenticodeSystem(options).env;
 }
 
-function authenticodeResult(
+function signerCommand(
   executable: string,
-  run: WindowsAuthenticodeCommandRunner,
   systemOptions: WindowsAuthenticodeSystemOptions,
-): WindowsAuthenticodeCommandResult {
+): Parameters<WindowsAuthenticodeCommandRunner> {
   const system = resolveWindowsAuthenticodeSystem(systemOptions);
-  return run(
+  return [
     system.command,
-    [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      windowsAuthenticodeIdentityScript(),
-      executable,
-    ],
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsAuthenticodeIdentityScript()],
     {
-      env: system.env,
+      env: { ...system.env, KEIKO_SIGNER_TARGET: executable },
       timeout: WINDOWS_SIGNATURE_TIMEOUT_MS,
       windowsHide: true,
     },
-  );
+  ];
 }
 
 function acceptedSignerIdentity(result: WindowsAuthenticodeCommandResult): string | undefined {
@@ -194,12 +186,17 @@ function acceptedSignerIdentity(result: WindowsAuthenticodeCommandResult): strin
     : undefined;
 }
 
+const AUTHENTICODE_SETUP =
+  "$PSModuleAutoLoadingPreference = 'None';$ErrorActionPreference='Stop';" +
+  'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop;';
+
 export function windowsAuthenticodeIdentityScript(): string {
   return (
-    "$s=Get-AuthenticodeSignature -LiteralPath $args[0];" +
+    AUTHENTICODE_SETUP +
+    "$s=Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $env:KEIKO_SIGNER_TARGET;" +
     "if($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate" +
     " -or $null -eq $s.TimeStamperCertificate){exit 1};" +
-    "[Console]::Out.Write($s.SignerCertificate.Thumbprint)"
+    "$s.SignerCertificate.Thumbprint"
   );
 }
 
@@ -238,7 +235,11 @@ export function windowsAuthenticodeVerifierAssemblyInput(): string {
 export function windowsAuthenticodeVerifierLoaderScript(): string {
   const encodedLength = WINDOWS_RFC3161_VERIFIER_ASSEMBLY_BASE64.length;
   return (
-    "$ErrorActionPreference='Stop';" +
+    AUTHENTICODE_SETUP +
+    // The pinned RFC3161 verifier needs full language support. Never
+    // substitute a thumbprint check when its assembly cannot run.
+    "if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){exit 1};" +
+    'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop;' +
     `$n=${String(encodedLength)};$r=[Console]::In;$c=[char[]]::new($n+1);$o=0;` +
     "while($o -lt $c.Length){$k=$r.Read($c,$o,$c.Length-$o);if($k -eq 0){break};$o+=$k};" +
     "if($o -ne $n -or $r.Peek() -ne -1){exit 1};" +
@@ -247,39 +248,39 @@ export function windowsAuthenticodeVerifierLoaderScript(): string {
     "$h=[Security.Cryptography.SHA256]::Create();try{" +
     "$d=[BitConverter]::ToString($h.ComputeHash($b)).Replace('-','').ToLowerInvariant()" +
     `}finally{$h.Dispose()};if($d -cne '${WINDOWS_RFC3161_VERIFIER_ASSEMBLY_SHA256}'){exit 1};` +
-    "try{[Reflection.Assembly]::Load($b)|Out-Null}catch{exit 1};"
+    "try{$null=[Reflection.Assembly]::Load($b)}catch{exit 1};"
   );
 }
 
 export function windowsAuthenticodePublisherIdentityScript(): string {
   return (
     windowsAuthenticodeVerifierLoaderScript() +
-    "function E($c){@($c.Extensions|?{$_.Oid.Value -eq '2.5.29.37'}|%{" +
-    "([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($_,$_.Critical)).EnhancedKeyUsages|%{$_.Value}})};" +
-    String.raw`function P($c){@(Get-ChildItem -LiteralPath Cert:\LocalMachine\AuthRoot|?{$_.Thumbprint -eq $c.Thumbprint}).Count -eq 1};` +
-    "function R($c,$time,$eku){$x=[Security.Cryptography.X509Certificates.X509Chain]::new();try{" +
+    "function Get-KeikoSignerUsage($c){@($c.Extensions|Where-Object {$_.Oid.Value -eq '2.5.29.37'}|ForEach-Object {" +
+    "([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($_,$_.Critical)).EnhancedKeyUsages|ForEach-Object {$_.Value}})};" +
+    String.raw`function Test-KeikoTrustedRoot($c){@(Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath Cert:\LocalMachine\AuthRoot|Where-Object {$_.Thumbprint -eq $c.Thumbprint}).Count -eq 1};` +
+    "function Get-KeikoTrustedRoot($c,$time,$eku){$x=[Security.Cryptography.X509Certificates.X509Chain]::new();try{" +
     "$x.ChainPolicy.RevocationMode='Online';$x.ChainPolicy.RevocationFlag='EntireChain';" +
     "$x.ChainPolicy.VerificationTime=$time.UtcDateTime;" +
-    "$x.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new($eku));" +
+    "$null=$x.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new($eku));" +
     "if(-not $x.Build($c) -or $x.ChainElements.Count -lt 2){return $null};" +
-    "$z=$x.ChainElements[$x.ChainElements.Count-1].Certificate;if(-not (P $z)){return $null};$z.Thumbprint}finally{$x.Dispose()}};" +
-    "$p=Get-Item -LiteralPath $args[0] -Force;" +
-    "$f=@(if($p.PSIsContainer){Get-ChildItem -LiteralPath $p.FullName -Recurse -Force -File|" +
-    "?{$_.Extension -in '.exe','.dll','.node'}}else{$p});if($f.Count -eq 0){exit 1};" +
+    "$z=$x.ChainElements[$x.ChainElements.Count-1].Certificate;if(-not (Test-KeikoTrustedRoot $z)){return $null};$z.Thumbprint}finally{$x.Dispose()}};" +
+    "$p=Microsoft.PowerShell.Management\\Get-Item -LiteralPath $env:KEIKO_SIGNER_TARGET -Force;" +
+    "$f=@(if($p.PSIsContainer){Microsoft.PowerShell.Management\\Get-ChildItem -LiteralPath $p.FullName -Recurse -Force -File|" +
+    "Where-Object {$_.Extension -in '.exe','.dll','.node'}}else{$p});if($f.Count -eq 0){exit 1};" +
     "$i=$null;$r=$null;$l=$null;" +
-    "foreach($v in $f){$s=Get-AuthenticodeSignature -LiteralPath $v.FullName;" +
+    "foreach($v in $f){$s=Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $v.FullName;" +
     "if($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate -or $null -eq $s.TimeStamperCertificate){exit 1};" +
     "$q=[Keiko.Portable.Runtime.Rfc3161]::VerifyFile($v.FullName);" +
     "if(-not $q.Valid -or $q.Certificates.Count -ne 1 -or $q.GenerationTimes.Count -ne 1){exit 1};" +
     "if($s.TimeStamperCertificate.Thumbprint -ne $q.Certificates[0].Thumbprint){exit 1};" +
-    "$e=@(E $s.SignerCertificate);$j=@($e|?{$_ -match '^1[.]3[.]6[.]1[.]4[.]1[.]311[.]97[.][0-9]+(?:[.][0-9]+)*$'});" +
-    "$sr=R $s.SignerCertificate $q.GenerationTimes[0] '1.3.6.1.5.5.7.3.3';" +
-    "$tr=R $q.Certificates[0] $q.GenerationTimes[0] '1.3.6.1.5.5.7.3.8';" +
+    "$e=@(Get-KeikoSignerUsage $s.SignerCertificate);$j=@($e|Where-Object {$_ -match '^1[.]3[.]6[.]1[.]4[.]1[.]311[.]97[.][0-9]+(?:[.][0-9]+)*$'});" +
+    "$sr=Get-KeikoTrustedRoot $s.SignerCertificate $q.GenerationTimes[0] '1.3.6.1.5.5.7.3.3';" +
+    "$tr=Get-KeikoTrustedRoot $q.Certificates[0] $q.GenerationTimes[0] '1.3.6.1.5.5.7.3.8';" +
     "if($e -notcontains '1.3.6.1.5.5.7.3.3' -or $j.Count -ne 1 -or $null -eq $sr){exit 1};" +
     "if($null -eq $tr){exit 1};" +
     "$sl=$s.SignerCertificate.Thumbprint;" +
     "if($null -eq $i){$i=$j[0];$r=$sr;$l=$sl}elseif($i -ne $j[0] -or $r -ne $sr -or $l -ne $sl){exit 1}};" +
-    "[Console]::Out.Write(('{0}|{1}|{2}' -f $i,$r,$l))"
+    "('{0}|{1}|{2}' -f $i,$r,$l)"
   );
 }
 
@@ -288,7 +289,7 @@ export function windowsSignerIdentity(
   run: WindowsAuthenticodeCommandRunner = runWindowsAuthenticodeCommand,
   systemOptions: WindowsAuthenticodeSystemOptions = {},
 ): string | undefined {
-  return acceptedSignerIdentity(authenticodeResult(executable, run, systemOptions));
+  return acceptedSignerIdentity(run(...signerCommand(executable, systemOptions)));
 }
 
 export function windowsPublisherIdentityMatches(
@@ -322,27 +323,7 @@ async function windowsSignerIdentityAsync(
   run: WindowsAuthenticodeAsyncCommandRunner,
   systemOptions: WindowsAuthenticodeSystemOptions,
 ): Promise<string | undefined> {
-  const system = resolveWindowsAuthenticodeSystem(systemOptions);
-  const result = await run(
-    system.command,
-    [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      windowsAuthenticodeIdentityScript(),
-      executable,
-    ],
-    {
-      env: system.env,
-      timeout: WINDOWS_SIGNATURE_TIMEOUT_MS,
-      windowsHide: true,
-    },
-  );
-  const identity = result.stdout.trim().toUpperCase();
-  return result.status === 0 && result.stderr === "" && WINDOWS_SIGNER_THUMBPRINT.test(identity)
-    ? identity
-    : undefined;
+  return acceptedSignerIdentity(await run(...signerCommand(executable, systemOptions)));
 }
 
 function runWindowsAuthenticodeCommandAsync(

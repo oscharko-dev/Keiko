@@ -12,11 +12,13 @@ import type {
 } from "./runtimeProcessSupervisor.js";
 
 export interface NativeRuntimeHelperProcess {
+  readonly pid?: number | undefined;
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
   readonly controlInput: Writable;
   readonly controlOutput: Readable;
+  readonly stopHelper?: () => void;
   readonly failedToStart?: boolean | undefined;
   onExit(listener: (code: number | null) => void): void;
   onError(listener: () => void): void;
@@ -135,9 +137,20 @@ export interface NativeRuntimeLaunchSweep {
   readonly profilesFailed: number;
 }
 
+function positiveWaitBudget(timeoutMs: number): number | undefined {
+  return Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : undefined;
+}
+
+// Only a deadline before helper dispatch leaves the original job check unattempted.
+export type NativeJobCheckResult = boolean | "expired-before-dispatch" | "no-receipt";
+export type NativeJobObservation = boolean | "root-only";
+
 /** What the supervisor of a tree reports about it, as it reports it. */
 export interface NativeRuntimeTreeObserver {
+  readonly observeJob?: (deadlineAtMs: number) => Promise<NativeJobObservation>;
+  readonly reconcileJob?: (remainingMs: number) => Promise<NativeJobCheckResult>;
   readonly launched?: () => void;
+  readonly controlWriteFailed?: (error: unknown, durationMs: number) => void;
   readonly launchSweep?: (sweep: NativeRuntimeLaunchSweep) => void;
   /** The tree's root exit code from the reap proof (#4495); a number, never text. */
   readonly reaped?: (rootExitCode: number) => void;
@@ -152,6 +165,33 @@ const RESOURCE_REAP_REASONS: ReadonlyMap<number, NativeRuntimeResourceLimitReaso
   [2, "native-process-bound"],
   [3, "native-resource-monitor-unavailable"],
 ]);
+
+interface ReapProof {
+  readonly rootExitCode: number;
+  readonly resourceLimit?: NativeRuntimeResourceLimitReason;
+}
+
+function decodeReapProof(payload: Buffer): ReapProof | undefined {
+  if (payload.length !== REAP_PROOF_BYTES && payload.length !== RESOURCE_REAP_PROOF_BYTES)
+    return undefined;
+  if (payload.readUInt32LE(4) !== 0) return undefined;
+  const rootExitCode = payload.readUInt32LE(0);
+  if (payload.length === REAP_PROOF_BYTES) return { rootExitCode };
+  const resourceLimit = RESOURCE_REAP_REASONS.get(payload.readUInt32LE(REAP_PROOF_BYTES));
+  return resourceLimit === undefined ? undefined : { rootExitCode, resourceLimit };
+}
+
+function writeControlPacket(
+  input: Writable,
+  kind: 2 | 3,
+  reportControlFailure: (error: unknown) => void,
+): void {
+  try {
+    input.write(encodeControlPacket(kind));
+  } catch (error) {
+    reportControlFailure(error);
+  }
+}
 
 export class NativeRuntimeTree implements RuntimeProcessTree {
   public readonly treeId: string;
@@ -169,7 +209,18 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private readonly exitCallbacks = new Set<(code: number | null) => void>();
   private readonly proofWaiters = new Set<(proved: boolean) => void>();
   private responseBytes = Buffer.alloc(0);
+  private controlFailed = false;
+  private writerFailed = false;
+  // The backend writes the launch packet immediately after constructing this tree.
+  private lastWriteAt = performance.now();
+  private pendingReap: ReapProof | undefined;
   private proved = false;
+  private helperExited = false;
+  private recoveryBudgetMs: number | undefined;
+  private reconciliation?: Promise<NativeJobCheckResult>;
+  private observation?: Promise<NativeJobObservation>;
+  private supervisorOnly = false;
+  private recheck: Promise<boolean> | undefined;
   // A launch response arrived: the supervisor created the tree, so no refusal can prove it absent.
   private launched = false;
   private ended = false;
@@ -199,19 +250,17 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     };
     child.controlOutput.once("end", closed);
     child.controlOutput.once("close", closed);
-    // A pipe error means the helper is gone (EPIPE on a control write, EIO on a read); without a
-    // listener it would be an unhandled error event that takes the server process down.
+    // Only the reply pipe carries proof. Both streams need error handlers even after exit.
     child.controlOutput.on("error", () => {
-      this.finish(null);
+      this.failControl();
     });
-    child.controlInput.on("error", () => {
-      this.finish(null);
-    });
+    child.controlInput.on("error", this.closeWriter);
     child.onExit((code) => {
+      this.helperExited = true;
       this.finish(code, true);
     });
     child.onError(() => {
-      this.finish(null);
+      this.failControl();
     });
   }
 
@@ -241,14 +290,100 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   public sendControl(kind: 2 | 3): void {
-    if (!this.ended) this.child.controlInput.write(encodeControlPacket(kind));
+    if (this.writerFailed || this.ended || this.refusal !== undefined || this.pendingReap) return;
+    this.lastWriteAt = performance.now();
+    writeControlPacket(this.child.controlInput, kind, this.closeWriter);
   }
+
+  // POSIX supervisors consume only the first stop packet. The force write can fail while
+  // REAPED is still in flight. Only the helper exit and the drained reply decide the result.
+  private readonly closeWriter = (error: unknown): void => {
+    if (this.writerFailed) return;
+    this.writerFailed = true;
+    this.child.controlInput.destroy();
+    this.observer.controlWriteFailed?.(error, performance.now() - this.lastWriteAt);
+  };
 
   public hasReapProof(): boolean {
     return this.proved;
   }
 
-  public waitForProof(timeoutMs: number): Promise<boolean> {
+  public hasSupervisorExitOnly(): boolean {
+    return this.supervisorOnly;
+  }
+
+  public async waitForProof(timeoutMs: number): Promise<boolean> {
+    this.recoveryBudgetMs ??= positiveWaitBudget(timeoutMs);
+    const started = performance.now();
+    const proven = await this.waitForNativeProof(timeoutMs);
+    if (proven || !this.canReconcile()) return proven;
+    const remaining = Math.floor(timeoutMs - (performance.now() - started));
+    if (!Number.isSafeInteger(remaining) || remaining <= 0) return false;
+    return this.checkJob(remaining, false);
+  }
+
+  /** Only an explicit recovery request can ask for fresh evidence after the first attempt. */
+  public reconcileExit(): Promise<boolean> {
+    if (this.proved || !this.canReconcile() || this.recoveryBudgetMs === undefined)
+      return Promise.resolve(this.proved);
+    this.recheck ??= this.checkJob(this.recoveryBudgetMs, true).finally(() => {
+      this.recheck = undefined;
+    });
+    return this.recheck;
+  }
+
+  private async checkJob(timeoutMs: number, recovery: boolean): Promise<boolean> {
+    const deadlineAtMs = performance.now() + timeoutMs;
+    const result = await this.checkOriginalJob(timeoutMs, recovery);
+    if (result === true) this.proved = true;
+    if (result !== "no-receipt" || !this.observer.observeJob || !this.canReconcile())
+      return this.proved;
+    if (recovery || !this.observation) this.observation = this.observer.observeJob(deadlineAtMs);
+    const observed = await this.observation;
+    if (observed === true) this.proved = true;
+    if (observed === "root-only") this.supervisorOnly = true;
+    return this.proved;
+  }
+
+  private async checkOriginalJob(
+    timeoutMs: number,
+    recovery: boolean,
+  ): Promise<NativeJobCheckResult> {
+    // The verifier can terminate a named job. Only LAUNCHED binds this name to our supervisor.
+    if (!this.launched) return "no-receipt";
+    if (!this.observer.reconcileJob) return false;
+    // A timeout before creation is the only result that leaves the dispatch available.
+    if (
+      !this.reconciliation ||
+      (recovery && (await this.reconciliation) === "expired-before-dispatch")
+    )
+      this.reconciliation = this.observer.reconcileJob(timeoutMs);
+    return this.reconciliation;
+  }
+
+  private completeTranscript(): boolean {
+    return (
+      this.helperExited &&
+      !this.draining &&
+      !this.controlFailed &&
+      this.child.controlOutput.readableEnded &&
+      this.responseBytes.length === 0
+    );
+  }
+
+  private canReconcile(): boolean {
+    // Only an exited helper with a clean drain and no receipt can be observed independently.
+    return (
+      this.supervisor === "win32" &&
+      !this.supervisorOnly &&
+      this.completeTranscript() &&
+      this.refusal === undefined &&
+      this.pendingReap === undefined &&
+      this.rootExit === undefined
+    );
+  }
+
+  private waitForNativeProof(timeoutMs: number): Promise<boolean> {
     if (this.proved) return Promise.resolve(true);
     if ((this.ended && !this.draining) || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
       return Promise.resolve(false);
@@ -268,9 +403,11 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private acceptResponse(chunk: Buffer): void {
     if (
       (this.ended && !this.draining) ||
+      this.pendingReap !== undefined ||
+      this.refusal !== undefined ||
       this.responseBytes.length + chunk.length > MAX_PACKET_BYTES
     ) {
-      this.finish(null);
+      this.failControl();
       return;
     }
     this.responseBytes = Buffer.concat([this.responseBytes, chunk]);
@@ -281,79 +418,77 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     while (this.responseBytes.length >= RESPONSE_HEADER_BYTES) {
       const payloadLength = validResponsePayloadLength(this.responseBytes);
       if (payloadLength === undefined) {
-        this.finish(null);
+        this.failControl();
         return;
       }
       const packetLength = RESPONSE_HEADER_BYTES + payloadLength;
       if (this.responseBytes.length < packetLength) return;
-      this.acceptResponsePacket(this.responseBytes.subarray(0, packetLength));
+      const packet = this.responseBytes.subarray(0, packetLength);
       this.responseBytes = this.responseBytes.subarray(packetLength);
+      if (!this.acceptResponsePacket(packet)) return;
     }
   }
 
-  private acceptResponsePacket(packet: Buffer): void {
+  private acceptResponsePacket(packet: Buffer): boolean {
     const kind = packet.readUInt16LE(6);
-    if (kind === 1 && this.acceptLaunchPacket(packet)) {
-      const firstLaunch = !this.launched;
+    if (kind === 1 && !this.launched && this.acceptLaunchPacket(packet)) {
       this.launched = true;
       this.resolveMacosLaunch(undefined);
-      if (firstLaunch) this.observer.launched?.();
-      return;
+      this.observer.launched?.();
+      return true;
     }
-    if (kind === 2 && this.acceptReapPacket(packet.subarray(RESPONSE_HEADER_BYTES))) return;
-    if (kind === 3 && packet.length === RESPONSE_HEADER_BYTES + 2) this.acceptRefusal(packet);
-    this.finish(null);
+    if (kind === 2 && this.acceptReapPacket(packet.subarray(RESPONSE_HEADER_BYTES))) return true;
+    if (kind === 3 && packet.length === RESPONSE_HEADER_BYTES + 2) {
+      this.recordRefusal(packet);
+      if (this.responseBytes.length === 0) return true;
+    }
+    this.failControl();
+    return false;
   }
 
   private acceptReapPacket(payload: Buffer): boolean {
-    if (payload.length !== REAP_PROOF_BYTES && payload.length !== RESOURCE_REAP_PROOF_BYTES)
-      return false;
-    const activeProcesses = payload.readUInt32LE(4);
-    if (payload.length === RESOURCE_REAP_PROOF_BYTES) {
-      const reason = RESOURCE_REAP_REASONS.get(payload.readUInt32LE(REAP_PROOF_BYTES));
-      if (
-        this.supervisor === "linux" ||
-        !this.launched ||
-        this.proved ||
-        activeProcesses !== 0 ||
-        reason === undefined
-      )
-        return false;
-      this.resourceLimit = reason;
-    }
-    this.acceptRootExit(payload.readUInt32LE(0));
-    this.proved = activeProcesses === 0;
-    if (this.proved) this.resolveProofWaiters(true);
+    // Every launch helper sends LAUNCHED then a single REAPED. A bare reconciliation
+    // reply belongs to a different invocation. EOF excludes a trailer in another chunk.
+    if (!this.launched || this.responseBytes.length !== 0) return false;
+    const proof = decodeReapProof(payload);
+    if (!proof || (proof.resourceLimit !== undefined && this.supervisor === "linux")) return false;
+    // Both POSIX helpers encode WEXITSTATUS or the signal sentinel 137.
+    if (this.supervisor !== "win32" && proof.rootExitCode > 255) return false;
+    this.pendingReap = proof;
     return true;
   }
 
-  private acceptRefusal(packet: Buffer): void {
+  private recordRefusal(packet: Buffer): void {
+    // The first refusal names the failure even if trailing data invalidates its evidence.
     const words = SUPERVISOR_REFUSALS[this.supervisor];
     this.refusal =
       words[packet.readUInt16LE(RESPONSE_HEADER_BYTES)] ?? UNKNOWN_REFUSAL[this.supervisor];
-    // The Windows supervisor itself states that it refused before creating the tree: there is
-    // nothing to reap, so the run's start failure names the refusal instead of an unproven reap.
-    if (!this.launched && REFUSED_BEFORE_TREE_EXISTED.has(this.refusal)) this.proved = true;
-    // The macOS launch command only emits this refusal before its runtime spawn. This path
-    // was opened for a new launch, so no recovery or reconciliation command can answer it.
-    if (!this.launched && this.refusal === "macos-supervisor-monitor-unavailable")
+  }
+
+  private confirmRefusal(refusal: string): void {
+    // Both launch helpers return 1 through cleanup for a refusal before runtime creation.
+    // Only that exit and the complete refusal alone can prove absence or allow Seatbelt.
+    if (this.launched || this.terminalCode !== 1) return;
+    if (REFUSED_BEFORE_TREE_EXISTED.has(refusal)) this.proved = true;
+    if (refusal === "macos-supervisor-monitor-unavailable")
       this.resolveMacosLaunch("monitor-unavailable");
   }
 
-  // Only the Windows supervisor's reap proof carries the root's exit code (#4495), and only the
-  // first proof counts. The code is recorded as the number it is: the relay root's own failures are
-  // values no runtime returns (gateway_relay.h), so the number itself names them.
-  private acceptRootExit(code: number): void {
-    if (this.supervisor !== "win32" || this.rootExit !== undefined) return;
-    this.rootExit = code;
-    this.observer.reaped?.(code);
+  private confirmReap(): void {
+    const proof = this.pendingReap;
+    if (!proof || this.terminalCode !== 0) return;
+    this.resourceLimit = proof.resourceLimit;
+    this.proved = true;
+    this.rootExit = proof.rootExitCode;
+    if (this.supervisor === "win32") this.observer.reaped?.(this.rootExit);
   }
 
   // A launch response is the bare header or, on a confined Windows launch, the header and the
   // sweeps' four counts. Any other length is malformed and ends the tree.
   private acceptLaunchPacket(packet: Buffer): boolean {
     if (packet.length === RESPONSE_HEADER_BYTES) return true;
-    if (packet.length !== RESPONSE_HEADER_BYTES + LAUNCH_SWEEP_BYTES) return false;
+    if (this.supervisor !== "win32" || packet.length !== RESPONSE_HEADER_BYTES + LAUNCH_SWEEP_BYTES)
+      return false;
     this.observer.launchSweep?.({
       removed: packet.readUInt32LE(RESPONSE_HEADER_BYTES),
       failed: packet.readUInt32LE(RESPONSE_HEADER_BYTES + 4),
@@ -365,7 +500,14 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
 
   /** The root's exit code from the Windows supervisor's reap proof, once it arrived (#4495). */
   public rootExitCode(): number | undefined {
-    return this.rootExit;
+    return this.supervisor === "win32" ? this.rootExit : undefined;
+  }
+
+  public runtimeExitCode(observed: number | null): number | null {
+    if (observed !== 0) return observed;
+    // All launch helpers return zero for a delivered receipt. Only that original
+    // receipt carries the runtime result. An empty reconciled job has no such code.
+    return this.launched && this.proved ? (this.rootExit ?? null) : null;
   }
 
   /** The closed step at which the supervisor refused the tree, when it said so (#4068). */
@@ -375,6 +517,11 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
 
   public resourceLimitReason(): NativeRuntimeResourceLimitReason | undefined {
     return this.resourceLimit;
+  }
+
+  private failControl(): void {
+    this.controlFailed = true;
+    this.finish(null);
   }
 
   private finish(code: number | null, awaitControlDrain = false): void {
@@ -388,12 +535,11 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     if (awaitControlDrain && !this.controlClosed()) {
       this.draining = true;
       this.drainTimer = setTimeout(() => {
-        this.settleDrain();
+        this.failControl();
       }, CONTROL_DRAIN_GRACE_MS);
       this.drainTimer.unref();
     } else {
-      this.resolveMacosLaunch(undefined);
-      this.resolveProofWaiters(this.proved);
+      this.completeProof();
     }
     for (const callback of this.exitCallbacks) callback(code);
   }
@@ -408,6 +554,14 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     this.draining = false;
     if (this.drainTimer !== undefined) clearTimeout(this.drainTimer);
     this.drainTimer = undefined;
+    this.completeProof();
+  }
+
+  private completeProof(): void {
+    if (this.completeTranscript()) {
+      if (this.refusal !== undefined) this.confirmRefusal(this.refusal);
+      else this.confirmReap();
+    }
     this.resolveMacosLaunch(undefined);
     this.resolveProofWaiters(this.proved);
   }

@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
@@ -61,7 +62,7 @@ function binding(snapshot: CodingRuntimeSnapshot): VerifiedCommitRuntimeBinding 
       taskId: "task-1",
       projectId: "project-1",
       projectDigest: snapshot.taskDigest,
-      workspaceId: "workspace-1",
+      workspaceId: privateWorkspaceId("workspace-1"),
       workspaceRoot: workspace.root,
       branchRef: "feature/issue-1",
       branchHeadDigest: DIGEST,

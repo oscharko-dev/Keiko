@@ -37,6 +37,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
   CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
+  CODING_WORKBENCH_SLOT_HOLDS,
+  type CodingWorkbenchSlotHold,
   parseCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
@@ -180,6 +182,7 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
   readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
+  readonly slotHold?: CodingWorkbenchSlotHold;
 }
 
 /** Only the closed Retry-field vocabulary (#4698) can cross the browser's boundary. */
@@ -194,15 +197,24 @@ function runtimeWidenedSelectionField(
 
 /** The closed refusal facts a refused runtime request may name; each crosses only when known. */
 function runtimeRefusalFacts(
-  error: ApiError,
+  error: unknown,
+  code: string,
 ): Pick<
   CodingWorkbenchRuntimeApiError,
-  "issueBindingFailure" | "modelRefusalReason" | "widenedSelectionField"
+  "issueBindingFailure" | "modelRefusalReason" | "widenedSelectionField" | "slotHold"
 > {
   const issueBindingFailure = runtimeIssueFailure(error);
   const modelRefusalReason = runtimeModelRefusal(error);
   const widenedSelectionField = runtimeWidenedSelectionField(error);
+  const slotHold =
+    code === "CODING_RUNTIME_ACTIVE_RUN_CONFLICT" &&
+    typeof error === "object" &&
+    error !== null &&
+    "slotHold" in error
+      ? CODING_WORKBENCH_SLOT_HOLDS.find((hold) => hold === error.slotHold)
+      : undefined;
   return {
+    ...(slotHold === undefined ? {} : { slotHold }),
     ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
     ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
     ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
@@ -217,7 +229,7 @@ export function codingWorkbenchRuntimeApiError(error: unknown): CodingWorkbenchR
       retryable:
         error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500,
       ...(error.correlationId === undefined ? {} : { correlationId: error.correlationId }),
-      ...runtimeRefusalFacts(error),
+      ...runtimeRefusalFacts(error, error.code),
     };
   }
   if (isDeadlineError(error)) {
@@ -376,12 +388,7 @@ function runPath(runId: string, suffix = ""): string {
 }
 
 function enrichRuntimeIssueFailure(error: ApiError, envelope: unknown): void {
-  const failure = runtimeIssueFailure(envelope);
-  if (failure !== undefined) Object.assign(error, { issueBindingFailure: failure });
-  const modelRefusalReason = runtimeModelRefusal(envelope);
-  if (modelRefusalReason !== undefined) Object.assign(error, { modelRefusalReason });
-  const widenedSelectionField = runtimeWidenedSelectionField(envelope);
-  if (widenedSelectionField !== undefined) Object.assign(error, { widenedSelectionField });
+  Object.assign(error, runtimeRefusalFacts(envelope, error.code));
   if (
     typeof envelope === "object" &&
     envelope !== null &&

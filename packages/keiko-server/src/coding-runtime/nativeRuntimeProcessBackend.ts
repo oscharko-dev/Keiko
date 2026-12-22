@@ -1,3 +1,13 @@
+import {
+  windowsCreationUnavailable,
+  windowsHostResourcesExhausted,
+} from "@oscharko-dev/keiko-security";
+import {
+  unavailableHelperReason,
+  unavailableHelperPreparation,
+  type HelperUnavailable,
+} from "./windowsHelperAvailability.js";
+import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -44,6 +54,7 @@ import {
   serverDiagnosticFromError,
 } from "../diagnostics-log.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import { AbortDeadlineRaceError, raceAbortDeadline } from "../abort-race.js";
 import {
   encodeLaunchPacket,
   MAX_NATIVE_RUNTIME_ARGUMENT_BYTES,
@@ -59,6 +70,7 @@ import {
   RUNTIME_CONFINEMENT_FAILED_OPERATION,
   RUNTIME_CONFINEMENT_UNAVAILABLE_OPERATION,
   RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION,
+  RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
 } from "./codingRuntimeActivityOperations.js";
 import {
   invalidRequest,
@@ -67,7 +79,14 @@ import {
   safeRealFile,
 } from "./nativeRuntimeProcessPaths.js";
 import {
+  CODING_RUNTIME_REAP_STAGE_OPERATION,
+  recordReapStage,
+} from "./codingRuntimeReapEvidence.js";
+import { confirmWindowsJobExit, WindowsJobObservation } from "./windowsRuntimeReconciliation.js";
+import {
   NativeRuntimeTree,
+  type NativeJobCheckResult,
+  type NativeJobObservation,
   type NativeRuntimeHelperProcess,
   type MacosProcessGuardUnavailable,
 } from "./nativeRuntimeProcessTree.js";
@@ -79,19 +98,22 @@ import {
   recordWindowsTreeReaped,
   runtimeProfileAttestsGit,
 } from "./runtimeGatewayProcessSandbox.js";
-import type {
-  PreparedRuntimeSandboxLaunch,
-  RuntimeProcessBackend,
-  RuntimeProcessTree,
-  RuntimeSpawnAdmission,
-  RuntimeSupervisorLaunchRequest,
-  RuntimeTreeSignal,
+import {
+  WindowsWorkspaceVolumeUnsupported,
+  type PreparedRuntimeSandboxLaunch,
+  type RuntimeProcessBackend,
+  type RuntimeProcessTree,
+  type RuntimeSpawnAdmission,
+  type RuntimeSupervisorLaunchRequest,
+  type RuntimeTreeSignal,
 } from "./runtimeProcessSupervisor.js";
 
 import {
   probeWindowsHelperLaunch,
+  isCreationRefusal,
   recordProcessGuardUnavailable,
   windowsUnguardedProcessHost,
+  WindowsRuntimeCreationFailure,
   WindowsUnguardedRuntimeTree,
   type HelperLaunchProbe,
   type UnguardedProcessHost,
@@ -119,7 +141,8 @@ export type NativeRuntimeHelperSpawn = (
 
 export interface NativeRuntimeProcessBackendOptions {
   readonly useWindowsRelayConfinement?: boolean;
-  readonly helperPath: string;
+  readonly helperPath: string | undefined;
+  readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
   readonly expectedHelperSha256?: string | undefined;
   readonly runtimeRoots: readonly string[];
   readonly workspaceRoot: string;
@@ -132,6 +155,8 @@ export interface NativeRuntimeProcessBackendOptions {
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   /** The directories the confined Windows tree may reach (#4068); sent only with the gateway. */
   readonly windowsFilesystemGrants?: readonly WindowsFilesystemGrant[] | undefined;
+  /** A restriction of the confirmed AppContainer launch only. */
+  readonly windowsWorkspaceOnAnotherVolume?: boolean | undefined;
   /** Activity-log port for the closed gateway-confinement refusal below; defaults to the process sink. */
   readonly activityLog?: ServerLogSink | undefined;
   readonly probeAvailability?: (() => BackendAvailability) | undefined;
@@ -151,7 +176,8 @@ class MacosSupervisorProfileTooLarge extends Error {
 
 interface ValidatedBackendOptions {
   readonly useWindowsRelayConfinement: boolean;
-  readonly helperPath: string;
+  readonly helperPath: string | undefined;
+  readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
   readonly expectedHelperSha256?: string | undefined;
   readonly runtimeRoots: readonly string[];
   readonly workspaceRoot: string;
@@ -159,6 +185,7 @@ interface ValidatedBackendOptions {
   readonly spawnHelper: NativeRuntimeHelperSpawn;
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   readonly windowsFilesystemGrants: readonly WindowsFilesystemGrant[];
+  readonly windowsWorkspaceOnAnotherVolume: boolean;
   readonly activityLog: ServerLogSink;
   readonly probeAvailability: () => BackendAvailability;
   readonly resolveGitExecutable: () => AttestedDarwinGitExecutable;
@@ -213,41 +240,60 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   ): Promise<RuntimeProcessTree> => {
     let prepared: PreparedNativeHelper | undefined;
     try {
-      const { helperPath, expectedHelperSha256 } = this.options;
-      const copy =
-        expectedHelperSha256 === undefined
-          ? undefined
-          : await prepareVerifiedHelperExecutionCopy(helperPath, expectedHelperSha256, {
-              signal: admission.signal,
-              correlationId: request.runId,
-            });
+      const source = await prepareWindowsSupervisor(this.options, admission.signal, request.runId);
+      if ("unavailable" in source)
+        return this.unguardedFallback(request, source.unavailable, admission);
+      const { copy } = source;
       prepared = preparedNativeHelper(copy, request.runId, admission);
-      const unguarded = await this.unguardedFallback(request, copy, admission);
-      if (unguarded !== undefined) {
+      if (copy === undefined) return this.spawnConfined(request, sandbox, prepared);
+      const outcome = await this.options.probeHelperLaunch(copy.path, admission.signal);
+      admission.signal.throwIfAborted();
+      if (outcome !== "started") {
         prepared.discard();
-        return unguarded;
+        return this.unguardedFallback(request, outcome, admission);
       }
-      return this.spawnConfined(request, sandbox, prepared);
+      return await this.launchProbedTree(request, sandbox, prepared, admission);
     } catch (error) {
       prepared?.discard();
-      recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
-      throw error;
+      const runtimeFailure = error instanceof WindowsRuntimeCreationFailure;
+      const original = runtimeFailure ? error.cause : error;
+      const cause = original instanceof HelperNotCreated ? await original.creationError : original;
+      recordNativeConfinementFailure(
+        this.options.activityLog,
+        request.runId,
+        cause,
+        runtimeFailure,
+      );
+      throw cause;
     }
   };
+
+  private async launchProbedTree(
+    request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
+    prepared: PreparedNativeHelper,
+    admission: RuntimeSpawnAdmission,
+  ): Promise<RuntimeProcessTree> {
+    try {
+      return this.spawnConfined(request, sandbox, prepared);
+    } catch (error) {
+      if (!(error instanceof HelperNotCreated)) throw error;
+      const failure = await error.creationError;
+      if (!windowsCreationUnavailable(failure, "no-pid")) throw failure;
+      return this.unguardedFallback(request, "spawn-refused", admission);
+    }
+  }
 
   // #4931 (ADR-0043 D21): application control that blocks the supervisor copy must not block the
   // run. When the verified copy cannot start, the runtime runs as a plain child process guarded by
   // Keiko's own controls, and the run's evidence and the Activity Log name the missing guard.
-  private async unguardedFallback(
+  private unguardedFallback(
     request: RuntimeSupervisorLaunchRequest,
-    copy: VerifiedHelperExecutionCopy | undefined,
+    outcome: Exclude<Awaited<ReturnType<HelperLaunchProbe>>, "started"> | HelperUnavailable,
     admission: RuntimeSpawnAdmission,
-  ): Promise<WindowsUnguardedRuntimeTree | undefined> {
-    if (copy === undefined) return undefined;
-    const outcome = await this.options.probeHelperLaunch(copy.path, admission.signal);
+  ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
-    if (outcome === "started") return undefined;
-    recordProcessGuardUnavailable(this.options.activityLog, request.runId, outcome);
+    assertNativeGatewaySupported(this.options.gatewayConfinement, request, this.options);
     const paths = validateLaunchPacketRequest(request, {
       ...this.options,
       safeRealFile,
@@ -257,9 +303,17 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     });
     admission.signal.throwIfAborted();
     admission.beforeSpawn();
+    recordProcessGuardUnavailable(this.options.activityLog, request.runId, outcome);
     return WindowsUnguardedRuntimeTree.start(
-      { runId: request.runId, args: request.args, env: request.env, ...paths },
-      this.options.unguardedProcessHost ?? windowsUnguardedProcessHost(),
+      {
+        runId: request.runId,
+        args: request.args,
+        env: request.env,
+        ...paths,
+        onRootIdentity: admission.onWindowsRoot,
+      },
+      this.options.unguardedProcessHost ??
+        windowsUnguardedProcessHost(true, { runId: request.runId }),
       this.options.activityLog,
     );
   }
@@ -302,14 +356,28 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       const reason = await tree.macosFallbackReason(signal);
       return reason === undefined ? { tree } : { reason };
     } catch (error) {
+      if (error instanceof HelperNotCreated) {
+        const failure = await error.creationError;
+        if ("code" in failure && isCreationRefusal(failure.code))
+          return { reason: "helper-start-failed" };
+        throw failure;
+      }
       if (error instanceof MacosSupervisorProfileTooLarge)
         return { reason: "launch-profile-too-large" };
       throw error;
     }
   }
 
+  public rootExitWithoutTable(tree: RuntimeProcessTree): boolean {
+    return tree instanceof WindowsUnguardedRuntimeTree && tree.rootExitWithoutTable;
+  }
+
+  public supervisorExitOnly(tree: RuntimeProcessTree): boolean {
+    return tree instanceof NativeRuntimeTree && tree.hasSupervisorExitOnly();
+  }
+
   public processGuardUnavailable(tree: RuntimeProcessTree): boolean {
-    return this.sandboxOnlyTrees.has(tree);
+    return tree instanceof WindowsUnguardedRuntimeTree || this.sandboxOnlyTrees.has(tree);
   }
 
   private spawnConfined(
@@ -366,12 +434,10 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         );
     };
     const awaitsNativeConfirmation = this.options.macosSandboxFallback !== undefined;
-    const tree = new NativeRuntimeTree(
-      request.recoveryHandle,
-      child,
-      this.identity.platform,
-      awaitsNativeConfirmation ? { launched: recordGatewayLaunch } : {},
-    );
+    const tree = new NativeRuntimeTree(request.recoveryHandle, child, this.identity.platform, {
+      ...(awaitsNativeConfirmation ? { launched: recordGatewayLaunch } : {}),
+      controlWriteFailed: observeControlFailure(this.options.activityLog, request.runId),
+    });
     child.controlInput.write(packet);
     if (!awaitsNativeConfirmation) recordGatewayLaunch();
     return tree;
@@ -386,12 +452,18 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       return spawnHelperCopy(prepared.copy, spawnHelper, [], runId, prepared);
     }
     prepared?.beforeSpawn();
-    return spawnVerifiedHelper(helperPath, expectedHelperSha256, spawnHelper, [], runId);
+    return spawnVerifiedHelper(
+      helperPath ?? invalidRequest(),
+      expectedHelperSha256,
+      spawnHelper,
+      [],
+      runId,
+    );
   }
 
   public signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void {
     if (tree instanceof WindowsUnguardedRuntimeTree) {
-      tree.terminate();
+      tree.terminate(signal);
       return;
     }
     if (this.sandboxOnlyTrees.has(tree) && this.options.macosSandboxFallback !== undefined) {
@@ -415,7 +487,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     if (tree instanceof WindowsUnguardedRuntimeTree) return tree.reconcile();
     return this.sandboxOnlyTrees.has(tree) && this.options.macosSandboxFallback !== undefined
       ? this.options.macosSandboxFallback.reconcileTreeExit(tree)
-      : Promise.resolve(nativeTree(tree).hasReapProof());
+      : nativeTree(tree).reconcileExit();
   }
 }
 
@@ -457,6 +529,9 @@ function spawnWindowsGateway(
     sandbox.args.some((arg, index) => arg !== request.args[index])
   )
     invalidRequest();
+  // The Workbench reaches the relay only after the verified supervisor answered its probe.
+  // Never downgrade to a plain launch just because a workspace is on another volume.
+  if (options.windowsWorkspaceOnAnotherVolume) throw new WindowsWorkspaceVolumeUnsupported();
   // #4068 (ADR-0043 D21): the verified supervisor confines the tree itself, as the signed-in user,
   // in an AppContainer without any network capability; its only way out is the supervisor's
   // per-run pipe to the gateway port the open names. No installed broker and no elevation.
@@ -467,7 +542,21 @@ function spawnWindowsGateway(
     paths,
     prepared,
   );
-  const tree = new NativeRuntimeTree(request.recoveryHandle, child, "win32", {
+  const { recoveryHandle, runId } = request;
+  const observation = new WindowsJobObservation(
+    child,
+    options.unguardedProcessHost ?? windowsUnguardedProcessHost(false, { runId }),
+    { runId },
+  );
+  const tree = new NativeRuntimeTree(recoveryHandle, child, "win32", {
+    launched: (): void => {
+      observation.launched();
+    },
+    observeJob: (deadlineAtMs): Promise<NativeJobObservation> =>
+      checkObservedJob(options, runId, observation, deadlineAtMs),
+    controlWriteFailed: observeControlFailure(options.activityLog, runId),
+    reconcileJob: (remainingMs): Promise<NativeJobCheckResult> =>
+      reconcileWindowsJob(options, runId, recoveryHandle, remainingMs),
     launchSweep: (sweep): void => {
       recordWindowsStaleGrantsSwept(options.activityLog, request.runId, sweep);
     },
@@ -478,6 +567,140 @@ function spawnWindowsGateway(
   child.controlInput.write(packet);
   recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
   return tree;
+}
+
+function observeControlFailure(
+  sink: ServerLogSink,
+  runId: string,
+): (error: unknown, durationMs: number) => void {
+  return (error, durationMs): void => {
+    try {
+      recordReapStage(sink, {
+        runId,
+        stage: "control-write-failed",
+        outcome: "failed",
+        durationMs,
+        error,
+      });
+    } catch (sinkError) {
+      reportServerLogFailure(sinkError, {
+        op: CODING_RUNTIME_REAP_STAGE_OPERATION.op,
+        correlationId: runId,
+        loss: "event-dropped",
+      });
+    }
+  };
+}
+
+function verifierCreationRefused(error: unknown, dispatched: boolean): boolean {
+  return dispatched
+    ? windowsCreationUnavailable(error, "no-pid")
+    : unavailableHelperPreparation(error) !== undefined;
+}
+
+async function reconcileWindowsJob(
+  options: ValidatedBackendOptions,
+  runId: string,
+  recoveryHandle: string,
+  remainingMs: number,
+): Promise<NativeJobCheckResult> {
+  const deadlineAtMs = performance.now() + remainingMs;
+  const check = { dispatched: false };
+  let proven: boolean | "no-receipt" = false;
+  try {
+    const { helperPath, expectedHelperSha256, spawnHelper } = options;
+    if (expectedHelperSha256 === undefined || !/^[0-9a-f]{32}$/u.test(recoveryHandle)) return false;
+    // Custody, creation and the control receipt share one deadline on each permitted check.
+    proven = await raceAbortDeadline(
+      async ({ signal }) => {
+        const copy = await prepareVerifiedHelperExecutionCopy(
+          helperPath ?? invalidRequest(),
+          expectedHelperSha256,
+          {
+            signal,
+            correlationId: runId,
+          },
+        );
+        return checkWindowsJobCopy(copy, spawnHelper, recoveryHandle, runId, {
+          signal,
+          beforeSpawn: () => {
+            if (performance.now() >= deadlineAtMs) throw new AbortDeadlineRaceError("timeout");
+            check.dispatched = true;
+          },
+        });
+      },
+      { deadlineAtMs, nowMs: () => performance.now() },
+    );
+  } catch (error) {
+    recordNativeConfinementFailure(options.activityLog, runId, error);
+    if (
+      !check.dispatched &&
+      error instanceof AbortDeadlineRaceError &&
+      error.reason === "timeout"
+    ) {
+      recordJobCheck(options.activityLog, runId, "helper", false);
+      return "expired-before-dispatch";
+    }
+    if (verifierCreationRefused(error, check.dispatched)) return "no-receipt";
+  }
+  if (proven === "no-receipt") return proven;
+  recordJobCheck(options.activityLog, runId, "helper", proven);
+  return proven;
+}
+
+async function checkWindowsJobCopy(
+  copy: VerifiedHelperExecutionCopy,
+  spawnHelper: NativeRuntimeHelperSpawn,
+  recoveryHandle: string,
+  runId: string,
+  admission: RuntimeSpawnAdmission,
+): Promise<boolean | "no-receipt"> {
+  const prepared = preparedNativeHelper(copy, runId, admission);
+  try {
+    const args = ["--reconcile", recoveryHandle];
+    const child = spawnHelperCopy(copy, spawnHelper, args, runId, prepared);
+    return await confirmWindowsJobExit(child, admission.signal);
+  } catch (error) {
+    if (error instanceof HelperNotCreated) throw await error.creationError;
+    throw error;
+  }
+}
+
+async function checkObservedJob(
+  options: ValidatedBackendOptions,
+  runId: string,
+  observation: WindowsJobObservation,
+  deadlineAtMs: number,
+): Promise<NativeJobObservation> {
+  let proven: NativeJobObservation = false;
+  try {
+    proven = await raceAbortDeadline(({ signal }) => observation.absent(signal), {
+      deadlineAtMs,
+      nowMs: () => performance.now(),
+    });
+  } catch (error) {
+    recordNativeConfinementFailure(options.activityLog, runId, error);
+  }
+  recordJobCheck(options.activityLog, runId, "process-table", proven);
+  return proven;
+}
+
+function recordJobCheck(
+  log: ServerLogSink,
+  runId: string,
+  proofSource: "helper" | "process-table",
+  proven: NativeJobObservation,
+): void {
+  log.write(
+    activityLogEvent(
+      RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
+      { correlationId: runId },
+      {
+        proofSource,
+        outcome: proven === "root-only" ? "root-only" : proven ? "proven" : "unproven",
+      },
+    ),
+  );
 }
 
 function launchWindowsRelaySupervisor(
@@ -494,7 +717,9 @@ function launchWindowsRelaySupervisor(
   const pin = options.expectedHelperSha256 ?? invalidRequest();
   const copy =
     prepared === undefined
-      ? verifiedHelperExecutionCopy(options.helperPath, pin, { correlationId: request.runId })
+      ? verifiedHelperExecutionCopy(options.helperPath ?? invalidRequest(), pin, {
+          correlationId: request.runId,
+        })
       : (prepared.copy ?? invalidRequest());
   let packet: Buffer;
   let grants: readonly WindowsFilesystemGrant[];
@@ -584,10 +809,72 @@ function validatedMacosFallback(
     : undefined;
 }
 
+function checkedSupervisorSource(
+  options: NativeRuntimeProcessBackendOptions,
+): Pick<ValidatedBackendOptions, "helperPath" | "windowsSupervisorUnavailable"> {
+  const windowsRelay = windowsRelayConfigured(options);
+  const { helperPath, windowsSupervisorUnavailable } = options;
+  if (windowsSupervisorUnavailable !== undefined) {
+    if (!windowsRelay || helperPath !== undefined || options.expectedHelperSha256 !== undefined)
+      return invalidRequest();
+    return { helperPath: undefined, windowsSupervisorUnavailable };
+  }
+  if (helperPath === undefined) return invalidRequest();
+  if (windowsRelay && options.expectedHelperSha256 !== undefined)
+    return pinnedWindowsSource(helperPath);
+  return { helperPath: safeRealFile(helperPath) };
+}
+
+function windowsRelayConfigured(options: NativeRuntimeProcessBackendOptions): boolean {
+  return (
+    options.useWindowsRelayConfinement === true &&
+    (options.identity?.platform ?? "win32") === "win32" &&
+    options.gatewayConfinement !== undefined
+  );
+}
+
+function pinnedWindowsSource(
+  helperPath: string,
+): Pick<ValidatedBackendOptions, "helperPath" | "windowsSupervisorUnavailable"> {
+  try {
+    lstatSync(helperPath);
+  } catch (error) {
+    const unavailable = unavailableHelperReason(error);
+    if (unavailable) return { helperPath: undefined, windowsSupervisorUnavailable: unavailable };
+    throw error;
+  }
+  return { helperPath: safeRealFile(helperPath) };
+}
+
+async function prepareWindowsSupervisor(
+  options: ValidatedBackendOptions,
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<{ copy: VerifiedHelperExecutionCopy | undefined } | { unavailable: HelperUnavailable }> {
+  signal.throwIfAborted();
+  const { helperPath, expectedHelperSha256, windowsSupervisorUnavailable } = options;
+  if (windowsSupervisorUnavailable) return { unavailable: windowsSupervisorUnavailable };
+  if (!expectedHelperSha256) return { copy: undefined };
+  try {
+    const copy = await prepareVerifiedHelperExecutionCopy(
+      helperPath ?? invalidRequest(),
+      expectedHelperSha256,
+      { signal, correlationId },
+    );
+    return { copy };
+  } catch (error) {
+    signal.throwIfAborted();
+    const unavailable = unavailableHelperPreparation(error);
+    if (!unavailable || !supportsWindowsRelayConfinement(options) || !options.gatewayConfinement)
+      throw error;
+    return { unavailable };
+  }
+}
+
 function validateBackendOptions(
   options: NativeRuntimeProcessBackendOptions,
 ): ValidatedBackendOptions {
-  const helperPath = safeRealFile(options.helperPath);
+  const helper = checkedSupervisorSource(options);
   const expectedHelperSha256 = validExpectedHelperSha256(options.expectedHelperSha256);
   const workspaceRoot = safeRealDirectory(options.workspaceRoot);
   if (options.runtimeRoots.length === 0 || options.runtimeRoots.length > 8) {
@@ -596,12 +883,13 @@ function validateBackendOptions(
   const runtimeRoots = options.runtimeRoots.map(safeRealDirectory);
   const gatewayConfinement = validGatewayConfinement(options.gatewayConfinement);
   return {
-    helperPath,
+    ...helper,
     useWindowsRelayConfinement: options.useWindowsRelayConfinement === true,
     ...(expectedHelperSha256 === undefined ? {} : { expectedHelperSha256 }),
     workspaceRoot,
     runtimeRoots,
     windowsFilesystemGrants: validWindowsFilesystemGrants(options.windowsFilesystemGrants),
+    windowsWorkspaceOnAnotherVolume: options.windowsWorkspaceOnAnotherVolume === true,
     identity:
       options.identity ??
       Object.freeze({
@@ -652,6 +940,23 @@ function resolvedWindowsFilesystemGrants(
   return grants.map((grant) => ({ ...grant, path: safeRealDirectory(grant.path) }));
 }
 
+function windowsRuntimeSpawnReason(
+  error: unknown,
+): "missing" | "access-denied" | "resources-exhausted" | "unknown" | "other" {
+  if (windowsHostResourcesExhausted(error)) return "resources-exhausted";
+  switch (error instanceof Error && "code" in error ? error.code : undefined) {
+    case "ENOENT":
+      return "missing";
+    case "EPERM":
+    case "EACCES":
+      return "access-denied";
+    case "UNKNOWN":
+      return "unknown";
+    default:
+      return "other";
+  }
+}
+
 /**
  * Body-free evidence for the closed native-lane gateway-confinement refusal (ADR-0043 D14, #2951):
  * the macOS dev-lane path already records `runtime.confinement.failed` for the same class of
@@ -661,13 +966,34 @@ function resolvedWindowsFilesystemGrants(
  */
 // The launch's own error is what the caller sees: a sink that throws here reports its loss on the
 // body-free stderr channel and never replaces that error.
-function recordNativeConfinementFailure(sink: ServerLogSink, runId: string, error: unknown): void {
+function recordNativeConfinementFailure(
+  sink: ServerLogSink,
+  runId: string,
+  error: unknown,
+  runtimeFailure = false,
+): void {
   try {
     sink.write(
       activityLogEvent(
         RUNTIME_CONFINEMENT_FAILED_OPERATION,
-        { level: "error", correlationId: runId, errorKind: nativeConfinementErrorKind(error) },
-        { frames: keikoStackFrames(error), causeChain: causeChain(error) },
+        {
+          level: "error",
+          correlationId: runId,
+          errorKind: runtimeFailure ? "unavailable" : nativeConfinementErrorKind(error),
+        },
+        {
+          ...(runtimeFailure
+            ? {
+                launchPhase: "process-spawn" as const,
+                windowsRuntimeSpawn: windowsRuntimeSpawnReason(error),
+              }
+            : {}),
+          ...(error instanceof WindowsWorkspaceVolumeUnsupported
+            ? { launchPhase: "workspace-path" as const }
+            : {}),
+          frames: keikoStackFrames(error),
+          causeChain: causeChain(error),
+        },
       ),
     );
   } catch (sinkError) {
@@ -681,7 +1007,13 @@ function recordNativeConfinementFailure(sink: ServerLogSink, runId: string, erro
 
 function nativeConfinementErrorKind(error: unknown): ActivityLogErrorKind {
   if (!(error instanceof Error)) return "internal";
-  if (error.message === "runtime-gateway-confinement-drift") return "conflict";
+  if (error instanceof AbortDeadlineRaceError)
+    return error.reason === "timeout" ? "timeout" : "cancelled";
+  if (
+    error instanceof WindowsWorkspaceVolumeUnsupported ||
+    error.message === "runtime-gateway-confinement-drift"
+  )
+    return "conflict";
   if (error.message === GATEWAY_UNSUPPORTED_ON_HOST_REASON) return "unavailable";
   return error instanceof TypeError ? "validation-failed" : "internal";
 }
@@ -746,7 +1078,8 @@ function supportsWindowsRelayConfinement(options: ValidatedBackendOptions): bool
     options.identity.platform === "win32" &&
     options.identity.backend === "windows-job-object" &&
     options.identity.arch === "x64" &&
-    options.expectedHelperSha256 !== undefined
+    (options.expectedHelperSha256 !== undefined ||
+      options.windowsSupervisorUnavailable !== undefined)
   );
 }
 
@@ -932,8 +1265,9 @@ function spawnHelperCopy(
       discardRuntimeHelperCopy(executionCopy, runId);
     });
   try {
+    const options = nativeSpawnOptions(executionCopy.path);
     prepared?.beforeSpawn();
-    const child = spawnHelper(executionCopy.path, args, nativeSpawnOptions(executionCopy.path));
+    const child = spawnHelper(executionCopy.path, args, options);
     child.onExit(discard);
     child.onError(discard);
     return child;
@@ -1219,16 +1553,32 @@ export async function prepareVerifiedHelperExecutionCopy(
   }
 }
 
+function createHelperChild(
+  helperPath: string,
+  args: readonly string[],
+  options: NativeRuntimeHelperSpawnOptions,
+): ReturnType<typeof spawn> {
+  try {
+    const child = spawn(helperPath, args, {
+      ...options,
+      detached: false,
+      stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
+    });
+    requireCreatedChild(child);
+    return child;
+  } catch (error) {
+    if (windowsCreationUnavailable(error, "no-pid"))
+      throw new HelperNotCreated(Promise.resolve(error));
+    throw error;
+  }
+}
+
 function spawnNativeHelper(
   helperPath: string,
   args: readonly string[],
   options: NativeRuntimeHelperSpawnOptions,
 ): NativeRuntimeHelperProcess {
-  const child = spawn(helperPath, args, {
-    ...options,
-    detached: false,
-    stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
-  });
+  const child = createHelperChild(helperPath, args, options);
   const [stdin, stdout, stderr, controlInput, controlOutput] = child.stdio;
   if (
     !(stdin instanceof Writable) ||
@@ -1245,6 +1595,10 @@ function spawnNativeHelper(
     stderr,
     controlInput,
     controlOutput,
+    stopHelper: (): void => {
+      child.kill("SIGKILL");
+    },
+    pid: child.pid,
     failedToStart: child.pid === undefined,
     onExit: (listener): void => {
       child.once("exit", listener);

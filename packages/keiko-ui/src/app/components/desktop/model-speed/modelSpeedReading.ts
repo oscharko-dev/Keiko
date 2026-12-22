@@ -14,6 +14,8 @@ export interface ModelSpeedReading {
 }
 
 export interface ModelSpeedGaugeSnapshot {
+  /** Includes steps too short or too sparse to yield a sustained rate. */
+  readonly outputSeen: boolean;
   /** The reading coloured on the dial: the live scope's latest reading, else undefined. */
   readonly live: ModelSpeedReading | undefined;
   /** The last reading this window measured, shown in the details at rest. */
@@ -28,7 +30,10 @@ export interface ModelSpeedGaugeSnapshot {
 export const MODEL_SPEED_REST_DELAY_MS = 1_500;
 
 export interface ModelSpeedReadingStore {
+  readonly mount: () => void;
   readonly report: (scope: string, view: ModelSpeedView | undefined) => void;
+  /** Count-only evidence neither starts a meter nor replaces the last measured rate. */
+  readonly setOutputSeen: (seen: boolean) => void;
   /** A changed model: its predecessor's reading says nothing about it. */
   readonly reset: () => void;
   readonly subscribe: (listener: () => void) => () => void;
@@ -36,7 +41,7 @@ export interface ModelSpeedReadingStore {
   readonly dispose: () => void;
 }
 
-const EMPTY: ModelSpeedGaugeSnapshot = { live: undefined, last: undefined };
+const EMPTY: ModelSpeedGaugeSnapshot = { outputSeen: false, live: undefined, last: undefined };
 
 function readingOf(scope: string, view: ModelSpeedView): ModelSpeedReading | undefined {
   if (view.tokensPerSecond === undefined || view.level === undefined) return undefined;
@@ -68,12 +73,15 @@ interface StoreState {
 function nextSnapshot(
   state: StoreState,
   last: ModelSpeedReading | undefined,
+  outputSeen = state.snapshot.outputSeen,
 ): ModelSpeedGaugeSnapshot {
   const live = last !== undefined && last.scope === state.activeScope ? last : undefined;
   const current = state.snapshot;
-  return sameReading(current.live, live) && sameReading(current.last, last)
+  return current.outputSeen === outputSeen &&
+    sameReading(current.live, live) &&
+    sameReading(current.last, last)
     ? current
-    : { live, last };
+    : { outputSeen, live, last };
 }
 
 function createStoreCore(): {
@@ -115,6 +123,9 @@ function createStoreCore(): {
 export function createModelSpeedReadingStore(): ModelSpeedReadingStore {
   const { state, listeners, publish, cancelRest, rest } = createStoreCore();
   return {
+    mount: (): void => {
+      state.disposed = false;
+    },
     report: (scope, view): void => {
       // A child's cleanup reports after the window's own cleanup disposed the store.
       if (state.disposed) return;
@@ -124,7 +135,11 @@ export function createModelSpeedReadingStore(): ModelSpeedReadingStore {
       }
       cancelRest();
       state.activeScope = scope;
-      publish(nextSnapshot(state, readingOf(scope, view) ?? state.snapshot.last));
+      const outputSeen = state.snapshot.outputSeen || view.phase === "streaming";
+      publish(nextSnapshot(state, readingOf(scope, view) ?? state.snapshot.last, outputSeen));
+    },
+    setOutputSeen: (seen): void => {
+      if (!state.disposed) publish(nextSnapshot(state, state.snapshot.last, seen));
     },
     reset: (): void => {
       cancelRest();

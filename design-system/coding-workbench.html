@@ -286,14 +286,36 @@
           </p>
         </div>
         <p>
+          When a successful run has check results, the live status line names the latest result of
+          each check in that run. <b>Run finished. Tests: Not run</b> tells the person that the task
+          ended while a test request was blocked. A check interrupted before a verdict reads
+          <b>Incomplete</b>. Without current results from the server, the status reads
+          <b>Run finished</b>. Starting the next run clears the previous results.
+        </p>
+        <p>
           When the macOS process guard is unavailable, the run status shows a quiet information icon
           and the notice
           <b>
-            Process protection is unavailable. The macOS sandbox confines this run. Endpoint
-            Security cannot verify when the run's processes end.
+            The macOS sandbox confines this run. Keiko cannot independently verify when its
+            processes stop. No action is needed.
+          </b>
+          When Windows uses process tracking, the same icon shows
+          <b>
+            The Windows process supervisor is unavailable. Runs or checks without it use your
+            account’s file permissions and network access. Keiko tracks processes when Windows
+            allows it. If Windows blocks the supervisor, your IT team can review whether to allow
+            Keiko’s verified copy of keiko-runtime-supervisor.exe.
           </b>
           The notice follows the displayed run and waits while a new Start is pending. The run
           retains its own progress and Stop control.
+        </p>
+        <p>
+          When the runtime offers Build alone, the information panel names the agent and explains
+          the available tools above Details. The agent can edit files when the selected mode allows
+          it. Checks require a protected runner. The composer only shows an agent switch when there
+          is a choice. On Windows, Plan lets the agent inspect the project. Build permits file
+          changes and shell commands within the selected mode. On macOS the Plan description
+          explains the task and the selected permissions. Switching agents keeps those permissions.
         </p>
         <figure class="wb-run" aria-label="Specimen of a coding run transcript">
           <div class="wb-you"><small>You</small>Durations under 10 s should show one decimal.</div>
@@ -462,7 +484,17 @@
           Every call opens to what went in and what came out (owner decision 2026-11-30): a shell's
           command or any other tool's arguments as indented JSON, the result as its first and last
           lines with the lines between counted, and the error the tool returned. All of it is
-          untrusted workspace text: rendered as text, under the credential floor, never logged.
+          untrusted workspace text: rendered as text, under the credential floor, never logged. A
+          refused edit opens with the reason, including a failed read when known, and one next step.
+          A lost connection or an expired wait can leave the result unknown. Ask the person to check
+          the files before continuing. Distinguish this from a change that never started or a write
+          that Keiko restored. Only ask for a decision on an actual pending review.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          When a run ends, each window that still showed its approval, file change or build-file
+          trust request replaces the controls with a calm message saying that the request expired. A
+          cancelled or timed-out edit also suggests checking the files. A completed decision closes
+          quietly. Project trust stays independent of the run.
         </p>
       </section>
 
@@ -644,8 +676,106 @@
           binding after a temporary hold. A pending recovery points to Acknowledge recovery on the
           matching run, or opens Coding History when that run is elsewhere. Start and Retry wait for
           the binding to be verified again. A deliberate repository, branch or location choice goes
-          through the workspace guard while a hold is shown.
+          through the workspace guard while a hold is shown. When Start or Retry is refused, keep
+          the draft. Show the reported cause and next step as a quiet status even if a refresh has
+          replaced the refusal. Only mention another window when the server confirms it. After
+          acknowledgment, the status, run details and recovery card say “Recovery acknowledged” even
+          on reopening. Keep the guidance to check the last action when its outcome is unknown.
+          While Keiko checks an earlier Windows process after restart, show the check as a quiet
+          status and disable Acknowledge recovery. If the check ends without confirmation, enable
+          acknowledgment and explain that files may still change. Suggest checking Task Manager or
+          restarting Windows.
         </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          If a workspace switch from Coding History is refused, show the selected task title and
+          saved conversation read-only, starting at its newest message. A calm notice explains why.
+          Try again requests the switch, Coding History opens the task list and Back to Workbench
+          returns to the current workspace. Hide the composer, task and run actions, file links and
+          interactive tool details until the workspace opens.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          When a connected Workbench cannot read its model source or catalog, Refresh models appears
+          beside the error. It rereads availability and keeps the draft for the person to start.
+          Reconnecting the browser checks each open Workbench's run status again. A failed
+          run-status read offers Retry status check in the affected window. It reads the current run
+          again without sending the task or repeating a Stop request. A recovery Retry needs a
+          current run status. Check tool calling shows progress for an explicit check and keeps the
+          draft. If Keiko cannot fully undo an edit, the first failure stops the run and asks the
+          person to review the workspace before continuing. The message explains that Keiko could
+          not safely apply an edit. A check that could not start keeps its own status. Say that
+          edits are preserved and offer a manual check if permitted. Name an operating system only
+          when the run identifies it.
+        </p>
+        <figure class="wb-run" aria-label="Browser session check and keyboard focus">
+          <figcaption>
+            <b>Browser session check failed</b>. After the automatic checks end, show one quiet
+            status and a button. In this example the check stays unavailable. Try the button with
+            Enter or Space to return to the draft.
+          </figcaption>
+          <div class="wb-wait" style="flex-wrap: wrap">
+            <output>Keiko could not check this browser session.</output>
+            <button type="button" class="c-btn c-btn--sm" id="wb-check-session">
+              Check browser session again
+            </button>
+          </div>
+          <label for="wb-check-draft">Task instructions</label>
+          <textarea id="wb-check-draft" class="c-field c-field--area">
+Review the parser tests.</textarea>
+          <div class="wb-wait" style="flex-wrap: wrap">
+            <button type="button" class="c-btn" id="wb-start-example" aria-disabled="true">
+              Start coding run
+            </button>
+            <output id="wb-start-reason" hidden>Keiko could not check this browser session.</output>
+          </div>
+        </figure>
+        <script>
+          document.getElementById("wb-check-session").addEventListener("click", () => {
+            document.getElementById("wb-check-draft").focus();
+          });
+          document.getElementById("wb-start-example").addEventListener("click", (event) => {
+            document.getElementById("wb-start-reason").hidden = false;
+            event.currentTarget.setAttribute("aria-describedby", "wb-start-reason");
+          });
+        </script>
+        <div class="wb-rules" style="margin-top: var(--space-5)">
+          <div class="card">
+            <h3>While Start is unavailable</h3>
+            <ul>
+              <li>
+                Keep Start keyboard reachable. When the person tries to send, explain the reason
+                beside the composer and connect it with <code>aria-describedby</code>. Say “still
+                checking” only for a pending read, such as “Keiko is still checking the current run
+                state.”
+              </li>
+              <li>
+                When a read fails, name the failed check and its retry action. If the browser is
+                unpaired, tell the person to open Keiko through the launcher.
+              </li>
+              <li>
+                A missing model or workspace gets a setup hint. A model gateway that cannot be
+                reached points to Settings &gt; Models.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Once the cause is known</h3>
+            <ul>
+              <li>
+                Name the workspace condition or the operation holding it. A run waiting for input
+                says “The current Coding run waits for your decision. Answer its request first.”
+              </li>
+              <li>
+                For an interrupted run, name the action that releases it. “The last Coding run was
+                interrupted. Choose ‘Acknowledge recovery’ first.”
+              </li>
+              <li>
+                Refresh models, Check browser session again and Check tool calling return focus to
+                this window’s draft before the control disappears. Keep the text and never send it
+                automatically.
+              </li>
+            </ul>
+          </div>
+        </div>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           Retry names the mode it requests and shows the previous run's retained connector choices,
           including Jira administration. Start a new task to choose other access. If Keiko cannot
@@ -675,6 +805,12 @@
           stay. Before that acknowledgment it directs the reader to Coding History. The visible
           explanation uses an info icon and body-small text on the secondary surface. A single
           standing status outside the scrollable activity log announces the explanation.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          If Keiko cannot load a saved session to continue or fork a task, the run failure gives the
+          observed reason. The session was unavailable, loading took too long, or the response was
+          incomplete, invalid or too large. The message suggests trying the task again, or starting
+          a new task if the response was too large.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           While #4846 hides memory, omit this disclosure and all related notices. If re-enabled, the
@@ -751,6 +887,11 @@
             switch follows its Settings eligibility for this runtime. Ineligible servers show the
             Settings change needed. A server already picked stays visible and can be removed. New
             picks wait for the current Settings read. A failed read offers Load again.
+          </p>
+          <p>
+            When the Windows Workbench offers Knowledge Pods alone, the menu keeps the Knowledge
+            switches and hides the Jira and GitHub pickers. The run can read only the selected
+            Knowledge Pods. Selecting a Pod leaves every configured MCP server switch as it was.
           </p>
           <p>
             Chat and Coding Workbench keep the last Jira rows visible while the list reloads. A

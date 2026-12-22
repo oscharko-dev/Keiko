@@ -991,6 +991,29 @@ projection retains these closed fields on the existing Activity Log timeline.
 
 ## Coding Workbench and coding runtime
 
+- `editor.agent.changeset-cleanup` records a pending alias when a refused Windows replacement
+  leaves its staging link locked. It also follows a committed patch when the writer used the
+  checked rename fallback, could not remove a retained original, recovered a prior original
+  or failed to update a receipt. It records `pendingCount`, `recoveredCount` and `storeFailureCount` under
+  the run correlation. When present, `renameFallbackCount` counts changed files that needed a
+  rename because hard links were unavailable. The Windows same-name sharing check and normal
+  replacing rename do not increment this count. This alone is informational. A warning carries
+  the first error's frames and cause classes. No staging name,
+  source path, receipt or content enters the log. This cleanup does not change the edit result.
+- `coding-runtime.editor-mutation.settled` records `rollback-incomplete` for the exact review
+  lease. `coding-runtime.edit.refused` and `coding-runtime.run.refusal-escalated` record the first
+  such failure as `EDIT_ROLLBACK_INCOMPLETE` with an escalation bound of one.
+
+During a resume or fork, `coding-runtime.session-continuity` identifies a failed session list
+or message read with `phase`, `elapsedMs`, `errorClass`, `readFailure`, the closed `transportCode`
+when present and `httpStatus` only if that page returned headers. The elapsed time covers that
+page attempt, including its body. A `retrying` line identifies the transient failure that led
+to the one repeat allowed across both reads. The same startup and request deadlines apply.
+The `coding-runtime.operation.refused` line carries `reason` set to `session-read-failed`
+and the specific `readFailure`.
+The run correlation joins these lines to readiness and settlement. Neither the exception text
+nor request or response content is recorded.
+
 `client.coding-run.restored` records, once per distinct restoration, how the Workbench rebuilt a
 settled coding run's conversation from Coding History after a reload, under the run's own id (the
 correlation its `coding-runtime.history` lines carry). The timeline carries the newest messages the
@@ -1195,9 +1218,13 @@ manifests without root rows that an upgrade from a schema below 15 left behind. 
 ledger at server startup, under that run's diagnostic correlation. The run reports `recovery-required`
 including when its previous Workbench falls above the current configured limit. Fields are
 `runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
-when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
+when an earlier start did) and `acknowledged`. An interrupted plain Windows run adds an outcome
+under the same correlation with `windowsCleanupReason`. Only `absent`, `rebooted` and `stopped`
+complete the check. Missing or mismatched identity, ambiguity, an unavailable process list
+and an unconfirmed stop require a warning before acknowledgment. No PID, creation time, boot
+time or command output is logged. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
-`blockedBy` (`run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
+`blockedBy` (`run-starting`, `run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
 the slot. A removal refused by a pending admission or a ledger run writes the same line under the
 removal request's correlation id beside `project.removal` with `refused-run-active` (#4667).
 The run id and closed cause are available when the blocking run's Workbench is retired.
@@ -1205,13 +1232,18 @@ The run id and closed cause are available when the blocking run's Workbench is r
 `coding-runtime.run.started` records `bindingDigest` and `workspaceDigest` under the run's correlation.
 These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
 lifecycle can be selected by the run's correlation in `keiko support analyze`.
-A start or retry that releases an acknowledged recovery names it in this operation as
+A refused Start or Retry with an active run conflict records its closed cause in
+`coding-runtime.operation.refused` as `slotHold`. The client receives the same cause. Recovery
+acknowledgement itself releases the durable slot at the logged revision. A
+`coding-runtime.run.recovery-acknowledged` event with `restored` set to true records the one-time
+release of a legacy confirmation on restart. The operator already confirmed it earlier. A start or retry
+that still releases a legacy open confirmation names it in this operation as
 `releasedRecoveryRunId`. When a continuation also releases a different acknowledged recovery in
 its destination Workbench, the same operation records `releasedSlotRecoveryRunId`. Both releases
 commit with the successor. The task recovery is also the run's `predecessorRunId` (reason
 `acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
 recovery's whole predecessor chain is that task. A start of another task or in another repository
-releases the slot without lineage; the recovery's issue is re-attached only in its own task, and a
+continues without lineage. The recovery's issue is re-attached only in its own task, and a
 start naming another issue is neither refused nor bound by it. A start whose first row cannot be
 written is refused as `runtime-failed` with a `coding-runtime.start` diagnostic (`stage=start:reason=snapshot-create`)
 under the run's correlation id. If authority was already minted, the host calls `manager.stop`
@@ -1237,10 +1269,13 @@ a start can report `active-run-conflict` and record `coding-runtime.start` with
 `run-active` until that predecessor is acknowledged, including when its old Workbench is closed.
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
-tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, `graceful-failed`,
+tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
+`graceful-timed-out`, `graceful-failed`,
 `forced`, `force-failed`, `recovery-required`, `recovery-mark-failed`), the closed `outcome`
-(`escalated`, `reaped`, `unproven`, `failed`) and `durationMs`; a failing step adds `frames` and
-`causeChain`. A run that needs recovery therefore names the step that left its tree unproven
+(`escalated`, `reaped`, `root-only`, `unproven`, `failed`) and `durationMs`. A failing step adds `frames` and
+`causeChain`. For `control-write-failed`, duration starts at the most recent control write. The
+helper can still confirm a clean stop through its separate reply pipe and successful exit.
+A run that needs recovery therefore names the step that left its tree unproven
 (#4491).
 
 A run ended by its native resource policy carries `native-memory-bound`, `native-process-bound`,
@@ -1368,10 +1403,12 @@ and a changeset received for review (`fileCount`). It also records a history tas
 repository or workspace that was not activated (`history-repository-switched`,
 `history-workspace-switched`; #4118), a window that kept the task picked from Coding History or
 a new task instead of following a settled run of another task (`history-run-held`, once per pick;
-#4271), a run that needed recovery left with New task (`recovery-left`, once per departure; F30), the starting repository of a window without a stored one, decided only after the
+#4271), a task shown read-only after its workspace switch was refused (`history-preview-opened`,
+under the task read's correlation ID, without task or workspace details, #4944),
+a run that needed recovery left with New task (`recovery-left`, once per departure; F30), the starting repository of a window without a stored one, decided only after the
 task-workspace state answered (`repository-seeded` from the shell's project or
 `repository-seed-skipped` for an active task binding, once per window; #4271; `repository-returned` when the Git window hands a just-added folder back to the window that asked for it, #4371; `repository-reconnected` when choosing a repository whose folder changed reconnected and selected it in one step, U-44), a workspace activation the Workbench requests on its own
-(`runtime-readiness-retry` with the closed `readinessRetryOutcome` `started`, `recovered` or `exhausted` and the `attempt` count, under one correlation id per failure streak: a failed runtime readiness read is read again after 2 s, 8 s and 30 s, and a readiness answer anchored to a live run is read again once that run is no longer active; U-37), (`workspace-activation-requested` with the closed `activationTrigger` `window-selection`, `window-pinned`, `shell-seed` or `active-follow`, under the request's correlation; U-3. A Workbench window that only followed the active workspace and itself started or continued a run pins the repository that run works in (`repositoryPinned` in its persisted configuration, kept across a reload; layouts saved without it still load), so after the run it stays on that repository instead of following the active workspace again until an explicit selection replaces it. A pin is not a selection: it holds only while it is the active repository or none is active, and once another window moves the active workspace elsewhere the window follows it instead of binding its pin back. A window never pins the run of another window; a window never binds anything while its run state is unread, and the shell's seed never overrides an active workspace. A server selection of the workspace that is already active logs `task-workspace.lifecycle` `activate` with the outcome `unchanged` and ends no undo window) and a refused editor
+(`start-blocked` with the closed `startBlocker` when a person sends a task and Start is withheld, once per try: the condition that withholds Start, for example `source-unverified` for a lapsed or missing tool-calling proof, `run-recovery` or `workspace-unhealthy`; a `…-checking` value means a read or check is still open, a `…-read-failed` value that the read ended in a failure. The composer names the same condition, or the alert or setup step that explains it; `unclassified` means Start was off with no condition to name and is a defect; #4630), (`run-read-superseded`, under the ended Start's or Retry's request ID: a run status read was still bound to that request when it was refused, cancelled or answered, so its answer was dropped and the run is read once more; #4630), (`runtime-readiness-retry` with the closed `readinessRetryOutcome` `started`, `recovered` or `exhausted` and the `attempt` count, under one correlation id per failure streak: a failed runtime readiness read is read again after 2 s, 8 s and 30 s, and a readiness answer anchored to a live run is read again once that run is no longer active; U-37. Pairing reads use the same schedule. Each failure leaves a diagnostic line. After the last attempt, `pairing-failed` identifies the need for a manual browser session recheck (#4630)), (`workspace-activation-requested` with the closed `activationTrigger` `window-selection`, `window-pinned`, `shell-seed` or `active-follow`, under the request's correlation; U-3. A Workbench window that only followed the active workspace and itself started or continued a run pins the repository that run works in (`repositoryPinned` in its persisted configuration, kept across a reload; layouts saved without it still load), so after the run it stays on that repository instead of following the active workspace again until an explicit selection replaces it. A pin is not a selection: it holds only while it is the active repository or none is active, and once another window moves the active workspace elsewhere the window follows it instead of binding its pin back. A window never pins the run of another window; a window never binds anything while its run state is unread, and the shell's seed never overrides an active workspace. A server selection of the workspace that is already active logs `task-workspace.lifecycle` `activate` with the outcome `unchanged` and ends no undo window) and a refused editor
 bridge registration
 (`bridge-registration-refused` with the closed `refusal` `root-boundary` or `lease`, under the
 refused request's correlation and the run as parent; #4117) and a diff that switched to the
@@ -1517,6 +1554,17 @@ as `loopback-unavailable`, `secure-read-unavailable`, or `gateway-service-unqual
 read and failed. A refused approval always falls back to the compiled pin. Approvals carry no
 expiry; withdrawing one means removing its key in a Keiko release.
 
+For Workbench reads without the optional reader, a routine `server.diagnostic.observation`
+records `coding-runtime.workspace-read` and the source `secure-workspace-text-read.contained`.
+`ReaderMissing` or `ReaderPolicyRefused` is the discovery decision. On Windows, `ReaderMissing`
+can also record a confirmed missing executable after discovery. `ReaderLaunchRefused` means
+the operating system refused to create the process and point-of-use verification still passed.
+`ReaderInterrupted` means the Windows reader ended abnormally without a reply, neither reply stream
+reported an error and the reader passed a fresh integrity check.
+The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt. The governed
+read records its own result after revalidating the live run. Neither reports the
+file contents, path or operating system error text.
+
 ## Parallel Chats and Coding Workbenches (2026-12-12)
 
 A refused further Chat or Coding Workbench window is recorded as the client stage `chat window
@@ -1624,6 +1672,61 @@ appear under the command run's or the workflow run's correlation id, exactly as 
 do.
 
 ## Confined Windows verification steps and the step Node.js
+
+`editor.verification.windows-step-refused` records a warning with the closed refusal code
+and launch phase. Code zero with `before-launch` records refusal to start the supervisor
+or loss of the supervisor before START. A reply or a missing acknowledgement from a running
+supervisor never authorizes switching to the host. A launch probe that ran without a valid
+answer leaves the isolated backend selected. `editor.verification.workspace` records
+`probe-failed`, `probe-timeout` or `probe-mismatch` on that correlation.
+
+`editor.verification.windows-step-toolchain-roots` records `omittedCount` when the launcher
+leaves out admitted toolchain directories or narrows the grants after an access refusal.
+The count carries no directory names, paths or environment variables. A refusal still has
+its own warning on the same correlation. Retrying with narrower grants requires confirmed
+removal of every drive mapping, including stranded letters.
+
+`runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
+The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
+creation after preparation records `spawn-refused`. The lane event carries digests only for
+the native images actually verified.
+`runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
+were tracked and how many successfully signalled descendants disappeared from the final table.
+A final list still containing the original root or any observed descendant leaves the outcome
+unproven. The informational `root-only` outcome confirms the plain Windows child exited.
+The field `rootOnlyReason` distinguishes `table-denied`, when policy denied every reader launch
+or WMI query, from `early-exit`, when the child exited before identification and every snapshot
+omitted both its PID and any possible child. The state of unobserved
+descendants is unknown.
+Only `proven` confirms complete cleanup of the observed tree.
+
+`runtime.confinement.job-reconciled` records the cleanup check after a Windows supervisor
+exits and its control channel drains without a receipt. The `helper` source checks the original
+job only after LAUNCHED. An existing job is terminated and checked for zero active processes.
+The `process-table` source checks the observed family when the verifier cannot start, exits
+without a receipt, or no launch acknowledgment bound the job name. The `proven` outcome
+requires native proof or a fully observed family that has disappeared. The `root-only`
+outcome records the supervisor's exit when the final list excludes every known and possible
+child but the launch or family was never established. An unreadable final table, a surviving
+candidate or damaged verifier evidence leaves the check `unproven`. Only the original
+supervisor's reap receipt supplies the runtime exit code.
+
+`editor.runtime-changeset.denied` records the closed reason for refusing a runtime mutation,
+including a missing or inconsistent run binding. It uses the run correlation when valid. The
+diagnostic for a thrown lease or workspace error retains its error classes and source frames.
+Neither line includes the workspace identity, file name, exception message or patch.
+The matching `coding-runtime.edit.refused` line carries a closed cause for the tool and the
+timeline. A failed review, missing permission, changed workspace, busy writer, failed validation,
+rolled-back write and incomplete rollback have distinct reasons. A failed session lookup adds
+`stage` = `session-list` alongside the original client reason and error kind. The edit was never
+submitted. A missing result after dispatch tells the caller to check the files before continuing.
+Only historical events use `EDIT_MUTATION_FAILED`.
+
+For a changeset write failure, the server diagnostic for `editor.agent.commitChangeset` uses the
+authority run correlation when available. Its cause chain contains error classes only. The
+operator message distinguishes incomplete rollback. The model gateway outcome records output
+volume. Live speed samples contain only the run identifier, optional turn identifier, step and
+character count on the paired channel. A slow client can miss samples.
 
 `editor.verification.windows-step-supervisor` records, once per resolution of a verification run's
 Windows step backend (#4496, #4492; ADR-0043 D21), the supervisor's closed `outcome`, the count of

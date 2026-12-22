@@ -1,3 +1,14 @@
+import {
+  isWorkspaceRootDigest,
+  type ProjectedWorkspaceId,
+  type WorkspaceRootDigest,
+  type WorkspaceRootPath,
+} from "./runtimeIdentifiers.js";
+import { editCause } from "../editor/runtimeChangesetDenialEvidence.js";
+import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
+import { runtimeEditIdentity } from "./runtimeEditIdentity.js";
+import { isProjectedWorkspaceId } from "./runtimeAuthorityProjection.js";
+import { ROLLBACK_INCOMPLETE_MESSAGE } from "../editor/changesetWriteFailure.js";
 import { createHash } from "node:crypto";
 import type {
   CodingWorkbenchRuntimeFailureCode,
@@ -5,7 +16,11 @@ import type {
   EditorAgentChangeset,
   EditorAgentGovernedAuthorityReference,
 } from "@oscharko-dev/keiko-contracts";
-import { EDITOR_AGENT_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
+import {
+  EDITOR_AGENT_CONFLICT_CODES,
+  EDITOR_AGENT_FAILURE_CODES,
+  EDITOR_AGENT_SCHEMA_VERSION,
+} from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 import { DEFAULT_SANDBOX_POLICY } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { isCodingSafeActivityPresentationPath } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import {
@@ -14,7 +29,7 @@ import {
   type ActivityLogErrorKind,
   type ActivityLogFields,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import type { EditorAgentHttpClient } from "@oscharko-dev/keiko-tools";
+import type { EditorAgentClientError, EditorAgentHttpClient } from "@oscharko-dev/keiko-tools";
 import {
   detectWorkspaceAt,
   discoverWorkspacePaths,
@@ -31,6 +46,7 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 
 import {
   contentFreeErrorClass,
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
   emitServerDiagnostic,
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
@@ -45,6 +61,7 @@ import {
   EDIT_PREPARE_ERROR_KINDS,
   EDIT_READ_REASONS,
   type CodingToolMutationGuard,
+  type CodingToolProducerBinding as RuntimeProducerBinding,
   type EditPrepareCause,
   type MaterializedPatchCharge,
 } from "./codingToolFacadePorts.js";
@@ -132,15 +149,17 @@ type EditOutcome =
       readonly reasonCode?: string | undefined;
       readonly message?: string | undefined;
       readonly prepareCause?: EditPrepareCause | undefined;
+      readonly stage?: "session-list";
       readonly readReason?: GovernedWorkspaceReadFailure | undefined;
       readonly affectedRelativePath?: string | undefined;
+      readonly windowsSharingPath?: string | undefined;
     };
 
 // NO_ACTIVE_SESSION means the bounded wait for a live Workbench editor bridge
 // (bindLiveEditorSession) never found one for this run's workspace — the model's edit was refused
 // before it ever reached the editor route, so nothing was attempted against the tree.
 export const NO_ACTIVE_SESSION_MESSAGE =
-  "no Coding Workbench is connected for this workspace; keep the Workbench open and retry";
+  "No Workbench is connected for this run. Ask the user to reopen this task and keep it open.";
 const NO_ACTIVE_SESSION_DETAIL = { message: NO_ACTIVE_SESSION_MESSAGE } as const;
 
 type EditorAgentActionClient = Pick<EditorAgentHttpClient, "action"> &
@@ -243,18 +262,10 @@ interface EditorActionContext {
   readonly sessionId: string;
   readonly authorityRef: EditorAgentGovernedAuthorityReference;
   readonly origin: "agent";
-  readonly workspaceRoot?: string | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly workspaceRootDigest?: string | undefined;
+  readonly workspaceRoot?: WorkspaceRootPath | undefined;
+  readonly workspaceId?: ProjectedWorkspaceId | undefined;
+  readonly workspaceRootDigest?: WorkspaceRootDigest | undefined;
   readonly expiresAt?: string | undefined;
-}
-
-interface RuntimeProducerBinding {
-  readonly runId: string;
-  readonly envelopeDigest: string;
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
-  readonly expiresAt: string;
 }
 
 /**
@@ -1128,7 +1139,7 @@ const CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION = defineActivityLogOperat
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["succeeded", "failed", "cancelled", "rejected"],
+      values: ["succeeded", "failed", "cancelled", "rejected", "rollback-incomplete"],
     },
     actionKind: {
       type: "string",
@@ -1158,7 +1169,7 @@ const CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION = defineActivityLogOperat
 // failure — a stale base (CONTENT_HASH_MISMATCH), a policy denial, an invalid patch, no live
 // Workbench. It rode the failure diagnostic at level error with errorKind internal, which also
 // opened a support incident for every stale edit. The reason is the closed code the model receives;
-// a client error's own code is free text, so it is recorded only as EDIT_CLIENT_ERROR. The first two
+// the editor client's free-text code is mapped to a closed reason before logging. The first two
 // groups are the editor-agent conflict and failure codes; the op catalog needs them as literals, and
 // a test pins that every contract code is listed.
 const EDIT_REFUSAL_REASONS = [
@@ -1183,7 +1194,25 @@ const EDIT_REFUSAL_REASONS = [
   "MUTATION_IN_FLIGHT",
   "EDIT_PREPARE_FAILED",
   "WORKSPACE_ACCESS_LOST",
-  "EDIT_MUTATION_FAILED",
+  "EDIT_IDENTITY_MISMATCH",
+  "EDIT_LEASE_REFUSED",
+  "EDIT_WORKSPACE_UNAVAILABLE",
+  "EDIT_OUTSIDE_WORKSPACE",
+  "EDIT_REVIEW_REQUIRED",
+  "EDIT_WRITE_BUSY",
+  "EDIT_VALIDATION_FAILED",
+  "EDIT_WRITE_NOT_APPLIED",
+  "EDIT_LEASE_ROLLED_BACK",
+  "EDIT_CANCELLED_ROLLED_BACK",
+  "EDIT_WRITE_ROLLED_BACK",
+  "EDIT_COMMIT_FAILED",
+  "EDIT_RESULT_UNAVAILABLE",
+  "EDIT_REVIEW_FAILED",
+  "EDIT_TRANSPORT_ERROR",
+  "TRANSPORT_FAILURE",
+  "RESPONSE_TOO_LARGE",
+  "REDIRECT_BLOCKED",
+  "EDIT_ROLLBACK_INCOMPLETE",
   "CHANGE_REJECTED",
   "EDIT_CLIENT_ERROR",
   "UNCLASSIFIED",
@@ -1224,6 +1253,12 @@ const CODING_RUNTIME_EDIT_REFUSED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: [...EDIT_PREPARE_CAUSES],
+    },
+    stage: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["session-list"],
     },
     // The closed reason of the governed read a materialization could not complete (#3873 review).
     readReason: CODING_RUNTIME_WORKSPACE_READ_REASON_FIELD,
@@ -1272,7 +1307,25 @@ const EDIT_REFUSAL_ERROR_KINDS: Readonly<Record<EditRefusalReason, ActivityLogEr
   WORKSPACE_ACCESS_LOST: "authority-denied",
   TIMED_OUT: "timeout",
   CANCELLED: "cancelled",
-  EDIT_MUTATION_FAILED: "internal",
+  EDIT_IDENTITY_MISMATCH: "authority-denied",
+  EDIT_LEASE_REFUSED: "authority-denied",
+  EDIT_WORKSPACE_UNAVAILABLE: "unavailable",
+  EDIT_OUTSIDE_WORKSPACE: "authority-denied",
+  EDIT_REVIEW_REQUIRED: "authority-denied",
+  EDIT_WRITE_BUSY: "conflict",
+  EDIT_VALIDATION_FAILED: "validation-failed",
+  EDIT_WRITE_NOT_APPLIED: "internal",
+  EDIT_LEASE_ROLLED_BACK: "authority-denied",
+  EDIT_CANCELLED_ROLLED_BACK: "cancelled",
+  EDIT_WRITE_ROLLED_BACK: "internal",
+  EDIT_COMMIT_FAILED: "internal",
+  EDIT_RESULT_UNAVAILABLE: "unavailable",
+  EDIT_REVIEW_FAILED: "internal",
+  EDIT_TRANSPORT_ERROR: "unavailable",
+  TRANSPORT_FAILURE: "unavailable",
+  RESPONSE_TOO_LARGE: "unavailable",
+  REDIRECT_BLOCKED: "authority-denied",
+  EDIT_ROLLBACK_INCOMPLETE: "internal",
   UNCLASSIFIED: "unknown",
 };
 
@@ -1747,17 +1800,24 @@ async function bindPreparedEdit(
   correlationId: string,
   evidence: EditFormEvidence,
 ): Promise<{ readonly action: EditorAgentAction } | { readonly refused: EditOutcome }> {
-  const action = await bindLiveEditorSession(
-    deps.editorAgentClient,
-    prepared.action,
-    prepared.workspaceRoot,
-    prepared.signal,
-  );
-  if (action === undefined) {
+  let bound: EditorSessionBinding;
+  try {
+    bound = await bindLiveEditorSession(
+      deps.editorAgentClient,
+      prepared.action,
+      prepared.workspaceRoot,
+      prepared.signal,
+    );
+  } catch (error) {
+    emitEditFailureDiagnostic(deps.diagnostics, correlationId, error, "browser");
+    bound = sessionListFailure(prepared.signal, "EDIT_TRANSPORT_ERROR");
+  }
+  if ("refused" in bound) {
     discardMutationLease(deps, prepared.leaseRequest);
     return {
-      refused: editRefused(deps, correlationId, "NO_ACTIVE_SESSION", {
-        ...NO_ACTIVE_SESSION_DETAIL,
+      refused: editRefused(deps, correlationId, bound.refused, {
+        ...(bound.refused === "NO_ACTIVE_SESSION" ? NO_ACTIVE_SESSION_DETAIL : {}),
+        ...(bound.stage === undefined ? {} : { stage: bound.stage }),
         ...evidence,
       }),
     };
@@ -1766,7 +1826,7 @@ async function bindPreparedEdit(
     discardMutationLease(deps, prepared.leaseRequest);
     return { refused: editRefused(deps, correlationId, "WORKSPACE_ACCESS_LOST", evidence) };
   }
-  return { action };
+  return bound;
 }
 
 async function executeMaterializedEdit(
@@ -1783,25 +1843,37 @@ async function executeMaterializedEdit(
     });
   }
   const correlationId = editCorrelationId(prepared.action);
+  const serverInput = serverPreparedEditInput(prepared);
+  const apply = deps.serverRuntimeChangeset;
+  const server = apply !== undefined && serverInput !== undefined;
+  const dispatch: EditFormEvidence = { ...evidence, executionPath: server ? "server" : "browser" };
   try {
-    const serverInput = serverPreparedEditInput(prepared);
-    if (deps.serverRuntimeChangeset !== undefined && serverInput !== undefined) {
+    const committed = mutationGuard.onEditCommitted;
+    if (server)
       return await executeServerPreparedEdit(
         deps,
-        deps.serverRuntimeChangeset,
+        apply,
         serverInput,
         correlationId,
-        { ...evidence, executionPath: "server" },
+        dispatch,
+        committed,
       );
-    }
-    return await executeBrowserPreparedEdit(deps, prepared, correlationId, {
-      ...evidence,
-      executionPath: "browser",
-    });
+    return await executeBrowserPreparedEdit(deps, prepared, correlationId, dispatch, committed);
   } catch (error) {
     discardMutationLease(deps, prepared.leaseRequest);
-    emitEditFailureDiagnostic(deps.diagnostics, correlationId, error);
-    return { status: "failed", reasonCode: "EDIT_TRANSPORT_ERROR" };
+    emitEditFailureDiagnostic(
+      deps.diagnostics,
+      correlationId,
+      error,
+      server ? "server" : "browser",
+    );
+    const failure = server ? "EDIT_RESULT_UNAVAILABLE" : "EDIT_TRANSPORT_ERROR";
+    return editRefused(
+      deps,
+      correlationId,
+      prepared.signal.aborted ? "CANCELLED" : failure,
+      dispatch,
+    );
   }
 }
 
@@ -1820,23 +1892,74 @@ function serverPreparedEditInput(prepared: PreparedEdit): RuntimeChangesetApplyI
   };
 }
 
+// Only the coordinator can attest that this exact lease was claimed and committed. Observe its
+// receipt immediately, even when the caller has stopped waiting for the action response.
+function editCompletion(
+  deps: CodingToolReadEditPortDeps,
+  { leaseRequest, signal }: Pick<PreparedEdit, "leaseRequest" | "signal">,
+  committed: CodingToolMutationGuard["onEditCommitted"],
+): Promise<CodingRuntimeMutationOutcome> | undefined {
+  if (!leaseRequest) return undefined;
+  const completion = deps.mutationLeaseCoordinator?.waitForMutation(leaseRequest, signal, "effect");
+  if (!committed) return completion;
+  return completion?.then((outcome) => {
+    if (outcome === "succeeded") committed();
+    return outcome;
+  });
+}
+
 async function executeBrowserPreparedEdit(
   deps: CodingToolReadEditPortDeps,
   prepared: PreparedEdit,
   correlationId: string,
   evidence: EditFormEvidence,
+  committed: CodingToolMutationGuard["onEditCommitted"],
 ): Promise<EditOutcome> {
   const bound = await bindPreparedEdit(deps, prepared, correlationId, evidence);
   if ("refused" in bound) return bound.refused;
-  // Capture before dispatch: an automatic editor apply may settle before its HTTP response.
-  const completion =
-    prepared.leaseRequest === undefined
-      ? undefined
-      : deps.mutationLeaseCoordinator?.waitForMutation(prepared.leaseRequest, prepared.signal);
-  const result = await deps.editorAgentClient.action(bound.action, prepared.signal);
-  if (result.ok && editorStatusCompleted(result.value.result.status))
+  const completion = editCompletion(deps, prepared, committed);
+  let result: Awaited<ReturnType<EditorAgentActionClient["action"]>> | undefined;
+  try {
+    result = await deps.editorAgentClient.action(bound.action, prepared.signal);
+  } catch (error) {
+    emitEditFailureDiagnostic(deps.diagnostics, correlationId, error, "browser");
+  }
+  if (result?.ok && editorStatusCompleted(result.value.result.status))
     return completedEdit(deps, correlationId, completion, evidence);
-  discardMutationLease(deps, prepared.leaseRequest);
+  return unconfirmedEdit(deps, { prepared, correlationId, evidence, completion, result });
+}
+
+function unconfirmedEdit(
+  deps: CodingToolReadEditPortDeps,
+  {
+    prepared,
+    correlationId,
+    evidence,
+    completion,
+    result,
+  }: {
+    readonly prepared: PreparedEdit;
+    readonly correlationId: string;
+    readonly evidence: EditFormEvidence;
+    readonly completion: Promise<CodingRuntimeMutationOutcome> | undefined;
+    readonly result: Awaited<ReturnType<EditorAgentActionClient["action"]>> | undefined;
+  },
+): EditOutcome | Promise<EditOutcome> {
+  // A lost response can race a completed approval or an in-progress commit.
+  // Only an unanswered, unclaimed review can be withdrawn at this point.
+  if (
+    prepared.leaseRequest &&
+    completion &&
+    !deps.mutationLeaseCoordinator?.discard(prepared.leaseRequest, "submitted")
+  )
+    return completedEdit(deps, correlationId, completion, evidence);
+  if (!result)
+    return editRefused(
+      deps,
+      correlationId,
+      prepared.signal.aborted ? "CANCELLED" : "EDIT_TRANSPORT_ERROR",
+      evidence,
+    );
   return editRefused(deps, correlationId, editFailureReasonCode(result), {
     ...editFailureDetail(result),
     ...evidence,
@@ -1849,36 +1972,47 @@ async function executeServerPreparedEdit(
   input: RuntimeChangesetApplyInput,
   correlationId: string,
   evidence: EditFormEvidence,
+  committed: CodingToolMutationGuard["onEditCommitted"],
 ): Promise<EditOutcome> {
-  const completion = deps.mutationLeaseCoordinator?.waitForMutation(
-    input.leaseRequest,
-    input.signal,
-  );
+  const completion = editCompletion(deps, input, committed);
   const result = await apply(input);
   if (result.status === "succeeded")
     return completedEdit(deps, correlationId, completion, evidence);
   discardMutationLease(deps, input.leaseRequest);
-  if (input.signal.aborted) return editRefused(deps, correlationId, "CANCELLED", evidence);
-  return editRefused(
-    deps,
-    correlationId,
-    result.conflict?.code ?? result.failure?.code ?? "EDIT_MUTATION_FAILED",
-    {
-      ...(result.message === undefined ? {} : { message: result.message }),
-      ...evidence,
-    },
-  );
+  return editRefused(deps, correlationId, serverEditFailure(result, input.signal), {
+    windowsSharingPath: editCause(result)?.windowsSharingPath,
+    ...(result.message === undefined ? {} : { message: result.message }),
+    ...evidence,
+  });
+}
+
+function serverEditFailure(
+  result: Awaited<ReturnType<RuntimeChangesetApplyPort>>,
+  signal: AbortSignal,
+): string {
+  const cause = editCause(result);
+  if (cause) return cause.refused;
+  if (result.message === ROLLBACK_INCOMPLETE_MESSAGE) return "EDIT_ROLLBACK_INCOMPLETE";
+  if (signal.aborted) return "CANCELLED";
+  return result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE";
+}
+
+function settlementFailure(outcome: CodingRuntimeMutationOutcome): ActivityLogErrorKind {
+  if (typeof outcome === "object")
+    return EDIT_REFUSAL_ERROR_KINDS[editRefusalReason(outcome.refused)];
+  return outcome === "cancelled" ? "cancelled" : "internal";
 }
 
 // A change applied or rejected in its review is the human's decision, logged as such; a cancelled
 // or failed mutation keeps its warn line (owner decision 2026-09-26, ADR-0124 D6: the review's "no"
 // read as an internal mutation failure, and the model was told EDIT_MUTATION_FAILED).
 const SETTLED_EDIT_REFUSALS: Readonly<
-  Record<Exclude<CodingRuntimeMutationOutcome, "succeeded">, EditRefusalReason>
+  Record<Exclude<CodingRuntimeMutationOutcome, "succeeded" | object>, EditRefusalReason>
 > = {
   rejected: "CHANGE_REJECTED",
   cancelled: "CANCELLED",
-  failed: "EDIT_MUTATION_FAILED",
+  failed: "EDIT_REVIEW_FAILED",
+  "rollback-incomplete": "EDIT_ROLLBACK_INCOMPLETE",
 };
 
 async function completedEdit(
@@ -1889,29 +2023,41 @@ async function completedEdit(
 ): Promise<EditOutcome> {
   if (completion === undefined) return { status: "completed" };
   const outcome = await completion;
-  (deps.activityLog ?? processServerLogSink()).write(
-    activityLogEvent(
-      CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION,
-      {
-        correlationId,
-        ...(outcome === "succeeded" || outcome === "rejected"
-          ? {}
-          : { level: "warn", errorKind: outcome === "cancelled" ? "cancelled" : "internal" }),
-      },
-      { state: outcome, actionKind: "edit", ...editFormFields(evidence) },
-    ),
-  );
-  return outcome === "succeeded"
+  const state = typeof outcome === "object" ? "failed" : outcome;
+  const code = typeof outcome === "object" ? outcome.refused : undefined;
+  writeEditEvidence(deps, correlationId, (sink): void => {
+    sink.write(
+      activityLogEvent(
+        CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION,
+        {
+          correlationId,
+          ...(outcome === "succeeded" || outcome === "rejected"
+            ? {}
+            : {
+                level: "warn",
+                errorKind: settlementFailure(outcome),
+              }),
+        },
+        { state, actionKind: "edit", ...editFormFields(evidence) },
+      ),
+    );
+  });
+  return state === "succeeded"
     ? { status: "completed" }
-    : editRefused(deps, correlationId, SETTLED_EDIT_REFUSALS[outcome], evidence);
+    : editRefused(deps, correlationId, code ?? SETTLED_EDIT_REFUSALS[state], {
+        ...evidence,
+        windowsSharingPath: typeof outcome === "object" ? outcome.windowsSharingPath : undefined,
+      });
 }
 
 interface EditRefusalDetail extends Partial<EditFormEvidence> {
+  readonly stage?: "session-list";
   readonly message?: string;
   readonly prepareCause?: EditPrepareCause;
   readonly readReason?: GovernedWorkspaceReadFailure;
   readonly replacementRefusal?: ReplacementRefusalEvidence;
   readonly affectedRelativePath?: string;
+  readonly windowsSharingPath?: string | undefined;
 }
 
 function editRefused(
@@ -1920,7 +2066,7 @@ function editRefused(
   reasonCode: string | undefined,
   detail: EditRefusalDetail = {},
 ): EditOutcome {
-  const { message, affectedRelativePath, ...evidence } = detail;
+  const { message, affectedRelativePath, windowsSharingPath, ...evidence } = detail;
   // The refusal line stays reason-code-only (body-free, AGENTS.md §8) — `message` never reaches
   // the activity log, only the outcome returned to the caller.
   logEditRefused(deps, correlationId, reasonCode, evidence);
@@ -1929,6 +2075,8 @@ function editRefused(
     reasonCode,
     ...(message === undefined ? {} : { message }),
     ...(affectedRelativePath === undefined ? {} : { affectedRelativePath }),
+    ...(windowsSharingPath === undefined ? {} : { windowsSharingPath }),
+    ...(evidence.stage === undefined ? {} : { stage: evidence.stage }),
     ...refusalCauseFields(evidence),
   };
 }
@@ -1974,6 +2122,25 @@ function refusalContextFields({
   };
 }
 
+// Only the client can identify a transport failure. A route may supply an arbitrary
+// string, including the name of a server-only outcome such as a human decision.
+const CLIENT_REFUSALS = [
+  "TIMED_OUT",
+  "TRANSPORT_FAILURE",
+  "RESPONSE_TOO_LARGE",
+  "REDIRECT_BLOCKED",
+] as const;
+const ROUTE_REFUSALS = [...EDITOR_AGENT_CONFLICT_CODES, ...EDITOR_AGENT_FAILURE_CODES];
+
+function editorClientRefusal(error: EditorAgentClientError): EditRefusalReason {
+  if (error.kind === "cancelled") return "CANCELLED";
+  if (error.kind === "transport")
+    return CLIENT_REFUSALS.find((code) => code === error.code) ?? "EDIT_RESULT_UNAVAILABLE";
+  if (error.kind === "route")
+    return ROUTE_REFUSALS.find((code) => code === error.code) ?? "EDIT_RESULT_UNAVAILABLE";
+  return "EDIT_RESULT_UNAVAILABLE";
+}
+
 // The closed vocabulary a rejected edit can name (EditorAgentConflictCode/EditorAgentFailureCode
 // plus this port's own transport/no-session markers) is content-free by construction — a fixed
 // enum of machine reason codes, never raw command output — so it is safe to forward to the model
@@ -1981,24 +2148,27 @@ function refusalContextFields({
 function editFailureReasonCode(
   result: Awaited<ReturnType<EditorAgentActionClient["action"]>>,
 ): string | undefined {
-  if (!result.ok) return result.error.code;
+  if (!result.ok) return editorClientRefusal(result.error);
   const outcome = result.value.result;
-  return outcome.conflict?.code ?? outcome.failure?.code;
+  const cause = editCause(outcome);
+  if (cause) return cause.refused;
+  if (outcome.message === ROLLBACK_INCOMPLETE_MESSAGE) return "EDIT_ROLLBACK_INCOMPLETE";
+  return outcome.conflict?.code ?? outcome.failure?.code ?? "EDIT_RESULT_UNAVAILABLE";
 }
 
-// The editor route's own sentence for a conflict or failure -- "context mismatch at original line
-// 12", "A declared file is missing from the patch." -- is product-authored text over paths and line
-// numbers, never file content or command output. It rides to the caller (the facade decides what the
-// model sees) and, like `message` above, never into the activity log. Without it the model saw the
-// bare code and retried the same patch blind: the probe rehearsal of 2026-09-08 sent six
-// INVALID_EDITS patches in a row and then gave up without delivering (#3390).
-function editFailureDetail(result: Awaited<ReturnType<EditorAgentActionClient["action"]>>): {
-  readonly message?: string;
-} {
+// A direct port may supply a structural hint such as a hunk line number (#3390). The HTTP
+// client replaces route text with a redaction marker. The facade selects usable hints for
+// the model and the Activity Log records only the closed refusal code.
+function editFailureDetail(
+  result: Awaited<ReturnType<EditorAgentActionClient["action"]>>,
+): Pick<EditRefusalDetail, "message" | "windowsSharingPath"> {
   if (!result.ok) return {};
   const outcome = result.value.result;
   const message = outcome.conflict?.message ?? outcome.failure?.message;
-  return message === undefined ? {} : { message };
+  return {
+    ...(message === undefined ? {} : { message }),
+    windowsSharingPath: editCause(outcome)?.windowsSharingPath,
+  };
 }
 
 // The run id is the timeline an edit failure belongs to; the tool action id carries the sidecar's
@@ -2017,19 +2187,35 @@ function editContextCorrelationId(deps: CodingToolReadEditPortDeps): string {
   return runId !== undefined && isValidCorrelationId(runId) ? runId : UNKNOWN_CORRELATION_ID;
 }
 
+// An evidence failure cannot override a decision already made or cause the model to
+// repeat a successful write. The diagnostic has its own sink and carries no edit content.
+function writeEditEvidence(
+  deps: CodingToolReadEditPortDeps,
+  correlationId: string,
+  write: (sink: ServerLogSink) => void,
+): void {
+  try {
+    write(deps.activityLog ?? processServerLogSink());
+  } catch (error) {
+    emitEditFailureDiagnostic(deps.diagnostics, correlationId, error, "evidence");
+  }
+}
+
 function emitEditFailureDiagnostic(
   diagnostics: ServerDiagnosticSink | undefined,
   correlationId: string,
   error: unknown,
+  stage: "server" | "browser" | "evidence",
 ): void {
   emitServerDiagnostic(
     diagnostics,
     serverDiagnosticFromError({
       correlationId,
       operation: "coding-runtime.editor-changeset",
-      source: "coding-tool-read-edit-ports.edit",
+      source: "coding-tool-read-edit-ports." + stage,
       error,
-      redact: (): string => "edit-transport-failed",
+      redact: (): string =>
+        stage === "browser" ? "edit-transport-failed" : DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
     }),
   );
 }
@@ -2049,19 +2235,32 @@ function logEditRefused(
     evidence.prepareCause === undefined
       ? EDIT_REFUSAL_ERROR_KINDS[reason]
       : EDIT_PREPARE_ERROR_KINDS[evidence.prepareCause];
-  (deps.activityLog ?? processServerLogSink()).write(
-    activityLogEvent(
-      CODING_RUNTIME_EDIT_REFUSED_OPERATION,
-      { level: "warn", correlationId, errorKind },
-      {
-        reasonCode: reason,
-        ...refusalContextFields(evidence),
-        ...editFormFields(evidence),
-        completeness: "complete",
-        loss: "none",
-      },
-    ),
-  );
+  writeEditEvidence(deps, correlationId, (sink): void => {
+    sink.write(
+      activityLogEvent(
+        CODING_RUNTIME_EDIT_REFUSED_OPERATION,
+        { level: "warn", correlationId, errorKind },
+        {
+          reasonCode: reason,
+          ...(evidence.stage === undefined ? {} : { stage: evidence.stage }),
+          ...refusalContextFields(evidence),
+          ...editFormFields(evidence),
+          completeness: "complete",
+          loss: "none",
+        },
+      ),
+    );
+  });
+}
+
+type EditorSessionBinding =
+  | { readonly action: EditorAgentAction }
+  | { readonly refused: EditRefusalReason; readonly stage?: "session-list" };
+
+// A failed lookup happens before the action request. Preserve its exact client failure without
+// suggesting that the person must inspect the files for a possible write.
+function sessionListFailure(signal: AbortSignal, reason: EditRefusalReason): EditorSessionBinding {
+  return signal.aborted ? { refused: "CANCELLED" } : { refused: reason, stage: "session-list" };
 }
 
 async function bindLiveEditorSession(
@@ -2069,22 +2268,24 @@ async function bindLiveEditorSession(
   action: EditorAgentAction,
   workspaceRoot: string | undefined,
   signal: AbortSignal,
-): Promise<EditorAgentAction | undefined> {
-  if (client.listSessions === undefined || workspaceRoot === undefined) return action;
+): Promise<EditorSessionBinding> {
+  if (client.listSessions === undefined || workspaceRoot === undefined) return { action };
   // One listing per retry delay, plus a final listing that is not followed by a wait.
   const attempts = EDITOR_SESSION_RETRY_DELAYS_MS.length + 1;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (signal.aborted) return undefined;
+    if (signal.aborted) return { refused: "CANCELLED" };
     const listed = await client.listSessions(signal);
-    if (!listed.ok) return undefined;
+    if (!listed.ok) return sessionListFailure(signal, editorClientRefusal(listed.error));
     const session = listed.value.sessions.find(
-      (candidate) => candidate.workspaceRoot === workspaceRoot,
+      (candidate) =>
+        candidate.workspaceRoot === workspaceRoot && candidate.sessionId === action.sessionId,
     );
-    if (session !== undefined) return { ...action, sessionId: session.sessionId };
+    if (session !== undefined) return { action };
     const delay = EDITOR_SESSION_RETRY_DELAYS_MS[attempt];
-    if (delay === undefined || !(await waitForEditorSession(delay, signal))) return undefined;
+    if (delay === undefined) break;
+    if (!(await waitForEditorSession(delay, signal))) return { refused: "CANCELLED" };
   }
-  return undefined;
+  return { refused: "NO_ACTIVE_SESSION" };
 }
 
 function waitForEditorSession(delayMs: number, signal: AbortSignal): Promise<boolean> {
@@ -2126,16 +2327,9 @@ function prepareEdit(
   const context = resolveEditorContext(deps);
   if (context === undefined || !editorContextMatches(context, binding))
     return { refused: "editor-context-unavailable" };
-  const action = changesetAction(request, changeset, context);
   const requiresReview = resolveReviewRequirement(deps);
-  const leaseRequest = registerMutationLease(
-    deps,
-    action,
-    context,
-    binding,
-    mutationGuard,
-    requiresReview,
-  );
+  const action = changesetAction(request, changeset, editTarget(deps, context, requiresReview));
+  const leaseRequest = registerMutationLease(deps, action, binding, mutationGuard, requiresReview);
   if (binding !== undefined && leaseRequest === undefined) return { refused: "lease-unavailable" };
   return {
     requiresReview,
@@ -2206,23 +2400,19 @@ function discardMutationLease(
 function registerMutationLease(
   deps: CodingToolReadEditPortDeps,
   action: EditorAgentAction,
-  context: EditorActionContext,
   binding: RuntimeProducerBinding | undefined,
   mutationGuard: CodingToolMutationGuard,
   requiresReview: boolean,
 ): CodingRuntimeEditorMutationLeaseRequest | undefined {
   if (binding === undefined) return undefined;
   const coordinator = deps.mutationLeaseCoordinator;
-  if (coordinator === undefined || context.workspaceId === undefined) return undefined;
-  const request = leaseRequest(action, binding);
+  if (!coordinator || !isProjectedWorkspaceId(binding.workspaceId)) return undefined;
+  const request = runtimeEditIdentity(action, binding);
   const registered = coordinator.register({
-    authorityRef: action.authorityRef ?? context.authorityRef,
-    workspaceId: context.workspaceId,
-    workspaceRootDigest: binding.workspaceRootDigest,
-    actionId: action.actionId,
-    idempotencyKey: action.idempotencyKey,
+    ...request,
     requiresReview,
-    mutationGuard: (): boolean => checkGuard(mutationGuard),
+    // The coordinator denies and records exceptions at claim and before every write.
+    mutationGuard: (): boolean => mutationGuard.check(),
   });
   return registered ? request : undefined;
 }
@@ -2235,22 +2425,14 @@ function resolveReviewRequirement(deps: CodingToolReadEditPortDeps): boolean {
   }
 }
 
-function leaseRequest(
-  action: EditorAgentAction,
-  binding: RuntimeProducerBinding,
-): CodingRuntimeEditorMutationLeaseRequest {
-  return {
-    authorityRef: action.authorityRef ?? {
-      runId: binding.runId,
-      envelopeDigest: binding.envelopeDigest,
-    },
-    runId: binding.runId,
-    envelopeDigest: binding.envelopeDigest,
-    workspaceId: binding.workspaceId,
-    workspaceRootDigest: binding.workspaceRootDigest,
-    actionId: action.actionId,
-    idempotencyKey: action.idempotencyKey,
-  };
+function editTarget(
+  deps: CodingToolReadEditPortDeps,
+  context: EditorActionContext,
+  requiresReview: boolean,
+): EditorActionContext {
+  if (!requiresReview && deps.serverRuntimeChangeset !== undefined) return context;
+  if (!deps.editorAgentClient.listSessions) return context;
+  return { ...context, sessionId: workbenchEditSessionId(context.authorityRef.runId) };
 }
 
 function changesetAction(
@@ -2296,17 +2478,13 @@ function editorContextMatches(
   binding: RuntimeProducerBinding | undefined,
 ): boolean {
   if (binding === undefined) return true;
-  return (
-    context.authorityRef.runId === binding.runId &&
-    context.authorityRef.envelopeDigest === binding.envelopeDigest &&
-    context.workspaceId === binding.workspaceId &&
-    context.workspaceRootDigest === binding.workspaceRootDigest &&
-    context.expiresAt === binding.expiresAt &&
-    !expired(binding.expiresAt)
-  );
+  return bindingMatches(binding, { ...context, ...context.authorityRef });
 }
 
-function bindingMatches(left: RuntimeProducerBinding, right: RuntimeProducerBinding): boolean {
+function bindingMatches(
+  left: RuntimeProducerBinding,
+  right: { readonly [K in keyof RuntimeProducerBinding]?: RuntimeProducerBinding[K] | undefined },
+): boolean {
   return (
     left.runId === right.runId &&
     left.envelopeDigest === right.envelopeDigest &&
@@ -2362,8 +2540,8 @@ function isRuntimeProducerBinding(value: unknown): value is RuntimeProducerBindi
   return (
     nonEmpty(record.runId) &&
     digest(record.envelopeDigest) &&
-    nonEmpty(record.workspaceId) &&
-    digest(record.workspaceRootDigest) &&
+    isProjectedWorkspaceId(record.workspaceId) &&
+    isWorkspaceRootDigest(record.workspaceRootDigest) &&
     typeof record.expiresAt === "string" &&
     Number.isFinite(Date.parse(record.expiresAt))
   );

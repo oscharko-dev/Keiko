@@ -1,6 +1,10 @@
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { draftDeliveryReview, draftDeliverySnapshot } from "./_draftDeliveryTestSupport";
-import { loadSavedCodingModel, resetSavedCodingModelForTests } from "./codingModelPreference";
+import {
+  loadSavedCodingModel,
+  rememberCodingModel,
+  resetSavedCodingModelForTests,
+} from "./codingModelPreference";
 import { descriptionStatusSnapshot } from "./_workbenchDescriptionStatusTestSupport";
 import { journeyFixture } from "./_journeyOutcomeTestSupport";
 import {
@@ -30,6 +34,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { TOOL_CALLING_VERIFICATION_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { UNVERIFIED_GATEWAY } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
 import type {
@@ -39,6 +44,7 @@ import type {
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
+  CodingWorkbenchSidecarGatewayResult,
   ModelCapability,
   WorkspaceBinding,
   WorkspaceInstance,
@@ -53,6 +59,8 @@ import {
   useCodingWorkbenchRuntimeResources,
 } from "@/lib/coding-workbench-runtime-hooks";
 import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
+import * as providerApi from "@/lib/coding-workbench-provider-api";
+import { useCodingWorkbenchRuntimeActions } from "@/lib/coding-workbench-runtime-actions";
 import * as taskWorkspaceApi from "@/lib/task-workspace-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
@@ -132,6 +140,8 @@ const chatCatalogMock = vi.hoisted(() => ({
   // `clearSessionModelsForPendingRefresh`, useChatSession.ts) publishing an empty list mid-flight.
   models: [] as ModelCapability[],
   configuredModelIds: undefined as readonly string[] | undefined,
+  modelCatalogStatus:
+    undefined as import("../../hooks/useChatSession").UseChatSessionResult["modelCatalogStatus"],
   modelCatalogRead:
     undefined as import("../../hooks/useChatSession").UseChatSessionResult["modelCatalogRead"],
 }));
@@ -284,12 +294,8 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
       folderMode: input.folderMode,
       location: input.location,
       locationsPending: input.locationsPending,
-      ...(input.workspaceHold === undefined
-        ? {}
-        : {
-            workspaceHold: input.workspaceHold,
-            workspaceLoading: input.workspaceLoading,
-          }),
+      ...(input.workspaceHold === undefined ? {} : { workspaceHold: input.workspaceHold }),
+      workspaceLoading: input.workspaceLoading,
     });
     return {
       ready: input.workspaceHold === undefined,
@@ -385,6 +391,7 @@ vi.mock("../../context/ChatSessionContext", async (importOriginal) => {
       models: chatCatalogMock.models,
       configuredModelIds: chatCatalogMock.configuredModelIds,
       modelCatalogRead: chatCatalogMock.modelCatalogRead,
+      modelCatalogStatus: chatCatalogMock.modelCatalogStatus,
       noEligibleModels: true,
     }),
   };
@@ -511,6 +518,23 @@ function liveState(
     configuredMcpSelection: "implicit",
     canStart: true,
     ...overrides,
+  };
+}
+
+function runStatusEvent(
+  runId: string,
+  state: CodingWorkbenchRuntimeStateName,
+  revision: number,
+): CodingWorkbenchRuntimeSseEvent {
+  return {
+    schemaVersion: "1",
+    cursor: String(revision),
+    sequence: revision,
+    occurredAt: AT,
+    kind: "status",
+    runId,
+    state,
+    revision,
   };
 }
 
@@ -672,6 +696,7 @@ beforeEach(async () => {
   chatCatalogMock.models = [];
   chatCatalogMock.configuredModelIds = undefined;
   chatCatalogMock.modelCatalogRead = undefined;
+  chatCatalogMock.modelCatalogStatus = undefined;
   catalogRefreshMock.settled = false;
   mcpServerChoices.servers = [];
   // Every other suite in this file leaves the journey read unmocked-in-spirit: it never sets up an
@@ -894,6 +919,39 @@ describe("CodingWorkbenchWindow", () => {
       );
     }
 
+    it("warns on a reopened task even when the slot snapshot belongs elsewhere", () => {
+      const session = restoredSession();
+      if (!session.detail) throw new Error("Missing history detail");
+      taskSessionHookMock.mockReturnValue({
+        ...session,
+        visibleRun: false,
+        detail: { ...session.detail, task: { ...session.detail.task, rollbackIncomplete: true } },
+      });
+      const other = restoredRun();
+      runtimeHookMock.mockReturnValue({
+        state: {
+          ...other,
+          run: {
+            ...other.run,
+            value: snapshot({
+              state: "cancelled",
+              runId: "other-run",
+              conversationId: "other-task",
+            }),
+          },
+        },
+        actions: actions(),
+      });
+      activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended" });
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByTestId("coding-runtime-rollback-incomplete")).toHaveTextContent(
+        "Some files could not be restored. Review the workspace before continuing.",
+      );
+      taskSessionHookMock.mockReturnValue({ ...session, visibleRun: false });
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByTestId("coding-runtime-rollback-incomplete")).toBeNull();
+    });
+
     it("keeps the short fresh-session reason at the composer and the full explanation in the transcript", async () => {
       taskSessionHookMock.mockReturnValue(restoredSession());
       const run = restoredRun();
@@ -947,6 +1005,92 @@ describe("CodingWorkbenchWindow", () => {
       const transcript = screen.getByRole("region", { name: "Previous conversation" });
       expect(transcript).toHaveTextContent("Earlier request");
       expect(transcript).not.toHaveTextContent("I read the parser");
+    });
+
+    it("shows only the picked transcript if the workspace switch is refused after recovery", async () => {
+      const actual =
+        await vi.importActual<typeof import("./useCodingTaskSession")>("./useCodingTaskSession");
+      taskSessionHookMock.mockImplementation(actual.useCodingTaskSession);
+      const chosen = restoredSession().detail;
+      if (chosen === null) throw new TypeError("Missing chosen task");
+      vi.spyOn(codingHistoryApi, "fetchCodingTask").mockResolvedValue({
+        ...chosen,
+        task: { ...chosen.task, rollbackIncomplete: true },
+      });
+      const workspace = activeWorkspaceWithBinding("/other", "/other/work", {
+        workspaceId: "other",
+      });
+      vi.mocked(workspace.switchTo).mockResolvedValue(false);
+      const onOpenHistory = vi.fn();
+      const onSelectRepository = vi.fn();
+      const liveActions = actions();
+      const run = restoredRun();
+      runtimeHookMock.mockReturnValue({
+        state: {
+          ...run,
+          run: {
+            ...run.run,
+            value: snapshot({
+              state: "recovery-required",
+              runId: "run-7",
+              conversationId: "task-7",
+              recoveryAcknowledged: true,
+            }),
+          },
+        },
+        actions: liveActions,
+      });
+      const handled = vi.fn();
+      function workbench(selection?: string): ReactElement {
+        return (
+          <ActiveWorkspaceProvider value={workspace}>
+            <CodingWorkbenchWindow
+              selectedRoot="/repo"
+              historySelection={selection}
+              onHistorySelectionHandled={handled}
+              onOpenHistory={onOpenHistory}
+              onSelectRepository={onSelectRepository}
+            />
+          </ActiveWorkspaceProvider>
+        );
+      }
+      const view = render(workbench("task-7"));
+      expect(handled).toHaveBeenCalledOnce();
+      // The window host immediately consumes the pick. The preview itself must keep
+      // automatic workspace activation on hold once the task read has settled.
+      view.rerender(workbench());
+      expect(await screen.findByText(/read-only/iu)).toBeVisible();
+      expect(screen.getByTestId("coding-runtime-rollback-incomplete")).toHaveTextContent(
+        "Some files could not be restored. Review the workspace before continuing.",
+      );
+      expect(locationInputs.at(-1)?.workspaceLoading).toBe(true);
+      const transcript = screen.getByRole("region", { name: "Previous conversation" });
+      expect(transcript).toHaveTextContent("Earlier request");
+      expect(transcript).toHaveTextContent("I read the parser and ran the tests.");
+      expect(screen.queryByRole("textbox", { name: "Task instructions" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /start coding run|fork|complete task|new task/iu }),
+      ).toBeNull();
+      expect(workspace.switchTo).toHaveBeenCalledTimes(1);
+      expect(workspace.switchTo).toHaveBeenCalledWith("workspace-1");
+      expect(workspace.provision).not.toHaveBeenCalled();
+      expect(workspace.clearActive).not.toHaveBeenCalled();
+      expect(onSelectRepository).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "Coding History" }));
+      expect(onOpenHistory).toHaveBeenCalledOnce();
+      const retry = screen.getByRole("button", { name: "Try again" });
+      retry.focus();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(retry).toBeEnabled());
+      expect(retry).toHaveFocus();
+      const back = screen.getByRole("button", { name: "Back to Workbench" });
+      back.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(onSelectRepository).toHaveBeenCalledWith("/other");
+      expect(screen.queryByText(/read-only/iu)).toBeNull();
+      expect(view.container.querySelector("section[data-state]")).toHaveFocus();
+      expect(liveActions.start).not.toHaveBeenCalled();
     });
 
     // Seen in a real-model walk on 2026-11-24: a task opened from Coding History rendered its stored
@@ -3032,7 +3176,7 @@ describe("CodingWorkbenchWindow", () => {
       openWorkbenchInformation();
       expect(screen.getByText("Runtime verification")).toBeInTheDocument();
       expect(
-        screen.getByText("Unverified evaluation runtime — no platform signature"),
+        screen.getByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).toBeInTheDocument();
       expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
         "Runtime available as an unverified evaluation runtime",
@@ -3091,7 +3235,7 @@ describe("CodingWorkbenchWindow", () => {
       openWorkbenchInformation();
       expect(screen.getByText("Coding runtime unavailable")).toBeInTheDocument();
       expect(
-        screen.queryByText("Unverified evaluation runtime — no platform signature"),
+        screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByText("Platform-verified — signed and notarized runtime"),
@@ -3167,7 +3311,7 @@ describe("CodingWorkbenchWindow", () => {
 
       openWorkbenchInformation();
       expect(
-        screen.queryByText("Unverified evaluation runtime — no platform signature"),
+        screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByText("Platform-verified — signed and notarized runtime"),
@@ -4418,6 +4562,192 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.queryByText(/Approval is unavailable|Approval stays unavailable/u)).toBeNull();
   });
 
+  describe("expired run decisions", () => {
+    const notice = "This approval request has expired.";
+    function windows(): ReactElement {
+      return (
+        <>
+          <WorkbenchSlotProvider slot={0}>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </WorkbenchSlotProvider>
+          <WorkbenchSlotProvider slot={1}>
+            <CodingWorkbenchWindow selectedRoot="/repo" windowFrontmost={false} />
+          </WorkbenchSlotProvider>
+        </>
+      );
+    }
+    function show(state: CodingWorkbenchRuntimeState): void {
+      runtimeHookMock.mockReturnValue({ state, actions: actions() });
+    }
+    it.each(["failed", "cancelled", "succeeded", "taken-over"] as const)(
+      "replaces the open request in both windows after a %s status",
+      (end) => {
+        const waiting = nativeAskState("shell");
+        show(waiting);
+        const view = render(windows());
+        expect(screen.getAllByRole("button", { name: "Approve once" })).toHaveLength(2);
+        show(
+          codingWorkbenchRuntimeReducer(waiting, {
+            kind: "events-received",
+            events: [runStatusEvent("run-1", end, 3)],
+          }),
+        );
+        view.rerender(windows());
+        expect(screen.queryAllByRole("button", { name: "Approve once" })).toHaveLength(0);
+        expect(screen.getAllByText(notice)).toHaveLength(2);
+        show(nativeAskState("shell", "next-request"));
+        view.rerender(windows());
+        expect(screen.queryByText(notice)).toBeNull();
+      },
+    );
+
+    it.each(["stopping", "recovery-required"] as const)(
+      "expires the hold on %s and keeps it with the original run",
+      (state) => {
+        show(nativeAskState("shell"));
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-1", state, revision: 2 }),
+            },
+          }),
+        );
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.getByText(notice)).toHaveAttribute("role", "status");
+        expect(editorBridgeHookMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ active: false }),
+        );
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-2", state: "failed", revision: 3 }),
+            },
+          }),
+        );
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.queryByText(notice)).toBeNull();
+      },
+    );
+
+    it("keeps an expiry visible when only the final snapshot is available", () => {
+      show(nativeAskState("shell"));
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        liveState({
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({ runId: "run-1", state: "failed", revision: 2 }),
+          },
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByText(notice)).toBeInTheDocument();
+    });
+
+    it("does not expire a decision settled in another window just before the run ended", () => {
+      const waiting = nativeAskState("shell");
+      show(waiting);
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        codingWorkbenchRuntimeReducer(waiting, {
+          kind: "events-received",
+          events: [runStatusEvent("run-1", "running", 2), runStatusEvent("run-1", "succeeded", 3)],
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByText(notice)).toBeNull();
+    });
+
+    it("does not decide a request based on an earlier run or status", () => {
+      const waiting = nativeAskState("shell");
+      show(waiting);
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        codingWorkbenchRuntimeReducer(waiting, {
+          kind: "events-received",
+          events: [
+            runStatusEvent("run-1", "running", 1),
+            runStatusEvent("run-2", "running", 2),
+            runStatusEvent("run-1", "cancelled", 3),
+          ],
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByText(notice)).toBeInTheDocument();
+    });
+
+    it("asks the person to check files when a closed review has no confirmed result", () => {
+      show(
+        liveState({
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({ runId: "run-1", state: "running", revision: 2 }),
+          },
+        }),
+      );
+      editorBridgeHookMock.mockReturnValue({
+        pendingReview: null,
+        reviewExpired: false,
+        reviewUnconfirmed: true,
+        approve: vi.fn(),
+        deny: vi.fn(),
+        retry: vi.fn(),
+        bridgeUnavailable: false,
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(
+        screen.getByText(
+          "This review is closed. Keiko could not confirm the result. Check the files before asking Keiko to try again.",
+        ),
+      ).toHaveAttribute("role", "status");
+      expect(screen.queryByRole("button", { name: "Reject change" })).toBeNull();
+    });
+
+    it("says that an expired edit needs a file check in German", async () => {
+      await loadLocaleMessages("de");
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      try {
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-1", state: "running", revision: 2 }),
+            },
+          }),
+        );
+        editorBridgeHookMock.mockReturnValue({
+          pendingReview: null,
+          reviewExpired: true,
+          approve: vi.fn(),
+          deny: vi.fn(),
+          retry: vi.fn(),
+          bridgeUnavailable: false,
+        });
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        expect(
+          screen.getByText(
+            "Die Anfrage für diese Dateiänderung ist abgelaufen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+          ),
+        ).toHaveAttribute("role", "status");
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    });
+  });
+
   // #3897 review: request A -> B left the same Approve button mounted, so a keyboard user focused on
   // A's Approve and pressing Enter after B arrived decided B without ever seeing it.
   it("#3897: a new approval request mounts a fresh prompt instead of reusing a focused Approve", () => {
@@ -5370,6 +5700,58 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.queryByText("Files this change would write")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["en", "start", "Check the current run", "Keiko cannot confirm cleanup"],
+    ["de", "retry", "Prüfe den aktuellen Lauf", "Keiko kann das Aufräumen"],
+  ] as const)(
+    "keeps a %s conflict polite through a status refresh",
+    async (locale, kind, fallback, cause) => {
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const code = "CODING_RUNTIME_ACTIVE_RUN_CONFLICT";
+      const failure = { code, correlationId: "support-1" };
+      const hold = { ...failure, slotHold: "runtime-slot-held" } as const;
+      const liveActions = actions();
+      const show = (mutation: CodingWorkbenchRuntimeState["mutation"]): ReactElement => {
+        runtimeHookMock.mockReturnValue({ state: liveState({ mutation }), actions: liveActions });
+        return (
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>
+        );
+      };
+      const expectNotice = (message: string): void => {
+        const notice = screen.getByText(/CODING_RUNTIME_ACTIVE_RUN_CONFLICT/u);
+        expect(notice).toHaveRole("status");
+        expect(notice.closest('[class*="cmpStreamNotice"]')).toBeVisible();
+        expect(notice).toHaveTextContent(message);
+        expect(notice).toHaveTextContent("support-1");
+      };
+      const error = { ...failure, message: "raw", retryable: false };
+      const current = { status: "error", kind, requestId: "request-1", error } as const;
+      try {
+        const view = render(show(current));
+        expectNotice(fallback);
+        view.rerender(show({ ...current, error: { ...error, ...hold } }));
+        expectNotice(cause);
+        view.rerender(
+          show({
+            status: "idle",
+            kind: null,
+            requestId: null,
+            error: null,
+            supersededFailure: { ...hold, kind },
+          }),
+        );
+        expectNotice(cause);
+      } finally {
+        cleanup();
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    },
+  );
+
   it("renders recovery acknowledgement before allowing a fresh retry", async () => {
     const user = userEvent.setup();
     const liveActions = renderWorkbench(
@@ -5412,9 +5794,101 @@ describe("CodingWorkbenchWindow", () => {
         },
       });
 
+    it.each([
+      {
+        locale: "en",
+        before: "Reconcile before retrying",
+        required: "Recovery required",
+        after: "Recovery acknowledged",
+        caution: "does not know whether the last action went through",
+        acknowledge: "Acknowledge recovery",
+      },
+      {
+        locale: "de",
+        before: "Vor erneutem Versuch abgleichen",
+        required: "Wiederherstellung erforderlich",
+        after: "Wiederherstellung bestätigt",
+        caution: "weiß nicht, ob die letzte Aktion durchgegangen ist",
+        acknowledge: "Wiederherstellung bestätigen",
+      },
+    ] as const)("keeps the acknowledged status and caution on reopen in $locale", async (copy) => {
+      await loadLocaleMessages(copy.locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, copy.locale);
+      const liveActions = actions();
+      const show = (acknowledged: boolean): ReactElement => {
+        runtimeHookMock.mockReturnValue({
+          state: recoveryState(acknowledged),
+          actions: liveActions,
+        });
+        return (
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>
+        );
+      };
+      const expectAcknowledged = (): void => {
+        const panel = screen.getByRole("region", { name: copy.after });
+        expect(panel).toHaveTextContent(copy.caution);
+        expect(panel).not.toHaveTextContent(copy.required);
+        expect(panel).not.toHaveTextContent(copy.before);
+        expect(screen.getByTestId("coding-runtime-announcement").textContent).toBe(copy.after);
+        expect(screen.queryByRole("button", { name: copy.acknowledge })).toBeNull();
+      };
+      try {
+        const view = render(show(false));
+        expect(screen.getByRole("region", { name: copy.before })).toHaveTextContent(copy.required);
+        expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(copy.required);
+        fireEvent.click(screen.getByRole("button", { name: copy.acknowledge }));
+        expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
+        view.rerender(show(true));
+        expectAcknowledged();
+        view.unmount();
+        render(show(true));
+        expectAcknowledged();
+        expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
+      } finally {
+        cleanup();
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    });
+
     it("says plainly that Keiko does not know whether the change went through", () => {
       renderWorkbench(recoveryState(false));
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
+    });
+
+    it("waits for the Windows process check before allowing acknowledgement", async () => {
+      const previous = recoveryState(false);
+      const liveActions = actions();
+      const show = (windowsCleanup: "pending" | "unconfirmed"): void => {
+        if (!previous.run.value) throw new Error("expected recovery status");
+        const run = { ...previous.run, value: { ...previous.run.value, windowsCleanup } };
+        runtimeHookMock.mockReturnValue({ state: { ...previous, run }, actions: liveActions });
+      };
+      show("pending");
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      const acknowledge = screen.getByRole("button", { name: "Acknowledge recovery" });
+      expect(acknowledge).toBeDisabled();
+      expect(
+        screen.getByText(/Keiko is checking whether the earlier Windows process/u),
+      ).toBeVisible();
+      fireEvent.click(acknowledge);
+      expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
+
+      show("unconfirmed");
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      const notice = screen.getByText(/Files in this folder may still change/u);
+      expect(notice).toHaveTextContent(
+        "Keiko could not confirm that the earlier process has ended.",
+      );
+      expect(notice).toHaveTextContent("Check Task Manager or restart Windows.");
+      expect(notice).toBeVisible();
+      expect(acknowledge).toBeEnabled();
+      expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
+      expect(await axe(document.body)).toHaveNoViolations();
+      fireEvent.click(acknowledge);
+      expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
     });
 
     it("explains an unavailable host-memory reading while Retry waits", async () => {
@@ -5429,9 +5903,9 @@ describe("CodingWorkbenchWindow", () => {
         mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
       });
 
-      const panel = screen.getByRole("region", { name: "Reconcile before retrying" });
+      const panel = screen.getByRole("region", { name: "Recovery acknowledged" });
       expect(
-        within(panel).getByRole("status", { name: "Reconcile before retrying" }),
+        within(panel).getByRole("status", { name: "Recovery acknowledged" }),
       ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
       expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
       expect(await axe(document.body)).toHaveNoViolations();
@@ -5615,6 +6089,7 @@ describe("CodingWorkbenchWindow", () => {
         },
       });
       expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
+      expect(screen.getByRole("region", { name: "Recovery acknowledged" })).toBeVisible();
       expect(
         screen.getByText(/Keiko can no longer read the settings used for this run/u),
       ).toBeVisible();
@@ -5639,7 +6114,7 @@ describe("CodingWorkbenchWindow", () => {
       {
         locale: "en",
         instructions: "Task instructions",
-        recovery: "Reconcile before retrying",
+        recovery: "Recovery acknowledged",
         retry: "Retry as a fresh run",
         status: "Starting a fresh run…",
         cancel: "Cancel retry",
@@ -5649,7 +6124,7 @@ describe("CodingWorkbenchWindow", () => {
       {
         locale: "de",
         instructions: "Aufgabenanweisungen",
-        recovery: "Vor erneutem Versuch abgleichen",
+        recovery: "Wiederherstellung bestätigt",
         retry: "Als neuen Lauf wiederholen",
         status: "Ein neuer Lauf wird gestartet …",
         cancel: "Wiederholung abbrechen",
@@ -6663,6 +7138,53 @@ describe("Codex subscription sign-in surface", () => {
 // WORKSPACE_TRUST_REQUIRED (2026-09-05 real run).
 describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
   afterEach(resetClientDiagnosticWriter);
+
+  it.each(["open", "accepted"] as const)(
+    "expires only an open build-file request when the last status arrives (%s)",
+    async (decision) => {
+      const workspace = activeWorkspaceWithBinding(
+        "/repos/keiko",
+        "/state/.keiko/task-workspaces/task-1",
+      );
+      trustStatusMock.mockResolvedValue(trustStatus("/repos/keiko", "trusted"));
+      trustMutateMock.mockResolvedValue(
+        trustStatus("/state/.keiko/task-workspaces/task-1", "trusted"),
+      );
+      const waiting = scriptTrustPausedState();
+      runtimeHookMock.mockReturnValue({ state: waiting, actions: actions() });
+      function windowView(): ReactElement {
+        return (
+          <ActiveWorkspaceProvider value={workspace}>
+            <CodingWorkbenchWindow />
+          </ActiveWorkspaceProvider>
+        );
+      }
+      const view = render(windowView());
+      const allow = await screen.findByRole("button", {
+        name: "Trust this repository's build files",
+      });
+      await waitFor(() => expect(allow).toBeEnabled());
+      if (decision === "accepted") {
+        await userEvent.setup().click(allow);
+        await waitFor(() => expect(allow).not.toBeInTheDocument());
+      }
+      const state = codingWorkbenchRuntimeReducer(waiting, {
+        kind: "events-received",
+        events: [runStatusEvent("run-script-trust", "cancelled", 3)],
+      });
+      runtimeHookMock.mockReturnValue({ state, actions: actions() });
+      view.rerender(windowView());
+      expect(
+        screen.queryByRole("button", { name: "Trust this repository's build files" }),
+      ).toBeNull();
+      const notice = screen.queryByText(
+        "The request to trust build files for this run has expired.",
+      );
+      if (decision === "open") expect(notice).toHaveAttribute("role", "status");
+      else expect(notice).toBeNull();
+      expect(trustMutateMock).toHaveBeenCalledTimes(decision === "open" ? 0 : 1);
+    },
+  );
 
   it("reads and grants a managed task's repository trust rather than its private worktree", async () => {
     const diagnostic = vi.fn();
@@ -8048,15 +8570,708 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         actions: liveActions,
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        /Choose Check tool calling to check it now/u,
-      );
+      expect(
+        screen.getByText(/Choose Check tool calling to check it now/u, { selector: "output" }),
+      ).not.toBeNull();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: /Coding model/u })).toHaveTextContent("model-a");
       expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
 
       await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
 
       expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    function renderToolCheck(mutations = actions()): CodingWorkbenchRuntimeActions {
+      publishCatalog([UNCONFIRMED]);
+      let live = mutations;
+      runtimeHookMock.mockImplementation(
+        function useFixtureRuntime(): UseCodingWorkbenchRuntimeResult {
+          const [state, dispatch] = useReducer(
+            codingWorkbenchRuntimeReducer,
+            liveState({
+              pairing: "paired",
+              selectedModelId: MODEL_A.id,
+              canStart: false,
+              source: unconfirmedSource(),
+            }),
+          );
+          const stateRef = useRef(state);
+          stateRef.current = state;
+          const resources = useCodingWorkbenchRuntimeResources(stateRef, dispatch);
+          live = useCodingWorkbenchRuntimeActions({
+            stateRef,
+            dispatch,
+            resources,
+            mutations,
+            intent: useRef({ pickedModelId: null, startWait: null }),
+          });
+          return { state, actions: live };
+        },
+      );
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      return live;
+    }
+
+    it("announces an explicit tool check until it settles and preserves the draft", async () => {
+      let answer: (result: CodingWorkbenchSidecarGatewayResult) => void = () => undefined;
+      const check = new Promise<CodingWorkbenchSidecarGatewayResult>((resolve) => {
+        answer = resolve;
+      });
+      const profile = vi
+        .spyOn(providerApi, "fetchCodingWorkbenchSidecarGatewayProfile")
+        .mockReturnValueOnce(check)
+        .mockResolvedValue({ status: "unavailable", reason: "tool-calling-unverified" });
+      try {
+        const mutations = actions();
+        const live = renderToolCheck(mutations);
+        const draft = screen.getByLabelText("Task instructions");
+        fireEvent.change(draft, { target: { value: "Keep my draft" } });
+        const button = (): HTMLElement =>
+          screen.getByRole("button", { name: "Check tool calling" });
+        fireEvent.click(button());
+        const progress = screen.getByText(/Checking tool calling for model-a/u, {
+          selector: "output",
+        });
+        expect(progress).toBeVisible();
+        expect(button()).toBeDisabled();
+        expect(draft).toHaveValue("Keep my draft");
+        expect(draft).not.toHaveAttribute("readonly");
+        fireEvent.change(draft, { target: { value: "Keep my edited draft" } });
+        fireEvent.click(button());
+        act(() => live.setSelectedModel(MODEL_A.id));
+        expect(profile).toHaveBeenCalledExactlyOnceWith(expect.any(String), MODEL_A.id, true);
+        await act(async () => {
+          answer({ status: "unavailable", reason: "model-verification-pending" });
+          await check;
+        });
+        expect(progress).toBeVisible();
+        expect(button()).toBeDisabled();
+        await act(() => live.refreshSource());
+        expect(screen.queryByText(/Checking tool calling/u)).toBeNull();
+        expect(button()).toBeEnabled();
+        expect(draft).toHaveValue("Keep my edited draft");
+        expect(mutations.start).not.toHaveBeenCalled();
+      } finally {
+        profile.mockRestore();
+      }
+    });
+
+    it("never announces an explicit tool check on a passive read or for a different model", async () => {
+      const profile = vi
+        .spyOn(providerApi, "fetchCodingWorkbenchSidecarGatewayProfile")
+        .mockResolvedValue({ status: "unavailable", reason: "model-verification-pending" });
+      try {
+        const live = renderToolCheck();
+        await act(() => live.refreshSource());
+        expect(screen.queryByTestId("coding-workbench-tool-check")).toBeNull();
+        await act(async () => live.setSelectedModel(MODEL_A.id));
+        expect(screen.getByText(/Checking tool calling for model-a/u)).toBeVisible();
+        publishCatalog([MODEL_B]);
+        act(() => live.adoptModel(MODEL_B.id));
+        expect(screen.queryByTestId("coding-workbench-tool-check")).toBeNull();
+      } finally {
+        profile.mockRestore();
+      }
+    });
+
+    it.each(["Refresh models", "Check browser session again", "Check tool calling"])(
+      "returns keyboard focus to the same Workbench draft when %s goes away",
+      async (name) => {
+        const user = userEvent.setup();
+        const checkingTools = name === "Check tool calling";
+        publishCatalog([checkingTools ? UNCONFIRMED : MODEL_A]);
+        const liveActions = actions();
+        const ready = liveState({ selectedModelId: MODEL_A.id, pairing: "paired" });
+        const failed = {
+          ...ready,
+          canStart: false,
+          pairing:
+            name === "Check browser session again" ? ("failed" as const) : ("paired" as const),
+          source:
+            name === "Refresh models"
+              ? {
+                  status: "error" as const,
+                  value: null,
+                  error: { code: "NETWORK_ERROR", message: "unavailable", retryable: true },
+                }
+              : checkingTools
+                ? unconfirmedSource()
+                : ready.source,
+        };
+        runtimeHookMock.mockReturnValue({ state: failed, actions: liveActions });
+        function workbenches(): ReactElement {
+          return (
+            <>
+              <WorkbenchSlotProvider slot={0}>
+                <CodingWorkbenchWindow selectedRoot="/repo" />
+              </WorkbenchSlotProvider>
+              <section aria-label="Target Workbench">
+                <WorkbenchSlotProvider slot={1}>
+                  <CodingWorkbenchWindow selectedRoot="/repo" />
+                </WorkbenchSlotProvider>
+              </section>
+            </>
+          );
+        }
+        const view = render(workbenches());
+        const target = within(screen.getByRole("region", { name: "Target Workbench" }));
+        const draft = target.getByRole("textbox", { name: "Task instructions" });
+        fireEvent.change(draft, { target: { value: "Keep this draft" } });
+        const action = target.getByRole("button", { name });
+        action.focus();
+        await user.keyboard("{Enter}");
+        publishCatalog([MODEL_A]);
+        runtimeHookMock.mockReturnValue({ state: ready, actions: liveActions });
+        view.rerender(workbenches());
+        expect(target.queryByRole("button", { name })).toBeNull();
+        expect(draft).toHaveFocus();
+        expect(draft).toHaveValue("Keep this draft");
+        expect(liveActions.start).not.toHaveBeenCalled();
+      },
+    );
+
+    it("refreshes the failed model source after pairing without sending the draft", async () => {
+      const source = {
+        status: "error" as const,
+        value: null,
+        error: { code: "NETWORK_ERROR", message: "unavailable", retryable: true },
+      };
+      publishCatalog([]);
+      const model = { pairing: "paired" as const, selectedModelId: "model-a" };
+      const live = renderNewTask(liveState({ ...model, canStart: false, source }));
+      const input = screen.getByRole("textbox", { name: "Task instructions" });
+      fireEvent.change(input, { target: { value: "keep this edit" } });
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Model source could not be refreshed.");
+      const refresh = within(alert).getByRole("button", { name: "Refresh models" });
+      await userEvent.setup().click(refresh);
+      expect(live.refreshSource).toHaveBeenCalledExactlyOnceWith();
+      expect(live.setSelectedModel).not.toHaveBeenCalled();
+      expect(live.start).not.toHaveBeenCalled();
+      expect(input).toHaveValue("keep this edit");
+    });
+
+    it("offers a passive refresh if only the shared catalog failed after idle and keeps the original draft", async () => {
+      publishCatalog([MODEL_A, MODEL_B]);
+      const live = actions();
+      const state = liveState({ pairing: "paired", selectedModelId: MODEL_A.id });
+      runtimeHookMock.mockReturnValue({ state, actions: live });
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+      const workspace = activeWorkspaceWithBinding("/repos/keiko", "/worktrees/t");
+      const show = (): ReactElement => (
+        <ActiveWorkspaceProvider value={workspace}>
+          <CodingWorkbenchWindow selectedRoot={undefined} />
+        </ActiveWorkspaceProvider>
+      );
+      const view = render(show());
+      const input = screen.getByRole("textbox", { name: "Task instructions" });
+      fireEvent.change(input, { target: { value: "kept after sleep" } });
+      const start = screen.getByRole("button", { name: "Start coding run" });
+      expect(start).not.toHaveAttribute("aria-disabled", "true");
+      chatCatalogMock.models = [];
+      chatCatalogMock.modelCatalogRead = undefined;
+      chatCatalogMock.modelCatalogStatus = "loading";
+      view.rerender(show());
+      expect(start).toHaveAttribute("aria-disabled", "true");
+      expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
+      chatCatalogMock.modelCatalogStatus = "failed";
+      view.rerender(show());
+      const refresh = screen.getByRole("button", { name: "Refresh models" });
+      expect(start).toHaveAttribute("aria-disabled", "true");
+      await userEvent.setup().click(refresh);
+      expect(live.refreshSource).toHaveBeenCalledExactlyOnceWith();
+      publishCatalog([MODEL_A, MODEL_B]);
+      chatCatalogMock.modelCatalogStatus = "ready";
+      view.rerender(show());
+      expect(start).not.toHaveAttribute("aria-disabled", "true");
+      expect(input).toHaveValue("kept after sleep");
+      expect(live.setSelectedModel).not.toHaveBeenCalled();
+      expect(live.adoptModel).not.toHaveBeenCalled();
+      expect(live.start).not.toHaveBeenCalled();
+    });
+
+    it("offers a session recheck after all pairing reads fail", () => {
+      publishCatalog([MODEL_A]);
+      renderNewTask(liveState({ pairing: "failed", canStart: false, selectedModelId: "model-a" }));
+      expect(screen.getByRole("button", { name: "Check browser session again" })).toBeEnabled();
+      expect(
+        screen.getByText(/could not check this browser session/i, { selector: "output" }),
+      ).toBeInTheDocument();
+    });
+
+    it.each([
+      ["keiko-model-gateway", "model-b"],
+      ["chatgpt-codex-subscription-profile", "model-a"],
+    ] as const)(
+      "keeps %s speed on the live model and clears it for a different selection",
+      (source, next) => {
+        vi.useFakeTimers({ now: Date.parse(MODEL_A.toolCallingVerification!.checkedAt) });
+        try {
+          publishCatalog([MODEL_A, MODEL_B]);
+          const liveActions = actions();
+          const show = (selectedModelId: string, chars: number, ended = false): ReactElement => {
+            const value = snapshot({
+              runId: "run-1",
+              state: ended ? "succeeded" : "running",
+              modelSource: source,
+              modelId: "model-a",
+            });
+            runtimeHookMock.mockReturnValue({
+              state: liveState({ selectedModelId, run: { status: "ready", value, error: null } }),
+              actions: liveActions,
+            });
+            activityHookMock.mockReturnValue({
+              ...IDLE_ACTIVITY,
+              status: ended ? "ended" : "live",
+              feed: activityFeed(),
+              modelProgress: ended
+                ? undefined
+                : { kind: "model-progress", runId: "run-1", step: 1, chars },
+            });
+            return <CodingWorkbenchWindow selectedRoot="/repo" />;
+          };
+          const view = render(show("model-a", 0));
+          const gauge = (): HTMLElement => screen.getByRole("button", { name: /^Model speed/u });
+          for (let n = 1; n <= 8; n += 1) {
+            act(() => {
+              vi.advanceTimersByTime(500);
+            });
+            view.rerender(show("model-a", n * 60));
+          }
+          expect(gauge()).toHaveAccessibleName(/30 tokens per second/u);
+          view.rerender(show(next, 480));
+          expect(gauge()).toHaveAccessibleName(/30 tokens per second/u);
+          act(() => {
+            vi.advanceTimersByTime(500);
+          });
+          view.rerender(show(next, 540));
+          view.rerender(show(next, 540, true));
+          act(() => {
+            vi.advanceTimersByTime(2000);
+          });
+          expect(gauge()).toHaveAccessibleName("Model speed. No answer measured yet.");
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it("removes a lapsed alternative from the open picker while preserving the selected proof", () => {
+      const now = Date.parse(MODEL_A.toolCallingVerification!.checkedAt);
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      vi.useFakeTimers({ now });
+      try {
+        publishCatalog([
+          MODEL_A,
+          {
+            ...MODEL_B,
+            toolCallingVerification: {
+              ...MODEL_B.toolCallingVerification!,
+              checkedAt: new Date(now - TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1000).toISOString(),
+            },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        fireEvent.click(screen.getByRole("combobox", { name: /Coding model/u }));
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(screen.getByRole("option", { name: "model-b" })).toBeInTheDocument();
+        diagnostic.mockClear();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(screen.queryByRole("option", { name: "model-b" })).not.toBeInTheDocument();
+        expect(screen.getByRole("option", { name: "model-a" })).toBeInTheDocument();
+        expect(diagnostic).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            stageReport: expect.objectContaining({
+              modelCatalog: expect.objectContaining({ usableModelCount: 1, outcome: "changed" }),
+            }),
+          }),
+        );
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        expect(liveActions.adoptModel).not.toHaveBeenCalled();
+      } finally {
+        resetClientDiagnosticWriter();
+        vi.useRealTimers();
+      }
+    });
+
+    it("withdraws Retry at proof expiry and restores it only after a fresh check", () => {
+      const deadline =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: deadline - 1000 });
+      try {
+        publishCatalog([MODEL_A]);
+        const liveActions = actions();
+        const state = liveState({
+          canStart: true,
+          canRetry: true,
+          pairing: "paired",
+          selectedModelId: "model-a",
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({
+              state: "recovery-required",
+              runId: "run-1",
+              failureCode: "recovery-required",
+              recoveryAcknowledged: true,
+            }),
+          },
+        });
+        runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        fireEvent.change(screen.getByLabelText("Task instructions"), {
+          target: { value: "Reconcile the previous run." },
+        });
+        const retry = (): HTMLElement =>
+          screen.getByRole("button", { name: "Retry as a fresh run" });
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(retry()).toBeEnabled();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(retry()).toBeDisabled();
+        fireEvent.click(retry());
+        expect(liveActions.retry).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+        expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+        publishCatalog([
+          {
+            ...MODEL_A,
+            toolCallingVerification: {
+              ...MODEL_A.toolCallingVerification!,
+              checkedAt: new Date().toISOString(),
+            },
+          },
+        ]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(retry()).toBeEnabled();
+        fireEvent.click(retry());
+        expect(liveActions.retry).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a draft on its model when the proof expires beside a ready alternative", () => {
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      const deadline =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: deadline });
+      try {
+        publishCatalog([
+          MODEL_A,
+          {
+            ...MODEL_B,
+            toolCallingVerification: {
+              ...MODEL_B.toolCallingVerification!,
+              checkedAt: new Date(deadline).toISOString(),
+            },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_A.id }),
+        );
+        const input = screen.getByLabelText("Task instructions");
+        fireEvent.change(input, { target: { value: "Only on model A" } });
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        expect(start).toBeEnabled();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(liveActions.adoptModel).not.toHaveBeenCalled();
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        expect(start).toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(start);
+        expect(liveActions.start).not.toHaveBeenCalled();
+        expect(input).toHaveValue("Only on model A");
+        const held = diagnostic.mock.calls
+          .map(([, meta]) => meta?.stageReport?.modelCatalog)
+          .filter((report) => report?.outcome === "held");
+        expect(held).toEqual([
+          expect.objectContaining({ selectionDigest: sha256Hex(MODEL_A.id), usableModelCount: 1 }),
+        ]);
+        const picker = screen.getByRole("combobox", { name: "Coding model: model-a" });
+        fireEvent.click(picker);
+        expect(screen.getByRole("option", { name: MODEL_B.id })).toBeVisible();
+        fireEvent.keyDown(picker, { key: "Escape" });
+        fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+        expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith(MODEL_A.id);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      } finally {
+        resetClientDiagnosticWriter();
+        vi.useRealTimers();
+      }
+    });
+
+    it("restores a saved lapsed choice for recheck even beside a ready alternative", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([
+        MODEL_A,
+        { ...MODEL_B, toolCalling: false, toolCallingVerification: HELD_B.toolCallingVerification },
+      ]);
+      const liveActions = renderWorkbench(liveState({ selectedModelId: null }));
+      expect(liveActions.adoptModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(codingModelServer.writes).toEqual([]);
+    });
+
+    it("keeps a restored expired choice when a peer changes the saved model", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([
+        MODEL_A,
+        { ...MODEL_B, toolCalling: false, toolCallingVerification: HELD_B.toolCallingVerification },
+      ]);
+      const liveActions = renderNewTask(
+        liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+      );
+      const input = screen.getByLabelText("Task instructions");
+      fireEvent.change(input, { target: { value: "Only on model B" } });
+      act(() => {
+        rememberCodingModel(MODEL_A.id);
+      });
+      expect(liveActions.adoptModel).not.toHaveBeenCalled();
+      expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toBeVisible();
+      expect(input).toHaveValue("Only on model B");
+      fireEvent.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(liveActions.start).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+      expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+    });
+
+    it("preserves other checkable options while a peer renews the only saved choice", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([UNCONFIRMED, HELD_B]);
+      const liveActions = renderNewTask(
+        liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+      );
+      fireEvent.click(screen.getByRole("combobox", { name: "Coding model: model-b" }));
+      expect(screen.getByRole("option", { name: MODEL_A.id })).toBeVisible();
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(liveActions.adoptModel).not.toHaveBeenCalled();
+    });
+
+    it("restores a saved model being checked by a peer without dispatching a second probe", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([MODEL_A, HELD_B]);
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ selectedModelId: null }),
+        actions: liveActions,
+      });
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(liveActions.adoptModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ selectedModelId: MODEL_B.id }),
+        actions: liveActions,
+      });
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).toBeNull();
+      publishCatalog([MODEL_A, MODEL_B]);
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toBeVisible();
+      expect(liveActions.adoptModel).toHaveBeenCalledTimes(1);
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(codingModelServer.writes).toEqual([]);
+    });
+
+    it("withdraws Start on the first expired millisecond without a keystroke or an unsolicited check", () => {
+      const expiresAt =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: expiresAt - 1000 });
+      try {
+        publishCatalog([MODEL_A]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        const input = screen.getByLabelText("Task instructions");
+        fireEvent.change(input, { target: { value: "Keep my draft" } });
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(start).toBeEnabled();
+        expect(
+          screen.queryByRole("button", { name: "Check tool calling" }),
+        ).not.toBeInTheDocument();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(screen.getByRole("button", { name: "Check tool calling" })).toBeEnabled();
+        expect(input).toHaveValue("Keep my draft");
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        fireEvent.click(start);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // #4630: the window stayed open for a day. Its source was read while the proof was fresh, so it
+    // still says available, and nothing re-reads it; the proof then aged out. No check runs, so
+    // "still checking" was untrue, and the one action that renews the proof was missing.
+    it("names the lapsed proof of a window left open and offers the check that renews it", async () => {
+      const aged = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+      const lapsed: ModelCapability = {
+        ...MODEL_A,
+        toolCallingVerification: { ...MODEL_A.toolCallingVerification!, checkedAt: aged },
+      };
+      publishCatalog([lapsed]);
+      const liveActions = actions();
+      const state = liveState({ canStart: true, selectedModelId: "model-a" });
+      expect(state.source.value?.available).toBe(true);
+      runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+
+      expect(
+        screen.getByText(/Choose Check tool calling to check it now/u, { selector: "output" }),
+      ).not.toBeNull();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText(/still checking this model/u)).not.toBeInTheDocument();
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+
+      await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
+
+      expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    const blockedStarts = (diagnostic: ReturnType<typeof vi.fn>): readonly unknown[] =>
+      diagnostic.mock.calls
+        .map(([, meta]) => meta?.codingWorkbenchInteraction)
+        .filter((report) => report?.interaction === "start-blocked");
+
+    // A new task: the last run is no task's on screen, so the window hides it.
+    function renderNewTask(state: ReturnType<typeof liveState>): ReturnType<typeof actions> {
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+      render(
+        <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/repos/keiko", "/worktrees/t")}>
+          <CodingWorkbenchWindow selectedRoot={undefined} />
+        </ActiveWorkspaceProvider>,
+      );
+      return liveActions;
+    }
+
+    describe("the condition recorded for a withheld Start", () => {
+      const diagnostic = vi.fn();
+      beforeEach(() => {
+        diagnostic.mockReset();
+        setClientDiagnosticWriter(diagnostic);
+      });
+      afterEach(() => resetClientDiagnosticWriter());
+
+      it("records the lapsed proof once the person asked for a Start", async () => {
+        const aged = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+        publishCatalog([
+          {
+            ...MODEL_A,
+            toolCallingVerification: { ...MODEL_A.toolCallingVerification!, checkedAt: aged },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        const user = userEvent.setup();
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        await user.click(start);
+        expect(blockedStarts(diagnostic)).toEqual([]);
+        await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+        await user.click(start);
+        expect(blockedStarts(diagnostic)).toEqual([
+          { interaction: "start-blocked", startBlocker: "source-unverified" },
+        ]);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      });
+
+      // The hidden run was taken for one that was never read, so a new task without a model said
+      // that Keiko was still checking the run state, and nothing was being checked.
+      it("names the missing model on a new task whose last run is hidden", async () => {
+        publishCatalog([]);
+        const idleRun = { ...liveState({}).run.value, state: "idle" } as never;
+        renderNewTask(
+          liveState({
+            canStart: false,
+            requestedMode: "governed-assist",
+            pairing: "paired",
+            selectedModelId: null,
+            run: { status: "ready", value: idleRun, error: null },
+          }),
+        );
+        const user = userEvent.setup();
+        await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+        await user.click(screen.getByRole("button", { name: "Start coding run" }));
+        expect(screen.getAllByText(/No coding model is selected yet/u).length).toBeGreaterThan(0);
+        expect(screen.queryByText(/still checking the current run state/u)).not.toBeInTheDocument();
+        expect(blockedStarts(diagnostic)).toEqual([
+          { interaction: "start-blocked", startBlocker: "model-selection" },
+        ]);
+      });
+    });
+
+    it("reconciles an unarmed pending selection once when the source has already settled", () => {
+      const requests: boolean[] = [];
+      const record = (event: Event): void => {
+        requests.push(gatewayModelCatalogCheckRequested(event));
+      };
+      window.addEventListener(GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT, record);
+      try {
+        publishCatalog([HELD_B]);
+        runtimeHookMock.mockReturnValue({
+          state: liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+          actions: actions(),
+        });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        publishCatalog([{ ...HELD_B }]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(requests.filter((check) => !check)).toHaveLength(1);
+        publishCatalog([MODEL_B]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        fireEvent.change(screen.getByLabelText("Task instructions"), {
+          target: { value: "Review package.json" },
+        });
+        expect(screen.getByRole("button", { name: "Start coding run" })).toBeEnabled();
+        expect(requests.filter(Boolean)).toHaveLength(1);
+      } finally {
+        window.removeEventListener(GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT, record);
+      }
+    });
+
+    it("keeps saying that a check runs while the server renews the proof", async () => {
+      publishCatalog([HELD_B]);
+      renderNewTask(liveState({ canStart: true, pairing: "paired", selectedModelId: "model-b" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).not.toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+      await user.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(screen.getAllByText(/still checking this model/u).length).toBeGreaterThan(0);
+    });
+
+    it("says so when the check refuted the model's tool calling", () => {
+      publishCatalog([
+        {
+          ...MODEL_A,
+          toolCallingVerification: { ...MODEL_A.toolCallingVerification!, status: "unsupported" },
+        },
+      ]);
+      renderNewTask(liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }));
+      expect(screen.getByRole("alert")).toHaveTextContent(/did not confirm a compatible coding/u);
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).not.toBeInTheDocument();
     });
 
     it("offers no check while the source names another reason", () => {
@@ -8612,8 +9827,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
   // #3905 AC4: a human choice whose forced tool-call proof lapsed, or was withdrawn because the
   // gateway re-pointed the alias, is not a refused choice. The server renews it by itself and says
-  // so on the models wire; until then the choice stays pending with Start withheld, and a choice
-  // that is NOT being renewed keeps falling back (the pin above).
+  // so on the models wire. The window waits for that check. A saved or previously eligible
+  // choice whose proof expired can also be held for an explicit recheck (#4630).
   describe("a human choice whose tool proof the server is renewing", () => {
     const LAPSED_PROOF = {
       status: "verified" as const,
@@ -9298,6 +10513,78 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     expect(screen.queryByRole("group", { name: "Agent" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("coding-runtime-agent")).not.toBeInTheDocument();
+  });
+
+  it("explains Build-only tools before Start without offering a Plan action the runtime refuses", async () => {
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState({ toolProfile: "mapped", selectableAgents: ["build"] }),
+    );
+    const trigger = screen.getByRole("button", { name: "Open Coding Workbench information" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const dialog = screen.getByRole("dialog", { name: "Coding Workbench information" });
+    expect(dialog).toHaveTextContent("AgentBuild");
+    expect(within(dialog).getByText("Build")).toBeVisible();
+    expect(
+      within(dialog).getByText(
+        "The agent can edit files when the selected mode allows it. Checks require a protected runner. Plan and shell commands are unavailable.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(liveActions.setAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "en",
+      "Open Coding Workbench information",
+      "Plan",
+      "Plan reads the project. In Build, the agent can edit files and request shell commands within the selected mode. Checks may run under your account.",
+    ],
+    [
+      "de",
+      "Informationen zur Coding Workbench öffnen",
+      "Planen",
+      "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Shell-Befehle anfordern. Prüfungen können unter deinem Konto laufen.",
+    ],
+  ] as const)(
+    "explains mapped Plan and Build capabilities in %s",
+    async (locale, label, name, text) => {
+      const user = userEvent.setup();
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      try {
+        const state = planOffered({ agent: "plan", toolProfile: "mapped" });
+        runtimeHookMock.mockReturnValue({ state, actions: actions() });
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+        await user.click(screen.getByRole("button", { name: label }));
+        const panel = screen.getByRole("dialog");
+        expect(within(panel).getByText(text)).toBeVisible();
+        expect(panel).not.toHaveTextContent(/unavailable|nicht verfügbar/u);
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    },
+  );
+
+  it("does not list custom agents when paused on the mapped Plan profile", () => {
+    renderWorkbench(
+      planOffered({
+        toolProfile: "mapped",
+        run: runIn("paused"),
+        promptInputs: { delivery: false, references: false, commands: false, mentions: false },
+      }),
+    );
+    expect(commandsHookMock).not.toHaveBeenCalledWith(expect.objectContaining({ wanted: true }));
   });
 
   it("selects the plan agent through the runtime and reports only the closed agent id", async () => {
@@ -10408,7 +11695,12 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
     renderWorkbench();
     await screen.findByRole("button", { name: "Start coding run" });
     const last = locationInputs.at(-1);
-    expect(last).toEqual({ folderMode: true, location: "local", locationsPending: false });
+    expect(last).toEqual({
+      folderMode: true,
+      location: "local",
+      locationsPending: false,
+      workspaceLoading: false,
+    });
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
   });
 

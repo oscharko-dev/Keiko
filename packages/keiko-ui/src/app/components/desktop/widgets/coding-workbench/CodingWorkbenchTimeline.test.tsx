@@ -470,15 +470,13 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noIsolation.querySelector('[data-state="isolation-unavailable"]')).toHaveTextContent(
       "Cannot run here",
     );
-    // #4878: the cause names the protection macOS and Windows bring, not a container alone.
-    expect(noIsolation).toHaveTextContent(
-      "only in a protected area, and none is available on this computer",
-    );
-    expect(noIsolation).toHaveTextContent("the protection built into macOS and Windows");
-    expect(noIsolation).toHaveTextContent("The change is kept");
-    expect(noIsolation).toHaveTextContent(
-      "Check it yourself, or start Docker and run the check again",
-    );
+    // #4878: a protected check can be refused at launch even with intact helper files.
+    expect(noIsolation).toHaveTextContent("Keiko could not start a protected environment");
+    expect(noIsolation).not.toHaveTextContent(/macOS|Windows|application control/iu);
+    expect(noIsolation).toHaveTextContent("run the check yourself");
+    expect(noIsolation).toHaveTextContent("Any edits are preserved");
+    expect(noIsolation).toHaveTextContent("If permitted, start Docker or Podman and try again");
+    expect(noIsolation).not.toHaveTextContent(/reinstall|the change is kept/iu);
 
     // #4522: a refused or failed dependency installation ran no check; never "Failed".
     const noDependencies = card("dependencies-unavailable");
@@ -489,7 +487,10 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noDependencies).toHaveTextContent(
       "Keiko could not install the project's dependencies, so no check ran",
     );
-    expect(noDependencies).toHaveTextContent("Install the dependencies in the project folder");
+    expect(noDependencies).toHaveTextContent(
+      "Review the project's dependency settings and resolve the installation issue before verifying again.",
+    );
+    expect(noDependencies).not.toHaveTextContent("Install the dependencies in the project folder");
 
     for (const unrun of [trust, empty, skipped, noIsolation, noDependencies]) {
       expect(unrun).not.toHaveTextContent("Failed");
@@ -514,6 +515,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(failed[0]?.open).toBe(true);
     expect(failed[0]).toHaveTextContent("Failed");
     expect(failed[0]).toHaveTextContent("A verification check ran and failed.");
+    expect(failed[0]).not.toHaveTextContent("The model received the failing locations");
     expect(failed[0]).not.toHaveTextContent("reported an error");
   });
 
@@ -1133,15 +1135,30 @@ describe("CodingWorkbenchTimeline", () => {
       expect(text("not-run")).toContain("Nicht ausgeführt");
       expect(text("not-run")).toContain("übersprungen, abgelehnt oder abgebrochen");
       expect(text("failed")).toContain("Fehlgeschlagen");
+      expect(text("failed")).toContain(
+        "Eine Verifizierungsprüfung wurde ausgeführt und ist fehlgeschlagen.",
+      );
+      expect(text("failed")).not.toContain("Das Modell hat die fehlerhaften Stellen erhalten");
       expect(text("succeeded")).toContain("bestanden");
       expect(text("isolation-unavailable")).toContain("Hier nicht möglich");
-      expect(text("isolation-unavailable")).toContain(
-        "Schutz, der in macOS und Windows eingebaut ist",
+      const isolated = text("isolation-unavailable");
+      expect(isolated).toContain(
+        "Keiko konnte für diese Prüfung keine geschützte Umgebung starten",
       );
-      expect(text("isolation-unavailable")).toContain("Deine Änderung bleibt erhalten");
+      expect(isolated).not.toMatch(/Windows|macOS/u);
+      expect(isolated).toContain("führe die Prüfung selbst aus");
+      expect(isolated).toContain("Vorhandene Änderungen bleiben erhalten");
+      expect(isolated).toContain("Wenn erlaubt, starte Docker oder Podman");
+      expect(isolated).not.toMatch(/neu installieren|Deine Änderung bleibt erhalten/iu);
       expect(text("dependencies-unavailable")).toContain("Abhängigkeiten fehlen");
       expect(text("dependencies-unavailable")).toContain(
         "Keiko konnte die Abhängigkeiten des Projekts nicht installieren",
+      );
+      expect(text("dependencies-unavailable")).toContain(
+        "Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
+      );
+      expect(text("dependencies-unavailable")).not.toContain(
+        "Installiere die Abhängigkeiten selbst",
       );
       for (const state of [
         "waiting-for-trust",
@@ -1212,7 +1229,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(container).not.toHaveTextContent("15 ms");
     // The refusal reads as a sentence, never the raw code.
     expect(
-      screen.getByText("The file changed since the agent read it, so the edit was not applied."),
+      screen.getByText("The file changed since the last read. Ask the agent to read it again."),
     ).toBeInTheDocument();
     expect(container).not.toHaveTextContent("CONTENT_HASH_MISMATCH");
     expect(screen.getByText("Affected file: packages/ui/deep/Conflict.tsx")).toBeInTheDocument();

@@ -85,6 +85,7 @@ function useReadGitHubCatalog(
 export function useGitHubPodsCatalog(
   initiallyActive: boolean,
   list = listGitHubPods,
+  enabled = true,
 ): GitHubPodsCatalog {
   const [view, setView] = useState<CatalogRead>({
     pods: [],
@@ -107,7 +108,7 @@ export function useGitHubPodsCatalog(
     setRevision((value) => value + 1);
   }, []);
   useRefreshOnChange(active, reload);
-  useReadGitHubCatalog(revision, list, admission, setView);
+  useReadGitHubCatalog(enabled ? revision : 0, list, admission, setView);
   return {
     ...view,
     reload,

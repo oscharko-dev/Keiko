@@ -3,6 +3,7 @@ import { GITHUB_ISSUE_REFERENCE_MAX_CHARS } from "./github-issue-reference.js";
 import { CODING_WORKBENCH_RUNTIME_EVENT_KINDS } from "./coding-workbench.js";
 import { CODING_WORKBENCH_RUNTIME_FAILURE_CODES } from "./coding-workbench-runtime-constants.js";
 import {
+  CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_AGENTS,
   CODING_WORKBENCH_BUILT_IN_COMMAND_NAMES,
   CODING_WORKBENCH_COMMAND_DESCRIPTION_MAX_CHARS,
@@ -60,14 +61,14 @@ import {
 
 const AT = "2026-07-13T12:00:00.000Z";
 
-// F9 (#3873): the closed causes a failed run settles with instead of `runtime-failed` (an internal
-// error): its own bounds, a repeated output exhaustion, an unreachable provider, a failed model call.
+// Closed terminal causes for the run's bounds, model calls and session resumption.
 const TERMINAL_RUN_CAUSES = [
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
   "output-exhausted-repeated",
   "provider-unavailable",
   "model-turn-failed",
+  ...CODING_SESSION_READ_FAILURE_CODES,
 ] as const;
 
 // A retry states the person's Project Memory choice, as the Workbench's composer does.
@@ -763,6 +764,47 @@ describe("Coding Workbench runtime API contracts", () => {
     }
   });
 
+  it("binds Windows process tracking to a run with the missing guard marker", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      revision: 2,
+      updatedAt: AT,
+      runId: "run-1",
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    for (const invalid of [
+      { state: "idle" },
+      { processGuardUnavailable: undefined },
+      { windowsProcessTracking: false },
+      { windowsProcessTracking: 1 },
+    ]) {
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
+    }
+  });
+
+  it("admits only a true incomplete-restoration marker on an identified run", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      revision: 2,
+      updatedAt: AT,
+      runId: "run-1",
+      rollbackIncomplete: true,
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    for (const rollbackIncomplete of [false, 1, null, "true"]) {
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, rollbackIncomplete }).ok).toBe(
+        false,
+      );
+    }
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "idle", runId: undefined }).ok,
+    ).toBe(false);
+  });
+
   it("admits a run's own model and agent on its snapshot and refuses malformed ones (#4068 W12)", () => {
     const snapshot = {
       schemaVersion: "1",
@@ -804,6 +846,16 @@ describe("Coding Workbench runtime API contracts", () => {
     }
     expect(
       validateCodingWorkbenchRuntimeReadiness({ ...readiness, toolProfile: "direct" }),
+    ).toMatchObject({ ok: false });
+    for (const knowledgePodTools of [true, false]) {
+      expect(
+        validateCodingWorkbenchRuntimeReadiness({ ...readiness, knowledgePodTools }),
+      ).toMatchObject({
+        ok: true,
+      });
+    }
+    expect(
+      validateCodingWorkbenchRuntimeReadiness({ ...readiness, knowledgePodTools: "yes" }),
     ).toMatchObject({ ok: false });
     for (const podTools of [true, false]) {
       expect(validateCodingWorkbenchRuntimeReadiness({ ...readiness, podTools })).toMatchObject({
@@ -1206,6 +1258,33 @@ describe("Coding Workbench runtime API contracts", () => {
     );
   });
 
+  it.each(["pending", "unconfirmed"])(
+    "binds Windows cleanup %s only to unconfirmed recovery",
+    (windowsCleanup) => {
+      const row = {
+        schemaVersion: "1",
+        state: "recovery-required",
+        revision: 4,
+        updatedAt: AT,
+        runId: "run-1",
+        failureCode: "recovery-required",
+        processGuardUnavailable: true,
+        windowsProcessTracking: true,
+        windowsCleanup,
+      };
+      expect(validateCodingWorkbenchRuntimeSnapshot(row)).toEqual({ ok: true, value: row });
+      for (const change of [
+        { state: "running" },
+        { windowsProcessTracking: undefined },
+        { windowsCleanup: "done" },
+        { recoveryAcknowledged: true },
+        { pid: 23 },
+        { createdAt: "135000" },
+      ])
+        expect(validateCodingWorkbenchRuntimeSnapshot({ ...row, ...change }).ok).toBe(false);
+    },
+  );
+
   it("bounds SSE projections and permits no model, process, or workspace content", () => {
     expect(CODING_WORKBENCH_RUNTIME_SSE_EVENT_KINDS).toEqual(["status", "runtime-event"]);
     const event = {
@@ -1475,11 +1554,10 @@ describe("Coding Workbench runtime API failure branches", () => {
     if (!failed.ok) expect(failed.errors).toContain("failureCode is invalid");
   });
 
-  // F9 (#3873): a run that ended on one of its bounds or on a failed model call settles under the
-  // closed cause that names it. Each cause is a durable run failure on the snapshot and on the terminal status
-  // frame, while the per-turn gateway vocabulary stays SSE-only and never becomes a run state.
+  // Each cause survives on the snapshot and the terminal status frame. Per-turn gateway codes
+  // stay SSE-only.
   it.each(TERMINAL_RUN_CAUSES)(
-    "carries the %s terminal model-call cause on a failed snapshot and its status frame",
+    "carries the %s terminal cause on a failed snapshot and its status frame",
     (failureCode) => {
       expect(
         validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "failed", failureCode }).ok,
@@ -1922,6 +2000,32 @@ describe("body-free Workbench verifier metadata", () => {
     revision: 3,
     eventKind: "verification-summarized",
   };
+
+  it("admits only distinct body-free latest checks on a completed run", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      runId: "run-1",
+      state: "succeeded",
+      updatedAt: AT,
+      revision: 3,
+      latestChecks: [verificationSummary, { ...verificationSummary, verifierId: "lint" }],
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    for (const invalid of [
+      { runId: undefined },
+      { state: "running" },
+      { state: "cancelled" },
+      { rollbackIncomplete: true },
+      { latestChecks: [] },
+      { latestChecks: null },
+      { latestChecks: verificationSummary },
+      { latestChecks: [verificationSummary, verificationSummary] },
+      { latestChecks: Array.from({ length: 6 }, () => verificationSummary) },
+      { latestChecks: [{ ...verificationSummary, body: "private" }] },
+      { latestChecks: [{ ...verificationSummary, deniedCount: 2 }] },
+    ])
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
+  });
 
   it("accepts measured verifier metadata and preserves old frames without invented values", () => {
     expect(validateCodingWorkbenchRuntimeSseEvent(event)).toEqual({ ok: true, value: event });

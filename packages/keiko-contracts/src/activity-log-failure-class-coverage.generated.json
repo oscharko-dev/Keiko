@@ -8463,6 +8463,12 @@
               "required": false
             },
             {
+              "name": "startBlocker",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "surface",
               "type": "string",
               "dataClass": "closed-enum",
@@ -11769,7 +11775,9 @@
         "state": [
           "coding-runtime.editor-review.decided",
           "editor.agent.changeset-byte-order-mark",
-          "editor.agent.changeset-provenance"
+          "editor.agent.changeset-cleanup",
+          "editor.agent.changeset-provenance",
+          "editor.runtime-changeset.denied"
         ],
         "end": ["coding-runtime.editor-mutation.settled"],
         "failure": ["coding-runtime.edit.refused"],
@@ -11793,7 +11801,15 @@
           "mode": "correlation"
         },
         {
+          "op": "editor.agent.changeset-cleanup",
+          "mode": "correlation"
+        },
+        {
           "op": "editor.agent.changeset-provenance",
+          "mode": "correlation"
+        },
+        {
+          "op": "editor.runtime-changeset.denied",
           "mode": "correlation"
         }
       ],
@@ -11802,7 +11818,9 @@
         "coding-runtime.editor-mutation.settled",
         "coding-runtime.editor-review.decided",
         "editor.agent.changeset-byte-order-mark",
-        "editor.agent.changeset-provenance"
+        "editor.agent.changeset-cleanup",
+        "editor.agent.changeset-provenance",
+        "editor.runtime-changeset.denied"
       ],
       "replayReferences": [],
       "operations": [
@@ -11858,6 +11876,12 @@
             },
             {
               "name": "replacementRefusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "stage",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -12005,6 +12029,66 @@
           "missingObligations": []
         },
         {
+          "op": "editor.agent.changeset-cleanup",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "pendingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "recoveredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "renameFallbackCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "storeFailureCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "completeness-state",
+            "count",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["editor.agent.changeset-cleanup.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "editor.agent.changeset-provenance",
           "owner": "keiko-server",
           "category": "security",
@@ -12061,6 +12145,30 @@
             "causeChain": false
           },
           "proofIds": ["editor.agent.changeset-provenance.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "editor.runtime-changeset.denied",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["editor.runtime-changeset.denied.reason"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -13801,6 +13909,12 @@
               "name": "frames",
               "type": "string-array",
               "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "gitAdmission",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -16477,6 +16591,12 @@
               "required": true
             },
             {
+              "name": "readFailure",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",
@@ -16486,6 +16606,12 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "slotHold",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             }
           ],
@@ -17813,6 +17939,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "restored",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "revision",
               "type": "integer",
               "dataClass": "count",
@@ -17825,7 +17957,13 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "loss-state", "opaque-id"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "opaque-id"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -20155,15 +20293,33 @@
               "required": false
             },
             {
+              "name": "elapsedMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
               "name": "entryCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
             },
             {
+              "name": "errorClass",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "frames",
               "type": "string-array",
               "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "httpStatus",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -20179,9 +20335,21 @@
               "required": true
             },
             {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "prunedCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "readFailure",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -20218,6 +20386,12 @@
               "name": "taskDigest",
               "type": "string",
               "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "transportCode",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             }
           ],
@@ -20615,6 +20789,12 @@
               "type": "string",
               "dataClass": "opaque-id",
               "required": true
+            },
+            {
+              "name": "windowsCleanupReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -54339,7 +54519,7 @@
       "lifecycleTransitions": ["end", "failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["runtime.confinement.spawned"],
-        "state": ["runtime.confinement.stale-grants-swept"],
+        "state": ["runtime.confinement.job-reconciled", "runtime.confinement.stale-grants-swept"],
         "end": ["runtime.confinement.tree-reaped"],
         "failure": ["runtime.confinement.failed"],
         "loss": []
@@ -54347,6 +54527,10 @@
       "causalEdges": [
         {
           "op": "runtime.confinement.failed",
+          "mode": "correlation"
+        },
+        {
+          "op": "runtime.confinement.job-reconciled",
           "mode": "correlation"
         },
         {
@@ -54364,6 +54548,7 @@
       ],
       "lossSignals": [],
       "resourceSignals": [
+        "runtime.confinement.job-reconciled",
         "runtime.confinement.spawned",
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped"
@@ -54413,6 +54598,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
+            },
+            {
+              "name": "windowsRuntimeSpawn",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -54427,6 +54618,36 @@
             "causeChain": true
           },
           "proofIds": ["runtime.confinement.failed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "runtime.confinement.job-reconciled",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "process-lifecycle",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "proofSource",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.confinement.job-reconciled.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -54651,6 +54872,7 @@
           "editor.verification.windows-step-node",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
+          "editor.verification.windows-step-toolchain-roots",
           "runtime.confinement.unavailable",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap"
@@ -54677,6 +54899,10 @@
           "mode": "correlation"
         },
         {
+          "op": "editor.verification.windows-step-toolchain-roots",
+          "mode": "correlation"
+        },
+        {
           "op": "runtime.confinement.unavailable",
           "mode": "correlation"
         },
@@ -54695,6 +54921,7 @@
         "editor.verification.windows-step-node",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
+        "editor.verification.windows-step-toolchain-roots",
         "runtime.confinement.unavailable",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap"
@@ -54894,6 +55121,30 @@
           "missingObligations": []
         },
         {
+          "op": "editor.verification.windows-step-toolchain-roots",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "omittedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["editor.verification.windows-step-toolchain-roots.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "runtime.confinement.unavailable",
           "owner": "keiko-server",
           "category": "process",
@@ -54977,6 +55228,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "rootOnlyReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "trackedDescendantCount",

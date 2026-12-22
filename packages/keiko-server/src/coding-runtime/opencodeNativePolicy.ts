@@ -335,6 +335,38 @@ const RESERVED_GH_SUBCOMMANDS = new Set([
   "alias",
 ]);
 
+// These aliases are evidence about a check on the Windows shell only. The permission
+// decision, approval card and scope digest always use the command as originally written.
+const WINDOWS_CHECK_LAUNCHERS = new Map([
+  ["npm.cmd", "npm"],
+  ["npx.cmd", "npx"],
+  ["pnpm.cmd", "pnpm"],
+  ["yarn.cmd", "yarn"],
+  ["node.exe", "node"],
+  ["bun.exe", "bun"],
+  ["mvn.cmd", "mvn"],
+  ["mvnw.cmd", "mvnw"],
+  ["gradle.bat", "gradle"],
+  ["gradlew.bat", "gradlew"],
+  ["python.exe", "python"],
+  ["python3.exe", "python3"],
+  ["pytest.exe", "pytest"],
+  ["go.exe", "go"],
+  ["cargo.exe", "cargo"],
+]);
+
+function verificationTokens(segment: string, windows: boolean): readonly string[] {
+  const tokens = commandTokens(segment);
+  if (!windows || tokens[0] === undefined) return tokens;
+  const program = WINDOWS_CHECK_LAUNCHERS.get(tokens[0].toLowerCase()) ?? tokens[0];
+  const operand = tokens[1];
+  if (program === "node" && operand !== undefined && operand !== "--test") {
+    if (operand.includes(":")) return [];
+    return [program, operand.replaceAll("\\", "/"), ...tokens.slice(2)];
+  }
+  return [program, ...tokens.slice(1)];
+}
+
 /**
  * The project check a native shell line runs (#3897 review, #3901). The runtime reports one exit
  * status for the whole line, so the line counts as verification only when that status is the
@@ -345,13 +377,14 @@ const RESERVED_GH_SUBCOMMANDS = new Set([
  */
 export function openCodeNativeVerificationKind(
   resources: readonly string[],
+  windows = false,
 ): VerificationKind | undefined {
   let kind: VerificationKind | undefined;
   for (const resource of resources) {
     const segments = statusPreservingSegments(resource);
     if (segments === undefined) return undefined;
     for (const segment of segments) {
-      const tokens = commandTokens(segment);
+      const tokens = verificationTokens(segment, windows);
       if (tokens[0] === "cd") continue;
       const next = segmentVerificationKind(tokens);
       if (next === undefined) return undefined;
@@ -359,6 +392,77 @@ export function openCodeNativeVerificationKind(
     }
   }
   return kind;
+}
+
+// Only whole invocations with no test selector or configuration option can share a target
+// across CI spellings. Keep the runner and the command, even when two checks share a kind.
+const DEFAULT_CHECK_LINES = new Set([
+  "node --test",
+  "npx vitest run",
+  "npx jest",
+  "npx mocha",
+  "npx playwright test",
+  "npx tsc --noEmit",
+  "npx eslint .",
+  "pytest",
+  "python -m pytest",
+  "python3 -m pytest",
+  "python -m unittest",
+  "python3 -m unittest",
+  "go test ./...",
+  "go vet ./...",
+  "go build ./...",
+]);
+
+function fullCheckLine(line: string, windows: boolean): string | undefined {
+  const words = line.split(/[ \t]+/u);
+  const invocation = words.join(" ");
+  if (DEFAULT_CHECK_LINES.has(invocation)) return invocation;
+  const [runner, task] = words;
+  if (windows && runner?.toLowerCase() === "npm.cmd") {
+    const npm = ["npm", ...words.slice(1)];
+    const script = fullPackageCheck("npm", npm, npm.join(" "));
+    return script?.replace(/^npm /u, "npm.cmd ");
+  }
+  if (runner === undefined) return undefined;
+  if (words.length === 2 && BUILD_TOOL_VERIFICATION.get(runner)?.some(([name]) => name === task))
+    return invocation;
+  return fullPackageCheck(runner, words, invocation);
+}
+
+// The npm test shorthands all run the same package script. Other package managers may use
+// their own runner for `test`. Never equate their different invocations or a named sub-suite.
+const NPM_TEST_INVOCATIONS = new Set(["npm test", "npm t", "npm run test", "npm run-script test"]);
+
+function fullPackageCheck(
+  runner: string,
+  words: readonly string[],
+  invocation: string,
+): string | undefined {
+  if (NPM_TEST_INVOCATIONS.has(invocation)) return "npm test";
+  const action = words[1];
+  if (!VETTED_PACKAGE_MANAGERS.has(runner)) return undefined;
+  if (words.length === 2 && action === "test") return invocation;
+  if (words.length !== 3 || (action !== "run" && action !== "run-script")) return undefined;
+  const name = invokedScriptName(words);
+  return name?.includes(":") === false ? invocation : undefined;
+}
+
+/**
+ * The private target of an already classified check. Unlike commandTokens, this preserves
+ * every environment setting except a single affirmative CI prefix on a known full invocation.
+ * A selector, coverage option, wrapper or second check keeps the exact line as its identity.
+ */
+export function openCodeNativeVerificationScope(command: string, windows = false): string {
+  if (/[^A-Za-z0-9_=./& \t-]/u.test(command)) return command;
+  const segments = statusPreservingSegments(command);
+  const last = segments?.at(-1);
+  if (segments === undefined || last === undefined) return command;
+  const directories = segments.slice(0, -1);
+  if (!directories.every((part) => /^cd [A-Za-z0-9_./][A-Za-z0-9_./-]*$/u.test(part)))
+    return command;
+  const check = fullCheckLine(last.replace(/^(?:env[ \t]+)?CI=(?:1|true)[ \t]+/u, ""), windows);
+  return check === undefined ? command : [...directories, check].join(" && ");
 }
 
 /** How many package scripts deep a passing line's credit follows `npm run` into `npm run`. */
@@ -378,16 +482,17 @@ const SCRIPT_CREDIT_DEPTH = 4;
 export function openCodeNativeCreditedKinds(
   resources: readonly string[],
   scripts?: () => ReadonlyMap<string, string> | undefined,
+  windows = false,
 ): readonly VerificationKind[] {
-  const primary = openCodeNativeVerificationKind(resources);
+  const primary = openCodeNativeVerificationKind(resources, windows);
   if (primary === undefined) return [];
   const lines = resources
     .flatMap((resource) => statusPreservingSegments(resource) ?? [])
-    .map(commandTokens);
+    .map((line) => verificationTokens(line, windows));
   const source = lines.some(([program]) => program === "cd") ? undefined : readOnce(scripts);
   const kinds = new Set<VerificationKind>();
   for (const tokens of lines) {
-    for (const kind of creditedSegmentKinds(tokens, source, SCRIPT_CREDIT_DEPTH, false)) {
+    for (const kind of creditedSegmentKinds(tokens, source, SCRIPT_CREDIT_DEPTH, windows)) {
       kinds.add(kind);
     }
   }
@@ -415,13 +520,15 @@ function creditedSegmentKinds(
   tokens: readonly string[],
   scripts: PackageScripts | undefined,
   depth: number,
-  inScript: boolean,
+  windows: boolean,
 ): readonly VerificationKind[] {
-  const own = segmentVerificationKind(tokens) ?? (inScript ? scriptBinaryKind(tokens) : undefined);
+  const own =
+    segmentVerificationKind(tokens) ??
+    (depth < SCRIPT_CREDIT_DEPTH ? scriptBinaryKind(tokens) : undefined);
   if (own === undefined) return [];
   const name = scripts === undefined || depth === 0 ? undefined : invokedScriptName(tokens);
   const body = name === undefined ? undefined : scripts?.()?.get(name);
-  return body === undefined ? [own] : [own, ...scriptBodyKinds(body, scripts, depth - 1)];
+  return body === undefined ? [own] : [own, ...scriptBodyKinds(body, scripts, depth - 1, windows)];
 }
 
 /**
@@ -433,15 +540,16 @@ function scriptBodyKinds(
   body: string,
   scripts: PackageScripts | undefined,
   depth: number,
+  windows: boolean,
 ): readonly VerificationKind[] {
   const segments = statusPreservingSegments(body);
   if (segments === undefined) return [];
   const kinds: VerificationKind[] = [];
   let source = scripts;
   for (const segment of segments) {
-    const tokens = commandTokens(segment);
+    const tokens = verificationTokens(segment, windows);
     if (tokens[0] === "cd") source = undefined;
-    kinds.push(...creditedSegmentKinds(tokens, source, depth, true));
+    kinds.push(...creditedSegmentKinds(tokens, source, depth, windows));
   }
   return kinds;
 }

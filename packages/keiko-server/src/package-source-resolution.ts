@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { CommandDeniedError } from "@oscharko-dev/keiko-security/errors/tools";
+import { npmCredentialUsesEnvironment } from "./repository-relay/npmRepositoryCredentials.js";
 import {
   noProxyMatches,
   type OutboundHttpEgressConfig,
@@ -10,7 +12,7 @@ import {
   type NpmPackageSource,
 } from "./repository-relay/npmPackageSource.js";
 import {
-  npmUserConfigPath,
+  type NpmConfigFiles,
   readNpmConfigFiles,
   readPackageSourceFile,
   type PackageSourceEnv,
@@ -57,29 +59,46 @@ function packageSourceLocation(
   };
 }
 
-/** The merged npm configuration, or undefined when one of its files exists but was refused. */
-function mergedNpmText(
-  env: PackageSourceEnv,
-  options: UpdatePackageSourceOptions,
-): string | undefined {
-  const files = readNpmConfigFiles(
+function npmFiles(env: PackageSourceEnv, options: UpdatePackageSourceOptions): NpmConfigFiles {
+  return readNpmConfigFiles(
     packageSourceLocation(env, options),
     options.read ?? readPackageSourceFile,
   );
-  return files.refused > 0 ? undefined : mergedNpmConfig(files, env);
 }
 
 // A configuration file that exists but could not be read may name the registry: its source is
 // refused, never replaced by the public registry.
 const REFUSED_CONFIG: NpmPackageSource = { status: "refused", refusals: { "document-refused": 1 } };
 
+const NPM_AUTH_ACTION =
+  "This npm registry uses an environment variable for authentication. Update Keiko with your package manager in a terminal configured for that registry, then restart Keiko.";
+
+export class NpmUpdateAuthDeniedError extends CommandDeniedError {
+  constructor() {
+    super(NPM_AUTH_ACTION, "npm");
+  }
+}
+
 /** The npm registry and credential the update check reads Keiko's latest version from. */
 export function updateNpmPackageSource(
   env: PackageSourceEnv,
   options: UpdatePackageSourceOptions = {},
-): NpmPackageSource {
-  const text = mergedNpmText(env, options);
-  return text === undefined ? REFUSED_CONFIG : resolveNpmPackageSource(text, env);
+): NpmPackageSource & { readonly manualUpdateReason?: string } {
+  return updateSourceFromFiles(env, npmFiles(env, options));
+}
+
+function updateSourceFromFiles(
+  env: PackageSourceEnv,
+  files: NpmConfigFiles,
+): NpmPackageSource & { readonly manualUpdateReason?: string } {
+  if (files.refused > 0) return REFUSED_CONFIG;
+  const text = mergedNpmConfig(files, env);
+  const source = resolveNpmPackageSource(text, env);
+  // The host can authenticate one registry request. Giving npm the variable would make it
+  // available for interpolation in every config entry, including unrelated registries.
+  return source.status !== "refused" && npmCredentialUsesEnvironment(text, source.registryUrl)
+    ? { ...source, manualUpdateReason: NPM_AUTH_ACTION }
+    : source;
 }
 
 /** The npm registry an unscoped package comes from under the person's configuration. */
@@ -87,8 +106,10 @@ export function defaultNpmPackageSource(
   env: PackageSourceEnv,
   options: UpdatePackageSourceOptions = {},
 ): NpmPackageSource {
-  const text = mergedNpmText(env, options);
-  return text === undefined ? REFUSED_CONFIG : resolveNpmPackageSource(text, env, { scope: null });
+  const files = npmFiles(env, options);
+  return files.refused > 0
+    ? REFUSED_CONFIG
+    : resolveNpmPackageSource(mergedNpmConfig(files, env), env, { scope: null });
 }
 
 /**
@@ -186,7 +207,7 @@ const NPM_REGISTRY_ENV = /^npm_config_(?:registry|@[a-z0-9][\w.-]*:registry)$/iu
  * scope registries and their tokens) nor Keiko's proxy and certificate authority, and went to the
  * public registry. The update is Keiko's own fixed command (`--ignore-scripts`, no workspace input),
  * so its npm reads the same configuration the person's own `npm install -g` reads: the user config
- * by path (npm finds its global config from its own prefix), the `npm_config_*` registry names of
+ * and global config by the same paths used at preflight, the `npm_config_*` registry names of
  * Keiko's environment, Keiko's proxy settings and its certificate authority, plus the operating
  * system's trust store, which Keiko's own egress trusts as well.
  */
@@ -195,8 +216,20 @@ export function updateCommandEnvironment(
   egress: OutboundHttpEgressConfig | undefined,
   options: UpdatePackageSourceOptions = {},
 ): Readonly<Record<string, string>> {
+  // Recheck the candidate and pin the paths from that same read for the private install.
+  const files = npmFiles(env, options);
+  const source = updateSourceFromFiles(env, files);
+  if (
+    files.userPath === undefined ||
+    files.globalPath === undefined ||
+    source.status === "refused"
+  ) {
+    throw new CommandDeniedError("The npm configuration cannot be resolved safely.", "npm");
+  }
+  if (source.manualUpdateReason !== undefined) throw new NpmUpdateAuthDeniedError();
   return {
-    npm_config_userconfig: npmUserConfigPath(packageSourceLocation(env, options)),
+    npm_config_userconfig: files.userPath,
+    npm_config_globalconfig: files.globalPath,
     NODE_USE_SYSTEM_CA: "1",
     ...npmRegistryEnvironment(env),
     ...npmProxyEnvironment(egress),

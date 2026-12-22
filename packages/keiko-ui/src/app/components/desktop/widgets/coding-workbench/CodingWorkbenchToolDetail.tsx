@@ -134,23 +134,44 @@ export function ToolFailureExplanation({
         {failureLead(tool, origin, t)}
         {causeText === undefined ? null : ` ${causeText}`}
       </p>
-      {origin === "keiko-refused" || origin === "cancelled" ? null : (
+      {tool.presentation?.refusalReason !== undefined ||
+      origin === "keiko-refused" ||
+      origin === "cancelled" ? null : (
         <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.failure.agentRetries")}</p>
       )}
     </div>
   );
 }
 
-// The first sentence of a failed row. An edit the runtime refused because the file is not UTF-8 text
-// says so in its own words (#4546); a command that exited names its exit code.
+// Use the most specific closed fact first, including the read that an edit depended on.
+function editFailureLead(
+  facts: NonNullable<CodingSafeActivityTool["presentation"]>,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  if (facts.refusalReason === undefined) return undefined;
+  if (facts.editReadReason !== undefined)
+    return t(`codingWorkbench.activity.editRead.${facts.editReadReason}`);
+  if (facts.editPrepareCause !== undefined)
+    return t(`codingWorkbench.activity.editPrepare.${facts.editPrepareCause}`);
+  // A write carries a path only for a confirmed sharing refusal.
+  if (facts.affectedRelativePath !== undefined) {
+    if (facts.refusalReason === "EDIT_WRITE_NOT_APPLIED")
+      return t("codingWorkbench.activity.editOpenFile");
+    if (facts.refusalReason === "EDIT_WRITE_ROLLED_BACK")
+      return t("codingWorkbench.activity.editOpenFileRestored");
+  }
+  if (facts.refusalReason === "FILE_NOT_UTF8")
+    return t("codingWorkbench.activity.editRefusalNotUtf8");
+  return t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`);
+}
+
 function failureLead(
   tool: CodingSafeActivityTool,
   origin: CodingSafeActivityToolFailureOrigin,
   t: CodingWorkbenchTranslate,
 ): string {
-  if (tool.presentation?.refusalReason === "FILE_NOT_UTF8") {
-    return t("codingWorkbench.activity.editRefusalNotUtf8");
-  }
+  const edit = tool.presentation === undefined ? undefined : editFailureLead(tool.presentation, t);
+  if (edit !== undefined) return edit;
   if (origin === "keiko-refused" && tool.presentation?.refusalCause !== undefined) {
     return t("codingWorkbench.activity.failure.not-run");
   }

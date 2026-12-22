@@ -1,4 +1,6 @@
 import { isAbsolute, win32 } from "node:path";
+import { HelperNotCreated } from "./nativeChildCreation.js";
+import { isCreationRefusal } from "./windowsUnguardedRuntime.js";
 import {
   SECURE_WORKSPACE_TEXT_READ_MAX_RESPONSE_BYTES,
   SECURE_WORKSPACE_NATIVE_MAX_RESPONSE_BYTES,
@@ -20,6 +22,11 @@ export interface SecureWorkspaceTextReadProcess {
  * cwd, environment, root or path field; production wiring owns those outside consumers.
  */
 export interface SecureWorkspaceTextReadProcessFactory {
+  /** Positive proof of a missing executable, independent of byte and signature verification. */
+  missing?(
+    artifact: import("./secureWorkspaceTextReadArtifact.js").SecureWorkspaceTextReadArtifact,
+    signal: AbortSignal | undefined,
+  ): Promise<boolean>;
   create(
     artifact: import("./secureWorkspaceTextReadArtifact.js").SecureWorkspaceTextReadArtifact,
   ): SecureWorkspaceTextReadProcess;
@@ -30,7 +37,7 @@ export interface SecureWorkspaceReadChild {
     on(event: "data", listener: (chunk: Uint8Array) => void): unknown;
     on(event: "error", listener: () => void): unknown;
   };
-  readonly stderr: { on(event: "data", listener: (chunk: Uint8Array) => void): unknown };
+  readonly stderr: SecureWorkspaceReadChild["stdout"];
   readonly stdin: { end(data: Uint8Array): void };
   on(event: "error" | "close", listener: (code?: number | null) => void): unknown;
   kill(): void;
@@ -82,11 +89,36 @@ export const SECURE_WORKSPACE_TEXT_READ_MAX_LIVE = 8;
 
 export class SecureWorkspaceReadProcessError extends Error {
   public constructor(
-    readonly reason: "protocol-invalid" | "process-failed" | "cancelled",
+    readonly reason:
+      | "protocol-invalid"
+      | "process-failed"
+      | "cancelled"
+      | "launch-refused"
+      | "launch-missing"
+      | "interrupted",
     message = `secure-workspace-read-${reason}`,
   ) {
     super(message);
   }
+}
+
+// Only failure to create a process can be an OS launch refusal. Node reports Windows
+// application control as UNKNOWN. A disappearing executable is never a policy decision.
+async function launchFailure(cause: unknown): Promise<never> {
+  const failure = cause instanceof HelperNotCreated ? await cause.creationError : cause;
+  if (failure instanceof Error && "code" in failure && failure.code === "ENOENT")
+    throw new SecureWorkspaceReadProcessError(
+      "launch-missing",
+      "secure-workspace-read-spawn-failed",
+    );
+  if (
+    failure instanceof Error &&
+    "code" in failure &&
+    isCreationRefusal(failure.code) &&
+    (failure.code !== "UNKNOWN" || process.platform === "win32")
+  )
+    throw new SecureWorkspaceReadProcessError("launch-refused");
+  throw new Error("secure-workspace-read-spawn-failed");
 }
 
 // eslint-disable-next-line max-lines-per-function
@@ -110,7 +142,9 @@ function runOneShot(
       try {
         await child.reap();
       } catch {
-        /* closed error only */
+        stdout.forEach((chunk) => chunk.fill(0));
+        reject(new SecureWorkspaceReadProcessError("process-failed"));
+        return;
       }
       if (error !== undefined) {
         stdout.forEach((chunk) => chunk.fill(0));
@@ -121,11 +155,14 @@ function runOneShot(
       stdout.forEach((chunk) => chunk.fill(0));
       resolve(result);
     };
-    const abort = (): void => {
+    // Record the cause before a synchronous kill can deliver a silent close.
+    const stop = (error: SecureWorkspaceReadProcessError): void => {
+      if (settled) return;
+      void finish(error);
       child.kill();
-      void finish(
-        new SecureWorkspaceReadProcessError("cancelled", "secure-workspace-read-aborted"),
-      );
+    };
+    const abort = (): void => {
+      stop(new SecureWorkspaceReadProcessError("cancelled", "secure-workspace-read-aborted"));
     };
     try {
       child = deps.spawn.spawn({
@@ -135,8 +172,8 @@ function runOneShot(
         cwd: deps.cwd,
         env: {},
       });
-    } catch {
-      reject(new Error("secure-workspace-read-spawn-failed"));
+    } catch (cause) {
+      resolve(launchFailure(cause));
       return;
     }
     child.stdout.on("data", (chunk) => {
@@ -147,8 +184,7 @@ function runOneShot(
       stdoutBytes += chunk.byteLength;
       if (stdoutBytes > responseLimit) {
         chunk.fill(0);
-        child.kill();
-        void finish(
+        stop(
           new SecureWorkspaceReadProcessError("protocol-invalid", "secure-workspace-read-aborted"),
         );
       } else {
@@ -159,22 +195,24 @@ function runOneShot(
         }
       }
     });
-    child.stdout.on("error", () => {
-      abort();
-    });
+    const pipeFailed = (): void => {
+      stop(new SecureWorkspaceReadProcessError("process-failed"));
+    };
+    child.stdout.on("error", pipeFailed);
+    child.stderr.on("error", pipeFailed);
     child.stderr.on("data", (chunk) => {
       chunk.fill(0);
-      if (settled) return;
-      child.kill();
-      void finish(
-        new SecureWorkspaceReadProcessError("protocol-invalid", "secure-workspace-read-stderr"),
-      );
+      stop(new SecureWorkspaceReadProcessError("protocol-invalid", "secure-workspace-read-stderr"));
     });
     child.on("error", () => {
       void finish(new SecureWorkspaceReadProcessError("process-failed"));
     });
     child.on("close", (code) => {
-      void finish(code === 0 ? undefined : new SecureWorkspaceReadProcessError("process-failed"));
+      if (code === 0) return void finish();
+      const reason = code !== undefined && stdoutBytes === 0 ? "interrupted" : "process-failed";
+      void finish(
+        new SecureWorkspaceReadProcessError(reason, "secure-workspace-read-process-failed"),
+      );
     });
     request.signal.addEventListener("abort", abort, { once: true });
     if (request.signal.aborted) abort();

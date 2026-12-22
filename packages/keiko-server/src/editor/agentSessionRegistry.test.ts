@@ -277,6 +277,26 @@ describe("editor agent session registry", () => {
     expect(registry.takePendingAction("session-1", "action-1", CAPABILITY_DIGEST)).toBeUndefined();
   });
 
+  it("ignores an already scheduled expiry after another request owns the same action id", () => {
+    const timers: (() => void)[] = [];
+    const registry = createEditorAgentRegistry({
+      setTimer: (handler) => timers.push(handler),
+      clearTimer: () => undefined,
+    });
+    registry.registerSnapshot(snapshot(), CAPABILITY_DIGEST);
+    registry.connectAuthenticated("session-1", CAPABILITY_DIGEST, () => undefined);
+    const first = action();
+    const next = action({ idempotencyKey: "next" });
+    expect(registry.queueAction(first, first).kind).toBe("queued");
+    expect(registry.takePendingAction(first.sessionId, first.actionId, CAPABILITY_DIGEST)).toBe(
+      first,
+    );
+    expect(registry.queueAction(next, next).kind).toBe("queued");
+    expect(timers.length).toBe(2);
+    timers[0]?.();
+    expect(registry.takePendingAction(next.sessionId, next.actionId, CAPABILITY_DIGEST)).toBe(next);
+  });
+
   it("times out an unacknowledged action and cleans up the queue (AC2)", () => {
     const scheduler = fakeScheduler();
     const registry = createEditorAgentRegistry(scheduler);
@@ -466,6 +486,29 @@ describe("editor agent session registry", () => {
     expect(registry.pendingCount("session-1")).toBe(2);
     expect(registry.takePendingAction("session-1", "review", CAPABILITY_DIGEST)).toBeDefined();
     expect(registry.queueAction(secondMutation, secondMutation).kind).toBe("queued");
+  });
+
+  it("evicts only the exact pending action for an abandoned edit", () => {
+    const timer = fakeScheduler();
+    const registry = createEditorAgentRegistry(timer);
+    const authorityRef = { runId: "run-4931", envelopeDigest: "a".repeat(64) };
+    const original = action({ authorityRef });
+    const sibling = action({ authorityRef, sessionId: "session-2" });
+    for (const entry of [original, sibling])
+      expect(registry.queueAction(entry, entry, { runtimeOwned: true }).kind).toBe("queued");
+    expect(
+      registry.cancelPendingByAuthorityRun(authorityRef.runId, { ...original, actionId: "other" }),
+    ).toBe(0);
+    expect(
+      registry.cancelPendingByAuthorityRun(authorityRef.runId, {
+        ...original,
+        idempotencyKey: "other",
+      }),
+    ).toBe(0);
+    expect(registry.cancelPendingByAuthorityRun(authorityRef.runId, original)).toBe(1);
+    expect(registry.pendingCount(original.sessionId)).toBe(0);
+    expect(registry.pendingCount(sibling.sessionId)).toBe(1);
+    registry.reset();
   });
 
   it("uses the long deadline only for patch and changeset review", () => {

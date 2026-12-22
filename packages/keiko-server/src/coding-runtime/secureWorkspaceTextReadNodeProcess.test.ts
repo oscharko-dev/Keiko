@@ -54,6 +54,42 @@ function fakeChild() {
 }
 
 describe("Node secure workspace-read process adapter", () => {
+  it("observes process creation errors even when Node cannot allocate pipes", async () => {
+    const fake = fakeChild();
+    const listen = vi.spyOn(fake.child, "on");
+    Reflect.deleteProperty(fake.child, "stdin");
+    Reflect.deleteProperty(fake.child, "stdout");
+    Reflect.deleteProperty(fake.child, "stderr");
+    const factory = createNodeSecureWorkspaceReadProcessFactory({
+      binding,
+      safeCwd: "/Applications/Keiko.app/Contents/Resources/runtime",
+      spawn: () => fake.child,
+    });
+    const run = factory.create(artifact).run({
+      stdin: Buffer.from("KSR1"),
+      signal: new AbortController().signal,
+    });
+    await expect(run).rejects.toThrow("secure-workspace-read-spawn-failed");
+    expect(listen.mock.calls.some(([event]) => event === "error")).toBe(true);
+  });
+
+  it("settles a read transport failure on stderr even when the child closes with zero", async () => {
+    const fake = fakeChild();
+    const stderr = new PassThrough();
+    const factory = createNodeSecureWorkspaceReadProcessFactory({
+      binding,
+      safeCwd: "/Applications/Keiko.app/Contents/Resources/runtime",
+      spawn: () => ({ ...fake.child, stderr }),
+    });
+    const run = factory.create(artifact).run({
+      stdin: Buffer.from("KSR1"),
+      signal: new AbortController().signal,
+    });
+    if (stderr.listenerCount("error")) stderr.emit("error", new Error("read ENOTCONN"));
+    fake.close(0);
+    await expect(run).rejects.toMatchObject({ reason: "process-failed" });
+  });
+
   it("spawns the closed executable with fixed empty launch authority", async () => {
     const fake = fakeChild();
     const spawn = vi.fn(() => fake.child);

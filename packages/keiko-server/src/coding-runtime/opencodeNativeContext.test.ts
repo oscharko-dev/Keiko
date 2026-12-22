@@ -121,10 +121,19 @@ describe("native OpenCode context interface", () => {
     expect(guidance).toContain(
       "When npm install in your shell cannot fetch a project's missing npm dependencies, call keiko_verification",
     );
+    expect(guidance).toContain("from the configured default npm registry");
+    expect(guidance).not.toContain("from the public npm registry");
     expect(guidance).toContain("into a folder without node_modules");
     expect(guidance).toContain("without running install scripts");
     expect(guidance).toContain("report that blocker with its reason");
     expect(OPENCODE_NATIVE_CONTEXT_ADDENDUM).not.toContain("reaches no package registry");
+  });
+
+  it("leaves acceptance of a staged verification result to the commit policy", () => {
+    const native = createGeneratedOpenCodeV2Plugins("native").keiko_native_context ?? "";
+    expect(native).not.toContain("a commit needs its passing result");
+    expect(native).toContain("report the actual result, including failures");
+    expect(native).toContain("the current commit policy");
   });
 
   it("derives the facts of each profile from the guidance its plugin materializes (#3897)", () => {

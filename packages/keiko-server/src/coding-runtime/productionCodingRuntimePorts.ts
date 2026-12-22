@@ -256,6 +256,7 @@ export interface ProductionRuntimeTurnPort {
    * (a read-only `plan` request must never run as an editing agent).
    */
   readonly selectableAgents?: readonly CodingWorkbenchBuiltInAgent[] | undefined;
+  readonly customAgents?: boolean | undefined;
   readonly abortTurn: (runId: string) => Promise<boolean>;
   readonly waitForTerminal: (
     runId: string,
@@ -844,6 +845,7 @@ export function createOpenCodeRuntimeTurnPort(runPort: OpenCodeRunPort): Product
   return {
     submitTurn: (...turn) => runPort.submitTask(...turn),
     selectableAgents: runPort.selectableAgents,
+    customAgents: runPort.customAgents,
     ...(runPort.admitPromptInputs === undefined || runPort.deliverPrompt === undefined
       ? {}
       : { admitPromptInputs: runPort.admitPromptInputs, deliverPrompt: runPort.deliverPrompt }),
@@ -1034,7 +1036,9 @@ async function dispatchRuntimeTask(
     return rejectedDispatch(diagnostics, request.runId, "no-record", request.correlationId);
   if (record.controller.signal.aborted)
     return rejectedDispatch(diagnostics, request.runId, "aborted", request.correlationId);
-  if (!isAgentAdmitted(record.turnPort.selectableAgents, request.agent))
+  if (
+    !isAgentAdmitted(record.turnPort.selectableAgents, request.agent, record.turnPort.customAgents)
+  )
     return rejectedAgent(diagnostics, request.runId, request.correlationId);
   const admitted = await admitTurn(record, request);
   if (!admitted.ok) return rejectedInputs(diagnostics, request.runId, request.correlationId);
@@ -1213,7 +1217,9 @@ async function admitReplacement(
   diagnostics: ServerDiagnosticSink | undefined,
 ): Promise<ReplacementAdmission> {
   if (record === undefined) return {};
-  if (!isAgentAdmitted(record.turnPort.selectableAgents, request.agent)) {
+  if (
+    !isAgentAdmitted(record.turnPort.selectableAgents, request.agent, record.turnPort.customAgents)
+  ) {
     return { refusal: rejectedAgent(diagnostics, request.runId, request.correlationId) };
   }
   const admitted = await admitTurn(record, request);

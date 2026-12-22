@@ -209,6 +209,8 @@ interface TaskStartSectionProps {
   /** A start is on its way and has no run yet, so it can still be given up. */
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
+  /** The person sent a task and Start was withheld; the window reports the condition (#4630). */
+  readonly onStartBlocked?: (() => void) | undefined;
   readonly autonomyMode: CodingWorkbenchMode | null;
   readonly autonomyLabel: string;
   /**
@@ -338,8 +340,20 @@ function unavailableSubmitReason(
   if (input.runState === "paused") {
     return input.canResume ? null : t("codingWorkbench.composer.blocked.pauseDecision");
   }
-  if (!input.startBusy && input.canStart) return null;
+  if (!startWithheld(input)) return null;
   return input.startBlockedReason ?? t("codingWorkbench.composer.blocked.notReady");
+}
+
+function startWithheld(input: TaskStartSectionProps): boolean {
+  return input.startBusy || !input.canStart;
+}
+
+// A task was sent and only Start's own condition held it back: not an empty draft, a live turn, a
+// paused run's decision or an action already under way.
+function reportWithheldStart(input: TaskStartSectionProps, draft: string): void {
+  const liveTurn = input.runState === "running" || input.runState === "paused";
+  if (liveTurn || input.mutationPending || draft.trim().length === 0) return;
+  if (startWithheld(input)) input.onStartBlocked?.();
 }
 
 function canDeliver(input: TaskStartSectionProps): boolean {
@@ -532,6 +546,7 @@ function submitComposerDraft(
     submitBlockedReason({ ...input, taskIntent: displayedDraft }, t, mode, draftCommand) !== null
   ) {
     setBlockedSubmitAttempted(true);
+    reportWithheldStart(input, displayedDraft);
     return;
   }
   setBlockedSubmitAttempted(false);
@@ -1013,6 +1028,7 @@ function useCustomPrimaryAgents(
   const wanted =
     input.runState === "paused" &&
     input.runId !== undefined &&
+    input.promptInputs?.commands === true &&
     input.offeredAgents.includes("plan");
   const listing = useCodingWorkbenchCommands({ runId: wanted ? input.runId : undefined, wanted });
   return wanted ? listing.primaryAgents : NO_CUSTOM_AGENTS;

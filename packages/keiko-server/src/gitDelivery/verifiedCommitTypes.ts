@@ -149,7 +149,7 @@ export interface VerifiedCommitService {
    * may be committed without them, and the verification is recorded as not proving it (#3907).
    */
   unprovenAdmission?(): VerifiedCommitBlockingPaths | undefined;
-  propose(message: string): Promise<VerifiedCommitResult | undefined>;
+  propose(message: string, signal?: AbortSignal): Promise<VerifiedCommitResult | undefined>;
   approve(proposalId: string): Promise<GitDeliveryApprovalClaim | undefined>;
   /** Synchronous human-decision surface; execution still rechecks every live candidate fact. */
   issueApproval(proposalId: string): GitDeliveryIssuedApproval | undefined;

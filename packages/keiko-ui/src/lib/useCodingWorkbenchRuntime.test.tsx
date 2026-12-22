@@ -21,6 +21,7 @@ import {
   takeOverCodingWorkbenchRuntime,
 } from "./coding-workbench-runtime-api";
 import { ApiError } from "./api-shared-primitives";
+import { notifyCodingAppSessionEstablished } from "./coding-app-session-client";
 import {
   CODING_WORKBENCH_OBSERVATION_BATCH_MS,
   useCodingWorkbenchRuntimeEventStream,
@@ -913,6 +914,117 @@ describe("useCodingWorkbenchRuntime", () => {
     await waitFor(() => {
       expect(view.result.current.state.canStart).toBe(true);
       expect(view.result.current.state.canRetry).toBe(true);
+    });
+  });
+
+  // #4630: the status read after an ended Start was still asked for that Start's admission. Its
+  // answer was dropped, the run stayed "loading", and Start stayed off until the page was left.
+  describe("the run read after a Start that ended without a run (#4630)", () => {
+    const idle = (): CodingWorkbenchRuntimeSnapshot =>
+      snapshot({ state: "idle", revision: 0, runId: undefined, pendingPermission: undefined });
+
+    async function startableWindow(): Promise<{
+      readonly view: { readonly result: { readonly current: UseCodingWorkbenchRuntimeResult } };
+      readonly unmount: () => void;
+    }> {
+      installBootstrap(idle());
+      const activeWorkspace = workspace();
+      const view = renderHook(() =>
+        useCodingWorkbenchRuntime({
+          workspace: activeWorkspace,
+          initialRequestedMode: "governed-assist",
+        }),
+      );
+      act(() => view.result.current.actions.setSelectedModel("model-redacted"));
+      await waitFor(() => expect(view.result.current.state.canStart).toBe(true));
+      vi.mocked(getCodingWorkbenchRuntimeStatus).mockResolvedValue(idle());
+      return { view, unmount: view.unmount };
+    }
+
+    it("reads the current slot after idle re-pairing before offering Start again", async () => {
+      const { view, unmount } = await startableWindow();
+      const status = vi.mocked(getCodingWorkbenchRuntimeStatus);
+      status.mockRejectedValueOnce(
+        new ApiError("CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED", "expired", 401),
+      );
+      await act(() => view.result.current.actions.refreshRun());
+      expect(view.result.current.state.canStart).toBe(false);
+      const pending = deferred<CodingWorkbenchRuntimeSnapshot>();
+      status.mockClear().mockReturnValueOnce(pending.promise);
+      act(() => notifyCodingAppSessionEstablished());
+      expect(status).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
+      expect(view.result.current.state.canStart).toBe(false);
+      await act(async () => {
+        pending.resolve(idle());
+        await pending.promise;
+      });
+      await waitFor(() => expect(view.result.current.state.canStart).toBe(true));
+      expect(view.result.current.state.selectedModelId).toBe("model-redacted");
+      expect(startCodingWorkbenchRuntime).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    it.each(["same batch", "after render"])(
+      "allows a new Start after a refused admission (%s)",
+      async (timing) => {
+        const { view, unmount } = await startableWindow();
+        const refused = deferred<void>();
+        const status = deferred<CodingWorkbenchRuntimeSnapshot>();
+        if (timing === "after render")
+          vi.mocked(getCodingWorkbenchRuntimeStatus).mockReturnValueOnce(status.promise);
+        vi.mocked(startCodingWorkbenchRuntime).mockImplementationOnce(async () => {
+          await refused.promise;
+          throw new ApiError("CODING_RUNTIME_MODEL_UNAVAILABLE", "The model is not admitted.", 409);
+        });
+        act(() => {
+          void view.result.current.actions.start("task", {
+            projectMemoryEnabled: false,
+            expectedWorkspaceRoot: EXPECTED_ROOT,
+          });
+        });
+        await waitFor(() => expect(view.result.current.state.mutation.status).toBe("pending"));
+        await act(async () => {
+          refused.resolve();
+          await refused.promise;
+        });
+        if (timing === "after render") {
+          await waitFor(() => expect(view.result.current.state.mutation.status).toBe("error"));
+          await act(async () => {
+            status.resolve(idle());
+            await status.promise;
+          });
+        }
+        await waitFor(() => {
+          expect(view.result.current.state.mutation.status).toBe("error");
+          expect(view.result.current.state.run.status).toBe("ready");
+        });
+        expect(getCodingWorkbenchRuntimeStatus).toHaveBeenLastCalledWith(expect.any(Number));
+        expect(view.result.current.state.canStart).toBe(true);
+        // The refusal itself stays on screen: the re-read explains the run, not the Start.
+        expect(view.result.current.state.mutation.error?.code).toBe(
+          "CODING_RUNTIME_MODEL_UNAVAILABLE",
+        );
+        unmount();
+      },
+    );
+
+    it("lets the person start again after they cancelled the Start", async () => {
+      const { view, unmount } = await startableWindow();
+      const never = deferred<CodingWorkbenchRuntimeSnapshot>();
+      vi.mocked(startCodingWorkbenchRuntime).mockReturnValueOnce(never.promise);
+      act(() => {
+        void view.result.current.actions.start("task", {
+          projectMemoryEnabled: false,
+          expectedWorkspaceRoot: EXPECTED_ROOT,
+        });
+      });
+      await waitFor(() => expect(view.result.current.state.mutation.status).toBe("pending"));
+      act(() => view.result.current.actions.cancelStart());
+      await waitFor(() => expect(view.result.current.state.run.status).toBe("ready"), {
+        timeout: 700,
+      });
+      expect(view.result.current.state.canStart).toBe(true);
+      unmount();
     });
   });
 

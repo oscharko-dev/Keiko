@@ -364,16 +364,14 @@ describe("windowsStepReadRoots (#4492)", () => {
       ).toEqual([String.raw`C:\jdk`, repository]);
     }
     for (const other of [String.raw`C:\node\node.exe`, String.raw`C:\maven\bin\mvnDebug.cmd`]) {
-      expect(windowsStepReadRoots(other, ROOT, supervisor(repository))).toEqual([
-        String.raw`C:\jdk`,
-      ]);
+      expect(windowsStepReadRoots(other, ROOT, supervisor(repository))).toEqual([]);
     }
   });
 
   it("adds nothing for a launcher the workspace itself holds", () => {
     expect(
       windowsStepReadRoots(String.raw`C:\work\repo\bin\mvn.cmd`, ROOT, supervisor(repository)),
-    ).toEqual([String.raw`C:\jdk`]);
+    ).toEqual([]);
   });
 
   it("adds nothing when the person has no Maven repository", () => {
@@ -846,6 +844,34 @@ describe("runCommand with the patched step Node.js (#4492)", () => {
     await settled();
     h.child.emit("close", 0, null);
     expect((await run).exitCode).toBe(0);
+  });
+
+  it("grants no optional JDK or Maven directory to npm test, even when re-admission would fail", async () => {
+    const homes = [String.raw`C:\jdk`, String.raw`C:\maven`];
+    const omitted = vi.fn();
+    const h = harness({
+      readRoots: homes,
+      commandRules: [{ executable: "npm" }],
+      resolveExecutable: () => String.raw`C:\tools\node\npm.cmd`,
+      admitReadRoot: (root) => (homes.includes(root) ? undefined : root),
+    });
+    const supervisor = h.deps.windowsStepSupervisor;
+    if (!supervisor) throw new Error("missing supervisor");
+    const run = runCommand(
+      { ...input(new AbortController().signal), command: "npm", args: ["test"] },
+      { ...h.deps, windowsStepSupervisor: { ...supervisor, omittedToolchainRoots: omitted } },
+    );
+    void run.catch(() => undefined);
+    await settled();
+    expect(h.acquired).toEqual([[realpathSync(h.deps.workspace.root), String.raw`C:\tools\node`]]);
+    expect(omitted).toHaveBeenCalledExactlyOnceWith(2);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]?.command).toMatch(/keiko-runtime-supervisor\.exe$/u);
+    authorizeFixtureStep(h);
+    answers(h.child).end(Buffer.concat([LAUNCHED, reaped(0)]));
+    await settled();
+    h.child.emit("close", 0, null);
+    expect(await run).toMatchObject({ exitCode: 0, attestation: { networkEnforced: true } });
   });
 
   it("starts npm through the step Node.js and the install's own npm-cli.js", async () => {
@@ -1633,18 +1659,21 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     ).toBe(String.raw`C:\real\repo`);
   });
 
-  it("admits each named home again before every step, and refuses the step when one changed", async () => {
+  it("admits Maven homes again before every Maven step, and refuses the step when one changed", async () => {
     const jdk = String.raw`C:\tools\jdk`;
     const admitted: string[] = [];
     let jdkChanged = false;
     const h = harness({
       readRoots: [jdk],
+      commandRules: [{ executable: "mvn" }],
+      resolveExecutable: () => String.raw`C:\apache\bin\mvn.cmd`,
       admitReadRoot: (directory) => {
         admitted.push(directory);
         return directory === jdk && jdkChanged ? undefined : directory;
       },
     });
-    const run = runCommand(input(new AbortController().signal), h.deps);
+    const request = { ...input(new AbortController().signal), command: "mvn", args: ["test"] };
+    const run = runCommand(request, h.deps);
     await settled();
     expect(admitted).toContain(jdk);
     expect(h.acquired.at(-1)).toContain(jdk);
@@ -1655,7 +1684,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect((await run).exitCode).toBe(0);
     jdkChanged = true;
     const launches = h.acquired.length;
-    await expect(runCommand(input(new AbortController().signal), h.deps)).rejects.toThrow(
+    await expect(runCommand(request, h.deps)).rejects.toThrow(
       /toolchain home granted to this run is no longer admitted/u,
     );
     expect(h.acquired).toHaveLength(launches);
@@ -1691,7 +1720,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
   });
 
   it.each([
-    [8, /outside Program Files/u],
+    [8, /required folder access/u],
     [20, /the step was stopped before it could start/u],
   ])("refuses a step the supervisor refused, naming the closed reason %i", async (code, words) => {
     const h = harness();
@@ -1718,6 +1747,141 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     await expect(run).rejects.not.toBeInstanceOf(CommandDeniedError);
     expect(h.refusals).toEqual([{ code: 10, launched: true }]);
     expect(h.released()).toBe(1);
+  });
+
+  it("never authorizes host execution after the supervisor started, even with clean empty EOF", async () => {
+    const h = harness();
+    const run = runCommand(input(new AbortController().signal), h.deps);
+    h.child.emit("spawn");
+    answers(h.child).end();
+    await settled();
+    h.child.emit("close", 1, null);
+    await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+    await expect(run).rejects.toThrow(/^isolation unavailable:/u);
+    await expect(run).rejects.toMatchObject({ name: "CommandDeniedError" });
+    expect(h.refusals).toEqual([{ code: 0, launched: false }]);
+    expect(h.released()).toBe(1);
+  });
+
+  it.each(["fragment", "error", "incomplete", "success"])(
+    "does not infer a stopped supervisor from an invalid reply (%s)",
+    async (kind) => {
+      const h = harness();
+      const run = runCommand(input(new AbortController().signal), h.deps);
+      h.child.emit("spawn");
+      const reply = answers(h.child);
+      if (kind === "fragment") reply.write(PREPARED.subarray(0, 7));
+      if (kind === "error") reply.emit("error", new Error("pipe error"));
+      if (kind !== "incomplete") reply.end();
+      await settled();
+      h.child.emit("close", kind === "success" ? 0 : 1, null);
+      await expect(run).rejects.not.toMatchObject({ name: "WindowsStepUnavailableError" });
+      expect(h.released()).toBe(1);
+    },
+  );
+
+  it.each([
+    [2, /Job Object/u],
+    [8, /required folder access/u],
+    [14, /AppContainer profile/u],
+    [18, /signed-in desktop session/u],
+  ] as const)(
+    "identifies a complete Windows setup refusal %i before PREPARED",
+    async (code, cause) => {
+      const h = harness();
+      const run = runCommand(input(new AbortController().signal), h.deps);
+      h.child.emit("spawn");
+      answers(h.child).end(refused(code));
+      await settled();
+      h.child.emit("close", 1, null);
+      await expect(run).rejects.toMatchObject({ name: "CommandDeniedError" });
+      await expect(run).rejects.toThrow(cause);
+      expect(h.refusals).toEqual([{ code, launched: false }]);
+      expect(h.released()).toBe(1);
+    },
+  );
+
+  it("requires the exact protocol marker on a setup refusal", async () => {
+    const h = harness();
+    const run = runCommand(input(new AbortController().signal), h.deps);
+    h.child.emit("spawn");
+    const invalid = refused(2);
+    invalid.writeUInt8(0xcb, 0);
+    answers(h.child).end(invalid);
+    await settled();
+    h.child.emit("close", 1, null);
+    await expect(run).rejects.not.toBeInstanceOf(CommandDeniedError);
+    expect(h.refusals).toEqual([]);
+    expect(h.released()).toBe(1);
+  });
+
+  it.each(["prepared", "pipe-error", "open", "success", "wrong-exit"])(
+    "keeps incomplete or contradictory setup evidence closed (%s)",
+    async (variant) => {
+      const h = harness();
+      const run = runCommand(input(new AbortController().signal), h.deps);
+      h.child.emit("spawn");
+      const reply = answers(h.child);
+      if (variant === "pipe-error") reply.emit("error", new Error("pipe failure"));
+      reply.write(variant === "prepared" ? Buffer.concat([PREPARED, refused(2)]) : refused(2));
+      if (variant !== "open") reply.end();
+      await settled();
+      const exit = variant === "success" ? 0 : variant === "wrong-exit" ? 2 : 1;
+      h.child.emit("close", exit, null);
+      await expect(run).rejects.toMatchObject({ name: "CommandDeniedError" });
+      expect(h.released()).toBe(1);
+    },
+  );
+
+  it.each([
+    [0, false],
+    [1, false],
+    [3, false],
+    [4, false],
+    [5, false],
+    [6, false],
+    [7, false],
+    [9, false],
+    [10, false],
+    [11, false],
+    [12, false],
+    [13, false],
+    [15, false],
+    [16, false],
+    [17, false],
+    [19, false],
+    [20, false],
+    [99, false],
+    [2, true],
+    [3, true],
+    [8, true],
+    [14, true],
+    [18, true],
+  ] as const)(
+    "keeps protected, unknown or ambiguous supervisor refusal %i terminal (authorized %s)",
+    async (code, authorized) => {
+      const h = harness();
+      const run = runCommand(input(new AbortController().signal), h.deps);
+      h.child.emit("spawn");
+      if (authorized) authorizeFixtureStep(h);
+      answers(h.child).end(refused(code));
+      await settled();
+      h.child.emit("close", 1, null);
+      await expect(run).rejects.toMatchObject({ name: "CommandDeniedError" });
+      expect(h.refusals).toEqual([{ code, launched: false }]);
+      expect(h.released()).toBe(1);
+    },
+  );
+
+  it("never infers that the command did not run once START was sent", async () => {
+    const h = harness();
+    const run = runCommand(input(new AbortController().signal), h.deps);
+    await settled();
+    authorizeFixtureStep(h);
+    h.child.emit("close", 1, null);
+    await expect(run).rejects.not.toBeInstanceOf(CommandDeniedError);
+    await expect(run).rejects.toThrow(/without reporting the step's exit/u);
+    expect(h.refusals).toEqual([]);
   });
 
   it("fails a supervisor that ended without reporting the step", async () => {
@@ -1781,6 +1945,133 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.released()).toBe(1);
   });
 
+  it.each(["UNKNOWN", "EPERM", "EACCES", "ENOENT", "EBUSY", "EFTYPE", "FUTURE_OS_ERROR"])(
+    "marks only a failed supervisor creation (%s) unavailable to the caller",
+    async (code) => {
+      for (const channel of ["throw", "event"]) {
+        const h = harness();
+        const refusal = Object.assign(new Error("spawn failed"), { code, syscall: "spawn" });
+        const run = runCommand(input(new AbortController().signal), {
+          ...h.deps,
+          spawn: (...args) => {
+            if (channel === "throw") throw refusal;
+            const child = h.deps.spawn(...args);
+            Reflect.deleteProperty(child, "pid");
+            queueMicrotask(() => child.emit("error", refusal));
+            return child;
+          },
+        });
+        await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+        await expect(run).rejects.toThrow(/isolation unavailable/u);
+        await expect(run).rejects.toMatchObject({
+          name: "WindowsStepUnavailableError",
+          reason: "spawn-refused",
+        });
+        expect(h.released()).toBe(1);
+        expect(h.refusals).toEqual([{ code: 0, launched: false }]);
+      }
+    },
+  );
+
+  it("preserves a non-creation error even when its code is a Windows refusal", async () => {
+    const h = harness();
+    const failure = Object.assign(new Error("monitor failed"), { code: "EBUSY", syscall: "read" });
+    const run = runCommand(input(new AbortController().signal), {
+      ...h.deps,
+      spawn: () => {
+        throw failure;
+      },
+    });
+    await expect(run).rejects.toBe(failure);
+    expect(h.released()).toBe(1);
+  });
+
+  it.each([false, true])(
+    "never offers a second launch for a PID-bearing error (START %s)",
+    async (started) => {
+      const h = harness();
+      const error = Object.assign(new Error("spawn failed"), { code: "EACCES", syscall: "spawn" });
+      const run = runCommand(input(new AbortController().signal), h.deps);
+      if (started) authorizeFixtureStep(h);
+      h.child.emit("error", error);
+      h.child.emit("close", 1, null);
+      await expect(run).rejects.toBe(error);
+      expect(h.spawned).toHaveLength(1);
+      expect(h.released()).toBe(1);
+    },
+  );
+
+  it("drains both control pipe errors before settling a step creation refusal", async () => {
+    const h = harness();
+    const monitored: boolean[] = [];
+    const run = runCommand(input(new AbortController().signal), {
+      ...h.deps,
+      spawn: (...args) => {
+        const child = h.deps.spawn(...args);
+        Reflect.deleteProperty(child, "pid");
+        queueMicrotask(() => {
+          for (const pipe of [control(h.child), answers(h.child)]) {
+            monitored.push(pipe.listenerCount("error") > 0);
+            if (pipe.listenerCount("error")) pipe.emit("error", new Error("read ENOTCONN"));
+          }
+          child.emit("error", Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" }));
+        });
+        return child;
+      },
+    });
+    await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+    expect(monitored).toEqual([true, true]);
+    expect(h.released()).toBe(1);
+  });
+
+  it("preserves the OS error when stdin was requested but no descriptors exist", async () => {
+    const h = harness();
+    const failure = Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" });
+    const run = runCommand(
+      { ...input(new AbortController().signal), stdin: "test" },
+      {
+        ...h.deps,
+        spawn: (...args) => {
+          const child = h.deps.spawn(...args);
+          for (const key of ["pid", "stdin", "stdout", "stderr", "stdio"])
+            Reflect.deleteProperty(child, key);
+          queueMicrotask(() => {
+            child.emit("error", failure);
+          });
+          return child;
+        },
+      },
+    );
+    await expect(run).rejects.toBe(failure);
+    expect(h.released()).toBe(1);
+  });
+
+  it.each(["UNKNOWN", "EFTYPE", "EMFILE"])(
+    "settles a pid-less step with no pipes and %s",
+    async (code) => {
+      const h = harness();
+      const failure = Object.assign(new Error("spawn failed"), { code });
+      let observed = false;
+      const run = runCommand(input(new AbortController().signal), {
+        ...h.deps,
+        spawn: (...args) => {
+          const child = h.deps.spawn(...args);
+          Reflect.deleteProperty(child, "pid");
+          Reflect.deleteProperty(child, "stdio");
+          queueMicrotask(() => {
+            observed = child.listenerCount("error") > 0;
+            if (observed) child.emit("error", failure);
+          });
+          return child;
+        },
+      });
+      if (code !== "EMFILE") await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+      else await expect(run).rejects.toBe(failure);
+      expect(observed).toBe(true);
+      expect(h.released()).toBe(1);
+    },
+  );
+
   it("releases the supervisor copy when the spawn itself fails", async () => {
     const h = harness();
     const deps: RunCommandDeps = {
@@ -1825,6 +2116,145 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.spawned.every((call) => call.options.stdio === undefined)).toBe(true);
     expect(h.released()).toBe(0);
   });
+});
+
+function workbenchHost(h: Harness, beforeEffect: () => boolean): RunCommandDeps {
+  return {
+    ...h.deps,
+    windowsStepSupervisor: undefined,
+    windowsWorkbenchHost: beforeEffect,
+    policy: { ...h.deps.policy, network: "inherit", filesystem: "inherit" },
+  };
+}
+
+describe("approved Windows Workbench host execution", () => {
+  it("checks authority at the final spawn boundary and reports no enforcement", async () => {
+    const h = harness();
+    const beforeEffect = vi.fn(() => h.spawned.length === 0);
+    const run = runCommand(input(new AbortController().signal), {
+      ...workbenchHost(h, beforeEffect),
+      processEnv: { ...h.deps.processEnv, USERPROFILE: "parent", UNLISTED: "ignored" },
+    });
+    h.child.emit("close", 0, null);
+    const result = await run;
+    expect(beforeEffect).toHaveBeenCalledTimes(1);
+    expect(result.attestation).toBeUndefined();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({
+      command: String.raw`C:\tools\node\node.exe`,
+      args: ["-e", "x"],
+      options: { shell: false, windowsHide: true },
+    });
+    const env = h.spawned[0]?.options.env;
+    const home = env?.HOME;
+    expect(home).toContain(".keiko-home-");
+    expect(env).toMatchObject({
+      USERPROFILE: home,
+      TEMP: home,
+      TMP: home,
+      npm_config_cache: join(home ?? "", "npm-cache"),
+    });
+    expect(env).not.toHaveProperty("UNLISTED");
+    expect(h.acquired).toEqual([]);
+  });
+
+  it("honors Stop even when the admission callback completed successfully", async () => {
+    const h = harness();
+    const controller = new AbortController();
+    const run = runCommand(
+      input(controller.signal),
+      workbenchHost(h, () => {
+        controller.abort();
+        return true;
+      }),
+    );
+    h.child.emit("close", 0, null);
+    await expect(run).rejects.toBeInstanceOf(CommandCancelledError);
+    expect(h.spawned).toEqual([]);
+  });
+
+  it("still checks command policy before asking for the authorized effect", async () => {
+    const h = harness();
+    const guard = vi.fn(() => true);
+    const run = runCommand(input(new AbortController().signal), {
+      ...workbenchHost(h, guard),
+      commandRules: [],
+    });
+    await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+    expect(guard).not.toHaveBeenCalled();
+    expect(h.spawned).toEqual([]);
+  });
+
+  it.each(["darwin", "linux", "supervisor", "container", "network", "filesystem", "home"])(
+    "does not reinterpret a different policy as a host effect (%s)",
+    async (choice) => {
+      const h = harness();
+      const guard = vi.fn(() => true);
+      const host = workbenchHost(h, guard);
+      const run = runCommand(input(new AbortController().signal), {
+        ...host,
+        platform: choice === "darwin" || choice === "linux" ? choice : "win32",
+        windowsStepSupervisor: choice === "supervisor" ? h.deps.windowsStepSupervisor : undefined,
+        sandboxAvailability: {
+          bubblewrap: false,
+          unshare: false,
+          seatbelt: false,
+          docker: choice === "container",
+          podman: false,
+        },
+        policy: {
+          ...host.policy,
+          network: choice === "network" ? "none" : "inherit",
+          filesystem: choice === "filesystem" ? "execution-root" : "inherit",
+          homeIsolation: choice === "home" ? "inherit" : "ephemeral",
+        },
+      });
+      h.child.emit("close", 0, null);
+      await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+      expect(h.spawned).toEqual([]);
+      expect(guard).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    "rechecks live authority after a slot wait within one budget (allowed %s)",
+    async (allowed) => {
+      vi.useFakeTimers();
+      const h = harness();
+      const release = vi.fn();
+      let live = true;
+      const guard = vi.fn(() => live);
+      const run = runCommand(
+        { ...input(new AbortController().signal), timeoutMs: 40 },
+        {
+          ...workbenchHost(h, guard),
+          killWindowsTree: undefined,
+          windowsTerminationCapacity: {
+            reserve: () => undefined,
+            acquire: () =>
+              new Promise((resolve) => {
+                setTimeout(() => {
+                  resolve({ kill: () => "succeeded", release });
+                }, 25);
+              }),
+          },
+        },
+      ).catch((error: unknown) => error);
+      try {
+        expect(guard).not.toHaveBeenCalled();
+        live = allowed;
+        await vi.advanceTimersByTimeAsync(40);
+        h.child.emit("close", 1, null);
+        expect(await run).toBeInstanceOf(allowed ? CommandTimeoutError : CommandDeniedError);
+        expect(guard).toHaveBeenCalledTimes(1);
+        expect(h.spawned).toHaveLength(allowed ? 1 : 0);
+        expect(release).toHaveBeenCalledTimes(1);
+      } finally {
+        h.child.emit("close", 1, null);
+        vi.useRealTimers();
+      }
+    },
+  );
 });
 
 describe("windowsStepRefusal", () => {

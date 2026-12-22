@@ -22,6 +22,7 @@ import {
   WINDOWS_PROGRAM_SLOW_MS,
   WINDOWS_PROGRAM_STARTED_MARKER,
   windowsProgramDidNotRun,
+  windowsHostNeverAnswered,
   WindowsProgramHostStartError,
   WindowsProgramNotRunError,
   WindowsProgramWorkTimeoutError,
@@ -270,6 +271,86 @@ describe("runBoundedPowerShellProgram", () => {
       level: "warn",
       errorKind: "unavailable",
       extra: { program: "local-volume", outcome: "unavailable", failureKind: code },
+    });
+  });
+
+  // An optional caller goes on without the work that needed the answer only when no host identified itself.
+  describe("whether any host answered with our marker", () => {
+    const failure = (code: string, syscall = "spawnSync powershell.exe"): Error =>
+      Object.assign(new Error(code), { code, syscall });
+    const thrownBy = (action: () => unknown): unknown => {
+      try {
+        action();
+      } catch (error) {
+        return error;
+      }
+      throw new Error("expected refusal");
+    };
+
+    it.each([
+      ["Windows refuses to create it", { status: null, error: failure("UNKNOWN") }, true],
+      ["the file is missing", { status: null, error: failure("ENOENT") }, true],
+      ["it ends silently", { status: 1 }, true],
+      ["it ends silently and reports success", { status: 0 }, true],
+      ["another program writes instead", { status: 0, stdout: "blocked by policy" }, true],
+      ["another program writes too much", { status: null, error: failure("ENOBUFS") }, true],
+      ["it stays silent until the limit", { status: null, error: timedOut() }, true],
+      ["the host has no free resources", { status: null, error: failure("ENOMEM") }, false],
+      ["it only refuses the language", { stdout: "KEIKO_CONSTRAINED_LANGUAGE" }, false],
+    ])("judges a run when %s", (_label, result, expected) => {
+      const thrown = thrownBy(() => run(result));
+      expect(windowsProgramDidNotRun(thrown)).toBe(true);
+      expect(windowsHostNeverAnswered(thrown)).toBe(expected);
+      expect(windowsHostNeverAnswered(new Error("refused", { cause: thrown }))).toBe(expected);
+    });
+
+    it("never says so of a program that broke off after its marker", () => {
+      const thrown = thrownBy(() => run({ status: null, stdout: STARTED, error: timedOut() }));
+      expect(thrown).toBeInstanceOf(WindowsProgramWorkTimeoutError);
+      expect(windowsHostNeverAnswered(thrown)).toBe(false);
+    });
+
+    it("reads a creation that throws like one that is returned", () => {
+      const thrown = thrownBy(() =>
+        run(
+          {},
+          {
+            runner: () => {
+              throw failure("UNKNOWN", "spawn");
+            },
+          },
+        ),
+      );
+      expect(thrown).toMatchObject({ code: "UNKNOWN" });
+      expect(windowsHostNeverAnswered(thrown)).toBe(true);
+    });
+
+    it.each([
+      ["could not be started", failure("EPERM")],
+      ["stayed silent", timedOut()],
+    ])("counts the first host when only the second program %s", (_label, error) => {
+      let calls = 0;
+      const thrown = thrownBy(() =>
+        run(
+          {},
+          {
+            constrained: () => ({
+              preparation: "",
+              source: "'ANSWER'",
+              input: "",
+              maxOutputBytes: 64,
+            }),
+            runner: () => {
+              calls += 1;
+              return calls === 1
+                ? { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE", stderr: "" }
+                : { status: null, stdout: "", stderr: "", error };
+            },
+          },
+        ),
+      );
+      expect(calls).toBe(2);
+      expect(windowsHostNeverAnswered(thrown)).toBe(false);
     });
   });
 

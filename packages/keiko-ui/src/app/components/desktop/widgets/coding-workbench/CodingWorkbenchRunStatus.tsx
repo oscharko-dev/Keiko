@@ -1,5 +1,6 @@
 "use client";
 
+import { IncompleteRestorationNotice } from "./CodingRunContextNotice";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale } from "@/lib/i18n";
 import type {
@@ -269,6 +270,7 @@ export interface CodingWorkbenchRunStatusProps {
   readonly failedCommandCount?: number;
   /** A Build run settled successfully without one tool call (`answeredWithoutTools`). */
   readonly answeredWithoutTools?: boolean;
+  readonly rollbackHistoryRunId?: string | undefined;
   /** A file change waits for the person's review while the run itself still reads running. */
   readonly awaitingApproval?: boolean;
   /** A question of the model waits for the person's answer while the run itself still reads running. */
@@ -277,6 +279,23 @@ export interface CodingWorkbenchRunStatusProps {
   readonly starting?: boolean;
   /** The way to an open decision, beside the sentence that names it. */
   readonly action?: ReactNode;
+}
+
+function RestorationNotice({
+  state,
+  history,
+  starting,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly history: string | undefined;
+  readonly starting: boolean;
+}): ReactNode {
+  const run = state.run.value;
+  // History can be reopened while the slot's own run is hidden. Never transfer its warning to
+  // a different displayed run, even while the next run's history refresh is pending.
+  const fromHistory = history !== undefined && (!run?.runId || history === run.runId);
+  if (starting || (!run?.rollbackIncomplete && !fromHistory)) return null;
+  return <IncompleteRestorationNotice />;
 }
 
 function ProcessGuardNotice({
@@ -298,7 +317,13 @@ function ProcessGuardNotice({
       data-testid="coding-runtime-process-guard"
     >
       <InfoIcon aria-hidden="true" />
-      <span>{t("codingWorkbench.runStatus.processGuardUnavailable")}</span>
+      <span>
+        {t(
+          state.run.value.windowsProcessTracking === true
+            ? "codingWorkbench.runStatus.windowsProcessTracking"
+            : "codingWorkbench.runStatus.processGuardUnavailable",
+        )}
+      </span>
     </output>
   );
 }
@@ -351,6 +376,7 @@ export function CodingWorkbenchRunStatus({
   phase,
   failedCommandCount = 0,
   answeredWithoutTools = false,
+  rollbackHistoryRunId,
   awaitingApproval = false,
   questionPending = false,
   starting = false,
@@ -387,6 +413,7 @@ export function CodingWorkbenchRunStatus({
           {t("codingWorkbench.runStatus.answeredWithoutTools")}
         </p>
       ) : null}
+      <RestorationNotice state={state} history={rollbackHistoryRunId} starting={starting} />
       <ProcessGuardNotice state={state} starting={starting} t={t} />
       <StopCauseNote state={state} t={t} />
       <VerificationGapDetailNote state={state} t={t} />

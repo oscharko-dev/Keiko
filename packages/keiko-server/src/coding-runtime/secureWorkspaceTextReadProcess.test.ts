@@ -45,8 +45,8 @@ function fakeChild(): {
         },
       },
       stderr: {
-        on: (_event, listener): void => {
-          stderrListeners.push(listener);
+        on: (event, listener): void => {
+          if (event === "data") stderrListeners.push(listener);
         },
       },
       stdin: { end },

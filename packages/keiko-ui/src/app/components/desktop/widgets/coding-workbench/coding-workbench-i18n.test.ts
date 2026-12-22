@@ -172,6 +172,29 @@ describe("Coding Workbench translations", () => {
     expect(en).not.toMatch(/\bverified\b(?!\s*evaluation)/u);
   });
 
+  it("explains evaluation status without promising release-only process protection", () => {
+    const key = "codingWorkbench.setup.runtimeEvaluation";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toContain("unverified evaluation runtime");
+    expect(de).toContain("ungeprüfte Evaluations-Runtime");
+    for (const message of [en, de]) {
+      expect(message).not.toMatch(/Endpoint[ -]Security|release|byte for byte|Byte für Byte/iu);
+    }
+    expect(en).toContain("No Apple or Microsoft code signature has been confirmed");
+    expect(de).toContain("Keiko hat keine Apple- oder Microsoft-Codesignatur bestätigt");
+    expect(en).toContain("against the expected hashes");
+    expect(de).toContain("anhand der erwarteten Hashwerte");
+  });
+
+  it.each([
+    "codingWorkbench.readiness.runtime.evaluation",
+    "codingWorkbench.announcement.runtime.evaluation",
+  ] as const)("distinguishes missing signature evidence from unsigned files in %s", (key) => {
+    expect(translateCodingWorkbench("en", key)).toMatch(/platform signature unconfirmed/iu);
+    expect(translateCodingWorkbench("de", key)).toMatch(/Plattformsignatur unbestätigt/iu);
+  });
+
   // #3878: the timeline shows the model's reasoning now, so its boundary copy says what is shown
   // instead of promising that reasoning is never exposed, and the reasoning is called unverified.
   it("describes the timeline's model reasoning as unverified in both catalogs", () => {
@@ -295,6 +318,12 @@ describe("Coding Workbench translations", () => {
     }
     expect(translateCodingWorkbench("en", key)).toContain("on this Windows computer");
     expect(translateCodingWorkbench("de", key)).toContain("auf diesem Windows-Computer");
+  });
+
+  it("describes a refused Windows lookup on either process backend", () => {
+    const key = "codingWorkbench.event.failure.runtime-path-lookup-denied";
+    expect(translateCodingWorkbench("en", key)).not.toContain("protected coding environment");
+    expect(translateCodingWorkbench("de", key)).not.toContain("geschützten Coding-Umgebung");
   });
 
   it("points a refused folder grant at a folder that belongs to the person", () => {
@@ -431,6 +460,70 @@ describe("Coding Workbench translations", () => {
     expect(de).not.toMatch(/interne[nr]? Fehler/iu);
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
   });
+
+  it("explains who can edit, why editing stopped and what to do when a check cannot run", () => {
+    const edits = "codingWorkbench.event.failure.edits-blocked";
+    expect(translateCodingWorkbench("en", edits)).toMatch(
+      /^Keiko stopped this run because it could not safely apply an edit\./u,
+    );
+    expect(translateCodingWorkbench("de", edits)).toMatch(
+      /^Keiko hat diesen Lauf beendet, weil sich eine Änderung nicht sicher anwenden ließ\./u,
+    );
+    const tools = "codingWorkbench.info.toolProfile.mapped";
+    expect(translateCodingWorkbench("en", tools)).toContain(
+      "The agent can edit files when the selected mode allows it.",
+    );
+    expect(translateCodingWorkbench("de", tools)).toContain(
+      "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt.",
+    );
+    const guard = "codingWorkbench.runStatus.processGuardUnavailable";
+    expect(translateCodingWorkbench("en", guard)).toContain("No action is needed.");
+    expect(translateCodingWorkbench("de", guard)).toContain("Du musst nichts tun.");
+    const check = "codingWorkbench.activity.verification.isolation-unavailable";
+    expect(translateCodingWorkbench("en", check)).toContain("run the check yourself");
+    expect(translateCodingWorkbench("de", check)).toContain("führe die Prüfung selbst aus");
+    for (const locale of ["en", "de"] as const) {
+      expect(translateCodingWorkbench(locale, check)).not.toMatch(/Windows|macOS/iu);
+      expect(translateCodingWorkbench(locale, guard)).not.toMatch(/Endpoint Security/iu);
+    }
+  });
+
+  it("names the Windows helper IT can review if policy prevents its launch", () => {
+    const key = "codingWorkbench.runStatus.windowsProcessTracking";
+    expect(translateCodingWorkbench("en", key)).toContain(
+      "If Windows blocks the supervisor, your IT team can review whether to allow Keiko’s verified copy of keiko-runtime-supervisor.exe.",
+    );
+    expect(translateCodingWorkbench("de", key)).toContain(
+      "Falls Windows den Start blockiert, kann deine IT prüfen, ob sie Keikos geprüfte Kopie von keiko-runtime-supervisor.exe freigibt.",
+    );
+  });
+
+  it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {
+    const key = "codingWorkbench.event.failure.edits-blocked";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toContain("If a rollback was incomplete, review the workspace before trying again");
+    expect(en).toContain("Edits may be refused several times in a row");
+    expect(de).toContain("Wenn eine Änderung nicht vollständig rückgängig gemacht wurde");
+    expect(de).toContain("prüfe den Arbeitsbereich vor jedem neuen Versuch");
+    expect(de).toContain("Änderungen können mehrmals hintereinander abgelehnt werden");
+  });
+
+  it.each(["en", "de"] as const)(
+    "keeps the single incomplete rollback guidance on a refused start in %s",
+    (locale) => {
+      const code = "CODING_RUNTIME_EDITS_BLOCKED";
+      const alert = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.alert.startRefusedEditsBlocked",
+        { code },
+      );
+      expect(alert).toContain(
+        translateCodingWorkbench(locale, "codingWorkbench.event.failure.edits-blocked"),
+      );
+      expect(alert).toContain(code);
+    },
+  );
 
   it("names the missing Workbench among the causes an edit block has", () => {
     expect(translateCodingWorkbench("en", "codingWorkbench.event.failure.edits-blocked")).toContain(

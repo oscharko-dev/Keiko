@@ -1,4 +1,15 @@
-import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -24,6 +35,7 @@ import {
   PatchValidationError,
 } from "./errors.js";
 import { createDiffOfBytes, makeWorkspace, recordingWriter } from "./_support.js";
+import { createContainedNodeWorkspaceWriter, type WorkspaceWriter } from "./writer.js";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 
@@ -858,6 +870,7 @@ describe("applyPatch — fail-closed", () => {
     expect(read("src/x.txt")).toBe("one\nTWO\n");
     expect(read("src/new.txt")).toBe("created\n");
     expect(existsSync(join(root, "src/old.txt"))).toBe(false);
+    expect(readdirSync(join(root, "src")).sort()).toEqual(["new.txt", "x.txt"]);
   });
 
   it("throws PatchValidationError on an invalid patch and writes nothing", () => {
@@ -946,6 +959,396 @@ describe("applyPatch — fail-closed", () => {
 });
 
 describe("applyPatch — multi-file atomicity (rollback)", () => {
+  const writeCases = [
+    {
+      kind: "create",
+      diff: CREATE_DIFF,
+      path: "src/new.txt",
+      before: undefined,
+      after: "created\n",
+    },
+    {
+      kind: "modify",
+      diff: MODIFY_DIFF,
+      path: "src/x.txt",
+      before: "one\ntwo\n",
+      after: "one\nTWO\n",
+    },
+    {
+      kind: "overwrite",
+      diff: CREATE_DIFF,
+      path: "src/new.txt",
+      before: "old\n",
+      after: "created\n",
+    },
+  ];
+
+  const collisions = ["replacement", "byte-identical replacement", "in-place edit"];
+  it.each(writeCases.flatMap((entry) => collisions.map((collision) => ({ ...entry, collision }))))(
+    "preserves a concurrent $collision on cancellation after a $kind",
+    ({ diff, path, before, after, collision }) => {
+      if (before !== undefined) write(path, before);
+      const target = join(root, path);
+      const next = collision === "byte-identical replacement" ? after : "changed\n";
+      const inPlace = collision === "in-place edit";
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          allowOverwrite: true,
+          signal: liveSignal(),
+          beforeEffect: () => {
+            if (!existsSync(target) || read(path) !== after) return true;
+            if (!inPlace) renameSync(target, join(root, "patch.txt"));
+            writeFileSync(target, next, { flag: inPlace ? "w" : "wx" });
+            return false;
+          },
+        }),
+      ).toThrow("apply failed, rollback incomplete");
+      expect(read(path)).toBe(next);
+      if (!inPlace) expect(read("patch.txt")).toBe(after);
+      const retained = readdirSync(join(root, "src")).filter(
+        (name) => join(root, "src", name) !== target,
+      );
+      expect(retained.map((name) => read(join("src", name)))).toEqual(
+        before === undefined ? [] : [before],
+      );
+    },
+  );
+
+  it.each(writeCases)(
+    "reports an unconfirmed $kind when a wrapper drops retention and throws after writing",
+    ({ diff, path, before, after }) => {
+      if (before !== undefined) write(path, before);
+      const base = createContainedNodeWorkspaceWriter(root);
+      const writer: WorkspaceWriter = {
+        ...base,
+        writeFileUtf8(absolute, content): void {
+          base.writeFileUtf8(absolute, content);
+          throw new Error("after publication");
+        },
+      };
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          allowOverwrite: true,
+          signal: liveSignal(),
+          writer,
+        }),
+      ).toThrow("apply failed, rollback incomplete");
+      expect(read(path)).toBe(after);
+    },
+  );
+
+  it.each(writeCases)(
+    "rolls back a $kind when a writer wrapper throws after publication",
+    ({ diff, path, before }) => {
+      if (before !== undefined) write(path, before);
+      const target = join(root, path);
+      const original = before === undefined ? undefined : nodeWorkspaceFs.stat(target);
+      const base = createContainedNodeWorkspaceWriter(root);
+      const writer: WorkspaceWriter = {
+        ...base,
+        writeFileUtf8(...args): void {
+          base.writeFileUtf8(...args);
+          throw new Error("after publication");
+        },
+      };
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          allowOverwrite: true,
+          signal: liveSignal(),
+          writer,
+        }),
+      ).toThrow("apply failed, rolled back");
+      if (before === undefined) expect(existsSync(target)).toBe(false);
+      else {
+        expect(read(path)).toBe(before);
+        expect(nodeWorkspaceFs.stat(target).fileIdentity).toBe(original?.fileIdentity);
+        expect(statSync(target).nlink).toBe(1);
+      }
+      expect(readdirSync(join(root, "src"))).toHaveLength(before === undefined ? 0 : 1);
+    },
+  );
+
+  it.each(writeCases)(
+    "does not replace a concurrent file before a $kind",
+    ({ diff, path, before }) => {
+      if (before !== undefined) write(path, before);
+      const target = join(root, path);
+      let replaced = false;
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          allowOverwrite: true,
+          signal: liveSignal(),
+          beforeEffect: () => {
+            if (!replaced) {
+              if (before !== undefined) renameSync(target, join(root, "previous.txt"));
+              write(path, "concurrent\n");
+              replaced = true;
+            }
+            return true;
+          },
+        }),
+      ).toThrow("apply failed, no files written");
+      expect(read(path)).toBe("concurrent\n");
+      expect(readdirSync(join(root, "src"))).toHaveLength(1);
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([0o600, 0o755])(
+    "restores deleted file permissions after post-delete cancellation (mode %i)",
+    (mode) => {
+      write("src/old.txt", "old\n");
+      const target = join(root, "src/old.txt");
+      chmodSync(target, mode);
+      expect(() =>
+        applyPatch(info, DELETE_DIFF, {
+          applyEnabled: true,
+          signal: liveSignal(),
+          beforeEffect: () => existsSync(target),
+        }),
+      ).toThrow(CommandCancelledError);
+      expect(read("src/old.txt")).toBe("old\n");
+      expect(statSync(target).mode & 0o777).toBe(mode);
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([0o600, 0o755])(
+    "restores deleted file permissions after a later effect fails (mode %i)",
+    (mode) => {
+      write("src/old.txt", "old\n");
+      const target = join(root, "src/old.txt");
+      const conflict = join(root, "src/new.txt");
+      chmodSync(target, mode);
+      expect(() =>
+        applyPatch(info, DELETE_DIFF + CREATE_DIFF, {
+          applyEnabled: true,
+          signal: liveSignal(),
+          beforeEffect: () => {
+            if (!existsSync(target) && !existsSync(conflict)) mkdirSync(conflict);
+            return true;
+          },
+        }),
+      ).toThrow("apply failed, rolled back");
+      expect(statSync(conflict).isDirectory()).toBe(true);
+      expect(read("src/old.txt")).toBe("old\n");
+      expect(statSync(target).mode & 0o777).toBe(mode);
+    },
+  );
+
+  it("reports incomplete rollback when another writer reclaims a deleted file", () => {
+    write("src/old.txt", "old\n");
+    const target = join(root, "src/old.txt");
+    expect(() =>
+      applyPatch(info, DELETE_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        beforeEffect: () => {
+          if (existsSync(target)) return true;
+          writeFileSync(target, "concurrent\n", { flag: "wx" });
+          return false;
+        },
+      }),
+    ).toThrow("apply failed, rollback incomplete");
+    expect(read("src/old.txt")).toBe("concurrent\n");
+    // The failed restoration must leave the only copy of the deleted original recoverable.
+    const names = readdirSync(join(root, "src")).filter((name) => name !== "old.txt");
+    expect(names.map((name) => read(join("src", name)))).toEqual(["old\n"]);
+  });
+
+  it("restores the original file identity and removes every temporary name on cancellation", () => {
+    write("src/old.txt", "\uFEFFold\n");
+    const target = join(root, "src/old.txt");
+    const original = nodeWorkspaceFs.stat(target);
+    expect(() =>
+      applyPatch(info, DELETE_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        beforeEffect: () => existsSync(target),
+      }),
+    ).toThrow(CommandCancelledError);
+    expect(read("src/old.txt")).toBe("\uFEFFold\n");
+    expect(nodeWorkspaceFs.stat(target)).toMatchObject({
+      fileIdentity: original.fileIdentity,
+      mtimeNs: original.mtimeNs,
+      hardLinkCount: 1,
+    });
+    expect(readdirSync(join(root, "src"))).toEqual(["old.txt"]);
+  });
+
+  it("refuses a source replaced between planning and removal, even with identical bytes", () => {
+    write("src/old.txt", "old\n");
+    const target = join(root, "src/old.txt");
+    const previous = join(root, "previous.txt");
+    expect(() =>
+      applyPatch(info, DELETE_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        beforeEffect: () => {
+          if (!existsSync(previous)) {
+            renameSync(target, previous);
+            writeFileSync(target, "old\n");
+          }
+          return true;
+        },
+      }),
+    ).toThrow("apply failed, no files written");
+    expect(read("src/old.txt")).toBe("old\n");
+    expect(readdirSync(join(root, "src"))).toEqual(["old.txt"]);
+  });
+
+  it("refuses to restore a replaced staging entry or delete its replacement", () => {
+    write("src/old.txt", "old\n");
+    const dir = join(root, "src");
+    const target = join(dir, "old.txt");
+    expect(() =>
+      applyPatch(info, DELETE_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        beforeEffect: () => {
+          if (existsSync(target)) return true;
+          const [name] = readdirSync(dir);
+          if (name === undefined) throw new Error("expected a retained file");
+          renameSync(join(dir, name), join(root, "original.txt"));
+          writeFileSync(join(dir, name), "replacement\n");
+          return false;
+        },
+      }),
+    ).toThrow("apply failed, rollback incomplete");
+    expect(existsSync(target)).toBe(false);
+    expect(read("original.txt")).toBe("old\n");
+    expect(readdirSync(dir).map((name) => read(join("src", name)))).toEqual(["replacement\n"]);
+  });
+
+  it("refuses a redirected parent during rollback even when it points at the retained file", () => {
+    write("src/old.txt", "old\n");
+    const dir = join(root, "src");
+    const moved = join(root, "moved");
+    expect(() =>
+      applyPatch(info, DELETE_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        beforeEffect: () => {
+          if (existsSync(join(dir, "old.txt"))) return true;
+          renameSync(dir, moved);
+          plantDirectoryRedirect(moved, dir);
+          return false;
+        },
+      }),
+    ).toThrow("apply failed, rollback incomplete");
+    expect(existsSync(join(moved, "old.txt"))).toBe(false);
+    expect(readdirSync(moved).map((name) => read(join("moved", name)))).toEqual(["old\n"]);
+  });
+
+  it("reports incomplete rollback for a writer without a retained original", () => {
+    write("src/old.txt", "old\n");
+    const rec = recordingWriter();
+    expect(() =>
+      applyPatch(info, DELETE_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        writer: rec.writer,
+        beforeEffect: () => rec.removes().length === 0,
+      }),
+    ).toThrow("apply failed, rollback incomplete");
+    expect(rec.removes()).toEqual([join(root, "src/old.txt")]);
+    expect(rec.writes()).toHaveLength(0);
+  });
+
+  it.each([false, true])(
+    "reports an unconfirmed deletion if a wrapper drops retention and throws (replacement %s)",
+    (replacement) => {
+      write("src/old.txt", "old\n");
+      const base = createContainedNodeWorkspaceWriter(root);
+      const writer: WorkspaceWriter = {
+        ...base,
+        remove(path): void {
+          base.remove(path);
+          if (replacement) write("src/old.txt", "new owner\n");
+          throw new Error("after removal");
+        },
+      };
+      expect(() =>
+        applyPatch(info, DELETE_DIFF, { applyEnabled: true, signal: liveSignal(), writer }),
+      ).toThrow("apply failed, rollback incomplete");
+      if (replacement) expect(read("src/old.txt")).toBe("new owner\n");
+      else expect(existsSync(join(root, "src/old.txt"))).toBe(false);
+    },
+  );
+
+  it("rolls back a retained deletion if a writer wrapper throws after removal", () => {
+    write("src/old.txt", "old\n");
+    const base = createContainedNodeWorkspaceWriter(root);
+    const writer: WorkspaceWriter = {
+      ...base,
+      remove(...args): void {
+        base.remove(...args);
+        throw new Error("after removal");
+      },
+    };
+    expect(() =>
+      applyPatch(info, DELETE_DIFF, { applyEnabled: true, signal: liveSignal(), writer }),
+    ).toThrow("apply failed, rolled back");
+    expect(read("src/old.txt")).toBe("old\n");
+    expect(readdirSync(join(root, "src"))).toEqual(["old.txt"]);
+  });
+
+  it.each([
+    ["same name", DELETE_DIFF + modifyFirstLineDiff("src/old.txt")],
+    ["dot segment", DELETE_DIFF + modifyFirstLineDiff("src/./old.txt")],
+    ["case variant", DELETE_DIFF + modifyFirstLineDiff("src/OLD.txt")],
+    ["delete last", modifyFirstLineDiff("src/old.txt") + DELETE_DIFF],
+    ["repeated delete", DELETE_DIFF + DELETE_DIFF],
+  ])(
+    "refuses a second patch effect on the deleted file before writing (%s)",
+    (_description, diff) => {
+      write("src/old.txt", "old\n");
+      let admitted = false;
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          signal: liveSignal(),
+          beforeEffect: () => {
+            admitted = true;
+            return true;
+          },
+        }),
+      ).toThrow(PatchValidationError);
+      expect(admitted).toBe(false);
+      expect(read("src/old.txt")).toBe("old\n");
+    },
+  );
+
+  it.each([false, true])(
+    "reports a completed rollback only after publication and survives a throwing observer (%s)",
+    (published) => {
+      write("src/x.txt", "one\ntwo\n");
+      const writer = createContainedNodeWorkspaceWriter(root);
+      const reports: string[] = [];
+      expect(() =>
+        applyPatch(info, MODIFY_DIFF, {
+          applyEnabled: true,
+          signal: liveSignal(),
+          writer: {
+            ...writer,
+            writeFileUtf8(...args): void {
+              if (published) writer.writeFileUtf8(...args);
+              throw new TypeError("write failed");
+            },
+          },
+          onRollback: (status): never => {
+            reports.push(status);
+            throw new RangeError("observer failed");
+          },
+        }),
+      ).toThrow(PatchApplyError);
+      expect(reports).toEqual([published ? "restored" : "not-written"]);
+      expect(read("src/x.txt")).toBe("one\ntwo\n");
+    },
+  );
+
   it("rolls back after live authority revocation without guarding remediation", () => {
     write("src/a.txt", "A0\n");
     write("src/b.txt", "B0\n");
@@ -981,6 +1384,104 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
     expect(read("src/b.txt")).toBe("B0\n");
     expect(writes).toEqual(["A1\n", "A0\n"]);
   });
+
+  it("unwinds completed effects in reverse order when a later write fails", () => {
+    const diff = ["a", "b", "c"]
+      .map((file) => {
+        const path = "src/" + file + ".txt";
+        write(path, file + "0\n");
+        return modifyFirstLineDiff(path, file + "0", file + "1");
+      })
+      .join("");
+    const writes: string[] = [];
+    const writer = {
+      ...recordingWriter("unused").writer,
+      writeFileUtf8: (path: string, content: string): void => {
+        if (content === "c1\n") throw new Error("failed");
+        writes.push(content);
+        writeFileSync(path, content);
+      },
+    };
+    expect(() =>
+      applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer }),
+    ).toThrow("apply failed, rolled back");
+    expect(writes).toEqual(["a1\n", "b1\n", "b0\n", "a0\n"]);
+  });
+
+  it("preserves the write failure and reports an unreadable rollback receipt once", () => {
+    write("src/x.txt", "one\ntwo\n");
+    const writer = createContainedNodeWorkspaceWriter(root);
+    const cause = new TypeError("PRIVATE_write");
+    const outcomes: string[] = [];
+    const apply = (): void => {
+      applyPatch(info, MODIFY_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        writer: {
+          ...writer,
+          writeFileUtf8(path, text, retention): void {
+            if (!retention) throw new Error("Missing retention");
+            writer.writeFileUtf8(path, text, {
+              ...retention,
+              retain(change): void {
+                retention.retain({
+                  restore(): void {
+                    change.restore();
+                  },
+                  get verificationOnly(): true {
+                    throw new Error("PRIVATE_receipt");
+                  },
+                });
+              },
+            });
+            throw cause;
+          },
+        },
+        onRollback(outcome): void {
+          outcomes.push(outcome);
+        },
+      });
+    };
+    expect(apply).toThrow(expect.objectContaining({ cause, rollbackIncomplete: true }));
+    expect(outcomes).toEqual(["incomplete"]);
+    expect(read("src/x.txt")).toBe("one\ntwo\n");
+  });
+
+  it.each(["a", "b"])(
+    "attempts every restoration after %s fails without private messages",
+    (missing) => {
+      const diff = ["a", "b", "c"]
+        .map((file) => {
+          const path = "src/" + file + ".txt";
+          write(path, file + "0\n");
+          return modifyFirstLineDiff(path, file + "0", file + "1");
+        })
+        .join("");
+      const failure = new TypeError("PRIVATE_write");
+      const writer = {
+        ...recordingWriter("unused").writer,
+        writeFileUtf8: (path: string, content: string): void => {
+          if (content === "c1\n") throw failure;
+          if (content === missing + "0\n") throw new Error("PRIVATE_rollback");
+          writeFileSync(path, content);
+        },
+      };
+      const error = ((): unknown => {
+        try {
+          applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer });
+          return undefined;
+        } catch (caught) {
+          return caught;
+        }
+      })();
+      const restored = missing === "a" ? "b" : "a";
+      expect(read("src/" + restored + ".txt")).toBe(restored + "0\n");
+      expect(error).toBeInstanceOf(PatchApplyError);
+      expect(error).toMatchObject({ rollbackIncomplete: true, cause: failure });
+      expect(String(error)).not.toContain("PRIVATE_");
+      expect(JSON.stringify(error)).not.toContain("PRIVATE_");
+    },
+  );
 
   it("rolls back the first write when a later write fails", () => {
     write("src/a.txt", "A0\n");

@@ -42,6 +42,7 @@ import type {
 import type { CodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts";
 import {
   longLivedRuntimeEgressPolicyDigest,
+  planWindowsGatewayRuntimeSandbox,
   type LongLivedRuntimeSandboxDecision,
   type LongLivedRuntimeSandboxRequest,
 } from "@oscharko-dev/keiko-sandbox";
@@ -60,6 +61,7 @@ import { NativeRuntimeTree } from "./nativeRuntimeProcessTree.js";
 import {
   createRuntimeProcessSupervisor,
   verifyRuntimeReapReceipt,
+  verifyRuntimeRootExitReceipt,
   type RuntimeProcessBackend,
   type RuntimeProcessSupervisor,
   type RuntimeProcessTree,
@@ -293,6 +295,7 @@ function testAsyncSupervisor(
   spawn: CodingRuntimeSpawnFn,
   prepare: (signal: AbortSignal) => Promise<void>,
   planSandbox = testSandboxPlanner,
+  tracking = false,
 ): RuntimeProcessSupervisor {
   const backend = new TestRuntimeProcessBackend(
     spawn,
@@ -308,7 +311,12 @@ function testAsyncSupervisor(
       ): Promise<RuntimeProcessTree> {
         await prepare(admission.signal);
         admission.beforeSpawn();
-        return backend.spawnOwnedTree(request);
+        const tree = backend.spawnOwnedTree(request);
+        return tracking
+          ? Object.assign(tree, {
+              isolation: (): "process-guard-unavailable" => "process-guard-unavailable",
+            })
+          : tree;
       },
     }),
     runId: "run-1988",
@@ -625,9 +633,11 @@ function codexRequest(
 // `holdReap` the teardown stays open until the attach has failed (the host's real ordering).
 function nativeTreeCodexHarness(options: {
   readonly refusal: boolean;
+  readonly reconcileJob?: (remainingMs: number) => Promise<boolean>;
   readonly holdReap: boolean;
 }): {
   readonly supervisor: RuntimeProcessSupervisor;
+  readonly exitAfterLaunch: (rootCode: number | undefined) => void;
   readonly attach: () => Promise<ExpectedCodexLifecycleAttachment>;
 } {
   let releaseReap: () => void = () => undefined;
@@ -663,7 +673,7 @@ function nativeTreeCodexHarness(options: {
       backend: TEST_QUALIFICATION.backend,
     },
     spawnOwnedTree: (request) => {
-      const tree = new NativeRuntimeTree(request.recoveryHandle, helper, "win32");
+      const tree = new NativeRuntimeTree(request.recoveryHandle, helper, "win32", options);
       trees.push(tree);
       return tree;
     },
@@ -684,12 +694,25 @@ function nativeTreeCodexHarness(options: {
       qualifications: [TEST_QUALIFICATION],
       planSandbox: testSandboxPlanner,
     }),
+    exitAfterLaunch: (rootCode): void => {
+      const header = Buffer.from(refusal.subarray(0, 12));
+      header.writeUInt16LE(1, 6);
+      header.writeUInt32LE(0, 8);
+      controlOutput.write(header);
+      helperExit?.(0);
+      if (rootCode !== undefined) {
+        const reap = Buffer.concat([header, Buffer.alloc(8)]);
+        reap.writeUInt16LE(2, 6);
+        reap.writeUInt32LE(8, 8);
+        reap.writeUInt32LE(rootCode, 12);
+        controlOutput.write(reap);
+      }
+      controlOutput.end();
+    },
     attach: (): Promise<ExpectedCodexLifecycleAttachment> => {
       if (options.refusal) controlOutput.write(refusal);
-      else {
-        helperExit?.(1);
-        controlOutput.end();
-      }
+      helperExit?.(1);
+      controlOutput.end();
       return new Promise((_resolve, reject) => {
         setTimeout(() => {
           reject(new Error("attach-failed"));
@@ -929,6 +952,7 @@ interface PermissionLineInput {
   readonly approvalId?: string | undefined;
   readonly approvalDigest?: string | undefined;
   readonly targetPathHash?: string | undefined;
+  readonly packageDir?: string | undefined;
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly targetPath?: string | undefined;
   readonly allowedRelativePaths?: readonly string[] | undefined;
@@ -1674,6 +1698,50 @@ describe("coding runtime manager", () => {
     ]);
   });
 
+  it.each(["codex-dispose", "authority-release"])(
+    "reports a failed %s after reap and keeps the slot reserved",
+    async (stage) => {
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const record = vi.fn();
+      const fail = (): never => {
+        throw new TypeError("private-cleanup-body");
+      };
+      const release = vi.fn(() => (stage === "authority-release" ? fail() : true));
+      const manager = createCodexTestCodingRuntimeManager({
+        processEnv: {},
+        diagnostics: { record },
+        supervisor: testSupervisor(() => ({
+          ...child.handle,
+          kill: (): void => {
+            child.exit(0);
+          },
+        })),
+        codexLifecycleAdapter: qualifiedCodexAdapter({
+          dispose: (): true => (stage === "codex-dispose" ? fail() : true),
+        }),
+        releaseRuntimeAfterReap: release,
+      });
+      await manager.start(
+        codexRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      );
+      await expect(manager.stop("run-1988")).resolves.toMatchObject({
+        ok: false,
+        failureCode: "runtime-reap-unproven",
+      });
+      expect(release).toHaveBeenCalledTimes(stage === "codex-dispose" ? 0 : 1);
+      expect(manager.health()).toMatchObject({ status: "recovery-required" });
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: `coding-runtime.${stage}`,
+          correlationId: "run-1988",
+          errorClass: "TypeError",
+        }),
+      );
+      expect(JSON.stringify(record.mock.calls)).not.toContain("private-cleanup-body");
+    },
+  );
+
   it("retains the Codex slot for recovery when complete-tree reap is unproven", async () => {
     const fixture = createManagedFixture();
     const child = fakeChild();
@@ -2102,6 +2170,39 @@ describe("coding runtime manager", () => {
     );
   });
 
+  it("reaps the launched tree when recording its process protection fails", async () => {
+    const fixture = createManagedFixture();
+    const harness = reapingSpawnHarness();
+    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+    const manager = createTestCodingRuntimeManager({
+      supervisor: testAsyncSupervisor(
+        harness.spawn,
+        () => Promise.resolve(),
+        testWindowsStartupSandbox,
+        true,
+      ),
+      processEnv: {},
+      diagnostics,
+    });
+    const result = await manager.start({
+      ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      onProcessGuardUnavailable: (): never => {
+        throw new Error("private marker failure");
+      },
+    });
+    expect(result).toMatchObject({ ok: false, failureCode: "runtime-egress-unenforceable" });
+    expect(harness.children[0]?.kills).toEqual(["SIGTERM"]);
+    expect(manager.health()).toEqual({ status: "stopped" });
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        correlationId: "run-1988",
+        operation: "coding-runtime.readiness.failed",
+        code: "sandbox-attestation-observer",
+      }),
+    );
+    expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("private marker failure");
+  });
+
   it("reaps the sandbox tree when attestation evidence cannot be recorded", async () => {
     const fixture = createManagedFixture();
     const harness = reapingSpawnHarness();
@@ -2219,6 +2320,47 @@ describe("coding runtime manager", () => {
     );
     expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain(fixture.workspaceRoot);
   });
+
+  it.each([
+    [undefined, "signalled", null, "failure-redacted"],
+    [0, "succeeded", 0, "runtime-stopped"],
+    [9, "failed", 9, "failure-redacted"],
+  ] as const)(
+    "distinguishes Windows cleanup from the original root receipt %s",
+    async (root, status, exitCode, kind) => {
+      const fixture = createManagedFixture();
+      const reconcileJob = vi.fn(() => Promise.resolve(true));
+      const harness = nativeTreeCodexHarness({ refusal: false, holdReap: false, reconcileJob });
+      const events: CodingWorkbenchRuntimeEvent[] = [];
+      const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+      const manager = createTestCodingRuntimeManager({
+        diagnostics,
+        supervisor: harness.supervisor,
+        processEnv: {},
+        onRuntimeEvent: (event): void => void events.push(event),
+      });
+      const request = launchRequest(
+        fixture.workspaceRoot,
+        fixture.managedRoot,
+        fixture.executablePath,
+      );
+      expect(await manager.start(request)).toMatchObject({ ok: true });
+      harness.exitAfterLaunch(root);
+      await settle();
+      expect(reconcileJob).toHaveBeenCalledTimes(root === undefined ? 1 : 0);
+      expect(manager.result("run-1988")).toMatchObject({ status, exitCode });
+      const exits = diagnostics.record.mock.calls
+        .map(([line]) => line)
+        .filter((line) => line.operation === "coding-runtime.exit");
+      expect(exits).toEqual([
+        expect.objectContaining({
+          correlationId: "run-1988",
+          code: exitCode === null ? "signal" : String(exitCode),
+        }),
+      ]);
+      expect(events.at(-1)).toMatchObject({ kind });
+    },
+  );
 
   // #3593: a sidecar that dies mid-run with a non-zero exit is one closed failure event, never a
   // blank transcript, and its exit line carries the Keiko-code frames of the site that observed it.
@@ -3383,7 +3525,17 @@ describe("coding runtime manager", () => {
     expect(JSON.stringify(events)).not.toMatch(/stdout|stderr|npm run typecheck/u);
   });
 
-  it("activates one exact governed verification proof only after human approval", async () => {
+  it.each([
+    ["targeted-test", ""],
+    ["targeted-test", "packages/main"],
+    ["test", ""],
+    ["test", "packages/main"],
+  ] as const)(
+    "activates one exact %s verification for package '%s' only after human approval",
+    verifyApproval,
+  );
+
+  async function verifyApproval(verifierId: string, packageDir: string): Promise<void> {
     const fixture = createManagedFixture();
     const harness = createSpawnHarness();
     const events: CodingWorkbenchRuntimeEvent[] = [];
@@ -3392,10 +3544,14 @@ describe("coding runtime manager", () => {
       action: "verification" as const,
       actionId: "session:call",
       idempotencyKey: "session:call",
-      verifierId: "targeted-test",
-      targetPath: "src/math.test.ts",
+      verifierId,
+      ...(verifierId === "targeted-test" ? { targetPath: "src/math.test.ts" } : {}),
+      ...(packageDir === "" ? {} : { packageDir }),
     };
-    const targetPathHash = createHash("sha256").update(request.targetPath, "utf8").digest("hex");
+    const targetPathHash =
+      request.targetPath === undefined
+        ? undefined
+        : createHash("sha256").update(request.targetPath, "utf8").digest("hex");
     const approvalProof = {
       approvalId: request.actionId,
       approvalDigest: codingToolApprovalBindingDigest("run-1991", request),
@@ -3430,6 +3586,7 @@ describe("coding runtime manager", () => {
         approvalId: approvalProof.approvalId,
         approvalDigest: approvalProof.approvalDigest,
         targetPathHash,
+        packageDir,
       }),
     );
     await settle();
@@ -3437,7 +3594,7 @@ describe("coding runtime manager", () => {
     expect(events.find((event) => event.kind === "permission-requested")).toMatchObject({
       permissionRequest: {
         requestId: "permission-verification",
-        commandLabel: "targeted-test",
+        commandLabel: verifierId,
       },
     });
     expect(
@@ -3455,21 +3612,19 @@ describe("coding runtime manager", () => {
         approvedByUserId: "operator",
       }).ok,
     ).toBe(true);
-    expect(
-      codingToolApprovals.consume({
-        runId: "run-1991",
-        request: { ...request, approvalProof },
-        nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
-      }),
-    ).toBe(true);
-    expect(
-      codingToolApprovals.consume({
-        runId: "run-1991",
-        request: { ...request, approvalProof },
-        nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
-      }),
-    ).toBe(false);
-  });
+    const approved = {
+      runId: "run-1991",
+      request: { ...request, approvalProof },
+      nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
+    };
+    for (const other of ["packages/other", ...(packageDir === "" ? [] : [undefined])]) {
+      const wrong = { ...approved, request: { ...approved.request, packageDir: other } };
+      expect(codingToolApprovals.matches(wrong)).toBe(false);
+      expect(codingToolApprovals.consume(wrong)).toBe(false);
+    }
+    expect(codingToolApprovals.consume(approved)).toBe(true);
+    expect(codingToolApprovals.consume(approved)).toBe(false);
+  }
 
   it("raises a pendingPermission for a governed CI observation and admits it exactly once after approval (3941816393)", async () => {
     const fixture = createManagedFixture();
@@ -5046,6 +5201,99 @@ describe("coding runtime manager", () => {
     expect(mailboxFailure).toBe("runtime-startup-output-overflow");
   });
 
+  it.each([
+    { revoked: true, throws: false },
+    { revoked: false, throws: false },
+    { revoked: true, throws: true },
+  ])(
+    "keeps all release barriers on a root-only shutdown with revocation $revoked and release exception $throws",
+    async ({ revoked, throws }) => {
+      const record = vi.fn();
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const order: string[] = [];
+      const backend = new TestRuntimeProcessBackend(
+        () => ({
+          ...child.handle,
+          kill: (): void => {
+            child.exit(0);
+          },
+        }),
+        { setTimer: setTimeout },
+        TEST_QUALIFICATION,
+      );
+      const spawn = backend.spawnOwnedTree.bind(backend);
+      const wait = backend.waitForCompleteTreeExit.bind(backend);
+      const supervisor = createRuntimeProcessSupervisor({
+        backend: Object.assign(backend, {
+          processGuardUnavailable: () => true,
+          rootExitWithoutTable: () => true,
+          spawnOwnedTree: (request: RuntimeSupervisorLaunchRequest) =>
+            Object.assign(spawn(request), {
+              isolation: () => "process-guard-unavailable" as const,
+            }),
+          waitForCompleteTreeExit: async (
+            tree: RuntimeProcessTree,
+            timeout: number,
+          ): Promise<boolean> => {
+            expect(await wait(tree, timeout)).toBe(true);
+            return false;
+          },
+        }),
+        qualifications: [TEST_QUALIFICATION],
+        planSandbox: planWindowsGatewayRuntimeSandbox,
+      });
+      const full = vi.fn(() => true);
+      const manager = createTestCodingRuntimeManager({
+        processEnv: {},
+        diagnostics: { record },
+        supervisor,
+        openCodeLifecycleAdapter: {
+          handshake: () =>
+            Promise.resolve({ ok: false as const, reason: "gateway-handshake-failed" }),
+          dispose: () => {
+            order.push("dispose");
+            return true;
+          },
+        },
+        revokeRuntime: () => {
+          order.push("revoke");
+          return revoked;
+        },
+        abortInFlightActions: () => {
+          order.push("abort");
+          return true;
+        },
+        releaseRuntimeAfterReap: full,
+        releaseRuntimeAfterRootExit: (runId, receipt) => {
+          expect(verifyRuntimeRootExitReceipt(receipt, runId, "c".repeat(64))).toBe(true);
+          order.push("release");
+          if (throws) throw new TypeError("private-root-body");
+          return true;
+        },
+      });
+      const result = await manager.start(
+        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      );
+      expect(result.ok).toBe(false);
+      expect(full).not.toHaveBeenCalled();
+      if (throws) {
+        expect(manager.health()).toMatchObject({ status: "recovery-required" });
+        expect(record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            source: "coding-runtime.authority-release",
+            correlationId: "run-1988",
+            errorClass: "TypeError",
+          }),
+        );
+        expect(JSON.stringify(record.mock.calls)).not.toContain("private-root-body");
+      }
+      expect(order).toEqual(
+        revoked ? ["revoke", "abort", "dispose", "release"] : ["revoke", "abort"],
+      );
+    },
+  );
+
   it("revokes and proves complete-tree reap when OpenCode readiness fails", async () => {
     const fixture = createManagedFixture();
     const child = fakeChild();
@@ -5218,13 +5466,16 @@ describe("coding runtime manager", () => {
           }),
         };
         const controlOutput = new PassThrough();
+        let helperExit: ((code: number | null) => void) | undefined;
         const helper = {
           stdin: new PassThrough(),
           stdout: new PassThrough(),
           stderr: new PassThrough(),
           controlInput: new PassThrough(),
           controlOutput,
-          onExit: (): void => undefined,
+          onExit: (callback: (code: number | null) => void): void => {
+            helperExit = callback;
+          },
           onError: (): void => undefined,
         };
         const refusal = Buffer.alloc(14);
@@ -5271,7 +5522,8 @@ describe("coding runtime manager", () => {
               helper.stderr.write(
                 "Error: EACCES: permission denied, open 'synthetic-start-path'\n",
               );
-              controlOutput.write(refusal);
+              controlOutput.end(refusal);
+              helperExit?.(1);
               return new Promise<{ readonly ok: false; readonly reason: string }>((resolve) => {
                 setTimeout(() => {
                   resolve({ ok: false, reason: "readiness-failed" });
@@ -5459,49 +5711,56 @@ describe("coding runtime manager", () => {
 
   // #4774: on a real host the closed stdout can fail the handshake before the exit is known. The
   // start then owns the teardown, and the drained cause must still name the failure.
-  it("names a denied Windows path lookup when the handshake fails before the exit is seen", async () => {
-    const fixture = createManagedFixture();
-    const child = fakeChild();
-    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
-    const manager = createTestCodingRuntimeManager({
-      processEnv: {},
-      diagnostics,
-      supervisor: testAsyncSupervisor(
-        () => ({
-          ...child.handle,
-          kill: (): void => {
-            child.exit(1);
+  it.each([false, true])(
+    "names a denied Windows path lookup when the handshake fails before the exit is seen (tracking %s)",
+    async (tracking) => {
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+      const manager = createTestCodingRuntimeManager({
+        processEnv: {},
+        diagnostics,
+        supervisor: testAsyncSupervisor(
+          () => ({
+            ...child.handle,
+            kill: (): void => {
+              child.exit(1);
+            },
+          }),
+          () => Promise.resolve(),
+          testWindowsStartupSandbox,
+          tracking,
+        ),
+        openCodeLifecycleAdapter: {
+          handshake: () => {
+            child.stderr.write("EPERM: operation not permitted, realpath\n");
+            return Promise.resolve({ ok: false, reason: "closed" });
           },
-        }),
-        () => Promise.resolve(),
-        testWindowsStartupSandbox,
-      ),
-      openCodeLifecycleAdapter: {
-        handshake: () => {
-          child.stderr.write("EPERM: operation not permitted, realpath\n");
-          return Promise.resolve({ ok: false, reason: "closed" });
         },
-      },
-    });
+      });
 
-    await expect(
-      manager.start(
-        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
-      ),
-    ).resolves.toEqual({
-      ok: false,
-      failureCode: "runtime-path-lookup-denied",
-      retryable: false,
-    });
-    expect(diagnostics.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        correlationId: "run-1988",
-        operation: "coding-runtime.exit",
-        runtimeStartupErrno: "EPERM",
-        runtimeStartupFsOperation: "realpath",
-      }),
-    );
-  });
+      const onProcessGuardUnavailable = vi.fn();
+      await expect(
+        manager.start({
+          ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+          onProcessGuardUnavailable,
+        }),
+      ).resolves.toEqual({
+        ok: false,
+        failureCode: "runtime-path-lookup-denied",
+        retryable: false,
+      });
+      expect(onProcessGuardUnavailable.mock.calls).toEqual(tracking ? [[true]] : []);
+      expect(diagnostics.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          correlationId: "run-1988",
+          operation: "coding-runtime.exit",
+          runtimeStartupErrno: "EPERM",
+          runtimeStartupFsOperation: "realpath",
+        }),
+      );
+    },
+  );
 
   // The Codex start folds onto the exit's teardown the same way the OpenCode one does: the attach
   // fails while the exit's own teardown is reaping the real native tree, so the start must not reap

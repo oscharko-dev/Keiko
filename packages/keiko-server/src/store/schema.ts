@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 108;
+export const SCHEMA_VERSION = 112;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -1756,6 +1756,25 @@ const V106_SQL = V97_SQL.replaceAll("coding_runtime_snapshots_v97", "coding_runt
     "verification_gap_detail, workbench_slot, workspace_id, start_selection, allowed_mode, admitted_identities, fresh_session_reason, fresh_history_dispatched",
   );
 
+// V110: admit the closed session read failures. Keep the migration vocabulary fixed even when
+// the runtime contract grows again. V108 and V109 appended the two process tracking flags.
+const V110_SQL = V106_SQL.replaceAll(
+  "coding_runtime_snapshots_v106",
+  "coding_runtime_snapshots_v110",
+)
+  .replace(
+    "'runtime-path-lookup-denied'))",
+    "'runtime-path-lookup-denied','session-read-unavailable','session-read-timeout','session-read-incomplete','session-read-invalid','session-read-oversized'))",
+  )
+  .replace(
+    "\n  CHECK (\n    schema_version = '1'",
+    "\n  process_guard_unavailable INTEGER NOT NULL DEFAULT 0 CHECK (process_guard_unavailable IN (0, 1)),\n  windows_process_tracking INTEGER NOT NULL DEFAULT 0 CHECK (windows_process_tracking = 0 OR (windows_process_tracking = 1 AND process_guard_unavailable = 1)),$&",
+  )
+  .replaceAll(
+    "fresh_session_reason, fresh_history_dispatched",
+    "fresh_session_reason, fresh_history_dispatched, process_guard_unavailable, windows_process_tracking",
+  );
+
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the
 // array. Not re-exported through packages/keiko-server/src/store/index.ts, so no packaged surface
 // change.
@@ -1794,6 +1813,44 @@ CREATE TABLE markdown_skill_turn_bindings (
   digest TEXT NOT NULL CHECK (length(digest) = 64)
 ) STRICT;
 `;
+
+// The first Workbench preview at 112 had only the cleanup id rename. Finish that
+// exact shape in the same migration transaction as any later schema versions.
+const WORKBENCH_RECOVERY_SQL = `
+    ALTER TABLE coding_runtime_snapshots ADD COLUMN rollback_incomplete INTEGER NOT NULL DEFAULT 0 CHECK (rollback_incomplete IN (0, 1));
+    CREATE TABLE coding_windows_runtime_recovery (
+      run_id TEXT PRIMARY KEY NOT NULL REFERENCES coding_runtime_snapshots(run_id) ON DELETE CASCADE,
+      pid INTEGER CHECK (pid BETWEEN 1 AND 4294967295),
+      created_at TEXT CHECK (created_at IS NULL OR (pid IS NOT NULL AND
+        CAST(CAST(created_at AS INTEGER) AS TEXT) = created_at AND CAST(created_at AS INTEGER) >= 0)),
+      boot_time TEXT CHECK (boot_time IS NULL OR (created_at IS NOT NULL AND
+        CAST(CAST(boot_time AS INTEGER) AS TEXT) = boot_time AND
+        CAST(boot_time AS INTEGER) BETWEEN 0 AND CAST(created_at AS INTEGER))),
+      cleanup TEXT CHECK (cleanup IN ('pending', 'unconfirmed', 'done')),
+      CHECK (pid IS NOT NULL OR cleanup IS NOT NULL)
+    ) STRICT;
+    CREATE TRIGGER coding_windows_pending_recovery
+      BEFORE UPDATE OF state, recovery_acknowledged_at, terminal_at ON coding_runtime_snapshots
+      WHEN (NEW.state <> 'recovery-required' OR NEW.recovery_acknowledged_at IS NOT NULL OR
+        NEW.terminal_at IS NOT NULL) AND EXISTS (
+          SELECT 1 FROM coding_windows_runtime_recovery WHERE run_id = OLD.run_id AND cleanup = 'pending'
+        )
+      BEGIN
+        SELECT RAISE(ABORT, 'Windows cleanup is pending');
+      END;`;
+
+function needsPreviewRecovery(db: DatabaseSync): boolean {
+  return (
+    db
+      .prepare(
+        `SELECT 1 WHERE
+    EXISTS (SELECT 1 FROM pragma_table_info('coding_patch_cleanup') WHERE name = 'cleanup_id') AND
+    NOT EXISTS (SELECT 1 FROM pragma_table_info('coding_runtime_snapshots') WHERE name = 'rollback_incomplete') AND
+    NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'coding_windows_runtime_recovery')`,
+      )
+      .get() !== undefined
+  );
+}
 
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, sql: V1_SQL },
@@ -3930,6 +3987,28 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN process_guard_unavailable INTEGER NOT NULL DEFAULT 0
       CHECK (process_guard_unavailable IN (0, 1));`,
   },
+  {
+    version: 109,
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN windows_process_tracking INTEGER NOT NULL DEFAULT 0
+      CHECK (windows_process_tracking = 0 OR (windows_process_tracking = 1 AND process_guard_unavailable = 1));`,
+  },
+  { version: 110, sql: V110_SQL, rebuildsReferencedTable: true },
+  {
+    version: 111,
+    sql: `CREATE TABLE coding_patch_cleanup (
+      position INTEGER PRIMARY KEY,
+      token TEXT UNIQUE NOT NULL CHECK (length(token) = 36),
+      scope TEXT NOT NULL CHECK (length(scope) = 64),
+      identity_digest TEXT NOT NULL CHECK (length(identity_digest) = 64),
+      content_digest TEXT NOT NULL CHECK (length(content_digest) = 64)
+    ) STRICT;
+    CREATE INDEX coding_patch_cleanup_scope ON coding_patch_cleanup(scope);`,
+  },
+  {
+    version: 112,
+    sql: `ALTER TABLE coding_patch_cleanup RENAME COLUMN token TO cleanup_id;
+    ${WORKBENCH_RECOVERY_SQL}`,
+  },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {
@@ -3968,8 +4047,11 @@ function setUserVersion(db: DatabaseSync, v: number): void {
   db.exec(`PRAGMA user_version = ${String(v)}`);
 }
 
-function planPendingMigrations(start: number): readonly Migration[] {
+function planPendingMigrations(db: DatabaseSync, start: number): readonly Migration[] {
   const pending = MIGRATIONS.filter(({ version }) => version > start);
+  if (start === 112 && needsPreviewRecovery(db)) {
+    return [{ version: 112, sql: WORKBENCH_RECOVERY_SQL }, ...pending];
+  }
   if (start >= FRESH_SESSION_REASON_SCHEMA_VERSION) return pending;
   // When both steps are pending, no database has committed the old column. Add the final
   // constraint once without a rename, row copy, or drop in the same migration transaction.
@@ -3988,7 +4070,7 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
   if (start > SCHEMA_VERSION) {
     throw new UiStoreSchemaVersionError(start, SCHEMA_VERSION);
   }
-  const pending = planPendingMigrations(start);
+  const pending = planPendingMigrations(db, start);
   // Wrap the caller's sink so any migration write that throws is best-effort — a failing sink
   // must not roll back a schema migration that already ran. The `store.opened` event has this
   // same "fail-closed on database, best-effort on sink" contract in `emitUiStoreOpenedEvent`;

@@ -1,3 +1,8 @@
+import { privateWorkspaceId } from "../coding-runtime/runtimeIdentifiers.js";
+import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
+import { editorAgentWorkspaceRootDigest } from "../editor/agentAuthorityRegistry.js";
+import { runtimeEditIdentity } from "../coding-runtime/runtimeEditIdentity.js";
+import { projectRuntimeAuthorityValue } from "../coding-runtime/runtimeAuthorityProjection.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
 import { setImmediate } from "node:timers/promises";
@@ -13,8 +18,8 @@ import { createCanonicalCatalogFacadeBridge } from "./catalogToolFacadeBridge.js
 const binding = {
   runId: "run-queued-edit",
   envelopeDigest: "a".repeat(64),
-  workspaceId: "workspace-1",
-  workspaceRootDigest: "b".repeat(64),
+  workspaceId: projectRuntimeAuthorityValue("workspace", privateWorkspaceId("workspace-1")),
+  workspaceRootDigest: editorAgentWorkspaceRootDigest("/workspace"),
   expiresAt: "2099-01-01T00:00:00.000Z",
 };
 // #3873: through the catalog boundary the edit is the replacement form with every member present;
@@ -32,12 +37,10 @@ const request: Extract<CodingToolActionRequest, { action: "edit" }> = {
     selectedFiles: ["a.ts"],
   },
 };
-const leaseRequest = {
-  authorityRef: { runId: binding.runId, envelopeDigest: binding.envelopeDigest },
-  workspaceRootDigest: binding.workspaceRootDigest,
-  actionId: request.actionId,
-  idempotencyKey: request.idempotencyKey,
-};
+const leaseRequest = runtimeEditIdentity(
+  { ...request, sessionId: workbenchEditSessionId(binding.runId) },
+  binding,
+);
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
   let resolve = (): void => {
@@ -105,7 +108,7 @@ function fixture(): {
     },
     mutationLeaseCoordinator: coordinator,
     resolveEditorActionContext: () => ({
-      sessionId: "workbench-session",
+      sessionId: leaseRequest.sessionId,
       authorityRef: leaseRequest.authorityRef,
       origin: "agent",
       workspaceId: binding.workspaceId,

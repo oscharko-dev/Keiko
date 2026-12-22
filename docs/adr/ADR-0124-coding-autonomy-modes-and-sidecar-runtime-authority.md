@@ -385,6 +385,14 @@ reason `denied` at info level. Before this, nothing answered a denied proposal: 
 denial had released the wait by its abort, and with the run going on the call held until the
 approval ceiling (1.1.10 e2e: a denied commit left its call pending and the run silent).
 
+A review remains live only while its server-owned request and the run's authority hold. Cancellation
+or timeout withdraws the review in each window and prevents a late decision from starting work.
+A timely decision for a Git proposal releases at most one execution of that proposal. Its separate
+execution call rechecks the proposal's repository, checkout, candidate and, where applicable, the
+remote and its head before dispatch. A change to the reviewed facts requires a fresh proposal and
+decision. Stop and teardown discard the run's approvals. Workbench approval records are held in
+memory and do not survive restart.
+
 The lifetime of an ask is server-owned: the child's `permissionRequest.expiresAt` must be a valid
 future instant but never sets the lifetime, in either direction. A shorter value is extended to the
 human-decision wait and a longer one is not honored, so the card deadline, the challenge expiry and

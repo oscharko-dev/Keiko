@@ -38,6 +38,18 @@ interface VersionRollback {
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
   {
+    version: 112,
+    sql: `DROP TRIGGER coding_windows_pending_recovery;
+          DROP TABLE coding_windows_runtime_recovery;
+          ALTER TABLE coding_runtime_snapshots DROP COLUMN rollback_incomplete;
+          ALTER TABLE coding_patch_cleanup RENAME COLUMN cleanup_id TO token;`,
+  },
+  { version: 111, sql: "DROP TABLE coding_patch_cleanup;" },
+  {
+    version: 109,
+    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN windows_process_tracking;",
+  },
+  {
     version: 108,
     sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN process_guard_unavailable;",
   },

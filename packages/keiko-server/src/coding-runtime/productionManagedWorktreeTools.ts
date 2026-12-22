@@ -1,3 +1,6 @@
+import { approvalRequestSignal, bindApprovalRequest } from "./approvalRequest.js";
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
+import { runtimeEditSession } from "./runtimeEditIdentity.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import { ACTIVITY_LOG_DIAGNOSTIC_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
@@ -77,6 +80,7 @@ import {
 } from "./codingToolAuthorityPort.js";
 import {
   blockedBranchToolResult,
+  runHasShell,
   type GovernedVerificationReasonCode,
 } from "./codingToolFacade.js";
 import type { CodingToolApprovalProofVerifier } from "./codingToolApprovalBridge.js";
@@ -127,6 +131,11 @@ import {
 } from "./codingRepositorySearchHandler.js";
 import { detectWorkspaceAt, readWorkspaceFile } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import {
+  closedWindowsStepIssue,
+  windowsToolchainNotice,
+  withoutToolchainNotice,
+} from "@oscharko-dev/keiko-tools/internal/exec";
 import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
 import type {
   RepositorySemanticSearchLease,
@@ -554,6 +563,8 @@ export interface ProductionManagedWorktreeToolInput {
   readonly initializationAuthority?: CodingAcceptedInitializationAuthority | undefined;
   /** Server-captured catalog projection; legacy compositions retain direct tools. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** The backend's server-owned shell capability, independent of the verification command backend. */
+  readonly windowsMappedShell?: boolean | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;
   readonly ciObservationService?: CiObservationService;
   readonly draftDeliveryService?: DraftDeliveryService;
@@ -593,6 +604,7 @@ export interface ProductionManagedWorktreeToolInput {
   // `scriptTrustFor` is the runner's own package-script decision as a pure query, and is optional
   // for the same reason `requestOperatorDecision` is: a composition that supplies neither cannot
   // wait for an operator and keeps the immediate refusal it always had. Both are needed to wait.
+  readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   readonly verificationRunner: Pick<VerificationRunnerManager, "runToReport"> &
     Partial<Pick<VerificationRunnerManager, "scriptTrustFor" | "previewCommands">>;
   /**
@@ -800,6 +812,7 @@ export function createProductionManagedWorktreeToolFacade(
     governedPorts(input, readEdit),
     {
       toolProfile: input.toolProfile,
+      windowsMappedShell: input.windowsMappedShell,
       nativeTextRead: readEdit.nativeTextRead,
       nativeFileIO: readEdit.nativeFileIO,
       invocationRegistry: input.invocationRegistry,
@@ -889,19 +902,17 @@ function createReadEditPorts(input: ProductionManagedWorktreeToolInput): CodingT
       ? {}
       : { serverRuntimeChangeset: input.serverRuntimeChangeset }),
     resolveEditorActionContext: () => ({
-      sessionId: `runtime-${input.authorityRef.runId}`,
+      sessionId: runtimeEditSession(input.authorityRef.runId),
       authorityRef: input.authorityRef,
       origin: "agent",
       workspaceRoot: input.workspaceRoot,
-      workspaceId: input.liveFacts().binding.workspaceId,
-      workspaceRootDigest: input.liveFacts().binding.workspaceRootDigest,
+      ...projectedWorkspace(input.liveFacts().binding),
       expiresAt: input.authorityExpiresAt,
     }),
     resolveRepositoryReadContext: () => ({
       runId: input.authorityRef.runId,
       envelopeDigest: input.authorityRef.envelopeDigest,
-      workspaceId: input.liveFacts().binding.workspaceId,
-      workspaceRootDigest: input.liveFacts().binding.workspaceRootDigest,
+      ...projectedWorkspace(input.liveFacts().binding),
       expiresAt: input.authorityExpiresAt,
     }),
     resolveWorkspaceRoot: () => input.workspaceRoot,
@@ -1084,14 +1095,17 @@ async function releaseStageProposal(
     result.status !== "approval-required"
   )
     return result;
-  requestStageReview(input, result, callId);
   const actionKind = result.kind === "stage" ? "git-stage" : "git-unstage";
   const service = input.runtimeGitService;
   if (service === undefined) return undefined;
-  const outcome = await waitForRuntimeProposalApproval(
+  const outcome = await reviewRuntimeProposal(
     declinableProposalProbe(input, service),
     result.proposalId,
+    service.review(result.proposalId)?.binding,
     signal,
+    () => {
+      requestStageReview(input, result, callId);
+    },
     (error) => {
       recordProposalApprovalResolutionFailure(input, actionKind, result.proposalId, error);
     },
@@ -1121,6 +1135,48 @@ function stageReleaseResult(
 // The run's record of the operator's "no" settles a declined proposal's wait at once: the server
 // raised that ask itself, so no child process is there to be told, and the call would otherwise
 // hold until the approval ceiling (owner decision 2026-09-26, ADR-0124 D6).
+async function reviewRuntimeProposal(
+  probe: ProposalApprovalProbe,
+  proposalId: string,
+  binding: object | undefined,
+  signal: AbortSignal | undefined,
+  show: () => void,
+  onResolutionFailure: (error: unknown) => void,
+): Promise<ProposalApprovalWaitOutcome> {
+  if (signal?.aborted === true) {
+    // A prepared proposal can outlast the call that made it. Retire a fresh binding even if
+    // cancellation won before any card was published. Never replace a retained review's signal.
+    bindApprovalRequest(binding, signal);
+    return "cancelled";
+  }
+  if (approvalRequestSignal(binding) !== undefined)
+    return probe.matchesApproval(proposalId) ? "approved" : "unavailable";
+  const request = new AbortController();
+  const cancel = (): void => {
+    request.abort();
+  };
+  bindApprovalRequest(binding, request.signal, cancel);
+  signal?.addEventListener("abort", cancel, { once: true });
+  let approved = false;
+  try {
+    show();
+    const outcome = await waitForRuntimeProposalApproval(
+      probe,
+      proposalId,
+      request.signal,
+      onResolutionFailure,
+    );
+    if (request.signal.aborted) return "cancelled";
+    // A timely decision leaves a single redemption of the exact proposal. The proposal's existing
+    // run scope and expiry still apply after the waiting call has returned its receipt.
+    approved = outcome === "approved";
+    return outcome;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    if (!approved) request.abort();
+  }
+}
+
 function declinableProposalProbe(
   input: ProductionManagedWorktreeToolInput,
   service: ProposalApprovalProbe,
@@ -1207,14 +1263,15 @@ async function releaseDraftDeliveryProposal(
     recordPolicyAuthorizedProposal(input, actionKind, proposal.record.proposalId);
     return { status: "completed", draftDelivery: proposal, approvalDisposition: "ready" };
   }
-  input.requestDraftDeliveryApproval?.(
-    proposal.record.proposalId,
-    codingToolCallIdFromActionId(request.actionId),
-  );
-  const outcome = await waitForRuntimeProposalApproval(
+  const id = proposal.record.proposalId;
+  const outcome = await reviewRuntimeProposal(
     declinableProposalProbe(input, service),
-    proposal.record.proposalId,
+    id,
+    service.review(id)?.approvalBinding,
     signal,
+    () => {
+      input.requestDraftDeliveryApproval?.(id, codingToolCallIdFromActionId(request.actionId));
+    },
     (error) => {
       recordProposalApprovalResolutionFailure(input, actionKind, proposal.record.proposalId, error);
     },
@@ -1249,11 +1306,17 @@ async function completeVerifiedCommitRequest(
     recordPolicyAuthorizedProposal(input, "commit", result.proposalId);
     return { status: "completed", verifiedCommit: result, approvalDisposition: "ready" };
   }
-  input.requestCommitApproval?.(result.proposalId, codingToolCallIdFromActionId(request.actionId));
-  const outcome = await waitForRuntimeProposalApproval(
+  const outcome = await reviewRuntimeProposal(
     declinableProposalProbe(input, service),
     result.proposalId,
+    service.review(result.proposalId)?.binding,
     signal,
+    () => {
+      input.requestCommitApproval?.(
+        result.proposalId,
+        codingToolCallIdFromActionId(request.actionId),
+      );
+    },
     (error) => {
       recordProposalApprovalResolutionFailure(input, "commit", result.proposalId, error);
     },
@@ -1375,7 +1438,7 @@ function runCommitRequest(
   signal: AbortSignal | undefined,
 ): ReturnType<VerifiedCommitService["execute"]> {
   if (request.phase === "propose" && request.message !== undefined)
-    return service.propose(request.message);
+    return service.propose(request.message, signal);
   if (request.proposalId === undefined) return Promise.resolve(undefined);
   // In Ask/Supervised, `deliveryApproval` carries the unconsumed commit claim built by
   // codingToolAuthorityPort.ts. Full access deliberately has no claim; execute() combines its
@@ -1758,11 +1821,13 @@ type VerificationPortResult =
   | {
       readonly status: "completed";
       readonly verification?: CodingToolVerificationResult;
+      readonly windowsNotice?: string;
     }
   | {
       readonly status: "failed";
       readonly reasonCode?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
+      readonly windowsNotice?: string;
       readonly notRun?: readonly VerificationNotRunStep[] | undefined;
       /** Present when this call installed the dependencies of the run's own shell (#4522). */
       readonly shellDependencies?: "installed" | undefined;
@@ -1818,6 +1883,10 @@ function buildVerificationRunner(
 
 type VerificationRunnerExecute = CodingToolGovernedPorts["verificationRunner"]["execute"];
 
+function verificationRequestDigest(request: Parameters<VerificationRunnerExecute>[0]): string {
+  return codingVerificationTargetDigest(request.verifierId, request.targetPath, request.packageDir);
+}
+
 async function runVerificationCall(
   input: ProductionManagedWorktreeToolInput,
   sequence: { value: number },
@@ -1836,7 +1905,7 @@ async function runVerificationCall(
   const executed = input.verificationAdmitted?.();
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
-    if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs)) {
+    if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, kind)) {
       attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound);
     }
   }
@@ -1945,7 +2014,7 @@ function verificationRunnerEntry(
   }
   input.verificationBlocked?.(
     "verification-verifier-unsupported",
-    codingVerificationTargetDigest(request.verifierId, request.targetPath),
+    verificationRequestDigest(request),
   );
   return verificationPortRefusal(input, "verification-verifier-unsupported");
 }
@@ -1966,10 +2035,7 @@ function recordVerificationBlocker(
     case "WORKSPACE_TRUST_REQUIRED":
     case "NO_RUNNABLE_STEPS":
     case "VERIFICATION_RUNNER_UNAVAILABLE":
-      input.verificationBlocked?.(
-        error.code,
-        codingVerificationTargetDigest(request.verifierId, request.targetPath),
-      );
+      input.verificationBlocked?.(error.code, verificationRequestDigest(request));
   }
 }
 
@@ -1982,7 +2048,7 @@ function observeVerificationExecution(
   report: VerificationReport,
   executed: CodingVerificationExecutedObserver | undefined,
 ): void {
-  const target = codingVerificationTargetDigest(request.verifierId, request.targetPath);
+  const target = verificationRequestDigest(request);
   if (verificationRanAStep(report)) {
     executed?.(target);
   } else {
@@ -2086,12 +2152,8 @@ async function runVerificationAttempt(
 // The tool now waits in place for that decision, exactly as a git-stage or commit proposal already
 // waits for its approval, and the run reports itself `paused` naming the decision. This is NOT the
 // Authority Envelope approval plane: the decision is recorded on the workspace's own trust surface
-// and mints no action authority. It is asked in Ask for approval and Supervised workspace only: in
-// Full access (`autonomous-delivery`) the validated Authority Envelope already covers file and
-// command work inside the run's own workspace, so the runner admits the run's own root under the
-// `autonomous-envelope` basis and this wait is never reached (owner decision, 2026-11-02). Script
-// trust is not among the hard, mode-independent denials; the egress isolation and sandbox that
-// contain the scripts apply in every mode.
+// and mints no action authority. Full access can cover isolated checks. A targeted test
+// using the Windows host requires the operator's grant in every mode (ADR-0043 D20).
 //
 // The poll is slower than a proposal's: each probe resolves the workspace and re-reads the manifest
 // bytes, and a human decision does not need 25 ms resolution.
@@ -2159,6 +2221,7 @@ async function settleWorkspaceScriptTrust(
   input: ProductionManagedWorktreeToolInput,
   signal: AbortSignal | undefined,
   enteredAtMs: number,
+  kind: VerificationKind,
 ): Promise<boolean> {
   const { requestOperatorDecision } = input;
   const scriptTrustFor = input.verificationRunner.scriptTrustFor;
@@ -2169,7 +2232,12 @@ async function settleWorkspaceScriptTrust(
   const ceilingMs = Math.max(0, SCRIPT_TRUST_WAIT_CEILING_MS - (Date.now() - enteredAtMs));
   requestOperatorDecision("workspace-script-trust");
   const outcome = await waitForWorkspaceScriptTrust(
-    () => scriptTrustFor(input.workspaceRoot, effectiveModeOf(input)),
+    () =>
+      scriptTrustFor(
+        input.workspaceRoot,
+        effectiveModeOf(input),
+        kind === "targeted-test" ? "targeted-host" : undefined,
+      ),
     signal,
     ceilingMs,
   );
@@ -2252,6 +2320,7 @@ function passedVerificationOutcome(
   );
   return {
     status: "completed",
+    ...windowsToolchainOmission(report),
     verification: { status: "passed", completed, ...(commit === undefined ? {} : { commit }) },
   };
 }
@@ -2272,6 +2341,8 @@ function modelFacingStatus(report: VerificationReport): Exclude<VerificationStat
     report.results.some((result) => result.status === status),
   );
   if (executedRed !== undefined) return executedRed;
+  if (report.dependencies?.state === "refused" && report.results.some(isIsolationUnavailableDenial))
+    return "denied";
   if (
     report.dependencies !== undefined &&
     VERIFICATION_DEPENDENCY_FAILURE_STATES.has(report.dependencies.state)
@@ -2306,6 +2377,14 @@ function executedResourceLimit(
   return undefined;
 }
 
+function windowsToolchainOmission(report: VerificationReport): { readonly windowsNotice?: string } {
+  for (const step of report.results) {
+    const windowsNotice = windowsToolchainNotice(step.detail);
+    if (windowsNotice !== undefined) return { windowsNotice };
+  }
+  return {};
+}
+
 function failedVerificationOutcome(
   input: ProductionManagedWorktreeToolInput,
   attempt: Extract<VerificationAttempt, { readonly outcome: "completed" }>,
@@ -2325,6 +2404,7 @@ function failedVerificationOutcome(
   return {
     status: "failed",
     reasonCode,
+    ...windowsToolchainOmission(report),
     ...(verificationFailure === undefined ? {} : { verificationFailure }),
     ...(resourceLimit === undefined ? {} : { resourceLimit }),
     ...(notRun === undefined ? {} : { notRun }),
@@ -2375,7 +2455,15 @@ function notRunSteps(report: VerificationReport): readonly VerificationNotRunSte
   return report.results
     .filter((result) => NOT_RUN_STATUSES.has(result.status))
     .slice(0, NOT_RUN_STEP_LIMIT)
-    .map((result) => ({ kind: result.kind, reason: notRunReason(result, dependencies) }));
+    .map((result) => {
+      const windowsIssue =
+        result.status === "denied" ? closedWindowsStepIssue(result.detail) : undefined;
+      return {
+        kind: result.kind,
+        reason: notRunReason(result, dependencies),
+        ...(windowsIssue === undefined ? {} : { windowsIssue }),
+      };
+    });
 }
 
 // The governed verifier's container cannot install for this host without replacing the native
@@ -2396,7 +2484,7 @@ function dependenciesNotRunReason(
 function isIsolationUnavailableDenial(result: VerificationResult): boolean {
   return (
     result.status === "denied" &&
-    (result.detail ?? "").startsWith(ISOLATION_UNAVAILABLE_DENIAL_PREFIX)
+    withoutToolchainNotice(result.detail ?? "").startsWith(ISOLATION_UNAVAILABLE_DENIAL_PREFIX)
   );
 }
 
@@ -2407,21 +2495,14 @@ function isolationUnavailable(
   return status === "denied" && report.results.some(isIsolationUnavailableDenial);
 }
 
-// Only the native profile brings the model a shell of its own, and that shell runs inside the
-// runtime's own confinement.
-function runHasShell(input: Pick<ProductionManagedWorktreeToolInput, "toolProfile">): boolean {
-  return input.toolProfile === "native";
-}
+type RunShell = Pick<ProductionManagedWorktreeToolInput, "toolProfile" | "windowsMappedShell">;
 
 // The host cannot isolate the governed verifier. A run whose model has no shell has no way left to
 // verify, so the run itself is blocked and the model is told to stop looking for one. A run with a
 // shell keeps the way it always had: the repository's own check in that shell counts as the
 // verification (SHELL_VERIFICATION_STATUS_RULE), exactly as for a step the verifier cannot install
 // for. One predicate for the model's reason and for the run's blocker, so they cannot disagree.
-function isolationBlocksRun(
-  input: Pick<ProductionManagedWorktreeToolInput, "toolProfile">,
-  report: VerificationReport,
-): boolean {
+function isolationBlocksRun(input: RunShell, report: VerificationReport): boolean {
   return !runHasShell(input) && isolationUnavailable(report, modelFacingStatus(report));
 }
 
@@ -2434,10 +2515,7 @@ const SHELL_CARRIED_NOT_RUN_REASONS: ReadonlySet<VerificationNotRunReason> = new
   "native-shell-required",
 ]);
 
-function shellCarriesCheck(
-  input: Pick<ProductionManagedWorktreeToolInput, "toolProfile">,
-  report: VerificationReport,
-): boolean {
+function shellCarriesCheck(input: RunShell, report: VerificationReport): boolean {
   if (!runHasShell(input)) return false;
   const dependencies = dependenciesNotRunReason(report);
   const notRun = report.results.filter((result) => NOT_RUN_STATUSES.has(result.status));
@@ -2502,7 +2580,8 @@ function verificationNotRunErrorKind(
 ): ActivityLogErrorKind {
   if (steps.some((step) => step.reason === "cancelled")) return "cancelled";
   if (steps.some((step) => step.reason === "isolation-unavailable")) return "unavailable";
-  if (steps.some((step) => step.reason === "denied")) return "authority-denied";
+  if (steps.some((step) => step.reason === "denied" && step.windowsIssue === undefined))
+    return "authority-denied";
   return "unavailable";
 }
 
@@ -2734,13 +2813,15 @@ function verificationRunInput(
 ): VerificationRunInput {
   const correlationId = toolRunCorrelationId(input);
   recordVerificationTarget(input, request, kind);
-  const sharedHostPlatform = input.toolProfile === "native" ? nativeHostPlatform() : undefined;
+  const sharedHostPlatform = runHasShell(input) ? nativeHostPlatform() : undefined;
   return {
     projectId: input.workspaceRoot,
     kinds: [kind],
     requestId: request.actionId,
     codingRunId: input.authorityRef.runId,
     beforeEffect,
+    windowsWorkbenchHost: true,
+    onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
     ...(request.targetPath === undefined ? {} : { targetPath: request.targetPath }),
     ...(request.packageDir === undefined ? {} : { packageDir: request.packageDir }),
     ...(correlationId === undefined ? {} : { correlationId }),
@@ -2752,7 +2833,7 @@ function verificationRunInput(
 }
 
 /**
- * The native runtime's shell runs on this host and uses the workspace's installed dependencies, so
+ * The run's own shell runs on this host and uses the workspace's installed dependencies, so
  * the governed verifier must not replace them with another platform's (its container backend on
  * macOS is Linux): the bootstrap then refuses that install instead (`install-target-foreign`).
  */
@@ -2935,10 +3016,7 @@ function publishVerification(
     skippedCount: report.counts.skipped,
     failureLocationCount: failure?.locations.length ?? 0,
     failureLocationsTruncated: failure?.truncated ?? false,
-    verificationTargetDigest: codingVerificationTargetDigest(
-      request.verifierId,
-      request.targetPath,
-    ),
+    verificationTargetDigest: verificationRequestDigest(request),
   };
   if (!validateCodingWorkbenchRuntimeEvent(event).ok) {
     throw new Error("runtime-verification-event-invalid");
@@ -2970,6 +3048,7 @@ function nativeVerificationHooks(
         readScripts
           ? (): ReadonlyMap<string, string> | undefined => packageScripts(input)
           : undefined,
+        input.windowsMappedShell,
       ),
     commitProof: (): CodingToolNativeCommitProof | undefined => nativeCommitProof(input),
   };
@@ -3183,7 +3262,14 @@ function publishNativeVerification(
   sequence: number,
   result: CodingToolNativeVerificationResult,
 ): void {
-  const targetDigest = codingVerificationTargetDigest(result.kind);
+  // Native checks stay separate from managed checks. History binds the working directory and
+  // command scope, including the precise target of every selected or coverage check.
+  const targetDigest =
+    result.checkScopeDigest === undefined
+      ? codingVerificationTargetDigest(result.kind)
+      : createHash("sha256")
+          .update(JSON.stringify(["native-shell", result.kind, result.checkScopeDigest]))
+          .digest("hex");
   result.executed?.(targetDigest);
   const status = result.passed ? "passed" : "failed";
   const passedCount = result.passed ? 1 : 0;
@@ -3220,12 +3306,18 @@ function publishNativeVerification(
     recordVerificationCredited(input, result.kind, result.creditedBy);
 }
 
-export function codingVerificationTargetDigest(verifierId: string, targetPath?: string): string {
-  return createHash("sha256")
-    .update(verifierId, "utf8")
-    .update("\0", "utf8")
-    .update(targetPath ?? "", "utf8")
-    .digest("hex");
+export function codingVerificationTargetDigest(
+  verifierId: string,
+  targetPath?: string,
+  packageDir?: string,
+): string {
+  // Keep the existing identity for unscoped checks. Encode every component of a package selection
+  // together so a different package's result cannot discharge this target's verification debt.
+  const identity =
+    packageDir === undefined
+      ? `${verifierId}\0${targetPath ?? ""}`
+      : JSON.stringify([verifierId, packageDir, targetPath ?? ""]);
+  return createHash("sha256").update(identity, "utf8").digest("hex");
 }
 
 function verificationStatus(

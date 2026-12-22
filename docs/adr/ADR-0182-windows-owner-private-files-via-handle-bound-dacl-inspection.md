@@ -225,6 +225,12 @@ application control that refuses Windows PowerShell altogether.
   `security.windows-local-volume.refused` carries the verdict beside the phase. Refusals are
   `WindowsLocalVolumeError`, except in the resolve phase: the resolver's own error classes keep
   their identity, because the launcher matches them, and read as `unverifiable`.
+- The Workbench may go on without its optional Windows helper when the check of the helper's private
+  copy never began: no PowerShell host identified itself with Keiko's start marker. Application control
+  may refuse the host, end it silently or run a message program in its place, and an exit code or foreign
+  output says nothing. The copy is then not used, so the open question is never a proof. A program that
+  broke off after its marker, also after the first host had answered (D8), is a failed check, and a
+  host that had no memory or handles left stops the work.
 - The update detection answers with its own closed reason for each verdict
   (`portable-volume-not-local`, `portable-volume-unverified`); `portable-registration-invalid`
   keeps its real meaning. An unverifiable answer is never final: the next read asks again.

@@ -590,6 +590,7 @@ function SummaryCard({
 }): ReactNode {
   const t = useTranslate();
   const visibleSession = sessionForDisplay(session, report);
+  const showBackupAdvice = report.updateAvailable && visibleSession === undefined;
   const tone = updateTone(report, visibleSession, remediation);
   return (
     <div className="upd-summary" data-tone={tone}>
@@ -598,12 +599,23 @@ function SummaryCard({
       </span>
       <div>
         <p className="upd-kicker">{t("updates.window.kicker")}</p>
-        <h2 id="updates-window-title" ref={titleRef} tabIndex={-1} className="upd-title">
+        <h2
+          id="updates-window-title"
+          ref={titleRef}
+          tabIndex={-1}
+          className="upd-title"
+          aria-describedby={showBackupAdvice ? "updates-backup-advice" : undefined}
+        >
           {summaryTitleText(report, session, visibleSession, manualInstallState, t)}
         </h2>
         <p className="upd-body">
           {versionText(report, t, manualInstallState, session, visibleSession)}
         </p>
+        {showBackupAdvice ? (
+          <p className="upd-body" id="updates-backup-advice">
+            {t("updates.backupBeforeInstall")}
+          </p>
+        ) : null}
       </div>
     </div>
   );

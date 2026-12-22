@@ -1740,6 +1740,101 @@ describe("mapped OpenCode with run-owned MCP tools", () => {
     };
   }
 
+  function offeredShell(): GatewayNativeToolAdvertisement {
+    return {
+      ...nativeAdvertisement(),
+      tools: [
+        {
+          name: "shell",
+          description: "Fixture shell",
+          parameters: {
+            type: "object",
+            properties: { command: { type: "string" } },
+            required: ["command"],
+            additionalProperties: false,
+          },
+        },
+      ],
+    };
+  }
+
+  it("keeps a run-bound shell exact, unbound to Keiko handlers, and independently expiring", () => {
+    let now = NOW;
+    const mapped = openCodeGatewayCatalogAdvertisement(NOW);
+    const shell = offeredShell();
+    const { bridge, events } = nativeBridge(
+      {
+        ...mapped,
+        runtimeMcpTools: offeredMcp(),
+        runtimeWindowsShell: {
+          ...shell,
+          offered: { ...shell.offered, expiresAt: new Date(NOW + 500).toISOString() },
+        },
+      },
+      () => now,
+    );
+    expect(bridge.isExactContentTool("shell")).toBe(true);
+    expect(bridge.isExactContentTool("docs_lookup")).toBe(false);
+    expect(bridge.isExactContentTool("keiko_changeset_edit")).toBe(true);
+    expect(bridge.isExactContentTool("write")).toBe(false);
+    const call = nativeCall("shell", "shell-call", { command: NATIVE_CANARY });
+    const mcp = nativeCall("docs_lookup", "lookup-call", {});
+    const governed = nativeCall("keiko_workspace_discover", "mapped", {
+      query: "*",
+      maxResults: 1,
+      directory: "",
+      mode: "glob",
+    });
+    expect(bridge.bindCalls([call, mcp, governed])).toMatchObject([
+      call,
+      mcp,
+      { invocation: { kind: "bound" } },
+    ]);
+    expect(bridge.bind(call)).not.toHaveProperty("invocation");
+    expect(() => bridge.bind(nativeCall("bash"))).toThrow(GatewayToolCatalogError);
+    expect(() => bridge.bindCalls([call, { ...mcp, id: call.id }])).toThrow(
+      GatewayToolCatalogError,
+    );
+    expect(events[0]).toMatchObject({
+      op: "gateway.tool-catalog.projected",
+      extra: { compatibility: "bound", toolCount: bridge.tools.length, offerRemainingMs: 500 },
+    });
+    expect(events[0]).not.toMatchObject({
+      extra: { projectionDigest: mapped.projection.projectionDigest },
+    });
+    expect(events[1]).toMatchObject({
+      op: "gateway.tool-catalog.native-passthrough",
+      extra: { toolCount: 1 },
+    });
+    expect(JSON.stringify(events)).not.toContain(NATIVE_CANARY);
+    now += 500;
+    expect(() => bridge.bind(call)).toThrow(GatewayToolCatalogError);
+    expect(bridge.bind(mcp)).toEqual(mcp);
+  });
+
+  it("rejects malformed or mixed shell advertisements and never admits shell as MCP", () => {
+    const mapped = openCodeGatewayCatalogAdvertisement(NOW);
+    const shell = offeredShell();
+    const tools = [...shell.tools, ...offeredMcp().tools];
+    for (const extension of [
+      { runtimeMcpTools: shell },
+      { runtimeWindowsShell: offeredMcp() },
+      { runtimeWindowsShell: offeredMcp("shell") },
+      { runtimeWindowsShell: { ...shell, tools } },
+      { runtimeWindowsShell: { ...shell, tools: [...shell.tools, ...shell.tools] } },
+      { runtimeWindowsShell: shell, runtimeMcpTools: shell },
+      { runtimeWindowsShell: shell, unrecognized: true },
+      { runtimeWindowsShell: undefined },
+    ])
+      expect(() => nativeBridge({ ...mapped, ...extension })).toThrow(GatewayToolCatalogError);
+    expect(() => nativeBridge({ ...advertisement(), runtimeWindowsShell: shell })).toThrow(
+      GatewayToolCatalogError,
+    );
+    expect(() => nativeBridge(mapped).bridge.bind(nativeCall("shell"))).toThrow(
+      GatewayToolCatalogError,
+    );
+  });
+
   it("binds mapped tools exactly and forwards only the offered MCP aliases", () => {
     const offer = { ...openCodeGatewayCatalogAdvertisement(NOW), runtimeMcpTools: offeredMcp() };
     const bridge = createGatewayToolCatalogBridge({ ...request(), toolCatalog: offer }, () => NOW);

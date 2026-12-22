@@ -1,3 +1,4 @@
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,8 +171,7 @@ function discoveryPort(
     resolveRepositoryReadContext: () => ({
       runId: runtimeContext().runId,
       envelopeDigest: runtimeContext().envelopeDigest,
-      workspaceId: liveFacts.binding.workspaceId,
-      workspaceRootDigest: liveFacts.binding.workspaceRootDigest,
+      ...projectedWorkspace(liveFacts.binding),
       expiresAt: runtimeContext().authorityExpiresAt,
     }),
   }).repositoryDiscover;
@@ -525,6 +525,7 @@ describe("CodingToolAuthorityPort", () => {
         revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
         resolveCapabilityForDelegation: vi.fn(() => ({ ok: true as const, envelope })),
       };
+      const original = new AbortController();
       const approvalProofVerifier = createCodingToolApprovalBridge();
       const port = createCodingToolAuthorityPort(authority, runtimeContext, {
         approvalProofVerifier,
@@ -552,6 +553,7 @@ describe("CodingToolAuthorityPort", () => {
           idempotencyKey: request.idempotencyKey,
           targetId: codingToolBranchApprovalTargetId("feature/x"),
           proof: approvalProof,
+          requestingSignal: original.signal,
           expiresAt: "2026-07-12T09:05:00.000Z",
           nowMs,
         }),
@@ -578,7 +580,11 @@ describe("CodingToolAuthorityPort", () => {
           approvalProof,
         }).ok,
       ).toBe(false);
-      expect(port.admit("capability", { ...request, approvalProof }).ok).toBe(true);
+      const admitted = port.admit("capability", { ...request, approvalProof });
+      if (!admitted.ok) throw new Error("Expected approved branch action");
+      expect(admitted.mutationGuard.check()).toBe(true);
+      original.abort();
+      expect(admitted.mutationGuard.check()).toBe(false);
       expect(port.admit("capability", { ...request, approvalProof }).ok).toBe(false);
     },
   );
@@ -2056,8 +2062,7 @@ describe("CodingToolAuthorityPort", () => {
       const binding = {
         runId: context.runId,
         envelopeDigest: context.envelopeDigest,
-        workspaceId: liveFacts.binding.workspaceId,
-        workspaceRootDigest: liveFacts.binding.workspaceRootDigest,
+        ...projectedWorkspace(liveFacts.binding),
         expiresAt: context.authorityExpiresAt,
       };
       const usages: CodingWorkbenchRuntimeDelegationUsage[] = [];

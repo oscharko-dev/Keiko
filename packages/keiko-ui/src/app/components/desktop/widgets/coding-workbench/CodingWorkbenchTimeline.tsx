@@ -62,7 +62,14 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
-import { eventDetail, eventOffersErrorReport, eventTitle } from "./codingWorkbenchLabels";
+import {
+  eventDetail,
+  eventOffersErrorReport,
+  eventTitle,
+  shownVerificationStatus,
+  verificationResultLabel,
+  type VerificationSummary,
+} from "./codingWorkbenchLabels";
 import {
   formatRunDuration,
   modelGatewayRetrying,
@@ -630,20 +637,38 @@ function modelStepKey(
   return `${feed?.runId ?? "run"}:${turn.turnId}:${String(settled.length)}`;
 }
 
+function firstStepWaitKey(
+  { feed, modelProgress }: UseCodingWorkbenchSafeActivityResult,
+  generating: boolean,
+): string | undefined {
+  const firstStep = awaitedFirstStep(feed, generating);
+  return modelProgress !== undefined &&
+    modelProgress.chars > 0 &&
+    (modelProgress.turnId === firstStep ||
+      (modelProgress.turnId === undefined && (feed?.turns.length ?? 0) <= 1))
+    ? undefined
+    : firstStep;
+}
+
 // While the first prompt waits for its MCP servers to start, the model has not been asked yet, so
 // its measurement (the slow notice's clock and the first-token time) starts only once they started.
 function useRunModelSpeed(
-  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  activity: UseCodingWorkbenchSafeActivityResult,
   texts: ModelTextsView,
   generating: boolean,
   mcpStarting: boolean,
 ): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
-  const waitKey = awaitedFirstStep(feed, generating);
-  const stepKey = modelStepKey(feed, generating);
+  const { feed, modelProgress } = activity;
+  const waitKey = firstStepWaitKey(activity, generating);
+  const stepKey =
+    generating && modelProgress !== undefined
+      ? modelProgress.runId + ":provider:" + String(modelProgress.step)
+      : modelStepKey(feed, generating);
   const modelSpeed = useModelSpeed({
     active: stepKey !== undefined && !(mcpStarting && waitKey !== undefined),
     answerKey: stepKey,
-    chars: openMessageChars(feed, openMessageId(feed, generating), texts),
+    providerCount: modelProgress !== undefined,
+    chars: modelProgress?.chars ?? openMessageChars(feed, openMessageId(feed, generating), texts),
   });
   // The run's speed shows on the composer's gauge (owner decision 2026-12-18).
   useReportModelSpeed(generating ? (feed?.runId ?? "run") : undefined, modelSpeed);
@@ -665,12 +690,7 @@ function RunModelProgress({
   const texts = useContext(ModelTextsContext);
   // Selected MCP servers still starting: the first prompt waits for them, not for the model.
   const startingMcp = generating ? runStartingMcpServers(events, events.at(-1)?.runId) : 0;
-  const { waitKey, modelSpeed } = useRunModelSpeed(
-    activity.feed,
-    texts,
-    generating,
-    startingMcp > 0,
-  );
+  const { waitKey, modelSpeed } = useRunModelSpeed(activity, texts, generating, startingMcp > 0);
   if (waitKey !== undefined && startingMcp > 0)
     return <StartingMcpWait count={startingMcp} t={t} />;
   return <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />;
@@ -2956,9 +2976,6 @@ function ToolPresentationDetails({
       {facts.memoryRecallCount === undefined ? null : (
         <MemoryRecallCount count={facts.memoryRecallCount} />
       )}
-      {facts.refusalReason === undefined || facts.refusalReason === "FILE_NOT_UTF8" ? null : (
-        <p>{t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`)}</p>
-      )}
       {facts.affectedRelativePath === undefined ? null : (
         <p>{t("codingWorkbench.activity.affectedFile", { path: facts.affectedRelativePath })}</p>
       )}
@@ -3206,24 +3223,6 @@ function timelineEventDetail(
   return `${cause} ${progress}`;
 }
 
-type VerificationSummary = NonNullable<
-  Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
->;
-
-// The canonical failed count includes denials. Only an explicit denied subset can distinguish
-// those blocked steps from executed failures; historical summaries retain their original facts.
-function shownVerificationStatus(
-  summary: VerificationSummary,
-): VerificationSummary["status"] | "notRun" {
-  if (summary.status === "passed") return "passed";
-  const deniedCount = summary.deniedCount ?? 0;
-  if (summary.failedCount === deniedCount) {
-    if (summary.passedCount === 0) return "notRun";
-    if (deniedCount > 0) return "partial";
-  }
-  return summary.status;
-}
-
 function verificationCheckCounts(
   summary: VerificationSummary,
   number: Intl.NumberFormat,
@@ -3271,12 +3270,7 @@ function VerificationDetail({
   if (summary === undefined) return null;
   return (
     <div className={`${styles.timelineDetail} ${styles.cmpVerificationFacts}`}>
-      <p>
-        {t("codingWorkbench.verification.result", {
-          verifier: t(`codingWorkbench.verification.verifier.${summary.verifierId}`),
-          status: t(`codingWorkbench.verification.status.${shownVerificationStatus(summary)}`),
-        })}
-      </p>
+      <p>{verificationResultLabel(summary, t)}</p>
       <p>{verificationCheckCounts(summary, number, t)}</p>
       <p>
         {t("codingWorkbench.verification.duration", {

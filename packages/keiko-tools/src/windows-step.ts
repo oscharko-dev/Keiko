@@ -23,6 +23,8 @@ export interface WindowsStepLaunch {
   /** Arguments already quoted for `image`; the supervisor joins them verbatim. */
   readonly args: readonly string[];
   readonly grants: readonly WindowsFilesystemGrant[];
+  readonly optional?: WindowsOptionalGrants | undefined;
+  readonly omitted?: readonly HomeName[] | undefined;
   readonly recoveryHandle: string;
   /** The patched Node.js folder that leads the step's `PATH` (#4492); absent for a step without it. */
   readonly pathPrefix?: string | undefined;
@@ -71,23 +73,45 @@ const DRIVE_PATH = /^[A-Za-z]:\\/u;
 // A drive's root directory, which would open the whole drive for reading.
 const DRIVE_ROOT = /^[A-Za-z]:\\$/u;
 
+export const STEP_UNAVAILABLE = {
+  missing: "the verified Windows step supervisor is missing",
+  "policy-refused": "Windows could not prepare the step supervisor copy",
+  "spawn-refused": "Windows could not start the step supervisor",
+} as const;
+
+export const STEP_PROTECTION = {
+  absolute: "step read root is not absolute",
+  drive: "step read root is not a drive path",
+  wholeDrive: "a step read root is a whole drive",
+  profile: "a step read root holds the whole user profile",
+  maven: "a step read root holds or sits in the Maven user folder",
+  unknownProfile: "the user profile folder is unknown",
+  workspaceProfile: "the execution root holds the whole user profile",
+  tooMany: "the step needs more directories than one tree may be granted",
+  toolchain:
+    "the step's toolchain folder is a whole drive, holds or sits in the Maven user folder or a credential store, holds a credential-named entry or cannot be read",
+  home: "a toolchain home granted to this run is no longer admitted: it is a whole drive, holds or sits in the Maven user folder or a credential store, holds a credential-named entry or cannot be read",
+  cwd: "working directory changed during step preparation",
+  changed: "the required Windows step folders changed during preparation",
+  revoked: "the Windows Workbench step is no longer authorized",
+  release: "Windows could not confirm that the sandbox released its drive letters",
+  revoke: "Windows could not confirm that the sandbox could revoke its earlier access rights",
+  stopped: "the Windows step supervisor ended without reporting the step's exit",
+} as const;
+
 function refuseReadRoot(root: string, profile: string, command: string): void {
-  if (!win32.isAbsolute(root))
-    throw new CommandDeniedError("step read root is not absolute", command);
+  if (!win32.isAbsolute(root)) throw new CommandDeniedError(STEP_PROTECTION.absolute, command);
   if (!DRIVE_PATH.test(root)) {
-    throw new CommandDeniedError("step read root is not a drive path", command);
+    throw new CommandDeniedError(STEP_PROTECTION.drive, command);
   }
   if (DRIVE_ROOT.test(win32.normalize(root))) {
-    throw new CommandDeniedError("a step read root is a whole drive", command);
+    throw new CommandDeniedError(STEP_PROTECTION.wholeDrive, command);
   }
   if (contains(root, profile)) {
-    throw new CommandDeniedError("a step read root holds the whole user profile", command);
+    throw new CommandDeniedError(STEP_PROTECTION.profile, command);
   }
   if (touchesMavenUserDirectory(root, profile)) {
-    throw new CommandDeniedError(
-      "a step read root holds or sits in the Maven user folder",
-      command,
-    );
+    throw new CommandDeniedError(STEP_PROTECTION.maven, command);
   }
 }
 
@@ -107,10 +131,10 @@ export function windowsStepGrants(
   profile: string | undefined,
 ): readonly WindowsFilesystemGrant[] {
   if (profile === undefined || !DRIVE_PATH.test(profile)) {
-    throw new CommandDeniedError("the user profile folder is unknown", command);
+    throw new CommandDeniedError(STEP_PROTECTION.unknownProfile, command);
   }
   if (contains(executionRoot, profile)) {
-    throw new CommandDeniedError("the execution root holds the whole user profile", command);
+    throw new CommandDeniedError(STEP_PROTECTION.workspaceProfile, command);
   }
   const grants: WindowsFilesystemGrant[] = [
     { path: executionRoot, access: "modify", principal: "tree" },
@@ -121,10 +145,7 @@ export function windowsStepGrants(
     grants.push({ path: root, access: "read", principal: "tree" });
   }
   if (grants.length > WINDOWS_FILESYSTEM_GRANTS_MAX) {
-    throw new CommandDeniedError(
-      "the step needs more directories than one tree may be granted",
-      command,
-    );
+    throw new CommandDeniedError(STEP_PROTECTION.tooMany, command);
   }
   return grants;
 }
@@ -141,10 +162,102 @@ export function windowsStepReadRoots(
   supervisor: WindowsStepSupervisor,
 ): readonly string[] {
   const { mavenRepository, readRoots } = supervisor;
-  if (mavenRepository === undefined) return readRoots;
-  if (!MAVEN_LAUNCHERS.has(win32.basename(executable).toLowerCase())) return readRoots;
-  if (contains(executionRoot, executable)) return readRoots;
-  return [...readRoots, mavenRepository];
+  if (
+    !MAVEN_LAUNCHERS.has(win32.basename(executable).toLowerCase()) ||
+    contains(executionRoot, executable)
+  ) {
+    if (readRoots.length > 0) supervisor.omittedToolchainRoots?.(readRoots.length);
+    return [];
+  }
+  return mavenRepository === undefined ? readRoots : [...readRoots, mavenRepository];
+}
+
+const HOME_NAMES = ["JAVA_HOME", "MAVEN_HOME", "M2_HOME"] as const;
+type HomeName = (typeof HOME_NAMES)[number];
+
+function omissionNotice(names: readonly HomeName[]): string {
+  const folders: string[] = [];
+  if (names.includes("JAVA_HOME")) folders.push("the Java folder (JAVA_HOME)");
+  const maven = names.filter((name) => name !== "JAVA_HOME");
+  if (maven.length > 0) folders.push(`the Maven folder (${maven.join(", ")})`);
+  return `Windows could not grant all requested access. The sandbox omitted ${folders.join(" and ")}.`;
+}
+
+const NOTICES = new Set(
+  Array.from({ length: 7 }, (_, index) =>
+    omissionNotice(HOME_NAMES.filter((_, bit) => ((index + 1) & (1 << bit)) !== 0)),
+  ),
+);
+
+export function windowsToolchainNotice(text: unknown): string | undefined {
+  if (typeof text !== "string") return undefined;
+  const first = text.split("\n", 1)[0];
+  return first !== undefined && NOTICES.has(first) ? first : undefined;
+}
+
+interface WindowsOptionalGrants {
+  readonly required: readonly string[];
+  readonly optional: readonly string[];
+  readonly names: readonly HomeName[];
+}
+
+const NARROWED = Symbol("narrowed Windows step");
+type StepSupervisor = WindowsStepSupervisor & {
+  readonly [NARROWED]?: WindowsOptionalGrants & { readonly admit: () => boolean };
+};
+
+/** A complete grant refusal before PREPARED can only remove known optional homes. */
+export class WindowsStepToolchainError extends CommandDeniedError {
+  readonly #grants: WindowsOptionalGrants;
+  public readonly notice: string;
+
+  public constructor(command: string, grants: WindowsOptionalGrants) {
+    super(windowsStepRefusal(8), command);
+    this.#grants = grants;
+    this.notice = omissionNotice(grants.names);
+  }
+
+  public narrow(supervisor: WindowsStepSupervisor, admit: () => boolean): StepSupervisor {
+    const { optional } = this.#grants;
+    supervisor.omittedToolchainRoots?.(optional.length);
+    return {
+      ...supervisor,
+      readRoots: supervisor.readRoots.filter((root) => !optional.includes(root)),
+      [NARROWED]: { ...this.#grants, admit },
+    };
+  }
+}
+
+// The protocol has no per-directory refusal field. Never drop the workspace,
+// runtime, launcher's own directory or Maven repository, even if a home overlaps.
+function optionalGrants(
+  supervisor: StepSupervisor,
+  grants: readonly WindowsFilesystemGrant[],
+  required: readonly string[],
+  command: string,
+): WindowsOptionalGrants | undefined {
+  const previous = supervisor[NARROWED];
+  if (previous !== undefined) {
+    if (!previous.admit()) throw new CommandDeniedError(STEP_PROTECTION.revoked, command);
+    if (
+      grants.length !== previous.required.length ||
+      grants.some(({ path }, index) => path !== previous.required[index])
+    )
+      throw new CommandDeniedError(STEP_PROTECTION.changed, command);
+    return undefined;
+  }
+  if (grants.length === required.length) return undefined;
+  // A parent grant subsumes its nested homes. Omit those aliases together, while
+  // retaining every directory already covered by a mandatory grant.
+  const optional = supervisor.readRoots.filter(
+    (home) => !required.some((root) => contains(root, home)),
+  );
+  const names = HOME_NAMES.filter((key) =>
+    optional.includes(supervisor.toolchainHomes?.[key] ?? ""),
+  );
+  if (!optional.every((root) => names.some((key) => supervisor.toolchainHomes?.[key] === root)))
+    return undefined;
+  return { required, optional, names };
 }
 
 // The executable's own toolchain folder passes the same admission as the named homes, by its real
@@ -159,10 +272,7 @@ function admittedToolchain(
   if (contains(executionRoot, folder)) return folder;
   const admitted = supervisor.admitReadRoot(folder);
   if (admitted === undefined) {
-    throw new CommandDeniedError(
-      "the step's toolchain folder is a whole drive, holds or sits in the Maven user folder or a credential store, holds a credential-named entry or cannot be read",
-      command,
-    );
+    throw new CommandDeniedError(STEP_PROTECTION.toolchain, command);
   }
   return admitted;
 }
@@ -170,17 +280,38 @@ function admittedToolchain(
 // The named toolchain homes were admitted when the supervisor was resolved; each is admitted again
 // before every step, so a credential-named entry added to one later refuses the step instead of
 // reaching it (#4496). The Maven repository is the launcher's explicit exception and is not a home.
-function readmittedHomes(supervisor: WindowsStepSupervisor, command: string): readonly string[] {
-  return supervisor.readRoots.map((home) => {
-    const admitted = supervisor.admitReadRoot(home);
-    if (admitted === undefined) {
-      throw new CommandDeniedError(
-        "a toolchain home granted to this run is no longer admitted: it is a whole drive, holds or sits in the Maven user folder or a credential store, holds a credential-named entry or cannot be read",
-        command,
-      );
+function stepGrants(
+  executable: string,
+  executionRoot: string,
+  supervisor: StepSupervisor,
+  command: string,
+  stepNodeDirectory?: string,
+): Pick<WindowsStepLaunch, "grants" | "optional" | "omitted"> {
+  const toolchain = admittedToolchain(executable, executionRoot, supervisor, command);
+  const roots = windowsStepReadRoots(executable, executionRoot, supervisor);
+  const required = new Set<string>();
+  if (stepNodeDirectory !== undefined) required.add(stepNodeDirectory);
+  const extra: string[] = [];
+  for (const root of roots) {
+    if (root === supervisor.mavenRepository) required.add(root);
+    else {
+      const admitted = supervisor.admitReadRoot(root);
+      if (admitted === undefined || admitted !== root)
+        throw new CommandDeniedError(STEP_PROTECTION.home, command);
+      extra.push(admitted);
     }
-    return admitted;
-  });
+  }
+  const grant = (paths: string[]): readonly WindowsFilesystemGrant[] =>
+    windowsStepGrants(executionRoot, toolchain, paths, command, supervisor.profile);
+  const grants = grant([...required, ...extra]);
+  const mandatory = extra.length === 0 ? grants : grant([...required]);
+  const optional = optionalGrants(
+    supervisor,
+    grants,
+    mandatory.map(({ path }) => path),
+    command,
+  );
+  return { grants, optional, omitted: supervisor[NARROWED]?.names };
 }
 
 export function windowsStepLaunch(
@@ -195,23 +326,12 @@ export function windowsStepLaunch(
   command: string,
   stepNodeDirectory?: string,
 ): WindowsStepLaunch {
-  const readRoots = windowsStepReadRoots(executable, executionRoot, {
-    ...supervisor,
-    readRoots: readmittedHomes(supervisor, command),
-  });
   return {
     image: invocation.command,
     args: invocation.windowsVerbatimArguments
       ? invocation.args
       : invocation.args.map(quoteWindowsArgument),
-    // The step Node.js folder is read and execute only, like every other toolchain folder (#4492).
-    grants: windowsStepGrants(
-      executionRoot,
-      admittedToolchain(executable, executionRoot, supervisor, command),
-      stepNodeDirectory === undefined ? readRoots : [...readRoots, stepNodeDirectory],
-      command,
-      supervisor.profile,
-    ),
+    ...stepGrants(executable, executionRoot, supervisor, command, stepNodeDirectory),
     recoveryHandle: randomBytes(16).toString("hex"),
     ...(stepNodeDirectory === undefined ? {} : { pathPrefix: stepNodeDirectory }),
   };
@@ -373,7 +493,10 @@ export function windowsStepFrames(
   const through = (value: string): string => throughWindowsStepDrives(value, drives);
   const carried = Object.fromEntries(
     withStepNodeFirst(env, launch.pathPrefix)
-      .filter(([name]) => ENVIRONMENT_NAME.test(name))
+      .filter(
+        ([name]) =>
+          ENVIRONMENT_NAME.test(name) && !launch.omitted?.some((key) => key === name.toUpperCase()),
+      )
       .map(([name, value]) => [
         name,
         name.toUpperCase() === "PATH" ? throughSearchPath(value, drives, realPath) : through(value),
@@ -410,6 +533,7 @@ export class WindowsStepResponses {
   private pending: Buffer = Buffer.alloc(0);
   private current: WindowsStepAnswer = { kind: "pending" };
   private started = false;
+  private prepared = false;
 
   public feed(chunk: Buffer): void {
     if (this.current.kind === "malformed") return;
@@ -426,13 +550,18 @@ export class WindowsStepResponses {
         this.pending.subarray(RESPONSE_HEADER, RESPONSE_HEADER + length),
         this.current.kind,
       );
-      if (this.current.kind === "launched") this.started = true;
+      this.recordPhase();
       this.pending = this.pending.subarray(RESPONSE_HEADER + length);
     }
     // The suspended supervisor must wait for START after PREPARED. A complete refusal may
     // already be queued; a partial frame cannot authorize a launch.
     if ((this.terminal() || this.current.kind === "prepared") && this.pending.length > 0)
       this.current = { kind: "malformed" };
+  }
+
+  private recordPhase(): void {
+    if (this.current.kind === "prepared") this.prepared = true;
+    if (this.current.kind === "launched") this.started = true;
   }
 
   private terminal(): boolean {
@@ -458,11 +587,16 @@ export class WindowsStepResponses {
   public launched(): boolean {
     return this.started;
   }
+
+  // Only an initial refusal can establish the step never reached PREPARED.
+  public refusedGrants(): boolean {
+    return !this.prepared && this.current.kind === "refused" && this.current.code === 8;
+  }
 }
 
 function validResponseHeader(header: Buffer, length: number): boolean {
   return (
-    header.subarray(0, 4).toString("ascii") === "KRS1" &&
+    header.subarray(0, 4).toString("latin1") === "KRS1" &&
     header.readUInt16LE(4) === 1 &&
     length <= 16
   );
@@ -487,13 +621,15 @@ function decodeReapedStep(payload: Buffer, previous: WindowsStepAnswer["kind"]):
 }
 
 const WINDOWS_STEP_REFUSALS: ReadonlyMap<number, string> = new Map([
+  [1, "the supervisor could not accept the step protocol"],
+  [2, "Windows could not create the step's Job Object"],
+  [3, "Windows could not start the protected process"],
+  [5, "Windows could not confirm that all processes had ended"],
+  [6, "the supervisor could not validate the directory grants"],
   [7, "a directory the step needs is missing or is a link"],
-  [
-    8,
-    "this account may not grant the step a directory it needs, such as a toolchain an " +
-      "administrator installed outside Program Files",
-  ],
+  [8, "Windows could not grant the required folder access"],
   [12, "the user environment could not be closed to the step"],
+  [14, "Windows could not create an AppContainer profile for the step"],
   // The words a Coding run gives refusals 18 and 19 (supervisorRefusal.ts, #4495).
   [
     18,
@@ -509,4 +645,34 @@ export function windowsStepRefusal(code: number): string {
   const reason =
     WINDOWS_STEP_REFUSALS.get(code) ?? `the supervisor refused the launch (${String(code)})`;
   return `Windows execution isolation refused the step: ${reason}`;
+}
+
+// The verification report retains only a redacted detail. Recover a closed explanation
+// for display, never arbitrary command output. This decision grants no execution authority.
+const STEP_WORDS: ReadonlySet<string> = new Set([
+  ...Object.values(STEP_PROTECTION),
+  ...Object.values(STEP_UNAVAILABLE),
+  ...Array.from(WINDOWS_STEP_REFUSALS.keys(), windowsStepRefusal),
+]);
+
+export function closedWindowsStepIssue(detail: unknown): string | undefined {
+  if (typeof detail !== "string" || detail.length > 512) return undefined;
+  const notice = windowsToolchainNotice(detail);
+  const reason = closedStepReason(withoutToolchainNotice(detail));
+  if (notice === undefined) return reason;
+  return reason ? notice + "\n" + reason : notice;
+}
+
+export function withoutToolchainNotice(detail: string): string {
+  const notice = windowsToolchainNotice(detail);
+  return notice === undefined ? detail : detail.slice(notice.length + 1);
+}
+
+function closedStepReason(detail: string): string | undefined {
+  const text = detail.replace(/^isolation unavailable: /u, "");
+  if (STEP_WORDS.has(text)) return text;
+  const match = /\(([0-9]{1,5})\)$/u.exec(text);
+  if (match === null) return undefined;
+  const code = Number(match[1]);
+  return code <= 65535 && text === windowsStepRefusal(code) ? text : undefined;
 }

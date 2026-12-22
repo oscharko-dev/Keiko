@@ -1,3 +1,9 @@
+import {
+  approvalRequestIsLive,
+  bindApprovalDeadline,
+  bindApprovalRequest,
+  carryApprovalRequest,
+} from "./approvalRequest.js";
 import type { DraftDeliveryService } from "../gitDelivery/draftDeliveryTypes.js";
 import { isDraftToolRequest } from "./codingRuntimeDeliveryIpc.js";
 import { isRuntimeGitSyncOperation, type RuntimeGitSyncOperation } from "./codingRuntimeGitIpc.js";
@@ -89,6 +95,7 @@ interface ApprovalBinding {
 }
 
 interface PendingApproval extends ApprovalBinding {
+  readonly redemptionKey: string;
   readonly requestId: string;
   readonly expiresAtMs: number;
   readonly planShown?: boolean | undefined;
@@ -104,6 +111,8 @@ interface ApprovedAction extends ApprovalBinding {
 
 export interface CodingToolApprovalObservation extends ApprovalBinding {
   readonly requestId: string;
+  readonly packageDir?: string | undefined;
+  readonly requestingSignal?: AbortSignal | undefined;
   readonly expiresAt: string;
   readonly nowMs: number;
   /** The ask showed the person command lines; its approval is then bound to `planDigest`. */
@@ -323,6 +332,16 @@ export function commitClaim(request: CommitToolRequest): GitDeliveryApprovalClai
     : { schemaVersion: "1", approvalId: proof.approvalId, approvalToken: proof.approvalDigest };
 }
 
+function validObservation(input: CodingToolApprovalObservation, expiresAtMs: number): boolean {
+  return (
+    Number.isFinite(expiresAtMs) &&
+    expiresAtMs > input.nowMs &&
+    input.proof.approvalId === input.actionId &&
+    validBinding(input) &&
+    input.proof.approvalDigest === bindingDigest(input)
+  );
+}
+
 function observePermission(
   pending: Map<string, PendingApproval>,
   approved: Map<string, ApprovedAction>,
@@ -331,15 +350,7 @@ function observePermission(
 ): boolean {
   prune(pending, approved, bindings, input.nowMs);
   const expiresAtMs = Date.parse(input.expiresAt);
-  if (
-    !Number.isFinite(expiresAtMs) ||
-    expiresAtMs <= input.nowMs ||
-    input.proof.approvalId !== input.actionId ||
-    !validBinding(input) ||
-    input.proof.approvalDigest !== bindingDigest(input)
-  ) {
-    return false;
-  }
+  if (!validObservation(input, expiresAtMs)) return false;
   const key = permissionKey(input.runId, input.requestId);
   const exactBindingKey = bindingKey(input);
   if (
@@ -350,7 +361,13 @@ function observePermission(
   ) {
     return false;
   }
-  pending.set(key, { ...input, expiresAtMs });
+  // One wire approval per call. Bind the package privately even when no commands were shown.
+  const { packageDir, requestingSignal, ...binding } = input;
+  const redemptionKey = packageBindingKey(exactBindingKey, packageDir);
+  const record = { ...binding, expiresAtMs, redemptionKey };
+  if (requestingSignal !== undefined) bindApprovalRequest(record, requestingSignal);
+  if (!approvalRequestIsLive(record, expiresAtMs, input.nowMs)) return false;
+  pending.set(key, record);
   bindings.set(exactBindingKey, expiresAtMs);
   return true;
 }
@@ -371,14 +388,17 @@ function activatePermission(
   ) {
     return false;
   }
-  const approvedKey = bindingKey(requested);
+  const approvedKey = requested.redemptionKey;
   if (approved.has(approvedKey) || approved.size >= MAX_APPROVED_RECORDS) return false;
   pending.delete(key);
-  approved.set(approvedKey, {
-    ...requested,
-    expiresAtMs: Math.min(requested.expiresAtMs, input.expiresAtMs),
-    approvalAuthorityDigest: input.approvalAuthorityDigest,
-  });
+  approved.set(
+    approvedKey,
+    carryApprovalRequest(requested, {
+      ...requested,
+      expiresAtMs: Math.min(requested.expiresAtMs, input.expiresAtMs),
+      approvalAuthorityDigest: input.approvalAuthorityDigest,
+    }),
+  );
   return true;
 }
 
@@ -395,7 +415,12 @@ function consumeApprovedAction(
   const key = requestBindingKey(input.runId, input.request);
   // A digest an earlier spent approval left behind belongs to that approval, never to this one.
   consumedPlans.delete(key);
-  if (!carryPlan(approved.get(key), consumedPlans, key)) return false;
+  const record = approved.get(key);
+  if (record === undefined || !carryPlan(record, consumedPlans, key)) return false;
+  // The effect can wait after admission. The spent proof's request and deadline still reach
+  // its final spawn/write guard, carried only on this actual server-side invocation.
+  carryApprovalRequest(record, input.request);
+  bindApprovalDeadline(input.request, record.expiresAtMs);
   approved.delete(key);
   return true;
 }
@@ -549,7 +574,13 @@ function bindingKey(input: ApprovalBinding): string {
 }
 
 function requestBindingKey(runId: string, request: ApprovableToolRequest): string {
-  return `${runId}\u0000${codingToolApprovalBindingDigest(runId, request)}`;
+  const key = `${runId}\u0000${codingToolApprovalBindingDigest(runId, request)}`;
+  return request.action === "verification" ? packageBindingKey(key, request.packageDir) : key;
+}
+
+function packageBindingKey(key: string, packageDir: string | undefined): string {
+  if (packageDir === undefined || packageDir === "") return key;
+  return `${key}\u0000${createHash("sha256").update(packageDir, "utf8").digest("hex")}`;
 }
 
 function safeDigestEqual(left: string, right: string): boolean {
@@ -565,7 +596,7 @@ function prune(
   nowMs: number,
 ): void {
   for (const [key, record] of pending) {
-    if (record.expiresAtMs <= nowMs) pending.delete(key);
+    if (!approvalRequestIsLive(record, record.expiresAtMs, nowMs)) pending.delete(key);
   }
   pruneApproved(approved, nowMs);
   for (const [key, expiresAtMs] of bindings) {
@@ -575,7 +606,7 @@ function prune(
 
 function pruneApproved(approved: Map<string, ApprovedAction>, nowMs: number): void {
   for (const [key, record] of approved) {
-    if (record.expiresAtMs <= nowMs) approved.delete(key);
+    if (!approvalRequestIsLive(record, record.expiresAtMs, nowMs)) approved.delete(key);
   }
 }
 

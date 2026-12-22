@@ -80,7 +80,7 @@ export interface RuntimeResources {
   readonly refreshSource: SourceRefresh;
   readonly prepareCodexSetup: (method: CodingWorkbenchCodexAuthMethod) => Promise<void>;
   readonly refreshRuntime: () => Promise<void>;
-  readonly refreshRun: (quiet?: boolean) => Promise<void>;
+  readonly refreshRun: (quiet?: boolean, retiredAdmissionId?: string) => Promise<void>;
   /**
    * Reads the run in the background, as a quiet `refreshRun`, and resolves true only when the read
    * put the server's run state on screen: a failed or superseded read resolves false.
@@ -118,7 +118,7 @@ export interface RuntimeMutationActions {
 
 interface RuntimeMutationQueueInput {
   readonly stateRef: RefObject<CodingWorkbenchRuntimeState>;
-  readonly refreshRun: () => Promise<void>;
+  readonly refreshRun: RuntimeResources["refreshRun"];
   readonly dispatch: RuntimeDispatch;
 }
 
@@ -184,18 +184,40 @@ function settleGatewayProfileRefresh(
   });
 }
 
-async function refreshManagedGatewaySource(
-  sequenceRef: RefObject<number>,
-  sequence: number,
-  dispatch: RuntimeDispatch,
-  scheduleReread: (sequence: number) => void,
+// A previous response may have put a pending proof in the picker. Polling alone reads
+// only the source. Refresh the catalog exactly once as that model settles, without a probe.
+function refreshProofCatalog(
+  awaitingProof: RefObject<string | null | undefined>,
+  modelId: string | null,
+  pending: boolean,
   catalogAlreadyCurrent: boolean,
-  model: { readonly id: string | null; readonly check: CodingWorkbenchModelCheck },
-  parentCorrelationId?: string,
-): Promise<void> {
+): "requested" | "skipped" {
+  const settled = !pending && awaitingProof.current === modelId;
+  awaitingProof.current = pending ? modelId : undefined;
+  if (catalogAlreadyCurrent && !settled) return "skipped";
+  requestGatewayModelCatalogRefresh({ afterProof: settled });
+  return "requested";
+}
+
+interface GatewaySourceRead {
+  readonly sequenceRef: RefObject<number>;
+  readonly sequence: number;
+  readonly dispatch: RuntimeDispatch;
+  readonly scheduleReread: (sequence: number) => void;
+  readonly catalogAlreadyCurrent: boolean;
+  readonly awaitingProof: RefObject<string | null | undefined>;
+  readonly model: { readonly id: string | null; readonly check: CodingWorkbenchModelCheck };
+  readonly parentCorrelationId: string | undefined;
+}
+
+async function refreshManagedGatewaySource(read: GatewaySourceRead): Promise<void> {
+  const { sequenceRef, sequence, dispatch, scheduleReread, model, parentCorrelationId } = read;
   const correlationId = newClientCorrelationId();
   const startedAt = performance.now();
   reportGatewayProfileRefresh(correlationId, parentCorrelationId);
+  // A pending catalog can overtake the explicit request. Arm the passive refresh before
+  // awaiting the gateway so that the first terminal answer can retire that pending entry.
+  if (model.check !== false) read.awaitingProof.current = model.id;
   dispatch({ kind: "profile-empty" });
   try {
     const profile = await fetchCodingWorkbenchSidecarGatewayProfile(
@@ -204,24 +226,25 @@ async function refreshManagedGatewaySource(
       model.check,
     );
     if (sequenceRef.current !== sequence) {
-      settleGatewayProfileRefresh(
-        correlationId,
-        parentCorrelationId,
-        startedAt,
-        "superseded",
-        "none",
-      );
+      const outcome = "superseded";
+      settleGatewayProfileRefresh(correlationId, parentCorrelationId, startedAt, outcome, "none");
       return;
     }
-    if (!catalogAlreadyCurrent) requestGatewayModelCatalogRefresh();
+    const pending = sourceVerificationPending(profile);
+    const catalogReread = refreshProofCatalog(
+      read.awaitingProof,
+      model.id,
+      pending,
+      read.catalogAlreadyCurrent,
+    );
     dispatch({ kind: "source-set", source: codingWorkbenchSourceFromManaged(profile) });
-    if (sourceVerificationPending(profile)) scheduleReread(sequence);
+    if (pending) scheduleReread(sequence);
     settleGatewayProfileRefresh(
       correlationId,
       parentCorrelationId,
       startedAt,
       profile.status === "available" ? "adopted" : "unavailable",
-      catalogAlreadyCurrent ? "skipped" : "requested",
+      catalogReread,
     );
   } catch (error) {
     settleGatewayProfileRefresh(
@@ -280,6 +303,7 @@ function useSourceRefresh(
   stateRef: RefObject<CodingWorkbenchRuntimeState>,
   dispatch: RuntimeDispatch,
 ): SourceRefresh {
+  const awaitingProof = useRef<string | null | undefined>(undefined);
   const refreshRef = useRef<SourceRefresh>(() => Promise.resolve());
   const scheduleReread = useVerificationReread(sequenceRef, refreshRef);
   refreshRef.current = useCallback(
@@ -293,15 +317,16 @@ function useSourceRefresh(
       dispatch({ kind: "resource-loading", resource: "source" });
       try {
         if (preference === "managed-gateway") {
-          await refreshManagedGatewaySource(
+          await refreshManagedGatewaySource({
             sequenceRef,
             sequence,
             dispatch,
             scheduleReread,
             catalogAlreadyCurrent,
-            { id: stateRef.current.selectedModelId, check: checkModel },
+            awaitingProof,
+            model: { id: stateRef.current.selectedModelId, check: checkModel },
             parentCorrelationId,
-          );
+          });
           return;
         }
         dispatch({ kind: "resource-loading", resource: "profile" });
@@ -390,6 +415,17 @@ function useRuntimeRefresh(
   }, [dispatch, sequenceRef, stateRef, workbenchSlot]);
 }
 
+function rememberRunRefresh(
+  slot: RefObject<Promise<boolean> | null>,
+  pending: Promise<boolean>,
+): Promise<boolean> {
+  slot.current = pending;
+  void pending.then(() => {
+    if (slot.current === pending) slot.current = null;
+  });
+  return pending;
+}
+
 // #3632: a call while a read is in flight may carry an event newer than that read saw, so it queues
 // one more read after it; further calls in the meantime join that one. Reads never overlap.
 function useRunRefresh(
@@ -397,13 +433,17 @@ function useRunRefresh(
   runRefresh: RefObject<Promise<boolean> | null>,
   stateRef: RefObject<CodingWorkbenchRuntimeState>,
   dispatch: RuntimeDispatch,
-): (quiet?: boolean) => Promise<boolean> {
+): (quiet?: boolean, retiredAdmissionId?: string) => Promise<boolean> {
   const workbenchSlot = useWorkbenchSlot();
   const followUp = useRef(false);
+  // A mutation can finish and synchronously read the run before React commits its final action.
+  // Never send that admission again, even if the request joined another in-flight read.
+  const retired = useRef<string | undefined>(undefined);
   // A read is quiet only while every caller that joined it asked for one.
   const quietRead = useRef(false);
   return useCallback(
-    (quiet = false): Promise<boolean> => {
+    (quiet = false, retiredAdmissionId?: string): Promise<boolean> => {
+      if (retiredAdmissionId !== undefined) retired.current = retiredAdmissionId;
       if (runRefresh.current !== null) {
         followUp.current = true;
         quietRead.current &&= quiet;
@@ -417,28 +457,43 @@ function useRunRefresh(
         do {
           followUp.current = false;
           runSequence.current += 1;
+          const pendingId = pendingCodingWorkbenchAdmission(stateRef.current.mutation);
+          const admissionRequestId = pendingId === retired.current ? undefined : pendingId;
           admitted =
             await /* NOSONAR typescript:S9382 -- coalesced re-reads run one after another by design. */ readRun(
               {
                 sequence: runSequence.current,
                 quiet: quietRead.current,
                 workbenchSlot,
-                admissionRequestId: pendingCodingWorkbenchAdmission(stateRef.current.mutation),
+                admissionRequestId,
               },
               runSequence,
               dispatch,
             );
+          if (admitted && admissionEndedDuringRead(admissionRequestId, stateRef.current))
+            followUp.current = true;
         } while (followUp.current);
         return admitted;
       })();
-      runRefresh.current = pending;
-      void pending.then(() => {
-        if (runRefresh.current === pending) runRefresh.current = null;
-      });
-      return pending;
+      return rememberRunRefresh(runRefresh, pending);
     },
     [dispatch, runRefresh, runSequence, stateRef, workbenchSlot],
   );
+}
+
+/**
+ * Whether the admission a status read was bound to ended before its answer came. The reducer drops
+ * such an answer, so nothing would end the "loading" the read began, and Start would stay withheld
+ * after every refused or cancelled Start (#4630): the caller reads the run once more, unbound.
+ */
+function admissionEndedDuringRead(
+  admissionRequestId: string | undefined,
+  state: CodingWorkbenchRuntimeState,
+): boolean {
+  if (admissionRequestId === undefined) return false;
+  if (pendingCodingWorkbenchAdmission(state.mutation) === admissionRequestId) return false;
+  reportCodingWorkbenchInteraction({ interaction: "run-read-superseded" }, admissionRequestId);
+  return true;
 }
 
 // A quiet read is the background re-read when the person returns to the window: its failure is
@@ -500,8 +555,8 @@ export function useCodingWorkbenchRuntimeResources(
   const refreshRuntime = useRuntimeRefresh(sequences.runtime, stateRef, dispatch);
   const readRunState = useRunRefresh(sequences.run, sequences.runRefresh, stateRef, dispatch);
   const refreshRun = useCallback(
-    async (quiet = false): Promise<void> => {
-      await readRunState(quiet);
+    async (quiet = false, retiredAdmissionId?: string): Promise<void> => {
+      await readRunState(quiet, retiredAdmissionId);
     },
     [readRunState],
   );
@@ -572,17 +627,19 @@ function untilPreempted(work: Promise<void>, signal: AbortSignal): Promise<void>
   return Promise.race([work, preempted]);
 }
 
+/** Whether the answer itself was installed; otherwise the run was read again instead. */
 async function applyMutationResult(
   { stateRef, refreshRun, dispatch }: RuntimeMutationQueueInput,
   command: CodingWorkbenchMutationCommand,
   snapshot: CodingWorkbenchRuntimeSnapshot,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   if (mutationResultMatchesCurrentTruth(command, stateRef.current.run.value, snapshot)) {
     dispatch({ kind: "run-set", snapshot });
-    return;
+    return true;
   }
   await untilPreempted(refreshRun(), signal);
+  return false;
 }
 
 async function failMutation(
@@ -603,7 +660,7 @@ async function failMutation(
   // A request that hit its deadline has an unknown outcome, and a start whose run already exists
   // keeps going on the server: only a re-read shows it (#4271).
   if (isServerConflict(error) || failure.code === RUNTIME_REQUEST_TIMEOUT_CODE)
-    await untilPreempted(refreshRun(), signal);
+    await untilPreempted(refreshRun(false, requestId), signal);
 }
 
 // A control that hit its own deadline is already recorded by the API layer with its call kind and
@@ -669,7 +726,7 @@ async function runMutation(
     context.dispatch({ kind: "mutation-start", mutation: kind, requestId: command.requestId });
     const snapshot = await command.run(signal);
     if (wasPreempted(signal)) return;
-    await applyMutationResult(context, command, snapshot, signal);
+    const installed = await applyMutationResult(context, command, snapshot, signal);
     if (wasPreempted(signal)) return;
     refuseStartWithoutTask(kind, snapshot);
     // The run the response acknowledged, whichever run the re-read above went on to show.
@@ -677,6 +734,10 @@ async function runMutation(
       kind: "mutation-complete",
       ...(snapshot.runId === undefined ? {} : { acknowledgedRunId: snapshot.runId }),
     });
+    // A read during a Retry carries only its wait, never the successor, so the run the Retry
+    // started is read once the Retry is over (#4630). Until then the old run offers no Start.
+    if (kind === "retry" && !installed)
+      await untilPreempted(context.refreshRun(false, command.requestId), signal);
   } catch (error) {
     reportMutationFailure(error, signal);
     await failMutation(context, error, signal, entry.requestId);
@@ -728,7 +789,7 @@ function cancelPendingStart(
   const predecessorId = runBoundTarget(stateRef.current)?.runId;
   if (!abortPendingAdmissions(pending)) return;
   dispatch({ kind: "mutation-cancelled" });
-  void refreshRun();
+  void refreshRun(false, pendingCodingWorkbenchAdmission(stateRef.current.mutation));
   const reread = (): void => {
     const current = runBoundTarget(stateRef.current);
     if (current === null || current.runId === predecessorId) void refreshRun();

@@ -560,6 +560,26 @@ describe("production OpenCode activation", () => {
     expect(registry?.()).toEqual({ state: "loaded", plugins: [] });
   });
 
+  it("activates Windows with a contained reader when both helper images are missing", () => {
+    const staged = devLaneFixture("windows-x64");
+    unlinkSync(staged.paths.helper);
+    unlinkSync(join(staged.paths.stagedTargetRoot, "native", "keiko-runtime-supervisor.exe"));
+    const activity: ServerLogEvent[] = [];
+    const result = resolveProductionOpenCodeActivation(
+      activationInput(
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
+        { platform: "win32", arch: "x64", stateDir: join(staged.root, "runtime-state"), activity },
+      ),
+    );
+    expect(result.unavailableReason).toBeUndefined();
+    expect(result.ports?.backend).toBeDefined();
+    expect(result.ports?.secureWorkspaceTextRead).toBeDefined();
+    expect(result.ports?.secureWorkspaceTextRead.nativeFileIO).toBeUndefined();
+    expect(activity[0]?.extra?.runtimeSupervisorSha256).toBeUndefined();
+    expect(activity[0]?.extra?.secureReadHelperSha256).toBeUndefined();
+    expect(activity[1]?.extra?.outcome).toBe("activated");
+  });
+
   it("activates the staged Windows dev lane through the production composition", () => {
     const staged = devLaneFixture("windows-x64");
     const stateDir = join(staged.root, "runtime-state");

@@ -1,3 +1,4 @@
+import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import {
   CodingRunAdmissionWindow,
@@ -19,19 +20,25 @@ import type {
 } from "./codingRuntimeOrchestratorTypes.js";
 import {
   codingRunExecutes,
+  codingRunHoldsSlot,
+  recoverySlotHold,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import type { ScheduledWakeHost, ScheduledWakeStart } from "./codingScheduledWakes.js";
 
 const CLOSED_START = { ok: false, failureCode: "runtime-unavailable" } as const;
-const CONFLICTING_START = { ok: false, failureCode: "active-run-conflict" } as const;
+const CONFLICTING_START = {
+  ok: false,
+  failureCode: "active-run-conflict",
+  slotHold: "checkout-switching",
+} as const;
 const CLOSED_WAKE = { ok: false, refusal: "active-run-conflict" } as const;
 
 export interface CodingRunWindowView {
   readonly control: CodingWorkbenchRuntimeControl;
   readonly wakeHost: ScheduledWakeHost;
-  readonly canAdmitInteractiveRetry: () => boolean;
+  readonly retryHold: () => CodingWorkbenchSlotHold | undefined;
   readonly projection?: CodingSafeActivityProjection | undefined;
   readonly withRepositoryRemoval: CodingRuntimeOrchestrator["withRepositoryRemoval"];
   readonly close: () => readonly CodingRuntimeOrchestrator[];
@@ -39,6 +46,7 @@ export interface CodingRunWindowView {
 
 export interface CodingRunWindowViewInput {
   readonly fallback: CodingRuntimeOrchestrator;
+  readonly retiredRecovery?: (() => CodingRuntimeSnapshot | undefined) | undefined;
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly projection?: CodingSafeActivityProjection | undefined;
   readonly createActor: (durable: () => void) => CodingRunAdmissionActor<CodingRuntimeOrchestrator>;
@@ -54,9 +62,15 @@ export function createCodingRunWindowView(input: CodingRunWindowViewInput): Codi
   return {
     control: scopedWorkbenchControl(input, window, wakeHost),
     wakeHost,
-    canAdmitInteractiveRetry: (): boolean => {
+    retryHold: (): CodingWorkbenchSlotHold | undefined => {
+      if (window.selectionReserved()) return "checkout-switching";
+      if (window.starting()) return "run-starting";
+      const row = activeRow(input);
+      if (row !== undefined)
+        return row.state === "recovery-required" ? recoverySlotHold(row) : "run-executing";
       const block = wakeHost.blocked();
-      return block === undefined || block === "undo-window";
+      if (block === undefined || block === "undo-window") return undefined;
+      return window.current()?.workspaceSelectionBlock()?.cause ?? "runtime-slot-held";
     },
     projection: input.projection,
     close: () => window.close(),
@@ -87,16 +101,18 @@ function readViewStatus(
   input: CodingRunWindowViewInput,
   current: CodingRuntimeOrchestrator | undefined,
 ): CodingWorkbenchRuntimeSnapshot {
-  if (current !== undefined) return current.status();
-  const recent =
-    input.snapshots.listRecentActive(1)[0] ??
-    input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
-  const snapshot = recent === undefined ? undefined : input.fallback.getSnapshot(recent.runId);
+  if (current?.workspaceSelectionBlock() !== undefined) return current.status();
+  const recent = activeRow(input) ?? input.retiredRecovery?.();
+  if (recent === undefined && current !== undefined) return current.status();
+  const displayed =
+    recent ?? input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
+  const snapshot =
+    displayed === undefined ? undefined : input.fallback.getSnapshot(displayed.runId);
   return snapshot ?? codingRuntimeIdleSnapshot(new Date());
 }
 
 function activeRow(input: CodingRunWindowViewInput): CodingRuntimeSnapshot | undefined {
-  return input.snapshots.listRecentActive(1)[0];
+  return input.snapshots.listRecentActive(1).find(codingRunHoldsSlot);
 }
 
 /** Every actor finishes writing its terminal row and evidence before shared services close. */
@@ -120,7 +136,7 @@ export async function shutdownCodingRunActors(
 
 function unacknowledgedRecovery(input: CodingRunWindowViewInput): boolean {
   const row = activeRow(input);
-  return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined;
+  return row?.state === "recovery-required";
 }
 
 type WindowOperation =
@@ -158,7 +174,11 @@ function interactiveWindowStarts(
         async (actor, previous) => {
           if (abandoned?.aborted === true || authority?.isCurrent() === false)
             return actor.start(body, correlationId, abandoned, authority);
-          if (!(await preparePrecedingActor(previous))) return CONFLICTING_START;
+          if (!(await preparePrecedingActor(previous)))
+            return {
+              ...CONFLICTING_START,
+              slotHold: previous?.startHold() ?? "runtime-slot-held",
+            };
           return actor.start(body, correlationId, abandoned, authority);
         },
         queuedAdmissionCancellation(abandoned, authority),
@@ -198,7 +218,7 @@ function scopedWorkbenchControl(
         results.at(-1) ?? { ok: true, snapshot: readViewStatus(input, undefined) }
       );
     },
-    hasLiveRun: () => activeRow(input) !== undefined,
+    hasLiveRun: () => window.starting() || activeRow(input) !== undefined,
     hasExecutingRun: () => codingRunExecutes(activeRow(input)),
     ...windowSelection(input, window),
   };
@@ -216,7 +236,7 @@ function windowSelection(
     const current = window.current();
     if (current !== undefined) return current.workspaceSelectionBlock();
     const row = activeRow(input);
-    return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined
+    return row?.state === "recovery-required"
       ? { cause: "recovery-unacknowledged", runId: row.runId }
       : undefined;
   };
