@@ -1777,6 +1777,15 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     The host retains its reservation and copy until the supervisor closes. After the proof the
     supervisor has 30 seconds for cleanup before termination and its existing grace period.
     `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
+  A Workbench open starts one shared Windows supervisor probe, which also runs on first use
+  if no window has opened it yet. The probe sends no project input and waits up to five seconds
+  in the foreground. Keiko continues to observe a silent probe and accepts a valid late reply
+  for a later run after rechecking the installed file. A project check leaves both execution
+  paths idle while the probe is still pending. Creation and transport errors apply to the
+  current attempt. A definite refusal can be checked again when a Workbench opens. The probe
+  holds its private copy until the child closes. The actual supervisor start has 120 seconds
+  for the profile, recovery sweeps, folder grants and launch reply. Stop can interrupt it, and
+  an elapsed deadline is never remembered as a refusal.
   - **Confined step Node.js (#4492).** Inside the AppContainer every official Node.js 26.13.1 hangs
     as soon as it spawns a child with piped stdio, forks or runs `node --test`: libuv 1.52.1 names
     its child pipes uniquely in the global pipe namespace, `CreateNamedPipeW` answers access denied
@@ -1819,6 +1828,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     confirm Node.js, the isolated verification explains why it did not start. This is a check
     on the copied image; the supervisor's process receipt reports ownership of the subsequent
     step, and does not identify a Node.js process launched in that step.
+    This preflight is sufficient for 1.7.3. Confirmation from the Node.js instance inside the step
+    is planned for the next runtime version.
   - **Maven projects (#4492).** Without a container runtime a Maven project had no verification
     step, so its tests never ran. On the step backend the verifier now plans one step for the
     `test` kind: `mvn -B -o -Dmaven.repo.local=.keiko-maven-repository

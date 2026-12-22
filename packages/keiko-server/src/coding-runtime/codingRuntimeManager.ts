@@ -1474,7 +1474,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const active = createActiveRuntime(request, launched.tree, this.deps, lifecycleAdapter);
     this.active = active;
     if (launched.tree.windowsStartupUnconfirmed?.() === true)
-      return this.failCodexStart(request, active, "start-timeout");
+      return this.failUnconfirmedStartup(request, active, deadline);
     const startupPaths =
       launched.sandboxAttestation.platform === "win32" ? windowsStartupPaths(launch) : undefined;
     this.attachRuntime(active, startupPaths);
@@ -1493,6 +1493,15 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       lifecycleAdapter,
       launched.processGuardUnavailable,
     );
+  }
+
+  private failUnconfirmedStartup(
+    request: CodingRuntimeLaunchRequest,
+    active: ActiveRuntime,
+    deadline: number,
+  ): Promise<CodingRuntimeStartResult> {
+    const cancelled = startupCancellationFailure(request, this.deps, deadline);
+    return this.failCodexStart(request, active, cancelled?.failureCode ?? "start-timeout");
   }
 
   private async launchPreparedTree(

@@ -496,10 +496,12 @@ both bounds at once is named by the unrepairable one: three refusals the environ
 more than fifteen of any kind.
 
 A write refusal with verified unchanged or fully restored files
-(`EDIT_WRITE_NOT_APPLIED` or `EDIT_WRITE_ROLLED_BACK`) remains visible to the person
-and model. It neither consumes nor clears a refusal streak. A pending cleanup is reported
-separately. The lease preserves the previous mutation outcome, so a refused write alone
-does not fail the turn or erase a previous failure. A later edit requires its own admission.
+(`EDIT_WRITE_NOT_APPLIED` or `EDIT_WRITE_ROLLED_BACK`) remains visible to the person and model.
+A confirmed sharing lock neither consumes nor clears a refusal streak. Other filesystem failures
+count toward the ordinary refusal bound. A fault while preparing a Windows publication records
+that no changes were applied and retains the original diagnostic. A pending cleanup is reported
+separately. The lease preserves the previous mutation outcome and a later edit requires its own
+admission.
 
 For a Windows sharing refusal proved by a same-name probe, Keiko may retry the same edit
 for up to two seconds from the first attempt. Only the wait between synchronous attempts
@@ -508,12 +510,15 @@ rename. Each attempt rechecks the original live claim, root, buffers and file co
 A Stop interrupts the wait. No approval or authority deadline is extended.
 
 Windows recovery flushes the private reservation before creating a second name. The same
-SQLite transaction claim serializes recovery and publication across Keiko processes. At startup,
-before a later read or write of the target, and after the runtime is reaped, cleanup attempts only
-the recorded temporary name with its proved identity. The run-end pass is scheduled for its own
-workspace without holding the Stop response. It leaves locked or unproved names for a later
-attempt and reports only counts and failure categories in the Activity Log. If a later read or
-edit cannot proceed, its authenticated Workbench presentation names the pending temporary file.
+SQLite transaction claim serializes recovery and publication across Keiko processes. Keiko commits
+the receipt for a completed batch before discarding any retained original. If publication or
+restoration ends before that commit, a retained original that is the only copy stays available for
+review. Cleanup proves the recorded name and identity using the receipt, independently of any later
+changes at the original path. It can remove an extra link to a live file while the live name still
+points to that same file. Only a remaining link to the live file blocks a later read or write.
+Startup, a later read or write, and the asynchronous run-end sweep apply the same rule. The Activity
+Log carries counts and failure categories. The authenticated Workbench presentation names the
+retained original when restoration is incomplete and names any temporary file that blocks access.
 
 An incomplete rollback requires review after the first occurrence. The editor sends the same
 typed outcome through a reviewed mutation lease as on a direct write. The run invalidates its

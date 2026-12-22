@@ -1,26 +1,46 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { Socket } from "node:net";
 import {
   detachUnconfirmedWindowsProgram,
   waitForWindowsProgramStart,
   WINDOWS_PROGRAM_START_MS,
   windowsCreationUnavailable,
-  windowsHostResourcesExhausted,
 } from "@oscharko-dev/keiko-security";
 import { raceAbort } from "../abort-race.js";
+import { emitServerDiagnostic } from "../diagnostics-log.js";
+import { correlationIdOrUnknown } from "../correlation.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 
-export type WindowsLaunchProbeOutcome = "started" | "probe-failed" | WindowsLaunchRefusal;
+export type WindowsLaunchProbeOutcome =
+  "started" | "spawn-refused" | "probe-failed" | "probe-waiting" | WindowsLaunchRefusal;
 
-export type WindowsLaunchRefusal =
-  "spawn-refused" | "probe-timeout" | "probe-mismatch" | "probe-silent-exit";
+export type WindowsLaunchRefusal = "probe-mismatch" | "probe-silent-exit";
+
 export interface WindowsProbeSource {
   readonly path: string;
   readonly identity: string;
 }
 
-// Key only installed files, never temporary copies or workspace input. An old copy can finish
-// preparation after a newer version has already been checked, so retain both verdicts.
-const programProbes = new Map<string, Promise<WindowsLaunchProbeOutcome>>();
+export type WindowsProbeTrigger = "use" | "workbench-open";
+
+interface ProbeAttempt {
+  readonly initial: Promise<WindowsLaunchProbeOutcome>;
+  current?: WindowsLaunchProbeOutcome;
+}
+
+// Source identity is independent of the private executable path used by one attempt.
+const programProbes = new Map<string, ProbeAttempt>();
+const runningCopies = new Map<string, Promise<void>>();
+
+function definiteProbeRefusal(outcome: WindowsLaunchProbeOutcome | undefined): boolean {
+  return outcome === "probe-mismatch" || outcome === "probe-silent-exit";
+}
+
+export function reopenWindowsProgramProbes(): void {
+  for (const [key, probe] of programProbes) {
+    if (definiteProbeRefusal(probe.current)) programProbes.delete(key);
+  }
+}
 
 function programProbeKey(source: WindowsProbeSource): string {
   return JSON.stringify([source.path, source.identity]);
@@ -28,9 +48,20 @@ function programProbeKey(source: WindowsProbeSource): string {
 
 export function rememberWindowsProgramRefusal(
   source: WindowsProbeSource,
-  reason: WindowsLaunchRefusal = "spawn-refused",
+  reason: WindowsLaunchRefusal,
 ): void {
-  programProbes.set(programProbeKey(source), Promise.resolve(reason));
+  programProbes.set(programProbeKey(source), { initial: Promise.resolve(reason), current: reason });
+}
+
+// A caller may discard its copy as soon as it has a foreground outcome. The probe still
+// owns that copy until the child and its pipes have closed.
+export function releaseAfterWindowsProbe(path: string, remove: () => Promise<void>): Promise<void> {
+  const running = runningCopies.get(path);
+  if (running === undefined) return remove();
+  void running.then(remove).catch(() => {
+    recordProbe({ correlationId: undefined }, "COPY_CLEANUP_FAILED");
+  });
+  return Promise.resolve();
 }
 
 interface WindowsProbe {
@@ -38,43 +69,101 @@ interface WindowsProbe {
   readonly expected: readonly Buffer[];
   readonly closeInput?: boolean;
   readonly isRefusalCode?: (code: string) => boolean;
+  readonly correlationId?: string | undefined;
+  readonly copyPath?: string | undefined;
+}
+
+function stableVerdict(outcome: WindowsLaunchProbeOutcome | undefined): boolean {
+  return outcome === "started" || definiteProbeRefusal(outcome);
 }
 
 export async function probeWindowsProgram(
   probe: WindowsProbe,
   signal: AbortSignal,
   source?: WindowsProbeSource,
+  trigger: WindowsProbeTrigger = "use",
 ): Promise<WindowsLaunchProbeOutcome> {
   signal.throwIfAborted();
-  if (source === undefined) return probeProgramOnce(probe, signal).catch(unwrapProbeFailure);
-  const key = programProbeKey(source);
-  const cached = programProbes.get(key);
-  if (cached !== undefined) return raceAbort(cached, signal).catch(unwrapProbeFailure);
-  // A shared probe has a bounded lifetime of its own. Stopping either caller must not cancel
-  // the other or erase an attempt that already opened a process.
-  const outcome = probeProgramOnce(probe, new AbortController().signal);
-  programProbes.set(key, outcome);
-  void outcome.catch((error: unknown) => {
-    // Only positively identified resource pressure before process creation admits another probe.
-    if (error instanceof ProbeResourceUnavailable && programProbes.get(key) === outcome)
-      programProbes.delete(key);
+  const key = source === undefined ? undefined : programProbeKey(source);
+  const old = key === undefined ? undefined : programProbes.get(key);
+  const retry = trigger === "workbench-open" && definiteProbeRefusal(old?.current);
+  const attempt = old === undefined || retry ? startProbe(probe, key, signal) : old;
+  return raceAbort(
+    attempt.current === undefined ? attempt.initial : Promise.resolve(attempt.current),
+    signal,
+  );
+}
+
+function startProbe(
+  probe: WindowsProbe,
+  key: string | undefined,
+  signal: AbortSignal,
+): ProbeAttempt {
+  let publish = (_outcome: WindowsLaunchProbeOutcome): void => undefined;
+  let reject = (_error: unknown): void => undefined;
+  const initial = new Promise<WindowsLaunchProbeOutcome>((resolve, fail) => {
+    publish = resolve;
+    reject = fail;
   });
-  return raceAbort(outcome, signal).catch(unwrapProbeFailure);
+  const attempt: ProbeAttempt = { initial };
+  if (key !== undefined) programProbes.set(key, attempt);
+  const forget = (): void => {
+    if (key !== undefined && programProbes.get(key) === attempt) programProbes.delete(key);
+  };
+  const publishVerdict = (outcome: WindowsLaunchProbeOutcome): void => {
+    attempt.current = outcome;
+    publish(outcome);
+  };
+  // Individual callers cannot abort a probe shared by other windows or tasks.
+  const lifetime = key === undefined ? signal : new AbortController().signal;
+  void probeProgramOnce(probe, lifetime, (): void => {
+    publishVerdict("probe-waiting");
+  }).then(
+    (outcome) => {
+      publishVerdict(outcome);
+      if (!stableVerdict(outcome)) forget();
+    },
+    (error: unknown) => {
+      forget();
+      reject(error);
+    },
+  );
+  return attempt;
 }
 
-function unwrapProbeFailure(error: unknown): never {
-  throw error instanceof ProbeResourceUnavailable ? error.cause : error;
-}
-
-class ProbeResourceUnavailable extends Error {
-  public constructor(cause: unknown) {
-    super("windows-program-probe-resource-unavailable", { cause });
+function waitWithoutKeepingKeikoAlive(child: ChildProcessWithoutNullStreams): void {
+  for (const pipe of child.stdio) {
+    if (pipe instanceof Socket) pipe.unref();
   }
+  child.unref();
+}
+
+function trackCopy(path: string | undefined, child: ChildProcessWithoutNullStreams): void {
+  if (path === undefined) return;
+  const closed = new Promise<void>((resolve) => child.once("close", resolve));
+  runningCopies.set(path, closed);
+  void closed.then(() => {
+    if (runningCopies.get(path) === closed) runningCopies.delete(path);
+  });
+}
+
+function recordProbe(probe: Pick<WindowsProbe, "correlationId">, code: string): void {
+  emitServerDiagnostic(undefined, {
+    correlationId: correlationIdOrUnknown(probe.correlationId),
+    timestamp: new Date().toISOString(),
+    operation: "coding-runtime.windows-program-probe",
+    source: "windowsProgramProbe",
+    message: "windows-program-probe",
+    errorClass: "WindowsProgramProbe",
+    code,
+    diagnosticOutcome: "routine",
+  });
 }
 
 async function probeProgramOnce(
   probe: WindowsProbe,
   signal: AbortSignal,
+  waiting: () => void,
 ): Promise<WindowsLaunchProbeOutcome> {
   const deadlineAt = performance.now() + WINDOWS_PROGRAM_START_MS;
   let child: ChildProcessWithoutNullStreams;
@@ -84,35 +173,70 @@ async function probeProgramOnce(
     const cause = error instanceof HelperNotCreated ? await error.creationError : error;
     if (windowsCreationUnavailable(cause, "no-pid") && (probe.isRefusalCode?.(cause.code) ?? true))
       return "spawn-refused";
-    if (windowsHostResourcesExhausted(cause)) throw new ProbeResourceUnavailable(cause);
     throw cause;
   }
+  trackCopy(probe.copyPath, child);
+  return observeProbe(child, probe, signal, deadlineAt, waiting);
+}
+
+async function observeProbe(
+  child: ChildProcessWithoutNullStreams,
+  probe: WindowsProbe,
+  signal: AbortSignal,
+  deadlineAt: number,
+  waiting: () => void,
+): Promise<WindowsLaunchProbeOutcome> {
   const transport = new AbortController();
   const fail = (error: Error): void => {
     transport.abort(error);
   };
   child.on("error", fail);
-  // EOF is the reader's deliberately malformed request. A foreign process can
-  // close the input stream before EOF arrives; its reply still decides the result.
-  child.stdin.on("error", probe.closeInput === true ? (): void => undefined : fail);
+  child.stdin.on("error", fail);
   child.stderr.on("error", fail);
-  child.stderr.resume();
+  child.stderr.once("data", (): void => {
+    fail(new Error("windows-program-probe-stderr"));
+  });
+  const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+  const owner = AbortSignal.any([signal, transport.signal]);
+  let pending = false;
+  const wait = (): void => {
+    if (pending) return;
+    pending = true;
+    waitWithoutKeepingKeikoAlive(child);
+    recordProbe(probe, "WAITING");
+    waiting();
+  };
+  // The program can close stdout before it ends. The foreground limit still applies while
+  // we observe its exit; EOF alone is not a permanent refusal.
+  const timer = setTimeout(wait, Math.max(0, deadlineAt - performance.now()));
   try {
     const proof = waitForWindowsProgramStart({
       output: child.stdout,
       expected: probe.expected,
       deadlineAt,
-      signal: AbortSignal.any([signal, transport.signal]),
+      onWaiting: wait,
+      signal: owner,
     });
     if (probe.closeInput === true) child.stdin.end();
-    const outcomes = {
-      ready: "started",
-      "silent-exit": "probe-silent-exit",
-      "silent-timeout": "probe-timeout",
-      unrecognized: "probe-mismatch",
-    } as const;
-    return outcomes[await proof];
+    const outcome = await proof;
+    if (outcome === "ready") {
+      recordProbe(probe, "READY");
+      return "started";
+    }
+    detachUnconfirmedWindowsProgram(child);
+    return recordProbeRefusal(probe, outcome, await raceAbort(exited, owner));
   } finally {
+    clearTimeout(timer);
     detachUnconfirmedWindowsProgram(child);
   }
+}
+
+function recordProbeRefusal(
+  probe: WindowsProbe,
+  outcome: "silent-exit" | "unrecognized",
+  code: number | null,
+): WindowsLaunchRefusal {
+  recordProbe(probe, outcome === "silent-exit" ? "NO_REPLY" : "WRONG_REPLY");
+  recordProbe(probe, `EXIT_${code === null ? "SIGNAL" : String(code)}`);
+  return outcome === "silent-exit" ? "probe-silent-exit" : "probe-mismatch";
 }

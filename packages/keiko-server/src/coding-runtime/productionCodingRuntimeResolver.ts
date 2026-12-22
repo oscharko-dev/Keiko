@@ -252,6 +252,7 @@ export interface QualifiedProductionRuntimeRun {
 }
 
 export interface ProductionRuntimeBackendResolver {
+  readonly warmWindowsSupervisor?: ((correlationId: string | undefined) => void) | undefined;
   /** Startup headroom shared by all runs of the native host. */
   readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */

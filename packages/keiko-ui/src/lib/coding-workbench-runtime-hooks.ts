@@ -396,15 +396,16 @@ function useRuntimeRefresh(
   dispatch: RuntimeDispatch,
 ): () => Promise<void> {
   const workbenchSlot = useWorkbenchSlot();
-  const readBefore = useRef(false);
   return useCallback(async (): Promise<void> => {
     const sequence = (sequenceRef.current += 1);
     const mode = stateRef.current.requestedMode;
-    const opened = !readBefore.current;
-    readBefore.current = true;
     dispatch({ kind: "resource-loading", resource: "runtime" });
     try {
-      const readiness = await getCodingWorkbenchRuntimeReadiness(mode, workbenchSlot, opened);
+      const readiness = await getCodingWorkbenchRuntimeReadiness(
+        mode,
+        workbenchSlot,
+        sequence === 1,
+      );
       if (sequenceRef.current === sequence) dispatch({ kind: "runtime-set", readiness });
     } catch (error) {
       if (sequenceRef.current !== sequence) return;

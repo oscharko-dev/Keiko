@@ -1046,50 +1046,31 @@ function readClaimedBytes(
   return { stat: read.stat, content: read.rawText };
 }
 
-// A lone retained original after a replacement is expendable only with its
-// old identity and bytes plus a separately proven complete replacement. An
-// unpublished creation can only be removed under its original temporary name.
-function currentCounterpart(
-  item: WindowsPatchIntent,
-  other: WorkspaceStat | undefined,
-): { stat: WorkspaceStat; content?: string } | undefined {
-  if (!other) return undefined;
-  if (!item.writePid) return readClaimedBytes(item.target, other, item.otherByteCount);
-  // Only a private unused temporary is being discarded. The original remains
-  // untouched even if another program is currently editing it through either name.
-  if (!other.isFile || other.isSymbolicLink || !other.fileIdentity)
-    throw new Error("patch cleanup refused a changed original");
-  return { stat: other };
-}
-
+// A retained original is independently removable only after a committed edit. Its counterpart
+// may have been modified or deleted again by the person after that commit.
 function proveSingle(
   item: WindowsPatchIntent,
   staged: string,
   file: WorkspaceStat,
   receipt: CommittedOriginal | undefined,
 ): () => void {
-  const { root, target } = item;
   const saved = readClaimedBytes(staged, file, item.byteCount);
-  const other = stagedSnapshot(target);
-  if (!other && item.writePid === 0) {
-    if (
-      item.otherByteCount !== -1 ||
-      receipt?.scope !== sha256Hex(JSON.stringify([root, dirname(target)])) ||
+  if (
+    item.writePid === 0 &&
+    (receipt?.scope !== sha256Hex(JSON.stringify([item.root, dirname(item.target)])) ||
       originalIdentity(staged, file) !== receipt.identityDigest ||
-      sha256Hex(saved.content) !== receipt.contentDigest
-    )
-      throw new Error("patch cleanup refused the last original");
-  } else {
-    const current = currentCounterpart(item, other);
-    if (pairDigest(saved.stat, saved.content, current) !== item.pairDigest)
-      throw new Error("patch cleanup could not prove both files");
-  }
+      sha256Hex(saved.content) !== receipt.contentDigest)
+  )
+    throw new Error("patch cleanup kept an original without a completed edit");
   return (): void => {
-    if (other) assertSnapshot(target, other);
-    else if (stagedSnapshot(target) !== undefined)
-      throw new Error("patch cleanup found an unexpected file");
     assertSnapshot(staged, file);
   };
+}
+
+function reservedNameBlocksTarget(item: WindowsPatchIntent): boolean {
+  const target = stagedSnapshot(item.target);
+  if (!target?.fileIdentity || (target.hardLinkCount ?? 0) < 2) return false;
+  return stagedSnapshot(reservedPath(item))?.fileIdentity === target.fileIdentity;
 }
 
 function checkReservation(
@@ -1201,8 +1182,28 @@ export function resumeWindowsPatchAlias(
     allowed(item) ? reservedName(item) : undefined;
   const pending =
     process.platform === "win32"
-      ? recoverWindowsRecords(store, scope, inspect, name, report)
+      ? recoverWindowsRecords(
+          store,
+          scope,
+          inspect,
+          name,
+          report,
+          undefined,
+          reservedNameBlocksTarget,
+        )
       : undefined;
+  resumeLegacyAlias(root, target, scope, store, current, report);
+  return pending;
+}
+
+function resumeLegacyAlias(
+  root: string,
+  target: string,
+  scope: string,
+  store: PatchCleanupStore,
+  current: () => boolean,
+  report: PatchCleanupReporter,
+): void {
   recoverPendingAlias(
     scope,
     store,
@@ -1220,7 +1221,6 @@ export function resumeWindowsPatchAlias(
     },
     report,
   );
-  return pending;
 }
 
 // Root and parent checks are repeated at removal. A reused pathname or inode alone cannot

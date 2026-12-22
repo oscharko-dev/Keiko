@@ -23,6 +23,7 @@ import type { NpmLaneStepNodeApproval } from "../coding-runtime/npmLaneRuntimeAp
 import { requireCreatedChild } from "../coding-runtime/nativeChildCreation.js";
 import {
   probeWindowsProgram,
+  releaseAfterWindowsProbe,
   type WindowsLaunchProbeOutcome,
 } from "../coding-runtime/windowsProgramProbe.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -289,6 +290,7 @@ function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchProbeOut
         return child;
       },
       expected: STEP_NODE_REPLIES,
+      copyPath: executable,
       closeInput: true,
       isRefusalCode: (code) => code === "UNKNOWN" || code === "EACCES" || code === "EPERM",
     },
@@ -378,17 +380,16 @@ export async function privateStepNode(
       return none(failed);
     }
     const made = directory;
-    const dispose = (): Promise<void> => ports.removeDirectory(made);
+    const dispose = (): Promise<void> =>
+      releaseAfterWindowsProbe(executable, () => ports.removeDirectory(made));
     const startReason = await stepNodeStartReason(ports, {
       installed: installed.executable,
       executable,
       pin,
       signal,
     });
-    if (startReason !== undefined) {
-      await dispose();
+    if (startReason !== undefined)
       return { stepNode: undefined, outcome: "start-unavailable", startReason, dispose };
-    }
     return {
       stepNode: { directory, executable, record: installed.record },
       outcome: "copied",

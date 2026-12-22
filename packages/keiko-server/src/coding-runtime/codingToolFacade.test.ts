@@ -1478,7 +1478,9 @@ describe("CodingToolFacade", () => {
       status: "failed",
       evidence: [{ kind: "governed-delegate", code: "WORKSPACE_TRUST_REQUIRED" }],
       reasonCode: "WORKSPACE_TRUST_REQUIRED",
-      guidance: expect.stringContaining("Only the operator can allow them") as string,
+      guidance: expect.stringMatching(
+        /The check that needs approval has not started.*Only the operator/u,
+      ) as string,
     });
   });
 
@@ -2195,6 +2197,27 @@ describe("CodingToolFacade", () => {
       expect(JSON.stringify(result)).not.toContain("PRIVATE_");
     },
   );
+
+  it("counts a proven sharing lock separately without forwarding its path", async () => {
+    const ports = facade();
+    const outcomes: CodingToolEditOutcome[] = [];
+    const windowsSharingPath = "src/PRIVATE_path.ts";
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_WRITE_NOT_APPLIED",
+        windowsSharingPath,
+      }),
+    );
+    const result = await createCodingToolFacade(ports, {
+      observeEditOutcome: (outcome) => void outcomes.push(outcome),
+    }).execute({ body: requestBody({ action: "edit", changeset }), capability });
+    expect(outcomes).toEqual([
+      { kind: "refused", reasonCode: "EDIT_WRITE_NOT_APPLIED", confirmedSharingLock: true },
+    ]);
+    expect(codingToolEditPresentation(result).affectedRelativePath).toBe(windowsSharingPath);
+    expect(JSON.stringify(result)).not.toContain(windowsSharingPath);
+  });
 
   it("names a pending Windows cleanup file only in authenticated Workbench presentation", async () => {
     const ports = facade();

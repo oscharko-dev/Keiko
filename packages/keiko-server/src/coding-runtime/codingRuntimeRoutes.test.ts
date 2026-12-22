@@ -1908,12 +1908,12 @@ describe("coding runtime routes", () => {
     for (const [query, status] of [
       ["", 200],
       ["&opened=false", 400],
-      ["&opened=true&opened=true", 400],
+      ["&opened=1&opened=1", 400],
     ] as const) {
       expect((await read(query)).status).toBe(status);
       expect(host.refusal).toBe("refused-earlier");
     }
-    expect((await read("&opened=true")).status).toBe(200);
+    expect((await read("&opened=1")).status).toBe(200);
     expect(host.refusal).toBeUndefined();
   });
 
@@ -2345,6 +2345,24 @@ describe("coding runtime routes", () => {
         body: { error: { code: "CODING_RUNTIME_INVALID_INTENT" } },
       });
     }
+  });
+
+  it("kicks off the shared supervisor check only on a Workbench open", async () => {
+    const warm = vi.fn();
+    const deps = runtime({
+      codingRuntimeHostQualified: true,
+      codingRuntimeWarmWindowsSupervisor: warm,
+    });
+    const path = "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist";
+    await expect(handleCodingRuntimeReadiness(context("", {}, path), deps)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(warm).not.toHaveBeenCalled();
+    const opening = context("", {}, path + "&opened=1", undefined, "workbench-open");
+    await expect(handleCodingRuntimeReadiness(opening, deps)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(warm).toHaveBeenCalledExactlyOnceWith("workbench-open");
   });
 
   it("reports the runtime unavailable when lifecycle collaborators exist without a qualified host", async () => {

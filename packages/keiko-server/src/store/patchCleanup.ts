@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ApplyDeps } from "@oscharko-dev/keiko-tools";
-import { withImmediateTransaction } from "./transaction.js";
+import { afterCommit, withImmediateTransaction } from "./transaction.js";
 
 type Store = NonNullable<ApplyDeps["cleanupStore"]>;
 type Receipt = ReturnType<Store["pending"]>[number];
@@ -122,7 +122,12 @@ function windowsJournal(db: DatabaseSync): Journal {
       const outcome = withImmediateTransaction(db, () => {
         requireReserved(db, records);
         try {
-          publish();
+          publish((effect): void => {
+            afterCommit(db, () => {
+              // Publication is durable. Reacquire the same cleanup claim before unlinking.
+              withImmediateTransaction(db, effect);
+            });
+          });
           return { ok: true } as const;
         } catch (error) {
           return { ok: false, error } as const;

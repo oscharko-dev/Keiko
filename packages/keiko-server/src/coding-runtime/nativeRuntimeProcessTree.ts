@@ -317,21 +317,28 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     } catch (error) {
       if (signal.aborted) return "cancelled";
       if (!(error instanceof AbortDeadlineRaceError)) throw error;
-      return this.responseBytes.length === 0 ? "probe-timeout" : "probe-mismatch";
+      return "probe-timeout";
     }
+  }
+
+  public windowsStartEndedWithoutProof(): boolean {
+    return this.helperExited && !this.launched && this.refusal === undefined;
   }
 
   public windowsStartupUnconfirmed(): boolean {
     return this.windowsUnconfirmed;
   }
 
-  public async closeUnconfirmedWindowsStart(): Promise<boolean> {
+  public async terminateUnconfirmedWindowsStart(deadlineAtMs: number): Promise<void> {
     this.windowsUnconfirmed = true;
-    // EOF gives the verified protocol a chance to end its own job. No signal is sent to the
-    // process handle or its descendants while the process has no bound launch receipt.
-    if (!this.child.controlInput.destroyed) this.child.controlInput.end();
-    if (!this.child.stdin.destroyed) this.child.stdin.end();
-    return (await this.waitForNativeProof(CONTROL_DRAIN_GRACE_MS)) && this.launched;
+    // The released supervisor reads the private control pipe after its folder grants.
+    // Keep it open: EOF is an invalid opcode to that supervisor and cannot earn REAPED.
+    if (!this.ended && !this.writerFailed && this.refusal === undefined && !this.pendingReap) {
+      this.lastWriteAt = performance.now();
+      writeControlPacket(this.child.controlInput, 3, this.closeWriter);
+    }
+    const grace = Math.max(CONTROL_DRAIN_GRACE_MS, Math.ceil(deadlineAtMs - performance.now()));
+    await this.waitForNativeProof(grace);
   }
 
   public sendControl(kind: 2 | 3): void {

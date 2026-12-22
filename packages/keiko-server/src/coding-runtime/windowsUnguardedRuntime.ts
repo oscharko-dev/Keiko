@@ -3,6 +3,7 @@ import {
   rememberWindowsProgramRefusal,
   type WindowsLaunchProbeOutcome,
   type WindowsProbeSource,
+  type WindowsProbeTrigger,
 } from "./windowsProgramProbe.js";
 import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
 import type { HelperUnavailable } from "./windowsHelperAvailability.js";
@@ -49,12 +50,14 @@ export type RuntimeTreeIsolation = typeof PROCESS_GUARD_UNAVAILABLE;
 
 export type HelperLaunchProbeOutcome = WindowsLaunchProbeOutcome;
 export type HelperProbeSource = WindowsProbeSource;
-export { rememberWindowsProgramRefusal as rememberWindowsHelperCreationRefusal };
+export { rememberWindowsProgramRefusal };
 
 export type HelperLaunchProbe = (
   helperPath: string,
   signal: AbortSignal,
   source?: HelperProbeSource,
+  trigger?: WindowsProbeTrigger,
+  correlationId?: string,
 ) => Promise<HelperLaunchProbeOutcome>;
 
 const HELPER_PROBE_ANSWER = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
@@ -66,11 +69,23 @@ const ROOT_EXIT_GRACE_MS = 5_000;
 // Bound only the extra observation on escalation, within the existing force window.
 const FORCE_OBSERVATION_MS = 1_000;
 
-export const probeWindowsHelperLaunch: HelperLaunchProbe = (path, signal, source) =>
+export const probeWindowsHelperLaunch: HelperLaunchProbe = (
+  path,
+  signal,
+  source,
+  trigger,
+  correlationId,
+) =>
   probeWindowsProgram(
-    { spawn: () => spawnProbe(path), expected: HELPER_PROBE_REPLIES },
+    {
+      spawn: () => spawnProbe(path),
+      expected: HELPER_PROBE_REPLIES,
+      copyPath: path,
+      correlationId,
+    },
     signal,
     source,
+    trigger,
   );
 
 function spawnProbe(helperPath: string): ChildProcessWithoutNullStreams {
@@ -100,7 +115,11 @@ export function isCreationRefusal(
 export function recordProcessGuardUnavailable(
   sink: ServerLogSink,
   runId: string,
-  reason: Exclude<HelperLaunchProbeOutcome, "started"> | HelperUnavailable | "stopped-before-start",
+  reason:
+    | Exclude<HelperLaunchProbeOutcome, "started">
+    | HelperUnavailable
+    | "stopped-before-start"
+    | "probe-timeout",
 ): void {
   sink.write(
     activityLogEvent(

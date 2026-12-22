@@ -261,8 +261,6 @@ const READER_UNAVAILABLE = {
   missing: "ReaderMissing",
   "policy-refused": "ReaderPolicyRefused",
   "launch-refused": "ReaderLaunchRefused",
-  "spawn-refused": "ReaderProbeLaunchRefused",
-  "probe-timeout": "ReaderProbeSilent",
   "probe-mismatch": "ReaderProbeWrongReply",
   "probe-silent-exit": "ReaderProbeNoReply",
 } as const;
@@ -1073,7 +1071,11 @@ async function readerStartRefusal(
     return undefined;
   try {
     const verdict = await factory.probeWindowsStart?.(verified, signal);
-    return verdict === "started" ? undefined : verdict;
+    return verdict === "started"
+      ? undefined
+      : verdict === "probe-waiting" || verdict === "spawn-refused"
+        ? "probe-failed"
+        : verdict;
   } catch {
     // A probe error gives no proof of application control. Keep the read closed.
     return "probe-failed";

@@ -1,5 +1,4 @@
 import {
-  WINDOWS_PROGRAM_START_MS,
   windowsCreationUnavailable,
   windowsHostResourcesExhausted,
 } from "@oscharko-dev/keiko-security";
@@ -9,6 +8,7 @@ import {
   type HelperUnavailable,
 } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
+import { releaseAfterWindowsProbe } from "./windowsProgramProbe.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -111,7 +111,7 @@ import {
 
 import {
   probeWindowsHelperLaunch,
-  rememberWindowsHelperCreationRefusal,
+  rememberWindowsProgramRefusal,
   isCreationRefusal,
   recordProcessGuardUnavailable,
   windowsUnguardedProcessHost,
@@ -141,6 +141,8 @@ export type NativeRuntimeHelperSpawn = (
   args: readonly string[],
   options: NativeRuntimeHelperSpawnOptions,
 ) => NativeRuntimeHelperProcess;
+
+export const WINDOWS_SUPERVISOR_LAUNCH_MS = 120_000;
 
 export interface NativeRuntimeProcessBackendOptions {
   readonly useWindowsRelayConfinement?: boolean;
@@ -253,6 +255,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         copy.path,
         admission.signal,
         copy.source,
+        "use",
+        request.runId,
       );
       admission.signal.throwIfAborted();
       if (outcome !== "started") {
@@ -281,7 +285,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     prepared: PreparedNativeHelper,
     admission: RuntimeSpawnAdmission,
   ): Promise<RuntimeProcessTree> {
-    const deadlineAtMs = performance.now() + WINDOWS_PROGRAM_START_MS;
+    const deadlineAtMs = performance.now() + WINDOWS_SUPERVISOR_LAUNCH_MS;
     let tree: RuntimeProcessTree;
     try {
       tree = this.spawnConfined(request, sandbox, prepared);
@@ -289,7 +293,6 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       if (!(error instanceof HelperNotCreated)) throw error;
       const failure = await error.creationError;
       if (!windowsCreationUnavailable(failure, "no-pid")) throw failure;
-      if (prepared.copy !== undefined) rememberWindowsHelperCreationRefusal(prepared.copy.source);
       return this.unguardedFallback(request, "spawn-refused", admission);
     }
     // Existing injected protocol fixtures drive the tree directly. The real Node spawn
@@ -313,13 +316,16 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   ): Promise<RuntimeProcessTree> {
     const verdict = await native.awaitWindowsLaunch(deadlineAtMs, admission.signal);
     if (verdict === "identified") return native;
-    const reaped = await native.closeUnconfirmedWindowsStart();
+    await native.terminateUnconfirmedWindowsStart(deadlineAtMs);
     if (verdict === "cancelled" || admission.signal.aborted) return native;
     recordWindowsStartupRefusal(this.options.activityLog, request.runId, verdict);
-    if (!reaped) return native;
-    if (prepared.copy !== undefined)
-      rememberWindowsHelperCreationRefusal(prepared.copy.source, verdict);
-    return this.unguardedFallback(request, verdict, admission);
+    if (
+      prepared.copy !== undefined &&
+      native.windowsStartEndedWithoutProof() &&
+      verdict !== "probe-timeout"
+    )
+      rememberWindowsProgramRefusal(prepared.copy.source, verdict);
+    return native;
   }
 
   // #4931 (ADR-0043 D21): application control that blocks the supervisor copy must not block the
@@ -327,7 +333,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   // Keiko's own controls, and the run's evidence and the Activity Log name the missing guard.
   private unguardedFallback(
     request: RuntimeSupervisorLaunchRequest,
-    outcome: Exclude<Awaited<ReturnType<HelperLaunchProbe>>, "started"> | HelperUnavailable,
+    outcome: Parameters<typeof recordProcessGuardUnavailable>[2],
     admission: RuntimeSpawnAdmission,
   ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
@@ -1279,6 +1285,17 @@ export function discardVerifiedHelperCopy(
     readonly operation: string;
     readonly source: string;
     /** The run that owns the helper; a status read outside a run has none and gets its own id. */
+    readonly correlationId?: string | undefined;
+  },
+): Promise<void> {
+  return releaseAfterWindowsProbe(copy.path, () => cleanupWithDiagnostic(copy, failure));
+}
+
+function cleanupWithDiagnostic(
+  copy: VerifiedHelperExecutionCopy,
+  failure: {
+    readonly operation: string;
+    readonly source: string;
     readonly correlationId?: string | undefined;
   },
 ): Promise<void> {

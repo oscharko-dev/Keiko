@@ -306,7 +306,12 @@ function sharingCause(value: Record<string, unknown>): EditRefusalCause | undefi
 
 function writeRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
   const sharing = sharingCause(value);
-  if (sharing !== undefined || value.reasonCode !== "EDIT_WRITE_NOT_APPLIED") return sharing;
+  if (sharing !== undefined) return sharing;
+  if (
+    value.reasonCode !== "EDIT_WRITE_NOT_APPLIED" &&
+    value.reasonCode !== "EDIT_ROLLBACK_INCOMPLETE"
+  )
+    return undefined;
   const name = patchCleanupPresentationName(value.affectedRelativePath);
   return name === undefined ? undefined : { affectedRelativePath: name };
 }

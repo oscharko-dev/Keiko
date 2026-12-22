@@ -907,6 +907,31 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
     expect(f.outcomes).toEqual([]);
   });
 
+  it("reports a staging write failure as not applied and keeps the original bytes", async () => {
+    const f = await setup("folder", "supervised-coding");
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const open = fs.openSync;
+    const failure = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+      if (typeof path === "string" && path.includes(".keiko-write."))
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      return open(path, flags, mode);
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(await f.edit(forms.replace[0])).toMatchObject({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code: "EDIT_WRITE_NOT_APPLIED" }],
+      });
+      expectUnchanged(f.root);
+      expect(fs.readdirSync(join(f.root, "src")).sort()).toEqual(["a.ts", "b.ts"]);
+      expect(f.outcomes).toEqual([{ kind: "refused", reasonCode: "EDIT_WRITE_NOT_APPLIED" }]);
+    } finally {
+      failure.mockRestore();
+      platform.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
+
   it("can finish an admitted Git checkout edit after its selection is cleared", async () => {
     const f = await setup("git", "supervised-coding");
     f.clearSelection();

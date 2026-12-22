@@ -527,10 +527,11 @@ function returnedEditReason(
 
 function bodyFreeEditRefusalCause(
   cause: EditRefusalCause | undefined,
-): Pick<EditRefusalCause, "prepareCause" | "readReason"> {
+): Omit<Extract<CodingToolEditOutcome, { kind: "refused" }>, "kind" | "reasonCode"> {
   return {
     ...(cause?.prepareCause === undefined ? {} : { prepareCause: cause.prepareCause }),
     ...(cause?.readReason === undefined ? {} : { readReason: cause.readReason }),
+    ...(cause?.windowsSharingPath === undefined ? {} : { confirmedSharingLock: true }),
   };
 }
 
@@ -1412,7 +1413,7 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
     "verification-plan-changed":
       "The project changed after the person approved this verification, so the commands it would run are no longer the ones they saw, and nothing ran. Call the same verifier again so the person can approve the current commands; do not work around it or run the check another way.",
     WORKSPACE_TRUST_REQUIRED:
-      "Package scripts in this workspace may not run yet: either the repository's scripts were never allowed, or this run changed package.json and the operator has to allow the rewritten scripts. Only the operator can allow them, in the Coding Workbench header. Report this blocker, do not retry verification until it has been allowed, and never run the scripts another way.",
+      "Package scripts in this workspace may not run yet: either the repository's scripts were never allowed, or this run changed package.json and the operator has to allow the rewritten scripts. The check that needs approval has not started. Only the operator can allow them, in the Coding Workbench header. Report this blocker, do not retry verification until it has been allowed, and never run the scripts another way.",
     // F74 (Coding Workbench run 24): a verifier with nothing to run answered a bare code, and the
     // model picked another verifier at once without knowing why. A run cancelled after a passing
     // step still checked something, so the guidance claims no more than the named steps (PR #3452).

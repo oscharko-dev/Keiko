@@ -943,6 +943,8 @@ function workbenchStepProbe(
         copy.path,
         signal,
         copy.source,
+        "use",
+        correlationId,
       );
     } finally {
       await discardCopy(copy, correlationId);

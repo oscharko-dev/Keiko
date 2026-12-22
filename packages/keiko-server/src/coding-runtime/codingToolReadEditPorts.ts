@@ -2025,6 +2025,7 @@ async function executeServerPreparedEdit(
     return completedEdit(deps, correlationId, completion, evidence);
   discardMutationLease(deps, input.leaseRequest);
   return editRefused(deps, correlationId, serverEditFailure(result, input.signal), {
+    ...editAffectedPath(editCause(result)),
     windowsSharingPath: editCause(result)?.windowsSharingPath,
     ...(result.message === undefined ? {} : { message: result.message }),
     ...evidence,
@@ -2068,8 +2069,13 @@ async function completedEdit(
 ): Promise<EditOutcome> {
   if (completion === undefined) return { status: "completed" };
   const outcome = await completion;
-  const state = typeof outcome === "object" ? "failed" : outcome;
   const code = typeof outcome === "object" ? outcome.refused : undefined;
+  const state =
+    typeof outcome !== "object"
+      ? outcome
+      : code === "EDIT_ROLLBACK_INCOMPLETE"
+        ? "rollback-incomplete"
+        : "failed";
   writeEditEvidence(deps, correlationId, (sink): void => {
     sink.write(
       activityLogEvent(
@@ -2091,8 +2097,16 @@ async function completedEdit(
     ? { status: "completed" }
     : editRefused(deps, correlationId, code ?? SETTLED_EDIT_REFUSALS[state], {
         ...evidence,
+        ...editAffectedPath(typeof outcome === "object" ? outcome : undefined),
         windowsSharingPath: typeof outcome === "object" ? outcome.windowsSharingPath : undefined,
       });
+}
+
+function editAffectedPath(cause: { readonly affectedRelativePath?: string } | undefined): {
+  readonly affectedRelativePath?: string;
+} {
+  const path = cause?.affectedRelativePath;
+  return path === undefined ? {} : { affectedRelativePath: path };
 }
 
 interface EditRefusalDetail extends Partial<EditFormEvidence> {
@@ -2206,12 +2220,13 @@ function editFailureReasonCode(
 // the model and the Activity Log records only the closed refusal code.
 function editFailureDetail(
   result: Awaited<ReturnType<EditorAgentActionClient["action"]>>,
-): Pick<EditRefusalDetail, "message" | "windowsSharingPath"> {
+): Pick<EditRefusalDetail, "message" | "windowsSharingPath" | "affectedRelativePath"> {
   if (!result.ok) return {};
   const outcome = result.value.result;
   const message = outcome.conflict?.message ?? outcome.failure?.message;
   return {
     ...(message === undefined ? {} : { message }),
+    ...editAffectedPath(editCause(outcome)),
     windowsSharingPath: editCause(outcome)?.windowsSharingPath,
   };
 }

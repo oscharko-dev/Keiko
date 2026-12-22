@@ -50,6 +50,7 @@ import {
   type OpenCodeToolProfile,
 } from "../coding-runtime/opencodeToolSchemas.js";
 import type { OpenCodeOptionalToolName } from "../coding-runtime/opencodeLaunchProfile.js";
+import { WORKSPACE_READ_CLEANUP_PENDING } from "../coding-runtime/codingToolGovernedDelegate.js";
 import { WORKSPACE_DISCOVERY_REFUSAL_CODES } from "../coding-runtime/codingToolReadEditPorts.js";
 import { COMMAND_RUN_MAX_DURATION_MS } from "../command-wall-time.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -679,6 +680,7 @@ const HANDLER_REFUSALS: ReadonlyMap<string, HandlerRefusal> = new Map<string, Ha
   ["EDIT_CANCELLED_ROLLED_BACK", ["cancelled", "explicit-cancellation"]],
   ["workspace-read-denied", ["denied", "workspace-denied"]],
   ["workspace-read-not-found", ["invalid", "invalid-arguments"]],
+  [WORKSPACE_READ_CLEANUP_PENDING, ["busy", "invocation-in-flight"]],
   ["workspace-read-not-text", ["invalid", "invalid-arguments"]],
   ["workspace-read-too-large", ["invalid", "invalid-arguments"]],
   // A discovery refused for the model's own request: a path outside the run, invalid arguments, or

@@ -59,6 +59,7 @@ import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/m
 import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
 import {
+  VerificationRunnerError,
   StepNodePinMismatchError,
   StepNodeStartUnavailableError,
 } from "./verificationRunnerErrors.js";
@@ -101,6 +102,7 @@ const VERIFICATION_WORKSPACE_OPERATION = defineActivityLogOperation({
         "runtime-target",
         "windows-workbench-host",
         "probe-failed",
+        "probe-waiting",
         "probe-timeout",
         "probe-mismatch",
         "probe-silent-exit",
@@ -132,6 +134,7 @@ function workspaceAdmission(
     | "runtime-target"
     | "windows-workbench-host"
     | "probe-failed"
+    | "probe-waiting"
     | "probe-timeout"
     | "probe-mismatch"
     | "probe-silent-exit",
@@ -534,6 +537,7 @@ export interface ExecuteVerificationArgs {
   readonly isolation?: TimedNetworkIsolationProbe | undefined;
   // Server-bound Workbench authority. Absence preserves strict verification for all other callers.
   readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   // Hermetic test seam: the file and pin ports of the private step Node.js copy.
   readonly stepNodeCopy?: StepNodeCopyPorts | undefined;
@@ -862,8 +866,14 @@ async function workbenchBackend(
   args.signal.throwIfAborted();
   if (outcome === undefined) return "none";
   if (outcome === "started") return "probed";
-  // An indeterminate transport failure still cannot authorize a different execution path.
-  // Exit without identification, wrong output and a silent deadline are exact start verdicts.
+  if (outcome === "probe-waiting") {
+    workspaceAdmission(args, outcome);
+    throw new VerificationRunnerError(
+      "VERIFICATION_RUNNER_UNAVAILABLE",
+      "Keiko is still checking the Windows program that protects project checks. Nothing ran. Try again when the check is ready.",
+    );
+  }
+  // An indeterminate failure cannot authorize the host path.
   if (outcome === "probe-failed") {
     workspaceAdmission(args, outcome);
     return "isolated";
@@ -1046,6 +1056,7 @@ async function privateStepNodeFor(
     args.signal.throwIfAborted();
   }
   if (node.outcome === "start-unavailable") {
+    await disposeStepNode(args, node);
     const failure = new StepNodeStartUnavailableError();
     emitServerDiagnostic(
       args.diagnostics,
@@ -1124,10 +1135,12 @@ function windowsExecutionFields(
 function lateWorkbenchPolicy(run: StepNodeRun): Partial<VerificationDeps> {
   const admit = run.args.windowsWorkbenchHost;
   if (!run.stepNode.supervisor || !admit) return {};
-  if (run.workbench === "isolated") return { windowsWorkbenchNarrow: admit };
+  const narrow = run.args.windowsWorkbenchNarrow;
+  if (run.workbench === "isolated") return { windowsWorkbenchNarrow: narrow };
   if (run.workbench !== "probed") return {};
   return {
     platform: currentPlatform(),
+    windowsWorkbenchNarrow: narrow,
     windowsWorkbenchFallback: {
       admit,
       select: (reason): void => {

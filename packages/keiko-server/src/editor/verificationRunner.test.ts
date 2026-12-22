@@ -1497,7 +1497,7 @@ describe("targeted Workbench tests on the Windows host", () => {
       isWorktreeTrustedByHumanGrant: () => granted,
     });
     const check = (): ReturnType<typeof manager.scriptTrustFor> =>
-      manager.scriptTrustFor(worktree, "autonomous-delivery", "targeted-host");
+      manager.scriptTrustFor(worktree, "autonomous-delivery", "host");
     expect(manager.scriptTrustFor(worktree, "autonomous-delivery")?.trusted).toBe(true);
     expect(check()).toEqual({ trusted: false, refusal: "worktree-manifest-drift" });
     granted = true;

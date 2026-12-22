@@ -1561,9 +1561,10 @@ records `coding-runtime.workspace-read` and the source `secure-workspace-text-re
 `ReaderMissing` or `ReaderPolicyRefused` is the discovery decision. On Windows, `ReaderMissing`
 can also record a confirmed missing executable after discovery. `ReaderLaunchRefused` means
 the operating system refused to create the macOS reader and point-of-use verification still passed.
-On Windows, `ReaderProbeLaunchRefused`, `ReaderProbeNoReply`, `ReaderProbeWrongReply`, and
-`ReaderProbeSilent` describe the remembered verdict of the probe that sends no file request.
-An interruption after a real file request keeps the read on the native path.
+On Windows, `ReaderProbeNoReply` and `ReaderProbeWrongReply` describe the definite verdict
+of the probe that sends no file request. The shared start check records `WAITING` at its foreground
+deadline, `READY` after a valid answer, and a body-free exit code for an unrecognized program.
+Waiting and transport failures leave the native read's protection in place.
 The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt. The governed
 read records its own result after revalidating the live run. Neither reports the
 file contents, path or operating system error text.
