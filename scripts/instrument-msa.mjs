@@ -3,10 +3,9 @@
 //
 //   node scripts/instrument-msa.mjs stability-power [--repeats 3] [--nights 7]
 //   node scripts/instrument-msa.mjs perf-coding-runtime [--draws 5000] [--seed 4858]
-//   node scripts/instrument-msa.mjs process-control
 //
 // An instrument is only worth its verdict if it can tell a good tree from a bad one. This tool
-// answers that question for three instruments without re-running them, from their own production
+// answers that question for two instruments without re-running them, from their own production
 // rules and committed data:
 //
 //   - stability-power: how likely the nightly shuffle run (scripts/report-unstable-tests.mjs) is to
@@ -16,8 +15,6 @@
 //     p95 budget, estimated by resampling the committed calibration samples and applying the
 //     production nearest-rank percentile. A high share means the budget sits inside the
 //     measurement's own repeatability: the gate would fail a build that did not change.
-//   - process-control: how many merges or runs pass until the control charts signal, at the accepted
-//     rate (a false alarm) and at higher ones, and whether they signal on the recorded history.
 //
 // Output is a Markdown table on stdout. The tool reports; it never judges a tree (ADR-0156).
 
@@ -28,14 +25,11 @@ import { fileURLToPath } from "node:url";
 import { computeD12NearestRankPercentile } from "./check-perf-evidence.mjs";
 import { CODING_PERFORMANCE_METRICS } from "./coding-runtime-performance-evidence.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
-import { runLength, walkCusum } from "./lib/process-control-charts.mjs";
-import { PLAN_PATH } from "./lib/process-control-plan.mjs";
 import { classify } from "./report-unstable-tests.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CALIBRATION = "docs/release/2952-coding-runtime-calibration.json";
 const BUDGET = "scripts/coding-runtime-performance-budget.json";
-export const PROCESS_HISTORY = "docs/qa/instruments/msa/process-control-history.json";
 export const STABILITY_FAILURE_RATES = Object.freeze([0.01, 0.02, 0.05, 0.1, 0.2, 0.5]);
 
 function probability(value, label) {
@@ -161,74 +155,6 @@ export function formatCodingRuntimeRepeatability(rows) {
   return lines.join("\n");
 }
 
-/** The accepted rate, the midpoint, the rate to detect and one beyond it. */
-function studiedRates({ accepted, detect }) {
-  return [accepted, (accepted + detect) / 2, detect, detect + (detect - accepted) / 2];
-}
-
-/** Opportunities until each chart signals, from an empty account and right after a gate change. */
-export function processControlPower(plan) {
-  return plan.characteristics.flatMap((characteristic) =>
-    studiedRates(characteristic).map((rate) => ({
-      title: characteristic.title,
-      rate,
-      steady: runLength(characteristic, rate),
-      afterChange: runLength(characteristic, rate, { start: characteristic.limit / 2 }),
-    })),
-  );
-}
-
-const HISTORY_EVENTS = {
-  "escaped-defects": ({ merges }) => [...merges].map(Number),
-  "red-pull-request-runs": ({ runs }) => [...runs].map((letter) => (letter === "r" ? 1 : 0)),
-  "unstable-tests": ({ recovered }) => [...recovered].map((letter) => (letter === "u" ? 1 : 0)),
-};
-
-/** Each recorded period walked from an empty account by the production chart. */
-export function replayHistory(plan, history) {
-  return plan.characteristics.flatMap((characteristic) =>
-    history.periods.map((period) => {
-      const counts = HISTORY_EVENTS[characteristic.id](period);
-      const { points } = walkCusum(
-        characteristic,
-        counts.map((count, index) => ({
-          at: new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString(),
-          label: String(index + 1),
-          events: Array.from({ length: count }, () => "event"),
-        })),
-      );
-      const first = points.findIndex(({ value }) => value >= characteristic.limit);
-      return {
-        title: characteristic.title,
-        period: period.id,
-        opportunities: counts.length,
-        events: counts.reduce((sum, count) => sum + count, 0),
-        signalAfter: first === -1 ? null : first + 1,
-      };
-    }),
-  );
-}
-
-export function formatProcessControl(power, replay) {
-  const spread = ({ mean, median, p90 }) =>
-    `${mean.toFixed(0)} / ${String(median ?? "-")} / ${String(p90 ?? "-")}`;
-  return [
-    "| Chart | Event rate | Signals after (mean / median / 90 %) | Right after a gate change |",
-    "| --- | --- | --- | --- |",
-    ...power.map(
-      (row) =>
-        `| ${row.title} | ${row.rate.toFixed(2)} | ${spread(row.steady)} | ${spread(row.afterChange)} |`,
-    ),
-    "",
-    "| Chart | Recorded period | Events | First signal after |",
-    "| --- | --- | --- | --- |",
-    ...replay.map(
-      (row) =>
-        `| ${row.title} | ${row.period} | ${String(row.events)} in ${String(row.opportunities)} | ${row.signalAfter === null ? "none" : String(row.signalAfter)} |`,
-    ),
-  ].join("\n");
-}
-
 function options(argv, defaults) {
   const values = { ...defaults };
   for (let index = 0; index < argv.length; index += 2) {
@@ -260,15 +186,7 @@ export function runStudy(argv, root = ROOT) {
     });
     return formatCodingRuntimeRepeatability(rows);
   }
-  if (study === "process-control") {
-    options(rest, {});
-    const plan = readJson(root, PLAN_PATH);
-    return formatProcessControl(
-      processControlPower(plan),
-      replayHistory(plan, readJson(root, PROCESS_HISTORY)),
-    );
-  }
-  throw new TypeError("study must be stability-power, perf-coding-runtime or process-control");
+  throw new TypeError("study must be stability-power or perf-coding-runtime");
 }
 
 export function cli(

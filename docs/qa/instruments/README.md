@@ -16,9 +16,6 @@ node scripts/check-instrument-register.mjs --release --today 2026-12-18   # also
 node scripts/instrument-msa.mjs stability-power --nights 30        # reproduce a study
 ```
 
-The delivery process itself is judged by [`../process-control.md`](../process-control.md); its plan,
-[`process-control.json`](process-control.json), holds the accepted rates, limits and gate changes.
-
 The register is validated on every pull request by
 `scripts/__tests__/check-instrument-register.test.mjs`. The `--release` mode is not wired into any workflow yet:
 today it exits 1 by design, because the release-critical performance instruments are still

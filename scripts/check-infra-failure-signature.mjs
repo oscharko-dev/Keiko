@@ -84,12 +84,7 @@ export const RERUN_ELIGIBLE_WORKFLOW_PATHS = new Set([
 // nothing but a macOS job without a runner and this aggregate). Once it executed a step it never makes
 // a run eligible by itself: at least one other job must have failed, and all of those must carry the
 // signature. The re-run executes it again.
-// The nightly full control calls ci.yml, so its aggregate carries the caller's name. That lane is never
-// re-run from here; the process control asks whether its red night judged anything.
-const AGGREGATE_JOB_NAMES = new Map([
-  [".github/workflows/ci.yml", new Set(["ci"])],
-  [".github/workflows/nightly-test-control.yml", new Set(["Nightly full control / ci"])],
-]);
+const AGGREGATE_JOB_NAMES = new Map([[".github/workflows/ci.yml", new Set(["ci"])]]);
 
 // The bound per run: the original attempt and at most two more. GitHub can leave the same macOS job
 // without a runner twice in a row (run 50886421679, 2026-12-21), and a person's re-run counts as an
@@ -361,7 +356,7 @@ function requestFor(io) {
 // even where their ids currently coincide. Follow GitHub's own pointer - the `check_run_url` the jobs
 // payload carries - instead of assuming the two ids are interchangeable. A job whose pointer is
 // present but unusable yields no annotations at all, which classifies genuine: fail closed.
-export function checkRunIdOf(job) {
+function checkRunIdOf(job) {
   if (typeof job.check_run_url === "string") return CHECK_RUN_URL.exec(job.check_run_url)?.[1];
   return String(job.id);
 }

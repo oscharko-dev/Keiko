@@ -8,9 +8,7 @@ name: E2E Extended
 
 on:
   schedule:
-    # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
-    # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
-    - cron: "7 14 * * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
     inputs:
       code_task_real_binary:

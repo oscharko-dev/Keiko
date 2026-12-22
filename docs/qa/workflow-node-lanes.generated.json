@@ -48,7 +48,6 @@
     ".github/workflows/portable-assets.yml:secure-read-harness",
     ".github/workflows/portable-assets.yml:stage",
     ".github/workflows/portable-assets.yml:stage-npm-root",
-    ".github/workflows/process-control.yml:measure",
     ".github/workflows/release-advance.yml:advance",
     ".github/workflows/release-alignment.yml:alignment",
     ".github/workflows/release-candidate.yml:plan",

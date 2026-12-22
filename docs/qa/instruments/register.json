@@ -250,38 +250,6 @@
       }
     },
     {
-      "id": "process-control",
-      "title": "Statistical process control of the delivery",
-      "kind": "gate-family",
-      "repository": "oscharko-dev/Keiko",
-      "entryPoints": [
-        ".github/workflows/process-control.yml",
-        "scripts/report-process-control.mjs"
-      ],
-      "versionSource": "Commit of dev the workflow checked out, with docs/qa/instruments/process-control.json",
-      "releaseCritical": false,
-      "judgedByModel": false,
-      "status": "provisional",
-      "statusReason": "Accepted rates and limits were chosen on the replayed history; released after 40 merges judged on its own data.",
-      "trackingIssue": 4858,
-      "reference": {
-        "knownGood": "Merges of December 2026 after #4628 (9 escaped defects in 41), and seeded deliveries at the accepted rate",
-        "knownBad": "Merges before #4628 (37 escaped defects in 51), and seeded deliveries at the rate to detect",
-        "evidence": "scripts/__tests__/process-control-charts.test.mjs"
-      },
-      "msa": {
-        "repeatability": "Two complete measurements of one period gave identical accounts, rates and alarms",
-        "minimalDetectableEffect": "Doubled escaped defects (0.25 to 0.50 per merge) after 17 merges in the median, 41 in 90 % of cases; one false alarm in 185 merges",
-        "stability": null,
-        "agreement": null,
-        "evidence": "docs/qa/instruments/msa/2026-12-22-process-control.md"
-      },
-      "verification": {
-        "lastVerified": "2026-12-22",
-        "intervalDays": 90
-      }
-    },
-    {
       "id": "release-lab-tier1",
       "title": "All-round release lab, Tier 1: every catalogued journey against the installed artifact",
       "kind": "release-lab",
