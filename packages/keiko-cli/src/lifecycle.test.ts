@@ -1114,10 +1114,12 @@ describe("runLifecycleCli", () => {
         "$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)",
         "$null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action], [Diagnostics.Process]::GetCurrentProcess(), 'Kill'))",
         "}",
+        "$ErrorActionPreference = 'Stop'",
         "$keikoUrl = ''",
         "foreach ($line in $input) { $keikoUrl = $line; break }",
         "if ($keikoUrl -eq '') { exit 3 }",
         "Start-Process -FilePath $keikoUrl",
+        "exit 86",
       ].join("\n"),
     );
     expect(win.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);

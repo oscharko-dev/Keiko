@@ -179,6 +179,17 @@ describe.skipIf(process.platform === "win32")("a program whose child keeps the o
     20_000,
   );
 
+  it("keeps an answer that arrived while this process was too busy to read it", async () => {
+    const running = runWindowsProgramCommandAsync(
+      process.execPath,
+      ["-e", "process.stdout.write('ANSWER')"],
+      { ...options, timeout: 100 },
+      signal,
+    );
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_000);
+    await expect(running).resolves.toMatchObject({ stdout: "ANSWER" });
+  });
+
   it("ends at once when the caller cancels", async () => {
     const root = await mkdtemp(join(tmpdir(), "keiko-open-output-"));
     const ready = join(root, "ready");

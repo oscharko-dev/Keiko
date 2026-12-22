@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9f85b209fa30e5bfbf3ae35db972ebf217096ae876a6d8eb705c1d23c8d7a29f",
+    "catalogDigest": "3a148425e4e972144765aa8fc06b9d2b54ab0ca1ef9754a4d930f59a55fd6b43",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -59109,8 +59109,8 @@
         "failureClasses": ["windows-program-latency"],
         "proofIds": ["security.windows-program.run.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:267",
-        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:586"]
+        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:270",
+        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:589"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -146408,7 +146408,7 @@
     {
       "op": "security.windows-program.run",
       "category": "diagnostic",
-      "site": "packages/keiko-security/src/windows-powershell-program.ts:270",
+      "site": "packages/keiko-security/src/windows-powershell-program.ts:273",
       "package": "keiko-security"
     },
     {

@@ -216,7 +216,7 @@ turn every refusal into one answer: the update detection said "portable registra
 the portable coding runtime was silently not found. A folder that is not on a local disk and a
 check that could not be made are different facts for a person: the first is final for that folder,
 the second usually passes a moment later, and stays only while its cause does, for example
-application control that refuses Windows PowerShell altogether.
+application control that refuses Windows PowerShell altogether (asked again after a restart, see below).
 
 - Every refusal carries a closed verdict. `not-local`: the query ran to its answer and denied the
   folder, or the input can never be accepted. `unverifiable`: nothing was learned, because Windows
@@ -233,8 +233,9 @@ application control that refuses Windows PowerShell altogether.
   never a proof. A question whose program broke off after a marker, also after its first host had answered
   (D8), is a failed check, and a machine that had no memory or handles left stops the work.
 - A host that never answers is asked once. Each further start would show another message window or wait
-  for the whole limit again, so a Keiko process in which no host has answered yet starts no further one
-  after the first that did not: every later question fails at once, unanswered. Restarting Keiko asks
+  for the whole limit again, so once one did not answer, and as long as none has, the checks of a Keiko
+  process start no further one: every later question fails at once, unanswered. This covers the bounded
+  programs of this ADR; the browser opener and the file dialog run only when a person asks for them. Restarting Keiko asks
   again. A host that has answered once is asked every time, whatever a single run does, and a failure for
   want of memory or handles is not remembered.
 - The update detection answers with its own closed reason for each verdict

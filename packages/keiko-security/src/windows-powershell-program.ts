@@ -238,10 +238,13 @@ function startWindowsProgramCommand(
     };
     // A process the child started may hold its output open for as long as it lives, and `close` waits for
     // the pipes. Closing our ends as well leaves only the end of the child itself to wait for.
+    // One turn later, because output that has already arrived may not have been read yet.
     const abort = (): void => {
       kill();
-      child.stdout?.destroy();
-      child.stderr?.destroy();
+      setImmediate(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      });
     };
     const timer = setTimeout(() => {
       timedOut = true;
@@ -635,19 +638,19 @@ function runnerTimedOut(error: Error | undefined): boolean {
 // `constrained`: it answered in Constrained Language Mode. The mode belongs to the machine's policy, so
 // later programs skip the first question. Should the policy be lifted meanwhile, this process keeps
 // asking the constrained programs, whose answers are the stricter ones, until it ends.
-// `refused`: it never answered, and no other program is started. A host that answered once is never
-// `refused`: what fails afterwards is that one run.
+// `silent`: a program ended without an answer. Unless one has `answered`, before or meanwhile, no other
+// is started; otherwise the failure was that one run's.
 interface HostKnowledge {
   answered: boolean;
   constrained: boolean;
-  refused: boolean;
+  silent: boolean;
 }
 
 let knownHosts = new WeakMap<object, HostKnowledge>();
 
 function hostOf(runner: object): HostKnowledge {
   const key = runner === spawnSync ? runWindowsProgramCommandAsync : runner;
-  const known = knownHosts.get(key) ?? { answered: false, constrained: false, refused: false };
+  const known = knownHosts.get(key) ?? { answered: false, constrained: false, silent: false };
   knownHosts.set(key, known);
   return known;
 }
@@ -667,7 +670,7 @@ function hostIdentified(error: unknown): boolean {
 }
 
 function refuseKnownHost(run: Omit<BoundedPowerShellRun, "runner">, host: HostKnowledge): void {
-  if (!host.refused) return;
+  if (!host.silent || host.answered) return;
   const failure = new WindowsProgramNotRunError("refused-earlier");
   emitProgramRun(run.securityLogSink, run.program, "unavailable", 0, "unknown", failure);
   throw failure;
@@ -684,7 +687,7 @@ function concludeRun(
     return answer;
   } catch (error) {
     host.answered ||= hostIdentified(error);
-    host.refused = !host.answered && windowsHostNeverAnswered(error);
+    host.silent ||= windowsHostNeverAnswered(error);
     throw error;
   }
 }

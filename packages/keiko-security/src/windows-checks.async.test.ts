@@ -128,6 +128,28 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
     expect(await calls()).toEqual(["silent"]);
   });
 
+  it("keeps asking a host that answered while another program of it stayed silent", async () => {
+    // The first program answers only once the second one, started beside it, has ended silently.
+    const answers = `if (fs.existsSync(__dirname + "/first")) { fs.writeFileSync(__dirname + "/second", ""); process.exit(0); }
+fs.writeFileSync(__dirname + "/first", "");
+while (!fs.existsSync(__dirname + "/second")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+console.log("KEIKO_CONSTRAINED_LANGUAGE");`;
+    const script = join(root, "powershell.exe.cjs");
+    await writeFile(script, program(answers));
+    const slow = inspect(signal).catch((error: unknown) => error);
+    await vi.waitFor(
+      () => {
+        expect(existsSync(join(root, "first"))).toBe(true);
+      },
+      { timeout: 10_000 },
+    );
+    await expect(inspect(signal)).rejects.toMatchObject({ code: "host-ended" });
+    await writeFile(script, POWERSHELL);
+    await slow;
+    await expect(inspect(signal)).resolves.toMatchObject({ files: [{ kind: "facts" }] });
+  });
+
   it("asks for the permissions and the account", async () => {
     const { principal, files } = await inspect(signal);
     expect(principal).toEqual({ userSid: USER, tokenOwnerSid: USER });
