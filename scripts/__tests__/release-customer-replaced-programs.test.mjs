@@ -4,6 +4,7 @@ import { searchDefect, searchPlan } from "../testing/release-lab/customer-coding
 import {
   attemptsIn,
   countByProgram,
+  noticeDefect,
   openConsentDefect,
   refusedApprovalDefect,
   replacedVerdict,
@@ -38,15 +39,16 @@ describe("programs that protection software replaces", () => {
     ]);
   });
 
+  const done = { state: "succeeded", told: "{}" };
+  const coded = { ...done, verdict: "task-completed" };
+  const all = {
+    ...{ first: done, second: done, refused: done, found: done, later: done, window: done },
+    coding: [coded, coded, coded, coded, coded, coded],
+    maven: [done, done],
+    consent: done,
+  };
+
   it("names the first thing a person could not do", () => {
-    const done = { state: "succeeded", told: "{}" };
-    const coded = { ...done, verdict: "task-completed" };
-    const all = {
-      ...{ first: done, second: done, refused: done, found: done, later: done },
-      coding: [coded, coded, coded, coded, coded, coded],
-      maven: [done, done],
-      consent: done,
-    };
     expect(replacedVerdict(all)).toBe("works-without-programs");
     const failed = { state: "failed", told: "{}" };
     expect(replacedVerdict({ ...all, first: failed })).toBe("first-task-failed");
@@ -79,6 +81,38 @@ describe("programs that protection software replaces", () => {
     expect(replacedVerdict({ ...all, later: { ...done, state: "no-end" } })).toBe(
       "later-task-no-end",
     );
+  });
+
+  const NOT_NEEDED = { needed: false, shown: false, closable: false, gone: false };
+  const CLOSED = { needed: true, shown: true, closable: true, gone: true };
+  const QUIET = { ...NOT_NEEDED, needed: true };
+
+  it.each([
+    ["no window at all", [], undefined],
+    ["a guarded run without it", [NOT_NEEDED, NOT_NEEDED], undefined],
+    ["the first that needs it, then silence", [NOT_NEEDED, CLOSED, QUIET, QUIET], undefined],
+    ["a window that broke before the first", [undefined, CLOSED, undefined, QUIET], undefined],
+    ["none where one is needed", [QUIET], "notice-missing"],
+    ["one without a close icon", [{ ...CLOSED, closable: false }], "notice-not-closable"],
+    ["one that stays after the click", [{ ...CLOSED, gone: false }], "notice-stayed"],
+    ["one that returns with the next task", [CLOSED, QUIET, CLOSED], "notice-came-back"],
+    ["one for a guarded run", [{ ...CLOSED, needed: false }], "notice-without-a-reason"],
+  ])("judges the notice about a missing guard: %s", (_name, notices, defect) => {
+    expect(noticeDefect(notices)).toBe(defect);
+  });
+
+  it("expects the notice once before and once again after a restart", () => {
+    const [first, ...others] = all.coding;
+    const coding = [
+      { ...first, notice: CLOSED },
+      ...others.map((way) => ({ ...way, notice: QUIET })),
+    ];
+    const window = (notice) => ({ ...all, coding, window: { ...done, notice } });
+    expect(replacedVerdict(window(CLOSED))).toBe("works-without-programs");
+    expect(replacedVerdict(window(QUIET))).toBe("notice-missing");
+    const maven = [{ ...done, notice: CLOSED }, done];
+    expect(replacedVerdict({ ...window(CLOSED), maven })).toBe("notice-came-back");
+    expect(replacedVerdict({ ...all, window: { broke: "x" } })).toBe("window-after-restart-broke");
   });
 
   it("needs an answer to tell that a refused approval was kept", () => {

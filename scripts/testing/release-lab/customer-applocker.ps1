@@ -20,9 +20,9 @@ param(
     # so the caller sees a process and no error: it ends at once, after a person's click, or never.
     # 'closed-*' replaces only the process supervisor and ends as if a person closed a message after a
     # few seconds; the others replace all three unsigned programs. 'shell-*' replaces Windows PowerShell as well, 'runtime' only the signed coding runtime itself.
-    # 'tells-why' also writes a sentence to the error output; 'step-node' replaces only the Node.js of project checks.
+    # 'tells-why' also writes a sentence to the error output; 'step-node' replaces only the Node.js of project checks, and with '-open' until somebody closes it.
     # 'refused' leaves the refusal to AppLocker, 'nothing' is the same machine without protection.
-    [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
+    [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'step-node-open', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
     # JAVA_HOME names a copy below Program Files, as a software distribution installs it.
     [switch]$ManagedJava,
     # A measurement without Keiko's server: how long its two native programs need to answer, where the
@@ -47,7 +47,7 @@ $userName = 'KeikoCustomerLab'
 $imageOptions = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
 $interception = "$imageOptions\keiko-runtime-supervisor.exe"
 $replacedImages = if ($Replaced -eq 'runtime') { @('opencode.exe') }
-    elseif ($Replaced -eq 'step-node') { @('node.exe') }
+    elseif ($Replaced -like 'step-node*') { @('node.exe') }
     elseif ($Replaced -like 'closed-*') { @('keiko-runtime-supervisor.exe') }
     else { @('keiko-runtime-supervisor.exe', 'keiko-secure-workspace-read.exe', 'rg.exe') }
 if ($Replaced -like 'shell-*') { $replacedImages += 'powershell.exe' }
@@ -118,7 +118,8 @@ public static class MessageProgram {
 '@
     $seconds = @{
         'closed-with-0' = 5; 'closed-with-1' = 5; 'ends-at-once' = 0; 'waits-30' = 30; 'waits-120' = 120
-        'never-ends' = -1; 'shell-ends' = 0; 'shell-never-ends' = -1; 'runtime' = 0; 'tells-why' = 5; 'step-node' = 5
+        'never-ends' = -1; 'shell-ends' = 0; 'shell-never-ends' = -1; 'runtime' = 0; 'tells-why' = 5
+        'step-node' = 5; 'step-node-open' = -1
     }[$Replaced]
     $code = if ($Replaced -eq 'closed-with-1') { 1 } else { 0 }
     $says = if ($Replaced -eq 'tells-why') { 'tells' } else { 'quiet' }
@@ -127,11 +128,21 @@ public static class MessageProgram {
     # The sandbox of a guarded run may start the stand-in as well.
     & icacls.exe $attempts /grant '*S-1-15-2-1:(M)' '*S-1-15-2-2:(M)' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not share the list of starts' }
-    foreach ($image in $replacedImages) {
-        New-Item -Path "$imageOptions\$image" -Force | Out-Null
-        Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}" {3} {4}' -f $standIn, $seconds, $attempts, $code, $says)
+    $isStepNode = $Replaced -like 'step-node*'
+    # The proof that the person's own Node.js still works starts the stand-in, which must end for it.
+    Set-StandIn $standIn $(if ($isStepNode) { 0 } else { $seconds }) $attempts $code $says
+    if ($isStepNode) {
+        Set-PersonsNode $attempts
+        Set-StandIn $standIn $seconds $attempts $code $says
     }
-    if ($Replaced -eq 'step-node') { Set-PersonsNode $attempts }
+}
+
+function Set-StandIn([string]$Program, [int]$Seconds, [string]$Attempts, [int]$Code, [string]$Says) {
+    foreach ($image in $replacedImages) {
+        # Without -Force, because that would also remove the exempted path below an existing key.
+        if (!(Test-Path -LiteralPath "$imageOptions\$image")) { New-Item -Path "$imageOptions\$image" | Out-Null }
+        Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}" {3} {4}' -f $Program, $Seconds, $Attempts, $Code, $Says)
+    }
 }
 
 function Set-PersonsNode([string]$Attempts) {
@@ -454,7 +465,7 @@ try {
             Get-Content $attempts | ForEach-Object { Write-Host "stand-in $_" }
         }
         if (!(Get-Content $attempts)) { throw 'The stand-in never started, so nothing was replaced' }
-        if ($Replaced -eq 'step-node' -and !(Select-String -LiteralPath $attempts -SimpleMatch 'started step-node.exe' -Quiet)) { throw "Keiko's own Node.js was never tried, so nothing was replaced" }
+        if ($Replaced -like 'step-node*' -and !(Select-String -LiteralPath $attempts -SimpleMatch 'started step-node.exe' -Quiet)) { throw "Keiko's own Node.js was never tried, so nothing was replaced" }
         return
     }
     if ($WithoutPolicy) {

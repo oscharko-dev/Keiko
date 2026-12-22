@@ -20,7 +20,7 @@ const VIEWPORT = { width: 1600, height: 1300 };
 /**
  * Opens the window on a project, prepares the place of work through the same signed-in browser and
  * runs one task to its end. The person approves what they are asked and applies every change; `text`
- * is what the window shows them at the end.
+ * is what the window shows them at the end, `notice` what became of the notice about the run's guard.
  */
 export async function runInWindow(
   { port, pairingSecret },
@@ -56,12 +56,37 @@ export async function runInWindow(
     // What is still on its way into the window belongs to what the person sees at the end.
     await sleep(2_500);
     await picture("at-the-end.png");
-    return { runId, snapshot, text: await window.innerText().catch(() => "") };
+    const text = await window.innerText().catch(() => "");
+    const notice = await closeNotice(window);
+    if (notice.closable) await picture("notice-closed.png");
+    return { runId, snapshot, text, notice };
   } finally {
     // A run that is still going would refuse the next task, which then looks like Keiko's defect.
     await settle().catch(() => undefined);
     await browser.close();
   }
+}
+
+const NOTICE_MS = 5_000;
+
+/**
+ * The notice that a run works without its process guard: a person reads it and closes it. `gone` is
+ * whether it then left the window.
+ */
+async function closeNotice(window) {
+  const notice = window.getByTestId("coding-runtime-process-guard").first();
+  if (!(await notice.isVisible())) return { shown: false, closable: false, gone: false };
+  const close = notice.getByRole("button", { name: "Close notice", exact: true });
+  if (!(await close.isVisible())) return { shown: true, closable: false, gone: false };
+  await close.click({ timeout: NOTICE_MS });
+  const gone = await notice.waitFor({ state: "hidden", timeout: NOTICE_MS }).then(
+    () => true,
+    (error) => {
+      if (error.name !== "TimeoutError") throw error;
+      return false;
+    },
+  );
+  return { shown: true, closable: true, gone };
 }
 
 async function stopped(session, runId) {

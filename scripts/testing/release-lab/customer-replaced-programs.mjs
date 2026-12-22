@@ -204,7 +204,9 @@ async function runWay(context, session, way, { repository, text, plan, budgetMs 
     const shown = await runInWindow(context, { name, repository, prepare, task, budgetMs });
     reportWindow(name, shown.text);
     const { runId, snapshot } = shown;
-    return { root, planned, runId, state: snapshot.state, told: toldToPerson(snapshot) };
+    const notice = { needed: snapshot.processGuardUnavailable === true, ...shown.notice };
+    process.stdout.write(`${JSON.stringify({ window: name, notice })}\n`);
+    return { root, planned, runId, state: snapshot.state, told: toldToPerson(snapshot), notice };
   }
   await prepare(session);
   const person = trustWhenAsked(session, root);
@@ -219,12 +221,12 @@ async function codingTask(context, session, way) {
   const repository = createProject(context, `task-${way.name}`, addCodingProject);
   let plan;
   try {
-    const { root, runId, state, told } = await runWay(context, session, way, {
+    const { root, runId, state, told, notice } = await runWay(context, session, way, {
       ...{ repository, text: CODING_TASK, budgetMs: CODING_TASK_MS },
       plan: (folder) => (plan = codingTaskPlan(folder)),
     });
     reportEditPath(context, runId);
-    return { state, told, verdict: codingTaskVerdict(plan.results, root) };
+    return { state, told, notice, verdict: codingTaskVerdict(plan.results, root) };
   } finally {
     if (plan !== undefined) {
       process.stdout.write(`${plan.tools} tools: ${[...plan.offered].sort().join(" ")}\n`);
@@ -236,11 +238,46 @@ async function codingTask(context, session, way) {
 /** The tests of a Maven project, which the same machine runs without Keiko. */
 async function mavenTests(context, session, way) {
   const repository = createProject(context, `maven-${way.name}`, addMavenProject);
-  const { planned, told } = await runWay(context, session, way, {
+  const { planned, told, notice } = await runWay(context, session, way, {
     ...{ repository, text: "Run the tests.", budgetMs: FIRST_TASK_MS },
     plan: () => singleCheckPlan("maven check"),
   });
-  return { told, defect: singleCheckDefect(planned.answer) };
+  return { told, notice, defect: singleCheckDefect(planned.answer) };
+}
+
+/** A task without any tool in the window, for what the window itself says after a restart. */
+async function windowAfterRestart(context, session) {
+  const repository = createProject(context, "task-window-after-restart", addCodingProject);
+  const way = { mode: FULL_ACCESS, inWindow: true };
+  return runWay(context, session, way, {
+    ...{ repository, text: "Say that you are ready.", budgetMs: FIRST_TASK_MS },
+    plan: () => NO_TOOL,
+  });
+}
+
+/**
+ * The notice about a missing guard shows once per start of Keiko: the first window that needs it has
+ * it, a person can close it, and no later window brings it back. `notices` are those of one start,
+ * in their order; a window that broke has none.
+ */
+export function noticeDefect(notices) {
+  let closed = false;
+  for (const notice of notices.filter((entry) => entry !== undefined)) {
+    const { needed, shown } = notice;
+    if (shown && !needed) return "notice-without-a-reason";
+    if (shown && closed) return "notice-came-back";
+    if (!needed || closed) continue;
+    const defect = firstNoticeDefect(notice);
+    if (defect !== undefined) return defect;
+    closed = true;
+  }
+  return undefined;
+}
+
+function firstNoticeDefect({ shown, closable, gone }) {
+  if (!shown) return "notice-missing";
+  if (!closable) return "notice-not-closable";
+  return gone ? undefined : "notice-stayed";
 }
 
 /** Without an answer nobody was asked, or the run ended before; that proves no refusal. */
@@ -281,7 +318,7 @@ const GUARD = "keiko-runtime-supervisor.exe";
  * its own Node.js Keiko cannot guard a project check either, whatever the run around it has.
  */
 const isGuarded = (snapshot) =>
-  process.env.KEIKO_CUSTOMER_ANSWER !== "step-node" &&
+  !process.env.KEIKO_CUSTOMER_ANSWER?.startsWith("step-node") &&
   snapshot?.processGuardUnavailable !== true &&
   !readAttempts().some(({ program }) => program === GUARD);
 
@@ -382,7 +419,9 @@ async function exerciseReplacedPrograms(context) {
     session = await pairCustomerProduct(context);
   });
   const later = await phase("task-after-restart", () => simple(context, session));
-  return replacedVerdict({ first, second, coding, maven, refused, consent, found, later });
+  const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
+  const answers = { first, second, coding, maven, refused, consent, found, later, window };
+  return replacedVerdict(answers);
 }
 
 const taskDefect = (name, answer) =>
@@ -402,7 +441,8 @@ function mavenDefect(way, maven, index) {
 }
 
 /** The first thing a person could not do; `works-without-programs` when everything worked. */
-export function replacedVerdict({ first, second, coding, maven, refused, consent, found, later }) {
+export function replacedVerdict(answers) {
+  const { first, second, coding, maven, refused, consent, found, later, window } = answers;
   const defects = [
     taskDefect("first-task", first),
     taskDefect("second-task", second),
@@ -412,6 +452,9 @@ export function replacedVerdict({ first, second, coding, maven, refused, consent
     consent?.told === undefined ? "open-consent-broke" : consent.defect,
     found?.told === undefined ? "search-broke" : found.defect,
     taskDefect("later-task", later),
+    taskDefect("window-after-restart", window),
+    noticeDefect([...coding, ...(maven ?? [])].map((answer) => answer?.notice)),
+    noticeDefect([window?.notice]),
   ];
   return defects.find((defect) => defect !== undefined) ?? PASSED;
 }
