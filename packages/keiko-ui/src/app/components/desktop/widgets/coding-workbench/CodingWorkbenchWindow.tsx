@@ -29,6 +29,7 @@ import {
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
+import { useBoundSummaryDraft } from "./useBoundSummaryDraft";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
 import { useActiveRunConflictNotice } from "./useActiveRunConflictNotice";
@@ -3027,13 +3028,6 @@ function summaryTaskMatches(
   );
 }
 
-interface SummaryDraft {
-  readonly active: boolean;
-  readonly text: string;
-  readonly change: (text: string) => void;
-  readonly insert: (request: string) => void;
-}
-
 function useDockScroll(decisionKey: string): RefObject<HTMLDivElement | null> {
   const dock = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -3046,35 +3040,6 @@ function useDockScroll(decisionKey: string): RefObject<HTMLDivElement | null> {
 function dockResetIdentity(decisionKey: string, notice: WorkbenchAlertNotice | null): string {
   const failure = notice?.failure;
   return JSON.stringify([decisionKey, failure?.code, failure?.correlationId]);
-}
-
-function useBoundSummaryDraft(
-  target: string | undefined,
-  text: string,
-  setText: (text: string) => void,
-  focus: () => void,
-): SummaryDraft {
-  const [offered, setOffered] = useState<{
-    readonly target: string;
-    readonly text: string;
-  } | null>(null);
-  const visible = offered?.target === target ? offered : null;
-  useEffect(() => {
-    if (offered !== null && offered.target !== target) setOffered(null);
-  }, [offered, target]);
-  return {
-    active: visible !== null,
-    text: visible?.text ?? text,
-    change: (next): void => {
-      if (visible === null) setText(next);
-      else setOffered(next === "" ? null : { ...visible, text: next });
-    },
-    insert: (request): void => {
-      if (target === undefined) return;
-      setOffered({ target, text: request });
-      focus();
-    },
-  };
 }
 
 /**
