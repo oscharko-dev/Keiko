@@ -7,7 +7,7 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import { JiraChatTools } from "../../JiraChatTools";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
-import { CodingRunContextNotice } from "./CodingRunContextNotice";
+import { CodingRunContextNotice, IncompleteRestorationNotice } from "./CodingRunContextNotice";
 import { Icons } from "../../Icons";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
@@ -329,6 +329,7 @@ export function CodingTaskPreview(props: PreviewProps): ReactNode {
         <PreviewActions {...props} />
       </div>
       <CodingRunContextNotice text={t("codingWorkbench.history.preview")} />
+      {detail.task.rollbackIncomplete ? <IncompleteRestorationNotice /> : null}
       {error ? <p role="alert">{t("codingWorkbench.history.error")}</p> : null}
       {pending ? <output>{t("codingWorkbench.history.loading")}</output> : null}
       <section

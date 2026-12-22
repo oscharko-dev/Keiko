@@ -376,6 +376,10 @@ before the reply arrives. The run never infers a write from a discarded response
 Incomplete rollback blocks further edits even when another in-flight
 edit succeeds. Neither a missing result nor a lost connection authorizes a repeat write.
 
+An incomplete restoration stays on the run independently of its terminal reason, including a
+receipt arriving after Stop or Takeover. Reopening the run or its latest task shows the instruction
+to inspect the workspace. A later run or an imported transcript cannot inherit this receipt.
+
 The ordinary Editor remains a human-operated editor and its safety-only publications never make
 it discoverable or executable by agents. Pane-scoped sessions retained by active browser consumers
 remain the browser ownership boundary from ADR-0061. Discovery returns only

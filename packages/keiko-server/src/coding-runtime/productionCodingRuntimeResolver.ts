@@ -1386,13 +1386,10 @@ interface RunToolContextPieces {
 // independent of the git/CI services `runtimeGitServices` builds, only of the invocation registry
 // leases are coordinated against.
 function prepareRunToolContext(
-  input: ProductionCodingRuntimeResolverInput,
-  request: ProductionRuntimeBackendInput["request"],
-  context: CodingRuntimeTrustedContext,
+  { input, request, context, skillCatalog, editOutcomes }: RunToolSurfaceInput,
   invocationRegistry: ReturnType<typeof createCodingToolInvocationRegistry>,
-  skillCatalog: SkillCatalog,
 ): RunToolContextPieces {
-  const leases = createLeaseCoordinator(invocationRegistry);
+  const leases = createLeaseCoordinator(invocationRegistry, editOutcomes);
   const explicitSkills = createExplicitSkillInvocationTracker(skillCatalog);
   const resolveWorkspaceRootAccess = runWorkspaceRootAccessResolver(input, context);
   if (resolveWorkspaceRootAccess() === undefined) throw new Error("runtime-workspace-unqualified");
@@ -1491,7 +1488,7 @@ function composeRunToolPorts(
 }
 
 function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
-  const { input, request, context, minted, authority, skillCatalog } = args;
+  const { input, context, minted, authority, skillCatalog } = args;
   const invocationRegistry = createCodingToolInvocationRegistry();
   const services = runtimeGitServices(
     input,
@@ -1502,7 +1499,7 @@ function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
     args.onRuntimeEvent,
     args.notifyVerifiedHeadAdvanced,
   );
-  const prepared = prepareRunToolContext(input, request, context, invocationRegistry, skillCatalog);
+  const prepared = prepareRunToolContext(args, invocationRegistry);
   const ports = composeRunToolPorts(args, services, invocationRegistry, prepared);
   return {
     invocationRegistry,
@@ -1741,10 +1738,14 @@ function attachRuntimeMutationLease(
 
 function createLeaseCoordinator(
   invocationRegistry: ReturnType<typeof createCodingToolInvocationRegistry>,
+  editOutcomes: RunToolSurfaceInput["editOutcomes"],
 ): ReturnType<typeof createCodingRuntimeEditorMutationLeaseCoordinator> {
   return createCodingRuntimeEditorMutationLeaseCoordinator({
     invocationRegistry,
     cancelPendingByAuthorityRun: editorAgentRegistry.cancelPendingByAuthorityRun,
+    recordRollbackIncomplete: (runId): void => {
+      editOutcomes.current?.recordRollbackIncomplete?.(runId);
+    },
   });
 }
 

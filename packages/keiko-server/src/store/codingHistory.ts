@@ -281,16 +281,21 @@ function readTask(
 function latestRun(
   db: DatabaseSync,
   id: string,
-): Pick<CodingHistoryTask, "latestRunId" | "origin"> {
+): Pick<CodingHistoryTask, "latestRunId" | "origin" | "rollbackIncomplete"> {
   const latest = db
     .prepare(
-      "SELECT run_id FROM coding_history_runs WHERE chat_id = ? ORDER BY sequence DESC LIMIT 1",
+      `SELECT r.run_id, s.rollback_incomplete FROM coding_history_runs r
+       LEFT JOIN coding_runtime_snapshots s ON s.run_id = r.run_id
+       WHERE r.chat_id = ? ORDER BY r.sequence DESC LIMIT 1`,
     )
     .get(id);
   if (typeof latest?.run_id !== "string") return {};
   return latest.run_id.startsWith(IMPORT_RUN_PREFIX)
     ? { origin: "imported" }
-    : { latestRunId: latest.run_id };
+    : {
+        latestRunId: latest.run_id,
+        ...(latest.rollback_incomplete === 1 ? { rollbackIncomplete: true } : {}),
+      };
 }
 
 function requireTask(db: DatabaseSync, store: UiStore, id: string): CodingHistoryTask {

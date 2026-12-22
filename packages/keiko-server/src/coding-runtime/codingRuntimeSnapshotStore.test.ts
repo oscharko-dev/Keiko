@@ -1,6 +1,10 @@
 import { privateWorkspaceId, type PrivateWorkspaceId } from "./runtimeIdentifiers.js";
 import { describe, expect, it } from "vitest";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildUiStoreOverDatabase, openNodeUiDatabase } from "../store/db.js";
 import type {
   CodingWorkbenchIssueBinding,
   CodingWorkbenchOperatorDecision,
@@ -157,6 +161,55 @@ describe("CodingRuntimeSnapshotStore", () => {
     }).toThrow(/CHECK/u);
     expect(() => createCodingRuntimeSnapshotStore(db).create(snapshot("run-2"))).toThrow();
     db.close();
+  });
+
+  it("restores the latest run's incomplete rollback on disk without marking the next run", () => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-history-"));
+    const path = join(root, "history.sqlite");
+    const db = openNodeUiDatabase(path);
+    let ui = buildUiStoreOverDatabase(db);
+    try {
+      const projectPath = join(root, "project");
+      mkdirSync(projectPath);
+      ui.createProject(projectPath);
+      const history = ui.codingHistory;
+      if (!history) throw new Error("Missing history store");
+      const task = history.create({
+        projectPath,
+        title: "Review",
+        modelId: "coding",
+        workspaceId: "ws-1",
+        taskId: "task-1",
+        branch: "main",
+        operatorDigest: digest,
+      });
+      history.bindRun(task.id, "run-1");
+      const store = createCodingRuntimeRunStore(db);
+      const owner = store.forWorkbench(2);
+      owner.create(snapshot());
+      expect(store.forWorkbench(1).recordRollbackIncomplete?.("run-1")).toBe(false);
+      expect(owner.recordRollbackIncomplete?.("run-1")).toBe(true);
+      owner.transition("run-1", {
+        state: "failed",
+        failureCode: "edits-blocked",
+        updatedAt: at,
+        terminalAt: at,
+        revision: 1,
+      });
+      ui.close();
+      ui = buildUiStoreOverDatabase(openNodeUiDatabase(path));
+      const reopened = ui.codingHistory;
+      if (!reopened) throw new Error("Missing reopened history store");
+      expect(reopened.detail(task.id, digest)?.task).toMatchObject({
+        latestRunId: "run-1",
+        rollbackIncomplete: true,
+      });
+      reopened.bindRun(task.id, "run-2");
+      expect(reopened.detail(task.id, digest)?.task).not.toHaveProperty("rollbackIncomplete");
+    } finally {
+      ui.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("round-trips only the bounded terminal process result", () => {

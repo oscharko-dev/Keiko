@@ -615,6 +615,58 @@ describe("production coding runtime resolver", () => {
     expect(latest).toHaveBeenCalledExactlyOnceWith("run-1");
   });
 
+  it.each(["singleton", "per-run"])(
+    "retains only the rollback receipt route when the local run controller retires (%s)",
+    async (kind) => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer),
+      );
+      assert(host, "Missing qualified host");
+      const local = createLocalCodingRunHost(host);
+      const view = local.forView().forRun();
+      const scope = kind === "singleton" ? local.forInjectedSingleton() : view.host;
+      const active = vi.fn();
+      const recordRollbackIncomplete = vi.fn();
+      scope.attachEditOutcomeObserver?.(Object.assign(active, { recordRollbackIncomplete }));
+      const manager = scope.createManager(vi.fn());
+      const request = launchRequest(fixture.workspace);
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+      );
+      editOutcomeCapture.observers.length = 0;
+      const launch = scope.launchResolver.resolve(request);
+      if (kind !== "singleton") view.showAdmittedRun();
+      expect(await manager.start({ ...launch, ...request })).toMatchObject({ ok: true });
+      const observe = editOutcomeCapture.observers[0];
+      assert(observe, "Missing managed edit outcome observer");
+      const restored = { kind: "refused", reasonCode: "EDIT_CANCELLED_ROLLED_BACK" } as const;
+      const incomplete = { kind: "refused", reasonCode: "EDIT_ROLLBACK_INCOMPLETE" } as const;
+      observe(restored);
+      expect(active).toHaveBeenCalledExactlyOnceWith(request.runId, restored);
+      expect(await manager.stop(request.runId)).toMatchObject({ ok: true });
+      if (kind === "singleton") {
+        const next = { ...request, runId: "run-2" };
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, next),
+        );
+        scope.launchResolver.resolve(next);
+      } else expect(local.retireController(request.runId)).toBe(true);
+      observe(restored);
+      expect(recordRollbackIncomplete).not.toHaveBeenCalled();
+      observe(incomplete);
+      expect(recordRollbackIncomplete).toHaveBeenCalledExactlyOnceWith(request.runId);
+      expect(active).toHaveBeenCalledOnce();
+      local.forget(request.runId);
+      observe(incomplete);
+      expect(recordRollbackIncomplete).toHaveBeenCalledOnce();
+    },
+  );
+
   // F5 (#3873, live Gemma qualification): every edit a run's facade answered stayed inside that
   // facade, so eleven NO_ACTIVE_SESSION refusals reached nothing that could stop the run. The
   // facade the resolver composes per run reports each outcome, with the run's own id, through the

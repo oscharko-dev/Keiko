@@ -184,6 +184,8 @@ export type CodingRuntimeEditOutcomeObserver = ((
   runId: string,
   outcome: CodingToolEditOutcome,
 ) => void) & {
+  /** Receipt-only callback, safe to retain until the run itself is pruned. */
+  readonly recordRollbackIncomplete?: ((runId: string) => void) | undefined;
   /** Same ledger revision, read synchronously at an admitted verifier's start. */
   readonly verificationRevision?: ((runId: string) => number | undefined) | undefined;
   readonly verificationBlocked?:

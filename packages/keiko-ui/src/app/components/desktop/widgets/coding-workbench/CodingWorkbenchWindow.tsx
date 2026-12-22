@@ -3304,6 +3304,9 @@ function WorkbenchColumns(
   const runStatus = (
     <CodingWorkbenchRunStatus
       state={state}
+      rollbackHistoryRunId={
+        history.detail?.task.rollbackIncomplete ? history.detail.task.latestRunId : undefined
+      }
       researchGrant={research.grant}
       phase={runPhase({
         snapshot: state.run.value,

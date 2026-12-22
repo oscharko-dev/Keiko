@@ -831,6 +831,28 @@ describe("CodingWorkbenchRunStatus answered without tools", () => {
   });
 });
 
+it.each([
+  ["en", "Some files could not be restored. Review the workspace before continuing."],
+  ["de", "Einige Dateien konnten nicht wiederhergestellt werden. Prüfe den Arbeitsbereich"],
+] as const)("shows restoration guidance alongside another failure in %s", async (locale, text) => {
+  await loadLocaleMessages(locale);
+  window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+  const state = runState(
+    snapshot("failed", { failureCode: "native-memory-bound", rollbackIncomplete: true }),
+    [],
+  );
+  const { container } = render(
+    <I18nProvider>
+      <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />
+    </I18nProvider>,
+  );
+  window.localStorage.removeItem(I18N_STORAGE_KEY);
+  const notice = screen.getByTestId("coding-runtime-rollback-incomplete");
+  expect(notice).toHaveAttribute("role", "alert");
+  expect(notice).toHaveTextContent(text);
+  expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
+});
+
 it("names Windows process tracking without promising the macOS sandbox", async () => {
   const { container } = render(
     <CodingWorkbenchRunStatus

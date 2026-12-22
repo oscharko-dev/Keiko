@@ -9413,6 +9413,76 @@ describe("consecutive edit refusals (F5, #3873)", () => {
     },
   );
 
+  it.each([
+    ["stop", undefined],
+    ["takeover", undefined],
+    ["stop", "native-memory-bound"],
+    ["takeover", "native-process-bound"],
+  ] as const)("reopens incomplete restoration after %s with %s", async (kind, reason) => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    expect(successfulSnapshot(await f.orchestrator.start(start)).state).toBe("running");
+    const pending = deferred<Awaited<ReturnType<CodingRuntimeManager["stop"]>>>();
+    f.manager[kind].mockReturnValueOnce(pending.promise);
+    const ending = f.orchestrator[kind]("run-1", { requestId: "run-1" });
+    expect(f.manager[kind]).toHaveBeenCalledOnce();
+    f.orchestrator.observeEditOutcome("run-1", INCOMPLETE);
+    if (reason) {
+      const digest = { byteCount: 0, lineCount: 0, sha256: "a".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({
+        status: "failed",
+        exitCode: null,
+        output: digest,
+        error: digest,
+        resourceLimitReason: reason,
+      });
+    }
+    pending.resolve({ ok: true, status: "stopped" });
+    const expected = {
+      state: "failed",
+      failureCode: reason ?? "edits-blocked",
+      rollbackIncomplete: true,
+    };
+    expect(successfulSnapshot(await ending)).toMatchObject(expected);
+    const reopened = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    expect(reopened.orchestrator.getSnapshot("run-1")).toMatchObject(expected);
+  });
+
+  it("keeps a late rollback receipt on the stopped run after another starts", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ids = ["run-1", "run-2"];
+    const f = fixtureFrom({
+      snapshotStore: createCodingRuntimeSnapshotStore(db),
+      newRunId: () => ids.shift() ?? "unexpected",
+    });
+    successfulSnapshot(await f.orchestrator.start(start));
+    const stopped = successfulSnapshot(await f.orchestrator.stop("run-1", { requestId: "run-1" }));
+    expect(stopped.state).toBe("cancelled");
+    const next = successfulSnapshot(
+      await f.orchestrator.start({ ...start, requestId: "request-2" }),
+    );
+    expect(next.runId).toBe("run-2");
+    f.eventHub.publish.mockClear();
+    f.orchestrator.observeEditOutcome("run-1", {
+      kind: "refused",
+      reasonCode: "EDIT_CANCELLED_ROLLED_BACK",
+    });
+    expect(f.orchestrator.getSnapshot("run-1")).not.toHaveProperty("rollbackIncomplete");
+    expect(f.eventHub.publish).not.toHaveBeenCalled();
+    f.orchestrator.observeEditOutcome("run-1", INCOMPLETE);
+    f.orchestrator.observeEditOutcome("run-1", INCOMPLETE);
+    const reopened = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    expect(reopened.orchestrator.getSnapshot("run-1")).toMatchObject({
+      state: "cancelled",
+      revision: stopped.revision + 1,
+      rollbackIncomplete: true,
+    });
+    expect(reopened.orchestrator.getSnapshot("run-2")).not.toHaveProperty("rollbackIncomplete");
+    expect(f.eventHub.publish).toHaveBeenCalledOnce();
+  });
+
   it("still requires recovery if Stop cannot confirm the runtime ended after an incomplete rollback", async () => {
     const { f, records } = await runningRun();
     f.manager.stop.mockRejectedValueOnce(new Error("private stop failure"));

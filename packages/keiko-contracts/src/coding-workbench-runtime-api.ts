@@ -1640,6 +1640,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   /** The optional supervisor was unavailable. Existing macOS receipts use Seatbelt. */
   readonly processGuardUnavailable?: true | undefined;
+  /** A confirmed incomplete rollback is independent of the run's terminal reason. */
+  readonly rollbackIncomplete?: true | undefined;
   /** Present only for the Windows process-tree fallback. */
   readonly windowsProcessTracking?: true | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
@@ -2424,6 +2426,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "latestChecks",
   "startupMemoryWait",
   "processGuardUnavailable",
+  "rollbackIncomplete",
   "windowsProcessTracking",
   "freshSessionReason",
   "freshSessionHistoryDispatched",
@@ -2472,6 +2475,11 @@ function validateGuardStatus(value: Record<string, unknown>, errors: string[]): 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
 function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
   validateGuardStatus(value, errors);
+  if (
+    value.rollbackIncomplete !== undefined &&
+    (value.rollbackIncomplete !== true || value.runId === undefined || value.state === "idle")
+  )
+    errors.push("rollbackIncomplete must be true and bound to a run");
   validateOptionalEnum(
     value.startupMemoryWait,
     CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS,
@@ -2531,12 +2539,19 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   return result(value, errors);
 }
 
+function canShowLatestChecks(snapshot: Record<string, unknown>): boolean {
+  return (
+    snapshot.state === "succeeded" &&
+    snapshot.rollbackIncomplete !== true &&
+    snapshot.runId !== undefined
+  );
+}
+
 function validateLatestChecks(snapshot: Record<string, unknown>, errors: string[]): void {
   const checks = snapshot.latestChecks;
   if (checks === undefined) return;
   if (
-    snapshot.state !== "succeeded" ||
-    snapshot.runId === undefined ||
+    !canShowLatestChecks(snapshot) ||
     !Array.isArray(checks) ||
     checks.length === 0 ||
     checks.length > EDITOR_VERIFICATION_KINDS.length

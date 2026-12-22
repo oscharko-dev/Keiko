@@ -2027,6 +2027,7 @@ type PredecessorSelectionReason =
 interface PredecessorSelection {
   readonly snapshot: CodingRuntimeSnapshot;
   readonly reason: PredecessorSelectionReason;
+  readonly unverifiedRecovery?: boolean;
   readonly releasedRecoveryRunId?: string | undefined;
   readonly releasedSlotRecoveryRunId?: string | undefined;
 }
@@ -2555,6 +2556,26 @@ const RESTORATION_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set
   "stopping",
 ]);
 
+// A claimed write can finish after the controller retires. Retain just the ledger operations
+// and shared publication ports, never the tracked controller, its tools or their authority.
+function rollbackRecorder({
+  snapshots: { recordRollbackIncomplete, get },
+  eventHub,
+  diagnostics,
+}: CodingRuntimeOrchestratorDeps): (runId: string) => void {
+  return (runId): void => {
+    try {
+      if (!recordRollbackIncomplete?.(runId)) return;
+      const row = get(runId);
+      if (row && (row.terminalAt !== undefined || row.state === "recovery-required"))
+        CodingRuntimeOrchestratorState.publishStatus(eventHub, row);
+    } catch (error) {
+      // Storage failure must not suppress the live refusal escalation and stop.
+      recordRuntimeLifecycleFailure(diagnostics, runId, "settlement-failed", error);
+    }
+  };
+}
+
 function isTerminalRuntimeState(
   state: CodingWorkbenchRuntimeStateName,
 ): state is "succeeded" | "failed" | "cancelled" | "taken-over" {
@@ -2727,6 +2748,7 @@ export class CodingRuntimeOrchestrator {
   // F5 (#3873): each live run's edit refusals since its last applied edit; dropped when the run
   // settles.
   private readonly editRefusals = new CodingRuntimeEditRefusalStreaks();
+  readonly recordRollbackIncomplete: (runId: string) => void;
   /** Last accepted mode retained only for same-process post-terminal description work. */
   private readonly settledFacts: NonNullable<CodingRuntimeOrchestratorDeps["settledFacts"]>;
   private readonly approvals = new Map<string, ApprovalChallenge>();
@@ -2752,6 +2774,7 @@ export class CodingRuntimeOrchestrator {
     this.settledFacts = deps.settledFacts ?? new Map<string, CodingRuntimeSettledFacts>();
     this.effort = new CodingRuntimeRunEffortLedger(deps.verificationDebt);
     this.newRunId = deps.newRunId ?? defaultRunId;
+    this.recordRollbackIncomplete = rollbackRecorder(deps);
     this.projection = new CodingRuntimeOrchestratorState({
       eventHub: deps.eventHub,
       now: this.now,
@@ -4646,13 +4669,18 @@ export class CodingRuntimeOrchestrator {
   }
 
   observeEditOutcome(runId: string, outcome: CodingToolEditOutcome): void {
+    const rollback = isIncompleteRollback(outcome);
+    if (rollback) this.recordRollbackIncomplete(runId);
     const current = this.current();
     if (current?.runId !== runId) return;
-    const rollback = isIncompleteRollback(outcome);
     const states = rollback ? RESTORATION_STATES : EFFORT_COUNTED_STATES;
     if (!states.has(current.state)) return;
     if (outcome.kind === "applied") this.effort.edit(runId, outcome.changedPaths);
     if (!rollback && !REFUSAL_COUNTED_STATES.has(current.state)) return;
+    this.countEditRefusal(runId, outcome, rollback);
+  }
+
+  private countEditRefusal(runId: string, outcome: CodingToolEditOutcome, rollback: boolean): void {
     const escalation = this.editRefusals.observe(runId, outcome);
     if (escalation === undefined) return;
     if (rollback) this.effort.invalidateVerification(runId);
@@ -6044,7 +6072,7 @@ export class CodingRuntimeOrchestrator {
     this.effort.inheritVerificationDebt(
       runId,
       scope.unverifiedPredecessor === true ||
-        this.retryInheritsVerificationDebt(request, persisted.selection, retryPredecessorRunId),
+        this.inheritsRecoveryDebt(scope, persisted.selection, retryPredecessorRunId),
     );
     this.recordIssueAdmission(request, runId, issue.attachment);
     this.finishRecoveryRelease(persisted.selection);
@@ -6054,18 +6082,30 @@ export class CodingRuntimeOrchestrator {
       : this.failMintedStart(runId);
   }
 
-  private retryInheritsVerificationDebt(
-    request: CodingWorkbenchRuntimeStartRequest,
+  private inheritsRecoveryDebt(
+    scope: AdmittedStartScope,
     selection: PredecessorSelection,
     retryPredecessorRunId: string | undefined,
   ): boolean {
+    const { request } = scope;
+    if (request.fork !== undefined) return false;
+    const predecessor =
+      request.conversationId === undefined ? retryPredecessorRunId : scope.recoveryPredecessorRunId;
     return (
-      request.conversationId === undefined &&
-      request.fork === undefined &&
-      retryPredecessorRunId !== undefined &&
+      predecessor !== undefined &&
       selection.reason === "acknowledged-recovery" &&
-      selection.snapshot.predecessorRunId === retryPredecessorRunId &&
-      this.effort.carriesVerificationDebt(retryPredecessorRunId)
+      selection.snapshot.predecessorRunId === predecessor &&
+      selection.unverifiedRecovery === true
+    );
+  }
+
+  private predecessorNeedsVerification(prior: CodingRuntimeSnapshot): boolean {
+    // A write can report incomplete restoration after recovery or controller retirement, when
+    // the in-memory ledger has already handed off the last check as passing.
+    return (
+      prior.rollbackIncomplete === true ||
+      prior.failureCode === "verification-not-evidenced" ||
+      this.effort.carriesVerificationDebt(prior.runId)
     );
   }
 
@@ -6397,9 +6437,7 @@ export class CodingRuntimeOrchestrator {
       request: this.continuedIssueRequest(scope.request, prior),
       recoveryPredecessorRunId: isAcknowledgedRecovery(prior) ? prior.runId : undefined,
       // The debt also survives a follow-up that ran no check, was stopped or failed otherwise.
-      unverifiedPredecessor:
-        prior.failureCode === "verification-not-evidenced" ||
-        this.effort.carriesVerificationDebt(prior.runId),
+      unverifiedPredecessor: this.predecessorNeedsVerification(prior),
     };
   }
 
@@ -6454,6 +6492,8 @@ export class CodingRuntimeOrchestrator {
       return {
         snapshot: { ...snapshot, predecessorRunId: released.runId },
         reason: "acknowledged-recovery",
+        // Recheck the admitted predecessor after asynchronous launch preparation, before insert.
+        unverifiedRecovery: this.predecessorNeedsVerification(released),
       };
     // A new History conversation can share its workspace and issue with a previous task.
     if (conversationId === undefined && this.deps.history !== undefined)

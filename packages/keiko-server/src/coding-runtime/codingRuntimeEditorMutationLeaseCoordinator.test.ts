@@ -141,7 +141,9 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
   ] as const)(
     "latches %s incomplete rollback across the broker and an already claimed success",
     async (_kind, failure) => {
+      const recordRollbackIncomplete = vi.fn();
       const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+        recordRollbackIncomplete,
         invocationRegistry: createCodingToolInvocationRegistry(),
         cancelPendingByAuthorityRun: () => 0,
       });
@@ -156,6 +158,8 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
       expect(broker.claim(request())).toBe(true);
       expect(broker.claim(second)).toBe(true);
       expect(broker.complete(request(), false, failure)).toBe(true);
+      // The write and its receipt must precede the terminal status, even with no tool reply.
+      expect(recordRollbackIncomplete).toHaveBeenCalledExactlyOnceWith(request().runId);
       expect(broker.complete(second, true)).toBe(true);
       await expect(firstResult).resolves.toBe("rollback-incomplete");
       await expect(secondResult).resolves.toBe("succeeded");

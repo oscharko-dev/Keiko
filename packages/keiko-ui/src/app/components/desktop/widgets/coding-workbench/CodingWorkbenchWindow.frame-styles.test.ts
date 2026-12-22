@@ -13,6 +13,15 @@ function cssBlock(selector: string): string {
 }
 
 describe("Coding Workbench window frame styles", () => {
+  it("keeps the restoration alert at text height in the column layout of a history preview", () => {
+    const status = readFileSync(
+      join(import.meta.dirname, "CodingWorkbenchRunStatus.module.css"),
+      "utf8",
+    );
+    expect(status).not.toMatch(/^\.cmpRunStatusNote\s*\{[^}]*flex\s*:/mu);
+    expect(status).toMatch(/\.cmpRunStatus > \.cmpRunStatusNote\s*\{[^}]*flex:\s*1 1 100%/u);
+  });
+
   it("uses the warning colour for blocked tool rows and their command cards", () => {
     expect(css).not.toMatch(
       /\[data-(?:failure-)?origin="keiko-refused"\][^{]*\{[^}]*--feedback-danger/u,

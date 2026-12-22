@@ -902,6 +902,39 @@ describe("CodingWorkbenchWindow", () => {
       );
     }
 
+    it("warns on a reopened task even when the slot snapshot belongs elsewhere", () => {
+      const session = restoredSession();
+      if (!session.detail) throw new Error("Missing history detail");
+      taskSessionHookMock.mockReturnValue({
+        ...session,
+        visibleRun: false,
+        detail: { ...session.detail, task: { ...session.detail.task, rollbackIncomplete: true } },
+      });
+      const other = restoredRun();
+      runtimeHookMock.mockReturnValue({
+        state: {
+          ...other,
+          run: {
+            ...other.run,
+            value: snapshot({
+              state: "cancelled",
+              runId: "other-run",
+              conversationId: "other-task",
+            }),
+          },
+        },
+        actions: actions(),
+      });
+      activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended" });
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByTestId("coding-runtime-rollback-incomplete")).toHaveTextContent(
+        "Some files could not be restored. Review the workspace before continuing.",
+      );
+      taskSessionHookMock.mockReturnValue({ ...session, visibleRun: false });
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByTestId("coding-runtime-rollback-incomplete")).toBeNull();
+    });
+
     it("keeps the short fresh-session reason at the composer and the full explanation in the transcript", async () => {
       taskSessionHookMock.mockReturnValue(restoredSession());
       const run = restoredRun();
@@ -963,7 +996,10 @@ describe("CodingWorkbenchWindow", () => {
       taskSessionHookMock.mockImplementation(actual.useCodingTaskSession);
       const chosen = restoredSession().detail;
       if (chosen === null) throw new TypeError("Missing chosen task");
-      vi.spyOn(codingHistoryApi, "fetchCodingTask").mockResolvedValue(chosen);
+      vi.spyOn(codingHistoryApi, "fetchCodingTask").mockResolvedValue({
+        ...chosen,
+        task: { ...chosen.task, rollbackIncomplete: true },
+      });
       const workspace = activeWorkspaceWithBinding("/other", "/other/work", {
         workspaceId: "other",
       });
@@ -1007,6 +1043,9 @@ describe("CodingWorkbenchWindow", () => {
       // automatic workspace activation on hold once the task read has settled.
       view.rerender(workbench());
       expect(await screen.findByText(/read-only/iu)).toBeVisible();
+      expect(screen.getByTestId("coding-runtime-rollback-incomplete")).toHaveTextContent(
+        "Some files could not be restored. Review the workspace before continuing.",
+      );
       expect(locationInputs.at(-1)?.workspaceLoading).toBe(true);
       const transcript = screen.getByRole("region", { name: "Previous conversation" });
       expect(transcript).toHaveTextContent("Earlier request");

@@ -160,7 +160,7 @@ export class CodingRuntimeOrchestratorState {
       | "latestChecks"
     >
   > {
-    if (snapshot.state === "succeeded") {
+    if (snapshot.state === "succeeded" && !snapshot.rollbackIncomplete) {
       const latestChecks = this.deps.settledChecks?.(snapshot.runId);
       return latestChecks === undefined ? {} : { latestChecks };
     }
@@ -177,7 +177,10 @@ export class CodingRuntimeOrchestratorState {
 
   public takeLatestChecks(snapshot: CodingRuntimeSnapshot): Pick<PublicSnapshot, "latestChecks"> {
     if (snapshot.runId !== this.checkRunId) return {};
-    const checks = snapshot.state === "succeeded" ? this.currentChecks(snapshot.runId) : [];
+    const checks =
+      snapshot.state === "succeeded" && !snapshot.rollbackIncomplete
+        ? this.currentChecks(snapshot.runId)
+        : [];
     this.checks.clear();
     this.checkRunId = undefined;
     return checks.length === 0 ? {} : { latestChecks: Object.freeze(checks) };
@@ -219,32 +222,34 @@ export class CodingRuntimeOrchestratorState {
     return codingRuntimeIdleSnapshot(this.deps.now());
   }
 
+  static publishStatus(eventHub: CodingRuntimeEventHub, snapshot: CodingRuntimeSnapshot): boolean {
+    return eventHub.publish({
+      schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
+      kind: "status",
+      runId: snapshot.runId,
+      state: snapshot.state,
+      revision: snapshot.revision,
+      ...(snapshot.failureCode ? { failureCode: snapshot.failureCode } : {}),
+      ...(snapshot.verificationGap ? { verificationGap: snapshot.verificationGap } : {}),
+    }).ok;
+  }
+
   public publish(
     snapshot: CodingRuntimeSnapshot,
     eventKind?: CodingWorkbenchRuntimeEvent["kind"],
     auxiliary?: RuntimeEventFacts,
   ): boolean {
-    const published = this.deps.eventHub.publish(
-      eventKind
-        ? {
-            schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
-            kind: "runtime-event",
-            runId: snapshot.runId,
-            state: snapshot.state,
-            revision: snapshot.revision,
-            eventKind,
-            ...forwardedAuxiliaryEventFacts(auxiliary),
-          }
-        : {
-            schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
-            kind: "status",
-            runId: snapshot.runId,
-            state: snapshot.state,
-            revision: snapshot.revision,
-            ...(snapshot.failureCode ? { failureCode: snapshot.failureCode } : {}),
-            ...(snapshot.verificationGap ? { verificationGap: snapshot.verificationGap } : {}),
-          },
-    ).ok;
+    if (!eventKind)
+      return CodingRuntimeOrchestratorState.publishStatus(this.deps.eventHub, snapshot);
+    const published = this.deps.eventHub.publish({
+      schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
+      kind: "runtime-event",
+      runId: snapshot.runId,
+      state: snapshot.state,
+      revision: snapshot.revision,
+      eventKind,
+      ...forwardedAuxiliaryEventFacts(auxiliary),
+    }).ok;
     if (eventKind === "verification-summarized") {
       this.rememberCheck(snapshot.runId, published ? auxiliary : undefined);
     }
@@ -266,15 +271,19 @@ function contextUsageProjection(
   return contextUsage === undefined ? {} : { contextUsage };
 }
 
-function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
+function terminalResult(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot["result"] {
   // A later containment failure can reopen a settled row. Its retained prior process receipt
   // belongs to history; the public contract permits a result only while the row is terminal.
-  const result =
-    snapshot.terminalAt === undefined || snapshot.state === "recovery-required"
-      ? undefined
-      : snapshot.result;
+  return snapshot.terminalAt === undefined || snapshot.state === "recovery-required"
+    ? undefined
+    : snapshot.result;
+}
+
+function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
+  const result = terminalResult(snapshot);
   return {
     ...(result === undefined ? {} : { result }),
+    ...(snapshot.rollbackIncomplete === true ? { rollbackIncomplete: true } : {}),
     ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
     ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
     ...(snapshot.issueBinding === undefined ? {} : { issueBinding: snapshot.issueBinding }),

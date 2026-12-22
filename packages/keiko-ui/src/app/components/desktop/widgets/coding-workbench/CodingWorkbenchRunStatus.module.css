@@ -75,10 +75,17 @@
   overflow-wrap: anywhere;
 }
 
-.cmpRunStatusNote {
+.cmpRunStatus > .cmpRunStatusNote {
   flex: 1 1 100%;
+}
+
+.cmpRunStatusNote {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.cmpRunStatusNote[role="alert"] {
+  color: var(--feedback-danger);
 }
 
 .cmpProcessGuardHint {

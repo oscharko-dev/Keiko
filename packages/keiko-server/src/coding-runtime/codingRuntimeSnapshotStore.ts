@@ -124,6 +124,7 @@ export interface CodingRuntimeSnapshot {
   readonly runtimeSource: CodingWorkbenchRuntimeSource;
   readonly modelSource: CodingWorkbenchModelSource;
   readonly failureCode?: CodingWorkbenchRuntimeFailureCode | undefined;
+  readonly rollbackIncomplete?: true | undefined;
   readonly processGuardUnavailable?: true | undefined;
   readonly windowsProcessTracking?: true | undefined;
   readonly windowsCleanup?: WindowsCleanup | undefined;
@@ -322,6 +323,8 @@ export interface CodingRuntimeSnapshotStore {
    * The Workbench used to display the run. Optional only for injected legacy/test stores.
    */
   readonly workbenchSlotOf?: (runId: string) => number | undefined;
+  /** True only for the first incomplete rollback on this run. */
+  readonly recordRollbackIncomplete?: (runId: string) => boolean;
   readonly recordProcessGuardUnavailable?: (runId: string, windowsProcessTracking?: true) => void;
   /** Internal bootstrap identity. Only the cleanup status belongs in a snapshot. */
   readonly recordWindowsRoot?: (runId: string, root: InterruptedWindowsRoot) => void;
@@ -415,6 +418,7 @@ interface Row {
   readonly failure_code: CodingWorkbenchRuntimeFailureCode | null;
   readonly pause_reason: CodingWorkbenchOperatorDecision | null;
   readonly verification_gap: CodingWorkbenchVerificationGap | null;
+  readonly rollback_incomplete: number;
   readonly process_guard_unavailable: number;
   readonly windows_process_tracking: number;
   readonly windows_cleanup: WindowsCleanup | null;
@@ -628,7 +632,7 @@ export function createCodingRuntimeRunStore(
   codingHistory?: Pick<CodingHistoryStore, "bindRun">,
 ): CodingRuntimeRunStore {
   const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode,
-    admitted_identities, process_guard_unavailable, windows_process_tracking,
+    admitted_identities, rollback_incomplete, process_guard_unavailable, windows_process_tracking,
     (SELECT cleanup FROM coding_windows_runtime_recovery
       WHERE run_id = coding_runtime_snapshots.run_id) AS windows_cleanup`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
@@ -690,6 +694,16 @@ export function createCodingRuntimeRunStore(
   );
   const remove = db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id = ?");
   const slotOf = db.prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?");
+  // While a run is ending, its pending transition owns the next revision. A late first
+  // receipt on a settled run advances the revision itself without changing the ending time.
+  const markIncomplete = db.prepare(`
+    UPDATE coding_runtime_snapshots SET rollback_incomplete = 1,
+      revision = revision + CASE WHEN terminal_at IS NOT NULL OR state = 'recovery-required'
+        THEN 1 ELSE 0 END
+    WHERE run_id = ? AND rollback_incomplete = 0 AND (? IS NULL OR workbench_slot = ?)
+  `);
+  const recordRollback = (runId: string, slot: number | null): boolean =>
+    markIncomplete.run(runId, slot, slot).changes === 1;
   const recordProcessGuardUnavailable = db.prepare(
     "UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = MAX(windows_process_tracking, ?) WHERE run_id = ?",
   );
@@ -769,11 +783,7 @@ export function createCodingRuntimeRunStore(
     taskId?: string,
   ): CodingRuntimeSnapshot => {
     assertWorkbenchSlot(workbenchSlot);
-    assertSnapshot(snapshot);
-    if (snapshot.windowsCleanup !== undefined)
-      throw new TypeError("Windows cleanup requires its owning recovery operation");
-    if (snapshot.ciReadiness !== undefined)
-      throw new TypeError("CI readiness requires its owning observation operation");
+    assertInitialSnapshot(snapshot);
     const { predecessorRunId, updatedAt } = snapshot;
     const argumentsForInsert = [
       ...values(snapshot),
@@ -800,6 +810,7 @@ export function createCodingRuntimeRunStore(
   };
   const store: CodingRuntimeRunStore = {
     ...windowsRecoveryStore(db, null),
+    recordRollbackIncomplete: (runId): boolean => recordRollback(runId, null),
     hasActiveSuccessor,
     ciReadiness: createCodingRuntimeCiReadinessStore(db, { get: one }),
     ciRepairBudget: createCodingRuntimeCiRepairBudgetStore({
@@ -932,6 +943,7 @@ export function createCodingRuntimeRunStore(
       return {
         ...store,
         ...windowsRecoveryStore(db, workbenchSlot),
+        recordRollbackIncomplete: (runId): boolean => recordRollback(runId, workbenchSlot),
         create: (snapshot, releases): CodingRuntimeSnapshot =>
           createSnapshot(snapshot, releases, workbenchSlot),
         ...(codingHistory === undefined
@@ -1055,10 +1067,14 @@ function settlementReasonValues(snapshot: CodingRuntimeSnapshot): readonly Snaps
 // The columns that say why a run settled: the verification gap (#4491) and the stop cause (U-31).
 function settlementReasons(
   row: Row,
-): Pick<CodingRuntimeSnapshot, "verificationGap" | "verificationGapDetail" | "stopCause"> {
+): Pick<
+  CodingRuntimeSnapshot,
+  "verificationGap" | "verificationGapDetail" | "stopCause" | "rollbackIncomplete"
+> {
   return {
     ...(row.verification_gap ? { verificationGap: row.verification_gap } : {}),
     ...(row.verification_gap_detail ? { verificationGapDetail: row.verification_gap_detail } : {}),
+    ...(row.rollback_incomplete === 1 ? { rollbackIncomplete: true } : {}),
     ...(row.stop_cause ? { stopCause: row.stop_cause } : {}),
   };
 }
@@ -1438,6 +1454,16 @@ function runtimeResultValues(
     Number(result.error.truncated),
   ];
 }
+function assertInitialSnapshot(snapshot: CodingRuntimeSnapshot): void {
+  assertSnapshot(snapshot);
+  if (snapshot.rollbackIncomplete !== undefined)
+    throw new TypeError("Incomplete restoration requires its own edit receipt");
+  if (snapshot.windowsCleanup !== undefined)
+    throw new TypeError("Windows cleanup requires its owning recovery operation");
+  if (snapshot.ciReadiness !== undefined)
+    throw new TypeError("CI readiness requires its owning observation operation");
+}
+
 function assertSnapshot(v: CodingRuntimeSnapshot): void {
   assertId(v.runId, "runId");
   if (!hasSchemaVersion(v.schemaVersion) || !STATES.has(v.state))

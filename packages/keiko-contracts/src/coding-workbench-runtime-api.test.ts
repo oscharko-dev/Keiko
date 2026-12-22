@@ -785,6 +785,26 @@ describe("Coding Workbench runtime API contracts", () => {
     }
   });
 
+  it("admits only a true incomplete-restoration marker on an identified run", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      revision: 2,
+      updatedAt: AT,
+      runId: "run-1",
+      rollbackIncomplete: true,
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    for (const rollbackIncomplete of [false, 1, null, "true"]) {
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, rollbackIncomplete }).ok).toBe(
+        false,
+      );
+    }
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "idle", runId: undefined }).ok,
+    ).toBe(false);
+  });
+
   it("admits a run's own model and agent on its snapshot and refuses malformed ones (#4068 W12)", () => {
     const snapshot = {
       schemaVersion: "1",
@@ -1995,6 +2015,7 @@ describe("body-free Workbench verifier metadata", () => {
       { runId: undefined },
       { state: "running" },
       { state: "cancelled" },
+      { rollbackIncomplete: true },
       { latestChecks: [] },
       { latestChecks: null },
       { latestChecks: verificationSummary },

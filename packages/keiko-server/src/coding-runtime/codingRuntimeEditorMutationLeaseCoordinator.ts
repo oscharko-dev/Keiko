@@ -109,6 +109,8 @@ export interface CodingRuntimeEditorMutationLeaseCoordinator {
 }
 
 export interface CodingRuntimeEditorMutationLeaseCoordinatorDeps {
+  /** The synchronous editor transaction records incomplete restoration before answering. */
+  readonly recordRollbackIncomplete?: (runId: string) => void;
   readonly invocationRegistry: Pick<CodingToolInvocationRegistry, "revokeRun">;
   readonly cancelPendingByAuthorityRun: (
     runId: string,
@@ -158,8 +160,15 @@ interface IdleWaiter {
 }
 
 interface MutationOutcome {
+  readonly recordRollbackIncomplete?: ((runId: string) => void) | undefined;
   latestSucceeded: boolean | undefined;
   rollbackIncomplete?: boolean;
+}
+
+function initialMutationOutcome({
+  recordRollbackIncomplete,
+}: CodingRuntimeEditorMutationLeaseCoordinatorDeps): MutationOutcome {
+  return { latestSucceeded: undefined, recordRollbackIncomplete };
 }
 
 function reviewRequirement(
@@ -250,7 +259,7 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
   const records = new Map<string, LeaseRecord>();
   const revokedRuns = new Set<string>();
   const idleWaiters = new Set<IdleWaiter>();
-  const outcome: MutationOutcome = { latestSucceeded: undefined };
+  const outcome: MutationOutcome = initialMutationOutcome(deps);
   let disposed = false;
   const settle = (
     request: CodingRuntimeEditorMutationLeaseRequest,
@@ -379,6 +388,9 @@ function completeRecord(
     outcome.latestSucceeded = !outcome.rollbackIncomplete && settled === "succeeded";
   settleMutation(record, settled);
   settleIfIdle(records, idleWaiters, outcome);
+  // No await between the write and this record. A delayed HTTP reply must not race
+  // the terminal status that the window reads before closing its live subscription.
+  if (settled === "rollback-incomplete") outcome.recordRollbackIncomplete?.(record.runId);
   return true;
 }
 
