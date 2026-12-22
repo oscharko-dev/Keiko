@@ -6,6 +6,7 @@ import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { deferred } from "../_support.js";
 import {
   codingToolEditPresentation,
+  codingToolReadCleanupPresentation,
   codingToolHumanDecisionPresentation,
 } from "./codingToolFacade.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -444,9 +445,30 @@ function route(
     leases,
     workspaceRootAccessResolver,
     materializedPatches,
-    apply: Object.assign(apply, commit),
+    apply: assignEditFixtureCleanup(apply, commit, windowsCleanup),
     deps,
   };
+}
+
+function assignEditFixtureCleanup(
+  apply: EditRoutes["apply"],
+  commit: RuntimeChangesetApplyPort,
+  windowsCleanup: boolean,
+): EditRoutes["apply"] {
+  const resume = commit.resumeAlias;
+  if (!windowsCleanup || resume === undefined) return Object.assign(apply, commit);
+  return Object.assign(apply, {
+    resumeAlias: (access: Parameters<typeof resume>[0]): string | undefined => {
+      // The fixture uses real link and journal operations. Model Windows selection during
+      // recovery as well as during construction of the Workbench's cleanup port.
+      const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      try {
+        return resume(access);
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  });
 }
 
 interface EditRun {
@@ -846,6 +868,34 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
       status: "cancelled",
     });
     expect(fs.statSync(file).nlink).toBe(2);
+    const pending = fs
+      .readdirSync(dir)
+      .find((name) => name.startsWith(".keiko-remove.") && join(dir, name) !== unrelated);
+    if (pending === undefined) throw new Error("Missing the recorded second name");
+    const unlink = fs.unlinkSync;
+    const held = vi.spyOn(fs, "unlinkSync").mockImplementation((path) => {
+      if (path === join(dir, pending))
+        throw Object.assign(new Error("held after restart"), { code: "EBUSY" });
+      unlink(path);
+    });
+    syncBuiltinESMExports();
+    try {
+      const refused = await f.readFile("src/a.ts");
+      expect(refused).toMatchObject({
+        status: "failed",
+        reasonCode: "workspace-read-cleanup-pending",
+      });
+      expect(codingToolReadCleanupPresentation(refused)).toMatchObject({
+        affectedRelativePath: pending,
+        failureOrigin: "keiko-refused",
+      });
+      expect(JSON.stringify(refused)).not.toContain(pending);
+      expect(fs.statSync(file).nlink).toBe(2);
+      expect(readFileSync(file, "utf8")).toBe("latest\ntwo\n");
+    } finally {
+      held.mockRestore();
+      syncBuiltinESMExports();
+    }
     expect(await f.readFile("src/a.ts")).toMatchObject({
       status: "completed",
       read: { text: "latest\ntwo\n" },

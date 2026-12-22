@@ -224,6 +224,7 @@ export type ResolvedPortableOpenCodeRuntime =
   | DevLanePortableOpenCodeRuntime;
 
 export interface ProductionOpenCodeBackendInput {
+  readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
   readonly portable: ResolvedPortableOpenCodeRuntime;
   readonly runtimeStateRoot: string;
   readonly gatewayUrl: string;
@@ -640,6 +641,7 @@ function composeOpenCodeRun(
   toolProfile: OpenCodeToolProfile,
 ): ReturnType<typeof createOpenCodeRuntimeComposition> {
   return createOpenCodeRuntimeComposition({
+    scheduleWorkspacePatchCleanup: input.scheduleWorkspacePatchCleanup,
     toolProfile,
     ripgrepVerified: input.ripgrep.outcome === "verified",
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),

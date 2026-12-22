@@ -29,6 +29,7 @@ interface WindowsPatchJournal {
       valid: boolean,
       committed: CommittedOriginal | undefined,
     ) => boolean,
+    workspaceRoot?: string,
   ) => void;
 }
 
@@ -245,27 +246,32 @@ export function recoverWindowsRecords(
   ) => "removed" | "absent",
   nameOf: (record: WindowsPatchIntent) => string | undefined,
   report: PatchCleanupReporter,
+  workspaceRoot?: string,
 ): string | undefined {
   const progress: Progress = {
     counts: { pendingCount: 0, recoveredCount: 0, storeFailureCount: 0 },
   };
   try {
-    store.windows?.claim(scope, (record, valid, committed) => {
-      try {
-        if (inspect(record, valid, committed) === "removed") progress.counts.recoveredCount++;
-        return true;
-      } catch (error) {
-        recordFailure(progress, "pendingCount", error);
-        if (scope !== undefined && progress.reservedName === undefined) {
-          const name = nameOf(record);
-          if (name !== undefined) {
-            progress.reservedName = name;
-            progress.reason = cleanupReason(error);
+    store.windows?.claim(
+      scope,
+      (record, valid, committed) => {
+        try {
+          if (inspect(record, valid, committed) === "removed") progress.counts.recoveredCount++;
+          return true;
+        } catch (error) {
+          recordFailure(progress, "pendingCount", error);
+          if (scope !== undefined && progress.reservedName === undefined) {
+            const name = nameOf(record);
+            if (name !== undefined) {
+              progress.reservedName = name;
+              progress.reason = cleanupReason(error);
+            }
           }
+          return false;
         }
-        return false;
-      }
-    });
+      },
+      workspaceRoot,
+    );
   } catch (error) {
     recordFailure(progress, "storeFailureCount", error);
   }

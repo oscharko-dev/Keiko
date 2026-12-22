@@ -137,13 +137,13 @@ function windowsJournal(db: DatabaseSync): Journal {
       requireDurability(db);
       withImmediateTransaction(db, visit);
     },
-    claim(scope, visit): void {
+    claim(scope, visit, workspaceRoot): void {
       const rows = db
         .prepare(
           `SELECT cleanup_id FROM coding_patch_cleanup_intents
-       WHERE ? IS NULL OR scope=? ORDER BY write_pid, rowid`,
+       WHERE (? IS NULL OR scope=?) AND (? IS NULL OR workspace_root=?) ORDER BY write_pid, rowid`,
         )
-        .all(scope ?? null, scope ?? null);
+        .all(scope ?? null, scope ?? null, workspaceRoot ?? null, workspaceRoot ?? null);
       if (!rows.length) return;
       requireDurability(db);
       for (const row of rows)
@@ -151,6 +151,7 @@ function windowsJournal(db: DatabaseSync): Journal {
           const token = field(row, "cleanup_id");
           const found = readIntent(db, token);
           if (!found || (scope !== undefined && found.item.scope !== scope)) return;
+          if (workspaceRoot !== undefined && found.item.root !== workspaceRoot) return;
           if (visit(found.item, found.valid, readReceipt(db, token))) forget(db, token);
         });
     },

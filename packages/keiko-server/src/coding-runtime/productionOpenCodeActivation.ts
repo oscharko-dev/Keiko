@@ -267,6 +267,7 @@ function recordUnqualifiedInstall(
 }
 
 export interface ProductionOpenCodeActivationInput {
+  readonly scheduleWorkspacePatchCleanup?: ProductionOpenCodeBackendInput["scheduleWorkspacePatchCleanup"];
   readonly historyCapture?: ProductionOpenCodeBackendInput["historyCapture"];
   /** The server's native session continuity service (S02/S03, #3904); absent keeps fresh sessions. */
   readonly sessionContinuity?: ProductionOpenCodeBackendInput["sessionContinuity"];
@@ -466,6 +467,7 @@ function activatedPorts(
 ): ProductionOpenCodePorts {
   return {
     backend: createProductionOpenCodeBackend({
+      scheduleWorkspacePatchCleanup: input.scheduleWorkspacePatchCleanup,
       historyCapture: input.historyCapture,
       sessionContinuity: input.sessionContinuity,
       requiresCompleteReasoningHistory: input.requiresCompleteReasoningHistory,

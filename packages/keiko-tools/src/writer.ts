@@ -1144,12 +1144,13 @@ function inspectReservation(
   return "removed";
 }
 
-/** Startup only. The caller must enforce the server's cleanup-only policy for the
+/** Startup or an ended run. The caller enforces the server's cleanup-only policy for the
  * proven root and target. No path or basename crosses the diagnostic port. */
 export function resumeWindowsPatchCleanup(
   store: PatchCleanupStore,
   current: (root: string, relativePath: string) => boolean,
   report: PatchCleanupReporter,
+  workspaceRoot?: string,
 ): void {
   if (process.platform !== "win32") return;
   recoverWindowsRecords(
@@ -1158,6 +1159,7 @@ export function resumeWindowsPatchCleanup(
     (item, valid, receipt) => inspectReservation(item, valid, receipt, current),
     reservedName,
     report,
+    workspaceRoot,
   );
 }
 
