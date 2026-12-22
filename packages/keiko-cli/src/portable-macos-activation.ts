@@ -93,7 +93,7 @@ function immutableRootOwnedActivationPath(appRoot: string, manager: string): boo
 }
 
 function runActivationManager(path: string, cwd: string): Promise<ActivationManagerResult> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     let child: ChildProcess;
     try {
       child = execFile(
@@ -120,10 +120,10 @@ function runActivationManager(path: string, cwd: string): Promise<ActivationMana
         (error.code === "EPERM" || error.code === "EACCES")
       ) {
         resolve({ ok: false, stdout: "", stderr: "" });
-      } else {
-        reject(new Error("macOS activation manager creation failed", { cause: error }));
+        return;
       }
-      return;
+      // A synchronous throw rejects the manager promise. The launcher records activation failure.
+      throw new Error("macOS activation manager creation failed", { cause: error });
     }
     // The wait only ends the launcher's availability check. The manager owns the remaining
     // bounded permission flow (approval, then Full Disk Access settings), so the timeout must
