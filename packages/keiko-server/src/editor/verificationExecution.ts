@@ -1038,7 +1038,7 @@ async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificatio
 interface PrivateSupervisor {
   readonly supervisor: WindowsStepSupervisor | undefined;
   readonly node: PrivateStepNode | undefined;
-  readonly startRefusal?: "spawn-refused" | WindowsLaunchRefusal;
+  readonly startRefusal?: "spawn-refused" | "probe-waiting" | WindowsLaunchRefusal;
 }
 
 // The supervisor the run's steps use: the resolved one with its step Node.js replaced by a private
@@ -1078,9 +1078,10 @@ async function settleStepNodeStart(
 ): Promise<PrivateSupervisor> {
   await disposeStepNode(args, node);
   const reason = node.startReason;
-  const fallback =
-    canUseWorkbenchHost &&
-    (reason === "spawn-refused" || reason === "probe-silent-exit" || reason === "probe-mismatch");
+  // Application control may put a program in place of the step Node.js that stays open and never
+  // identifies itself. Like a refused start, that leaves this check without its boundary, and the
+  // person is asked. The probe keeps watching: a slow but genuine start serves the next check.
+  const fallback = canUseWorkbenchHost && reason !== "probe-failed";
   const failure = reportStepNodeStart(args, reason, fallback);
   if (fallback) return { supervisor: undefined, node: undefined, startRefusal: reason };
   throw failure;

@@ -20,7 +20,7 @@ import { createServer, type Server as NetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as engines from "../runtime/containerEngineDetector.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VerificationReport } from "@oscharko-dev/keiko-contracts";
 import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -36,6 +36,7 @@ import {
   type WindowsLaunchProbeOutcome,
 } from "../coding-runtime/windowsProgramProbe.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { WINDOWS_PROGRAM_START_MS } from "@oscharko-dev/keiko-security";
 import * as tools from "@oscharko-dev/keiko-tools";
 import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
@@ -1240,6 +1241,112 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       started.mockRestore();
       platform.mockRestore();
     }
+  });
+
+  // Ivanti shows its message in place of the refused program, and that window may stay open.
+  describe("a step Node.js start without an answer inside the limit", () => {
+    function openProbe(identity: string): {
+      readonly check: () => ReturnType<typeof runWith>;
+      readonly asked: ReturnType<typeof vi.fn>;
+      readonly spawn: ReturnType<typeof vi.fn>;
+      readonly answer: (text: string) => void;
+    } {
+      const pipes = {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      };
+      const child = Object.assign(new EventEmitter(), {
+        ...pipes,
+        stdio: [pipes.stdin, pipes.stdout, pipes.stderr],
+        unref: vi.fn(),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      const spawn = vi.fn(() => child);
+      const asked = vi.fn(() => false);
+      const source = { path: "step-node-open-fixture", identity };
+      return {
+        asked,
+        spawn,
+        answer: (text): void => {
+          pipes.stdout.end(text);
+          child.emit("exit", 0);
+        },
+        check: () =>
+          runWith(
+            true,
+            {
+              probeStart: ({ signal }) =>
+                probeWindowsProgram({ spawn, expected: [Buffer.from("v26.13.1")] }, signal, source),
+            },
+            [],
+            { windowsWorkbenchHost: asked, onWindowsWorkbenchHost: vi.fn() },
+          ),
+      };
+    }
+
+    async function pastTheLimit(
+      check: ReturnType<typeof runWith>,
+      spawn: () => boolean,
+    ): ReturnType<typeof runWith> {
+      await vi.waitFor(() => {
+        expect(spawn()).toBe(true);
+      });
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      return check;
+    }
+
+    beforeEach(() => {
+      vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it("asks the person for every check while a foreign program stays open", async () => {
+      const probe = openProbe("stays-open");
+      const first = await pastTheLimit(probe.check(), () => probe.spawn.mock.calls.length > 0);
+      expect(first.probe).toEqual({ available: false, backend: "none" });
+      expect(probe.asked).toHaveBeenCalledOnce();
+      await probe.check();
+      expect(probe.asked).toHaveBeenCalledTimes(2);
+      // No second window: every check shares the one program that is still open.
+      expect(probe.spawn).toHaveBeenCalledOnce();
+    });
+
+    it("returns to the boundary once a slow but genuine start has identified itself", async () => {
+      const probe = openProbe("slow-genuine");
+      await pastTheLimit(probe.check(), () => probe.spawn.mock.calls.length > 0);
+      expect(probe.asked).toHaveBeenCalledOnce();
+      probe.answer("v26.13.1");
+      await vi.waitFor(async () => {
+        expect((await probe.check()).probe.backend).toBe("windows-appcontainer");
+      });
+      expect(probe.spawn).toHaveBeenCalledOnce();
+    });
+
+    it("never asks when the program identifies itself just inside the limit", async () => {
+      const probe = openProbe("identified-in-time");
+      const check = probe.check();
+      await vi.waitFor(() => {
+        expect(probe.spawn).toHaveBeenCalledOnce();
+      });
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS - 100);
+      probe.answer("v26.13.1");
+      expect((await check).probe.backend).toBe("windows-appcontainer");
+      expect(probe.asked).not.toHaveBeenCalled();
+    });
+
+    it("keeps asking after the foreign program was closed late without an answer", async () => {
+      const probe = openProbe("exits-late");
+      await pastTheLimit(probe.check(), () => probe.spawn.mock.calls.length > 0);
+      probe.answer("");
+      const later = await probe.check();
+      expect(later.probe).toEqual({ available: false, backend: "none" });
+      expect(probe.asked).toHaveBeenCalledTimes(2);
+      expect(probe.spawn).toHaveBeenCalledOnce();
+    });
   });
 
   it("keeps the fallback only when no step Node.js was ever offered", async () => {
