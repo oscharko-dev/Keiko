@@ -1549,8 +1549,10 @@ jobs:
             runner: ubuntu-latest
           - platform_target: windows-x64
             runner: windows-latest
+          # macos-15 had no free arm64 machine for an hour on 2026-12-22, macos-26 had one in
+          # seconds. The helper is built for macOS 13 on either image.
           - platform_target: macos-arm64
-            runner: macos-15
+            runner: macos-26
           - platform_target: macos-x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
