@@ -425,7 +425,9 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       'console.log("\\u001B[41m FAIL \\u001B[49m scripts/__tests__/a.test.mjs > breaks");',
       'console.log("more\\n".repeat(60));',
       'console.log("Tests  1 failed");',
-      'console.log("::error file=a.test.mjs::breaks\\n".repeat(30));',
+      // As the reporter prints them: one call for each error, each after a blank line.
+      'for (let n = 0; n < 30; n += 1) console.log("\\n::error file=a.test.mjs::breaks");',
+      'console.log("close timed out");',
       "process.exit(process.env.FAKE_RED ? 1 : 0);",
     ];
     writeFileSync(join(runner, "vitest.mjs"), script.join("\n"));
