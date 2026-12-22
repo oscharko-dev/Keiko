@@ -1212,6 +1212,15 @@ describe("a large governed changeset edit through the canonical boundary", () =>
   }
 
   it.each([
+    ["EDIT_IDENTITY_MISMATCH", "denied", "workspace-denied", "authority-denied"],
+    ["EDIT_LEASE_REFUSED", "denied", "workspace-denied", "authority-denied"],
+    ["EDIT_OUTSIDE_WORKSPACE", "denied", "workspace-denied", "authority-denied"],
+    ["EDIT_WORKSPACE_UNAVAILABLE", "invalid", "unsupported-capability", "unavailable"],
+    ["EDIT_REVIEW_REQUIRED", "denied", "approval-required", "authority-denied"],
+    ["EDIT_VALIDATION_FAILED", "invalid", "invalid-arguments", "invalid-request"],
+    ["EDIT_WRITE_BUSY", "busy", "invocation-in-flight", "conflict"],
+    ["EDIT_ROLLBACK_INCOMPLETE", "failed", "handler-failed", "internal"],
+    ["EDIT_WRITE_NOT_APPLIED", "failed", "handler-failed", "internal"],
     ["EDIT_LEASE_ROLLED_BACK", "denied", "workspace-denied", "authority-denied"],
     ["EDIT_CANCELLED_ROLLED_BACK", "cancelled", "explicit-cancellation", "cancelled"],
   ] as const)(
