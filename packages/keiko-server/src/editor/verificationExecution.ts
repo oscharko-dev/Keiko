@@ -56,6 +56,7 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/mutex.js";
 
+import type { WindowsLaunchRefusal } from "../coding-runtime/windowsProgramProbe.js";
 import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
 import {
@@ -943,9 +944,9 @@ async function executeExclusiveVerification(
     workbench === "host" ? undefined : await stepForRun(args, timed, activityLog);
   // After the queue: the step Node.js the steps launch is this run's own copy, proven against the pin.
   const stepNode = await privateStepNodeFor(args, resolvedStep?.supervisor, workbench === "probed");
-  if (stepNode.creationRefused === true) {
+  if (stepNode.startRefusal !== undefined) {
     workbench = "host";
-    recordWorkbenchHost(args, activityLog, "spawn-refused");
+    recordWorkbenchHost(args, activityLog, stepNode.startRefusal);
   }
   try {
     return await executeWithStepNode({
@@ -1037,7 +1038,7 @@ async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificatio
 interface PrivateSupervisor {
   readonly supervisor: WindowsStepSupervisor | undefined;
   readonly node: PrivateStepNode | undefined;
-  readonly creationRefused?: true;
+  readonly startRefusal?: "spawn-refused" | WindowsLaunchRefusal;
 }
 
 // The supervisor the run's steps use: the resolved one with its step Node.js replaced by a private
@@ -1076,9 +1077,12 @@ async function settleStepNodeStart(
   canUseWorkbenchHost: boolean,
 ): Promise<PrivateSupervisor> {
   await disposeStepNode(args, node);
-  const fallback = canUseWorkbenchHost && node.startReason === "spawn-refused";
-  const failure = reportStepNodeStart(args, node.startReason, fallback);
-  if (fallback) return { supervisor: undefined, node: undefined, creationRefused: true };
+  const reason = node.startReason;
+  const fallback =
+    canUseWorkbenchHost &&
+    (reason === "spawn-refused" || reason === "probe-silent-exit" || reason === "probe-mismatch");
+  const failure = reportStepNodeStart(args, reason, fallback);
+  if (fallback) return { supervisor: undefined, node: undefined, startRefusal: reason };
   throw failure;
 }
 
