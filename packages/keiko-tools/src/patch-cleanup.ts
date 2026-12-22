@@ -129,6 +129,13 @@ function reportCleanup(progress: Progress, report?: PatchCleanupReporter): Count
   return counts;
 }
 
+export function reportPendingTemporary(cause: unknown, report?: PatchCleanupReporter): void {
+  reportCleanup(
+    { counts: { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 }, firstError: cause },
+    report,
+  );
+}
+
 export function reportPendingAliases(
   done: readonly CommittedWrite[],
   root: string,

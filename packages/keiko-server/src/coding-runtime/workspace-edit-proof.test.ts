@@ -18,6 +18,7 @@ import type { CodingRuntimeMintResult } from "./runtimeAuthorityService.js";
 import type { Mock } from "vitest";
 import { execFileSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
+import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
 import { applyPatch } from "@oscharko-dev/keiko-tools";
 import { createPatchCleanupStore } from "../store/patchCleanup.js";
 import fs, {
@@ -76,6 +77,7 @@ import {
 } from "../editor/agentAuthorityRegistry.js";
 import {
   _resetEditorAgentStateForTests,
+  _setEditorAgentPatchWriterForTests,
   createRuntimeChangesetApplyPort,
   type RuntimeChangesetApplyInput,
   type RuntimeChangesetApplyPort,
@@ -1330,6 +1332,53 @@ describe("Workbench review settlement over HTTP", () => {
         paused.resume();
         disconnect();
       }
+    },
+  );
+
+  it.each(["release", "stop"] as const)(
+    "keeps one browser approval across a sharing conflict until %s",
+    async (finish) => {
+      const f = await setup("folder", "governed-assist");
+      if (!f.review) throw new Error("Missing browser review channel");
+      const controller = new AbortController();
+      const edit = f.edit(forms.replace[0], controller.signal);
+      const ask = await f.review.nextAction();
+      const writer = createContainedNodeWorkspaceWriter(f.root);
+      const blocked = deferred<undefined>();
+      const claim = vi.spyOn(f.leases.lease, "claim");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      cleanups.push(() => {
+        vi.useRealTimers();
+        claim.mockRestore();
+      });
+      _setEditorAgentPatchWriterForTests({
+        ...writer,
+        writeFileUtf8(path): never {
+          const host = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+          queueMicrotask(() => {
+            host.mockRestore();
+            blocked.resolve(undefined);
+          });
+          throw Object.assign(new Error("locked"), {
+            code: "EBUSY",
+            syscall: "rename",
+            path,
+            dest: path,
+          });
+        },
+      });
+      const decision = f.review.decide(ask, true);
+      await blocked.promise;
+      _setEditorAgentPatchWriterForTests(undefined);
+      if (finish === "stop") controller.abort();
+      else await vi.advanceTimersByTimeAsync(2_000);
+      expect((await decision).status).toBe(200);
+      expect((await edit).status).toBe(finish === "stop" ? "cancelled" : "completed");
+      expect(await f.idle()).toBe("idle-succeeded");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(claim).toHaveBeenCalledOnce();
+      expect(f.effort.verificationRevision(RUN)).toBe(finish === "stop" ? 0 : 1);
+      expect(read(f.root, "src/a.ts")).toBe(finish === "stop" ? A : "one\nTWO\n");
     },
   );
 

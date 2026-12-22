@@ -438,6 +438,12 @@ remain at the working name and go through the ordinary read, approval and patch 
 An active lock can still refuse removal. Missing proof or an interruption before the
 receipt was stored requires review. This maintenance does not scan directories.
 
+A scanner may hold the private Windows write file after publication failed. Its removal
+gets one immediate retry with a fresh identity check. A retained single-link temporary
+counts as pending cleanup. Reporting that no edit was applied additionally requires proof
+of the original destination and bytes, or confirmed absence for a creation. A published
+or unproven change still follows the rollback and review rules.
+
 For Windows replacement the writer keeps the original under a hard link and replaces the
 target in one rename. The old file stays at its name until publication. A read handle pins
 the flushed replacement across the rename. The writer compares its bytes with the intended

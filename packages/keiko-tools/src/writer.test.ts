@@ -941,6 +941,118 @@ it.each(["replace", "delete", "second file"])(
   },
 );
 
+function holdPrivateWrite(releaseOnRetry = false): { readonly attempts: string[] } {
+  const attempts: string[] = [];
+  io.beforeUnlink.mockImplementation((path) => {
+    if (!path.includes(".keiko-write.")) return;
+    attempts.push(path);
+    if (!releaseOnRetry || attempts.length === 1)
+      throw Object.assign(new Error("PRIVATE_scan"), { code: "EBUSY" });
+  });
+  return { attempts };
+}
+
+it.each(["replace", "create", "batch"] as const)(
+  "reports an unpublished Windows %s held by a scanner without losing the publication error",
+  (kind) => {
+    const { root, info } = windowsWorkspace();
+    const target = join(root, "file.txt");
+    const original = statSync(target, { bigint: true }).ino;
+    const first = replaceFile("first.txt", "old", "new");
+    if (kind === "batch") writeFileSync(join(root, "first.txt"), "old\n");
+    const held = holdPrivateWrite();
+    const cause = Object.assign(new Error("PRIVATE_publication"), { code: "EBUSY" });
+    if (kind === "create")
+      io.linkFault.mockImplementation(() => {
+        throw cause;
+      });
+    else
+      io.beforeRename.mockImplementation((from, to) => {
+        if (from !== to && to.endsWith("file.txt")) throw cause;
+      });
+    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const diff = kind === "create" ? createNew : (kind === "batch" ? first : "") + modifyFile;
+    expect(() => applyPatch(info, diff, { ...enabled, onCleanup, onRollback })).toThrow(
+      expect.objectContaining({ cause, rollbackIncomplete: false }),
+    );
+    const outcome = kind === "batch" ? "restored" : "not-written";
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith(outcome);
+    expect(onCleanup).toHaveBeenCalledExactlyOnceWith(
+      { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
+      expect.objectContaining({ code: "EBUSY" }),
+    );
+    expect(held.attempts).toHaveLength(2);
+    expect(new Set(held.attempts).size).toBe(1);
+    expect(readdirSync(root).filter((entry) => entry.includes(".keiko-write."))).toHaveLength(1);
+    expect(readdirSync(root)).not.toContain("new.txt");
+    expect(statSync(target, { bigint: true })).toMatchObject({ ino: original, nlink: 1n });
+    expect(readFileSync(target, "utf8")).toBe("before\n");
+    if (kind === "batch") expect(readFileSync(join(root, "first.txt"), "utf8")).toBe("old\n");
+    io.beforeRename.mockReset();
+    io.linkFault.mockReset();
+    io.beforeUnlink.mockReset();
+    expect(applyPatch(info, modifyFile, enabled).changedFiles).toEqual(["file.txt"]);
+  },
+);
+
+it("rechecks a private Windows name once when the scanner releases it", () => {
+  const { root, info } = windowsWorkspace();
+  const held = holdPrivateWrite(true);
+  io.failLink = true;
+  const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+  expect(() => applyPatch(info, createNew, { ...enabled, onCleanup })).toThrow(
+    "apply failed, no files written",
+  );
+  expect(held.attempts).toHaveLength(2);
+  expect(onCleanup).not.toHaveBeenCalled();
+  expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
+});
+
+it.each(["replaced temporary", "changed target", "unreadable vacancy", "published create"])(
+  "keeps Windows cleanup unconfirmed for a %s",
+  (state) => {
+    const { root, info } = windowsWorkspace();
+    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const stat = nodeWorkspaceFs.stat;
+    let attempted = false;
+    if (state !== "published create")
+      io.linkFault.mockImplementation(() => {
+        attempted = true;
+        throw Object.assign(new Error("PRIVATE_held"), { code: "EBUSY" });
+      });
+    if (state === "unreadable vacancy")
+      vi.spyOn(nodeWorkspaceFs, "stat").mockImplementation((path) => {
+        if (attempted && path.endsWith("new.txt"))
+          throw Object.assign(new Error("PRIVATE_refused"), { code: "EACCES" });
+        return stat(path);
+      });
+    io.beforeUnlink.mockImplementation((path) => {
+      if (!path.includes(".keiko-write.")) return;
+      if (state === "changed target") writeFileSync(join(root, "file.txt"), "outside work\n");
+      if (state === "replaced temporary") {
+        renameSync(path, join(root, "saved.tmp"));
+        writeFileSync(path, "other file\n");
+      }
+      throw Object.assign(new Error("PRIVATE_lock"), { code: "EBUSY" });
+    });
+    const diff = state === "changed target" ? modifyFile : createNew;
+    expect(() => applyPatch(info, diff, { ...enabled, onCleanup, onRollback })).toThrow(
+      "rollback incomplete",
+    );
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith("incomplete");
+    expect(onCleanup.mock.calls[0]?.[0].pendingCount).toBe(1);
+    const file = readdirSync(root).find((entry) => entry.includes(".keiko-write."));
+    if (!file) throw new Error("Missing retained temporary");
+    if (state === "replaced temporary")
+      expect(readFileSync(join(root, file), "utf8")).toBe("other file\n");
+    if (state === "changed target")
+      expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("outside work\n");
+    if (state === "published create") expect(statSync(join(root, "new.txt")).nlink).toBe(2);
+  },
+);
+
 it("removes its retained link when Windows refuses the replacing rename after the probe", () => {
   const { root, info } = windowsWorkspace();
   const target = join(root, "file.txt");

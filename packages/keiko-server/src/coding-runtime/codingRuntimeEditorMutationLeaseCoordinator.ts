@@ -26,6 +26,10 @@ export interface CodingRuntimeEditorMutationLeasePort {
     request: CodingRuntimeEditorMutationLeaseRequest,
   ) => boolean | undefined;
   readonly claim: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
+  /** The exact lifetime a retry can wait on. Missing or ambiguous owners cannot retry. */
+  readonly claimedSignal?: (
+    request: CodingRuntimeEditorMutationLeaseRequest,
+  ) => AbortSignal | undefined;
   /** A non-consuming check on a lease already claimed by this exact changeset. */
   readonly allowsEffect: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
   readonly complete: (
@@ -55,7 +59,7 @@ export interface CodingRuntimeEditorMutationLeaseRegistration extends Registered
  * The result of waiting for every mutation lease registered against one run to settle:
  *  - "idle-succeeded": no lease is outstanding and there is no outstanding mutation failure.
  *    A typed refusal before claim, the coordinator's own discard of an unclaimed lease and a
- *    human rejection preserve the previous outcome.
+ *    human rejection or a confirmed no-write or rollback preserve the previous outcome.
  *  - "idle-failed": no lease is outstanding and a mutation or browser review failed. A later
  *    success can clear that failure, except when the previous rollback was incomplete.
  *  - "not-idle": the wait was abandoned (aborted or disposed) while a lease was still
@@ -66,6 +70,8 @@ export type CodingRuntimeMutationOutcome = CodingRuntimeMutationCompletion | "ca
 
 // The private cause follows this exact lease, including a failed write after approval.
 export interface EditRefusal {
+  /** A previous attempt left known bytes and a retry stopped during fresh admission. */
+  readonly retryDeclined?: true;
   /** The writer's failed sharing probe. Live UI only, never Activity Log evidence. */
   readonly windowsSharingPath?: string;
   readonly refused:
@@ -129,6 +135,10 @@ export function createCodingRuntimeEditorMutationLeaseBroker(): CodingRuntimeEdi
   return {
     matches: (request): boolean => uniqueMatchingPort(ports, request, disposed) !== undefined,
     requiresReview: (request): boolean | undefined => reviewRequirement(ports, request, disposed),
+    claimedSignal: (request) =>
+      guardedLease(request, "effect", undefined, () =>
+        uniqueMatchingPort(ports, request, disposed)?.claimedSignal?.(request),
+      ),
     claim: (request): boolean => checkMatchingPort(ports, request, disposed, "claim"),
     allowsEffect: (request): boolean => checkMatchingPort(ports, request, disposed, "allowsEffect"),
     complete: (request, succeeded, failure): boolean =>
@@ -283,6 +293,10 @@ function uniqueMatchingPort(
   });
 }
 
+function claimedLifetime(record: LeaseRecord | undefined): AbortSignal | undefined {
+  return record?.claimed ? record.lifetime.signal : undefined;
+}
+
 export function createCodingRuntimeEditorMutationLeaseCoordinator(
   deps: CodingRuntimeEditorMutationLeaseCoordinatorDeps,
 ): CodingRuntimeEditorMutationLeaseCoordinator {
@@ -300,6 +314,7 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
   const lease: CodingRuntimeEditorMutationLeasePort = {
     matches: (request): boolean => locate(request) !== undefined,
     requiresReview: (request): boolean | undefined => locate(request)?.requiresReview,
+    claimedSignal: (request): AbortSignal | undefined => claimedLifetime(locate(request)),
     claim: (request): boolean => claimRecord(records, idleWaiters, outcome, request, disposed),
     allowsEffect: (request): boolean => claimedAndLive(locate(request), outcome),
     complete: (request, succeeded, failure): boolean =>
@@ -412,6 +427,30 @@ function claimRecord(
   return false;
 }
 
+// Only the owner of the synchronous write can attest that it changed nothing or fully restored
+// the previous contents. A missing receipt is still a failure, even after a previous clean attempt.
+function unchangedAfterWrite(answer: EditRefusal): boolean {
+  return (
+    answer.retryDeclined === true ||
+    answer.refused === "EDIT_WRITE_NOT_APPLIED" ||
+    answer.refused === "EDIT_WRITE_ROLLED_BACK" ||
+    answer.refused === "EDIT_CANCELLED_ROLLED_BACK" ||
+    answer.refused === "EDIT_LEASE_ROLLED_BACK" ||
+    answer.refused === "EDIT_LEASE_REFUSED" ||
+    answer.refused === "CANCELLED"
+  );
+}
+
+function preservesMutationOutcome(
+  settled: CodingRuntimeMutationOutcome,
+  claimed: boolean,
+): boolean {
+  return (
+    settled === "rejected" ||
+    (typeof settled === "object" && (!claimed || unchangedAfterWrite(settled)))
+  );
+}
+
 function completeRecord(
   records: Map<string, LeaseRecord>,
   idleWaiters: Set<IdleWaiter>,
@@ -427,7 +466,7 @@ function completeRecord(
   // of the run: a run whose last edit was rejected must still be able to succeed.
   // An unrelated in-flight success cannot prove that the earlier tree was restored.
   if (settled === "rollback-incomplete") outcome.rollbackIncomplete = true;
-  if (settled !== "rejected" && (typeof settled !== "object" || record.claimed))
+  if (!preservesMutationOutcome(settled, record.claimed))
     outcome.latestSucceeded = !outcome.rollbackIncomplete && settled === "succeeded";
   settleMutation(record, settled);
   settleIfIdle(records, idleWaiters, outcome);
@@ -506,7 +545,11 @@ function waitForMutation(
   }
   return new Promise((resolve) => {
     const onAbort = (): void => {
-      if (waitFor === "effect" && record.claimed) return;
+      if (waitFor === "effect" && record.claimed) {
+        // Wake a waiting replacement, retaining the owner's final receipt even on Stop.
+        record.lifetime.abort();
+        return;
+      }
       record.waiters.delete(onComplete);
       cancelUnclaimedMutation(deps, records, idleWaiters, outcome, record);
       resolve("cancelled");

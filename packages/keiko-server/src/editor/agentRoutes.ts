@@ -83,6 +83,7 @@ import {
   EDITOR_AGENT_ACTION_APPROVAL_RISK,
   EDITOR_AGENT_WORKBENCH_ACTION_CLASS,
   classifyEditorAgentAction,
+  editorAgentRootBindingDenyReason,
   composeEditorAgentActionPolicyDecision,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent-governance";
 import {
@@ -2124,6 +2125,8 @@ function projectChangeset(
 }
 
 interface RuntimeWrite {
+  started?: true;
+  cleanupPending?: true;
   leaseRefused?: boolean;
   rollback?: Parameters<NonNullable<ApplyDeps["onRollback"]>>[0];
 }
@@ -2226,10 +2229,12 @@ function changesetCleanup(
   action: EditorAgentAction,
   mutation: RuntimeMutationClassification,
   deps?: EditorAgentRouteDeps,
+  write?: RuntimeWrite,
 ): Pick<ApplyDeps, "cleanupStore" | "onCleanup"> {
   return {
     cleanupStore: mutation.kind === "runtime" ? deps?.store?.patchCleanup : undefined,
     onCleanup(counts, error): void {
+      if (write && counts.pendingCount + counts.storeFailureCount > 0) write.cleanupPending = true;
       recordChangesetCleanup(actionCorrelationId(action), counts, error);
     },
   };
@@ -2242,6 +2247,8 @@ function applyChangeset(
   runtimeMutation: RuntimeMutationClassification,
   deps?: EditorAgentRouteDeps,
   signal?: AbortSignal,
+  write?: RuntimeWrite,
+  retry = false,
 ): EditorAgentActionResult {
   // The commit writes synchronously, so it cannot wait in the native-write gate: while a runtime
   // revert write of this workspace is queued or running it refuses instead (retryable), and being
@@ -2251,18 +2258,40 @@ function applyChangeset(
     return withEditCause(failedResult(action, CODING_RUN_WRITING_MESSAGE), "EDIT_WRITE_BUSY");
   }
   if (signal?.aborted === true) return runtimeMutationLeaseDeniedResult(action, "aborted");
-  const claim = claimRuntimeMutation(action, runtimeMutation, deps);
+  const claim = retry ? "claimed" : claimRuntimeMutation(action, runtimeMutation, deps);
   if (claim !== "claimed") return runtimeMutationLeaseDeniedResult(action, claim);
   const fs = changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
   if (!fs.ok) return runtimeMutationLeaseDeniedResult(action, fs.reason);
-  const write: RuntimeWrite | undefined = runtimeMutation.kind === "local" ? undefined : {};
+  return applyProjectedChangeset(
+    action,
+    snapshot,
+    projection,
+    runtimeMutation,
+    fs.fs,
+    deps,
+    signal,
+    write,
+  );
+}
+
+function applyProjectedChangeset(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  projection: ChangesetProjection,
+  runtimeMutation: RuntimeMutationClassification,
+  fs: WorkspaceFs,
+  deps?: EditorAgentRouteDeps,
+  signal?: AbortSignal,
+  write?: RuntimeWrite,
+): EditorAgentActionResult {
+  if (write) write.started = true;
   try {
     applyPatch(workspaceInfoFromRoot(snapshot.workspaceRoot), projection.diff, {
       applyEnabled: true,
       signal: signal ?? new AbortController().signal,
-      fs: fs.fs,
+      fs,
       ...changesetGuards(runtimeMutation, deps, write),
-      ...changesetCleanup(action, runtimeMutation, deps),
+      ...changesetCleanup(action, runtimeMutation, deps, write),
       lineBreakMarkers: projection.lineBreakMarkers,
       limits: EDITOR_AGENT_CHANGESET_PROJECTION_PATCH_LIMITS,
       writer: editorAgentPatchWriterForTests,
@@ -2482,7 +2511,7 @@ function handleChangesetResult(
   reported: EditorAgentActionResult,
   deps?: EditorAgentRouteDeps,
   reviewDecision?: EditorAgentActionResultRequest["reviewDecision"],
-): RouteResult {
+): RouteResult | Promise<RouteResult> {
   const snapshot = editorAgentRegistry.snapshotFor(action.sessionId);
   const runtimeMutation = classifyRuntimeMutation(action, snapshot, deps);
   if (reported.status !== "succeeded") {
@@ -2538,7 +2567,7 @@ function handleApprovedChangesetResult(
   snapshot: EditorAgentSessionSnapshot,
   deps: EditorAgentRouteDeps | undefined,
   runtimeMutation: RuntimeMutationClassification,
-): RouteResult {
+): RouteResult | Promise<RouteResult> {
   const rooted = approvedChangesetRoot(action, snapshot, deps, runtimeMutation);
   if (!rooted.ok) return rooted.response;
   return commitApprovedChangeset(rooted.action, snapshot, deps, runtimeMutation);
@@ -2550,7 +2579,7 @@ function commitApprovedChangeset(
   deps: EditorAgentRouteDeps | undefined,
   runtimeMutation: RuntimeMutationClassification,
   signal?: AbortSignal,
-): RouteResult {
+): RouteResult | Promise<RouteResult> {
   const decision = decideActionPolicy(action, snapshot, deps, runtimeMutation);
   const policyConflict = policyAdmissionConflict(action, decision);
   if (policyConflict !== null) {
@@ -2574,11 +2603,176 @@ function commitApprovedChangeset(
     );
   }
   const projection = projectApprovedChangeset(action, snapshot, runtimeMutation, deps);
-  const result =
-    projection.kind === "conflict"
-      ? projection.result
-      : applyChangeset(action, snapshot, projection, runtimeMutation, deps, signal);
+  if (projection.kind === "conflict")
+    return finishRuntimeChangeset(
+      action,
+      snapshot,
+      projection.result,
+      deps,
+      runtimeMutation,
+      decision,
+    );
+  return attemptApprovedProjection(
+    action,
+    snapshot,
+    projection,
+    runtimeMutation,
+    decision,
+    deps,
+    signal,
+  );
+}
+
+function attemptApprovedProjection(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  projection: ChangesetProjection,
+  runtimeMutation: RuntimeMutationClassification,
+  decision: ReturnType<typeof decideActionPolicy>,
+  deps: EditorAgentRouteDeps | undefined,
+  signal: AbortSignal | undefined,
+): RouteResult | Promise<RouteResult> {
+  const write: RuntimeWrite | undefined = runtimeMutation.kind === "local" ? undefined : {};
+  const until = performance.now() + SHARING_RETRY_WINDOW_MS;
+  const result = applyChangeset(action, snapshot, projection, runtimeMutation, deps, signal, write);
+  if (deps && runtimeMutation.kind === "runtime" && retryableSharing(result, write)) {
+    const owner = deps.runtimeMutationLease?.claimedSignal?.(runtimeMutation.request);
+    if (owner)
+      return retrySharingConflict(
+        { action, snapshot, deps, runtimeMutation, decision, owner, signal, until },
+        result,
+      );
+  }
   return finishRuntimeChangeset(action, snapshot, result, deps, runtimeMutation, decision);
+}
+
+// Only between independent synchronous transactions. A pending cleanup, missing receipt or
+// ambiguous rename never earns another attempt. The original lease and its deadlines stand.
+const SHARING_RETRY_WINDOW_MS = 2_000;
+const SHARING_RETRY_DELAY_MS = 100;
+
+interface SharingRetry {
+  readonly action: EditorAgentAction;
+  readonly snapshot: EditorAgentSessionSnapshot;
+  readonly deps: EditorAgentRouteDeps;
+  readonly runtimeMutation: AdmittedRuntimeMutation;
+  readonly decision: EditorAgentActionPolicyDecision;
+  readonly owner: AbortSignal;
+  readonly signal: AbortSignal | undefined;
+  readonly until: number;
+}
+
+function retryableSharing(result: EditorAgentActionResult, write?: RuntimeWrite): boolean {
+  return write?.cleanupPending !== true && editCause(result)?.windowsSharingPath !== undefined;
+}
+
+function waitForSharingRetry(until: number, signal: AbortSignal): Promise<boolean> {
+  const delay = Math.min(SHARING_RETRY_DELAY_MS, until - performance.now());
+  if (delay <= 0 || signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const stop = (): void => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve(performance.now() < until);
+    }, delay);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+function retrySnapshot(retry: SharingRetry): EditorAgentSessionSnapshot | undefined {
+  const { action, snapshot, deps, runtimeMutation, signal } = retry;
+  if (!signal) {
+    const current = editorAgentRegistry.snapshotFor(action.sessionId);
+    if (current?.workspaceRoot !== snapshot.workspaceRoot) return undefined;
+    return bindActionRoot(action, current, deps).ok ? current : undefined;
+  }
+  const rooted = runtimeChangesetRoot(
+    {
+      action,
+      leaseRequest: runtimeMutation.request,
+      workspaceRoot: snapshot.workspaceRoot,
+      signal,
+    },
+    deps,
+  );
+  if (!rooted.ok) return undefined;
+  const mismatch = editorAgentRootBindingDenyReason(
+    snapshot.rootBinding,
+    rooted.snapshot.rootBinding,
+    false,
+  );
+  return mismatch === null ? rooted.snapshot : undefined;
+}
+
+function retryProjection(retry: SharingRetry): ChangesetProjectionOutcome {
+  const { action, deps, runtimeMutation } = retry;
+  try {
+    const snapshot = retrySnapshot(retry);
+    if (snapshot) return projectApprovedChangeset(action, snapshot, runtimeMutation, deps);
+  } catch (error) {
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.projectChangeset",
+      error,
+      "The workspace could not be checked before retrying.",
+      deps.diagnostics,
+    );
+  }
+  return { kind: "conflict", result: runtimeMutationLeaseDeniedResult(action, "root-unresolved") };
+}
+
+function retryAttempt(
+  retry: SharingRetry,
+  write: RuntimeWrite,
+  signal: AbortSignal,
+): EditorAgentActionResult | undefined {
+  const { action, snapshot, runtimeMutation, deps } = retry;
+  if (signal.aborted) return runtimeMutationLeaseDeniedResult(action, "aborted");
+  if (!deps.runtimeMutationLease?.allowsEffect(runtimeMutation.request))
+    return runtimeMutationLeaseDeniedResult(action, "lease-claim-refused");
+  const projection = retryProjection(retry);
+  if (projection.kind === "conflict") return projection.result;
+  if (performance.now() >= retry.until) return undefined;
+  return applyChangeset(action, snapshot, projection, runtimeMutation, deps, signal, write, true);
+}
+
+async function retrySharingConflict(
+  retry: SharingRetry,
+  first: EditorAgentActionResult,
+): Promise<RouteResult> {
+  const { action, snapshot, deps, runtimeMutation, decision, owner, until } = retry;
+  const signal = retry.signal ? AbortSignal.any([owner, retry.signal]) : owner;
+  let result = first;
+  let write: RuntimeWrite = { started: true };
+  do {
+    const due = await waitForSharingRetry(until, signal);
+    // A replacement registration with the same key cannot inherit this claim or its receipt.
+    if (deps.runtimeMutationLease?.claimedSignal?.(runtimeMutation.request) !== owner)
+      return { status: 409, body: errorBody("ACTION_RESULT_NOT_PENDING", "This edit has ended.") };
+    if (!due && !signal.aborted) break;
+    const attempt: RuntimeWrite = {};
+    const response = retryAttempt(retry, attempt, signal);
+    if (!response) break;
+    result = response;
+    write = attempt;
+  } while (retryableSharing(result, write));
+  // Still synchronous with any successful write, even on the final retry.
+  return finishRuntimeChangeset(action, snapshot, result, deps, runtimeMutation, decision, {
+    completion: retriedCommitOutcome(result, write),
+  });
+}
+
+function retriedCommitOutcome(
+  result: EditorAgentActionResult,
+  write: RuntimeWrite,
+): ReturnType<typeof runtimeCommitOutcome> {
+  const settled = runtimeCommitOutcome(result);
+  return !write.started && typeof settled === "object"
+    ? { ...settled, retryDeclined: true }
+    : settled;
 }
 
 function withRetainedDirtyTargets(
@@ -2669,7 +2863,7 @@ export function createRuntimeChangesetApplyPort(
   deps: EditorAgentRouteDeps,
 ): RuntimeChangesetApplyPort {
   const apply = (input: RuntimeChangesetApplyInput): Promise<EditorAgentActionResult> =>
-    Promise.resolve(applyRuntimeChangeset(input, deps));
+    applyRuntimeChangeset(input, deps);
   const store = deps.store?.patchCleanup;
   if (process.platform !== "win32" || !store) return apply;
   return Object.assign(apply, {
@@ -2688,10 +2882,10 @@ export function createRuntimeChangesetApplyPort(
 }
 
 /** An internal runtime capability; browser review and its authenticated decision lease stay separate. */
-export function applyRuntimeChangeset(
+export async function applyRuntimeChangeset(
   input: RuntimeChangesetApplyInput,
   deps: EditorAgentRouteDeps,
-): EditorAgentActionResult {
+): Promise<EditorAgentActionResult> {
   const { action, signal } = input;
   const runtimeMutation = admittedRuntimeChangeset(input, deps);
   if (typeof runtimeMutation === "string")
@@ -2701,7 +2895,7 @@ export function applyRuntimeChangeset(
     completeRuntimeMutation(action, runtimeMutation, deps, runtimeCommitOutcome(rooted.result));
     return rooted.result;
   }
-  const response = commitApprovedChangeset(
+  const response = await commitApprovedChangeset(
     rooted.action,
     rooted.snapshot,
     deps,
@@ -2935,7 +3129,7 @@ function handlePatchResult(
 function handleReportedActionResult(
   request: EditorAgentActionResultRequest,
   deps?: EditorAgentRouteDeps,
-): RouteResult {
+): RouteResult | Promise<RouteResult> {
   const lease = validateResultLease(request);
   if (!lease.ok) return lease.response;
   const { result } = request;

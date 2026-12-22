@@ -5,6 +5,7 @@
 // (ADR-0006 D4). node:fs is never imported here — reads go through WorkspaceFs, writes through
 // WorkspaceWriter, both injected.
 
+import { dirname } from "node:path";
 import {
   containedRealPathInfo,
   isDenied,
@@ -1143,11 +1144,53 @@ function inPlaceUndo(
   };
 }
 
-function writePrecondition(fs: WorkspaceFs, plan: PlannedWrite): () => boolean {
+function writePrecondition(
+  fs: WorkspaceFs,
+  plan: PlannedWrite,
+): (when?: "after-failure") => boolean {
   const { absolute, sourceStat } = plan;
-  if (sourceStat === undefined) return () => !fs.exists(absolute);
+  if (sourceStat === undefined)
+    return (when) =>
+      when === "after-failure" && process.platform === "win32"
+        ? confirmedVacancy(fs, absolute)
+        : !fs.exists(absolute);
   const canonical = fs.realPath(absolute);
-  return () => isWorkspacePathSnapshotCurrent(fs, absolute, canonical, sourceStat);
+  const current = (): boolean =>
+    isWorkspacePathSnapshotCurrent(fs, absolute, canonical, sourceStat);
+  if (process.platform !== "win32" || plan.kind === "delete") return current;
+  return (when) =>
+    current() &&
+    (when !== "after-failure" || (confirmedOriginalBytes(fs, canonical, plan) && current()));
+}
+
+// A failed Windows publication can leave a private staging file. Verify the destination
+// independently before reporting no write. exists() also answers false on access errors.
+function confirmedVacancy(fs: WorkspaceFs, path: string): boolean {
+  try {
+    fs.stat(path);
+    return false;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ENOENT";
+  }
+}
+
+function confirmedOriginalBytes(fs: WorkspaceFs, path: string, plan: PlannedWrite): boolean {
+  if (plan.original === undefined || !plan.sourceStat?.fileIdentity) return false;
+  try {
+    const bytes = Buffer.from(plan.original, "utf8");
+    const read = fs.readFileUtf8WithinRootSameDescriptor?.(
+      dirname(path),
+      path,
+      bytes.length,
+      "reject",
+      "complete",
+    );
+    return (
+      read?.bytes?.equals(bytes) === true && read.stat.fileIdentity === plan.sourceStat.fileIdentity
+    );
+  } catch (cause) {
+    throw new IncompleteWriteError("could not verify the original after refusal", { cause });
+  }
 }
 
 function completionWithoutReceipt(
@@ -1169,6 +1212,7 @@ function applyOne(
   plan: PlannedWrite,
   requireEffect: () => void,
   done: CompletedWrite[],
+  onCleanup: ApplyDeps["onCleanup"],
 ): void {
   requireEffect();
   const before = done.length;
@@ -1191,12 +1235,13 @@ function applyOne(
       writer.writeFileUtf8(plan.absolute, plan.newContent ?? "", {
         expected: plan.sourceStat,
         original: plan.original,
+        onCleanup,
         retain,
       });
     }
   } catch (cause) {
     // An adapter that failed without forwarding retention may already have published.
-    if (done.length === before && !unchanged()) {
+    if (done.length === before && !unchanged("after-failure")) {
       throw new IncompleteWriteError("could not confirm publication", { cause });
     }
     throw cause;
@@ -1240,7 +1285,7 @@ function commit(
   try {
     for (const plan of plans) {
       path = plan.path;
-      applyOne(writer, fs, plan, requireEffect, done);
+      applyOne(writer, fs, plan, requireEffect, done, onCleanup);
       requireEffect();
     }
     return done;

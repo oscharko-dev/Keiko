@@ -95,6 +95,11 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import {
+  createProductionRuntimeOperationGuard,
+  createProductionRuntimeTaskDispatcher,
+  type ProductionRuntimeRunRecord,
+} from "./productionCodingRuntimePorts.js";
 import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
 import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "../store/index.js";
 import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -681,7 +686,7 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     const [input] = fixture.apply.mock.calls[0] ?? [];
     if (input === undefined) throw new Error("Production apply input is missing");
     expect(
-      editorRoutes.applyRuntimeChangeset(input, {
+      await editorRoutes.applyRuntimeChangeset(input, {
         runtimeMutationLease: fixture.coordinator.lease,
         workspaceRootAccessResolver: fixture.resolveAccess,
       }),
@@ -727,6 +732,172 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     };
   }
 
+  // Inject the native failure only at the writer boundary, after admission and reads.
+  function sharingLock(
+    session: EditSession,
+    name: string,
+    platform: NodeJS.Platform = "win32",
+    code = "EBUSY",
+    otherRename = false,
+  ): { attempts: number[]; blocked: Promise<undefined>; release: () => void } {
+    const writer = createContainedNodeWorkspaceWriter(session.root);
+    const blocked = deferred<undefined>();
+    const attempts: number[] = [];
+    let held = true;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    editorRoutes._setEditorAgentPatchWriterForTests({
+      ...writer,
+      writeFileUtf8(path, text, receipt): void {
+        if (path !== join(session.root, name)) {
+          writer.writeFileUtf8(path, text, receipt);
+          return;
+        }
+        attempts.push(performance.now());
+        if (!held) {
+          writer.writeFileUtf8(path, text, receipt);
+          return;
+        }
+        const host = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+        queueMicrotask(() => {
+          host.mockRestore();
+          blocked.resolve(undefined);
+        });
+        const dest = otherRename ? path + ".tmp" : path;
+        throw Object.assign(new Error("PRIVATE_lock"), { code, syscall: "rename", path, dest });
+      },
+    });
+    return {
+      attempts,
+      blocked: blocked.promise,
+      release: (): void => {
+        held = false;
+      },
+    };
+  }
+
+  it.each(["during", "after"] as const)(
+    "can edit when the lock clears %s the retry window",
+    async (when) => {
+      const session = editSession(managedFixture());
+      const name = "component.tsx";
+      const file = await projectFile(session, name);
+      const lock = sharingLock(session, name);
+      const edit = (): Promise<CodingToolResult> =>
+        change(session, [file], [replace(name, "before", "after")]);
+      const pending = edit();
+      await lock.blocked;
+      const signal = new AbortController().signal;
+      const idle = session.coordinator.waitForIdle(signal);
+      if (when === "during") {
+        lock.release();
+        await vi.advanceTimersByTimeAsync(2_000);
+        await expect(pending).resolves.toMatchObject({ status: "completed" });
+        expect(lock.attempts).toHaveLength(2);
+        expect(session.apply).toHaveBeenCalledOnce();
+      } else {
+        await vi.advanceTimersByTimeAsync(2_000);
+        const refused = await pending;
+        expect(codingToolEditPresentation(refused)).toMatchObject({
+          refusalReason: "EDIT_WRITE_NOT_APPLIED",
+          affectedRelativePath: name,
+        });
+        expect(disk(session, name)).toBe("before\n");
+        await expect(idle).resolves.toBe("idle-succeeded");
+        lock.release();
+        await expect(edit()).resolves.toMatchObject({ status: "completed" });
+        expect(session.apply).toHaveBeenCalledTimes(2);
+      }
+      await expect(idle).resolves.toBe("idle-succeeded");
+      expect(disk(session, name)).toBe("after\n");
+    },
+  );
+
+  it.each([false, true])(
+    "settles the real turn after a held file, model retries %s",
+    async (retry) => {
+      const session = editSession(managedFixture());
+      const name = "component.tsx";
+      const file = await projectFile(session, name);
+      const lock = sharingLock(session, name);
+      const runId = "run-4931";
+      const observed: string[] = [];
+      const run: ProductionRuntimeRunRecord = {
+        controller: new AbortController(),
+        operationGuard: createProductionRuntimeOperationGuard(runId, () => true),
+        waitForPendingMutations: session.coordinator.waitForIdle,
+        turnPort: {
+          submitTurn: () => Promise.resolve(true),
+          abortTurn: () => Promise.resolve(true),
+          waitForTerminal: async () => {
+            const edit = (): Promise<CodingToolResult> =>
+              change(session, [file], [replace(name, "before", "after")]);
+            observed.push((await edit()).status);
+            lock.release();
+            if (retry) observed.push((await edit()).status);
+            return "succeeded";
+          },
+        },
+      };
+      const dispatcher = createProductionRuntimeTaskDispatcher(new Map([[runId, run]]));
+      const turn = await dispatcher.dispatch({
+        runId,
+        requestId: "req-1",
+        expectedRevision: 1,
+        taskIntent: "edit",
+      });
+      if (!turn.ok) throw new Error("Expected an accepted turn");
+      await lock.blocked;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(turn.completion).resolves.toBe("succeeded");
+      expect(observed).toEqual(retry ? ["failed", "completed"] : ["failed"]);
+      expect(disk(session, name)).toBe(retry ? "after\n" : "before\n");
+    },
+  );
+
+  it("stops a waiting edit without waiting for another timer or writing after release", async () => {
+    const session = editSession(managedFixture());
+    const name = "component.tsx";
+    const file = await projectFile(session, name);
+    const lock = sharingLock(session, name);
+    const stop = new AbortController();
+    const changeset = {
+      files: [file],
+      selectedFiles: [name],
+      edits: [replace(name, "before", "after")],
+      renames: [],
+      deletions: [],
+    };
+    const pending = session.call({ action: "edit", changeset }, stop.signal);
+    await lock.blocked;
+    const idle = session.coordinator.waitForIdle(new AbortController().signal);
+    stop.abort();
+    lock.release();
+    await expect(idle).resolves.toBe("idle-succeeded");
+    await expect(pending).resolves.toMatchObject({ status: "cancelled" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(lock.attempts).toHaveLength(1);
+    expect(disk(session, name)).toBe("before\n");
+  });
+
+  it.each(["dirty", "changed"] as const)("rechecks a %s target before retrying", async (drift) => {
+    const session = editSession(managedFixture());
+    const name = "component.tsx";
+    const file = await projectFile(session, name);
+    const lock = sharingLock(session, name);
+    const pending = change(session, [file], [replace(name, "before", "after")]);
+    await lock.blocked;
+    if (drift === "dirty") registerDirty(session.root, [name]);
+    else writeFileSync(join(session.root, name), "elsewhere\n");
+    lock.release();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(pending).resolves.toMatchObject({ status: "failed" });
+    expect(lock.attempts).toHaveLength(1);
+    expect(disk(session, name)).toBe(drift === "dirty" ? "before\n" : "elsewhere\n");
+    await expect(session.coordinator.waitForIdle(new AbortController().signal)).resolves.toBe(
+      "idle-succeeded",
+    );
+  });
+
   it.each([
     ["win32", "EBUSY", "first", true],
     ["win32", "EBUSY", "second", true],
@@ -743,22 +914,23 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
       writeFileSync(join(session.root, second), "second-before\n");
       const files = [await projectFile(session, first), await projectFile(session, second)];
       const name = failure === "second" ? second : first;
-      const writer = createContainedNodeWorkspaceWriter(session.root);
-      editorRoutes._setEditorAgentPatchWriterForTests({
-        ...writer,
-        writeFileUtf8(path, text, receipt): void {
-          if (path !== join(session.root, name)) return writer.writeFileUtf8(path, text, receipt);
-          // Inject the native failure only at the writer boundary, after admission and reads.
-          const host = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
-          disposers.push(() => host.mockRestore());
-          const dest = failure === "other rename" ? path + ".tmp" : path;
-          throw Object.assign(new Error("PRIVATE_lock"), { code, syscall: "rename", path, dest });
-        },
-      });
-      const result = await change(session, files, [
+      const lock = sharingLock(session, name, platform, code, failure === "other rename");
+      const pending = change(session, files, [
         replace(first, "before", "after"),
         replace(second, "second-before", "second-after"),
       ]);
+      await lock.blocked;
+      await vi.advanceTimersByTimeAsync(2_000);
+      const result = await pending;
+      expect(lock.attempts.length > 1).toBe(shared);
+      if (shared) {
+        expect(lock.attempts.at(-1)).toBeGreaterThanOrEqual(1_500);
+        expect(lock.attempts.at(-1)).toBeLessThan(2_000);
+      }
+      expect(session.apply).toHaveBeenCalledOnce();
+      await expect(session.coordinator.waitForIdle(new AbortController().signal)).resolves.toBe(
+        "idle-succeeded",
+      );
       const reason = failure === "second" ? "EDIT_WRITE_ROLLED_BACK" : "EDIT_WRITE_NOT_APPLIED";
       expect(codingToolEditPresentation(result)).toEqual({
         refusalReason: reason,
@@ -808,6 +980,61 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
         extra: { reasonCode: "EDIT_WRITE_NOT_APPLIED" },
       });
       expect(JSON.stringify([result, refusal])).not.toContain("PRIVATE_");
+    },
+  );
+
+  it.each(["pending", "unproven"] as const)(
+    "never retries a sharing refusal with %s staging cleanup",
+    async (state) => {
+      const session = editSession(managedFixture());
+      const name = "component.tsx";
+      const file = await projectFile(session, name);
+      const writer = createContainedNodeWorkspaceWriter(session.root);
+      const entered = deferred<undefined>();
+      const restore = vi.fn((): void => {
+        if (state === "unproven") throw new Error("PRIVATE_unconfirmed");
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      editorRoutes._setEditorAgentPatchWriterForTests({
+        ...writer,
+        writeFileUtf8(path, _text, receipt): never {
+          const host = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+          queueMicrotask(() => {
+            host.mockRestore();
+            entered.resolve(undefined);
+          });
+          const cause = Object.assign(new Error("PRIVATE_lock"), {
+            code: "EBUSY",
+            syscall: "rename",
+            path,
+            dest: path,
+          });
+          receipt?.retain({
+            verificationOnly: true,
+            pendingAlias: () => ({
+              cause,
+              receipt: (): never => {
+                throw new Error("PRIVATE_receipt");
+              },
+            }),
+            restore,
+          });
+          throw cause;
+        },
+      });
+      const pending = change(session, [file], [replace(name, "before", "after")]);
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(2_000);
+      const result = await pending;
+      const proven = state === "pending";
+      expect(codingToolEditPresentation(result).refusalReason).toBe(
+        proven ? "EDIT_WRITE_NOT_APPLIED" : "EDIT_ROLLBACK_INCOMPLETE",
+      );
+      expect(restore).toHaveBeenCalledOnce();
+      await expect(session.coordinator.waitForIdle(new AbortController().signal)).resolves.toBe(
+        proven ? "idle-succeeded" : "idle-failed",
+      );
+      expect(JSON.stringify([...session.events, result])).not.toContain("PRIVATE_");
     },
   );
 
@@ -1417,6 +1644,7 @@ function mintEditRun(
 }
 
 interface EditSession {
+  readonly coordinator: ReturnType<typeof createCodingRuntimeEditorMutationLeaseCoordinator>;
   readonly root: string;
   readonly events: ServerLogEvent[];
   readonly apply: Mock<RuntimeChangesetApplyPort>;
@@ -1528,6 +1756,7 @@ function editSession(
   let sequence = 0;
   return {
     root,
+    coordinator,
     events,
     apply,
     outcomes,

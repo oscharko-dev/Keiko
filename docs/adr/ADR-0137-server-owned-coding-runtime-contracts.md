@@ -487,13 +487,25 @@ refusals the model cannot repair by changing its edit — no connected Workbench
 (`OUT_OF_SCOPE`, `POLICY_DENIED`, `APPROVAL_REQUIRED`), a buffer only the operator can save, an
 editor or transport fault, and an edit the port refused while preparing it for a cause the model
 cannot change (below) — settle the run `failed` with `edits-blocked` once three of them stand in the
-streak (`UNREPAIRABLE_EDIT_REFUSAL_BOUND`). Every refusal counts toward the second bound: an edit that
+streak (`UNREPAIRABLE_EDIT_REFUSAL_BOUND`). Every counted refusal contributes to the second bound: an edit that
 does not apply (`INVALID_EDITS`), a stale base (`CONTENT_HASH_MISMATCH`, `VERSION_MISMATCH`), a
 missing precondition, an invalid changeset, or a refusal that carried no closed code keeps its
 guidance, and fifteen refusals of any kind in the streak (six until the 2026-11-24 owner decision)
 settle the run with `edit-retries-exhausted` (`REPAIRABLE_EDIT_REFUSAL_BOUND`). A refusal that meets
 both bounds at once is named by the unrepairable one: three refusals the environment dictated say
 more than fifteen of any kind.
+
+A write refusal with verified unchanged or fully restored files
+(`EDIT_WRITE_NOT_APPLIED` or `EDIT_WRITE_ROLLED_BACK`) remains visible to the person
+and model. It neither consumes nor clears a refusal streak. A pending cleanup is reported
+separately. The lease preserves the previous mutation outcome, so a refused write alone
+does not fail the turn or erase a previous failure. A later edit requires its own admission.
+
+For a Windows sharing refusal proved by a same-name probe, Keiko may retry the same edit
+for up to two seconds from the first attempt. Only the wait between synchronous attempts
+is asynchronous. No retry follows a pending cleanup, incomplete restoration or ambiguous
+rename. Each attempt rechecks the original live claim, root, buffers and file contents.
+A Stop interrupts the wait. No approval or authority deadline is extended.
 
 An incomplete rollback requires review after the first occurrence. The editor sends the same
 typed outcome through a reviewed mutation lease as on a direct write. The run invalidates its

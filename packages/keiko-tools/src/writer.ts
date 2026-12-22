@@ -25,6 +25,7 @@ import { randomUUID } from "node:crypto";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   recoverPendingAlias,
+  reportPendingTemporary,
   type PatchCleanupReporter,
   type PatchCleanupStore,
 } from "./patch-cleanup.js";
@@ -64,6 +65,7 @@ export interface RetainedChange {
 interface Retention<Source = WorkspaceStat> {
   readonly expected: Source;
   readonly original?: string | undefined;
+  readonly onCleanup?: PatchCleanupReporter | undefined;
   readonly retain: (original: RetainedChange) => void;
 }
 
@@ -175,7 +177,8 @@ function writeFileNoFollow(
     }
     fsyncDirectory(dir);
   } finally {
-    if (identity !== undefined && existsSync(tempPath)) cleanTemp(tempPath, identity, checkParent);
+    if (identity !== undefined && existsSync(tempPath))
+      cleanTemp(tempPath, identity, checkParent, retention?.onCleanup);
   }
 }
 
@@ -197,12 +200,36 @@ function checkedTemp(path: string, identity: BigIntStats): WorkspaceStat {
   return stat;
 }
 
-function cleanTemp(path: string, identity: BigIntStats, checkParent: () => void): void {
-  try {
+function cleanTemp(
+  path: string,
+  identity: BigIntStats,
+  checkParent: () => void,
+  report?: PatchCleanupReporter,
+): void {
+  let privateFile: WorkspaceStat | undefined;
+  const verify = (): void => {
     checkParent();
-    checkedTemp(path, identity);
-    unlinkSync(path);
+    if (privateFile === undefined) privateFile = checkedTemp(path, identity);
+    else assertSnapshot(path, privateFile);
+  };
+  try {
+    unlinkRetained(path, verify);
   } catch (cause) {
+    if (process.platform === "win32") {
+      reportPendingTemporary(cause, report);
+      // A scanner can keep this one private name open. Preserve the publication error
+      // only while that same single-link file remains. The patch also verifies its target.
+      if (privateFile !== undefined) {
+        try {
+          verify();
+          return;
+        } catch (error) {
+          throw new IncompleteWriteError("workspace writer lost its temporary file", {
+            cause: error,
+          });
+        }
+      }
+    }
     throw new IncompleteWriteError("workspace writer could not clean up staging", { cause });
   }
 }

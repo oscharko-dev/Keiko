@@ -188,6 +188,21 @@ describe("CodingRuntimeEditRefusalStreaks", () => {
     });
   });
 
+  it.each(["EDIT_WRITE_NOT_APPLIED", "EDIT_WRITE_ROLLED_BACK"])(
+    "neither escalates nor resets a previous policy refusal on %s",
+    (code) => {
+      const streaks = new CodingRuntimeEditRefusalStreaks();
+      observeTimes(streaks, refused("OUT_OF_SCOPE"), 2);
+      observeTimes(streaks, refused(code), REPAIRABLE_EDIT_REFUSAL_BOUND);
+      expect(streaks.escalation(RUN_ID)).toBeUndefined();
+      expect(streaks.observe(RUN_ID, refused("OUT_OF_SCOPE"))).toMatchObject({
+        reasonCode: "OUT_OF_SCOPE",
+        refusalCount: 3,
+        unrepairableCount: 3,
+      });
+    },
+  );
+
   it("stops at the first incomplete rollback even when a later edit lands", () => {
     const streaks = new CodingRuntimeEditRefusalStreaks();
     const first = streaks.observe(RUN_ID, refused("EDIT_ROLLBACK_INCOMPLETE"));
