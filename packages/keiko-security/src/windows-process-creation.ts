@@ -1,5 +1,9 @@
+export type WindowsHostResourceCode = "ENOMEM" | "EMFILE" | "EAGAIN" | "ENFILE";
+
 /** Host exhaustion must stop work even if the operating system never returned a PID. */
-export function windowsHostResourcesExhausted(error: unknown): boolean {
+export function windowsHostResourcesExhausted(
+  error: unknown,
+): error is Error & { readonly code: WindowsHostResourceCode } {
   return (
     error instanceof Error &&
     "code" in error &&

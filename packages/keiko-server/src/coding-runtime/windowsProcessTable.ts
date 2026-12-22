@@ -1,5 +1,8 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { WindowsSystemBinaryMissingError } from "@oscharko-dev/keiko-security";
+import {
+  WindowsSystemBinaryMissingError,
+  windowsHostResourcesExhausted,
+} from "@oscharko-dev/keiko-security";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 import {
   reportRuntimeCleanupFailure,
@@ -57,7 +60,8 @@ export function processQuery(withBoot: boolean): string {
 // same error code for unrelated causes. Only the creation boundary knows
 // whether a child existed. Bound deferred errors by the original deadline.
 async function deniedBeforeCreation(error: unknown, deadline: number): Promise<boolean> {
-  if (error instanceof WindowsSystemBinaryMissingError) return performance.now() < deadline;
+  if (error instanceof WindowsSystemBinaryMissingError)
+    return error.inspectionResourceCode === undefined && performance.now() < deadline;
   if (!(error instanceof HelperNotCreated)) return false;
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<undefined>((resolve) => {
@@ -67,7 +71,13 @@ async function deniedBeforeCreation(error: unknown, deadline: number): Promise<b
   });
   try {
     const failure = await Promise.race([error.creationError, expired]);
-    return failure !== undefined && performance.now() < deadline;
+    // A temporary resource shortage leaves the tree unobserved. The next poll or Stop
+    // must be allowed to read it, even when Windows never assigned the reader a PID.
+    return (
+      failure !== undefined &&
+      !windowsHostResourcesExhausted(failure) &&
+      performance.now() < deadline
+    );
   } finally {
     clearTimeout(timer);
   }

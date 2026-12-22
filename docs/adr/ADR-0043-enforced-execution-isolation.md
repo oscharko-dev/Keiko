@@ -1561,8 +1561,10 @@ process ID creates no such obligation.
 
 When Windows cannot provide any process list, the server can observe only the plain child's exit.
 The reader must be absent, fail at creation without receiving a process ID, or report an
-explicit `AccessDenied` from the WMI query. An error code alone cannot establish that a process
-was created or identify a policy decision. A WMI denial requires a matching sequence,
+explicit `AccessDenied` from the WMI query. Host resource exhaustion at reader creation is
+inconclusive. The next scheduled poll or Stop can request a fresh list. A later policy refusal
+alone cannot turn that earlier failure into proof of a root-only exit. An error code alone cannot
+establish that a process was created or identify a policy decision. A WMI denial requires a matching sequence,
 drained pipes and the reader's
 designated exit code within the original deadline. When the first reader is conclusively refused,
 the same plain run keeps that decision through Stop. It never respawns a refused reader on a

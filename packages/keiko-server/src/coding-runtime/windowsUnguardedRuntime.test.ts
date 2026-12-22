@@ -1,3 +1,4 @@
+import { resolveWindowsPowerShellExecutable } from "@oscharko-dev/keiko-security";
 // #4931 (ADR-0043 D21): application control blocks the per-run supervisor copy on corporate Windows.
 // The run must still start, as a plain child process, end its whole tree, and say in its evidence
 // and the Activity Log that the process guard was unavailable.
@@ -2413,6 +2414,22 @@ describe("the production Windows process table", () => {
     expect(invalid.policyRefused).toBe(false);
   });
 
+  it("keeps a reader inconclusive when resource exhaustion prevents PowerShell inspection", async () => {
+    const start = (): never => {
+      resolveWindowsPowerShellExecutable(
+        {},
+        () => {
+          throw Object.assign(new Error("PRIVATE_inspection_directory"), { code: "EMFILE" });
+        },
+        () => true,
+      );
+      throw new Error("Unproven PowerShell must never launch");
+    };
+    const reader = new WindowsProcessTable(start, false);
+    await expect(reader.read(false)).rejects.toMatchObject({ inspectionResourceCode: "EMFILE" });
+    expect(reader.policyRefused).toBe(false);
+  });
+
   it.runIf(process.platform === "win32").each(["installed", "constrained"])(
     "runs the production process reader under the %s Windows PowerShell language mode",
     async (mode) => {
@@ -2877,6 +2894,96 @@ describe("the production Windows process table", () => {
     createProcess.mockReturnValue(child);
     await expect(windowsUnguardedProcessHost().listProcesses(true)).resolves.toBeUndefined();
   });
+
+  function failFirstReader(code: string, delivery: "throw" | "deferred"): void {
+    createProcess.mockImplementationOnce(() => {
+      const error = Object.assign(new Error("PRIVATE_reader_path"), { code });
+      if (delivery === "throw") throw error;
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit("error", error));
+      return child;
+    });
+  }
+
+  it.each([
+    ["EMFILE", "throw", false],
+    ["EAGAIN", "deferred", false],
+    ["ENOMEM", "throw", true],
+    ["ENFILE", "deferred", true],
+  ] as const)(
+    "retries the reader at Stop after %s (%s) and checks the surviving child (still alive %s)",
+    async (code, delivery, survives) => {
+      const pid = process.pid + 2;
+      const descendant = pid + 1;
+      const root = new FakeChild(pid);
+      root.stopRoot.mockImplementation(() => {
+        root.emit("exit", 1);
+      });
+      const killTree = vi.fn<UnguardedProcessHost["killTree"]>(() => {
+        root.emit("exit", 1);
+        return Promise.resolve();
+      });
+      const killProcess = vi.fn<UnguardedProcessHost["killProcess"]>(() => Promise.resolve());
+      const reader = new ProcessTableChild((n) => {
+        const rows = [reader.owner, reader.self];
+        if (n === 1) rows.push(`${String(pid)} ${String(process.pid)} 19700101000000.000003+000`);
+        if (n <= 2 || survives)
+          rows.push(`${String(descendant)} ${String(pid)} 19700101000000.000004+000`);
+        reader.stdout.write(reader.frame(n, rows));
+      });
+      failFirstReader(code, delivery);
+      createProcess.mockReturnValue(reader);
+      const setup = windowsSetup("spawn-refused", {
+        ...windowsUnguardedProcessHost(),
+        startProcess: () => root,
+        killTree,
+        killProcess,
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      setup.supervisor.terminate(launched.tree, "graceful");
+      const result = await setup.supervisor.waitForCompleteTreeExit(launched.tree, 5_000);
+      expect(result.status).toBe(survives ? "recovery-required" : "reaped");
+      expect(createProcess).toHaveBeenCalledTimes(2);
+      expect(reader.requests).toHaveLength(3);
+      expect(killTree).toHaveBeenCalledExactlyOnceWith(pid);
+      expect(killProcess).toHaveBeenCalledExactlyOnceWith(descendant);
+      expect(root.stopRoot).not.toHaveBeenCalled();
+      expectReapReceipt(setup.activityLog, survives ? "unproven" : "proven");
+      expect(JSON.stringify(setup.activityLog.events)).not.toContain("PRIVATE_");
+    },
+  );
+
+  it.each(["EMFILE", "EPERM"])(
+    "requires recovery when the reader still cannot start after resource exhaustion (%s)",
+    async (code) => {
+      failFirstReader("EAGAIN", "deferred");
+      createProcess.mockImplementation(() => {
+        throw Object.assign(new Error("PRIVATE_reader_path"), { code });
+      });
+      const os = fakeHost([]);
+      const host = windowsUnguardedProcessHost();
+      const setup = windowsSetup("spawn-refused", {
+        ...host,
+        startProcess: os.host.startProcess.bind(os.host),
+        killTree: os.host.killTree.bind(os.host),
+        killProcess: os.host.killProcess.bind(os.host),
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      os.child().stopRoot.mockImplementation(() => {
+        os.child().emit("exit", 1);
+      });
+      await expect(setup.supervisor.reconcile(launched.tree)).resolves.toEqual({
+        status: "recovery-required",
+      });
+      expect(createProcess).toHaveBeenCalledTimes(2);
+      expect(host.onlyProcessTablePolicyRefusals?.()).toBe(false);
+      expect(os.child().stopRoot).toHaveBeenCalledOnce();
+      expect(os.killed).toEqual([]);
+      expectReapReceipt(setup.activityLog, "unproven");
+    },
+  );
 
   it.each(["EACCES", "EPERM", "UNKNOWN", "EFTYPE", "ENOENT", "EIO", "EBUSY", "UNLISTED"])(
     "reports only the confirmed plain root exit when no reader was created (%s)",

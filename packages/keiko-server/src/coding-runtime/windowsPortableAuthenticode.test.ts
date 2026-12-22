@@ -474,6 +474,30 @@ describe("Windows portable Authenticode identity", (): void => {
     expect(persisted).toMatchObject({ failure: "system-directory-refused" });
   });
 
+  it("reports executable inspection exhaustion as unavailability under an approved root", () => {
+    const events: SecurityLogEvent[] = [];
+    expect(() =>
+      resolveWindowsAuthenticodeSystem({
+        env: { SystemRoot: "D:\\Windows" },
+        identityCheck: () => true,
+        existsAsFile: () => {
+          throw Object.assign(new Error("PRIVATE_inspection_directory"), { code: "EMFILE" });
+        },
+        securityLogSink: {
+          write: (event): void => {
+            events.push(event);
+          },
+        },
+      }),
+    ).toThrow(WindowsSystemBinaryMissingError);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      errorKind: "unavailable",
+      extra: { failure: "system-binary-missing" },
+    });
+    expect(JSON.stringify(events)).not.toContain("PRIVATE_inspection_directory");
+  });
+
   it("emits body-free diagnostic evidence when a trusted system binary is missing", (): void => {
     const events: SecurityLogEvent[] = [];
     const trustedRoot = String.raw`D:\Windows`;
