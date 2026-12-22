@@ -1882,7 +1882,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editPrepare.binding-unavailable":
     "Keiko konnte die Änderung diesem Lauf und Arbeitsbereich nicht zuordnen. Öffne diese Aufgabe erneut.",
   "codingWorkbench.activity.editPrepare.editor-context-unavailable":
-    "Keiko fand keine passende Editor-Sitzung. Öffne diese Aufgabe erneut.",
+    "Keiko konnte die Änderung diesem Lauf und Arbeitsbereich nicht zuordnen. Öffne diese Aufgabe erneut.",
   "codingWorkbench.activity.editPrepare.lease-unavailable":
     "Keiko erhielt keine Schreibfreigabe. Prüfe die Berechtigungen der Aufgabe.",
   "codingWorkbench.activity.editPrepare.replacement-read-failed":

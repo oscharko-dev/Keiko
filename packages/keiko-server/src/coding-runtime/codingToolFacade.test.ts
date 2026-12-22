@@ -3744,6 +3744,7 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
     it.each([
       ["workspace-access-lost", "Workspace access was lost"],
       ["binding-unavailable", "could not verify the edit belongs to this run"],
+      ["editor-context-unavailable", "could not verify the edit belongs to this run"],
       ["lease-unavailable", "could not obtain write permission"],
     ] as const)(
       "distinguishes %s in the presentation and fixed instructions",

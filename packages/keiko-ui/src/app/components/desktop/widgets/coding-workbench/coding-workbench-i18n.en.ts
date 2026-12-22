@@ -1827,7 +1827,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editPrepare.binding-unavailable":
     "Keiko could not link the edit to this run and workspace. Reopen this task.",
   "codingWorkbench.activity.editPrepare.editor-context-unavailable":
-    "Keiko found no matching editor session. Reopen this task.",
+    "Keiko could not link the edit to this run and workspace. Reopen this task.",
   "codingWorkbench.activity.editPrepare.lease-unavailable":
     "Keiko could not obtain write permission. Check this task's permissions.",
   "codingWorkbench.activity.editPrepare.replacement-read-failed":

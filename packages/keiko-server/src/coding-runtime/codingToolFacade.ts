@@ -1851,7 +1851,8 @@ const EDIT_PREPARE_ADVICE: Readonly<Record<EditPrepareCause, EditAdvice>> = {
   },
   "editor-context-unavailable": {
     origin: "keiko-refused",
-    guidance: "No matching editor context was available. Ask the user to check the open workspace.",
+    guidance:
+      "Keiko could not verify the edit belongs to this run and workspace. Stop editing and ask the user to reopen the task.",
   },
   "lease-unavailable": {
     origin: "keiko-refused",

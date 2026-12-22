@@ -140,6 +140,15 @@ it.each(["en", "de"] as const)(
         "Lesezugriff auf die Datei wurde verweigert",
       ],
       [
+        {
+          refusalReason: "EDIT_PREPARE_FAILED",
+          editPrepareCause: "editor-context-unavailable",
+          failureOrigin: "keiko-refused",
+        },
+        "could not link the edit",
+        "diesem Lauf und Arbeitsbereich nicht zuordnen",
+      ],
+      [
         { refusalReason: "EDIT_WRITE_BUSY", failureOrigin: "keiko-refused" },
         "Another change is still being written",
         "Eine andere Änderung wird noch gespeichert",
