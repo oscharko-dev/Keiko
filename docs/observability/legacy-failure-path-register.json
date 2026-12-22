@@ -2727,12 +2727,6 @@
     },
     {
       "path": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts",
-      "owner": "SecureWorkspaceTextReadPortImpl.readTextGuarded",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts",
       "owner": "decodeHelperResponse",
       "kind": "unregistered-catch",
       "count": 1
