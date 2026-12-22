@@ -299,6 +299,37 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
   return { diff, open, close };
 }
 
+// A failed diff says so and can be read again; it never passes for an empty one.
+function GitDiffFailureNotice({
+  state,
+  onRetry,
+}: {
+  readonly state: GitDiffState;
+  readonly onRetry: (gitPath: string) => void;
+}): ReactNode {
+  const t = useTranslate();
+  const tGit = useFilesWidgetTranslate();
+  const { error, retry } = state;
+  if (retry === undefined) return null;
+  return (
+    <>
+      {error === null ? null : (
+        <div className="fpv-state fpv-error" role="alert">
+          <span>{error}</span>
+        </div>
+      )}
+      <div className="fpv-state">
+        {error === null ? (
+          <output>{tGit(retry.timedOut ? "git.diff.timedOut" : "git.diff.unavailable")}</output>
+        ) : null}
+        <button type="button" className="files-retry" onClick={() => onRetry(retry.gitPath)}>
+          {t("gitDelivery.action.retry")}
+        </button>
+      </div>
+    </>
+  );
+}
+
 interface GitDirectoryAggregate {
   readonly count: number;
   readonly conflicted: boolean;
@@ -2503,7 +2534,6 @@ export function FilesWidget({
 
   const renderGitDiffView = (state: GitDiffState): ReactNode => {
     const diff = state.response?.diff ?? "";
-    const retry = state.retry;
     return (
       <ViewerDialog
         title={pathTail(state.path)}
@@ -2519,25 +2549,10 @@ export function FilesWidget({
             {t("filesWidget.diff.loading")}
           </output>
         ) : null}
-        {state.error !== null ? (
-          <div className="fpv-state fpv-error" role="alert">
-            <span>{state.error}</span>
-          </div>
-        ) : null}
-        {retry === undefined ? null : (
-          <div className="fpv-state">
-            {state.error === null ? (
-              <output>{tGit(retry.timedOut ? "git.diff.timedOut" : "git.diff.unavailable")}</output>
-            ) : null}
-            <button
-              type="button"
-              className="files-retry"
-              onClick={() => openGitDiff(state.path, retry.gitPath)}
-            >
-              {t("gitDelivery.action.retry")}
-            </button>
-          </div>
-        )}
+        <GitDiffFailureNotice
+          state={state}
+          onRetry={(gitPath) => openGitDiff(state.path, gitPath)}
+        />
         {state.response?.truncated === true ? (
           <div className="fpv-banner">
             {t("filesWidget.diff.truncated", {

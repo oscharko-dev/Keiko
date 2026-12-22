@@ -656,12 +656,14 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
       focusedRootRef: other.rootRef,
     };
     const ctx = context();
-    render(filesHost({ root: "/repo-a" }, ctx, "/repo-a"));
+    const cfg = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
+    render(filesHost(cfg, ctx, "/repo-a"));
     await waitFor(() =>
       expect(ctx.updateCfg).toHaveBeenLastCalledWith(
         expect.objectContaining({ resolvedRoot: "/repo-b", selectionRoot: undefined }),
       ),
     );
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
   });
 
   it("renders the paired-session note instead of the raw denials while unpaired", () => {

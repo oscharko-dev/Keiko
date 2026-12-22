@@ -1377,6 +1377,19 @@ describe("FilesWidget", () => {
     });
   });
 
+  it("calls a diff the server reports as timed out a timeout", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff).mockResolvedValueOnce({
+      ...diffResponse("first.ts", ""),
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+    });
+    render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+    expect(await screen.findByText("Loading the Git diff timed out.")).toHaveRole("status");
+  });
+
   it("names an unavailable or failed Files diff instead of showing an empty one", async () => {
     mockDiffFiles();
     vi.mocked(fetchGitDiff)

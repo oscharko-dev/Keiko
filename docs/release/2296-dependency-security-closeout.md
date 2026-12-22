@@ -618,10 +618,11 @@ tighter certificate and transparency-log checks) is taken after the 7-day cooldo
 - `ws` 8.23.2 closes two remote denial-of-service advisories, GHSA-rx28-c24h-x234 (memory
   exhaustion through fragmented messages) and GHSA-w7p6-25gg-jppr (an uncaught exception after an
   error), in the server's and the tools' WebSocket dependency
-- `github/codeql-action` v4.39.7 (`init` and `analyze` together); the tag resolves to the pinned
-  commit `536ab0cf`. It fixes GHSA-r4rr-x8p7-qv2x (tokens passed to `init` could be exposed in later
-  steps, debug artifacts or the cache). Keiko's CodeQL workflow passes no registry or external
-  repository token to `init`, so the advisory's exposure path is not in use
+- `github/codeql-action` v4.39.6 (`init` and `analyze` together), a release without user-facing
+  changes; the tag resolves to the pinned commit. GHSA-r4rr-x8p7-qv2x (tokens passed to `init`
+  could be exposed in later steps, debug artifacts or the cache) is fixed in v4.39.7 (2026-12-14),
+  which is inside the cooldown and follows with the next group. Keiko's CodeQL workflow passes no
+  registry or external repository token to `init`, so the advisory's exposure path is not in use
 - `corepack` 0.37.0 no longer accepts a registry from an env file when a token or password is set
 - `sigstore` 5.0.2, `@sigstore/verify` 4.1.5 (the tighter certificate and transparency-log checks
   that the #4667 section deferred past the cooldown) and `@sigstore/sign` 5.1.2
@@ -647,6 +648,12 @@ dependency of both packages and changes opt-in telemetry. The SDK is the runtime
 and the Coding Workbench (ADR-0181), so it is qualified on its own rather than inside a dependency
 group. It carries no security fix. No Dependabot ignore is added, so the next group proposes it
 again.
+
+### 2026-12-22 — CodeQL action security release (PR #4952)
+
+`github/codeql-action` moves to v4.39.7 (`init` and `analyze` together), the release with the fix for
+GHSA-r4rr-x8p7-qv2x that the 1.5.18 bundle left inside its cooldown. The tag resolves to the pinned
+commit `536ab0cf`.
 
 ## GitHub Actions baseline
 

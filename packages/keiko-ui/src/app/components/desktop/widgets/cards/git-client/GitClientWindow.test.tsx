@@ -14,7 +14,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useCallback, useState, type ReactNode } from "react";
+import { Profiler, useCallback, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type {
   GitChangedFile,
@@ -3987,6 +3987,96 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     });
 
     expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
+  });
+
+  it("reports a retry that the removal of its repository ended as superseded", async () => {
+    const settlements = captureRetrySettlements();
+    let projects = [REPO_A];
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects })),
+      getRemotes: vi
+        .fn<GitClientSeam["getRemotes"]>()
+        .mockResolvedValueOnce(remotesFailure("timeout"))
+        .mockImplementation(
+          (_path, options) =>
+            new Promise((_resolve, reject) => {
+              options?.signal?.addEventListener("abort", () =>
+                reject(new DOMException("Cancelled", "AbortError")),
+              );
+            }),
+        ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    projects = [];
+    act(() => notifyProjectRemoved(REPO_A.path));
+
+    await waitFor(() =>
+      expect(settlements()).toEqual([
+        expect.objectContaining({
+          gitClientOperation: { operation: "remotes-read", outcome: "retry-superseded" },
+        }),
+      ]),
+    );
+  });
+
+  it("removes a failed remotes read together with its repository, not one render later", async () => {
+    const notice = "Could not load the Git remotes.";
+    let projects = [REPO_A];
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects })),
+      getRemotes: vi.fn(async () => remotesFailure("git-error")),
+    });
+    // Every commit counts, also the one before the read is reset.
+    const commits: { readonly removed: boolean; readonly notice: boolean }[] = [];
+    render(
+      <Profiler
+        id="git"
+        onRender={() => {
+          commits.push({
+            removed: document.querySelector('[role="tab"]') === null,
+            notice: document.body.textContent.includes(notice),
+          });
+        }}
+      >
+        <GitClientWindow projectId={REPO_A.path} client={client} />
+      </Profiler>,
+    );
+    await screen.findByText(notice);
+
+    commits.length = 0;
+    projects = [];
+    act(() => notifyProjectRemoved(REPO_A.path));
+    await waitFor(() => expect(commits.some((commit) => commit.removed)).toBe(true));
+    expect(commits).not.toContainEqual({ removed: true, notice: true });
+  });
+
+  it("shows no remotes failure for a folder the status calls no Git repository", async () => {
+    const client = makeClient({
+      getStatus: vi.fn(async () =>
+        makeStatus({ available: false, state: "unavailable", reason: "not-a-repository" }),
+      ),
+      getRemotes: vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await screen.findByRole("button", { name: "Initialize Git repository" });
+    expect(client.getRemotes).toHaveBeenCalled();
+    expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
+  });
+
+  it("does not read the remotes again when only the repository state changed", async () => {
+    const client = makeClient();
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledTimes(1));
+    const before = vi.mocked(client.getStatus).mock.calls.length;
+    await act(async () => notifyGitRepositoryStateInvalidated(REPO_A.path));
+    await waitFor(() =>
+      expect(vi.mocked(client.getStatus).mock.calls.length).toBeGreaterThan(before),
+    );
+    expect(client.getRemotes).toHaveBeenCalledTimes(1);
   });
 
   it.each(["getStatus", "listBranches", "getSummary", "getRemotes"] as const)(

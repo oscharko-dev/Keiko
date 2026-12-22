@@ -72,6 +72,7 @@ describe("isBroadSourceLocation", () => {
         ],
       ],
       ["linux", "/root", ["/home/grace"]],
+      ["linux", "/srv/people/ada", ["/srv/people", "/srv/people/grace"]],
       [
         "linux",
         "/home/ada",
@@ -89,6 +90,8 @@ describe("isBroadSourceLocation", () => {
       ["win32", "C:\\Users\\Ada", "C:\\Users\\Ada\\OneDrive\\Documents\\Work"],
       ["darwin", HOME, "/Users/ada/Library/Mobile Documents/com~apple~CloudDocs/Work/Source"],
       ["darwin", HOME, "/Users/ada/Library/Mobile Documents/com~apple~CloudDocsBackup"],
+      ["darwin", HOME, "/Users/ada/iCloud Drive/Documents/Work"],
+      ["linux", "/root", "/srv"],
       ["linux", "/home/ada", "/media/ada/Backup/Work"],
       ["linux", "/home/ada", "/mnt/data/Work"],
       ["linux", "/home/ada", "/mnt-archive/data"],

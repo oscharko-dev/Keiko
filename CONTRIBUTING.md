@@ -63,7 +63,9 @@ analysis for authorization, persistence, migrations, updater, supply-chain and w
 Dependabot opens pull requests for security updates only; routine version updates are switched off in
 [`.github/dependabot.yml`](.github/dependabot.yml). About once a month a maintainer collects the
 version updates of npm packages and pinned GitHub Actions in one pull request, which passes the same
-checks as every other change. The `ignore` entries of that file name what stays held back and why, and
+checks as every other change. GitHub raises no Dependabot alert for an action pinned to a commit SHA,
+so its security pull requests cover npm packages only and a fixed action arrives through this
+collection. The `ignore` entries of that file name what stays held back and why, and
 `github/codeql-action/init` and `/analyze` always move together.
 
 ## Local development and feature contracts

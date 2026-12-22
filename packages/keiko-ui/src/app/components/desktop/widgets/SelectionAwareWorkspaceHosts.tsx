@@ -2110,6 +2110,14 @@ function ownsFilesSelection(cfg: Record<string, unknown>, root: string | undefin
   );
 }
 
+// Until the manifest is read, a selection in another root of the project looks replaced.
+function hasOneRoot({
+  loading,
+  manifest,
+}: Pick<ReturnType<typeof useWorkspaceManifest>, "loading" | "manifest">): boolean {
+  return !loading && (manifest === null || manifest.roots.length <= 1);
+}
+
 function useFilesSelection(
   cfg: Record<string, unknown>,
   root: string | undefined,
@@ -2154,12 +2162,7 @@ export function FilesWindowSessionHost({
   const managedAccess = managedTaskWorkspaceAccess(ctx, root, workspace);
   const manifest = workspace.manifest;
   const hasMultipleRoots = manifest !== null && manifest.roots.length > 1;
-  const selection = useFilesSelection(
-    cfg,
-    root,
-    // Until the manifest is read, a selection in another root of the project looks replaced.
-    managedAccess === null && !workspace.loading && !hasMultipleRoots,
-  );
+  const selection = useFilesSelection(cfg, root, managedAccess === null && hasOneRoot(workspace));
   if (managedAccess !== null) {
     return (
       <ManagedTaskWorkspaceUnavailable
