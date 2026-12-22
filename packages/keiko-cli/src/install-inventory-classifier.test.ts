@@ -165,9 +165,15 @@ describe("classifyInstallFolder", () => {
       mkdirSync(join(prefix, "bin"), { recursive: true });
       // npm links the command to the package's entry, which a half-installed package lacks.
       symlinkSync(join(packageRoot, "dist", "cli", "index.js"), join(prefix, "bin", "keiko"));
-      for (const folder of [packageRoot, prefix]) {
+      const folders = [
+        [packageRoot, "global-package"],
+        [prefix, "global-package"],
+        // The folder `which keiko` shows, with only the dangling link in it.
+        [join(prefix, "bin"), "shim-folder"],
+      ] as const;
+      for (const [folder, layout] of folders) {
         const result = classifyInstallFolder(folder, context(root));
-        expect(result).toMatchObject({ layout: "global-package", reason: "install-incomplete" });
+        expect(result).toMatchObject({ layout, reason: "install-incomplete" });
         expect(result.recommendation).toContain("npm install -g --prefix <folder>");
       }
     },

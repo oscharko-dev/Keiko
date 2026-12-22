@@ -3,8 +3,9 @@
 // The folder is recognised by fixed files inside it, never by listing it: a Keiko checkout, an npm
 // package root (in a project or under a global npm prefix), a project that has Keiko installed, a
 // folder with Keiko commands (a Windows npm global prefix or `node_modules/.bin`), a POSIX npm
-// global prefix, or a portable install root or its app folder. Anything else is `unrecognized`. The result has the inventory's entry shape plus the folder
-// layout, whose label and next step replace the inventory's words for where an install was found.
+// global prefix, or a portable install root or its app folder. Anything else is `unrecognized`.
+// The result has the inventory's entry shape plus the folder layout, whose label and next step
+// replace the inventory's words for where an install was found.
 // A path given here is a location to look at, never update or repair authority: the later tasks
 // attest it themselves.
 
@@ -65,7 +66,8 @@ function isInstalledPackageRoot(folder: string, platform: NodeJS.Platform): bool
 }
 
 // A POSIX npm global prefix: the package in `<prefix>/lib/node_modules` and its command in
-// `<prefix>/bin`, a link that may dangle when the package is half-installed. A folder named `lib` alone is no evidence, since projects use that name too.
+// `<prefix>/bin`, a link that may dangle when the package is half-installed. A folder named `lib`
+// alone is no evidence, since projects use that name too.
 function isPosixGlobalPrefix(
   prefix: string,
   platform: NodeJS.Platform,
@@ -141,10 +143,12 @@ function unrecognized(folder: string, context: InstallInventoryScope): Classifie
   };
 }
 
-// A folder with shims but without the npm package behind them is left to the next classifier.
+// A folder with shims but without the npm package behind them is left to the next classifier. A
+// chosen folder counts a dangling command link too: npm's POSIX command is a link into the package,
+// and a half-installed package leaves it dangling. (A shell skips such a link, so the PATH scan
+// does not count it.)
 function shimFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder | undefined {
-  if (!hasShim(folder, context.platform, regularFileProbe(context.readFailureLog)))
-    return undefined;
+  if (!hasShim(folder, context.platform, fileOrLinkProbe(context.readFailureLog))) return undefined;
   const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
   if (!existsSync(root)) return undefined;
   const layout = isNodeModulesBin(folder, context.platform) ? "project" : "shim-folder";

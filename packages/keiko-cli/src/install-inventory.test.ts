@@ -13,6 +13,7 @@ import {
   type InstallInventoryContext,
 } from "./install-inventory.js";
 import { MAX_PACKAGE_MANIFEST_BYTES } from "./install-inventory-package.js";
+import { installRecommendation } from "./install-inventory-text.js";
 import { hashContent, saveState } from "./launcher-state.js";
 import { launcherFor, type Platform } from "./launcher-platforms.js";
 import { targetForHost, type PortableTarget } from "./portable-shared.js";
@@ -239,6 +240,32 @@ describe("inventory status rules", () => {
     const alone = inventoryFrom([{ candidates: [running, newer], skipped: [] }]).entries[0];
     expect(alone?.recommendation).toBe("Start the newest install instead, or update this one.");
   });
+
+  it.each([
+    ["project-package", undefined],
+    ["project-build", undefined],
+    ["path-shim", "project-bin"],
+    ["path-shim", "portable-root"],
+    ["portable-registration", "portable-root"],
+  ] as const)(
+    "gives a stale running Keiko also found as %s (%s) that source's next step",
+    (kind, installedAs) => {
+      const merged = inventoryFrom([
+        {
+          candidates: [
+            candidate({ kind: "running-entry", version: "1.6.0", identity: "same" }),
+            candidate({ kind, version: "1.6.0", identity: "same", installedAs }),
+            candidate({ kind: "project-package", version: "1.7.2", identity: "other" }),
+          ],
+          skipped: [],
+        },
+      ]).entries[0];
+      expect(merged).toMatchObject({ kind: "running-entry", status: "stale" });
+      expect(merged?.recommendation).toBe(
+        installRecommendation(kind, "older-than-newest", installedAs),
+      );
+    },
+  );
 
   it("calls a single old install current, never stale", () => {
     const inventory = inventoryFrom([
