@@ -27,6 +27,10 @@ guard. The project's scripts run only after the person at the window allowed the
 ask. A candidate completes in each state a first message and a coding task
 that reads, edits, creates, renames and deletes files and sees the project's test fail and pass. An
 edit bound to an outdated file and one to a protected file have to be refused.
+Where every shipped program is allowed, a file is also edited while another program holds it open:
+sharing everything, refusing to let it be deleted, and letting go after one second. The last edit has
+to succeed. The other two may be refused, but then the file is unchanged, nothing is left beside it
+and the answer claims no damage.
 Script rules count only after PowerShell itself reported Constrained Language Mode to the test
 account.
 

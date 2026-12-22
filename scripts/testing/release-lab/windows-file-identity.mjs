@@ -11,6 +11,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -50,6 +51,15 @@ function compared(before, path) {
   }
 }
 
+function removed(path) {
+  try {
+    unlinkSync(path);
+    return true;
+  } catch (error) {
+    return error.code ?? "unknown";
+  }
+}
+
 /** Without 'Stop' a refused open would still print the word that proves the file is held. */
 export const holdScript = (file, sharing) =>
   [
@@ -61,7 +71,7 @@ export const holdScript = (file, sharing) =>
   ].join("; ");
 
 /** Another program that has the file open with the given sharing until its input ends. */
-async function holdOpen(file, sharing) {
+export async function holdOpen(file, sharing) {
   if (sharing === undefined) return { release: async () => undefined };
   const script = holdScript(file, sharing);
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
@@ -75,9 +85,11 @@ async function holdOpen(file, sharing) {
     void ended.then(() => resolve(false));
   });
   if (!held) throw new Error("the other program could not open the file");
+  let released = false;
   return {
     release: async () => {
-      child.stdin.end("\n");
+      if (!released) child.stdin.end("\n");
+      released = true;
       await ended;
     },
   };
@@ -110,6 +122,8 @@ export async function replacementFacts(folder, order, sharing) {
       content: readFileSync(target, "utf8"),
       newFileKeeps: compared(replacement, failed === undefined ? target : next),
       originalKeeps: compared(original, aside),
+      // Whoever set the original aside has to be able to clear that name while it is still held.
+      asideRemoved: failed?.startsWith("replace") ? removed(aside) : undefined,
     };
   } finally {
     await holder.release();

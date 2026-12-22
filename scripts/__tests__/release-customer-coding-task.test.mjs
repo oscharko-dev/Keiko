@@ -12,6 +12,8 @@ import {
   addCodingProject,
   codingTaskPlan,
   codingTaskVerdict,
+  heldEditDefect,
+  heldEditPlan,
 } from "../testing/release-lab/customer-coding-task.mjs";
 
 const RED = { status: "failed", reasonCode: "VERIFICATION_FAILED" };
@@ -216,6 +218,56 @@ describe("customer coding task", () => {
       return count === at ? refusedEdit("EDIT_ROLLBACK_INCOMPLETE") : answer;
     });
     expect(codingTaskVerdict(results, root)).toBe("edit-changed-despite-refusal");
+  });
+
+  describe("an edit of a file that another program holds open", () => {
+    const driveHeld = (answer) => {
+      const asked = [];
+      const plan = heldEditPlan(root, () => asked.push("edit"));
+      let result;
+      for (let call = plan.next(undefined); call !== undefined; call = plan.next(result)) {
+        result = answer(call);
+      }
+      return { ...plan, asked };
+    };
+    const refusing =
+      (reason, before = () => undefined) =>
+      (call) => {
+        if (call.name === "keiko_workspace_read") return applyCall(call, realTests);
+        before(call);
+        return refusedEdit(reason);
+      };
+
+    it("accepts a finished edit in every state and runs the hook with the edit, not before", () => {
+      const { outcome, asked } = driveHeld((call) => applyCall(call, realTests));
+      expect(asked).toEqual(["edit"]);
+      expect(heldEditDefect(outcome, true)).toBeUndefined();
+      expect(heldEditDefect(outcome, false)).toBeUndefined();
+    });
+
+    it("accepts a clean refusal only while the file is held", () => {
+      const { outcome } = driveHeld(refusing("EDIT_FILE_BUSY"));
+      expect(heldEditDefect(outcome, true)).toBeUndefined();
+      expect(heldEditDefect(outcome, false)).toBe("refused");
+    });
+
+    it.each([
+      ["changed-despite-refusal", "X", (call) => applyCall(call, realTests)],
+      ["wrong-reason", "EDIT_ROLLBACK_INCOMPLETE", () => undefined],
+      [
+        "file-left-behind",
+        "X",
+        () => writeFileSync(join(root, "src", ".keiko-remove.0.tmp"), "old"),
+      ],
+    ])("names a refusal with %s", (defect, reason, before) => {
+      expect(heldEditDefect(driveHeld(refusing(reason, before)).outcome, true)).toBe(defect);
+    });
+
+    it("measures nothing without the digest of a read", () => {
+      const { outcome, asked } = driveHeld(() => ({ status: "denied" }));
+      expect(asked).toEqual([]);
+      expect(heldEditDefect(outcome, true)).toBe("not-measured");
+    });
   });
 
   it.each([".keiko-remove.0.tmp", ".sum.js.keiko-write.7.0.tmp"])(

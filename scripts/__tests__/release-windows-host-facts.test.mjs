@@ -56,6 +56,7 @@ describe("what Windows answers a program", () => {
           content: "new",
           newFileKeeps: { id: true },
           originalKeeps: { id: true },
+          asideRemoved: undefined,
         });
       } finally {
         rmSync(folder, { recursive: true, force: true });

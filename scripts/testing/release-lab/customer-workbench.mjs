@@ -20,17 +20,22 @@ import {
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import { requestRunStart, watchRunWithCleanup } from "../coding-workbench-lab/wb-run.mjs";
 import {
+  addCodingProject,
   addFinishedProject,
   addMavenProject,
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
+  heldEditDefect,
+  heldEditPlan,
   reportMavenWithoutKeiko,
   singleCheckPlan,
+  SOURCE,
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 import { addMavenProbeProject } from "./maven-sandbox-probe.mjs";
+import { holdOpen } from "./windows-file-identity.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
 export const RUNS = "/api/coding-workbench/runtime/runs";
@@ -271,17 +276,64 @@ function assertGuardedRun(context, runId) {
 /** The second run in the same window does real work; the first only proves that a run can start. */
 async function qualifyWindowsBoundary(context, session, first) {
   let task;
+  let heldFile;
   try {
     if (first?.state === "succeeded") task = await completeCodingTask(context, session);
   } finally {
-    if (context.condition === "programs-allowed") await reportSingleChecks(context, session);
+    if (context.condition === "programs-allowed") {
+      heldFile = await editHeldFiles(context, session);
+      await reportSingleChecks(context, session);
+    }
   }
   context.stop();
   const boundary = windowsBoundaryVerdict(context, first);
   if (task === undefined) return boundary;
   if (boundary === "process-guard-active") assertGuardedRun(context, task.runId);
   else assertWindowsIsolation(context, task.runId);
-  return task.verdict === "task-completed" ? boundary : task.verdict;
+  return task.verdict === "task-completed" ? (heldFile ?? boundary) : task.verdict;
+}
+
+// Another program may have a file open that Keiko changes: an editor, a scanner, a sync client.
+const HELD_FILES = [
+  { holder: "sharing-everything", sharing: "ReadWrite, Delete" },
+  { holder: "refusing-delete", sharing: "ReadWrite" },
+  { holder: "letting-go", sharing: "ReadWrite", releaseAfterMs: 1_000 },
+];
+
+/** Edits a file in each of those states; answers the first defect, and every outcome is printed. */
+async function editHeldFiles(context, session) {
+  let first;
+  for (const held of HELD_FILES) {
+    const defect = await editHeldFile(context, session, held);
+    process.stdout.write(`file held by ${held.holder}: ${defect ?? "as expected"}\n`);
+    if (defect !== undefined) first ??= `held-file-${held.holder}-${defect}`;
+  }
+  return first;
+}
+
+async function editHeldFile(context, session, { holder, sharing, releaseAfterMs }) {
+  let hold;
+  try {
+    const repository = join(dirname(context.repository), `held-${holder}`);
+    createRepository(repository, `https://code.example.invalid/team/held-${holder}.git`);
+    addCodingProject(repository);
+    await selectRepository(session, repository);
+    hold = await holdOpen(join(realpathSync(repository), SOURCE), sharing);
+    const letGo = () => void sleep(releaseAfterMs).then(hold.release);
+    const plan = heldEditPlan(repository, releaseAfterMs === undefined ? undefined : letGo);
+    context.twin.planToolSequence(plan);
+    const started = admitted(await startWorkbench(session, repository, "Change the sum."));
+    const watched = onlyExpectedApprovals(session, plan);
+    const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
+    process.stdout.write(`${JSON.stringify({ holder, run: finished?.state, ...plan.outcome })}\n`);
+    return heldEditDefect(plan.outcome, releaseAfterMs === undefined);
+  } catch (error) {
+    const reason = withoutPaths(`${error.name} ${error.code ?? ""} ${error.message}`).slice(0, 200);
+    process.stdout.write(`file held by ${holder}: ${reason}\n`);
+    return "not-measured";
+  } finally {
+    await hold?.release();
+  }
 }
 
 /**

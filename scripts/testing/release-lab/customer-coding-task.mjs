@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 export const CODING_TASK =
   "Add a test for the sum in src/sum.js, run the tests and repair the function until they pass.";
-const SOURCE = "src/sum.js";
+export const SOURCE = "src/sum.js";
 const TEST = "test/sum.test.js";
 const NOTE = "notes/old name.md";
 const MOVED_NOTE = "notes/new name.md";
@@ -464,6 +464,41 @@ export function singleCheckPlan(label) {
     return undefined;
   };
   return plan;
+}
+
+/**
+ * One edit of a file that another program has open. `beforeEdit` runs when the edit is asked for.
+ * Without the digest of a read nothing is asked, so a missing outcome means "not measured".
+ */
+export function heldEditPlan(root, beforeEdit = () => undefined) {
+  const [readStep, editStep] = STEPS;
+  const before = text(root, SOURCE);
+  const plan = { mayAsk: () => false, outcome: undefined, next: undefined };
+  let step = 0;
+  plan.next = (result) => {
+    step += 1;
+    if (step === 1) return toolCall(readStep.call());
+    if (step === 2) {
+      if (typeof result?.read?.digest !== "string") return undefined;
+      beforeEdit();
+      return toolCall(editStep.call(result, root));
+    }
+    const untouched = text(root, SOURCE) === before;
+    plan.outcome = { ...governedOutcome(editStep, result, root), untouched };
+    return undefined;
+  };
+  return plan;
+}
+
+/** What is wrong with that edit, if anything. A refusal is right only while the file is held. */
+export function heldEditDefect(outcome, staysHeld) {
+  if (outcome === undefined) return "not-measured";
+  if (outcome.disk !== undefined) return outcome.disk;
+  if (outcome.usable) return undefined;
+  if (!staysHeld) return "refused";
+  if (!outcome.untouched) return "changed-despite-refusal";
+  // The file is whole, so an answer that says otherwise sends the person looking for damage.
+  return outcome.reason === "EDIT_ROLLBACK_INCOMPLETE" ? "wrong-reason" : undefined;
 }
 
 /** The Maven call of a step, started by the same account without Keiko: it tells lab from product. */
