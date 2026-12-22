@@ -1026,9 +1026,9 @@ verification continuation runs: no model turn can change the host. The denial st
 nothing runs unconfined. The run settles through the existing not-verified outcome (`failed` with
 `verification-not-evidenced`, the change kept) with `errorKind=unavailable` instead of `internal`, and
 `coding-runtime.run.settled` records the closed `verificationBlockedReason`. A continuation for a run
-whose tool profile has no shell tool (the mapped profiles) never tells the model to use a shell. A
+whose tool profile has no shell tool never tells the model to use a shell. A
 dedicated failure code for this outcome would need a snapshot-store migration and is not taken.
-A run whose model has a shell of its own (the native profile) is instead told
+A run with a native or Windows shell is instead told
 `VERIFICATION_NOT_RUN` with the step reason and to run the check in that shell, where its result
 counts. For it a governed check whose every unrun step is `isolation-unavailable` or
 `native-shell-required` is no evidence either way and no blocker: it enters the ledger with the
@@ -2951,8 +2951,15 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   in every operating mode ([ADR-0141](ADR-0141-authenticated-local-app-session-channel.md)), so the
   authority boundary does not rest on either check alone. The child inherits the launcher's allowlisted
   environment (`PATH`, locale, `TZ`, `TERM`, `SHELL`) with the attested Git directory first, so the
-  agent's shell finds the project's toolchains the way it does standalone; the mapped profiles
-  still inherit nothing. An operator's explicit OpenSSL and FIPS configuration is kept as a
+  agent's shell finds the project's toolchains the way it does standalone.
+  On Windows the direct profile can bind the public `shell` action to this run alone. This
+  requires the policy plugin and the gateway's run binding. It allows the system command
+  interpreter, absolute tool search paths, locale and selected build homes through the launch
+  environment. Shell requests follow the same mode, live authority and approval checks as on
+  macOS. Entering Plan disables the Windows shell and workspace writes until Build is selected.
+  The runtime's process and network controls also apply to its children. The history projection
+  accepts shell results only for an admitted shell and records exit evidence on that run.
+  On macOS an operator's explicit OpenSSL and FIPS configuration is kept as a
   standalone shell keeps it (#3901 AC4): `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE` and
   `OPENSSL_MODULES` are inherited, `NODE_OPTIONS` only when it consists of Node's OpenSSL and FIPS
   switches alone, read with Node's own grammar (quotes, escapes inside quotes, `_` for `-`): the
