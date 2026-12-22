@@ -481,7 +481,10 @@ describe("dev-start npm process wrapper", () => {
       "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
       "Start-Process -FilePath $keikoUrl",
     ]);
-    expect(resolveExternalOpener(url, "darwin")).toEqual({ command: "open", args: [url] });
+    const mac = resolveExternalOpener(url, "darwin");
+    expect(mac.command).toBe("/usr/bin/osascript");
+    expect(mac.stdin).toBe(`${url}\n`);
+    expect(mac.args.join(" ")).not.toContain("keiko-app-session");
     expect(resolveExternalOpener(url, "linux")).toEqual({ command: "xdg-open", args: [url] });
   });
 
@@ -626,16 +629,18 @@ describe("dev-start app-session pairing launcher", () => {
       expect(readFileSync(fileURLToPath(opened), "utf8")).toContain(
         "http://localhost:1983/#keiko-app-session=x",
       );
-      // Windows: the opener reads the loopback URL from its standard input; no page is written.
-      const windowsDirectory = join(handoffRoot, "windows-handoff");
-      await expect(
-        devBrowserHandoffPage(
-          "http://localhost:1983/#keiko-app-session=x",
-          windowsDirectory,
-          "win32",
-        ),
-      ).resolves.toBe("http://localhost:1983/#keiko-app-session=x");
-      expect(existsSync(windowsDirectory)).toBe(false);
+      // macOS and Windows: the opener reads the loopback URL from standard input; no page is written.
+      const unusedDirectory = join(handoffRoot, "stdin-handoff");
+      for (const platform of ["win32", "darwin"]) {
+        await expect(
+          devBrowserHandoffPage(
+            "http://localhost:1983/#keiko-app-session=x",
+            unusedDirectory,
+            platform,
+          ),
+        ).resolves.toBe("http://localhost:1983/#keiko-app-session=x");
+      }
+      expect(existsSync(unusedDirectory)).toBe(false);
     } finally {
       rmSync(handoffRoot, { recursive: true, force: true });
     }

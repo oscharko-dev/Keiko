@@ -26,6 +26,7 @@ import { computeLauncherPairingClaim } from "@oscharko-dev/keiko-server";
 import {
   WindowsSystemBinaryMissingError,
   type SecurityLogEvent,
+  resolveMacUrlOpener,
 } from "@oscharko-dev/keiko-security";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 
@@ -1089,6 +1090,7 @@ describe("runLifecycleCli", () => {
     // pinned: nothing but these statements may reach PowerShell, and none of them names the URL.
     expect(Buffer.from(win.args.at(-1) ?? "", "base64").toString("utf16le")).toBe(
       [
+        "Import-Module Microsoft.PowerShell.Management -ErrorAction Stop",
         "[Console]::Out.Write('KEIKO_PROGRAM_STARTED' + [char]10); [Console]::Out.Flush()",
         "$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)",
         "$null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action], [Diagnostics.Process]::GetCurrentProcess(), 'Kill'))",
@@ -1100,7 +1102,11 @@ describe("runLifecycleCli", () => {
     expect(win.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
     expect(win.args).toHaveLength(4);
     expect(win.timeoutMs).toBe(65_000);
-    expect(resolveExternalOpener(url, "darwin")).toEqual({ command: "open", args: [url] });
+    // ADR-0141: macOS too reads the URL from standard input; no argument names it.
+    const mac = resolveExternalOpener(url, "darwin");
+    expect(mac).toEqual(resolveMacUrlOpener(url));
+    expect(mac.stdin).toBe(`${url}\n`);
+    expect(mac.args.join(" ")).not.toContain("keiko-app-session");
     expect(resolveExternalOpener(url, "linux")).toEqual({ command: "xdg-open", args: [url] });
   });
 

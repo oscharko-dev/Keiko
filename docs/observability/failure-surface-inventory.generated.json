@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c66337d6acb5a95da835672bc452f3a6f463a386a4eaddee8595c3da6c1f3cc8"
+    "catalogDigest": "16507e5488442011d72aba4d941784559e1fb3fb20c36ffff043e4904d04b8cc"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 853,
-    "proofCount": 879,
-    "resolvedProofCount": 879,
-    "failureClassCount": 453,
+    "operationCount": 852,
+    "proofCount": 878,
+    "resolvedProofCount": 878,
+    "failureClassCount": 452,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -617,7 +617,6 @@
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped",
         "runtime.confinement.unavailable",
-        "runtime.process-guard.seatbelt-fallback",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
         "task-workspace.binding-observer.failed",
@@ -1427,7 +1426,6 @@
     "rerank-degradation": ["memory-knowledge.dependency-failure"],
     "runtime-confinement": ["tools-workflows.dependency-failure"],
     "runtime-confinement-unavailable": ["editor-delivery.rejection", "tools-workflows.rejection"],
-    "runtime-process-guard-unavailable": ["tools-workflows.dependency-failure"],
     "runtime-git-identity": ["editor-delivery.dependency-failure"],
     "runtime-shutdown": ["lifecycle-crash.crash"],
     "security-atomic-publish": ["runtime-packages.dependency-failure"],
@@ -3601,9 +3599,6 @@
     ],
     "runtime.confinement.unavailable.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
-    ],
-    "runtime.process-guard.seatbelt-fallback.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.test.ts"
     ],
     "runtime.process-guard.unavailable.emitted-line": [
       "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"

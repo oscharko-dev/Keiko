@@ -33,6 +33,7 @@ import {
   runtimeActivationManifest,
 } from "./runtime-activation-manifest.mjs";
 import { sha256, sha256File } from "./lib/digest.mjs";
+import { macosStdinOpener } from "./lib/macos-stdin-opener.mjs";
 import { windowsStdinOpener } from "./lib/windows-stdin-opener.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -1751,8 +1752,8 @@ function writeScenarioReceipt(root, input, url) {
 
 /**
  * The pairing URL never travels in the opener's argument list. What the opener gets instead is the
- * installed launcher's own rule, `browserHandoffUrl` (ADR-0141), as for `dev:start`: a one-shot
- * owner-only page's URL on macOS and Linux, the loopback URL on Windows.
+ * installed launcher's own rule, `browserHandoffUrl` (ADR-0141), as for `dev:start`: the loopback URL
+ * on macOS and Windows, a one-shot owner-only page's URL on Linux.
  */
 export async function pairedReviewHandoff(
   url,
@@ -1780,8 +1781,8 @@ export async function pairedReviewHandoff(
 /** The platform opener for `url`: its arguments, and what it reads from standard input, if anything. */
 export function browserOpener(url, platform = process.platform) {
   const command = browserOpenCommand(platform);
-  if (platform !== "win32") return { command, args: [url] };
-  const { args, stdin } = windowsStdinOpener(url);
+  if (platform !== "win32" && platform !== "darwin") return { command, args: [url] };
+  const { args, stdin } = platform === "win32" ? windowsStdinOpener(url) : macosStdinOpener(url);
   return { command, args, input: stdin };
 }
 
@@ -1804,7 +1805,7 @@ export function openBrowserIfRequested(url, open) {
 }
 
 export function browserOpenCommand(platform) {
-  if (platform === "darwin") return "/usr/bin/open";
+  if (platform === "darwin") return "/usr/bin/osascript";
   if (platform === "win32") {
     return String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
   }

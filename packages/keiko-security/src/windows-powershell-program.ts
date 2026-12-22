@@ -327,7 +327,7 @@ function startedOutput(stdout: string): string | undefined {
 }
 
 // Node reports the watchdog's exit code -1 unsigned; the signed form is accepted as well.
-function endedByWatchdog(status: number | null): boolean {
+export function endedByWatchdog(status: number | null): boolean {
   return status === WATCHDOG_EXIT_STATUS || status === -1;
 }
 

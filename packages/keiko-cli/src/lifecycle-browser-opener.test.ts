@@ -1,5 +1,8 @@
 import { EventEmitter } from "node:events";
 import type { SpawnOptions } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 const spawnMock = vi.hoisted(() => vi.fn());
@@ -22,6 +25,16 @@ function completedOpener(): EventEmitter {
   queueMicrotask(() => {
     child.emit("spawn");
     child.emit("close", 0, null);
+  });
+  return child;
+}
+
+// An opener the system does not let start, as Node reports it.
+function refusedOpener(): EventEmitter {
+  const stdin = Object.assign(new EventEmitter(), { end: (): void => undefined });
+  const child = Object.assign(new EventEmitter(), { unref: (): void => undefined, stdin });
+  queueMicrotask(() => {
+    child.emit("error", Object.assign(new Error("spawn refused"), { code: "EPERM" }));
   });
   return child;
 }
@@ -55,10 +68,39 @@ it("starts the Windows opener attached with a hidden window", async () => {
   expect(options.cwd).not.toBe(process.cwd());
 });
 
-it.each(["linux", "darwin"] as const)("keeps the detached opener on %s", async (platform) => {
-  const options = await openerSpawnOptions(platform);
+it("keeps the detached opener on linux", async () => {
+  const options = await openerSpawnOptions("linux");
   expect(options.detached).toBe(true);
   expect(options.windowsHide).toBeUndefined();
   expect(options.stdio).toBe("ignore");
   expect(stdinWrites).toEqual([]);
+});
+
+// ADR-0141: no process carries the URL in its arguments on macOS, and no `file:` page is written.
+it("starts the detached macOS opener and hands it the URL on standard input", async () => {
+  const options = await openerSpawnOptions("darwin");
+  expect(options.detached).toBe(true);
+  expect(options.stdio).toEqual(["pipe", "ignore", "ignore"]);
+  expect(stdinWrites).toEqual(["http://127.0.0.1:1983\n"]);
+  const [command, args] = spawnMock.mock.calls[0] as [string, readonly string[]];
+  expect(command).toBe("/usr/bin/osascript");
+  expect(args.join(" ")).not.toContain("127.0.0.1:1983");
+});
+
+it("opens the one-shot page when application control refuses the macOS opener", async () => {
+  const directory = join(mkdtempSync(join(tmpdir(), "keiko-mac-opener-")), "browser-handoff");
+  const pairing = "http://127.0.0.1:1983/#keiko-app-session=synthetic";
+  spawnMock
+    .mockImplementationOnce(() => refusedOpener())
+    .mockImplementationOnce(() => completedOpener());
+  try {
+    await defaultOpenExternal(pairing, "darwin", process.env, directory);
+    const commands = spawnMock.mock.calls.map((call) => String(call[0]));
+    expect(commands).toEqual(["/usr/bin/osascript", "/usr/bin/open"]);
+    const args = spawnMock.mock.calls.flatMap((call) => call[1] as readonly string[]).join(" ");
+    expect(args).not.toContain("keiko-app-session");
+    expect(args).toContain(`file://${directory}/handoff-`);
+  } finally {
+    rmSync(dirname(directory), { recursive: true, force: true });
+  }
 });

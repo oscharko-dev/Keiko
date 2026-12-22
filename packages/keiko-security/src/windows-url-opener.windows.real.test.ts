@@ -12,9 +12,14 @@ import { resolveWindowsUrlOpener } from "./windows-url-opener.js";
 
 const URL = "http://127.0.0.1:1983/#keiko-app-session=%7B%22requestId%22%3A%22req_open-a%27b%22%7D";
 
+// The stand-in writes through .NET: a cmdlet such as `Write-Output` would load a module inside the
+// time limit, which the production program never does, and could fail for that reason alone. It
+// reports whether the module of the real `Start-Process` was loaded by then.
 const ECHO_START_PROCESS =
   "function Start-Process { param($FilePath, $ArgumentList) " +
-  "Write-Output ('file=' + $FilePath); if ($null -ne $ArgumentList) { Write-Output ('arg=' + $ArgumentList) } }";
+  "[Console]::Out.WriteLine('module=' + ($null -ne (Get-Module Microsoft.PowerShell.Management))); " +
+  "[Console]::Out.WriteLine('file=' + $FilePath); " +
+  "if ($null -ne $ArgumentList) { [Console]::Out.WriteLine('arg=' + $ArgumentList) } }";
 
 function withoutBrowserStart(args: readonly string[]): string[] {
   const program = Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le");
@@ -37,6 +42,11 @@ describe.skipIf(process.platform !== "win32")("Windows browser opener stdin hand
     const lines = run(opener.stdin).split(/\r?\n/u);
     expect(lines[0]).toBe(WINDOWS_PROGRAM_STARTED_MARKER);
     expect(lines).toContain(`file=${URL}`);
+  });
+
+  it("has loaded the module of Start-Process before its time limit starts", () => {
+    const lines = run(resolveWindowsUrlOpener(URL, process.env).stdin).split(/\r?\n/u);
+    expect(lines).toContain("module=True");
   });
 
   it("passes the URL as the fixed browser's single argument", () => {

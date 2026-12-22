@@ -23,6 +23,7 @@ import {
   stageDevCodingRuntime,
 } from "./stage-dev-coding-runtime.mjs";
 import { probePortFree } from "./lib/port-probe.mjs";
+import { macosStdinOpener } from "./lib/macos-stdin-opener.mjs";
 import { windowsStdinOpener } from "./lib/windows-stdin-opener.mjs";
 import {
   LAUNCHER_SECRET_CHANNEL_ENV,
@@ -114,7 +115,7 @@ export async function pairedDevBrowserUrl(pairingSecret, baseUrl = publicBrowser
 }
 
 export function resolveExternalOpener(url, platform = process.platform) {
-  if (platform === "darwin") return { command: "open", args: [url] };
+  if (platform === "darwin") return macosStdinOpener(url);
   if (platform === "win32") {
     return { command: "powershell.exe", ...windowsStdinOpener(url) };
   }
@@ -136,9 +137,9 @@ function openExternal(url) {
 }
 
 // A pairing URL never goes into an opener's argument list. What the opener gets instead is decided
-// by the installed launcher's own rule, `browserHandoffUrl` (ADR-0141): the `file:` URL of a one-shot
-// owner-only page in the dev state on macOS and Linux (the dev BFF sweeps it), the loopback URL
-// itself on Windows, whose opener reads it from standard input.
+// by the installed launcher's own rule, `browserHandoffUrl` (ADR-0141): the loopback URL itself on
+// macOS and Windows, whose opener reads it from standard input, and the `file:` URL of a one-shot
+// owner-only page in the dev state on Linux (the dev BFF sweeps it).
 export async function devBrowserHandoffPage(
   url,
   directory = join(stateDir, "browser-handoff"),

@@ -12,7 +12,10 @@ import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   resolveWindowsUrlOpener,
   BROWSER_HANDOFF_DIRECTORY_NAME,
-  browserHandoffUrl,
+  BrowserOpenerError,
+  browserOpenerExitFailure,
+  deliverBrowserHandoff,
+  resolveMacUrlOpener,
   securityErrorKind,
   bindSecurityLogCorrelation,
   unwiredSecurityLogSink,
@@ -733,8 +736,9 @@ const EXTERNAL_OPENER_RESULT_TIMEOUT_MS = 5_000;
 /**
  * Resolve the platform opener for an external URL without routing it through a shell parser.
  * `cmd /c start` percent-expands its argument, which corrupts a percent-encoded pairing fragment
- * (#2478), so on Windows the URL travels only inside a Base64-encoded PowerShell command — no
- * cmd.exe interpolation ever sees it. The Windows opener carries its own result window (#4358): the
+ * (#2478), and an argument list is readable by every process of the user (ADR-0141), so on macOS and
+ * Windows a fixed program reads the URL from standard input. Both openers carry their own result
+ * window; the Windows one is wide (#4358): the
  * inbox PowerShell host may need far longer to start than `Start-Process` needs to run, and the two
  * are bounded separately by the shared owner in keiko-security.
  */
@@ -745,11 +749,11 @@ export function resolveExternalOpener(
 ): {
   readonly command: string;
   readonly args: readonly string[];
-  /** Written to the opener's standard input, then closed: the Windows opener reads the URL there. */
+  /** Written to the opener's standard input, then closed: the macOS and Windows openers read it. */
   readonly stdin?: string;
   readonly timeoutMs?: number;
 } {
-  if (platform === "darwin") return { command: "open", args: [url] };
+  if (platform === "darwin") return resolveMacUrlOpener(url);
   if (platform === "win32") return resolveWindowsUrlOpener(url, env);
   return { command: "xdg-open", args: [url] };
 }
@@ -790,14 +794,15 @@ function waitForExternalOpener(child: ChildProcess, timeoutMs: number): Promise<
       if (error === undefined) resolve();
       else reject(error);
     };
-    const onError = (error: Error): void => {
-      finish(error);
+    const onError = (error: NodeJS.ErrnoException): void => {
+      finish(new BrowserOpenerError("not-started", error));
     };
     const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
-      finish(code === 0 && signal === null ? undefined : new Error("Browser opener failed"));
+      if (code === 0) finish();
+      else finish(new BrowserOpenerError(browserOpenerExitFailure(code, signal)));
     };
     const timer = setTimeout(() => {
-      finish(new Error("Browser opener result timed out"));
+      finish(new BrowserOpenerError("timeout"));
     }, timeoutMs);
     child.once("error", onError);
     child.once("close", onClose);
@@ -844,27 +849,26 @@ export async function defaultOpenExternal(
   securityLogSink?: SecurityLogSink,
 ): Promise<void> {
   const { buildSandboxEnv } = await import("@oscharko-dev/keiko-tools");
+  const openerEnv = buildSandboxEnv(env, BROWSER_OPENER_ENVIRONMENT);
+  const open = async (target: string): Promise<void> => {
+    const opener = resolveExternalOpener(target, platform, env);
+    const child = spawn(
+      opener.command,
+      [...opener.args],
+      browserOpenerSpawnOptions(platform, openerEnv, opener.stdin !== undefined),
+    );
+    writeOpenerInput(child, opener.stdin);
+    await waitForExternalOpener(child, opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS);
+  };
   // A pairing URL never goes into an opener's argument list: what the opener gets instead is
-  // decided in one place, `browserHandoffUrl` (ADR-0141).
-  const opened =
-    handoffDirectory === undefined
-      ? url
-      : browserHandoffUrl(handoffDirectory, url, {
-          platform,
-          securityLogSink: securityLogSink ?? unwiredSecurityLogSink(),
-        });
-  const opener = resolveExternalOpener(opened, platform, env);
-  const child = spawn(
-    opener.command,
-    [...opener.args],
-    browserOpenerSpawnOptions(
+  // decided in one place, `deliverBrowserHandoff` (ADR-0141).
+  if (handoffDirectory === undefined) await open(url);
+  else {
+    await deliverBrowserHandoff(handoffDirectory, url, open, {
       platform,
-      buildSandboxEnv(env, BROWSER_OPENER_ENVIRONMENT),
-      opener.stdin !== undefined,
-    ),
-  );
-  writeOpenerInput(child, opener.stdin);
-  await waitForExternalOpener(child, opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS);
+      securityLogSink: securityLogSink ?? unwiredSecurityLogSink(),
+    });
+  }
 }
 
 async function maybeOpenBrowser(

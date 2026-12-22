@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecException } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
@@ -6,8 +6,12 @@ import { join } from "node:path";
 import {
   resolveWindowsUrlOpener,
   BROWSER_HANDOFF_DIRECTORY_NAME,
-  browserHandoffUrl,
+  BrowserOpenerError,
+  browserOpenerExitFailure,
+  deliverBrowserHandoff,
+  resolveMacUrlOpener,
   startBrowserHandoffSweeper,
+  type MacBrowserApp,
   type WindowsBrowserApp,
 } from "@oscharko-dev/keiko-security";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session-pairing";
@@ -75,16 +79,15 @@ export function nativeBrowserCommand(
   platform: NodeJS.Platform,
 ): { command: string; args: string[]; stdin?: string; timeoutMs?: number } | undefined {
   if (platform === "darwin") {
-    const ids = {
+    const apps: Record<LauncherBrowserTarget, MacBrowserApp | undefined> = {
+      default: undefined,
       chrome: "com.google.Chrome",
       firefox: "org.mozilla.firefox",
       edge: "com.microsoft.edgemac",
       safari: "com.apple.Safari",
     };
-    return {
-      command: "/usr/bin/open",
-      args: target === "default" ? [url] : ["-b", ids[target], url],
-    };
+    const opener = resolveMacUrlOpener(url, apps[target]);
+    return { ...opener, args: [...opener.args] };
   }
   if (platform === "win32") {
     if (target === "safari") return undefined;
@@ -138,6 +141,13 @@ function desktopEnvironment(): NodeJS.ProcessEnv {
   );
 }
 
+/** `killed` is this process ending the opener at its time limit; a string code is a failed start. */
+function nativeOpenerError(error: ExecException): BrowserOpenerError {
+  if (error.killed === true) return new BrowserOpenerError("timeout");
+  if (typeof error.code === "string") return new BrowserOpenerError("not-started", error);
+  return new BrowserOpenerError(browserOpenerExitFailure(error.code ?? null, error.signal));
+}
+
 function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const command = nativeBrowserCommand(target, url, process.platform);
@@ -184,10 +194,11 @@ function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<
       },
       (error) => {
         if (error === null) resolve();
-        else reject(new TypeError("Browser opener failed"));
+        else reject(nativeOpenerError(error));
       },
     );
-    // The Windows opener reads its URL from standard input, never from its arguments (ADR-0141).
+    // The macOS and Windows openers read the URL from standard input, never from their arguments
+    // (ADR-0141).
     // An opener that exits before reading reports its own failure through the callback above.
     child.stdin?.on("error", () => undefined);
     child.stdin?.end(command.stdin ?? "");
@@ -195,9 +206,9 @@ function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<
 }
 
 /**
- * `stateRoot` is Keiko's own runtime state, which a native run cannot read. What the opener gets in
- * place of the pairing URL is decided by `browserHandoffUrl` (ADR-0141): a one-shot page there on
- * macOS and Linux, the loopback URL on the Windows opener's standard input.
+ * `stateRoot` is Keiko's own runtime state, which a native run cannot read. What the opener gets is
+ * decided by `deliverBrowserHandoff` (ADR-0141): the loopback URL on the macOS or Windows opener's
+ * standard input, a one-shot page in that state on Linux or where macOS refuses the opener.
  */
 export function resolveLauncherBrowser(
   env: EnvSource,
@@ -227,10 +238,9 @@ export function resolveLauncherBrowser(
     secret,
     port,
     open: (target, url) =>
-      openNativeBrowser(
-        target,
-        browserHandoffUrl(handoffDirectory, url, { securityLogSink: processServerLogSink() }),
-      ),
+      deliverBrowserHandoff(handoffDirectory, url, (opened) => openNativeBrowser(target, opened), {
+        securityLogSink: processServerLogSink(),
+      }),
   });
   return { ...browser, close: stopSweeper };
 }

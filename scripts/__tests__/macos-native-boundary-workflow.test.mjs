@@ -7,7 +7,7 @@ import { parse } from "yaml";
 import { selectedReportVerdict } from "../check-vitest-report-ran.mjs";
 
 // #4521: the macOS native boundary lane proves the published sandbox statements from the shell of
-// real runs. These pins keep it a lane that can fail: as the standard account, over the four suites,
+// real runs. These pins keep it a lane that can fail: as the standard account, over the suites below,
 // refusing a run that skipped anything, and in front of every npm publish.
 const root = resolve(import.meta.dirname, "..", "..");
 const read = (path) => readFileSync(resolve(root, path), "utf8");
@@ -27,6 +27,8 @@ const BOUNDARY_SUITES = [
   FUNCTIONAL_SUITE,
   // #4878: a governed check step on the real kernel (C in the doc).
   "packages/keiko-tools/src/exec.darwin-custody.test.ts",
+  // ADR-0141: the browser opener against the system's own osascript.
+  "packages/keiko-security/src/macos-url-opener.darwin.real.test.ts",
 ];
 
 // The acceptance suite runs as the same account in the repository-relay job (A in the doc).
@@ -69,6 +71,7 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(boundary.on.pull_request.paths).toEqual(
       expect.arrayContaining([
         "packages/keiko-sandbox/**",
+        "packages/keiko-security/src/macos-url-opener*.ts",
         "packages/keiko-server/src/coding-runtime/**",
         ".github/workflows/macos-native-boundary.yml",
       ]),

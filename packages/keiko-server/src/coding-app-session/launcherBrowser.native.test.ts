@@ -64,48 +64,102 @@ it.each([
 it("keeps all platform targets fixed and rejects unsupported combinations", () => {
   for (const target of ["default", "chrome", "firefox", "edge", "safari"] as const) {
     expect(nativeBrowserCommand(target, "http://localhost:1983", "darwin")?.command).toBe(
-      "/usr/bin/open",
+      "/usr/bin/osascript",
     );
     expect(nativeBrowserCommand(target, "http://localhost:1983", "freebsd")).toBeUndefined();
   }
   expect(nativeBrowserCommand("safari", "http://localhost:1983", "win32")).toBeUndefined();
 });
 
-it("bounds the OS opener and excludes provider and launcher secrets from its environment", async () => {
+type ExecCallback = (error: (Error & { code?: unknown; killed?: boolean }) | null) => void;
+
+/** Runs `check` as macOS, with each opener start answered by the next of `answers`. */
+async function onMacos(
+  answers: readonly Parameters<ExecCallback>[0][],
+  check: (written: readonly string[]) => Promise<void>,
+): Promise<void> {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { value: "darwin" });
-  vi.stubEnv("KEIKO_TEST_PROVIDER_SECRET", "synthetic-provider-secret");
+  const written: string[] = [];
+  const pending = [...answers];
+  vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
+    (args.at(-1) as ExecCallback)(pending.shift() ?? null);
+    return {
+      stdin: { on: vi.fn(), end: (input: string): void => void written.push(input) },
+    } as never;
+  });
   try {
-    vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
-      const callback = args.at(-1) as (error: Error | null) => void;
-      callback(null);
-      return { stdin: null } as never;
-    });
-    expect(
-      await resolveLauncherBrowser(env, stateRoot)?.open("firefox", "http://localhost:1983"),
-    ).toBe("opened");
-    const [, args, options] = vi.mocked(execFile).mock.calls[0] ?? [];
-    expect(options).toMatchObject({ shell: false, timeout: 5_000, maxBuffer: 1024 });
-    // ADR-0141: the opener's argument list names a one-shot page in Keiko's state, never the
-    // pairing URL, which any process of the same user could read there.
-    const opened = (args ?? []).at(-1) ?? "";
-    expect(opened.startsWith(`file://${stateRoot}/browser-handoff/handoff-`)).toBe(true);
-    expect((args ?? []).join(" ")).not.toContain("#");
-    expect(readFileSync(fileURLToPath(opened), "utf8")).toContain("http://localhost:1983/#");
-    expect(JSON.stringify(options)).not.toContain("synthetic-provider-secret");
-    expect(JSON.stringify(options)).not.toContain(env[SESSION_PAIRING_LAUNCHER_SECRET_ENV]);
-    vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
-      const callback = args.at(-1) as (error: Error | null) => void;
-      callback(new Error("PRIVATE_NATIVE_ARGUMENT"));
-      return { stdin: null } as never;
-    });
-    await expect(
-      resolveLauncherBrowser(env, stateRoot)?.open("chrome", "http://localhost:1983"),
-    ).rejects.toThrow("Browser launcher failed");
+    await check(written);
   } finally {
     if (platform !== undefined) Object.defineProperty(process, "platform", platform);
     vi.unstubAllEnvs();
   }
+}
+
+function openerStarts(): readonly (readonly [string, readonly string[]])[] {
+  return vi.mocked(execFile).mock.calls.map((call) => [call[0], call[1] ?? []] as const);
+}
+
+it("bounds the OS opener and excludes provider and launcher secrets from its environment", async () => {
+  vi.stubEnv("KEIKO_TEST_PROVIDER_SECRET", "synthetic-provider-secret");
+  const directory = join(stateRoot, "browser-handoff");
+  const pagesBefore = existsSync(directory) ? readdirSync(directory) : [];
+  await onMacos([null], async (written) => {
+    expect(
+      await resolveLauncherBrowser(env, stateRoot)?.open("firefox", "http://localhost:1983"),
+    ).toBe("opened");
+    const [command, args, options] = vi.mocked(execFile).mock.calls[0] ?? [];
+    expect(command).toBe("/usr/bin/osascript");
+    expect(options).toMatchObject({ shell: false, timeout: 20_000, maxBuffer: 1024 });
+    // ADR-0141: the pairing URL reaches the opener on its standard input, never in its arguments,
+    // which any process of the same user could read; and no `file:` page is written.
+    expect((args ?? []).join(" ")).not.toContain("keiko-app-session");
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatch(/^http:\/\/localhost:1983\/#keiko-app-session=\S+\n$/u);
+    expect(existsSync(directory) ? readdirSync(directory) : []).toEqual(pagesBefore);
+    expect(JSON.stringify(options)).not.toContain("synthetic-provider-secret");
+    expect(JSON.stringify(options)).not.toContain(env[SESSION_PAIRING_LAUNCHER_SECRET_ENV]);
+  });
+});
+
+it.each([
+  ["cannot start", Object.assign(new Error("PRIVATE"), { code: "EPERM" })],
+  ["ends with an error", Object.assign(new Error("PRIVATE"), { code: 1 })],
+  ["is killed by the system", Object.assign(new Error("PRIVATE"), { signal: "SIGKILL" })],
+])("opens the one-shot page when macOS osascript %s", async (_name, refused) => {
+  await onMacos([refused, null], async () => {
+    expect(
+      await resolveLauncherBrowser(env, stateRoot)?.open("chrome", "http://localhost:1983"),
+    ).toBe("opened");
+    const [first, second, ...rest] = openerStarts();
+    expect(rest).toEqual([]);
+    expect(first?.[0]).toBe("/usr/bin/osascript");
+    expect(second?.[0]).toBe("/usr/bin/open");
+    expect(second?.[1].slice(0, 2)).toEqual(["-b", "com.google.Chrome"]);
+    const page = second?.[1].at(-1) ?? "";
+    expect(page.startsWith(`file://${stateRoot}/browser-handoff/handoff-`)).toBe(true);
+    expect(second?.[1].join(" ")).not.toContain("#");
+    expect(readFileSync(fileURLToPath(page), "utf8")).toContain("http://localhost:1983/#");
+  });
+});
+
+it("does not open a second window after an opener that ran out of time", async () => {
+  await onMacos([Object.assign(new Error("PRIVATE"), { killed: true })], async () => {
+    await expect(
+      resolveLauncherBrowser(env, stateRoot)?.open("chrome", "http://localhost:1983"),
+    ).rejects.toThrow("Browser launcher failed");
+    expect(openerStarts()).toHaveLength(1);
+  });
+});
+
+it("reports a closed failure when the page cannot be opened either", async () => {
+  const refused = Object.assign(new Error("PRIVATE_NATIVE_ARGUMENT"), { code: 1 });
+  await onMacos([refused, refused], async () => {
+    await expect(
+      resolveLauncherBrowser(env, stateRoot)?.open("chrome", "http://localhost:1983"),
+    ).rejects.toThrow(/^Browser launcher failed$/u);
+    expect(openerStarts()).toHaveLength(2);
+  });
 });
 
 // #4621: the server owns no console on Windows (it is started detached), so a PowerShell opener

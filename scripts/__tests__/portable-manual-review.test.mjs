@@ -357,7 +357,7 @@ describe("pairedReviewHandoff", () => {
   });
 });
 
-describe("pairedReviewHandoff on Windows", () => {
+describe.each(["win32", "darwin"])("pairedReviewHandoff on %s", (platform) => {
   it("returns the loopback pairing URL itself and writes no page", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-pairing-"));
     tmpRoots.push(stateDir);
@@ -365,7 +365,7 @@ describe("pairedReviewHandoff on Windows", () => {
       "http://127.0.0.1:4173",
       "f".repeat(64),
       stateDir,
-      "win32",
+      platform,
     );
     expect(url.startsWith("http://127.0.0.1:4173/#keiko-app-session=")).toBe(true);
     expect(existsSync(join(stateDir, "browser-handoff"))).toBe(false);
@@ -393,7 +393,7 @@ describe("browserOpener", () => {
 
 describe("browserOpenCommand", () => {
   it("uses the macOS opener on darwin", () => {
-    expect(browserOpenCommand("darwin")).toBe("/usr/bin/open");
+    expect(browserOpenCommand("darwin")).toBe("/usr/bin/osascript");
   });
 
   it("uses the Windows opener on win32", () => {

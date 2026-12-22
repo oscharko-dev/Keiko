@@ -206,14 +206,24 @@ export type { WindowsProcessIdentityOptions } from "./windows-process-identity.j
 export { WINDOWS_URL_OPENER_TIMEOUT_MS, resolveWindowsUrlOpener } from "./windows-url-opener.js";
 export {
   BROWSER_HANDOFF_DIRECTORY_NAME,
+  BrowserOpenerError,
+  browserOpenerExitFailure,
   browserHandoffUrl,
+  deliverBrowserHandoff,
   BROWSER_HANDOFF_PAGE_TTL_MS,
   isBrowserHandoffPageName,
   startBrowserHandoffSweeper,
   sweepBrowserHandoffPages,
   writeBrowserHandoffPage,
   type BrowserHandoffPageOptions,
+  type BrowserOpenerFailure,
 } from "./browser-handoff-page.js";
+export {
+  MACOS_URL_OPENER_TIMEOUT_MS,
+  resolveMacUrlOpener,
+  type MacBrowserApp,
+  type MacUrlOpener,
+} from "./macos-url-opener.js";
 export {
   currentWindowsVaultCustody,
   secureWindowsVaultDirectory,

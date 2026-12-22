@@ -2535,12 +2535,17 @@ admits at most eight reports a minute; the rest are refused with 429 and record 
 
 ## Browser handoff delivery
 
-`security.browser-handoff.delivery` is written by `browserHandoffUrl`, the one rule that decides what
-a browser opener receives in place of a pairing URL (ADR-0141 F3): `handoff-page` where a one-shot
-owner-only `file:` page in Keiko's state is written (macOS, Linux), `opener-stdin` where the opener
-reads the loopback URL from its standard input (Windows). It records the decision before the opener
-starts, never the URL, the page or its directory; whether the browser then opened is the outcome of
-`cli.lifecycle.browser-handoff` or of the server's Connect browser request.
+`security.browser-handoff.delivery` is written by the one rule that decides what a browser opener
+receives in place of a pairing URL (ADR-0141 F3): `opener-stdin` where the opener reads the loopback
+URL from its standard input (macOS, Windows), `handoff-page` where a one-shot owner-only `file:` page
+in Keiko's state is written (Linux). `handoff-page-fallback` follows an `opener-stdin` line when the
+macOS opener did not work, for example because application control refuses osascript;
+`openerFailure` says whether it was `not-started`, ended with an error (`exit`) or was killed
+(`signal`). The line records the decision before the opener starts, never the URL, the page or its
+directory; whether the browser then opened is the outcome of `cli.lifecycle.browser-handoff` or of
+the server's Connect browser request. A failed opener's `failureKind` there is the system error code
+of a failed start, or `browser-opener-exit`, `browser-opener-signal` or `browser-opener-timeout`; the
+last includes the Windows program that reached its own time limit.
 
 ## Operator capability
 
