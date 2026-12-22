@@ -29,7 +29,9 @@ param(
     # policy allows them. The value names the state of the machine for their very first start.
     [ValidateSet('idle', 'busy', 'throttled')][string]$ColdStart,
     # A measurement without AppLocker: the first tasks in a project with this many installed files.
-    [ValidateRange(1, 1000000)][int]$LargeProject
+    [ValidateRange(1, 1000000)][int]$LargeProject,
+    # The publish profile as a measurement: its first task this many times on one machine.
+    [ValidateRange(1, 99)][int]$Repeats
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
@@ -41,6 +43,7 @@ if ([bool]$Replaced -ne ($CustomerProfile -eq 'windows-replaced-programs')) { th
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($ColdStart -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced)) { throw 'The cold starts are a measurement of their own' }
 if ($LargeProject -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced -or $ColdStart)) { throw 'The large project is a measurement of its own' }
+if ($Repeats -and $CustomerProfile -ne 'windows-publish') { throw 'Only the publish profile repeats its task' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
@@ -187,7 +190,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -like '*-programs-allowed' -or $CustomerProfile -eq 'windows-publish') { 30 } else { 12 }) $labShell
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced -or $Repeats) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -like '*-programs-allowed' -or $CustomerProfile -eq 'windows-publish') { 30 } else { 12 }) $labShell
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -440,7 +443,7 @@ function Install-LabPrerequisites([string]$Sid) {
         ContainerClient = (Join-Path $nodeRoot 'container-client')
         WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
         PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject) { Add-PlainDrive } else { '' })
-        Shell = $labShell; Answer = $Replaced; ColdStart = $ColdStart; LargeProject = $LargeProject
+        Shell = $labShell; Answer = $Replaced; ColdStart = $ColdStart; LargeProject = $LargeProject; Repeats = $Repeats
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }

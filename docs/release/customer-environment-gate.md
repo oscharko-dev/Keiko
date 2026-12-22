@@ -116,6 +116,8 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   access while nobody answers whether its scripts may run: without the process guard they must not start before a person agrees. The job prints how often
   each program was started, how long each step took and which process started the runtime. Every
   release has to pass everything here, so the job of a published one can end red.
+- `publish-repeated` repeats the first task of Windows publish 30 times on each of four machines and
+  names how many failed, because a rare failure stays unseen in a gate that runs the task once.
 - `cold-starts` starts the process supervisor, the file reader and a private copy of the Node.js of the
   project checks twenty times each, with Microsoft Defender on, on an idle, a busy
   (one working thread per processor) and an overloaded (four) Windows machine whose policy allows them. It reports

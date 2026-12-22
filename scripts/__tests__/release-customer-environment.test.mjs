@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { dailyStartVerdict } from "../testing/release-lab/customer-daily-start.mjs";
 import { installRequestedPackage } from "../testing/release-lab/customer-package.mjs";
-import { protectionRecords } from "../testing/release-lab/customer-product.mjs";
+import { failureTimeline, protectionRecords } from "../testing/release-lab/customer-product.mjs";
 import {
   archiveVersion,
   assertCustomerReceipt,
@@ -461,6 +461,30 @@ describe("records of the isolation of checks", () => {
   });
 });
 
+describe("the failures of a case's own server", () => {
+  const read = (code) => ({
+    op: "server.diagnostic.observation",
+    level: "info",
+    extra: { diagnosticOperation: "coding-runtime.workspace-read", code },
+  });
+
+  it("keeps the first failure of a long case and counts what repeats", () => {
+    const refused = { op: "coding-runtime.workspace-read", level: "warn", reason: "unstable" };
+    const busy = { op: "task-workspace.lifecycle", level: "warn", failureKind: "RUN_ACTIVE" };
+    const shown = failureTimeline([refused, ...Array.from({ length: 300 }, () => busy)]);
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toContain('"reason":"unstable"');
+    expect(shown[1]).toMatch(/^300x .*"failureKind":"RUN_ACTIVE"/u);
+  });
+
+  it("shows why a file was not read, also from a routine line, and no file that was", () => {
+    const lines = [read("TEXT_READ"), read("TEXT_REFUSED_EBUSY"), { op: "http.request" }];
+    expect(failureTimeline(lines).map((line) => JSON.parse(line).code)).toEqual([
+      "TEXT_REFUSED_EBUSY",
+    ]);
+  });
+});
+
 describe("customer environment release workflow", () => {
   it("qualifies the one npm stage on the portable tag build's parallel path", () => {
     const { jobs } = parse(readFileSync(".github/workflows/portable-assets.yml", "utf8"));
@@ -572,7 +596,7 @@ describe("customer environment release workflow", () => {
       default: false,
     });
     expect(calibration).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
+      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && inputs.customer_profile != 'publish-repeated' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
     });
@@ -593,6 +617,7 @@ describe("customer environment release workflow", () => {
         "replaced-programs-refused",
         "replaced-programs-other",
         "replaced-programs-short",
+        "publish-repeated",
         "cold-starts",
         "large-project",
       ],
@@ -612,11 +637,13 @@ describe("customer environment release workflow", () => {
       "stage-customer-candidate":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_candidate != ''",
       "customer-candidate":
-        "${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' }}",
+        "${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'publish-repeated' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' }}",
       "measure-cleanup":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && (inputs.customer_profile == 'cleanup' || inputs.customer_profile == 'cleanup-busy') && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-guard":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'guard' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
+      "measure-repeated-publish":
+        "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'publish-repeated' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-replaced-programs":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && startsWith(inputs.customer_profile, 'replaced-programs') && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-cold-starts":

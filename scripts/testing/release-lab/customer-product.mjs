@@ -66,11 +66,29 @@ function closedFields(line) {
   );
 }
 
-/** The body-free warnings and errors of the case's own server; the job deletes its state. */
-function failureTimeline(lines) {
+const FILE_READ = "coding-runtime.workspace-read";
+const READ_DONE = /_READ$/u;
+
+/** A file that was not read. Without the reader program the cause stands on a routine line. */
+function refusedRead({ op, extra = {}, ...line }) {
+  const { diagnosticOperation, code } = { ...line, ...extra };
+  if (op === FILE_READ) return (line.state ?? extra.state) === "failed";
+  return diagnosticOperation === FILE_READ && code !== undefined && !READ_DONE.test(code);
+}
+
+/**
+ * The body-free warnings, errors and refused reads of the case's own server; the job deletes its
+ * state. A line that repeats is counted, so that a long case hides none of its first failures.
+ */
+export function failureTimeline(lines) {
+  const counted = new Map();
+  for (const line of failureRecords(lines)) counted.set(line, (counted.get(line) ?? 0) + 1);
+  return [...counted].slice(-200).map(([line, times]) => (times > 1 ? `${times}x ${line}` : line));
+}
+
+function failureRecords(lines) {
   return lines
-    .filter(({ level }) => level === "warn" || level === "error")
-    .slice(-40)
+    .filter((line) => line.level === "warn" || line.level === "error" || refusedRead(line))
     .map((line) => {
       const list = (name) => [line[name] ?? line.extra?.[name] ?? []].flat();
       const frames = list("frames").filter((frame) => FRAME.test(frame));

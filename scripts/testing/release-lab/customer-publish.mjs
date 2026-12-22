@@ -19,6 +19,7 @@ import {
   toolCall,
   withoutPaths,
 } from "./customer-coding-task.mjs";
+import { failureTimeline } from "./customer-product.mjs";
 import { buttonsDefect, createProject, runWay } from "./customer-replaced-programs.mjs";
 import { ASK_FIRST, FULL_ACCESS, prepareWorkbench } from "./customer-workbench.mjs";
 import { signInToGit, startGitServer } from "./git-server.mjs";
@@ -31,6 +32,16 @@ const WAYS = [
   { name: "publish-full-access", worktree: true, mode: FULL_ACCESS, inWindow: true },
   { name: "publish-ask-first", worktree: true, mode: ASK_FIRST, inWindow: true },
 ];
+
+/** A measurement repeats the first way, because a failure in one of many tasks is still a failure. */
+function waysOf(repeats) {
+  if (repeats === undefined) return WAYS;
+  if (!/^[1-9][0-9]?$/u.test(repeats)) throw new Error("the number of repeated tasks is invalid");
+  return Array.from({ length: Number(repeats) }, (_, index) => ({
+    ...WAYS[0],
+    name: `${WAYS[0].name}-${String(index + 1)}`,
+  }));
+}
 
 const propose = (name, args) => () => ({ name, arguments: args });
 const execute = (kind) => (proposalId) => ({
@@ -171,15 +182,21 @@ export async function qualifyPublish(context) {
     signOut = signInToGit(folder, server.login);
     const session = await prepareWorkbench(context);
     const defects = [];
-    for (const way of WAYS) {
+    const ways = waysOf(process.env.KEIKO_CUSTOMER_REPEATS);
+    for (const way of ways) {
+      const before = activityLogLines(context.stateDir).length;
       const defect = await publish(context, session, way, server).catch((error) => {
         const reason = withoutPaths(`${error.name} ${error.message.split("\n")[0]}`);
         process.stdout.write(`${way.name}: ${reason.slice(0, 300)}\n`);
         return "broke";
       });
       process.stdout.write(`${way.name}: ${defect ?? "as expected"}\n`);
-      if (defect !== undefined) defects.push(`${way.name}-${defect}`);
+      if (defect === undefined) continue;
+      defects.push(`${way.name}-${defect}`);
+      const own = activityLogLines(context.stateDir).slice(before);
+      process.stdout.write(`${failureTimeline(own).join("\n")}\n`);
     }
+    process.stdout.write(`failed ${String(defects.length)} of ${String(ways.length)}\n`);
     process.stdout.write(`${JSON.stringify({ gitServer: server.facts })}\n`);
     if (holdsLogin(activityLogLines(context.stateDir), server.login)) return "login-in-log";
     return defects[0] ?? PASSED;
