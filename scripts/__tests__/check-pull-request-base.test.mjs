@@ -15,7 +15,7 @@ function edit(overrides = {}) {
   return {
     action: "edited",
     changes: { body: { from: "old" } },
-    pull_request: { number: 7, head: { sha: HEAD } },
+    pull_request: { number: 7, head: { sha: HEAD }, base: { ref: "dev" } },
     ...overrides,
   };
 }
@@ -25,11 +25,14 @@ function baseChange(event = "base_ref_changed", createdAt = CHANGED) {
 }
 
 /** Answers the two lookups the check makes and records every requested path. */
-function github({ events = [], runs = [{ created_at: BEFORE }], pages } = {}) {
+function github({ base = "dev", events = [], runs = [{ created_at: BEFORE }], pages } = {}) {
   const paths = [];
   const runGh = (args) => {
     const path = args[1];
     paths.push(path);
+    if (path === "repos/owner/repo/pulls/7") {
+      return { status: 0, stdout: JSON.stringify({ base: { ref: base } }) };
+    }
     const page = Number(new globalThis.URLSearchParams(path.split("?")[1]).get("page") ?? "1");
     const value = path.includes("/actions/workflows/ci.yml/runs?")
       ? { workflow_runs: runs }
@@ -41,13 +44,31 @@ function github({ events = [], runs = [{ created_at: BEFORE }], pages } = {}) {
 
 describe("staleBaseProblem", () => {
   it.each(["opened", "reopened", "synchronize", "ready_for_review"])(
-    "accepts %s without a lookup, because that event starts CI itself",
+    "accepts %s for the current base, because that event starts CI itself",
     (action) => {
       const { paths, runGh } = github({ events: [baseChange()] });
       expect(staleBaseProblem(edit({ action }), REPOSITORY, runGh)).toBeUndefined();
-      expect(paths).toEqual([]);
+      expect(paths).toEqual(["repos/owner/repo/pulls/7"]);
     },
   );
+
+  // A re-run keeps the event of its run, so one from before a retarget names the old base.
+  it.each(["opened", "reopened", "synchronize", "ready_for_review"])(
+    "refuses a re-run of %s once the pull request has another base",
+    (action) => {
+      const { runGh } = github({ base: "release/2.0" });
+      expect(staleBaseProblem(edit({ action }), REPOSITORY, runGh)).toContain(
+        "base branch changed",
+      );
+    },
+  );
+
+  it("throws when the pull request names no base", () => {
+    const { runGh } = github({ base: "" });
+    expect(() => staleBaseProblem(edit({ action: "opened" }), REPOSITORY, runGh)).toThrow(
+      "names no base",
+    );
+  });
 
   it("refuses the base change itself, also beside a changed text", () => {
     const { runGh } = github({ runs: [{ created_at: AFTER }] });

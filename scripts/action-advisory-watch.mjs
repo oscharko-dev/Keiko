@@ -3,8 +3,8 @@
 // (.github/workflows/osv-scanner.yml, job `action-advisories`).
 //
 // Dependabot raises alerts only for actions referenced by a semantic version, never for one pinned
-// by commit SHA, and every action here is pinned by SHA. codeql-action v4.39.6 stayed pinned for
-// eight days after GHSA-r4rr-x8p7-qv2x named it, and the fix arrived as an ordinary version bump.
+// by commit SHA, and every action here is pinned by SHA. The fix for GHSA-r4rr-x8p7-qv2x in
+// codeql-action arrived as an ordinary version bump that names it only in its release notes.
 //
 // Two sources, because neither holds everything: the GitHub Advisory Database (reviewed advisories)
 // and the advisories each action's own repository published, which can be absent from the database.
@@ -59,6 +59,12 @@ function finding({ repository, version }, advisory) {
   return { repository, version, id: advisory.ghsa_id };
 }
 
+/** An advisory for another package of the same repository says nothing about its action. */
+function concernsAction(vulnerability) {
+  const ecosystem = vulnerability?.package?.ecosystem ?? "";
+  return ["", "actions", "other"].includes(ecosystem);
+}
+
 async function repositoryFindings(api, pin) {
   const path = `repos/${pin.repository}/security-advisories?state=published&per_page=${String(PAGE_SIZE)}`;
   return (await advisoryList(api, path))
@@ -66,7 +72,9 @@ async function repositoryFindings(api, pin) {
       const vulnerabilities = advisory?.vulnerabilities ?? [];
       return (
         vulnerabilities.length === 0 ||
-        vulnerabilities.some((vulnerability) => covers(vulnerability, pin.version))
+        vulnerabilities.some(
+          (vulnerability) => concernsAction(vulnerability) && covers(vulnerability, pin.version),
+        )
       );
     })
     .map((advisory) => finding(pin, advisory));
@@ -101,8 +109,8 @@ export function issueBody(findings) {
   return [
     ADVISORY_MARKER,
     "A published security advisory covers a version this repository pins. Move the pin to a fixed",
-    "release, or record here why it does not apply. The daily watch closes this issue once no pin is",
-    "affected.",
+    "release; if the advisory does not apply until then, say why in a comment. The daily watch",
+    "rewrites this text and closes the issue once no pin is affected.",
     "",
     ...findings.map(
       ({ repository, version, id }) =>

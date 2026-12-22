@@ -193,7 +193,9 @@ less than a minute. An edit runs the whole job again, so its verdict never hides
 - `scripts/check-pull-request-base.mjs` refuses a base branch that CI has not measured. GitHub
   reports a new base as the same `edited` event, and a workflow trigger cannot tell them apart. The
   check stays red, across later text edits too, until a CI run of the head was created after the
-  newest base change. A push or a reopen starts one. An unreadable answer fails the check.
+  newest base change. A push or a reopen starts one. A re-run keeps the event of its run, so for every
+  other event the check requires that the base it names is still the current one. An unreadable
+  answer fails the check.
 
 An edit of a closed or merged pull request runs neither (ADR-0139 D4). The skipped job it leaves on
 the merged head measured nothing, so D8 lets it neither prove nor outvote an earlier result.

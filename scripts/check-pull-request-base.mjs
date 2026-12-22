@@ -7,8 +7,9 @@
 // `workflow hygiene` context stays red here until a push or a reopen starts CI against the new base.
 // Later text edits ask again, so they cannot turn that red green.
 //
-// Every other pull-request event starts CI itself, against the base it names. An unreadable answer
-// fails the check.
+// Every other pull-request event starts CI itself, against the base it names. A re-run of such a run
+// keeps its old event, so the base it names must still be the pull request's base: a re-run from
+// before a retarget cannot turn the red green either. An unreadable answer fails the check.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -72,11 +73,26 @@ function identityOf(event, repository) {
   return { headSha, number };
 }
 
+/** The base branch the pull request has now. */
+function currentBase(runGh, repository, number) {
+  const answer = readFound(
+    runGh,
+    `repos/${repository}/pulls/${String(number)}`,
+    "the pull request",
+  );
+  const ref = answer?.base?.ref;
+  if (typeof ref !== "string" || ref === "") throw new Error("the pull request names no base");
+  return ref;
+}
+
 /** The problem with the measured base of this pull-request event, or undefined. */
 export function staleBaseProblem(event, repository, runGh) {
-  if (event?.action !== "edited") return undefined;
-  if (event.changes?.base !== undefined) return STALE_BASE;
   const { headSha, number } = identityOf(event, repository);
+  if (event.action !== "edited") {
+    const named = event.pull_request.base?.ref;
+    return currentBase(runGh, repository, number) === named ? undefined : STALE_BASE;
+  }
+  if (event.changes?.base !== undefined) return STALE_BASE;
   const changed = newestBaseChange(runGh, repository, number);
   if (changed === undefined) return undefined;
   // The same second proves no order, so only a CI run created later has read the new base.
