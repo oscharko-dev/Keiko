@@ -184,7 +184,7 @@ describe("production portable runtime platform attestation", () => {
     );
   });
 
-  it("verifies the sealed macOS app and active system extension before reading the receipt", () => {
+  it("verifies the sealed macOS app without running the extension manager", () => {
     const resourceRoot = macosFixture({ result: "passed", backend: "endpoint-security" });
     const runner = recordingRunner(
       commandResult({ stderr: "TeamIdentifier=AB12CD34EF\n" }),
@@ -192,7 +192,6 @@ describe("production portable runtime platform attestation", () => {
       commandResult(),
       commandResult(),
       commandResult(),
-      commandResult({ stdout: "active\n" }),
     );
 
     expect(readMacosAttestation(resourceRoot, "macos-arm64", runner.run, "AB12CD34EF")).toEqual({
@@ -205,7 +204,6 @@ describe("production portable runtime platform attestation", () => {
       "/usr/sbin/spctl",
       "/usr/bin/codesign",
       "/usr/bin/codesign",
-      realpathSync(join(resourceRoot, "..", "MacOS", "KeikoSystemExtensionManager")),
     ]);
     expect(runner.calls[0]?.options.env).toEqual({ PATH: "/usr/bin:/usr/sbin" });
     expect(runner.calls[1]?.args).toContain(
@@ -222,7 +220,7 @@ describe("production portable runtime platform attestation", () => {
     );
   });
 
-  it("fails closed for an invalid app seal or inactive system extension", () => {
+  it("fails closed for an invalid app seal", () => {
     const resourceRoot = macosFixture();
     expect(() =>
       readMacosAttestation(
@@ -235,24 +233,6 @@ describe("production portable runtime platform attestation", () => {
         "AB12CD34EF",
       ),
     ).toThrow("runtime-app-seal-invalid");
-
-    for (const managerResult of [
-      commandResult({ status: 1, stdout: "active" }),
-      commandResult({ stdout: "inactive" }),
-      commandResult({ stdout: "active", stderr: "redacted failure" }),
-    ]) {
-      const runner = recordingRunner(
-        commandResult({ stderr: "TeamIdentifier=AB12CD34EF\n" }),
-        commandResult(),
-        commandResult(),
-        commandResult(),
-        commandResult(),
-        managerResult,
-      );
-      expect(() =>
-        readMacosAttestation(resourceRoot, "macos-x64", runner.run, "AB12CD34EF"),
-      ).toThrow("runtime-system-extension-inactive");
-    }
   });
 
   it("fails closed when the outer app has no single valid team identity", () => {

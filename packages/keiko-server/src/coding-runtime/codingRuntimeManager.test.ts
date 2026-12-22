@@ -4713,6 +4713,40 @@ describe("coding runtime manager", () => {
     expect(events.filter((event) => event.kind === "runtime-started")).toHaveLength(1);
   });
 
+  it("reports the missing process guard after the OpenCode handshake succeeds", async () => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const backend = Object.assign(
+      new TestRuntimeProcessBackend(
+        () => child.handle,
+        { setTimer: setTimeout },
+        TEST_QUALIFICATION,
+      ),
+      { processGuardUnavailable: (): boolean => true },
+    );
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      supervisor: createRuntimeProcessSupervisor({
+        backend,
+        qualifications: [TEST_QUALIFICATION],
+        planSandbox: testSandboxPlanner,
+      }),
+      openCodeLifecycleAdapter: { handshake: () => Promise.resolve({ ok: true }) },
+    });
+
+    await expect(
+      manager.start(
+        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      runId: "run-1988",
+      status: "ready",
+      processGuardUnavailable: true,
+    });
+    child.exit(0);
+  });
+
   // Coding Workbench Jira lab, 2026-10-30: a stop revoked the runtime first and reaped it seconds
   // later; a revert-state read in between hit the dying runtime and logged `revert.refused`. The
   // lifecycle learns of the stop before anything is revoked, so it can close that read first.

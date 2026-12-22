@@ -111,6 +111,7 @@ export interface RuntimeProcessBackend {
     sandbox: PreparedRuntimeSandboxLaunch,
     admission: RuntimeSpawnAdmission,
   ): Promise<RuntimeProcessTree>;
+  processGuardUnavailable?(tree: RuntimeProcessTree): boolean;
   signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void;
   waitForCompleteTreeExit(tree: RuntimeProcessTree, timeoutMs: number): Promise<boolean>;
   reconcileTreeExit(tree: RuntimeProcessTree): Promise<boolean>;
@@ -133,6 +134,7 @@ export type RuntimeSupervisorSpawnResult =
       readonly ok: true;
       readonly tree: RuntimeProcessTree;
       readonly sandboxAttestation: LongLivedRuntimeSandboxAttestation;
+      readonly processGuardUnavailable?: true | undefined;
     }
   | {
       readonly ok: false;
@@ -330,7 +332,14 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
     const isolation = tree.isolation?.();
     const sandboxAttestation =
       isolation === undefined ? sandbox.attestation : { ...sandbox.attestation, isolation };
-    return { ok: true, tree, sandboxAttestation };
+    return {
+      ok: true,
+      tree,
+      sandboxAttestation,
+      ...(this.backend.processGuardUnavailable?.(tree) === true
+        ? { processGuardUnavailable: true }
+        : {}),
+    };
   }
 
   private recordTreeRefusal(errorKind: "validation-failed" | "conflict"): void {

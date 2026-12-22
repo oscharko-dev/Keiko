@@ -641,6 +641,52 @@ describe("CodingWorkbenchRunStatus answered without tools", () => {
   });
 });
 
+it("presents the macOS sandbox fallback as a calm run-scoped status", async () => {
+  const { container, rerender } = render(
+    <CodingWorkbenchRunStatus
+      state={runState(snapshot("running", { processGuardUnavailable: true }), [])}
+      researchGrant={null}
+      phase={null}
+    />,
+  );
+  const notice = screen.getByTestId("coding-runtime-process-guard");
+  expect(screen.getAllByRole("status")).toContain(notice);
+  expect(notice).toHaveTextContent(
+    "Process protection is unavailable. The macOS sandbox confines this run. Endpoint Security cannot verify when the run's processes end.",
+  );
+  expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
+  rerender(
+    <CodingWorkbenchRunStatus
+      state={runState(snapshot("running"), [])}
+      researchGrant={null}
+      phase={null}
+    />,
+  );
+  expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
+});
+
+it("hides the previous run's process-guard notice while a new Start is pending", () => {
+  const previous = runState(snapshot("failed", { processGuardUnavailable: true }), []);
+  const { rerender } = render(
+    <CodingWorkbenchRunStatus state={previous} researchGrant={null} phase={null} />,
+  );
+  expect(screen.getByTestId("coding-runtime-process-guard")).toBeInTheDocument();
+  rerender(
+    <CodingWorkbenchRunStatus state={previous} researchGrant={null} phase={null} starting />,
+  );
+  expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
+  // The Start failed: the previous run stays displayed and its notice returns.
+  rerender(
+    <CodingWorkbenchRunStatus
+      state={previous}
+      researchGrant={null}
+      phase={null}
+      starting={false}
+    />,
+  );
+  expect(screen.getByTestId("coding-runtime-process-guard")).toBeInTheDocument();
+});
+
 // U-31: a run Keiko's shutdown cancelled says why it stopped; the person's own Stop says nothing more.
 describe("CodingWorkbenchRunStatus stop cause", () => {
   const WAITING_EN =
