@@ -26,6 +26,7 @@ import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
+import { LOCAL_MAX_WORKERS } from "./lib/vitest-workers.mjs";
 
 const WORKFLOWS = join(".github", "workflows");
 /** What separates the commands of a script, and the words that may stand before one. */
@@ -219,7 +220,8 @@ async function runReadingTests({ reading, others, marked }, context) {
   const folders = GUARD_FOLDERS.filter((folder) => reading.some((file) => file.startsWith(folder)));
   const filters = [...folders, ...marked, ...left];
   const command = ["node node_modules/vitest/vitest.mjs run", ...filters].join(" ");
-  const workers = Math.max(2, Math.min(8, Math.floor(availableParallelism() / 2)));
+  // Never fewer than the repository's own local default; more on a large machine, the tests run alone.
+  const workers = Math.max(LOCAL_MAX_WORKERS, Math.min(8, Math.floor(availableParallelism() / 2)));
   const environment = {
     KEIKO_VITEST_MAX_WORKERS: process.env.KEIKO_VITEST_MAX_WORKERS ?? String(workers),
     ...context.environment,
