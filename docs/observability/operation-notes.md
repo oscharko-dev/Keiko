@@ -1216,7 +1216,11 @@ manifests without root rows that an upgrade from a schema below 15 left behind. 
 ledger at server startup, under that run's diagnostic correlation. The run reports `recovery-required`
 including when its previous Workbench falls above the current configured limit. Fields are
 `runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
-when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
+when an earlier start did) and `acknowledged`. An interrupted plain Windows run adds an outcome
+under the same correlation with `windowsCleanupReason`. Only `absent`, `rebooted` and `stopped`
+complete the check. Missing or mismatched identity, ambiguity, an unavailable process list
+and an unconfirmed stop require a warning before acknowledgment. No PID, creation time, boot
+time or command output is logged. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
 `blockedBy` (`run-starting`, `run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
 the slot. A removal refused by a pending admission or a ledger run writes the same line under the

@@ -1,6 +1,10 @@
 import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 
+const WINDOWS_CHECK = "Keiko prüft, ob der frühere Windows-Prozess beendet ist.";
+const WINDOWS_UNCONFIRMED =
+  "Keiko konnte nicht bestätigen, dass der frühere Prozess beendet ist. Dateien in diesem Ordner können sich noch ändern. Prüfe den Task-Manager oder starte Windows neu.";
+
 const EDITS_BLOCKED =
   "Keiko hat diesen Lauf beendet, weil sich eine Änderung nicht sicher anwenden ließ. Wenn eine Änderung nicht vollständig rückgängig gemacht wurde, prüfe den Arbeitsbereich vor jedem neuen Versuch. Änderungen können mehrmals hintereinander abgelehnt werden, wenn keine Coding Workbench für diesen Arbeitsbereich verbunden ist, der Zugriff fehlt oder eine Richtlinie den Pfad schützt. Behebe die Ursache und starte die Aufgabe erneut.";
 
@@ -1516,6 +1520,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Diese Entscheidung konnte dem Task nicht bestätigt werden ({code}). Die Änderung wurde nicht geschrieben — bitte erneut versuchen.",
   "codingWorkbench.recovery.eyebrow": "Wiederherstellung erforderlich",
   "codingWorkbench.recovery.title": "Vor erneutem Versuch abgleichen",
+  "codingWorkbench.recovery.windows.pending": WINDOWS_CHECK,
+  "codingWorkbench.recovery.windows.unconfirmed": WINDOWS_UNCONFIRMED,
   "codingWorkbench.recovery.summary":
     "Keiko weiß nicht, ob die letzte Aktion durchgegangen ist, zum Beispiel eine Änderung in Jira oder eine Dateiänderung. Prüfe zuerst dort das Ergebnis. Keiko sendet sie nie von selbst erneut.",
   "codingWorkbench.recovery.summaryNoAction":
@@ -1601,7 +1607,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.announcement.runChecking": "Laufstatus wird geprüft.",
   "codingWorkbench.announcement.answerNeeded": "Deine Antwort wird benötigt",
   "codingWorkbench.announcement.noActiveRun": "Kein aktiver Coding-Lauf.",
-  "codingWorkbench.announcement.recoveryComplete": "Wiederherstellungsbestätigung abgeschlossen.",
+  "codingWorkbench.announcement.recoveryComplete": "Wiederherstellung bestätigt",
   "codingWorkbench.announcement.setupReady": "Authentifizierungseinrichtungsplan bereit.",
   "codingWorkbench.announcement.setupChecking": "Authentifizierungseinrichtungsplan wird geprüft.",
   "codingWorkbench.announcement.setupUnavailable":
@@ -2073,6 +2079,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Prüfe den aktuellen Lauf und versuche es erneut ({code}).",
   "codingWorkbench.hold.recovery-unacknowledged":
     "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“ ({code}).",
+  "codingWorkbench.hold.windows-cleanup-pending": `${WINDOWS_CHECK} ({code})`,
+  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} ({code})`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko kann das Aufräumen nach dem letzten Lauf noch nicht bestätigen. Versuche es später erneut ({code}).",
   "codingWorkbench.hold.run-executing":

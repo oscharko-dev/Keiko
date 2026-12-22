@@ -1238,6 +1238,33 @@ describe("Coding Workbench runtime API contracts", () => {
     );
   });
 
+  it.each(["pending", "unconfirmed"])(
+    "binds Windows cleanup %s only to unconfirmed recovery",
+    (windowsCleanup) => {
+      const row = {
+        schemaVersion: "1",
+        state: "recovery-required",
+        revision: 4,
+        updatedAt: AT,
+        runId: "run-1",
+        failureCode: "recovery-required",
+        processGuardUnavailable: true,
+        windowsProcessTracking: true,
+        windowsCleanup,
+      };
+      expect(validateCodingWorkbenchRuntimeSnapshot(row)).toEqual({ ok: true, value: row });
+      for (const change of [
+        { state: "running" },
+        { windowsProcessTracking: undefined },
+        { windowsCleanup: "done" },
+        { recoveryAcknowledged: true },
+        { pid: 23 },
+        { createdAt: "135000" },
+      ])
+        expect(validateCodingWorkbenchRuntimeSnapshot({ ...row, ...change }).ok).toBe(false);
+    },
+  );
+
   it("bounds SSE projections and permits no model, process, or workspace content", () => {
     expect(CODING_WORKBENCH_RUNTIME_SSE_EVENT_KINDS).toEqual(["status", "runtime-event"]);
     const event = {

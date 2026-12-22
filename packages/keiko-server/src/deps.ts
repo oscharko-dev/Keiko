@@ -534,6 +534,7 @@ import {
   MAX_CODING_RUNTIME_WORKBENCH_SLOT,
   codingRunExecutes,
   codingRunHoldsSlot,
+  recoverySlotHold,
   createCodingRuntimeRunStore,
   type CodingRuntimeRunStore,
   type CodingRuntimeSnapshot,
@@ -6589,7 +6590,7 @@ function reserveWorkbenchStart(
     );
     return recovery === undefined
       ? admission.reserveStartingWorkspace(runId, workspace)
-      : "recovery-unacknowledged";
+      : recoverySlotHold(recovery);
   };
 }
 

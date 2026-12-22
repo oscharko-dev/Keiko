@@ -296,8 +296,14 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     admission.beforeSpawn();
     recordProcessGuardUnavailable(this.options.activityLog, request.runId, outcome);
     return WindowsUnguardedRuntimeTree.start(
-      { runId: request.runId, args: request.args, env: request.env, ...paths },
-      this.options.unguardedProcessHost ?? windowsUnguardedProcessHost(),
+      {
+        runId: request.runId,
+        args: request.args,
+        env: request.env,
+        ...paths,
+        onRootIdentity: admission.onWindowsRoot,
+      },
+      this.options.unguardedProcessHost ?? windowsUnguardedProcessHost(true),
       this.options.activityLog,
     );
   }

@@ -352,6 +352,9 @@ interface FixtureOptions {
   // established "run-1"/"run-2" convention.
   readonly newRunId?: (() => string) | undefined;
   readonly snapshotStore?: CodingRuntimeSnapshotStore | undefined;
+  readonly reconcileWindowsRoot?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["reconcileWindowsRoot"];
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
   readonly history?: CodingRuntimeHistory | undefined;
   readonly repositoryInstructions?:
@@ -560,6 +563,7 @@ function fixtureFrom({
   verifiedCommits,
   newRunId,
   snapshotStore,
+  reconcileWindowsRoot,
   projectMemory,
   history,
   repositoryInstructions,
@@ -795,6 +799,7 @@ function fixtureFrom({
       approvalAuthority,
       eventHub: eventHub as never,
       snapshots: store,
+      reconcileWindowsRoot,
       settledFacts,
       evidence,
       workspaceLifecycle: {
@@ -1489,6 +1494,72 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(reopened.get("run-1")?.windowsProcessTracking).toBe(true);
     expect(f.orchestrator.snapshot().windowsProcessTracking).toBe(true);
   });
+
+  it.each([
+    "identity-mismatch",
+    "identity-missing",
+    "table-unavailable",
+    "stop-unconfirmed",
+    "absent",
+    "stopped",
+    "rebooted",
+  ] as const)(
+    "reconciles an interrupted Windows run once before confirmation (%s)",
+    async (outcome) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const captured = captureActivityLog();
+      const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+      await f.orchestrator.start(start);
+      const launch = f.manager.start.mock.calls[0]?.[0];
+      const root = { pid: 12345, createdAt: "116444736000000033", bootTime: "116444736000000000" };
+      launch?.onWindowsRoot?.({ pid: root.pid });
+      launch?.onWindowsRoot?.(root);
+      const snapshotStore = createCodingRuntimeSnapshotStore(db);
+      expect(snapshotStore.readWindowsRoot?.("run-1")).toEqual(root);
+      const answer = deferred<typeof outcome>();
+      const reconcileWindowsRoot = vi.fn(() => answer.promise);
+      const restored = fixtureFrom({
+        snapshotStore,
+        activityLog: captured.activityLog,
+        reconcileWindowsRoot,
+        newRunId: () => "new-run",
+      });
+      const actor = restored.orchestrator;
+      const check = actor.startupReconcile();
+      await vi.waitFor(() => {
+        expect(reconcileWindowsRoot).toHaveBeenCalledExactlyOnceWith(root);
+      });
+      expect(actor.snapshot()).toMatchObject({
+        state: "recovery-required",
+        windowsCleanup: "pending",
+      });
+      const confirm = { requestId: "run-1", acknowledged: true };
+      expect(await actor.acknowledgeRecovery("run-1", confirm)).toMatchObject({
+        ok: false,
+        slotHold: "windows-cleanup-pending",
+      });
+      answer.resolve(outcome);
+      await check;
+      const silent = ["absent", "stopped", "rebooted"].includes(outcome);
+      expect(actor.snapshot().windowsCleanup).toBe(silent ? undefined : "unconfirmed");
+      expect(await actor.start(start)).toMatchObject({
+        ok: false,
+        slotHold: silent ? "recovery-unacknowledged" : "windows-cleanup-unconfirmed",
+      });
+      const proof = captured.records.find((event) => event.extra?.windowsCleanupReason === outcome);
+      expect(proof).toMatchObject({
+        op: "coding-runtime.run.recovery-pending",
+        extra: { runId: "run-1" },
+      });
+      expect(JSON.stringify([proof, actor.snapshot()])).not.toContain(root.createdAt);
+      expect((await actor.acknowledgeRecovery("run-1", confirm)).ok).toBe(true);
+      expect(actor.snapshot().windowsCleanup).toBeUndefined();
+      expect(await actor.start({ ...start, requestId: "request-replacement" })).toMatchObject({
+        ok: true,
+      });
+    },
+  );
 
   it("persists Windows tracking before the handshake and through recovery", async () => {
     using db = new DatabaseSync(":memory:");

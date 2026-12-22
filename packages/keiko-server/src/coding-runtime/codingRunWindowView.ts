@@ -21,6 +21,7 @@ import type {
 import {
   codingRunExecutes,
   codingRunHoldsSlot,
+  recoverySlotHold,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
@@ -66,7 +67,7 @@ export function createCodingRunWindowView(input: CodingRunWindowViewInput): Codi
       if (window.starting()) return "run-starting";
       const row = activeRow(input);
       if (row !== undefined)
-        return row.state === "recovery-required" ? "recovery-unacknowledged" : "run-executing";
+        return row.state === "recovery-required" ? recoverySlotHold(row) : "run-executing";
       const block = wakeHost.blocked();
       if (block === undefined || block === "undo-window") return undefined;
       return window.current()?.workspaceSelectionBlock()?.cause ?? "runtime-slot-held";
@@ -176,7 +177,7 @@ function interactiveWindowStarts(
           if (!(await preparePrecedingActor(previous)))
             return {
               ...CONFLICTING_START,
-              slotHold: previous?.workspaceSelectionBlock()?.cause ?? "runtime-slot-held",
+              slotHold: previous?.startHold() ?? "runtime-slot-held",
             };
           return actor.start(body, correlationId, abandoned, authority);
         },

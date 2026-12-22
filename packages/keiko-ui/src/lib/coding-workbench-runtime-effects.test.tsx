@@ -800,6 +800,49 @@ describe("useCodingWorkbenchRuntimeRefreshEffects", () => {
   });
 });
 
+it("quietly checks pending Windows cleanup until an answer arrives", async () => {
+  vi.useFakeTimers();
+  try {
+    const refreshRun = vi.fn<(quiet?: boolean) => Promise<void>>().mockResolvedValue(undefined);
+    const refresh = vi.fn(() => Promise.resolve());
+    const recovery = (windowsCleanup: "pending" | "unconfirmed"): CodingWorkbenchRuntimeState => ({
+      ...createInitialCodingWorkbenchRuntimeState(),
+      run: {
+        status: "ready",
+        error: null,
+        value: {
+          schemaVersion: "1",
+          runId: "run-1",
+          state: "recovery-required",
+          revision: 1,
+          updatedAt: "2026-07-13T12:00:00.000Z",
+          windowsCleanup,
+        },
+      },
+    });
+    const { rerender, unmount } = renderHook(
+      (state: CodingWorkbenchRuntimeState) =>
+        useCodingWorkbenchRuntimeRefreshEffects({
+          state,
+          intent: { current: { pickedModelId: null } },
+          refreshRun,
+          refreshSource: refresh,
+          refreshRuntime: refresh,
+        }),
+      { initialProps: recovery("pending") },
+    );
+    refreshRun.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(refreshRun).toHaveBeenCalledExactlyOnceWith(true);
+    rerender(recovery("unconfirmed"));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(refreshRun).toHaveBeenCalledOnce();
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // #3390: the description job is dispatched AT the terminal transition and generates a few seconds
 // later -- after the run's event stream (live states only) has delivered its last re-snapshot. The
 // card an operator was watching kept the pre-generation state for good while a freshly opened

@@ -31,6 +31,7 @@ import {
 } from "./nativeRuntimeProcessBackend.js";
 import { deferred } from "../_support.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
+import { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import * as custody from "./windowsHelperCopyCustody.js";
 import {
   createRuntimeProcessSupervisor,
@@ -456,6 +457,25 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(result?.ok).toBe(false);
     expect(os.spawned).toEqual([]);
     expect(setup.spawnHelper).not.toHaveBeenCalled();
+  });
+
+  it("forwards the direct child and first observation through spawn admission", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: process.pid, createdAt: "100" }]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const onWindowsRoot = vi.fn();
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+      ...admission,
+      onWindowsRoot,
+    });
+    if (!result?.ok) throw new Error("expected an unguarded child");
+    await vi.waitFor(() => {
+      expect(onWindowsRoot).toHaveBeenCalledTimes(2);
+    });
+    expect(onWindowsRoot).toHaveBeenNthCalledWith(1, { pid: 100 });
+    expect(onWindowsRoot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pid: 100, createdAt: "100" }),
+    );
+    expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
   });
 
   it("starts the runtime as a plain child process and records the missing guard", async () => {
@@ -1663,6 +1683,12 @@ describe("the unguarded tree's root exit", () => {
   });
 });
 
+function readerProgram(): string {
+  const args: unknown = createProcess.mock.calls[0]?.[1];
+  if (!Array.isArray(args)) throw new Error("Missing reader program");
+  return String(args.at(-1));
+}
+
 class ProcessTableChild extends EventEmitter {
   public readonly pid = process.pid + 1;
   public readonly stdin = new PassThrough();
@@ -1706,11 +1732,158 @@ function expectReapReceipt(log: BufferedServerLogSink, outcome: "proven" | "unpr
   ).toMatchObject({ outcome, correlationId: "run-4931" });
 }
 
+describe("an interrupted unguarded Windows root", () => {
+  const pid = process.pid + 2;
+  const root = { pid, createdAt: "116444736000000030", bootTime: "116444736000000000" };
+  const entry = { pid, parentPid: 1, createdAt: root.createdAt };
+  const unrelated = { pid: process.pid, parentPid: 0, createdAt: "116444736000000010" };
+  const child = { pid: pid + 1, parentPid: pid, createdAt: "116444736000000040" };
+
+  it.each([
+    ["rebooted", "rebooted"],
+    ["boot changed", "rebooted"],
+    ["absent", "absent"],
+    ["missing time", "identity-missing"],
+    ["reused PID", "identity-mismatch"],
+    ["duplicate", "ambiguous"],
+    ["policy denied", "table-unavailable"],
+    ["read error", "table-unavailable"],
+  ] as const)("sends no signal for %s", async (scenario, reason) => {
+    const rows: UnguardedProcessEntry[] = [unrelated];
+    if (scenario !== "absent") rows.push(entry);
+    if (scenario === "duplicate") rows.push(entry);
+    const killTree = vi.fn(() => Promise.resolve());
+    const releaseProcessTable = vi.fn();
+    const creation = scenario === "reused PID" ? "116444736000000031" : root.createdAt;
+    const incomplete = ["rebooted", "absent", "missing time"].includes(scenario);
+    const result = await reconcileInterruptedWindowsRoot(
+      {
+        pid,
+        createdAt: incomplete ? undefined : creation,
+        bootTime: root.bootTime,
+      },
+      {
+        readBootTime: () => (reason === "rebooted" ? "116444736000000001" : root.bootTime),
+        listProcesses: () => {
+          if (scenario === "read error") return Promise.reject(new Error("reader-failed"));
+          return Promise.resolve(scenario === "policy denied" ? undefined : rows);
+        },
+        killTree,
+        releaseProcessTable,
+      },
+    );
+    expect(result).toBe(reason);
+    expect(killTree).not.toHaveBeenCalled();
+    expect(releaseProcessTable).toHaveBeenCalled();
+  });
+
+  it.each(["gone", "root alive", "child alive", "unknown", "no boot"] as const)(
+    "rechecks the observed family after one matched tree stop (%s)",
+    async (scenario) => {
+      const remaining = [unrelated];
+      if (scenario === "root alive") remaining.push(entry);
+      if (scenario === "child alive") remaining.push(child);
+      const order: string[] = [];
+      const identity = scenario === "no boot" ? { pid, createdAt: root.createdAt } : root;
+      const result = await reconcileInterruptedWindowsRoot(identity, {
+        readBootTime: () => (scenario === "no boot" ? undefined : root.bootTime),
+        listProcesses: () => {
+          order.push("read");
+          if (order.length === 1) return Promise.resolve([unrelated, entry, child]);
+          return Promise.resolve(scenario === "unknown" ? undefined : remaining);
+        },
+        killTree: (id) => {
+          order.push(`stop ${String(id)}`);
+          return Promise.resolve();
+        },
+      });
+      expect(order).toEqual(["read", `stop ${String(pid)}`, "read"]);
+      const gone = scenario === "gone" || scenario === "no boot";
+      expect(result).toBe(gone ? "stopped" : "stop-unconfirmed");
+    },
+  );
+});
+
 describe("the production Windows process table", () => {
   const originalSpawn = createProcess.getMockImplementation();
   afterEach(() => {
     createProcess.mockReset();
     if (originalSpawn !== undefined) createProcess.mockImplementation(originalSpawn);
+  });
+
+  it.runIf(process.platform === "win32").each(["installed", "constrained"])(
+    "runs the production process reader under the %s Windows PowerShell language mode",
+    async (mode) => {
+      const { spawn } =
+        await vi.importActual<typeof import("node:child_process")>("node:child_process");
+      // Restrict only this disposable reader, leaving the machine policy untouched.
+      createProcess.mockImplementation(
+        (exe: string, args: string[], options: import("node:child_process").SpawnOptions) => {
+          if (mode === "installed") return spawn(exe, args, options);
+          const guard =
+            "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage' }; " +
+            "if ($ExecutionContext.SessionState.LanguageMode -ne 'ConstrainedLanguage') { exit 7 }; ";
+          return spawn(exe, [...args.slice(0, -1), guard + (args.at(-1) ?? "")], options);
+        },
+      );
+      const host = windowsUnguardedProcessHost(true);
+      try {
+        const rows = await host.listProcesses(true);
+        if (host.onlyProcessTablePolicyRefusals?.()) {
+          expect(rows).toBeUndefined();
+          return;
+        }
+        expect(rows?.some((row) => row.pid === process.pid)).toBe(true);
+        const boot = host.readBootTime?.();
+        if (boot !== undefined) expect(boot).toMatch(/^\d+$/u);
+      } finally {
+        host.releaseProcessTable?.();
+      }
+    },
+  );
+
+  it("binds the interrupted root to its live identity and boot in the first reader", async () => {
+    const pid = process.pid + 2;
+    const runtime = new FakeChild(pid);
+    const reader = new ProcessTableChild((sequence) => {
+      const rows = [reader.owner, reader.self];
+      if (sequence === 1)
+        rows.push(`${String(pid)} ${String(process.pid)} 19700101000000.000003+000`);
+      const boot = sequence === 1 ? "boot 19700101053000.000000+330|" : "";
+      reader.stdout.write(boot + reader.frame(sequence, rows));
+    });
+    createProcess.mockReturnValue(reader);
+    const onRootIdentity = vi.fn();
+    const host = windowsUnguardedProcessHost(true);
+    const tree = WindowsUnguardedRuntimeTree.start(
+      {
+        runId: "run-4931",
+        executable: "opencode.exe",
+        args: [],
+        cwd: "workspace",
+        env: {},
+        onRootIdentity,
+      },
+      { ...host, startProcess: () => runtime },
+      createBufferedServerLogSink(),
+    );
+    expect(onRootIdentity).toHaveBeenNthCalledWith(1, { pid });
+    const query = readerProgram();
+    expect(query).toContain("Get-WmiObject -Class Win32_OperatingSystem -Property LastBootUpTime");
+    expect(query).not.toMatch(/Console|::|\[|\.\w+\s*\(|Invoke-Expression|Read-Host/iu);
+    await vi.waitFor(() => {
+      expect(onRootIdentity).toHaveBeenCalledTimes(2);
+    });
+    expect(onRootIdentity).toHaveBeenLastCalledWith({
+      pid,
+      createdAt: "116444736000000030",
+      bootTime: "116444736000000000",
+    });
+    runtime.emit("exit", 0);
+    expect(await tree.reconcile()).toBe(true);
+    expect(query).toContain("$global:keikoSnapshotSequence -eq 1");
+    expect(reader.requests).toEqual(Array<string>(reader.requests.length).fill("snapshot\n"));
+    expect(onRootIdentity).toHaveBeenCalledTimes(2);
   });
 
   it("uses one Windows host for the poll and three independent ordered cleanup reads", async () => {
@@ -1755,18 +1928,26 @@ describe("the production Windows process table", () => {
     expect(createProcess).toHaveBeenCalledOnce();
     expect(createProcess).toHaveBeenCalledWith(
       expect.stringMatching(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/iu),
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", "-"],
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-OutputFormat",
+        "Text",
+        "-Command",
+        expect.stringContaining("$input | ForEach-Object"),
+      ],
       expect.objectContaining({ shell: false, windowsHide: true }),
     );
     expect(execute).not.toHaveBeenCalled();
-    const query = reader.requests[0] ?? "";
-    expect(query).toMatch(/^[^\r\n]+\n$/u);
+    const query = readerProgram();
+    expect(query).toMatch(/^[^\r\n]+$/u);
     expect(query).toContain(
       "Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate",
     );
     expect(query).toContain("Write-Output");
     expect(query).not.toMatch(/Console|::|\[|\.\w+\s*\(|Invoke-Expression|Read-Host/iu);
-    expect(reader.requests).toEqual(Array<string>(4).fill(query));
+    expect(reader.requests).toEqual(Array<string>(4).fill("snapshot\n"));
     expect(events).toEqual([
       "query",
       "query",

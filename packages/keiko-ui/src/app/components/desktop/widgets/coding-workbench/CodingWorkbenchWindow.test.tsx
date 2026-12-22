@@ -5458,6 +5458,58 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.queryByText("Files this change would write")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["en", "start", "Check the current run", "Keiko cannot confirm cleanup"],
+    ["de", "retry", "Prüfe den aktuellen Lauf", "Keiko kann das Aufräumen"],
+  ] as const)(
+    "keeps a %s conflict polite through a status refresh",
+    async (locale, kind, fallback, cause) => {
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const code = "CODING_RUNTIME_ACTIVE_RUN_CONFLICT";
+      const failure = { code, correlationId: "support-1" };
+      const hold = { ...failure, slotHold: "runtime-slot-held" } as const;
+      const liveActions = actions();
+      const show = (mutation: CodingWorkbenchRuntimeState["mutation"]): ReactElement => {
+        runtimeHookMock.mockReturnValue({ state: liveState({ mutation }), actions: liveActions });
+        return (
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>
+        );
+      };
+      const expectNotice = (message: string): void => {
+        const notice = screen.getByText(/CODING_RUNTIME_ACTIVE_RUN_CONFLICT/u);
+        expect(notice).toHaveRole("status");
+        expect(notice.closest('[class*="cmpStreamNotice"]')).toBeVisible();
+        expect(notice).toHaveTextContent(message);
+        expect(notice).toHaveTextContent("support-1");
+      };
+      const error = { ...failure, message: "raw", retryable: false };
+      const current = { status: "error", kind, requestId: "request-1", error } as const;
+      try {
+        const view = render(show(current));
+        expectNotice(fallback);
+        view.rerender(show({ ...current, error: { ...error, ...hold } }));
+        expectNotice(cause);
+        view.rerender(
+          show({
+            status: "idle",
+            kind: null,
+            requestId: null,
+            error: null,
+            supersededFailure: { ...hold, kind },
+          }),
+        );
+        expectNotice(cause);
+      } finally {
+        cleanup();
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    },
+  );
+
   it("renders recovery acknowledgement before allowing a fresh retry", async () => {
     const user = userEvent.setup();
     const liveActions = renderWorkbench(
@@ -5500,9 +5552,101 @@ describe("CodingWorkbenchWindow", () => {
         },
       });
 
+    it.each([
+      {
+        locale: "en",
+        before: "Reconcile before retrying",
+        required: "Recovery required",
+        after: "Recovery acknowledged",
+        caution: "does not know whether the last action went through",
+        acknowledge: "Acknowledge recovery",
+      },
+      {
+        locale: "de",
+        before: "Vor erneutem Versuch abgleichen",
+        required: "Wiederherstellung erforderlich",
+        after: "Wiederherstellung bestätigt",
+        caution: "weiß nicht, ob die letzte Aktion durchgegangen ist",
+        acknowledge: "Wiederherstellung bestätigen",
+      },
+    ] as const)("keeps the acknowledged status and caution on reopen in $locale", async (copy) => {
+      await loadLocaleMessages(copy.locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, copy.locale);
+      const liveActions = actions();
+      const show = (acknowledged: boolean): ReactElement => {
+        runtimeHookMock.mockReturnValue({
+          state: recoveryState(acknowledged),
+          actions: liveActions,
+        });
+        return (
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>
+        );
+      };
+      const expectAcknowledged = (): void => {
+        const panel = screen.getByRole("region", { name: copy.after });
+        expect(panel).toHaveTextContent(copy.caution);
+        expect(panel).not.toHaveTextContent(copy.required);
+        expect(panel).not.toHaveTextContent(copy.before);
+        expect(screen.getByTestId("coding-runtime-announcement").textContent).toBe(copy.after);
+        expect(screen.queryByRole("button", { name: copy.acknowledge })).toBeNull();
+      };
+      try {
+        const view = render(show(false));
+        expect(screen.getByRole("region", { name: copy.before })).toHaveTextContent(copy.required);
+        expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(copy.required);
+        fireEvent.click(screen.getByRole("button", { name: copy.acknowledge }));
+        expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
+        view.rerender(show(true));
+        expectAcknowledged();
+        view.unmount();
+        render(show(true));
+        expectAcknowledged();
+        expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
+      } finally {
+        cleanup();
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    });
+
     it("says plainly that Keiko does not know whether the change went through", () => {
       renderWorkbench(recoveryState(false));
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
+    });
+
+    it("waits for the Windows process check before allowing acknowledgement", async () => {
+      const previous = recoveryState(false);
+      const liveActions = actions();
+      const show = (windowsCleanup: "pending" | "unconfirmed"): void => {
+        if (!previous.run.value) throw new Error("expected recovery status");
+        const run = { ...previous.run, value: { ...previous.run.value, windowsCleanup } };
+        runtimeHookMock.mockReturnValue({ state: { ...previous, run }, actions: liveActions });
+      };
+      show("pending");
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      const acknowledge = screen.getByRole("button", { name: "Acknowledge recovery" });
+      expect(acknowledge).toBeDisabled();
+      expect(
+        screen.getByText(/Keiko is checking whether the earlier Windows process/u),
+      ).toBeVisible();
+      fireEvent.click(acknowledge);
+      expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
+
+      show("unconfirmed");
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      const notice = screen.getByText(/Files in this folder may still change/u);
+      expect(notice).toHaveTextContent(
+        "Keiko could not confirm that the earlier process has ended.",
+      );
+      expect(notice).toHaveTextContent("Check Task Manager or restart Windows.");
+      expect(notice).toBeVisible();
+      expect(acknowledge).toBeEnabled();
+      expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
+      expect(await axe(document.body)).toHaveNoViolations();
+      fireEvent.click(acknowledge);
+      expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
     });
 
     it("explains an unavailable host-memory reading while Retry waits", async () => {
@@ -5517,9 +5661,9 @@ describe("CodingWorkbenchWindow", () => {
         mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
       });
 
-      const panel = screen.getByRole("region", { name: "Reconcile before retrying" });
+      const panel = screen.getByRole("region", { name: "Recovery acknowledged" });
       expect(
-        within(panel).getByRole("status", { name: "Reconcile before retrying" }),
+        within(panel).getByRole("status", { name: "Recovery acknowledged" }),
       ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
       expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
       expect(await axe(document.body)).toHaveNoViolations();
@@ -5703,6 +5847,7 @@ describe("CodingWorkbenchWindow", () => {
         },
       });
       expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
+      expect(screen.getByRole("region", { name: "Recovery acknowledged" })).toBeVisible();
       expect(
         screen.getByText(/Keiko can no longer read the settings used for this run/u),
       ).toBeVisible();
@@ -5727,7 +5872,7 @@ describe("CodingWorkbenchWindow", () => {
       {
         locale: "en",
         instructions: "Task instructions",
-        recovery: "Reconcile before retrying",
+        recovery: "Recovery acknowledged",
         retry: "Retry as a fresh run",
         status: "Starting a fresh run…",
         cancel: "Cancel retry",
@@ -5737,7 +5882,7 @@ describe("CodingWorkbenchWindow", () => {
       {
         locale: "de",
         instructions: "Aufgabenanweisungen",
-        recovery: "Vor erneutem Versuch abgleichen",
+        recovery: "Wiederherstellung bestätigt",
         retry: "Als neuen Lauf wiederholen",
         status: "Ein neuer Lauf wird gestartet …",
         cancel: "Wiederholung abbrechen",

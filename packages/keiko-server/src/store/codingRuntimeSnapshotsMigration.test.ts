@@ -588,6 +588,31 @@ describe("V108 process protection status", () => {
   });
 });
 
+it("adds private Windows recovery storage at V113 without inferring a legacy root", () => {
+  const db = databaseAtVersion(112);
+  db.exec(`UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1,
+    windows_process_tracking = 1`);
+  const query = "SELECT * FROM coding_runtime_snapshots";
+  const before = db.prepare(query).get();
+  runMigrations(db);
+  runMigrations(db);
+  expect(db.prepare(query).get()).toEqual(before);
+  const rows = db.prepare("SELECT * FROM coding_windows_runtime_recovery");
+  expect(rows.all()).toEqual([]);
+  const add = db.prepare(
+    "INSERT INTO coding_windows_runtime_recovery (run_id, pid, created_at, boot_time, cleanup) VALUES ('run-1', ?, ?, ?, ?)",
+  );
+  expect(() => add.run(0, null, null, null)).toThrow(/CHECK constraint/u);
+  expect(() => add.run(31, null, "34", null)).toThrow(/CHECK constraint/u);
+  expect(() => add.run(31, "02", "1", null)).toThrow(/CHECK constraint/u);
+  expect(() => add.run(31, "2", "3", null)).toThrow(/CHECK constraint/u);
+  expect(() => add.run(31, "2", "1", "unknown")).toThrow(/CHECK constraint/u);
+  add.run(31, "2", "1", null);
+  db.exec("DELETE FROM coding_runtime_snapshots");
+  expect(rows.all()).toEqual([]);
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
+
 describe("V110 session read failures", () => {
   it("preserves the V109 snapshot, process guard, indexes and receipt while widening only the failure codes", () => {
     const db = databaseAtVersion(109);

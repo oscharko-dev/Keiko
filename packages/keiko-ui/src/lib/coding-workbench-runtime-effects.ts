@@ -215,13 +215,18 @@ function useRunStatusRefresh(
     void refreshRun();
   }, [refreshRun, established]);
   useRunRereadOnReturn(refreshRun);
-  usePendingAdmissionMemoryRefresh(pendingCodingWorkbenchAdmission(state.mutation), refreshRun);
-  usePostRunDescriptionRefresh(state.run.value, refreshRun);
+  const run = state.run.value;
+  usePendingRunRefresh(
+    pendingCodingWorkbenchAdmission(state.mutation) ??
+      (run?.windowsCleanup === "pending" ? run.runId : undefined),
+    refreshRun,
+  );
+  usePostRunDescriptionRefresh(run, refreshRun);
 }
 
-// Pending admission may precede the run event stream. Read through the existing coalescer and
-// wait for each response before scheduling again, until this exact Start or Retry settles.
-function usePendingAdmissionMemoryRefresh(
+// Admission and Windows restart cleanup can settle without an event. Read one status
+// at a time through the existing coalescer while that request or cleanup is pending.
+function usePendingRunRefresh(
   requestId: string | undefined,
   refreshRun: (quiet?: boolean) => Promise<void>,
 ): void {

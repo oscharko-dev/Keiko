@@ -15313,6 +15313,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
         values: [
+          "windows-cleanup-pending",
+          "windows-cleanup-unconfirmed",
           "recovery-unacknowledged",
           "runtime-slot-held",
           "run-executing",
@@ -18016,6 +18018,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
         values: ["interrupted", "carried-over"],
+      },
+      windowsCleanupReason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "absent",
+          "rebooted",
+          "stopped",
+          "identity-missing",
+          "identity-mismatch",
+          "table-unavailable",
+          "ambiguous",
+          "stop-unconfirmed",
+        ],
       },
       acknowledged: {
         type: "boolean",

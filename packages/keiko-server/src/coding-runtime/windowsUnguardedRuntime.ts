@@ -155,12 +155,21 @@ export interface UnguardedProcessHost {
   killProcess(pid: number): Promise<void>;
   /** Every process with its parent and creation time, or undefined when the table is unreadable. */
   listProcesses(final?: boolean): Promise<readonly UnguardedProcessEntry[] | undefined>;
+  readBootTime?(): string | undefined;
   releaseProcessTable?(): void;
   /** True only when Windows explicitly denied every reader launch or WMI query. */
   onlyProcessTablePolicyRefusals?(): boolean;
 }
 
+export interface InterruptedWindowsRoot {
+  readonly pid: number;
+  /** Both timestamps use the reader's exact decimal FILETIME values. */
+  readonly createdAt?: string | undefined;
+  readonly bootTime?: string | undefined;
+}
+
 export interface UnguardedTreeLaunch {
+  readonly onRootIdentity?: ((root: InterruptedWindowsRoot) => void) | undefined;
   readonly runId: string;
   readonly executable: string;
   readonly args: readonly string[];
@@ -231,6 +240,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     for (const pipe of [this.stdin, this.stdout, this.stderr]) {
       pipe.on("error", () => undefined);
     }
+    const pid = this.child.pid;
+    if (pid !== undefined) launch.onRootIdentity?.({ pid });
   }
 
   /** Starts the tree and its descendant tracking; the only way to obtain a tree. */
@@ -242,6 +253,18 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     const tree = new WindowsUnguardedRuntimeTree(launch, host, activityLog);
     tree.startTracking();
     return tree;
+  }
+
+  private identifyRoot(pid: number, table: readonly UnguardedProcessEntry[]): void {
+    const row = table.find((entry) => entry.pid === pid);
+    this.rootCreatedAt = row?.createdAt;
+    // Only the server's own direct child may become a persisted stop target.
+    if (row?.parentPid !== process.pid) return;
+    this.launch.onRootIdentity?.({
+      pid,
+      createdAt: row.createdAt,
+      bootTime: this.host.readBootTime?.(),
+    });
   }
 
   private startTracking(): void {
@@ -458,7 +481,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     const root = this.child.pid;
     if (root === undefined) return;
     if (this.rootCreatedAt === undefined && this.rootExit === undefined) {
-      this.rootCreatedAt = table.find((entry) => entry.pid === root)?.createdAt;
+      this.identifyRoot(root, table);
     }
     if (this.rootCreatedAt === undefined) {
       this.observeMissingRoot(root, table);
@@ -587,8 +610,8 @@ function knownParents(
 }
 
 /** Production host: Node child processes, `taskkill`, and the CIM process table. */
-export function windowsUnguardedProcessHost(): UnguardedProcessHost {
-  let reader = new WindowsProcessTable();
+export function windowsUnguardedProcessHost(includeBootTime = false): UnguardedProcessHost {
+  let reader = new WindowsProcessTable(includeBootTime);
   let policyOnly: boolean | undefined;
   return {
     startProcess: (executable, args, options): UnguardedChildProcess =>
@@ -608,7 +631,7 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
         resolve();
       }),
     listProcesses: async (final = false): Promise<readonly UnguardedProcessEntry[] | undefined> => {
-      if (reader.replaceable) reader = new WindowsProcessTable();
+      if (reader.replaceable) reader = new WindowsProcessTable(includeBootTime);
       const current = reader;
       try {
         return await current.read(final);
@@ -618,6 +641,7 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
         policyOnly = policyOnly !== false && current.policyRefused;
       }
     },
+    readBootTime: () => reader.bootTime,
     onlyProcessTablePolicyRefusals: () => policyOnly === true && reader.policyRefused,
     releaseProcessTable: (): void => {
       reader.release();
@@ -681,7 +705,10 @@ function runForOutput(file: string, args: readonly string[]): Promise<string | u
   });
 }
 
-function rootExitEvidence(rootOnly: boolean, denied: boolean): {
+function rootExitEvidence(
+  rootOnly: boolean,
+  denied: boolean,
+): {
   readonly rootOnlyReason?: "table-denied" | "early-exit";
 } {
   return rootOnly ? { rootOnlyReason: denied ? "table-denied" : "early-exit" } : {};

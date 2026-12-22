@@ -2330,6 +2330,14 @@ function WorkbenchAlert({
   if (message === null) return null;
   const { state, actions, retryHandoffRunStatus } = columns;
   const report = workbenchFailureReport(visibleAlertFailure(state));
+  if (state.mutation.error?.code === "CODING_RUNTIME_ACTIVE_RUN_CONFLICT") {
+    return (
+      <div className={styles.cmpStreamNotice}>
+        <output>{message}</output>
+        {report}
+      </div>
+    );
+  }
   const target = alertRefreshTarget(state);
   const retryRun = target === "run" && retryHandoffRunStatus === undefined;
   return (
@@ -2660,8 +2668,7 @@ function RefusedTaskNotice({
   const t = useCodingWorkbenchTranslate();
   if (!failure) return null;
   return (
-    <output className={styles.alert}>
-      <span aria-hidden="true">!</span>{" "}
+    <output className={styles.cmpStreamNotice}>
       {actionFailureAlert("codingWorkbench.alert.startRefusedActiveRun", failure, t)}
     </output>
   );
@@ -4743,6 +4750,9 @@ type RecoveryPanelProps = LiveSectionProps & {
 };
 
 interface RecoveryPanelState {
+  readonly className: string;
+  readonly eyebrow: CodingWorkbenchMessageKey;
+  readonly title: CodingWorkbenchMessageKey;
   readonly acknowledged: boolean;
   readonly retryUnavailable: boolean;
   readonly newTaskBlocked: boolean;
@@ -4761,7 +4771,13 @@ function recoveryPanelState(
   const retryUnavailable = snapshot.retryUnavailable !== undefined;
   const intentEmpty = taskIntent.trim().length === 0;
   const showRetryAccess = acknowledged && !retryUnavailable;
+  const title = retryUnavailable
+    ? "codingWorkbench.recovery.unavailableTitle"
+    : "codingWorkbench.recovery.title";
   return {
+    className: cx(styles.card, !acknowledged && !snapshot.windowsCleanup && styles.recovery),
+    eyebrow: acknowledged ? "codingWorkbench.info.runState" : "codingWorkbench.recovery.eyebrow",
+    title: acknowledged ? "codingWorkbench.announcement.recoveryComplete" : title,
     acknowledged,
     retryUnavailable,
     newTaskBlocked: recoveryBlocksNewTask(snapshot),
@@ -4781,19 +4797,19 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
   const { retryButton, cancelRetry } = useRecoveryRetryControls(retryPending, actions.cancelStart);
   if (snapshot?.state !== "recovery-required") return null;
   const recovery = recoveryPanelState(snapshot, taskIntent, state.canRetry, busy);
+  const cleanup = snapshot.windowsCleanup;
+  const notice = cleanup && t(`codingWorkbench.recovery.windows.${cleanup}`);
   const retryDescriptionId = recovery.showRetryAccess ? `${titleId}-retry-access` : undefined;
-  const title = recovery.retryUnavailable
-    ? "codingWorkbench.recovery.unavailableTitle"
-    : "codingWorkbench.recovery.title";
   return (
-    <section className={cx(styles.card, styles.recovery)} aria-labelledby={titleId}>
-      <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id={titleId}>
-        {t(title)}
+    <section className={recovery.className} aria-labelledby={titleId}>
+      <PanelTitle eyebrow={t(recovery.eyebrow)} id={titleId}>
+        {t(recovery.title)}
       </PanelTitle>
+      {notice && <output className={styles.summary}>{notice}</output>}
       <RecoveryButtons
         actions={actions}
         acknowledged={recovery.acknowledged}
-        busy={busy}
+        busy={busy || cleanup === "pending"}
         retryButton={retryButton}
         retryDescriptionId={retryDescriptionId}
         retryDisabled={recovery.retryDisabled}

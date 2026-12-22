@@ -153,16 +153,18 @@ export class CodingRuntimeOrchestratorState {
   ): Partial<
     Pick<
       PublicSnapshot,
-      "recoveryAcknowledged" | "pendingPermission" | "pauseReason" | "latestChecks"
+      | "recoveryAcknowledged"
+      | "windowsCleanup"
+      | "pendingPermission"
+      | "pauseReason"
+      | "latestChecks"
     >
   > {
     if (snapshot.state === "succeeded") {
       const latestChecks = this.deps.settledChecks?.(snapshot.runId);
       return latestChecks === undefined ? {} : { latestChecks };
     }
-    if (snapshot.state === "recovery-required") {
-      return snapshot.recoveryAcknowledgedAt ? { recoveryAcknowledged: true as const } : {};
-    }
+    if (snapshot.state === "recovery-required") return recoveryDetail(snapshot);
     if (snapshot.state === "awaiting-approval") {
       const pendingPermission = this.deps.pendingPermission(snapshot.runId);
       return pendingPermission === undefined ? {} : { pendingPermission };
@@ -248,6 +250,14 @@ export class CodingRuntimeOrchestratorState {
     }
     return published;
   }
+}
+
+function recoveryDetail({
+  recoveryAcknowledgedAt,
+  windowsCleanup,
+}: CodingRuntimeSnapshot): Pick<PublicSnapshot, "recoveryAcknowledged" | "windowsCleanup"> {
+  if (recoveryAcknowledgedAt) return { recoveryAcknowledged: true };
+  return windowsCleanup === undefined || windowsCleanup === "done" ? {} : { windowsCleanup };
 }
 
 function contextUsageProjection(

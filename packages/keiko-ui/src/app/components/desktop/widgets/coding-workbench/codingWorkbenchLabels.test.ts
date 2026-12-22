@@ -34,6 +34,7 @@ import {
   readinessFacts,
   runFailureFact,
   runPhaseIsAnnounced,
+  runStateFact,
   runStatusAnnouncement,
   startBlockedReason,
   visibleAlert,
@@ -512,6 +513,33 @@ describe("eventDetail untrusted research content", () => {
     ).toBe("codingWorkbench.event.detailOutcome");
   });
 });
+
+it.each([
+  ["en", "Recovery required", "Recovery acknowledged"],
+  ["de", "Wiederherstellung erforderlich", "Wiederherstellung bestätigt"],
+] as const)(
+  "gives the status and the run fact one recovery label in %s",
+  (locale, before, after) => {
+    const translate: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench(locale, key, values);
+    for (const recoveryAcknowledged of [undefined, true] as const) {
+      const state: CodingWorkbenchRuntimeState = {
+        ...createInitialCodingWorkbenchRuntimeState(),
+        run: ready({
+          schemaVersion: "1",
+          state: "recovery-required",
+          runId: "run-1",
+          revision: 2,
+          updatedAt: AT,
+          recoveryAcknowledged,
+        }),
+      };
+      const label = recoveryAcknowledged ? after : before;
+      expect(runStatusAnnouncement(state, translate)).toBe(label);
+      expect(runStateFact(state, translate)).toBe(label);
+    }
+  },
+);
 
 describe("runStatusAnnouncement research grant", () => {
   const state: CodingWorkbenchRuntimeState = {
@@ -1279,6 +1307,12 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   it.each([
     ["recovery-unacknowledged", "Acknowledge recovery", "Wiederherstellung bestätigen"],
     ["runtime-slot-held", "cleanup", "Aufräumen"],
+    ["windows-cleanup-pending", "Keiko is checking", "Keiko prüft"],
+    [
+      "windows-cleanup-unconfirmed",
+      "Check Task Manager or restart Windows",
+      "Prüfe den Task-Manager oder starte Windows neu",
+    ],
     ["run-executing", "still active", "noch aktiv"],
     ["run-starting", "starting", "startet"],
     ["task-held-elsewhere", "in use elsewhere", "anderweitig"],

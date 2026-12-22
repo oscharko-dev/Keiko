@@ -1507,7 +1507,8 @@ original wait budget. A timeout after dispatch does not qualify for another disp
 
 The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
 every snapshot can consume the shutdown budget before the final query runs. Each request sends
-the same server-owned line to Windows PowerShell 5.1 over a private stdin pipe. No workspace,
+the same server-owned token to a fixed Windows PowerShell 5.1 program through the private
+`$input` pipeline. No workspace,
 model or user data enters the command. The host increments its sequence, obtains a fresh table
 with `Get-WmiObject` and emits one plain text frame with `Write-Output`. The query makes no
 .NET method calls. Keiko validates the WMI calendar and UTC offset and converts each creation
@@ -1536,6 +1537,22 @@ descendant excludes both paths. Guarded runtimes always require their normal pro
 shutdown deadlines are unchanged.
 Process snapshots cannot establish membership through an intermediate parent that was never
 observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.
+
+**After an interrupted plain run (#4931).** The private run ledger records the child PID at
+spawn and binds its creation time on the first direct-child observation, with boot time when
+available. Neither identifier is public. At startup Keiko holds the run during verification.
+An absent root or a changed boot time completes this check. Only an exact PID and creation
+time match on an unambiguous tree permits an immediate `taskkill /T /F`. A fresh list checks
+the observed family afterwards. A missing identity, refused query, mismatch or uncertain
+stop leaves a notice that files may still change. Check Task Manager or restart Windows.
+Acknowledging the notice releases the run through the ordinary recovery rule. It does not
+certify that a process ended. An already acknowledged run is never targeted again.
+
+**Follow-up after 1.7.3.** Windows can reuse the PID between the last observation and
+`taskkill`. The two operations are not atomic. A later change must bind the stop itself to
+the verified process object, for example by checking creation time on a retained process
+handle and establishing tree membership for descendants. Verify that design as a standard
+user under application control before relying on it.
 
 Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervised`):
 

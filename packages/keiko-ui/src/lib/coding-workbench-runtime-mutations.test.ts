@@ -945,6 +945,13 @@ describe("createRecoveryAcknowledgementMutation", () => {
     );
   });
 
+  it("refuses a queued acknowledgement while Windows cleanup is pending", () => {
+    const run = snapshot({ state: "recovery-required", windowsCleanup: "pending" });
+    expect(() => createRecoveryAcknowledgementMutation(stateWithRun(run))).toThrowError(
+      expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }),
+    );
+  });
+
   it("acknowledges recovery bound to the current run and revision", async () => {
     const run = snapshot({ state: "recovery-required" });
     const mutation = createRecoveryAcknowledgementMutation(stateWithRun(run));

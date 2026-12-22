@@ -667,9 +667,15 @@
           matching run, or opens Coding History when that run is elsewhere. Start and Retry wait for
           the binding to be verified again. A deliberate repository, branch or location choice goes
           through the workspace guard while a hold is shown.
-          When Start or Retry is refused, keep the draft. Name the reported cause and the next step
-          even if a status refresh has already replaced the refusal. Only mention another window
-          when the server confirms it.
+          When Start or Retry is refused, keep the draft. Show the reported cause and next step as
+          a quiet status even if a refresh has replaced the refusal. Only mention another window
+          when the server confirms it. After acknowledgment, the status, run details and recovery
+          card say “Recovery acknowledged” even on reopening. Keep the guidance to check the last
+          action when its outcome is unknown.
+          While Keiko checks an earlier Windows process after restart, show the check as a quiet
+          status and disable Acknowledge recovery. If the check ends without confirmation, enable
+          acknowledgment and explain that files may still change. Suggest checking Task Manager or
+          restarting Windows.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           If a workspace switch from Coding History is refused, show the selected task title and

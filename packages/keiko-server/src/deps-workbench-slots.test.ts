@@ -221,6 +221,7 @@ const TEST_OPERATOR = "test-operator";
 interface RetiredLocalRunOptions {
   readonly retainHistory?: boolean;
   readonly retryAdmission?: boolean;
+  readonly missingWindowsIdentity?: boolean;
 }
 
 function retainedRetryAdmission(
@@ -259,6 +260,12 @@ async function seedRetiredLocalRun(
   }
   const admission = options.retryAdmission === true ? retainedRetryAdmission(roots[0]) : {};
   const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId, admission);
+  if (options.missingWindowsIdentity) {
+    requireWorkbenchDeps(initial, 4).codingRuntimeSnapshotStore?.recordProcessGuardUnavailable?.(
+      RETIRED_LOCAL_RUN,
+      true,
+    );
+  }
   if (options.retainHistory === true) seedLegacyRemovalHistory(initial, roots[0]);
   await initial.dispose?.();
   return workspaceId;
@@ -1566,40 +1573,48 @@ describe("parallel Coding Workbench slots", () => {
     }
   });
 
-  it("names the checkout recovery in a peer and admits a new run after confirmation and restart", async () => {
-    const directory = tmp("peer-recovery-");
-    const db = join(directory, "data", "keiko-ui.db");
-    const root = join(directory, "interrupted");
-    await seedRetiredLocalRun(db, [root, join(directory, "other")], true);
-    const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "3" };
-    const restore = pauseFirstRetainedRetry(root, () => undefined, Promise.resolve());
-    try {
-      const first = compose(env, false, db);
-      await expect(startUnrelatedLocalRun(first, root)).resolves.toMatchObject({
-        ok: false,
-        failureCode: "active-run-conflict",
-        slotHold: "recovery-unacknowledged",
+  it.each([
+    [false, "recovery-unacknowledged"],
+    [true, "windows-cleanup-unconfirmed"],
+  ] as const)(
+    "names the checkout recovery in a peer and admits a new run after confirmation and restart (%s)",
+    async (missingWindowsIdentity, slotHold) => {
+      const directory = tmp("peer-recovery-");
+      const db = join(directory, "data", "keiko-ui.db");
+      const root = join(directory, "interrupted");
+      await seedRetiredLocalRun(db, [root, join(directory, "other")], true, {
+        missingWindowsIdentity,
       });
-      const recovery = first.workbenchSelection?.(2)?.codingRuntimeOrchestrator?.status();
-      expect(recovery).toMatchObject({ runId: RETIRED_LOCAL_RUN, state: "recovery-required" });
-      if (!recovery?.runId) throw new Error("Missing retired recovery");
-      const prior = requireRunOperations(first, recovery.runId);
-      await expect(
-        prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
-          requestId: RETIRED_LOCAL_RUN,
-          acknowledged: true,
-        }),
-      ).resolves.toMatchObject({ ok: true });
-      expect(first.hasLiveCodingRun?.()).toBe(false);
-      await disposeComposedWorkbench(first);
-      const restarted = compose(env, false, db);
-      await expect(startUnrelatedLocalRun(restarted, root)).resolves.toMatchObject({ ok: true });
-    } finally {
-      restore();
-      await disposeComposedWorkbenches();
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
+      const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "3" };
+      const restore = pauseFirstRetainedRetry(root, () => undefined, Promise.resolve());
+      try {
+        const first = compose(env, false, db);
+        await expect(startUnrelatedLocalRun(first, root)).resolves.toMatchObject({
+          ok: false,
+          failureCode: "active-run-conflict",
+          slotHold,
+        });
+        const recovery = first.workbenchSelection?.(2)?.codingRuntimeOrchestrator?.status();
+        expect(recovery).toMatchObject({ runId: RETIRED_LOCAL_RUN, state: "recovery-required" });
+        if (!recovery?.runId) throw new Error("Missing retired recovery");
+        const prior = requireRunOperations(first, recovery.runId);
+        await expect(
+          prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
+            requestId: RETIRED_LOCAL_RUN,
+            acknowledged: true,
+          }),
+        ).resolves.toMatchObject({ ok: true });
+        expect(first.hasLiveCodingRun?.()).toBe(false);
+        await disposeComposedWorkbench(first);
+        const restarted = compose(env, false, db);
+        await expect(startUnrelatedLocalRun(restarted, root)).resolves.toMatchObject({ ok: true });
+      } finally {
+        restore();
+        await disposeComposedWorkbenches();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("names the sole lane recovery in a refused retained Retry and its Activity Log", async () => {
     const directory = tmp("retained-retry-reason-");

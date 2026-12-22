@@ -1,3 +1,4 @@
+import type { RuntimeSpawnAdmission } from "./runtimeProcessSupervisor.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import type { CodingRunPauseKeep } from "./codingRunPauseHold.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
@@ -204,6 +205,7 @@ export interface CodingRuntimeStartupObservation {
 }
 
 export interface CodingRuntimeLaunchRequest {
+  readonly onWindowsRoot?: RuntimeSpawnAdmission["onWindowsRoot"];
   readonly runId: string;
   /** Opaque backend-owned 128-bit process-tree recovery identity (32 lowercase hex chars). */
   readonly recoveryHandle?: string | undefined;
@@ -1527,6 +1529,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     let refused: FailureResult | undefined;
     try {
       const launched = await supervisor.spawnOwnedTreeAsync(launch, {
+        onWindowsRoot: request.onWindowsRoot,
         signal,
         beforeSpawn: () => {
           refused = this.preparedTreeRefusal(request, launch.cwd, deadline);

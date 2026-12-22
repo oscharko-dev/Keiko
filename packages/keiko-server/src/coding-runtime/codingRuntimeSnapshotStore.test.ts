@@ -1236,6 +1236,129 @@ describe("stopCause persistence (schema v85)", () => {
   });
 });
 
+describe("interrupted Windows runtime records", () => {
+  const pid = 78132;
+  const createdAt = "134234567890123456";
+  const bootTime = "134234567890123455";
+  const root = { pid, createdAt, bootTime };
+
+  it("binds the private root to its own run before the first process list", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const owner = ledger.forWorkbench(2);
+    owner.create(snapshot());
+    const other = ledger.forWorkbench(3);
+    other.create(snapshot("run-2"));
+    expect(() => other.recordWindowsRoot?.("run-1", root)).toThrow();
+    expect(ledger.get("run-1")?.windowsProcessTracking).toBeUndefined();
+    owner.recordWindowsRoot?.("run-1", { pid });
+    const reopened = createCodingRuntimeRunStore(db);
+    expect(reopened.readWindowsRoot?.("run-1")).toEqual({ pid });
+    expect(other.readWindowsRoot?.("run-1")).toBeUndefined();
+    expect(reopened.readWindowsRoot?.("run-2")).toBeUndefined();
+    expect(reopened.get("run-1")).toEqual({
+      ...snapshot(),
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    });
+    expect(() => ledger.recordWindowsRoot?.("run-1", { pid })).toThrow();
+    expect(() => ledger.recordWindowsRoot?.("run-1", { ...root, pid: pid + 1 })).toThrow();
+    reopened.recordWindowsRoot?.("run-1", root);
+    expect(owner.readWindowsRoot?.("run-1")).toEqual(root);
+    expect(() => owner.recordWindowsRoot?.("run-1", root)).toThrow();
+    expect(() => owner.recordWindowsRoot?.("run-1", { pid, createdAt: bootTime })).toThrow();
+    expect(ledger.readWindowsRoot?.("run-1")).toEqual(root);
+    expect(JSON.stringify(ledger.listAll())).not.toMatch(/78132|13423456789012345/u);
+    ledger.delete("run-1");
+    expect(ledger.readWindowsRoot?.("run-1")).toBeUndefined();
+  });
+
+  it.each([{ pid, createdAt }, root])("accepts a measured first observation %j", (first) => {
+    const s = store();
+    s.create(snapshot());
+    s.recordWindowsRoot?.("run-1", first);
+    expect(s.readWindowsRoot?.("run-1")).toEqual(first);
+    expect(s.get("run-1")?.revision).toBe(0);
+    expect(() => s.recordWindowsCleanup?.("run-1", "pending", at)).toThrow();
+    s.transition("run-1", { state: "cancelled", revision: 1, updatedAt: at });
+    expect(() => s.recordWindowsRoot?.("run-1", root)).toThrow();
+    expect(() => s.recordWindowsCleanup?.("run-1", "pending", at)).toThrow();
+  });
+
+  it("rejects malformed identities without marking the run", () => {
+    const s = store();
+    s.create(snapshot());
+    for (const invalid of [
+      { pid: 0 },
+      { pid: 1.5 },
+      { pid: 0x100000000 },
+      { pid, bootTime },
+      { pid, createdAt: "000012" },
+      { pid, createdAt: "9223372036854775808" },
+      { pid, createdAt, bootTime: "no-time" },
+      { pid, createdAt: bootTime, bootTime: createdAt },
+    ]) {
+      expect(() => s.recordWindowsRoot?.("run-1", invalid)).toThrow();
+    }
+    expect(() => s.recordWindowsRoot?.("missing", root)).toThrow();
+    expect(s.get("run-1")?.windowsProcessTracking).toBeUndefined();
+    expect(s.readWindowsRoot?.("run-1")).toBeUndefined();
+  });
+
+  it("holds recovery through another restart and publishes cleanup revisions atomically", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const owner = ledger.forWorkbench(2);
+    owner.create(snapshot());
+    owner.recordWindowsRoot?.("run-1", { pid });
+    expect(ledger.markNonterminalRecoveryRequired(at)).toEqual(["run-1"]);
+    expect(() => owner.recordWindowsRoot?.("run-1", root)).toThrow();
+    expect(() => ledger.forWorkbench(1).recordWindowsCleanup?.("run-1", "pending", at)).toThrow();
+    const later = "2026-07-13T10:01:00.000Z";
+    owner.recordWindowsCleanup?.("run-1", "pending", later);
+    const reopened = createCodingRuntimeRunStore(db);
+    expect(reopened.listRecentActive()).toMatchObject([
+      { state: "recovery-required", revision: 2, updatedAt: later, windowsCleanup: "pending" },
+    ]);
+    expect(reopened.readWindowsRoot?.("run-1")).toEqual({ pid });
+    expect(reopened.markNonterminalRecoveryRequired(later)).toEqual([]);
+    reopened.recordWindowsCleanup?.("run-1", "pending", later);
+    expect(() => owner.acknowledgeRecovery("run-1", later)).toThrow();
+    expect(() => {
+      db.prepare("UPDATE coding_runtime_snapshots SET recovery_acknowledged_at = ?").run(later);
+    }).toThrow();
+    expect(owner.get("run-1")?.revision).toBe(3);
+    reopened.recordWindowsCleanup?.("run-1", "unconfirmed", later);
+    expect(owner.get("run-1")).toMatchObject({ revision: 4, windowsCleanup: "unconfirmed" });
+    reopened.recordWindowsCleanup?.("run-1", "pending", later);
+    reopened.recordWindowsCleanup?.("run-1", "done", later);
+    expect(() => reopened.recordWindowsCleanup?.("run-1", "pending", later)).toThrow();
+    expect(owner.acknowledgeRecovery("run-1", later)).toMatchObject({
+      revision: 7,
+      windowsCleanup: "done",
+      recoveryAcknowledgedAt: later,
+    });
+    expect(() => owner.recordWindowsCleanup?.("run-1", "pending", later)).toThrow();
+    expect(owner.get("run-1")?.revision).toBe(7);
+  });
+
+  it("can finish an unconfirmed recovery without inventing a missing identity", () => {
+    const s = store();
+    s.create(snapshot());
+    s.recordProcessGuardUnavailable?.("run-1", true);
+    s.markNonterminalRecoveryRequired(at);
+    expect(() => s.recordWindowsCleanup?.("missing", "pending", at)).toThrow();
+    expect(() => s.recordWindowsCleanup?.("run-1", "pending", "bad")).toThrow();
+    s.recordWindowsCleanup?.("run-1", "pending", at);
+    s.recordWindowsCleanup?.("run-1", "unconfirmed", at);
+    expect(s.readWindowsRoot?.("run-1")).toBeUndefined();
+    expect(s.acknowledgeRecovery("run-1", at).windowsCleanup).toBe("unconfirmed");
+    expect(() => s.recordWindowsCleanup?.("run-1", "pending", at)).toThrow();
+  });
+});
+
 it("keeps the macOS process guard notice on its own run across transitions and store reopen", () => {
   using db = new DatabaseSync(":memory:");
   runMigrations(db);

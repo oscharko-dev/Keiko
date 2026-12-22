@@ -1,3 +1,4 @@
+import type { InterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import {
   windowsProcessObservation,
   type RuntimeSandboxObservation,
@@ -101,6 +102,7 @@ export type RuntimeTreeSignal = "force" | "graceful";
 
 /** Server-owned permission to finish preparation and spawn, checked in the last synchronous step. */
 export interface RuntimeSpawnAdmission {
+  readonly onWindowsRoot?: ((root: InterruptedWindowsRoot) => void) | undefined;
   readonly signal: AbortSignal;
   readonly beforeSpawn: () => void;
 }

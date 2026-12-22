@@ -1682,6 +1682,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly contextUsage?: CodingWorkbenchContextUsage | undefined;
   /** Present only when durable server truth records acknowledgement for a recovery-required run. */
   readonly recoveryAcknowledged?: true | undefined;
+  /** Only the notice is public. Windows process identity stays in the server ledger. */
+  readonly windowsCleanup?: "pending" | "unconfirmed" | undefined;
   /** Present exactly while the runtime is awaiting an operator decision. */
   readonly pendingPermission?: CodingWorkbenchRuntimePendingPermission | undefined;
   /**
@@ -2116,6 +2118,8 @@ export type CodingWorkbenchRetryWidenedField =
 
 /** Closed causes shared by admission, the Activity Log and the Workbench. */
 export const CODING_WORKBENCH_SLOT_HOLDS = [
+  "windows-cleanup-pending",
+  "windows-cleanup-unconfirmed",
   "recovery-unacknowledged",
   "runtime-slot-held",
   "run-executing",
@@ -2436,6 +2440,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "stopCause",
   "contextUsage",
   "recoveryAcknowledged",
+  "windowsCleanup",
   "pendingPermission",
   "pauseReason",
   "result",
@@ -3086,6 +3091,14 @@ function validatePauseReason(value: Record<string, unknown>, errors: string[]): 
 }
 
 function validateRecoveryAcknowledgement(value: Record<string, unknown>, errors: string[]): void {
+  if (
+    value.windowsCleanup !== undefined &&
+    (value.state !== "recovery-required" ||
+      value.windowsProcessTracking !== true ||
+      value.recoveryAcknowledged !== undefined ||
+      (value.windowsCleanup !== "pending" && value.windowsCleanup !== "unconfirmed"))
+  )
+    errors.push("windowsCleanup requires an unacknowledged Windows recovery");
   if (value.recoveryAcknowledged === undefined) return;
   if (value.recoveryAcknowledged !== true) errors.push("recoveryAcknowledged must be true");
   if (value.state !== "recovery-required") {

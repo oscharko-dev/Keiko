@@ -1,5 +1,9 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 
+const WINDOWS_CHECK = "Keiko is checking whether the earlier Windows process has ended.";
+const WINDOWS_UNCONFIRMED =
+  "Keiko could not confirm that the earlier process has ended. Files in this folder may still change. Check Task Manager or restart Windows.";
+
 const EDITS_BLOCKED =
   "Keiko stopped this run because it could not safely apply an edit. If a rollback was incomplete, review the workspace before trying again. Edits may be refused several times in a row when no Coding Workbench is connected for this workspace, access was lost or a policy protects the path. Fix the cause before you start the task again.";
 
@@ -1468,6 +1472,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Could not confirm this decision with the run ({code}). The change was not written — try again.",
   "codingWorkbench.recovery.eyebrow": "Recovery required",
   "codingWorkbench.recovery.title": "Reconcile before retrying",
+  "codingWorkbench.recovery.windows.pending": WINDOWS_CHECK,
+  "codingWorkbench.recovery.windows.unconfirmed": WINDOWS_UNCONFIRMED,
   "codingWorkbench.recovery.summary":
     "Keiko does not know whether the last action went through, for example a change in Jira or an edit to files. Check the result there first. Keiko never sends it again by itself.",
   "codingWorkbench.recovery.summaryNoAction":
@@ -1551,7 +1557,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.announcement.runChecking": "Checking the run status.",
   "codingWorkbench.announcement.answerNeeded": "Your answer is needed",
   "codingWorkbench.announcement.noActiveRun": "No active coding run.",
-  "codingWorkbench.announcement.recoveryComplete": "Recovery acknowledgement complete.",
+  "codingWorkbench.announcement.recoveryComplete": "Recovery acknowledged",
   "codingWorkbench.announcement.setupReady": "Authentication setup plan ready.",
   "codingWorkbench.announcement.setupChecking": "Authentication setup plan checking.",
   "codingWorkbench.announcement.setupUnavailable": "Authentication setup plan unavailable.",
@@ -2001,6 +2007,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedActiveRun": "Check the current run and try again ({code}).",
   "codingWorkbench.hold.recovery-unacknowledged":
     "Open the interrupted run and choose “Acknowledge recovery” ({code}).",
+  "codingWorkbench.hold.windows-cleanup-pending": `${WINDOWS_CHECK} ({code})`,
+  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} ({code})`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko cannot confirm cleanup of the last run yet. Try again later ({code}).",
   "codingWorkbench.hold.run-executing":

@@ -6,9 +6,115 @@ import type { NativeRuntimeHelperProcess } from "./nativeRuntimeProcessTree.js";
 
 import {
   descendantsOf,
+  windowsUnguardedProcessHost,
+  type InterruptedWindowsRoot,
   type UnguardedProcessEntry,
   type UnguardedProcessHost,
 } from "./windowsUnguardedRuntime.js";
+import { decimalFileTime } from "./windowsProcessTable.js";
+
+export type { InterruptedWindowsRoot };
+
+export type WindowsRootReconciliation =
+  | "absent"
+  | "rebooted"
+  | "stopped"
+  | "identity-missing"
+  | "identity-mismatch"
+  | "table-unavailable"
+  | "ambiguous"
+  | "stop-unconfirmed";
+
+type RecoveryHost = Pick<
+  UnguardedProcessHost,
+  "listProcesses" | "killTree" | "readBootTime" | "releaseProcessTable"
+>;
+
+interface RootSnapshot {
+  readonly rows: readonly UnguardedProcessEntry[];
+  readonly bootTime: string | undefined;
+}
+
+async function interruptedSnapshot(host: RecoveryHost): Promise<RootSnapshot | undefined> {
+  try {
+    // Each decision uses a complete frame and a clean reader exit.
+    const rows = await host.listProcesses(true);
+    if (!rows?.length) return undefined;
+    return { rows, bootTime: host.readBootTime?.() };
+  } catch {
+    // The caller records the unavailable table without publishing process or reader details.
+    return undefined;
+  } finally {
+    host.releaseProcessTable?.();
+  }
+}
+
+function bootDecision(
+  stored: string | undefined,
+  observed: string | undefined,
+): "ambiguous" | "rebooted" | undefined {
+  if (stored === undefined || observed === undefined) return undefined;
+  if (!decimalFileTime(stored) || !decimalFileTime(observed)) return "ambiguous";
+  return stored === observed ? undefined : "rebooted";
+}
+
+function validRootPid(pid: number): boolean {
+  return Number.isInteger(pid) && pid > 0 && pid <= 0xffffffff;
+}
+
+function matchInterruptedRoot(
+  root: InterruptedWindowsRoot,
+  snapshot: RootSnapshot,
+): WindowsRootReconciliation | Map<number, string> {
+  const boot = bootDecision(root.bootTime, snapshot.bootTime);
+  if (boot) return boot;
+  const { pid, createdAt } = root;
+  if (!validRootPid(pid)) return "ambiguous";
+  const matches = snapshot.rows.filter((entry) => entry.pid === pid);
+  const entry = matches[0];
+  if (!entry) return "absent";
+  if (matches.length !== 1 || pid === process.pid || entry.parentPid === process.pid)
+    return "ambiguous";
+  if (createdAt === undefined) return "identity-missing";
+  if (createdAt !== entry.createdAt) return "identity-mismatch";
+  return observedFamily(entry, snapshot.rows);
+}
+
+function observedFamily(
+  root: UnguardedProcessEntry,
+  rows: readonly UnguardedProcessEntry[],
+): "ambiguous" | Map<number, string> {
+  if (root.createdAt === "0" || rows.some((row) => !decimalFileTime(row.createdAt)))
+    return "ambiguous";
+  const known = new Map([[root.pid, root.createdAt]]);
+  for (const child of descendantsOf(root.pid, rows, known)) known.set(child.pid, child.createdAt);
+  // A stale parent reference can name an older child of another holder of the PID.
+  if (known.has(process.pid) || known.has(root.parentPid)) return "ambiguous";
+  if (rows.some((row) => known.has(row.parentPid) && !known.has(row.pid))) return "ambiguous";
+  return known;
+}
+
+/** One startup attempt. A later PID check cannot make Windows tree termination atomic. */
+export async function reconcileInterruptedWindowsRoot(
+  root: InterruptedWindowsRoot,
+  host: RecoveryHost = windowsUnguardedProcessHost(true),
+): Promise<WindowsRootReconciliation> {
+  const before = await interruptedSnapshot(host);
+  if (!before) return "table-unavailable";
+  const family = matchInterruptedRoot(root, before);
+  if (typeof family === "string") return family;
+  try {
+    await host.killTree(root.pid);
+  } catch {
+    return "stop-unconfirmed";
+  }
+  const after = await interruptedSnapshot(host);
+  if (!after) return "stop-unconfirmed";
+  const remains = after.rows.some(
+    (row) => family.get(row.pid) === row.createdAt || family.has(row.parentPid),
+  );
+  return remains ? "stop-unconfirmed" : "stopped";
+}
 
 // reconcile_job sends exactly one KRS1 REAPED with eight zero bytes. Its first
 // word is reserved, not the exit code of the interrupted runtime.

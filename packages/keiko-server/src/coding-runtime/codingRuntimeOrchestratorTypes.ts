@@ -1,3 +1,4 @@
+import type { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
@@ -234,6 +235,7 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly approvalAuthority: CodingRuntimeApprovalAuthority;
   readonly eventHub: CodingRuntimeEventHub;
   readonly snapshots: CodingRuntimeSnapshotStore;
+  readonly reconcileWindowsRoot?: typeof reconcileInterruptedWindowsRoot | undefined;
   readonly claimContinuingTask?:
     ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
   readonly claimRecoveryRetry?:

@@ -1,4 +1,9 @@
 import {
+  reconcileInterruptedWindowsRoot,
+  type InterruptedWindowsRoot,
+  type WindowsRootReconciliation,
+} from "./windowsRuntimeReconciliation.js";
+import {
   CODING_SESSION_READ_FAILURE_CODES,
   type CodingWorkbenchSlotHold,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -110,6 +115,7 @@ import type {
 import {
   codingRunExecutes,
   codingRunHoldsSlot,
+  recoverySlotHold,
   codingRuntimeRecoveryReleaseIds,
   CodingRuntimeRetryConflict,
   retryHasNothingToInherit,
@@ -994,6 +1000,21 @@ const CODING_RUNTIME_RECOVERY_PENDING_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["interrupted", "carried-over"],
     },
+    windowsCleanupReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "absent",
+        "rebooted",
+        "stopped",
+        "identity-missing",
+        "identity-mismatch",
+        "table-unavailable",
+        "ambiguous",
+        "stop-unconfirmed",
+      ],
+    },
     acknowledged: { type: "boolean", dataClass: "closed-enum", required: true },
   },
   causal: "correlation",
@@ -1492,6 +1513,7 @@ type RuntimeLifecycleFailureReason =
   | "resume-failed"
   | "permission-resolve-failed"
   | "approval-issue-failed"
+  | "windows-identity-write-failed"
   | "reconcile-failed";
 
 function runtimeDiagnosticCorrelationId(runId: string): string {
@@ -1609,6 +1631,7 @@ interface AdmittedStartScope {
 }
 
 interface StartScopeRefusal {
+  readonly hold?: CodingWorkbenchSlotHold;
   readonly gap: StartScopeGap;
   readonly detail?: string;
 }
@@ -2838,8 +2861,11 @@ export class CodingRuntimeOrchestrator {
     return runId === undefined ? undefined : this.deps.snapshots.get(runId);
   }
 
-  private currentSlotRefusal(): SlotRefusal {
-    return slotRefusal(this.workspaceSelectionBlock()?.cause ?? "runtime-slot-held");
+  startHold(): CodingWorkbenchSlotHold {
+    const current = this.current();
+    if (current?.state === "recovery-required" && codingRunHoldsSlot(current))
+      return recoverySlotHold(current);
+    return this.workspaceSelectionBlock()?.cause ?? "runtime-slot-held";
   }
 
   private acknowledgedRecoveryPredecessorId(): string | undefined {
@@ -2921,7 +2947,7 @@ export class CodingRuntimeOrchestrator {
       if (workspace === undefined)
         return this.refuseStartScope({ gap: "workspace-proof-changed" }, correlationId);
       const current = this.current();
-      if (current !== undefined && current.runId !== runId) return this.currentSlotRefusal();
+      if (current !== undefined && current.runId !== runId) return slotRefusal(this.startHold());
       return this.startClaimedRetry(
         prior,
         resolved.value,
@@ -4010,6 +4036,7 @@ export class CodingRuntimeOrchestrator {
       current.state !== "recovery-required"
     )
       return this.fail("invalid-intent");
+    if (current.windowsCleanup === "pending") return slotRefusal("windows-cleanup-pending");
     const acknowledged = this.deps.snapshots.acknowledgeRecovery(runId, this.now().toISOString());
     if (acknowledged.terminalAt !== undefined) {
       this.forgetTerminalRunState(runId);
@@ -5316,12 +5343,28 @@ export class CodingRuntimeOrchestrator {
       : this.transition(current, "recovery-required", "recovery-required");
   }
 
+  private readonly pendingWindowsChecks = new Map<string, Promise<void>>();
+
+  private recordWindowsRoot(runId: string, root: InterruptedWindowsRoot): void {
+    try {
+      this.deps.snapshots.recordWindowsRoot?.(runId, root);
+    } catch (error) {
+      // The child is already running. A storage error must not detach its supervisor.
+      recordRuntimeLifecycleFailure(
+        this.deps.diagnostics,
+        runId,
+        "windows-identity-write-failed",
+        error,
+      );
+    }
+  }
+
   /** Startup containment: persisted nonterminal executions are never replayed. */
-  startupReconcile(): Promise<void> {
-    return this.serial(() => {
+  async startupReconcile(): Promise<void> {
+    await this.serialValue(() => {
       this.startupReconcileNow();
-      return Promise.resolve();
     });
+    await Promise.all(this.pendingWindowsChecks.values());
   }
 
   /** Synchronous bootstrap boundary used before the HTTP dependency graph becomes observable. */
@@ -5341,24 +5384,88 @@ export class CodingRuntimeOrchestrator {
       .listRecentActive()
       .filter(({ state }) => state === "recovery-required")) {
       this.recordStartupRecoveryEvidence(snapshot);
-      this.deps.activityLog?.write(
-        activityLogEvent(
-          CODING_RUNTIME_RECOVERY_PENDING_OPERATION,
-          { correlationId: runtimeDiagnosticCorrelationId(snapshot.runId) },
-          {
-            runId: snapshot.runId,
-            revision: snapshot.revision,
-            origin: interrupted.has(snapshot.runId) ? "interrupted" : "carried-over",
-            acknowledged: snapshot.recoveryAcknowledgedAt !== undefined,
-          },
-        ),
-      );
+      const origin = interrupted.has(snapshot.runId) ? "interrupted" : "carried-over";
+      this.logPendingRecovery(snapshot, origin);
+      this.checkWindowsRecovery(startupSnapshots, snapshot, origin);
     }
     this.pruneSettled();
     this.activeRunId = this.deps.snapshots.listRecentActive(1)[0]?.runId;
     this.restoreRecoveryProjection();
     this.settledRunId =
       this.activeRunId === undefined ? latestSettledRunId(this.deps.snapshots) : undefined;
+  }
+
+  private logPendingRecovery(
+    snapshot: CodingRuntimeSnapshot,
+    origin: "interrupted" | "carried-over",
+    reason?: WindowsRootReconciliation,
+  ): void {
+    this.deps.activityLog?.write(
+      activityLogEvent(
+        CODING_RUNTIME_RECOVERY_PENDING_OPERATION,
+        { correlationId: runtimeDiagnosticCorrelationId(snapshot.runId) },
+        {
+          runId: snapshot.runId,
+          revision: snapshot.revision,
+          origin,
+          acknowledged: snapshot.recoveryAcknowledgedAt !== undefined,
+          ...(reason === undefined ? {} : { windowsCleanupReason: reason }),
+        },
+      ),
+    );
+  }
+
+  private checkWindowsRecovery(
+    store: CodingRuntimeSnapshotStore,
+    snapshot: CodingRuntimeSnapshot,
+    origin: "interrupted" | "carried-over",
+  ): void {
+    const { runId } = snapshot;
+    if (
+      !snapshot.windowsProcessTracking ||
+      snapshot.windowsCleanup === "done" ||
+      this.pendingWindowsChecks.has(runId) ||
+      !store.recordWindowsCleanup
+    )
+      return;
+    // Reserve synchronously before any process query. No acknowledgement or new
+    // run can race the check and its one stop attempt.
+    store.recordWindowsCleanup(runId, "pending", this.now().toISOString());
+    const check = this.verifyWindowsRoot(store, runId)
+      .then((reason) => {
+        const completed = reason === "absent" || reason === "rebooted" || reason === "stopped";
+        store.recordWindowsCleanup?.(
+          runId,
+          completed ? "done" : "unconfirmed",
+          this.now().toISOString(),
+        );
+        const updated = store.get(runId);
+        if (updated) this.logPendingRecovery(updated, origin, reason);
+      })
+      .catch((error: unknown) => {
+        recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
+      })
+      .finally(() => {
+        this.pendingWindowsChecks.delete(runId);
+      });
+    this.pendingWindowsChecks.set(runId, check);
+  }
+
+  private async verifyWindowsRoot(
+    store: CodingRuntimeSnapshotStore,
+    runId: string,
+  ): Promise<WindowsRootReconciliation> {
+    try {
+      const root = store.readWindowsRoot?.(runId);
+      if (!root) return "identity-missing";
+      const reconcile =
+        this.deps.reconcileWindowsRoot ??
+        (process.platform === "win32" ? reconcileInterruptedWindowsRoot : undefined);
+      return reconcile ? await reconcile(root) : "table-unavailable";
+    } catch (error) {
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
+      return "stop-unconfirmed";
+    }
   }
 
   private recordStartupRecoveryEvidence(snapshot: CodingRuntimeSnapshot): void {
@@ -5413,6 +5520,7 @@ export class CodingRuntimeOrchestrator {
     this.shuttingDown = true;
     this.scheduledWakes?.stop();
     await this.drainStartAdmission();
+    await Promise.all(this.pendingWindowsChecks.values());
     await this.undoWindow.close("shutdown");
     await this.retryPendingStartCleanup();
     const current = this.current();
@@ -5676,7 +5784,7 @@ export class CodingRuntimeOrchestrator {
     const parsed = parseCodingWorkbenchRuntimeStartRequest(input);
     if (!parsed.ok) return this.fail("invalid-intent");
     if (codingRunHoldsSlot(this.current()) || this.pendingStartCleanup !== undefined)
-      return this.currentSlotRefusal();
+      return slotRefusal(this.startHold());
     if (this.forkRefused(parsed.value)) return this.fail("invalid-intent");
     // A proof that could not run (IDENTITY_PROOF_FAILED, logged at its source) is an authority the
     // start cannot resolve right now — fail closed, never launch against an unproven workspace.
@@ -6041,7 +6149,7 @@ export class CodingRuntimeOrchestrator {
     | { readonly ok: false; readonly failureCode: CodingWorkbenchRuntimeStartFailureCode } {
     recordStartScopeGap(this.deps.diagnostics, correlationId, scope.gap, scope.detail);
     if (scope.gap === "recovery-acknowledgement-required")
-      return slotRefusal("recovery-unacknowledged");
+      return slotRefusal(scope.hold ?? "recovery-unacknowledged");
     if (scope.gap === "task-held-elsewhere" || scope.gap === "checkout-switching")
       return slotRefusal(scope.gap);
     // A start-only refusal, answered before any run exists: it is never a run failure code. A
@@ -6279,7 +6387,8 @@ export class CodingRuntimeOrchestrator {
       return { gap: "conversation-not-admitted" };
     const prior = this.latestTaskRun(taskId);
     if (prior === undefined) return { gap: "prior-run-missing" };
-    if (awaitingRecoveryAcknowledgement(prior)) return { gap: "recovery-acknowledgement-required" };
+    if (awaitingRecoveryAcknowledgement(prior))
+      return { gap: "recovery-acknowledgement-required", hold: recoverySlotHold(prior) };
     return {
       ...scope,
       request: this.continuedIssueRequest(scope.request, prior),
@@ -7078,6 +7187,9 @@ export class CodingRuntimeOrchestrator {
       const result = await this.deps.manager.start({
         ...launch,
         onProcessGuardUnavailable,
+        onWindowsRoot: (root) => {
+          this.recordWindowsRoot(runId, root);
+        },
         runId,
         workspaceRoot: active.binding.activeRoot,
         requestedMode: request.requestedMode,

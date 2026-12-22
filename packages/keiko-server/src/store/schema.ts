@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 112;
+export const SCHEMA_VERSION = 113;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -3969,6 +3969,30 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 112,
     sql: "ALTER TABLE coding_patch_cleanup RENAME COLUMN token TO cleanup_id;",
+  },
+  {
+    version: 113,
+    // Keep PID and FILETIME identity out of the snapshot. Older runs have no inferred root.
+    sql: `CREATE TABLE coding_windows_runtime_recovery (
+      run_id TEXT PRIMARY KEY NOT NULL REFERENCES coding_runtime_snapshots(run_id) ON DELETE CASCADE,
+      pid INTEGER CHECK (pid BETWEEN 1 AND 4294967295),
+      created_at TEXT CHECK (created_at IS NULL OR (pid IS NOT NULL AND
+        CAST(CAST(created_at AS INTEGER) AS TEXT) = created_at AND CAST(created_at AS INTEGER) >= 0)),
+      boot_time TEXT CHECK (boot_time IS NULL OR (created_at IS NOT NULL AND
+        CAST(CAST(boot_time AS INTEGER) AS TEXT) = boot_time AND
+        CAST(boot_time AS INTEGER) BETWEEN 0 AND CAST(created_at AS INTEGER))),
+      cleanup TEXT CHECK (cleanup IN ('pending', 'unconfirmed', 'done')),
+      CHECK (pid IS NOT NULL OR cleanup IS NOT NULL)
+    ) STRICT;
+    CREATE TRIGGER coding_windows_pending_recovery
+      BEFORE UPDATE OF state, recovery_acknowledged_at, terminal_at ON coding_runtime_snapshots
+      WHEN (NEW.state <> 'recovery-required' OR NEW.recovery_acknowledged_at IS NOT NULL OR
+        NEW.terminal_at IS NOT NULL) AND EXISTS (
+          SELECT 1 FROM coding_windows_runtime_recovery WHERE run_id = OLD.run_id AND cleanup = 'pending'
+        )
+      BEGIN
+        SELECT RAISE(ABORT, 'Windows cleanup is pending');
+      END;`,
   },
 ];
 

@@ -142,11 +142,14 @@ export function verificationResultLabel(
 
 // Events can be evicted or lost across reconnects. Only a terminal server snapshot
 // can state which check attempts were last. Without it, report just the end of the run.
-function settledCheckLabel(
+function settledRunLabel(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
   const run = state.run.value;
+  if (run?.state === "recovery-required" && run.recoveryAcknowledged === true) {
+    return t("codingWorkbench.announcement.recoveryComplete");
+  }
   if (run?.state !== "succeeded") return undefined;
   const checks = state.run.status === "ready" ? run.latestChecks : undefined;
   return joinedAnnouncements([
@@ -169,7 +172,7 @@ export function runStateFact(
   if (pending !== undefined) return pending;
   const name = state.run.value?.state ?? "idle";
   if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
-  return settledCheckLabel(state, t) ?? runStateLabel(name, t);
+  return settledRunLabel(state, t) ?? runStateLabel(name, t);
 }
 
 // What the person is waiting for when the run's own state does not say it yet. A start waits for
@@ -222,7 +225,7 @@ function runAnnouncement(
   }
   // #3907 (owner: less is more): the run's state is the status; its internal revision counter told
   // the human nothing they could act on.
-  return settledCheckLabel(state, t) ?? runStateLabel(snapshot.state, t);
+  return settledRunLabel(state, t) ?? runStateLabel(snapshot.state, t);
 }
 
 function setupKey(status: CodingWorkbenchResourceStatus): CodingWorkbenchMessageKey | undefined {
@@ -297,7 +300,7 @@ function startMemoryAnnouncement(
 /**
  * What the run itself is doing, for the live run status region: its state, its phase
  * when that is one the operator must hear (`runPhaseIsAnnounced`: a model gateway that is being
- * retried), a completed recovery acknowledgement and an active research grant, then — only when
+ * retried) and an active research grant, then — only when
  * there are any — the readiness facts that need attention (`readinessAttentionFacts`). #3873 live
  * review: the region used to open with all the readiness facts, so a reader heard "Model source
  * ready. …" before learning whether the run was still working; the healthy facts now live in the
@@ -314,16 +317,10 @@ export function runStatusAnnouncement(
   awaits: CodingWorkbenchAwaitedDecision = NO_AWAITED_DECISION,
   setupStep: ModelSetupStep | null = null,
 ): string {
-  const snapshot = state.run.value;
-  const recovery =
-    snapshot?.state === "recovery-required" && snapshot.recoveryAcknowledged === true
-      ? t("codingWorkbench.announcement.recoveryComplete")
-      : "";
   return joinedAnnouncements([
     runAnnouncement(state, t, awaits),
     startMemoryAnnouncement(state, t),
     phaseAnnouncement(phase, t),
-    recovery,
     researchAnnouncement(researchGrant, t),
     readinessAttentionFacts(state, t, setupStep),
   ]);

@@ -16,23 +16,39 @@ type Snapshot = readonly UnguardedProcessEntry[] | undefined;
 const MAX_BYTES = 16 * 1024 * 1024;
 const QUERY_MS = 30_000;
 
-// Windows PowerShell 5.1 executes redirected -Command - input one statement at a time.
-// The server alone writes this fixed line. Only the host and its sequence survive the request.
-// Get-WmiObject returns raw DMTF creation times without invoking any methods on Windows.
-const QUERY =
-  [
+// Windows PowerShell 5.1 streams plain requests through $input. Only the fixed
+// program is executable. WMI returns DMTF timestamps without any method calls.
+const BOOT_QUERY =
+  "try { $boot = (Get-WmiObject -Class Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime } " +
+  "catch { $boot = $null }";
+
+function processQuery(withBoot: boolean): string {
+  const commands = [
     "$ErrorActionPreference = 'Stop'",
     "$global:keikoSnapshotSequence = 1 + $global:keikoSnapshotSequence",
+    ...(withBoot
+      ? [
+          "$prefix = ''",
+          "if ($global:keikoSnapshotSequence -eq 1) { " +
+            BOOT_QUERY +
+            '; $prefix = "boot $boot|" }',
+        ]
+      : []),
     "try { $rows = @(Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate) } catch { " +
       "if ($_.FullyQualifiedErrorId -eq 'GetWMIManagementException,Microsoft.PowerShell.Commands.GetWmiObjectCommand' -and $_.Exception.ErrorCode -eq 'AccessDenied') " +
       '{ Write-Output "denied $global:keikoSnapshotSequence"; exit 5 }; throw }',
     '$tag = "$global:keikoSnapshotSequence $($rows.Count)"',
     '$lines = foreach ($row in $rows) { "$($row.ProcessId) $($row.ParentProcessId) $($row.CreationDate)" }',
-    'Write-Output ("snapshot $tag|" + ($lines -join "|") + "|done $tag")',
+    withBoot
+      ? 'Write-Output ($prefix + "snapshot $tag|" + ($lines -join "|") + "|done $tag")'
+      : 'Write-Output ("snapshot $tag|" + ($lines -join "|") + "|done $tag")',
+    ...(withBoot ? ["$boot = $null"] : []),
     "$lines = $rows = $row = $tag = $null",
-  ].join("; ") + "\n";
+  ].join("; ");
+  return "$input | ForEach-Object { if ($_ -ne 'snapshot') { exit 6 }; " + commands + " }";
+}
 
-function startReader(): ChildProcessWithoutNullStreams {
+function startReader(withBoot: boolean): ChildProcessWithoutNullStreams {
   const root = resolveWindowsSystemDirectory();
   // Resolver and path validation errors are never policy denials from process creation.
   const executable = resolveWindowsPowerShellExecutable();
@@ -40,7 +56,15 @@ function startReader(): ChildProcessWithoutNullStreams {
   try {
     child = spawn(
       executable,
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", "-"],
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-OutputFormat",
+        "Text",
+        "-Command",
+        processQuery(withBoot),
+      ],
       {
         cwd: root,
         env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
@@ -108,7 +132,7 @@ function wmiFileTime(value: string): string | undefined {
   return String(BigInt(utc - FILETIME_EPOCH_MS) * 10_000n + BigInt(value.slice(15, 21)) * 10n);
 }
 
-function decimalFileTime(value: string): string | undefined {
+export function decimalFileTime(value: string): string | undefined {
   return /^(0|[1-9]\d{0,18})$/u.test(value) && BigInt(value) <= 0x7fffffffffffffffn
     ? value
     : undefined;
@@ -181,6 +205,13 @@ export class WindowsProcessTable {
   private stopped = false;
   private released = false;
   private denied = false;
+  private boot: string | undefined;
+
+  public constructor(private readonly includeBootTime = false) {}
+
+  public get bootTime(): string | undefined {
+    return this.boot;
+  }
 
   public get policyRefused(): boolean {
     return this.denied && this.child === undefined;
@@ -220,8 +251,9 @@ export class WindowsProcessTable {
           chunks: [],
           size: 0,
         };
-        if (final) child.stdin.end(QUERY);
-        else child.stdin.write(QUERY);
+        const query = "snapshot\n";
+        if (final) child.stdin.end(query);
+        else child.stdin.write(query);
       });
       return rows;
     } catch (error) {
@@ -234,7 +266,7 @@ export class WindowsProcessTable {
   }
 
   private launch(): ChildProcessWithoutNullStreams {
-    const child = startReader();
+    const child = startReader(this.includeBootTime);
     const fail = (): void => {
       this.stop();
     };
@@ -298,9 +330,24 @@ export class WindowsProcessTable {
       if (!request.final) this.child?.stdin.end();
       return;
     }
-    request.rows = decodeFrame(frame, this.sequence, this.child?.pid);
+    request.rows = this.snapshot(frame);
     if (request.rows === undefined) this.stop();
     else if (!request.final) this.finish(request.rows);
+  }
+
+  // A reader cannot span boots. The first fixed command supplies the boot time when
+  // WMI permits it. The normal owner, reader, sequence and count checks still apply.
+  private snapshot(frame: Buffer): Snapshot {
+    if (!this.includeBootTime || this.sequence !== 1)
+      return decodeFrame(frame, this.sequence, this.child?.pid);
+    const separator = frame.indexOf("|");
+    if (separator < 5 || frame.toString("latin1", 0, 5) !== "boot ") return undefined;
+    const raw = frame.toString("latin1", 5, separator);
+    const boot = wmiFileTime(raw);
+    if (raw !== "" && boot === undefined) return undefined;
+    const rows = decodeFrame(frame.subarray(separator + 1), this.sequence, this.child?.pid);
+    if (rows !== undefined) this.boot = boot;
+    return rows;
   }
 
   private finish(rows: Snapshot): void {
