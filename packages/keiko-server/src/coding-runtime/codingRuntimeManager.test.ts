@@ -2125,6 +2125,39 @@ describe("coding runtime manager", () => {
     );
   });
 
+  it("reaps the launched tree when recording its process protection fails", async () => {
+    const fixture = createManagedFixture();
+    const harness = reapingSpawnHarness();
+    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+    const manager = createTestCodingRuntimeManager({
+      supervisor: testAsyncSupervisor(
+        harness.spawn,
+        () => Promise.resolve(),
+        testWindowsStartupSandbox,
+        true,
+      ),
+      processEnv: {},
+      diagnostics,
+    });
+    const result = await manager.start({
+      ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      onProcessGuardUnavailable: (): never => {
+        throw new Error("private marker failure");
+      },
+    });
+    expect(result).toMatchObject({ ok: false, failureCode: "runtime-egress-unenforceable" });
+    expect(harness.children[0]?.kills).toEqual(["SIGTERM"]);
+    expect(manager.health()).toEqual({ status: "stopped" });
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        correlationId: "run-1988",
+        operation: "coding-runtime.readiness.failed",
+        code: "sandbox-attestation-observer",
+      }),
+    );
+    expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("private marker failure");
+  });
+
   it("reaps the sandbox tree when attestation evidence cannot be recorded", async () => {
     const fixture = createManagedFixture();
     const harness = reapingSpawnHarness();
@@ -5630,15 +5663,18 @@ describe("coding runtime manager", () => {
         },
       });
 
+      const onProcessGuardUnavailable = vi.fn();
       await expect(
-        manager.start(
-          launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
-        ),
+        manager.start({
+          ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+          onProcessGuardUnavailable,
+        }),
       ).resolves.toEqual({
         ok: false,
         failureCode: "runtime-path-lookup-denied",
         retryable: false,
       });
+      expect(onProcessGuardUnavailable.mock.calls).toEqual(tracking ? [[true]] : []);
       expect(diagnostics.record).toHaveBeenCalledWith(
         expect.objectContaining({
           correlationId: "run-1988",

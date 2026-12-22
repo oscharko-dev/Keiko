@@ -228,6 +228,8 @@ export interface CodingRuntimeLaunchRequest {
   readonly signal?: AbortSignal | undefined;
   readonly startupAuthority?: CodingRuntimeAdmissionAuthority | undefined;
   readonly startupObservation?: CodingRuntimeStartupObservation | undefined;
+  /** Record actual protection on the owned tree before startup can be interrupted. */
+  readonly onProcessGuardUnavailable?: ((windowsProcessTracking?: true) => void) | undefined;
   readonly confinement?: RuntimeQualificationIdentity | undefined;
 }
 
@@ -1484,7 +1486,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const startupPaths =
       launched.sandboxAttestation.platform === "win32" ? windowsStartupPaths(launch) : undefined;
     this.attachRuntime(active, startupPaths);
-    if (!observeSandboxAttestation(this.deps, request.runId, launched.sandboxAttestation)) {
+    if (!observeSandboxAttestation(this.deps, request, launched)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
     if (this.deps.supervisor.spawnOwnedTreeAsync !== undefined) {
@@ -1705,7 +1707,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const active = createActiveRuntime(request, launched.tree, this.deps, undefined, adapter);
     this.active = active;
     this.attachRuntime(active);
-    if (!observeSandboxAttestation(this.deps, request.runId, launched.sandboxAttestation)) {
+    if (!observeSandboxAttestation(this.deps, request, launched)) {
       return await this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
     return await this.attachCodexRuntime(request, active, adapter, deadline);
@@ -3505,11 +3507,16 @@ function refusedLaunchFailure(active: ActiveRuntime, observed: FailureResult): F
 
 function observeSandboxAttestation(
   deps: Pick<NormalizedCodingRuntimeManagerDeps, "diagnostics" | "now" | "onSandboxAttestation">,
-  runId: string,
-  attestation: RuntimeSandboxObservation,
+  request: CodingRuntimeLaunchRequest,
+  launched: Extract<RuntimeSupervisorSpawnResult, { ok: true }>,
 ): boolean {
+  const { runId } = request;
+  const { sandboxAttestation } = launched;
   try {
-    deps.onSandboxAttestation?.(runId, attestation);
+    if (sandboxAttestation.backend === "windows-process-tree")
+      request.onProcessGuardUnavailable?.(true);
+    else if (launched.processGuardUnavailable === true) request.onProcessGuardUnavailable?.();
+    deps.onSandboxAttestation?.(runId, sandboxAttestation);
     return true;
   } catch (error) {
     emitSandboxAttestationFailureDiagnostic(deps.diagnostics, runId, error, deps.now);

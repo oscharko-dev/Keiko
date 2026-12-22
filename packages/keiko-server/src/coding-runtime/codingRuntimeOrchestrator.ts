@@ -7055,9 +7055,16 @@ export class CodingRuntimeOrchestrator {
     const startupAuthority = this.startAuthority;
     if (startupAuthority?.isCurrent() === false)
       return this.failMintedStart(runId, "authority-resolution-failed");
+    let guardRecorded = false;
+    const onProcessGuardUnavailable = (windowsProcessTracking?: true): void => {
+      if (guardRecorded) return;
+      this.deps.snapshots.recordProcessGuardUnavailable?.(runId, windowsProcessTracking);
+      guardRecorded = true;
+    };
     try {
       const result = await this.deps.manager.start({
         ...launch,
+        onProcessGuardUnavailable,
         runId,
         workspaceRoot: active.binding.activeRoot,
         requestedMode: request.requestedMode,
@@ -7065,6 +7072,9 @@ export class CodingRuntimeOrchestrator {
         startupObservation: this.startupObservation(request.requestId),
         startupAuthority,
       });
+      // A host may report protection only on readiness, even when Stop has already won.
+      if (result.ok && result.runId === runId && result.processGuardUnavailable === true)
+        onProcessGuardUnavailable(result.windowsProcessTracking);
       return await this.finishManagedRuntimeStart(runId, result, signal);
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "manager-exception", error);
@@ -7089,8 +7099,6 @@ export class CodingRuntimeOrchestrator {
       return this.transitionActive("recovery-required", "recovery-required");
     }
     if (!result.ok) return this.settleManagerStartRefusal(runId, result);
-    if (result.processGuardUnavailable === true)
-      this.deps.snapshots.recordProcessGuardUnavailable?.(runId, result.windowsProcessTracking);
     return undefined;
   }
 

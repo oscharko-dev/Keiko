@@ -1490,6 +1490,59 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.orchestrator.snapshot().windowsProcessTracking).toBe(true);
   });
 
+  it("persists Windows tracking before the handshake and through recovery", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    const pending = deferredRuntimeStart(f);
+    const started = f.orchestrator.start(start);
+    await vi.waitFor(() => {
+      expect(f.manager.start).toHaveBeenCalledTimes(1);
+    });
+    const marker = { processGuardUnavailable: true, windowsProcessTracking: true };
+    expect(f.orchestrator.snapshot().processGuardUnavailable).toBeUndefined();
+    f.manager.start.mock.calls[0]?.[0].onProcessGuardUnavailable?.(true);
+    const during = createCodingRuntimeSnapshotStore(db).get("run-1");
+    pending.resolve({ ok: false, failureCode: "runtime-reap-unproven", retryable: false });
+    expect(successfulSnapshot(await started)).toMatchObject({
+      state: "recovery-required",
+      ...marker,
+    });
+    expect(during).toMatchObject({ state: "starting", ...marker });
+    expect(createCodingRuntimeSnapshotStore(db).get("run-1")).toMatchObject(marker);
+    expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each(["run-1", "run-foreign"])(
+    "keeps only a matching late protection report after Stop (%s)",
+    async (runId) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+      const pending = deferredRuntimeStart(f);
+      const started = f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(f.manager.start).toHaveBeenCalledTimes(1);
+      });
+      await f.orchestrator.stop("run-1", { requestId: "run-1" });
+      pending.resolve({
+        ok: true,
+        runId,
+        status: "ready",
+        processGuardUnavailable: true,
+        windowsProcessTracking: true,
+      });
+      const late = successfulSnapshot(await started);
+      const expected = runId === "run-1" ? true : undefined;
+      expect(late.state).toBe("cancelled");
+      expect(late.processGuardUnavailable).toBe(expected);
+      expect(late.windowsProcessTracking).toBe(expected);
+      const row = createCodingRuntimeSnapshotStore(db).get("run-1");
+      expect(row?.windowsProcessTracking).toBe(expected);
+      expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+    },
+  );
+
   it("records the manager's process protection result in the run ledger and Workbench snapshot", async () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);

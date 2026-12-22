@@ -1471,6 +1471,9 @@ their independent requirements.
 An operating-system refusal can arrive at the probe or the actual process creation, by throw
 or asynchronous error. Before a fallback launch the server rechecks admission and the same
 gateway and workspace binding. The plain child uses the host network policy and governed tools.
+The runtime records the actual process protection in the run ledger as soon as it owns the
+tree. A failed handshake or an interrupted start retains the notice on the recovered run.
+A Start refused before launch adds no notice.
 Proof of tree cleanup requires the spawned root's exit, a readable final table, absence of the root
 identity and absence of known descendants, including descendants first observed in that table.
 A tree-wide stop requires a fresh matching root identity. Otherwise Keiko can stop only the
