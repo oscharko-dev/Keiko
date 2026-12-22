@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
-import { access, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -354,6 +354,34 @@ async function reservePort(): Promise<number> {
   const reservation = await listenEphemeral();
   await close(reservation.server);
   return reservation.port;
+}
+
+/**
+ * A loopback port that refuses connections for the whole proof. A port the kernel handed out and got
+ * back can go to any other process, whose answer then looks like a gateway that was reachable. The
+ * kernel never hands out a port below its automatic range, for a listener or as a source port.
+ */
+async function refusingPort(): Promise<number> {
+  const range = await readFile("/proc/sys/net/ipv4/ip_local_port_range", "utf8");
+  const firstAutomatic = Number(range.trim().split(/\s+/u)[0]);
+  for (let port = firstAutomatic - 1; port >= 1024; port -= 1) {
+    if (await canListen(port)) return port;
+  }
+  throw new Error("refusing-port-unavailable");
+}
+
+async function canListen(port: number): Promise<boolean> {
+  const server = createServer();
+  const listening = await new Promise<boolean>((resolve) => {
+    server.once("error", () => {
+      resolve(false);
+    });
+    server.listen(port, "127.0.0.1", () => {
+      resolve(true);
+    });
+  });
+  if (listening) await close(server);
+  return listening;
 }
 
 async function waitForPath(path: string): Promise<void> {
@@ -808,7 +836,7 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
         );
         expect((await runChild(crossRun.command, crossRun.args, env)).stdout).toBe("BLOCKED");
 
-        const unavailablePort = await reservePort();
+        const unavailablePort = await refusingPort();
         const unavailableGateway = requireWrapped(
           planIsolatedRun(plan(unavailablePort, unavailablePort), availability, "linux"),
         );
@@ -818,10 +846,13 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
           env,
           true,
         );
-        expect(unavailableResult.status).toBe(1);
-        expect(unavailableResult.launcherDiagnostics).toBe(
+        // The message carries what the probe saw, so a failure names its own cause.
+        const seen = JSON.stringify(unavailableResult);
+        expect(unavailableResult.status, seen).toBe(1);
+        expect(unavailableResult.launcherDiagnostics, seen).toBe(
           "keiko-linux-gateway:error:host-relay-failed",
         );
+        expect(["", "BLOCKED"], seen).toContain(unavailableResult.stdout);
 
         const readyPath = join(launcherTemp, "first-ready");
         const releasePath = join(launcherTemp, "first-release");
