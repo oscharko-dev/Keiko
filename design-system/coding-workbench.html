@@ -484,6 +484,31 @@
           that Keiko restored. Only ask for a decision on an actual pending review.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch">
+          An earlier edit can leave a hidden file that Keiko may not remove yet. The read or edit it
+          holds up keeps the amber “Blocked by Keiko” label, because the person can act now. The row
+          names the hidden file, its folder and what to do, and never claims that another program
+          has the file open:
+        </p>
+        <ul style="color: var(--fg-muted); max-width: 66ch">
+          <li lang="en">
+            “Keiko changed no files. An earlier edit left the hidden file {name} in the folder
+            {folder}, and Keiko can’t remove it yet. Close other programs that use this folder, then
+            ask Keiko to try again. If this comes back, move the hidden file out of the folder.
+            Don’t delete it: it can hold an earlier version of your file.”
+          </li>
+          <li lang="de">
+            „Keiko hat keine Datei geändert. Eine frühere Änderung hat die versteckte Datei {name}
+            im Ordner {folder} hinterlassen, und Keiko kann sie noch nicht entfernen. Schließe
+            andere Programme, die diesen Ordner verwenden, und bitte Keiko dann um einen neuen
+            Versuch. Kommt die Meldung wieder, verschiebe die versteckte Datei aus dem Ordner.
+            Lösche sie nicht, denn sie kann eine frühere Fassung deiner Datei enthalten.“
+          </li>
+        </ul>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          A blocked read starts with “Keiko didn’t read the file.” / „Keiko hat die Datei nicht
+          gelesen.“ At the top level the place is “the project folder” / „im Projektordner“.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
           When a run ends, each window that still showed its approval, file change or build-file
           trust request replaces the controls with a calm message saying that the request expired. A
           cancelled or timed-out edit also suggests checking the files. A completed decision closes
