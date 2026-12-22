@@ -20,11 +20,13 @@ const MACOS = { processGuardUnavailable: true } as const;
 /** One running Keiko, as every page sees it over HTTP: it remembers the close until `restart`. */
 const keiko = {
   closed: false,
+  start: 1,
   failing: false,
   requests: [] as string[],
   hold: undefined as Promise<void> | undefined,
   restart(): void {
     this.closed = false;
+    this.start += 1;
   },
 };
 
@@ -36,7 +38,7 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   if (keiko.failing) throw new TypeError("offline");
   // The answer is what the server knew when the request arrived, however late it is delivered.
   if (method === "PUT") keiko.closed = (JSON.parse(String(init?.body)) as { closed: true }).closed;
-  const body = JSON.stringify({ closed: keiko.closed });
+  const body = JSON.stringify({ closed: keiko.closed, start: `start-${String(keiko.start)}` });
   await keiko.hold;
   return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
 }
@@ -76,7 +78,7 @@ async function settled(): Promise<void> {
 
 beforeEach(() => {
   freshPage();
-  Object.assign(keiko, { closed: false, failing: false, requests: [], hold: undefined });
+  Object.assign(keiko, { closed: false, start: 1, failing: false, requests: [], hold: undefined });
   vi.stubGlobal("fetch", vi.fn(serve));
 });
 afterEach(() => {
@@ -181,7 +183,7 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     await waitFor(() => expect(keiko.closed).toBe(true));
     await settled();
     expect(screen.queryByTestId(NOTICE)).toBeNull();
-    expect(keiko.requests).toEqual(["GET", "GET", "PUT"]);
+    expect(keiko.requests.filter((method) => method === "PUT")).toEqual(["PUT"]);
   });
 
   it("stays closed here when the close was lost, and hands it over at the next look", async () => {
@@ -196,6 +198,65 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     fireEvent.focus(window);
     await waitFor(() => expect(keiko.closed).toBe(true));
     expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("does not carry a lost close into the next start of Keiko", async () => {
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    keiko.failing = true;
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalledTimes(1));
+    keiko.failing = false;
+    keiko.restart();
+    await settled();
+    fireEvent.focus(window);
+    expect(await screen.findByTestId(NOTICE)).toBeVisible();
+    expect(keiko.closed).toBe(false);
+  });
+
+  it("keeps following the server in one Workbench after another one has left", async () => {
+    const { rerender } = render(
+      <>
+        {status(WINDOWS)}
+        {status({ ...WINDOWS, runId: "run-2" })}
+      </>,
+    );
+    expect(await screen.findAllByTestId(NOTICE)).toHaveLength(2);
+    rerender(<>{status(WINDOWS)}</>);
+    await settled();
+    keiko.closed = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByTestId(NOTICE)).toBeNull());
+  });
+
+  it("never flashes for the next run when it was closed elsewhere in between", async () => {
+    const { rerender } = render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    rerender(status({ runId: "run-2" }));
+    keiko.closed = true;
+    rerender(status({ ...WINDOWS, runId: "run-3" }));
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("hands the focus to the details when another tab closes the notice", async () => {
+    render(status(WINDOWS));
+    const notice = await screen.findByTestId(NOTICE);
+    within(notice).getByRole("link").focus();
+    keiko.closed = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.getByText("Readiness details")).toHaveFocus());
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("leaves the focus alone when it was not in the notice", async () => {
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    keiko.closed = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByTestId(NOTICE)).toBeNull());
+    expect(document.body).toHaveFocus();
   });
 
   it("shows the fact when the server's answer is lost", async () => {

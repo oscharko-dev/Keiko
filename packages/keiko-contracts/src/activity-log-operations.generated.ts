@@ -52702,7 +52702,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     causal: "correlation",
     lifecycle: "state",
     analyzerProjection: "timeline",
-    failureClasses: ["runtime-process-guard-unavailable"],
+    failureClasses: ["runtime-confinement-unavailable", "runtime-process-guard-unavailable"],
     proofIds: ["runtime.process-guard.notice-closed.line"],
     releaseImpact: "patch",
   },

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useId, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
 import {
@@ -52,17 +52,30 @@ function ProtectionLink({
   );
 }
 
-/** The notice itself. The caller decides when it shows and where the focus goes on close. */
+/** The notice itself. The caller decides when it shows. */
 export function CodingWorkbenchProtectionNotice({
   protection,
+  focusAfter,
   onClose,
 }: {
   readonly protection: RunProtection;
+  /** Takes the focus over when the notice leaves with it: closed here or in another tab. */
+  readonly focusAfter: RefObject<HTMLElement | null>;
   readonly onClose: () => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const id = useId();
+  useLayoutEffect(
+    () => () => {
+      // Runs just before the notice is taken off the page, while the focus is still inside it.
+      if (document.getElementById(id)?.contains(document.activeElement) === true)
+        focusAfter.current?.focus();
+    },
+    [id, focusAfter],
+  );
   return (
     <InlineMessage
+      id={id}
       tone="info"
       compact
       announce

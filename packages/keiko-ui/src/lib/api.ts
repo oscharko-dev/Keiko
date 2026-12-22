@@ -979,10 +979,18 @@ export async function saveCodingModelChoice(modelId: string): Promise<void> {
 
 const PROTECTION_NOTICE_PATH = "/api/coding-workbench/protection-notice";
 
-/** Whether the notice about a run without its process guard was closed since Keiko started (#4931). */
-export async function fetchProtectionNoticeClosed(): Promise<boolean> {
-  const body = await fetchJson<{ readonly closed: unknown }>(PROTECTION_NOTICE_PATH);
-  return body.closed === true;
+/**
+ * Whether the notice about a run without its process guard was closed since Keiko started, and which
+ * program start that answer belongs to (#4931).
+ */
+export async function fetchProtectionNotice(): Promise<{
+  readonly closed: boolean;
+  readonly start: string;
+}> {
+  const body = await fetchJson<{ readonly closed: unknown; readonly start: unknown }>(
+    PROTECTION_NOTICE_PATH,
+  );
+  return { closed: body.closed === true, start: String(body.start) };
 }
 
 /** Closes that notice for every window, task and browser tab until Keiko is started again (#4931). */

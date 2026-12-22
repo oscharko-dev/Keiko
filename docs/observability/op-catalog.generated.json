@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "eb1a4a2bdefac55e29cb24802d1c4511bed2fd0f35b5a88726f85eeaf6e07622",
+    "catalogDigest": "744f2477c4543a469ead48672e218e04d5e11671b27880f2a740d92e4366e677",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -54702,11 +54702,11 @@
         "causal": "correlation",
         "lifecycle": "state",
         "analyzerProjection": "timeline",
-        "failureClasses": ["runtime-process-guard-unavailable"],
+        "failureClasses": ["runtime-confinement-unavailable", "runtime-process-guard-unavailable"],
         "proofIds": ["runtime.process-guard.notice-closed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/protection-notice.ts:25",
-        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:78"]
+        "registrationSite": "packages/keiko-server/src/protection-notice.ts:26",
+        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:95"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -76637,6 +76637,7 @@
             "editor.verification.windows-step-supervisor",
             "editor.verification.windows-step-toolchain-roots",
             "runtime.confinement.unavailable",
+            "runtime.process-guard.notice-closed",
             "runtime.process-guard.unavailable",
             "runtime.process-guard.unguarded-reap"
           ],
@@ -76651,6 +76652,7 @@
           "editor.verification.windows-step-supervisor",
           "editor.verification.windows-step-toolchain-roots",
           "runtime.confinement.unavailable",
+          "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap"
         ],
@@ -76662,6 +76664,7 @@
           "editor.verification.windows-step-supervisor",
           "editor.verification.windows-step-toolchain-roots",
           "runtime.confinement.unavailable",
+          "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap"
         ],
@@ -76673,6 +76676,7 @@
           "editor.verification.windows-step-supervisor",
           "editor.verification.windows-step-toolchain-roots",
           "runtime.confinement.unavailable",
+          "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap"
         ],
@@ -134196,6 +134200,7 @@
               "editor.verification.windows-step-supervisor",
               "editor.verification.windows-step-toolchain-roots",
               "runtime.confinement.unavailable",
+              "runtime.process-guard.notice-closed",
               "runtime.process-guard.unavailable",
               "runtime.process-guard.unguarded-reap"
             ],
@@ -134229,6 +134234,10 @@
               "mode": "correlation"
             },
             {
+              "op": "runtime.process-guard.notice-closed",
+              "mode": "correlation"
+            },
+            {
               "op": "runtime.process-guard.unavailable",
               "mode": "correlation"
             },
@@ -134245,6 +134254,7 @@
             "editor.verification.windows-step-supervisor",
             "editor.verification.windows-step-toolchain-roots",
             "runtime.confinement.unavailable",
+            "runtime.process-guard.notice-closed",
             "runtime.process-guard.unavailable",
             "runtime.process-guard.unguarded-reap"
           ],
@@ -134504,6 +134514,30 @@
                 "causeChain": false
               },
               "proofIds": ["runtime.confinement.unavailable.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "runtime.process-guard.notice-closed",
+              "owner": "keiko-server",
+              "category": "process",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["runtime.process-guard.notice-closed.line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -151838,7 +151872,7 @@
     {
       "op": "runtime.process-guard.notice-closed",
       "category": "process",
-      "site": "packages/keiko-server/src/protection-notice.ts:28",
+      "site": "packages/keiko-server/src/protection-notice.ts:29",
       "package": "keiko-server"
     },
     {

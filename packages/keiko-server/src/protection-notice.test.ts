@@ -46,14 +46,24 @@ describe("the notice about a run without its process guard (#4931)", () => {
   });
 
   it("shows again after Keiko is started again", async () => {
-    await createProtectionNoticeHandlers().close(put({ closed: true }), DEPS);
-    expect(createProtectionNoticeHandlers().read()).toMatchObject({ body: { closed: false } });
+    const first = createProtectionNoticeHandlers();
+    const closed = await first.close(put({ closed: true }), DEPS);
+    expect(first.read().body).toEqual(closed.body);
+    const next = createProtectionNoticeHandlers().read();
+    expect(next).toMatchObject({ body: { closed: false } });
+    // The page tells the two starts apart, so a late close never counts for the next one.
+    expect((next.body as { start: string }).start).not.toBe(
+      (closed.body as { start: string }).start,
+    );
   });
 
   it("refuses anything but a close and keeps the notice open", async () => {
     const start = createProtectionNoticeHandlers();
-    for (const body of [{}, { closed: false }, { closed: "true" }, [], "{not json"]) {
-      expect((await start.close(put(body), DEPS)).status).toBe(400);
+    const forged = { status: 200, body: { closed: true }, headers: { "x-forged": "1" } };
+    for (const body of [{}, { closed: false }, { closed: "true" }, [], "{not json", forged]) {
+      const refused = await start.close(put(body), DEPS);
+      expect(refused).toMatchObject({ status: 400, body: { error: { code: "BAD_REQUEST" } } });
+      expect(refused.headers).toBeUndefined();
     }
     expect((await start.close(put({ closed: true, pad: "x".repeat(1_000) }), DEPS)).status).toBe(
       413,

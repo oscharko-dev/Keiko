@@ -34,6 +34,14 @@ running those checks. On Windows, Build supports edits and project checks. Plan 
 | Windows                | The supervisor creates a per-run AppContainer and Job Object. If it is missing or blocked at startup, Keiko can run a standard child under the user's account and track observed processes for cleanup.                                                                                                                  | The AppContainer uses Keiko's named-pipe routes. For a standard child the host network policy applies.                                                                | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes)                                   |
 | Linux (community tier) | Linux namespaces through bubblewrap or `unshare`. Without namespace support the runtime does not start.                                                                                                                                                                                                                  | A private network namespace whose only route leads to Keiko's model gateway.                                                                                          | [ADR-0043 D12](adr/ADR-0043-enforced-execution-isolation.md#d12--macos-and-linux-are-product-wired-windows-remains-fail-closed), [ADR-0183](adr/ADR-0183-linux-desktop-community-tier.md) |
 
+When Keiko cannot track every process of a macOS run, the Coding Workbench says so once: “The macOS
+sandbox confines this run”. The Seatbelt limits in the table above still apply. Keiko asks the
+processes it knows to end with the run, but cannot confirm that every one has ended. Nothing is
+required.
+
+Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
+program, outside this confinement, under that person's configuration.
+
 ### Without the Windows sandbox
 
 When a Windows run starts without the supervisor, the Coding Workbench says so once: “This run
@@ -50,9 +58,6 @@ tab until Keiko is started again. The details of the run keep the same words.
   each run, so a rule for the original path alone may not be enough. The
   [troubleshooting page](troubleshooting/windows-npm-coding-workbench.md) shows how to find out why
   it did not start.
-
-Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
-program, outside this confinement, under that person's configuration.
 
 ## Workspace trust-boundary rules
 

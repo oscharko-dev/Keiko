@@ -1700,8 +1700,9 @@ creation after preparation records `spawn-refused`. The lane event carries diges
 the native images actually verified.
 
 `runtime.process-guard.notice-closed` records that a person closed the notice about such a run, under
-the request correlation. Its closed `outcome` is `closed`, or `already-closed` when another window
-or tab was first. The close holds until Keiko is started again; no file keeps it.
+the request correlation. Its closed `outcome` is `closed`, or `already-closed` when the notice was
+closed before, in another window or tab or by a repeated request. The close holds until Keiko is
+started again; no file keeps it.
 
 `runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
 were tracked and how many successfully signalled descendants disappeared from the final table.

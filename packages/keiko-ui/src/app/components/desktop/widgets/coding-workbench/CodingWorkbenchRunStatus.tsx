@@ -323,8 +323,7 @@ function runProtection(
   return run.windowsProcessTracking === true ? "windows" : "macos";
 }
 
-// The notice and the details that keep its words after it is closed. The close button leaves with
-// the notice, so the focus moves to those details first.
+// The notice and the details that keep its words after it is closed.
 function ProtectionAndReadiness({
   state,
   protection,
@@ -343,10 +342,8 @@ function ProtectionAndReadiness({
       {protection !== undefined && notice.open ? (
         <CodingWorkbenchProtectionNotice
           protection={protection}
-          onClose={() => {
-            details.current?.focus();
-            notice.close();
-          }}
+          focusAfter={details}
+          onClose={notice.close}
         />
       ) : null}
       {children}
