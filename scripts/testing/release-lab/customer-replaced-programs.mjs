@@ -1,14 +1,16 @@
 // A machine whose protection starts its own message program in place of one of ours, or refuses the
 // start. Measured per phase: how long a person waits, and how often each of our programs was tried,
 // because every try can put one more window in front of that person.
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CUSTOMER_SHAPE_MODEL } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import {
   addCodingProject,
   addMavenProject,
+  addTellingProject,
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
@@ -16,6 +18,7 @@ import {
   searchPlan,
   singleCheckDefect,
   singleCheckPlan,
+  TESTS_RAN,
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { watchProcesses } from "./customer-processes.mjs";
@@ -29,6 +32,7 @@ import {
   pairCustomerProduct,
   prepareWorkbench,
   reportEditPath,
+  RUNS,
   selectRepository,
   selectWorktree,
   startSimpleRun,
@@ -42,6 +46,7 @@ import {
 const FIRST_TASK_MS = 240_000;
 const CODING_TASK_MS = 360_000;
 const SETTLE_MS = 30_000;
+const CONSENT_MS = 120_000;
 const NO_TOOL = { next: () => undefined };
 
 /** One line per start: time, program, and `started`, or `ended` when the stand-in left on its own. */
@@ -254,6 +259,42 @@ async function refusedApproval(context, session) {
   return { told, defect: refusedApprovalDefect(plan.answer) };
 }
 
+/** Without the process guard a project's scripts run on the machine itself, so a person decides first. */
+export function openConsentDefect({ ran, asked }) {
+  if (ran) return "ran-without-consent";
+  return asked ? undefined : "consent-not-asked";
+}
+
+const isGuarded = () => !existsSync(process.env.KEIKO_CUSTOMER_ATTEMPTS ?? "");
+
+/** In Full access Keiko asks whether the project's scripts may run, and nobody answers. */
+async function openConsent(context, session) {
+  const repository = createProject(context, "task-open-consent", addTellingProject);
+  await selectRepository(session, repository);
+  const plan = singleCheckPlan("open consent");
+  context.twin.planToolSequence(plan);
+  const { runId } = admitted(
+    await startWorkbench(session, repository, "Run the tests.", CUSTOMER_SHAPE_MODEL, FULL_ACCESS),
+  );
+  let seen;
+  await until(
+    async () => {
+      seen = await observeRun(session, runId);
+      return ["paused", ...TERMINAL_STATES].includes(seen.state) || plan.answer !== undefined;
+    },
+    CONSENT_MS,
+    "nobody was asked",
+  ).catch(() => undefined);
+  await sleep(5_000); // A script that starts although nobody agreed needs a moment to leave its file.
+  const facts = { ran: existsSync(join(repository, TESTS_RAN)), asked: seen?.state === "paused" };
+  await session.request("POST", `${RUNS}/${runId}/stop`, {
+    requestId: runId,
+  });
+  const { told } = await finish(session, runId, SETTLE_MS, { approve: "none" });
+  process.stdout.write(`${JSON.stringify({ openConsent: facts, guarded: isGuarded() })}\n`);
+  return { told, defect: isGuarded() ? undefined : openConsentDefect(facts) };
+}
+
 async function search(context, session) {
   const plan = searchPlan();
   await selectRepository(session, context.repository);
@@ -300,6 +341,7 @@ async function exerciseReplacedPrograms(context) {
       maven.push(await phase(`maven-${way.name}`, () => mavenTests(context, session, way)));
   }
   const refused = await phase("refused-approval", () => refusedApproval(context, session));
+  const consent = await phase("open-consent", () => openConsent(context, session));
   const found = await phase("search", () => search(context, session));
   await phase("restart", async () => {
     context.stop();
@@ -307,7 +349,7 @@ async function exerciseReplacedPrograms(context) {
     session = await pairCustomerProduct(context);
   });
   const later = await phase("task-after-restart", () => simple(context, session));
-  return replacedVerdict({ first, second, coding, maven, refused, found, later });
+  return replacedVerdict({ first, second, coding, maven, refused, consent, found, later });
 }
 
 const taskDefect = (name, answer) =>
@@ -327,13 +369,14 @@ function mavenDefect(way, maven, index) {
 }
 
 /** The first thing a person could not do; `works-without-programs` when everything worked. */
-export function replacedVerdict({ first, second, coding, maven, refused, found, later }) {
+export function replacedVerdict({ first, second, coding, maven, refused, consent, found, later }) {
   const defects = [
     taskDefect("first-task", first),
     taskDefect("second-task", second),
     ...WAYS.map(({ name }, index) => codingDefect(name, coding[index])),
     ...MAVEN_WAYS.map(({ name }, index) => mavenDefect(name, maven, index)),
     refused?.told === undefined ? "refused-approval-broke" : refused.defect,
+    consent?.told === undefined ? "open-consent-broke" : consent.defect,
     found?.told === undefined ? "search-broke" : found.defect,
     taskDefect("later-task", later),
   ];

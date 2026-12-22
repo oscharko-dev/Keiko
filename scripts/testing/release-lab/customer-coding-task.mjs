@@ -68,6 +68,17 @@ export function addCodingProject(root) {
   commit(root, ["package.json", "src", "test", "notes"], "Add the synthetic sum");
 }
 
+/** A project whose test script leaves a file behind, so nobody has to believe an answer. */
+export function addTellingProject(root) {
+  addCodingProject(root);
+  const file = join(root, "package.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.scripts.test = `node -e "require('node:fs').writeFileSync('${TESTS_RAN}', '')"`;
+  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  commit(root, ["package.json"], "Let the test script leave a file");
+}
+export const TESTS_RAN = "tests-ran.txt";
+
 /** The same project after the task: its one test passes, so a red answer never comes from it. */
 export function addFinishedProject(root) {
   addCodingProject(root);

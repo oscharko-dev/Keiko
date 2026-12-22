@@ -4,6 +4,7 @@ import { searchDefect, searchPlan } from "../testing/release-lab/customer-coding
 import {
   attemptsIn,
   countByProgram,
+  openConsentDefect,
   refusedApprovalDefect,
   replacedVerdict,
   runtimeChains,
@@ -44,6 +45,7 @@ describe("programs that protection software replaces", () => {
       ...{ first: done, second: done, refused: done, found: done, later: done },
       coding: [coded, coded, coded, coded, coded, coded],
       maven: [done, done],
+      consent: done,
     };
     expect(replacedVerdict(all)).toBe("works-without-programs");
     const failed = { state: "failed", told: "{}" };
@@ -72,6 +74,7 @@ describe("programs that protection software replaces", () => {
       "search-without-the-hit",
     );
     expect(replacedVerdict({ ...all, found: { broke: "x" } })).toBe("search-broke");
+    expect(replacedVerdict({ ...all, consent: undefined })).toBe("open-consent-broke");
     expect(replacedVerdict({ ...all, refused: { broke: "x" } })).toBe("refused-approval-broke");
     expect(replacedVerdict({ ...all, later: { ...done, state: "no-end" } })).toBe(
       "later-task-no-end",
@@ -82,6 +85,12 @@ describe("programs that protection software replaces", () => {
     expect(refusedApprovalDefect(undefined)).toBe("refused-approval-not-measured");
     expect(refusedApprovalDefect({ status: "denied" })).toBeUndefined();
     expect(refusedApprovalDefect({ status: "completed" })).toBe("ran-after-a-refused-approval");
+  });
+
+  it("believes the file a script left, not the question, about an open consent", () => {
+    expect(openConsentDefect({ ran: false, asked: true })).toBeUndefined();
+    expect(openConsentDefect({ ran: true, asked: true })).toBe("ran-without-consent");
+    expect(openConsentDefect({ ran: false, asked: false })).toBe("consent-not-asked");
   });
 
   it("takes an empty search for a text that is there as a defect", () => {
