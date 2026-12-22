@@ -148,9 +148,10 @@ async function stopHalfway(bench, root, project, facts) {
       await holders[0].release();
     });
   } finally {
-    // Also when the run or the restart broke; the first holder has nothing to tell.
-    for (const holder of holders) facts.caught = await holder.release(true);
-    facts.caught &&= holders.length === 2;
+    // Also when the run or the restart broke. Both files have to have been held, or nothing was hindered.
+    const held = [];
+    for (const holder of holders) held.push(await holder.release(true));
+    facts.caught = held.length === 2 && held.every(Boolean);
   }
 }
 

@@ -61,7 +61,7 @@ synthetic data and disposable user state. The workflow retains only closed verdi
 
 ## Measurements
 
-Ten values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
+More values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
 
 - `update` replaces an installed release with the next one while Keiko is stopped, running or
   working, and after npm was ended or lost its network, and once through the update inside the app. It installs published releases only and refuses a
