@@ -366,6 +366,20 @@ describe("coding task import", () => {
       "a message key it never writes",
       exportFile([{ role: "user", text: "x", tool: "bash" } as never]),
     ],
+    [
+      "a version 1 export that names an author",
+      exportFile([{ role: "user", text: "x", taskType: "keiko-continuation" } as never], {
+        schemaVersion: 1,
+      }),
+    ],
+    [
+      "an answer with an automatic author",
+      exportFile([{ role: "assistant", text: "x", taskType: "keiko-continuation" } as never]),
+    ],
+    [
+      "an author it does not know",
+      exportFile([{ role: "user", text: "x", taskType: "somebody-else" } as never]),
+    ],
     ["a transcript without messages", { info: {} }],
     ["a transcript part without text", transcript([transcriptMessage("user", [{ type: "text" }])])],
   ])("refuses %s whole as an invalid document", async (_name, file) => {
@@ -390,7 +404,7 @@ describe("coding task import", () => {
   });
 
   it("still opens version 1 exports and reports their recorded omissions", async () => {
-    const { result } = await imported(
+    const { result, sink } = await imported(
       exportFile([{ role: "user", text: "Earlier version" }], {
         schemaVersion: 1,
         truncated: true,
@@ -401,6 +415,35 @@ describe("coding task import", () => {
       kind: "imported",
       response: { messageCount: 1, omittedMessageCount: 3 },
     });
+    expect(lines(sink).at(-1)).toMatchObject({
+      event: "completed",
+      omittedMessageCount: 3,
+      completeness: "partial",
+      loss: "event-dropped",
+    });
+  });
+
+  it.each([-1, 1.5, "3", null])("reads the recorded omissions %j as none", async (count) => {
+    const { result } = await imported(
+      exportFile([{ role: "user", text: "Kept" }], { omittedMessageCount: count }),
+    );
+    expect(result).toMatchObject({
+      kind: "imported",
+      response: { messageCount: 1, omittedMessageCount: 0 },
+    });
+  });
+
+  it("counts a message that cleaning leaves empty as skipped", async () => {
+    const { result, sink } = await imported(
+      exportFile([
+        { role: "user", text: "\u200b\u202e" },
+        { role: "user", text: "Kept" },
+      ]),
+    );
+    if (result.kind !== "imported") throw new Error("Import failed.");
+    expect(result.response.messageCount).toBe(1);
+    expect(stored(result.response.task.id).map(({ content }) => content)).toEqual(["Kept"]);
+    expect(lines(sink).at(-1)).toMatchObject({ event: "completed", skippedMessageCount: 1 });
   });
 
   it("refuses a file that holds no conversation text", async () => {

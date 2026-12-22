@@ -591,6 +591,16 @@ describe("coding task export request", () => {
     expect(JSON.stringify(sink.events)).not.toContain("alice");
   });
 
+  it("refuses the export when an earlier page can no longer be read", () => {
+    const newest = { ...detail([message(2, "newest")], {}, true), before: "gone" };
+    const { result, sink } = run(
+      {},
+      vi.fn<() => CodingHistoryDetail | undefined>().mockReturnValueOnce(newest),
+    );
+    expect(result).toEqual({ kind: "refused", reason: "failed" });
+    expect(lines(sink).at(-1)).toMatchObject({ event: "refused", reason: "failed" });
+  });
+
   it("still serves the file when no log sink is wired", () => {
     const result = runCodingTaskExport(
       undefined,

@@ -456,8 +456,8 @@ export class CodingRuntimeHistory {
         conversationId: id,
         messageCount: detail.messages.length,
         earlierPage: before !== undefined,
-        // A navigable page is a complete read. Older messages remain available through its cursor.
-        truncated: detail.truncated && detail.before === undefined,
+        // A page is a complete read: the store marks older messages only with the cursor to them.
+        truncated: false,
       });
     return detail;
   }

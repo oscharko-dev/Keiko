@@ -3,6 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  CODING_HISTORY_MESSAGE_MAX_CHARS,
+  codingHistoryChunkEnd,
+  codingHistoryChunkSourceId,
+} from "./codingHistory.js";
 import { createInMemoryUiStore, type UiStore } from "./index.js";
 
 // S03 (#3904): a fork begins a new Coding History task from a copy of the source's conversation
@@ -386,6 +391,72 @@ describe("forking a Coding History task", () => {
       "keiko-continuation",
       "scheduled-continuation",
     ]);
+  });
+
+  it("counts and copies a message stored in chunks as the one message it is", () => {
+    const question = "q".repeat(CODING_HISTORY_MESSAGE_MAX_CHARS + 5);
+    const answer = "a".repeat(2 * CODING_HISTORY_MESSAGE_MAX_CHARS + 7);
+    const source = history().begin({ ...binding(), runId: "run-chunks", intent: "Start" });
+    for (const [sourceId, role, text] of [
+      ["msg_a1", "assistant", "Ready."],
+      ["msg_u2", "user", question],
+      ["msg_a2", "assistant", answer],
+      ["msg_u3", "user", "Last question"],
+    ] as const) {
+      for (let offset = 0; offset < text.length;) {
+        const end = codingHistoryChunkEnd(text, offset);
+        history().append(
+          source.id,
+          "run-chunks",
+          codingHistoryChunkSourceId(sourceId, offset),
+          role,
+          text.slice(offset, end),
+        );
+        offset = end;
+      }
+    }
+    const last = shown(source.id).at(-1);
+    expect(last?.content).toBe("Last question");
+
+    const fork = history().fork({
+      ...binding(),
+      sourceId: source.id,
+      beforeMessageId: last?.id ?? "",
+      runId: "run-fork-chunks",
+      intent: "Another way",
+    });
+
+    expect(fork).toMatchObject({
+      boundary: { kind: "turn", ordinal: 2, userTurnCount: 3 },
+      inheritedCount: 4,
+      sourceCount: 5,
+    });
+    expect(contents(shown(fork.task.id))).toEqual([
+      "Start",
+      "Ready.",
+      question,
+      answer,
+      "Another way",
+    ]);
+  });
+
+  it("does not fork at a message no person wrote", () => {
+    const source = history().begin({ ...binding(), runId: "start", intent: "Human intent" });
+    history().append(source.id, "start", "note-1", "user", "Continue the task", "keiko");
+    history().begin({
+      ...binding(),
+      conversationId: source.id,
+      runId: "wake",
+      intent: "Recheck the outcome",
+      intentKind: "scheduled",
+    });
+    const automatic = shown(source.id).filter(({ taskType }) => taskType !== undefined);
+    expect(automatic).toHaveLength(2);
+    for (const { id } of automatic) {
+      const at = { ...binding(), sourceId: source.id, beforeMessageId: id };
+      expect(history().planFork(at)).toBeUndefined();
+      expect(() => history().fork({ ...at, runId: "run-refused", intent: "x" })).toThrow();
+    }
   });
 
   it("forks a task that has only its intent", () => {

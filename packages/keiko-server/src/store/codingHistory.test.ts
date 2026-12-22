@@ -182,6 +182,33 @@ describe("Coding History on the existing conversation store", () => {
     expect(history.detail(task.id, "b".repeat(64), before)).toBeUndefined();
   });
 
+  it("offers no earlier page when the conversation fills exactly one", () => {
+    const history = codingHistory();
+    const operatorDigest = "a".repeat(64);
+    const task = history.create({
+      projectPath: root,
+      title: "One page",
+      modelId: "test-model",
+      workspaceId: "ws_parser",
+      taskId: "task_parser",
+      branch: "keiko/task/parser",
+      operatorDigest,
+    });
+    history.bindRun(task.id, "run-page");
+    for (let index = 0; index < 200; index += 1) {
+      history.append(task.id, "run-page", `m-${String(index)}`, "user", `note ${String(index)}`);
+    }
+    const whole = history.detail(task.id, operatorDigest);
+    expect(whole).toMatchObject({ truncated: false });
+    expect(whole?.messages).toHaveLength(200);
+    expect(whole?.before).toBeUndefined();
+
+    history.append(task.id, "run-page", "m-200", "user", "note 200");
+    const next = history.detail(task.id, operatorDigest);
+    expect(next?.truncated).toBe(true);
+    expect(next?.before).toBe(next?.messages[0]?.id);
+  });
+
   it("keeps a native message whole when its chunks straddle the history page limit", () => {
     const history = codingHistory();
     const task = history.create({

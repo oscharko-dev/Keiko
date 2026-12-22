@@ -306,7 +306,7 @@ export function parseCodingTaskImport(value: unknown): CodingTaskImportParse {
   return parseTranscript(value);
 }
 
-/** What is stored: the cleaned title and the newest messages, oldest first. */
+/** What is stored: the cleaned title and every message with text, oldest first. */
 export interface CodingTaskImportTask {
   readonly title: string;
   readonly messages: readonly CodingHistoryImportedMessage[];

@@ -456,28 +456,80 @@ function shownRunOf(
   restoration: RestoredConversation | null,
   feed: UseCodingWorkbenchSafeActivityResult["feed"],
   earlierFeeds: UseCodingWorkbenchSafeActivityResult["earlierFeeds"],
+  answers: CodingWorkbenchAnswers | undefined,
   history: readonly ChatMessage[],
 ): ShownRun | undefined {
   const runId = restoration?.feed.runId ?? feed?.runId;
   if (runId === undefined) return undefined;
-  const liveFeeds = [...(earlierFeeds ?? []), ...(feed === null ? [] : [feed])];
-  const carriedMessageIds = carriedLiveMessageIds(liveFeeds, history);
+  const carriedMessageIds = carriedLiveMessageIds(feed, earlierFeeds ?? [], answers, history);
   const restored = restoration?.feed.turns.flatMap(({ messages }) => messages) ?? [];
   for (const message of restored) carriedMessageIds.add(message.messageId);
   return { runId, carriedMessageIds };
 }
 
 function carriedLiveMessageIds(
-  liveFeeds: readonly AvailableCodingSafeActivityFeed[],
+  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  earlierFeeds: readonly AvailableCodingSafeActivityFeed[],
+  answers: CodingWorkbenchAnswers | undefined,
   history: readonly ChatMessage[],
 ): Set<string> {
-  const carried = carriedEarlierMessageKeys(liveFeeds, history);
+  const liveFeeds = feed === null ? earlierFeeds : [...earlierFeeds, feed];
+  const carried = carriedEarlierMessageKeys(liveFeeds, answers, history);
   const carriedMessageIds = new Set<string>();
   for (const message of history) {
     const key = storedFeedKey(message);
     if (key !== undefined && carried.has(key)) carriedMessageIds.add(message.id);
   }
+  const growing = growingAnswerId(feed, answers, history);
+  if (growing !== undefined) carriedMessageIds.add(growing);
   return carriedMessageIds;
+}
+
+/**
+ * The answer still being written when Coding History was read: its stored part is the beginning of
+ * what the timeline shows by now. Only the run's newest stored message can be that answer; any other
+ * match of a beginning would be a different, shorter message.
+ */
+function growingAnswerId(
+  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  answers: CodingWorkbenchAnswers | undefined,
+  history: readonly ChatMessage[],
+): string | undefined {
+  const newest = history.at(-1);
+  if (newest?.role !== "assistant" || feed === null || newest.runId !== feed.runId)
+    return undefined;
+  const stored = stripUnsafeFormatChars(newest.content).trim();
+  if (stored === "") return undefined;
+  return newestAnswerText(feed, answers).startsWith(stored) ? newest.id : undefined;
+}
+
+function newestAnswerText(
+  feed: AvailableCodingSafeActivityFeed,
+  answers: CodingWorkbenchAnswers | undefined,
+): string {
+  const last = feed.turns
+    .flatMap((turn) => turn.messages)
+    .findLast(({ role }) => role === "assistant");
+  if (last === undefined) return "";
+  const carried = segmentText(last);
+  const held = answers?.get(last.messageId)?.text ?? "";
+  return stripUnsafeFormatChars(held.length > carried.length ? held : carried).trim();
+}
+
+function segmentText(message: CodingSafeActivityMessage): string {
+  return message.segments.map((segment) => segment.text).join("");
+}
+
+/** What the timeline shows of a message when it shows all of it, else `undefined`. */
+function wholeShownText(
+  message: CodingSafeActivityMessage,
+  answers: CodingWorkbenchAnswers | undefined,
+): string | undefined {
+  const { fullAnswer } = message;
+  if (fullAnswer === undefined) return message.truncated ? undefined : segmentText(message);
+  const held = answers?.get(message.messageId);
+  if (held === undefined || held.failed || held.truncated || fullAnswer.truncated) return undefined;
+  return held.text.length >= fullAnswer.length ? held.text : undefined;
 }
 
 function countKey(counts: Map<string, number>, key: string): void {
@@ -486,13 +538,14 @@ function countKey(counts: Map<string, number>, key: string): void {
 
 function feedMessageCounts(
   feeds: UseCodingWorkbenchSafeActivityResult["earlierFeeds"],
+  answers: CodingWorkbenchAnswers | undefined,
 ): Map<string, number> {
   const counts = new Map<string, number>();
   for (const feed of feeds ?? []) {
     for (const turn of feed.turns ?? []) {
       for (const message of turn.messages) {
-        const text = message.segments.map((segment) => segment.text).join("");
-        if (text.trim().length > 0 && !message.truncated && message.fullAnswer === undefined)
+        const text = wholeShownText(message, answers);
+        if (text !== undefined && text.trim().length > 0)
           countKey(counts, earlierMessageKey(feed.runId, message.role, text, message.origin));
       }
     }
@@ -515,11 +568,12 @@ function storedMessageCounts(history: readonly ChatMessage[]): Map<string, numbe
 // transcript (a repeat is acceptable, a message shown nowhere is not).
 function carriedEarlierMessageKeys(
   feeds: UseCodingWorkbenchSafeActivityResult["earlierFeeds"],
+  answers: CodingWorkbenchAnswers | undefined,
   history: readonly ChatMessage[],
 ): ReadonlySet<string> {
   const stored = storedMessageCounts(history);
   const keys = new Set<string>();
-  for (const [key, count] of feedMessageCounts(feeds)) {
+  for (const [key, count] of feedMessageCounts(feeds, answers)) {
     if (count >= (stored.get(key) ?? 0)) keys.add(key);
   }
   return keys;
@@ -579,8 +633,15 @@ export function useRestoredRunTimeline(
   );
   useReportedRestoration(restoration);
   const shownRun = useMemo(
-    () => shownRunOf(restoration, activity.feed, activity.earlierFeeds, detail?.messages ?? []),
-    [restoration, activity.feed, activity.earlierFeeds, detail?.messages],
+    () =>
+      shownRunOf(
+        restoration,
+        activity.feed,
+        activity.earlierFeeds,
+        activity.answers,
+        detail?.messages ?? [],
+      ),
+    [restoration, activity.feed, activity.earlierFeeds, activity.answers, detail?.messages],
   );
   const feed = restoration?.feed ?? activity.feed;
   return {

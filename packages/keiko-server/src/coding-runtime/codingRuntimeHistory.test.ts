@@ -146,6 +146,53 @@ describe("long Coding History tasks", () => {
     if (line === undefined) throw new Error("Missing export receipt.");
     expect(formatActivityLogProofLine(line)).not.toContain("Inspect a private source file");
   });
+
+  it("counts every message of the task when the file budget cuts the export", () => {
+    const { history, id } = fixture();
+    const runId = "b98ffdea-fc67-4e81-b1da-c5a987198123";
+    for (let index = 0; index < 205; index += 1) {
+      store.codingHistory?.append(id, runId, `answer-${String(index)}`, "assistant", "Checked.");
+    }
+    const result = history.exportTask(
+      { taskId: id, correlationId: "export-cut", authenticated: true, requestedFormat: "json" },
+      {
+        keikoVersion: "1.6.0",
+        opencodeRuntimePinnedVersion: "1.1.11",
+        redactText: (text) => text,
+        now: () => 0,
+        maxBytes: 5_000,
+      },
+    );
+    if (result.kind !== "exported") throw new Error("Export failed.");
+    const document = JSON.parse(result.response.content) as {
+      readonly omittedMessageCount: number;
+      readonly messageCount: number;
+      readonly messages: readonly { readonly index: number }[];
+    };
+    expect(document.messageCount).toBeGreaterThan(0);
+    expect(document.omittedMessageCount + document.messageCount).toBe(206);
+    expect(document.messages.at(-1)?.index).toBe(206);
+  });
+
+  it("names no source count when the context stops before the earliest page", () => {
+    const { history, id, sink } = fixture();
+    const runId = "b98ffdea-fc67-4e81-b1da-c5a987198123";
+    for (let index = 0; index < 205; index += 1) {
+      store.codingHistory?.append(
+        id,
+        runId,
+        `answer-${String(index)}`,
+        "assistant",
+        "x".repeat(1_000),
+      );
+    }
+    store.codingHistory?.bindRun(id, "context-cut");
+
+    expect(history.initialContext("context-cut")).toContain("Earlier context was truncated");
+    const extra = sink.events.at(-1)?.extra;
+    expect(extra).toMatchObject({ event: "context-restored", truncated: true });
+    expect(extra).not.toHaveProperty("sourceMessageCount");
+  });
 });
 
 function completedFeed(): ReturnType<

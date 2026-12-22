@@ -819,7 +819,6 @@ function repeatedIntentMessageIds(db: DatabaseSync, id: string): ReadonlySet<str
              WHERE earlier.run_id = echo.run_id
                AND earlier.source_id NOT IN ('intent', 'scheduled-intent')
                AND earlier.source_id NOT LIKE 'keiko-note:%'
-               AND earlier.source_id NOT LIKE 'scheduled-note:%'
                AND (prior.timestamp < echoed.timestamp
                     OR (prior.timestamp = echoed.timestamp AND prior.rowid < echoed.rowid))
                AND ((prior.role = 'user' AND prior.content = stored.content)
