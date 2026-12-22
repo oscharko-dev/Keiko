@@ -40,9 +40,12 @@ interface FakeChild {
 type SendCallback = (error: Error | null) => void;
 
 const privateEnvironment = new Map(
-  [LINUX_GATEWAY_DIAGNOSTIC_FD_ENV, "NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE"].map(
-    (name) => [name, process.env[name]] as const,
-  ),
+  [
+    LINUX_GATEWAY_DIAGNOSTIC_FD_ENV,
+    "KEIKO_LINUX_GATEWAY_HOST_PID_NAMESPACE",
+    "NODE_CHANNEL_FD",
+    "NODE_CHANNEL_SERIALIZATION_MODE",
+  ].map((name) => [name, process.env[name]] as const),
 );
 
 function callbackFrom(args: readonly unknown[]): SendCallback | undefined {
