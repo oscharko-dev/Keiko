@@ -3960,6 +3960,68 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     });
   });
 
+  it("drops a failed remotes read that settles after the repository is gone", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    let projects = [REPO_A];
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects })),
+      getRemotes: vi.fn<GitClientSeam["getRemotes"]>(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await waitFor(() => expect(client.getRemotes).toHaveBeenCalled());
+    const signal = vi.mocked(client.getRemotes).mock.calls[0]?.[1]?.signal;
+
+    projects = [];
+    act(() => {
+      notifyProjectRemoved(REPO_A.path);
+    });
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    await act(async () => {
+      fail(new TypeError("Failed to fetch"));
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
+  });
+
+  it.each(["getStatus", "listBranches", "getSummary", "getRemotes"] as const)(
+    "reports a deadline reached in the browser calmly (%s)",
+    async (read) => {
+      const client = makeClient();
+      vi.mocked(client[read]).mockRejectedValueOnce(
+        new DOMException("The operation timed out.", "TimeoutError"),
+      );
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("reports a history deadline reached in the browser calmly and retries it", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    const deadline = new DOMException("The operation timed out.", "TimeoutError");
+    vi.mocked(client.getHistory)
+      .mockRejectedValueOnce(deadline)
+      .mockResolvedValueOnce(makeHistory({ truncated: true }))
+      .mockRejectedValueOnce(deadline);
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(await screen.findByRole("button", { name: /Load more/u }));
+
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("leaves a folder that is not a Git repository to the changes pane", async () => {
     const client = makeClient();
     vi.mocked(client.getRemotes).mockResolvedValueOnce({
