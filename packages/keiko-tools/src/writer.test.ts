@@ -688,7 +688,7 @@ it.each([
   );
 });
 
-it.each(["late save", "second link", "linked root", "swapped folder"])(
+it.each(["late save", "second link", "vacant target", "linked root", "swapped folder"])(
   "names the only copy by its project path after an incomplete rollback (%s)",
   (state) => {
     const { root, info } = editWorkspace();
@@ -709,6 +709,10 @@ it.each(["late save", "second link", "linked root", "swapped folder"])(
       kept = retainedNames(folder)[0] ?? "";
       if (state === "late save") writeFileSync(join(folder, kept), "old\nlate save\n");
       else writeFileSync(target, "outside work\n");
+      if (state === "vacant target") {
+        rmSync(target);
+        io.failLink = true;
+      }
       if (state === "second link") linkSync(join(folder, kept), join(root, "backup.txt"));
       if (state === "swapped folder") {
         renameSync(folder, join(root, "moved"));
