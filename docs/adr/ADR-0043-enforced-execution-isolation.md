@@ -1767,8 +1767,10 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   in the foreground. Keiko continues to observe a silent probe and accepts a valid late reply
   for a later run after rechecking the installed file. A project check leaves both execution
   paths idle while the probe is still pending. Creation and transport errors apply to the
-  current attempt. A definite refusal can be checked again when a Workbench opens. The probe
-  holds its private copy until the child closes. The actual supervisor start has 120 seconds
+  current attempt. The shared probe takes its verdict from stdout and process exit. It drains
+  stderr within the inspection budget and discards the rest without retaining its contents.
+  A definite refusal can be checked again when a Workbench opens. The probe holds its private
+  copy until the child closes. The actual supervisor start has 120 seconds
   for the profile, recovery sweeps, folder grants and launch reply. Stop can interrupt it, and
   an elapsed deadline is never remembered as a refusal.
   - **Confined step Node.js (#4492).** Inside the AppContainer every official Node.js 26.13.1 hangs
