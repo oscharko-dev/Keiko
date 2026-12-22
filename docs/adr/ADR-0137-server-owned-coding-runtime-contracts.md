@@ -444,7 +444,10 @@ generic "verification is not complete" request at the end of a run. Three facts 
   "Run the check now" button (de: "Prüfung nachholen") no longer exist (owner decision 2026-11-28);
   an older stored `no-check-run` row renders the same ordinary failed run with its sentence.
 - A successful turn can include a request for checks that the environment refused. Each
-  verifier's latest validated summary joins that run's in-memory settlement facts. A terminal
+  summary belongs to its verifier, package directory, target and workspace revision. A later
+  edit invalidates earlier evidence, including a check still executing at the time. At settlement
+  Keiko reports at most one current measured summary per verifier. A pass for a different target
+  cannot erase a failed or stale check. The individual cards remain in the history. A terminal
   status read supplies those results to the status line and run information even after a
   stream interruption or event eviction. Without that evidence, including after server
   restart, the line reports only completion. Run details classify the individual events the
@@ -485,6 +488,12 @@ guidance, and fifteen refusals of any kind in the streak (six until the 2026-11-
 settle the run with `edit-retries-exhausted` (`REPAIRABLE_EDIT_REFUSAL_BOUND`). A refusal that meets
 both bounds at once is named by the unrepairable one: three refusals the environment dictated say
 more than fifteen of any kind.
+
+An incomplete rollback requires review after the first occurrence. The editor sends the same
+typed outcome through a reviewed mutation lease as on a direct write. The run invalidates its
+check evidence and stops with `edits-blocked`. A subsequent success cannot reset this condition.
+A pending Undo hold does not delay this stop. Cleanup still requires its own proof.
+
 `EDIT_PREPARE_FAILED` is classified by its cause, not by its code alone: the edit port gives the
 facade the closed step that refused the edit before the editor route saw it and, for a failed
 governed read of a file the edit names, the closed read reason, and the facade reports both beside
@@ -494,7 +503,8 @@ mutation lease that could not be had, and a read that did not answer (not text, 
 unavailable workspace) are conditions no edit the model writes changes. The escalation writes one
 `coding-runtime.run.refusal-escalated` line: `reasonCode` is the latest refusal's closed code;
 `refusalClass`, `consecutiveCount`, `bound` and `failureCode` describe the count that met its bound
-(`unrepairable` at three for `edits-blocked`, `repairable` at six for `edit-retries-exhausted`);
+(`unrepairable` at three for `edits-blocked` or one for incomplete rollback, `repairable`
+at fifteen for `edit-retries-exhausted`);
 `refusalCount` and `unrepairableCount` carry both counts; and `prepareCause` and `readReason` are the
 latest refusal's closed words when it had them. The run then settles through the same path as a
 failed turn, its runtime stopped and its changes kept in the task workspace, and
@@ -3416,6 +3426,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     `history-oversized`, `scratch-session-failed`, `fork-boundary-unresolved` and `fork-failed`.
     A refusal that proves the entry unusable removes it, except `window-shrunk`, which a larger
     window can still take.
+  - **Continuity reads.** A lost socket before the session list or history response starts can
+    repeat one GET per handshake under the original request and launch deadlines. Fork, creation,
+    deletion, cancellation, HTTP errors and response decoding never qualify for replay. Only a
+    measured size violation counts as oversized history. A failed read preserves the transport
+    evidence and leaves the retained source in place.
   - **Evidence.** `coding-runtime.session-continuity` records, per retain, resume, fork and prune, the
     action, the outcome (`retained`, `resumed`, `forked`, `pruned`, `fresh`, `skipped`, `refused`,
     `failed`), the closed reason, byte and message counts and digests of the task and its fork source;

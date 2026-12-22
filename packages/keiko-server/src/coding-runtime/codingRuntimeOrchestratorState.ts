@@ -34,9 +34,16 @@ export interface AuxiliaryEventFacts {
   readonly refusedAgentModelCount?: CodingWorkbenchRuntimeEvent["refusedAgentModelCount"];
 }
 
-/** Projects the forwardable auxiliary facts off an ingested runtime event. */
-export function auxiliaryEventFacts(event: CodingWorkbenchRuntimeEvent): AuxiliaryEventFacts {
-  return forwardedAuxiliaryEventFacts(event);
+/** Keep the admission facts server-side. Only forwardedAuxiliaryEventFacts goes on the wire. */
+export type RuntimeEventFacts = AuxiliaryEventFacts &
+  Pick<CodingWorkbenchRuntimeEvent, "verificationEditRevision" | "verificationTargetDigest">;
+
+export function auxiliaryEventFacts(event: CodingWorkbenchRuntimeEvent): RuntimeEventFacts {
+  return {
+    ...forwardedAuxiliaryEventFacts(event),
+    verificationEditRevision: event.verificationEditRevision,
+    verificationTargetDigest: event.verificationTargetDigest,
+  };
 }
 
 type MutableAuxiliaryEventFacts = {
@@ -68,14 +75,24 @@ function copyDefinedFact(
   if (source[key] !== undefined) Object.assign(target, { [key]: source[key] });
 }
 
+type CheckSummary = NonNullable<AuxiliaryEventFacts["verificationSummary"]>;
+
+interface MeasuredCheck {
+  readonly summary: CheckSummary;
+  readonly editRevision: number | undefined;
+}
+
+// The snapshot has one row per verifier. Keep an actual measured result, preferring a failed
+// step to an incomplete check and either to a pass when distinct targets disagree.
+function checkPriority(summary: CheckSummary): number {
+  if (summary.failedCount > (summary.notRunCount ?? summary.deniedCount ?? 0)) return 2;
+  return summary.status === "passed" && summary.passedCount > 0 ? 0 : 1;
+}
+
 export class CodingRuntimeOrchestratorState {
-  // One run per slot and at most one validated, content-free result per verifier. Browser
-  // event retention and reconnects cannot be the source of a terminal check verdict.
+  // One live run per slot, one measured attempt per target. Historical SSE cards stay independent.
   private checkRunId: string | undefined;
-  private readonly checks = new Map<
-    string,
-    NonNullable<AuxiliaryEventFacts["verificationSummary"]>
-  >();
+  private readonly checks = new Map<string, MeasuredCheck>();
 
   public constructor(
     private readonly deps: {
@@ -90,6 +107,7 @@ export class CodingRuntimeOrchestratorState {
       readonly contextUsage?:
         ((runId: string) => CodingWorkbenchContextUsage | undefined) | undefined;
       readonly settledChecks?: (runId: string) => PublicSnapshot["latestChecks"];
+      readonly summaryIsCurrent?: (runId: string, revision: number | undefined) => boolean;
     },
   ) {}
 
@@ -155,10 +173,44 @@ export class CodingRuntimeOrchestratorState {
     return {};
   }
 
-  public latestChecks(snapshot: CodingRuntimeSnapshot): Pick<PublicSnapshot, "latestChecks"> {
-    if (snapshot.state !== "succeeded" || snapshot.runId !== this.checkRunId || !this.checks.size)
-      return {};
-    return { latestChecks: Object.freeze(Array.from(this.checks.values())) };
+  public takeLatestChecks(snapshot: CodingRuntimeSnapshot): Pick<PublicSnapshot, "latestChecks"> {
+    if (snapshot.runId !== this.checkRunId) return {};
+    const checks = snapshot.state === "succeeded" ? this.currentChecks(snapshot.runId) : [];
+    this.checks.clear();
+    this.checkRunId = undefined;
+    return checks.length === 0 ? {} : { latestChecks: Object.freeze(checks) };
+  }
+
+  private currentChecks(runId: string): CheckSummary[] {
+    const byVerifier = new Map<string, CheckSummary>();
+    const stale = new Set<string>();
+    for (const { summary, editRevision } of this.checks.values()) {
+      const { verifierId } = summary;
+      if (!this.deps.summaryIsCurrent?.(runId, editRevision)) {
+        stale.add(verifierId);
+        continue;
+      }
+      const previous = byVerifier.get(verifierId);
+      if (!previous || checkPriority(summary) >= checkPriority(previous))
+        byVerifier.set(verifierId, summary);
+    }
+    // A pass on one target cannot speak for another target still awaiting a recheck.
+    return [...byVerifier.values()].filter(
+      (summary) => !stale.has(summary.verifierId) || summary.status !== "passed",
+    );
+  }
+
+  private rememberCheck(runId: string, facts: RuntimeEventFacts | undefined): void {
+    const summary = facts?.verificationSummary;
+    if (runId !== this.checkRunId || !summary) this.checks.clear();
+    this.checkRunId = runId;
+    if (!summary) return;
+    const key = `${summary.verifierId}:${facts.verificationTargetDigest ?? ""}`;
+    const editRevision = facts.verificationEditRevision;
+    // A delayed completion must never displace a newer, current check of the same target.
+    if (this.checks.has(key) && !this.deps.summaryIsCurrent?.(runId, editRevision)) return;
+    this.checks.delete(key);
+    this.checks.set(key, { summary: Object.freeze({ ...summary }), editRevision });
   }
 
   public idle(): PublicSnapshot {
@@ -168,7 +220,7 @@ export class CodingRuntimeOrchestratorState {
   public publish(
     snapshot: CodingRuntimeSnapshot,
     eventKind?: CodingWorkbenchRuntimeEvent["kind"],
-    auxiliary?: AuxiliaryEventFacts,
+    auxiliary?: RuntimeEventFacts,
   ): boolean {
     const published = this.deps.eventHub.publish(
       eventKind
@@ -192,10 +244,7 @@ export class CodingRuntimeOrchestratorState {
           },
     ).ok;
     if (eventKind === "verification-summarized") {
-      const summary = published ? auxiliary?.verificationSummary : undefined;
-      if (snapshot.runId !== this.checkRunId || !summary) this.checks.clear();
-      this.checkRunId = snapshot.runId;
-      if (summary) this.checks.set(summary.verifierId, Object.freeze({ ...summary }));
+      this.rememberCheck(snapshot.runId, published ? auxiliary : undefined);
     }
     return published;
   }

@@ -4971,6 +4971,49 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     },
   );
 
+  it("preserves incomplete rollback on a claimed multi-file edit after review", async () => {
+    const arranged = arrangeTwoFiles();
+    await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
+    registerTestAuthority(workspaceRoot);
+    const writes: string[] = [];
+    _setEditorAgentPatchWriterForTests({
+      writeFileUtf8: (_path, content): void => {
+        writes.push(content);
+        if (content !== "A1\n") throw new Error("private write failure");
+      },
+      remove: vi.fn(),
+      rename: vi.fn(),
+      mkdirp: vi.fn(),
+    });
+    const lease = {
+      matches: (): boolean => true,
+      requiresReview: (): boolean => true,
+      claim: vi.fn(() => true),
+      complete: vi.fn(() => true),
+      reject: vi.fn(() => true),
+      discard: vi.fn(() => true),
+    } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
+    const deps = runtimeMutationDeps(lease);
+    const { action } = arranged;
+    expect((await handleEditorAgentActions(context(action), deps)).status).toBe(202);
+    const committed = await postActionResult(
+      action,
+      "succeeded",
+      action.sessionId,
+      undefined,
+      deps,
+    );
+    expect(actionResultStatus(committed.body)).toBe("failed");
+    expect(lease.claim).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual(["A1\n", "B1\n", "A0\n"]);
+    expect(lease.complete).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Object),
+      false,
+      "rollback-incomplete",
+    );
+    expect(JSON.stringify(committed.body)).not.toContain("private write failure");
+  });
+
   it("uses a true runtime mutation claim exactly once immediately before atomic apply", async () => {
     const arranged = arrangeTwoFiles();
     await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);

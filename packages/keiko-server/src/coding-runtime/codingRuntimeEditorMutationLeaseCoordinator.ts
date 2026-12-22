@@ -24,6 +24,7 @@ export interface CodingRuntimeEditorMutationLeasePort {
   readonly complete: (
     request: CodingRuntimeEditorMutationLeaseRequest,
     succeeded: boolean,
+    failure?: "rollback-incomplete",
   ) => boolean;
   /**
    * The human rejected the change in its review, before the commit boundary: the lease settles as
@@ -59,10 +60,18 @@ export interface CodingRuntimeEditorMutationLeaseRegistration {
  *    outstanding.
  */
 export type CodingRuntimeMutationIdleOutcome = "idle-succeeded" | "idle-failed" | "not-idle";
-export type CodingRuntimeMutationOutcome = "succeeded" | "failed" | "cancelled" | "rejected";
+export type CodingRuntimeMutationOutcome = CodingRuntimeMutationCompletion | "cancelled";
 
 // How the editor route ended a mutation: applied, failed, or rejected in its review.
-type CodingRuntimeMutationCompletion = "succeeded" | "failed" | "rejected";
+export type CodingRuntimeMutationCompletion =
+  "succeeded" | "failed" | "rejected" | "rollback-incomplete";
+
+function commitOutcome(
+  succeeded: boolean,
+  failure?: "rollback-incomplete",
+): CodingRuntimeMutationCompletion {
+  return failure ?? (succeeded ? "succeeded" : "failed");
+}
 
 export interface CodingRuntimeEditorMutationLeaseCoordinator {
   readonly lease: CodingRuntimeEditorMutationLeasePort;
@@ -103,8 +112,8 @@ export function createCodingRuntimeEditorMutationLeaseBroker(): CodingRuntimeEdi
     matches: (request): boolean => uniqueMatchingPort(ports, request, disposed) !== undefined,
     requiresReview: (request): boolean | undefined => reviewRequirement(ports, request, disposed),
     claim: (request): boolean => claimMatchingPort(ports, request, disposed),
-    complete: (request, succeeded): boolean =>
-      completeMatchingPort(ports, request, succeeded ? "succeeded" : "failed", disposed),
+    complete: (request, succeeded, failure): boolean =>
+      completeMatchingPort(ports, request, commitOutcome(succeeded, failure), disposed),
     reject: (request): boolean => completeMatchingPort(ports, request, "rejected", disposed),
     discard: (request): boolean => discardMatchingPort(ports, request, disposed),
     attach: (port): (() => void) | undefined => {
@@ -138,6 +147,7 @@ interface IdleWaiter {
 
 interface MutationOutcome {
   latestSucceeded: boolean | undefined;
+  rollbackIncomplete?: boolean;
 }
 
 function reviewRequirement(
@@ -179,9 +189,9 @@ function completeMatchingPort(
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return false;
   try {
-    return completion === "rejected"
-      ? port.reject(request)
-      : port.complete(request, completion === "succeeded");
+    if (completion === "rejected") return port.reject(request);
+    if (completion === "rollback-incomplete") return port.complete(request, false, completion);
+    return port.complete(request, completion === "succeeded");
   } catch {
     return false;
   }
@@ -237,14 +247,15 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
     requiresReview: (request): boolean | undefined =>
       findRecord(records, request, disposed)?.requiresReview,
     claim: (request): boolean => claimRecord(records, idleWaiters, outcome, request, disposed),
-    complete: (request, succeeded): boolean => settle(request, succeeded ? "succeeded" : "failed"),
+    complete: (request, succeeded, failure): boolean =>
+      settle(request, commitOutcome(succeeded, failure)),
     reject: (request): boolean => settle(request, "rejected"),
     discard: (request): boolean => settle(request, "failed"),
   };
   return {
     lease,
     register: (registration): boolean =>
-      registerRecord(records, revokedRuns, registration, disposed),
+      !outcome.rollbackIncomplete && registerRecord(records, revokedRuns, registration, disposed),
     discard: (request): boolean =>
       discardUnclaimedLease(records, idleWaiters, outcome, request, disposed),
     revokeRun: (runId): boolean =>
@@ -311,7 +322,7 @@ function claimRecord(
   if (record === undefined || record.claimed) return false;
   let allowed: boolean;
   try {
-    allowed = record.mutationGuard();
+    allowed = !outcome.rollbackIncomplete && record.mutationGuard();
   } catch {
     allowed = false;
   }
@@ -339,7 +350,10 @@ function completeRecord(
   const settled = settledMutationOutcome(completion, record.claimed);
   // A change the human rejected in its review never reached the tree, so it is no failed mutation
   // of the run: a run whose last edit was rejected must still be able to succeed.
-  if (settled !== "rejected") outcome.latestSucceeded = settled === "succeeded";
+  // An unrelated in-flight success cannot prove that the earlier tree was restored.
+  if (settled === "rollback-incomplete") outcome.rollbackIncomplete = true;
+  if (settled !== "rejected")
+    outcome.latestSucceeded = !outcome.rollbackIncomplete && settled === "succeeded";
   settleMutation(record, settled);
   settleIfIdle(records, idleWaiters, outcome);
   return true;
@@ -351,7 +365,8 @@ function settledMutationOutcome(
   completion: CodingRuntimeMutationCompletion,
   claimed: boolean,
 ): CodingRuntimeMutationOutcome {
-  if (completion === "succeeded") return claimed ? "succeeded" : "failed";
+  if (completion === "succeeded" || completion === "rollback-incomplete")
+    return claimed ? completion : "failed";
   return completion === "rejected" && !claimed ? "rejected" : "failed";
 }
 

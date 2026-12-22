@@ -222,7 +222,12 @@ export function classifyEditRefusal(
   return {
     reasonCode: code,
     ...kind,
-    bound: unrepairable ? UNREPAIRABLE_EDIT_REFUSAL_BOUND : REPAIRABLE_EDIT_REFUSAL_BOUND,
+    bound:
+      code === "EDIT_ROLLBACK_INCOMPLETE"
+        ? 1
+        : unrepairable
+          ? UNREPAIRABLE_EDIT_REFUSAL_BOUND
+          : REPAIRABLE_EDIT_REFUSAL_BOUND,
     failureCode: unrepairable ? "edits-blocked" : "edit-retries-exhausted",
   };
 }
@@ -297,7 +302,11 @@ function escalationFor(
   streak: RefusalStreak,
   cause: EditRefusalCause,
 ): CodingRuntimeRefusalEscalation | undefined {
-  const reached = reachedBound(streak);
+  // Only a completed rollback leaves a known tree on which another attempt is safe.
+  const reached =
+    latest.reasonCode === "EDIT_ROLLBACK_INCOMPLETE"
+      ? { consecutiveCount: 1 }
+      : reachedBound(streak);
   if (reached === undefined) return undefined;
   return {
     ...latest,

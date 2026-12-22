@@ -1818,6 +1818,10 @@ function buildVerificationRunner(
 
 type VerificationRunnerExecute = CodingToolGovernedPorts["verificationRunner"]["execute"];
 
+function verificationRequestDigest(request: Parameters<VerificationRunnerExecute>[0]): string {
+  return codingVerificationTargetDigest(request.verifierId, request.targetPath, request.packageDir);
+}
+
 async function runVerificationCall(
   input: ProductionManagedWorktreeToolInput,
   sequence: { value: number },
@@ -1945,7 +1949,7 @@ function verificationRunnerEntry(
   }
   input.verificationBlocked?.(
     "verification-verifier-unsupported",
-    codingVerificationTargetDigest(request.verifierId, request.targetPath),
+    verificationRequestDigest(request),
   );
   return verificationPortRefusal(input, "verification-verifier-unsupported");
 }
@@ -1966,10 +1970,7 @@ function recordVerificationBlocker(
     case "WORKSPACE_TRUST_REQUIRED":
     case "NO_RUNNABLE_STEPS":
     case "VERIFICATION_RUNNER_UNAVAILABLE":
-      input.verificationBlocked?.(
-        error.code,
-        codingVerificationTargetDigest(request.verifierId, request.targetPath),
-      );
+      input.verificationBlocked?.(error.code, verificationRequestDigest(request));
   }
 }
 
@@ -1982,7 +1983,7 @@ function observeVerificationExecution(
   report: VerificationReport,
   executed: CodingVerificationExecutedObserver | undefined,
 ): void {
-  const target = codingVerificationTargetDigest(request.verifierId, request.targetPath);
+  const target = verificationRequestDigest(request);
   if (verificationRanAStep(report)) {
     executed?.(target);
   } else {
@@ -2937,10 +2938,7 @@ function publishVerification(
     skippedCount: report.counts.skipped,
     failureLocationCount: failure?.locations.length ?? 0,
     failureLocationsTruncated: failure?.truncated ?? false,
-    verificationTargetDigest: codingVerificationTargetDigest(
-      request.verifierId,
-      request.targetPath,
-    ),
+    verificationTargetDigest: verificationRequestDigest(request),
   };
   if (!validateCodingWorkbenchRuntimeEvent(event).ok) {
     throw new Error("runtime-verification-event-invalid");
@@ -3222,12 +3220,18 @@ function publishNativeVerification(
     recordVerificationCredited(input, result.kind, result.creditedBy);
 }
 
-export function codingVerificationTargetDigest(verifierId: string, targetPath?: string): string {
-  return createHash("sha256")
-    .update(verifierId, "utf8")
-    .update("\0", "utf8")
-    .update(targetPath ?? "", "utf8")
-    .digest("hex");
+export function codingVerificationTargetDigest(
+  verifierId: string,
+  targetPath?: string,
+  packageDir?: string,
+): string {
+  // Keep the existing identity for unscoped checks. Encode every component of a package selection
+  // together so a different package's result cannot discharge this target's verification debt.
+  const identity =
+    packageDir === undefined
+      ? `${verifierId}\0${targetPath ?? ""}`
+      : JSON.stringify([verifierId, packageDir, targetPath ?? ""]);
+  return createHash("sha256").update(identity, "utf8").digest("hex");
 }
 
 function verificationStatus(

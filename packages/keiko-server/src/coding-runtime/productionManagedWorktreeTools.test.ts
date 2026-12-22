@@ -1711,6 +1711,48 @@ describe("production managed worktree tools", () => {
     },
   );
 
+  it("binds executed and blocked checks to the verification package directory", async () => {
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const executed = vi.fn();
+    const blocked = vi.fn();
+    const facade = verificationFacade({
+      records: [],
+      events,
+      verificationBlocked: blocked,
+      verificationAdmitted: () => executed,
+      runToReport: ({ packageDir }) =>
+        packageDir === "packages/api"
+          ? Promise.reject(new VerificationRunnerError("NO_RUNNABLE_STEPS", "unavailable"))
+          : Promise.resolve(verificationReport("passed")),
+    });
+    const verify = (id: string, packageDir: string): ReturnType<typeof facade.execute> =>
+      facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: `verification-${id}`,
+          idempotencyKey: `verification-key-${id}`,
+          verifierId: "test",
+          packageDir,
+        }),
+      });
+    await verify("first", "packages/web");
+    await verify("second", "packages/ui");
+    await verify("third", "packages/web");
+    await verify("fourth", "packages/api");
+    const targets = events
+      .filter((event) => event.kind === "verification-summarized")
+      .map((event) => event.verificationTargetDigest);
+    expect(targets).toHaveLength(3);
+    expect(targets[0]).toMatch(/^[a-f0-9]{64}$/u);
+    expect(targets[0]).not.toBe(targets[1]);
+    expect(targets[0]).toBe(targets[2]);
+    expect(executed.mock.calls).toEqual(targets.map((target) => [target]));
+    expect(blocked).toHaveBeenCalledExactlyOnceWith("NO_RUNNABLE_STEPS", expect.any(String));
+    expect(targets).not.toContain(blocked.mock.calls[0]?.[1]);
+    expect(JSON.stringify(events)).not.toContain("packages/");
+  });
+
   it.each(["skipped", "denied", "cancelled"] as const)(
     "keeps an actual %s report blocked without claiming execution",
     async (status) => {

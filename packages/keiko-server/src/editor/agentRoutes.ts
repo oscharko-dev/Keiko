@@ -138,7 +138,10 @@ import {
   handleEditorWorkspaceSearch,
   handleEditorWorkspaceSymbols,
 } from "./workspaceSearchRoutes.js";
-import type { CodingRuntimeEditorMutationLeaseRequest } from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
+import type {
+  CodingRuntimeEditorMutationLeaseRequest,
+  CodingRuntimeMutationCompletion as RuntimeMutationCompletion,
+} from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
 import { recordChangesetByteOrderMarks } from "./changesetByteOrderMarkEvidence.js";
 import {
   changesetLineBreakMarkers,
@@ -146,7 +149,6 @@ import {
 } from "./changesetLineBreakProvenance.js";
 
 // How this route ends a runtime mutation: applied, failed, or rejected in its review.
-type RuntimeMutationCompletion = "succeeded" | "failed" | "rejected";
 import {
   editorAgentAuthorityRegistry,
   editorAgentWorkspaceRootDigest,
@@ -2616,6 +2618,11 @@ function runtimeChangesetRoot(
   };
 }
 
+function runtimeCommitOutcome(result: EditorAgentActionResult): RuntimeMutationCompletion {
+  if (result.status === "succeeded") return "succeeded";
+  return result.message === ROLLBACK_INCOMPLETE_MESSAGE ? "rollback-incomplete" : "failed";
+}
+
 function finishRuntimeChangeset(
   action: EditorAgentAction,
   snapshot: EditorAgentSessionSnapshot | undefined,
@@ -2629,7 +2636,7 @@ function finishRuntimeChangeset(
     action,
     runtimeMutation,
     deps,
-    completion ?? (result.status === "succeeded" ? "succeeded" : "failed"),
+    completion ?? runtimeCommitOutcome(result),
   );
   return finishChangesetResult(
     action,
@@ -2651,6 +2658,8 @@ function completeRuntimeMutation(
   const lease = deps.runtimeMutationLease;
   try {
     if (completion === "rejected") lease.reject(classification.request);
+    else if (completion === "rollback-incomplete")
+      lease.complete(classification.request, false, completion);
     else lease.complete(classification.request, completion === "succeeded");
   } catch (error) {
     emitChangesetDiagnostic(

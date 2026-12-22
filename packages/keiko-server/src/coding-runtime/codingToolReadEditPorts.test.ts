@@ -2017,10 +2017,10 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     },
   );
 
-  // Owner decision 2026-09-26 (ADR-0124 D6): the change review is the only approval an edit asks
-  // for. Its "no" read as an internal mutation failure (EDIT_MUTATION_FAILED, errorKind internal),
-  // and the model was told its edit had failed. The rejection is the human's decision now.
-  it("reports a change rejected in its review as the human's decision", async () => {
+  async function reviewedEdit(
+    settlement: "rejected" | "rollback-incomplete",
+    reasonCode: "CHANGE_REJECTED" | "EDIT_ROLLBACK_INCOMPLETE",
+  ): Promise<ServerLogEvent[]> {
     const liveBinding = { ...admittedBinding, expiresAt: "2099-01-01T00:00:00.000Z" };
     const events: ServerLogEvent[] = [];
     const ports = createCodingToolReadEditPorts({
@@ -2051,7 +2051,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       mutationLeaseCoordinator: {
         register: vi.fn((): boolean => true),
         discard: vi.fn((): boolean => true),
-        waitForMutation: () => Promise.resolve("rejected"),
+        waitForMutation: () => Promise.resolve(settlement),
       },
       activityLog: { write: (event): void => void events.push(event) },
     });
@@ -2062,7 +2062,33 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
         undefined,
         { check: (): true => true, binding: liveBinding },
       ),
-    ).resolves.toEqual({ status: "failed", reasonCode: "CHANGE_REJECTED" });
+    ).resolves.toEqual({ status: "failed", reasonCode });
+    return events;
+  }
+
+  it("reports incomplete rollback after a queued review", async () => {
+    const events = await reviewedEdit("rollback-incomplete", "EDIT_ROLLBACK_INCOMPLETE");
+    expect(events).toMatchObject([
+      {
+        op: "coding-runtime.editor-mutation.settled",
+        level: "warn",
+        errorKind: "internal",
+        extra: { state: "rollback-incomplete" },
+      },
+      {
+        op: "coding-runtime.edit.refused",
+        level: "warn",
+        errorKind: "internal",
+        extra: { reasonCode: "EDIT_ROLLBACK_INCOMPLETE" },
+      },
+    ]);
+  });
+
+  // Owner decision 2026-09-26 (ADR-0124 D6): the change review is the only approval an edit asks
+  // for. Its "no" read as an internal mutation failure (EDIT_MUTATION_FAILED, errorKind internal),
+  // and the model was told its edit had failed. The rejection is the human's decision now.
+  it("reports a change rejected in its review as the human's decision", async () => {
+    const events = await reviewedEdit("rejected", "CHANGE_REJECTED");
     expect(events.map((event) => event.op)).toEqual([
       "coding-runtime.editor-mutation.settled",
       "coding-runtime.edit.refused",

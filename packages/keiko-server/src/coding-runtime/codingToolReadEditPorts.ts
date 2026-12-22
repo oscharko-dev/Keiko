@@ -1129,7 +1129,7 @@ const CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION = defineActivityLogOperat
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["succeeded", "failed", "cancelled", "rejected"],
+      values: ["succeeded", "failed", "cancelled", "rejected", "rollback-incomplete"],
     },
     actionKind: {
       type: "string",
@@ -1884,6 +1884,7 @@ const SETTLED_EDIT_REFUSALS: Readonly<
   rejected: "CHANGE_REJECTED",
   cancelled: "CANCELLED",
   failed: "EDIT_MUTATION_FAILED",
+  "rollback-incomplete": "EDIT_ROLLBACK_INCOMPLETE",
 };
 
 async function completedEdit(

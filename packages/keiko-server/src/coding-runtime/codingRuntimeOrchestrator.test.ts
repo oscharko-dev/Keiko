@@ -13044,6 +13044,187 @@ describe("verification truth at task settlement", () => {
     });
   }
 
+  describe("settled check evidence", () => {
+    const first = codingVerificationTargetDigest("targeted-test", "src/a.test.ts");
+    const second = codingVerificationTargetDigest("targeted-test", "src/b.test.ts");
+
+    async function check(
+      f: ReturnType<typeof fixture>,
+      durationMs: number,
+      target = first,
+      status: "passed" | "failed" = "passed",
+      editRevision = f.orchestrator.verificationRevision("run-1"),
+    ): Promise<void> {
+      const counts = {
+        passedCount: status === "passed" ? 1 : 0,
+        failedCount: status === "failed" ? 1 : 0,
+        skippedCount: 0,
+      };
+      await f.orchestrator.ingest({
+        schemaVersion: "1",
+        eventId: `check-${String(durationMs)}`,
+        runId: "run-1",
+        occurredAt: "2026-01-01T00:00:00.000Z",
+        kind: "verification-summarized",
+        verificationKind: "targeted-test",
+        verificationStatus: status,
+        verificationEditRevision: editRevision,
+        verificationTargetDigest: target,
+        verificationSummary: { verifierId: "targeted-test", status, ...counts, durationMs },
+        ...counts,
+        failureLocationCount: 0,
+        failureLocationsTruncated: false,
+      });
+    }
+
+    async function settle({ f, finish }: Awaited<ReturnType<typeof runningTask>>): Promise<void> {
+      finish();
+      await vi.waitFor(() => {
+        expect(f.orchestrator.status().state).toBe("succeeded");
+      });
+      expect(f.orchestrator.getSnapshot("run-1")?.latestChecks).toEqual(
+        f.orchestrator.status().latestChecks,
+      );
+    }
+
+    it.each(["running", "paused", "stopping"])(
+      "stops on the first incomplete rollback while %s even if the task reports success",
+      async (phase) => {
+        const { f, log, finish } = await runningTask();
+        await check(f, 11);
+        const original = f.orchestrator.verificationRevision("run-1");
+        let invalidated: number | undefined;
+        const rollback = (): void => {
+          f.orchestrator.observeEditOutcome("run-1", {
+            kind: "refused",
+            reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+          });
+          invalidated = f.orchestrator.verificationRevision("run-1");
+        };
+        if (phase === "paused") {
+          await expect(
+            f.orchestrator.pause("run-1", { requestId: "run-1" }),
+          ).resolves.toMatchObject({
+            ok: true,
+          });
+          expect(f.orchestrator.status().state).toBe("paused");
+        }
+        if (phase === "stopping") {
+          f.manager.stop.mockImplementationOnce(() => {
+            rollback();
+            return Promise.resolve({ ok: true, status: "stopped" });
+          });
+        } else {
+          rollback();
+        }
+        finish();
+        await vi.waitFor(() => {
+          expect(f.orchestrator.status().state).toMatch(/^(failed|succeeded|recovery-required)$/u);
+        });
+        expect(f.orchestrator.status()).toMatchObject({
+          state: "failed",
+          failureCode: "edits-blocked",
+        });
+        expect(f.orchestrator.status()).not.toHaveProperty("latestChecks");
+        expect(original).toBe(0);
+        expect(invalidated).toBe(1);
+        expect(f.manager.stop).toHaveBeenCalledOnce();
+        expect(f.taskDispatcher.dispatch).toHaveBeenCalledOnce();
+        expect(
+          log.records.filter((row) => row.op === "coding-runtime.run.refusal-escalated"),
+        ).toHaveLength(1);
+        expect(
+          log.records.find((row) => row.op === "coding-runtime.run.settled")?.extra,
+        ).toMatchObject({
+          failureCode: "edits-blocked",
+          refusalReasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+        });
+      },
+    );
+
+    it.each(["before", "after"])(
+      "retains only the historical card when the old pass arrives %s the edit",
+      async (arrival) => {
+        const run = await runningTask();
+        const { f, log } = run;
+        const revision = f.orchestrator.verificationRevision("run-1");
+        if (arrival === "before") await check(f, 11);
+        f.orchestrator.observeEditOutcome("run-1", { kind: "applied", changedPaths: ["src/a.ts"] });
+        if (arrival === "after") await check(f, 11, first, "passed", revision);
+        await settle(run);
+        const verificationSummary: unknown = expect.objectContaining({
+          status: "passed",
+          durationMs: 11,
+        });
+        expect(f.eventHub.publish).toHaveBeenCalledWith(
+          expect.objectContaining({ eventKind: "verification-summarized", verificationSummary }),
+        );
+        expect(skipLine(log.records)).toMatchObject({ gap: "no-check-run" });
+        expect(f.orchestrator.status()).not.toHaveProperty("latestChecks");
+      },
+    );
+
+    it("keeps the pass across a documentation-only edit", async () => {
+      const run = await runningTask();
+      await check(run.f, 11);
+      run.f.orchestrator.observeEditOutcome("run-1", {
+        kind: "applied",
+        changedPaths: ["README.md"],
+      });
+      await settle(run);
+      expect(run.f.orchestrator.status().latestChecks).toMatchObject([
+        { verifierId: "targeted-test", status: "passed", durationMs: 11 },
+      ]);
+    });
+
+    it("keeps the recheck of the changed code even if an older check finishes last", async () => {
+      const run = await runningTask();
+      const { f } = run;
+      const revision = f.orchestrator.verificationRevision("run-1");
+      await check(f, 11);
+      f.orchestrator.observeEditOutcome("run-1", { kind: "applied", changedPaths: ["src/a.ts"] });
+      await check(f, 12);
+      await check(f, 13, first, "passed", revision);
+      await settle(run);
+      expect(f.orchestrator.status().latestChecks).toMatchObject([
+        { verifierId: "targeted-test", status: "passed", durationMs: 12 },
+      ]);
+    });
+
+    it("never reports a verifier as passed while a different target still owes a recheck", async () => {
+      const run = await runningTask();
+      await check(run.f, 11);
+      run.f.orchestrator.observeEditOutcome("run-1", {
+        kind: "applied",
+        changedPaths: ["src/a.ts"],
+      });
+      await check(run.f, 12, second);
+      await settle(run);
+      expect(run.f.orchestrator.status()).not.toHaveProperty("latestChecks");
+    });
+
+    it("keeps the measured failure when another target of that verifier passes on a read-only run", async () => {
+      const run = await runningTask();
+      await check(run.f, 11, first, "failed");
+      await check(run.f, 12, second);
+      await settle(run);
+      expect(run.f.orchestrator.status().latestChecks).toMatchObject([
+        { verifierId: "targeted-test", status: "failed", durationMs: 11 },
+      ]);
+    });
+
+    it("allows a recheck of the failing target to replace that failure", async () => {
+      const run = await runningTask();
+      await check(run.f, 11, first, "failed");
+      await check(run.f, 12, second);
+      await check(run.f, 13, first);
+      await settle(run);
+      expect(run.f.orchestrator.status().latestChecks).toMatchObject([
+        { verifierId: "targeted-test", status: "passed", durationMs: 13 },
+      ]);
+    });
+  });
+
   it("keeps the latest check per verifier in a completed status after an interrupted stream", async () => {
     const { f, finish } = await runningTask();
     await summarized(f, 1, 0);
@@ -14446,7 +14627,11 @@ describe("post-completion undo window", () => {
   interface HeldRun {
     readonly f: ReturnType<typeof fixture>;
     readonly log: ReturnType<typeof captureActivityLog>;
-    readonly hold: ReturnType<typeof vi.fn>;
+    readonly hold: ReturnType<
+      typeof vi.fn<
+        (id: string, outcome: "succeeded" | "failed") => Promise<{ ok: true; status: "held" }>
+      >
+    >;
     readonly revert: ReturnType<typeof vi.fn>;
     readonly commitRevert: ReturnType<typeof vi.fn<() => Promise<"committed">>>;
     readonly finish: (outcome: "succeeded" | "failed") => void;
@@ -14512,6 +14697,23 @@ describe("post-completion undo window", () => {
       .filter((event) => event.op === "coding-runtime.undo-window")
       .map((event) => event.extra);
   }
+
+  it("stops a pending Undo hold on the first incomplete rollback", async () => {
+    const run = heldRun();
+    await run.f.orchestrator.start(start);
+    run.hold.mockImplementationOnce(() => {
+      run.f.orchestrator.observeEditOutcome("run-1", {
+        kind: "refused",
+        reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      });
+      return Promise.resolve({ ok: true, status: "held" });
+    });
+    run.finish("succeeded");
+    await settled(run, "failed");
+    expect(run.f.orchestrator.status().failureCode).toBe("edits-blocked");
+    expect(run.f.manager.stop).toHaveBeenCalledExactlyOnceWith("run-1", "failed");
+    expect(windowLines(run)).toEqual([]);
+  });
 
   it("holds a succeeded run's runtime instead of stopping it and opens the window", async () => {
     const run = heldRun();

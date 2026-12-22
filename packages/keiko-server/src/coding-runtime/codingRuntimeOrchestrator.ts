@@ -145,7 +145,7 @@ import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import {
   auxiliaryEventFacts,
   CodingRuntimeOrchestratorState,
-  type AuxiliaryEventFacts,
+  type RuntimeEventFacts,
 } from "./codingRuntimeOrchestratorState.js";
 import {
   contentFreeErrorClass,
@@ -1794,6 +1794,14 @@ function withRunAgent(
   return identity?.runId === runId ? { ...identity, agent } : identity;
 }
 
+// The run id becomes `authority.runId` inside the minted Authority Envelope, whose contract
+// admits only content-free evidence-safe labels; a raw UUID's hex segments are rejected there,
+// so the default identity is the approved `run-<decimal>` projection of the UUID's 128 bits.
+function defaultRunId(): string {
+  const decimal = BigInt(`0x${randomUUID().replaceAll("-", "")}`).toString(10);
+  return `run-${decimal}`;
+}
+
 function publicRunIdentity(
   identity: RuntimeRunIdentity | undefined,
   runId: string,
@@ -2700,15 +2708,7 @@ export class CodingRuntimeOrchestrator {
     this.now = deps.now ?? ((): Date => new Date());
     this.settledFacts = deps.settledFacts ?? new Map<string, CodingRuntimeSettledFacts>();
     this.effort = new CodingRuntimeRunEffortLedger(deps.verificationDebt);
-    // The run id becomes `authority.runId` inside the minted Authority Envelope, whose contract
-    // admits only content-free evidence-safe labels; a raw UUID's hex segments are rejected there,
-    // so the default identity is the approved `run-<decimal>` projection of the UUID's 128 bits.
-    this.newRunId =
-      deps.newRunId ??
-      ((): string => {
-        const decimal = BigInt(`0x${randomUUID().replaceAll("-", "")}`).toString(10);
-        return `run-${decimal}`;
-      });
+    this.newRunId = deps.newRunId ?? defaultRunId;
     this.projection = new CodingRuntimeOrchestratorState({
       eventHub: deps.eventHub,
       now: this.now,
@@ -2720,6 +2720,7 @@ export class CodingRuntimeOrchestrator {
         publicRunIdentity(this.runIdentity, runId) ?? this.settledFacts.get(runId)?.identity,
       settledChecks: (runId): PublicSnapshot["latestChecks"] =>
         this.settledFacts.get(runId)?.latestChecks,
+      summaryIsCurrent: (runId, revision): boolean => this.effort.summaryIsCurrent(runId, revision),
       ...(deps.contextUsage ? { contextUsage: deps.contextUsage } : {}),
     });
     this.operations = new CodingRuntimeOperationCoordinator({
@@ -4512,8 +4513,8 @@ export class CodingRuntimeOrchestrator {
   private queueTaskSettlement(runId: string, outcome: CodingRuntimeTaskOutcome): void {
     const generation = this.operations.currentTaskGeneration(runId);
     const settlement = this.serial(() =>
-      // A follow-up dispatched while this settlement waited in the lane replaced the turn that ended.
-      this.operations.currentTaskGeneration(runId) === generation
+      // A follow-up replaces a turn, but cannot undo a failed rollback of the run's workspace.
+      this.operations.currentTaskGeneration(runId) === generation || this.incompleteRollback(runId)
         ? this.settleTask(runId, outcome)
         : Promise.resolve(),
     );
@@ -4578,14 +4579,22 @@ export class CodingRuntimeOrchestrator {
 
   observeEditOutcome(runId: string, outcome: CodingToolEditOutcome): void {
     const current = this.current();
-    if (current?.runId !== runId) return;
-    if (outcome.kind === "applied" && EFFORT_COUNTED_STATES.has(current.state))
-      this.effort.edit(runId, outcome.changedPaths);
-    if (!REFUSAL_COUNTED_STATES.has(current.state)) return;
+    if (current?.runId !== runId || !EFFORT_COUNTED_STATES.has(current.state)) return;
+    if (outcome.kind === "applied") this.effort.edit(runId, outcome.changedPaths);
+    // An admitted mutation can finish while paused. An uncertain workspace needs review even then.
+    const rollback =
+      outcome.kind === "refused" && outcome.reasonCode === "EDIT_ROLLBACK_INCOMPLETE";
+    if (!rollback && !REFUSAL_COUNTED_STATES.has(current.state)) return;
     const escalation = this.editRefusals.observe(runId, outcome);
     if (escalation === undefined) return;
+    if (rollback) this.effort.invalidateVerification(runId);
     recordRefusalEscalated(this.deps.activityLog, runId, escalation);
     this.queueTaskSettlement(runId, "failed");
+  }
+
+  private incompleteRollback(runId: string): CodingRuntimeRefusalEscalation | undefined {
+    const escalation = this.editRefusals.escalation(runId);
+    return escalation?.reasonCode === "EDIT_ROLLBACK_INCOMPLETE" ? escalation : undefined;
   }
 
   private async settleTask(runId: string, reported: CodingRuntimeTaskOutcome): Promise<void> {
@@ -4630,6 +4639,16 @@ export class CodingRuntimeOrchestrator {
     };
   }
 
+  private settlementOutcome(
+    runId: string,
+    outcome: CodingRuntimeTaskOutcome,
+    verificationFailure: VerificationFailureSettlement | undefined,
+  ): CodingRuntimeTaskOutcome {
+    if (!verificationFailure) return outcome;
+    this.recordVerificationNotEvidenced(runId, verificationFailure.gap);
+    return verificationFailure.state;
+  }
+
   private async stopAndSettleTask(
     runId: string,
     outcome: CodingRuntimeTaskOutcome,
@@ -4637,10 +4656,11 @@ export class CodingRuntimeOrchestrator {
     verificationFailure: VerificationFailureSettlement | undefined,
   ): Promise<void> {
     this.captureHistory(runId);
-    const truthfulOutcome = verificationFailure?.state ?? outcome;
-    if (verificationFailure !== undefined)
-      this.recordVerificationNotEvidenced(runId, verificationFailure.gap);
-    const ended = await this.endForSettlement(runId, truthfulOutcome);
+    const truthfulOutcome = this.settlementOutcome(runId, outcome, verificationFailure);
+    let ended = await this.endForSettlement(runId, truthfulOutcome);
+    // Recheck the latch after the hold completes, before publishing a healthy undo window.
+    if (ended.held && this.incompleteRollback(runId))
+      ended = { stopped: await this.stopForSettlement(runId, "failed"), held: false };
     if (ended.held) this.undoSettlementRunId = runId;
     try {
       const live = this.current();
@@ -4665,7 +4685,7 @@ export class CodingRuntimeOrchestrator {
     outcome: CodingRuntimeTaskOutcome,
   ): Promise<UndoWindowHoldOutcome> {
     const held =
-      outcome === "succeeded" || outcome === "failed"
+      (outcome === "succeeded" || outcome === "failed") && !this.incompleteRollback(runId)
         ? await this.undoWindow.hold(runId, outcome)
         : undefined;
     return held ?? { stopped: await this.stopForSettlement(runId, outcome), held: false };
@@ -4829,6 +4849,17 @@ export class CodingRuntimeOrchestrator {
     verificationFailure?: VerificationFailureSettlement,
   ): void {
     if (stopped && this.settleReapedResourceFailure(live) !== undefined) return;
+    // The final mutation can report a failed rollback while an otherwise successful turn stops.
+    const rollback = this.incompleteRollback(live.runId);
+    if (stopped && rollback) {
+      this.settleReachableTarget(
+        live,
+        { state: "failed", failureCode: rollback.failureCode },
+        rollback,
+        undefined,
+      );
+      return;
+    }
     if (!stopped || !this.runtimeAgrees(live.runId, outcome, cause)) {
       this.transition(live, "recovery-required", "recovery-required");
       return;
@@ -5246,7 +5277,7 @@ export class CodingRuntimeOrchestrator {
   private publishOrRecover(
     current: CodingRuntimeSnapshot,
     eventKind: CodingWorkbenchRuntimeEvent["kind"],
-    auxiliary?: AuxiliaryEventFacts,
+    auxiliary?: RuntimeEventFacts,
   ): CodingRuntimeOrchestratorResult {
     return this.projection.publish(current, eventKind, auxiliary)
       ? { ok: true, snapshot: this.publicSnapshotWithDescription(current) }
@@ -7414,8 +7445,9 @@ export class CodingRuntimeOrchestrator {
         ...(verificationDebtCarried ? { verificationDebtCarried: true } : {}),
       },
     );
+    const checks = this.projection.takeLatestChecks(next);
     if (TERMINAL_STATES.has(state)) this.forgetTerminalRunState(next.runId);
-    this.publishSettlement(next, state, failureCode);
+    this.publishSettlement(next, state, checks, failureCode);
     if (state === "succeeded") this.dispatchDescriptionIfEligible(next);
     this.retireSettledController(next.runId);
   }
@@ -7797,6 +7829,7 @@ export class CodingRuntimeOrchestrator {
   private publishSettlement(
     next: CodingRuntimeSnapshot,
     state: CodingWorkbenchRuntimeStateName,
+    checks: Pick<PublicSnapshot, "latestChecks">,
     failureCode?: CodingWorkbenchRuntimeFailureCode,
   ): void {
     this.deps.evidence.settle({
@@ -7816,7 +7849,7 @@ export class CodingRuntimeOrchestrator {
       this.settledFacts.set(next.runId, {
         acceptedMode: this.activeEffectiveMode,
         identity: publicRunIdentity(this.runIdentity, next.runId),
-        ...this.projection.latestChecks(next),
+        ...checks,
       });
       this.activeRunId = undefined;
       this.settledRunId = next.runId;

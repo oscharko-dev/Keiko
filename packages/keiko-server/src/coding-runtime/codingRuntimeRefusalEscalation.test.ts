@@ -144,6 +144,23 @@ describe("CodingRuntimeEditRefusalStreaks", () => {
     });
   });
 
+  it("stops at the first incomplete rollback even when a later edit lands", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    const first = streaks.observe(RUN_ID, refused("EDIT_ROLLBACK_INCOMPLETE"));
+    expect(first).toMatchObject({
+      reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      failureCode: "edits-blocked",
+      refusalClass: "unrepairable",
+      errorKind: "internal",
+      consecutiveCount: 1,
+      bound: 1,
+    });
+    expect(streaks.observe(RUN_ID, APPLIED)).toBeUndefined();
+    expect(streaks.escalation(RUN_ID)).toBe(first);
+    streaks.clear(RUN_ID);
+    expect(streaks.escalation(RUN_ID)).toBeUndefined();
+  });
+
   it("ends the streak on an applied edit", () => {
     const streaks = new CodingRuntimeEditRefusalStreaks();
     observeTimes(streaks, refused("NO_ACTIVE_SESSION"), 2);

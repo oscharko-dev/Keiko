@@ -12360,7 +12360,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["succeeded", "failed", "cancelled", "rejected"],
+        values: ["succeeded", "failed", "cancelled", "rejected", "rollback-incomplete"],
       },
       actionKind: {
         type: "string",
@@ -19379,6 +19379,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: [
           "retained",
+          "retrying",
           "resumed",
           "forked",
           "pruned",
@@ -19388,6 +19389,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "failed",
           "blocked",
         ],
+      },
+      transportCode: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"],
       },
       reason: {
         type: "string",
@@ -19414,6 +19421,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "pending-input",
           "revert-staged",
           "session-mismatch",
+          "session-read-failed",
           "database-missing",
           "database-oversized",
           "copy-failed",

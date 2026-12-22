@@ -20064,6 +20064,12 @@
               "type": "string",
               "dataClass": "digest",
               "required": false
+            },
+            {
+              "name": "transportCode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": [

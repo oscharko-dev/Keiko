@@ -87,6 +87,30 @@ function request(overrides: Partial<ReturnType<typeof registration>> = {}): {
 }
 
 describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () => {
+  it("latches incomplete rollback across the broker and an already claimed success", async () => {
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    const broker = createCodingRuntimeEditorMutationLeaseBroker();
+    broker.attach(coordinator.lease);
+    const second = { ...registration(), actionId: "edit-2", idempotencyKey: "key-2" };
+    coordinator.register(registration());
+    coordinator.register(second);
+    const signal = new AbortController().signal;
+    const firstResult = coordinator.waitForMutation(request(), signal);
+    const secondResult = coordinator.waitForMutation(second, signal);
+    expect(broker.claim(request())).toBe(true);
+    expect(broker.claim(second)).toBe(true);
+    expect(broker.complete(request(), false, "rollback-incomplete")).toBe(true);
+    expect(broker.complete(second, true)).toBe(true);
+    await expect(firstResult).resolves.toBe("rollback-incomplete");
+    await expect(secondResult).resolves.toBe("succeeded");
+    await expect(coordinator.waitForIdle(signal)).resolves.toBe("idle-failed");
+    expect(coordinator.register(registration())).toBe(false);
+    coordinator.dispose();
+  });
+
   it("keeps concurrent mutation verdicts bound to their own exact leases", async () => {
     const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
       invocationRegistry: createCodingToolInvocationRegistry(),
