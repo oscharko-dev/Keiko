@@ -866,7 +866,7 @@ output.summary {
   flex-grow: 3;
 }
 
-.cmpComposerConfiguration .cmpRepositorySelectorChip > :global(.cmp-model-select) {
+.cmpComposerConfiguration .cmpRepositorySelectorChip > [role="combobox"] {
   width: auto;
   max-width: 22rem;
 }

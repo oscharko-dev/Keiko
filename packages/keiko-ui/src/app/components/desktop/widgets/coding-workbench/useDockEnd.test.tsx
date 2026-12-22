@@ -86,6 +86,19 @@ describe("useDockEnd", () => {
     expect(dock.scrollTop).toBe(80);
   });
 
+  // Firefox in CI, 2026-12-22: a notice left and the draft grew within one frame. The browser had
+  // pulled the dock up in between, and that counted as a person scrolling away from its end.
+  it("keeps following when the browser pulled it up while its content changed height", () => {
+    render(<Dock />);
+    const dock = screen.getByTestId("dock");
+    grow(140);
+    dock.scrollTop = 0;
+    layout.scrollHeight = 180;
+    act(() => void dock.dispatchEvent(new Event("scroll")));
+    grow(180);
+    expect(dock.scrollTop).toBe(180);
+  });
+
   it("shows a new decision from its start and returns to the end once it is answered", () => {
     layout.scrollHeight = 160;
     const { rerender } = render(<Dock />);

@@ -102,12 +102,26 @@ export function useComposerAutoGrow(
   useEffect(() => {
     const textarea = textareaRef.current;
     if (textarea === null) return;
+    const release = holdHeight(textarea.parentElement);
     textarea.style.height = "auto";
     // Let rows and the shared input styles size an empty draft. Scroll height includes the
     // placeholder when it wraps, but only draft text should grow the composer.
-    if (value.length === 0) return;
-    textarea.style.height = `${String(textarea.scrollHeight)}px`;
+    if (value.length > 0) textarea.style.height = `${String(textarea.scrollHeight)}px`;
+    release();
   }, [textareaRef, value]);
+}
+
+/**
+ * Keeps an element's height while something inside it is measured at another size. The input is one
+ * line high for that moment; a scrolling region around it would lose its place on every keystroke.
+ */
+function holdHeight(element: HTMLElement | null): () => void {
+  if (element === null) return () => undefined;
+  const { minHeight } = element.style;
+  element.style.minHeight = `${String(element.offsetHeight)}px`;
+  return (): void => {
+    element.style.minHeight = minHeight;
+  };
 }
 
 type ComposerTextareaProps = Omit<

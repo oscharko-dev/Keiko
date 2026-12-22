@@ -59,6 +59,16 @@ async function installRepositoryCatalog(page: Page): Promise<void> {
   );
 }
 
+// How far the scrolling region around a control is from its end.
+function distanceFromScrollEnd(control: Element): number {
+  let region = control.parentElement;
+  while (region !== null && !["auto", "scroll"].includes(getComputedStyle(region).overflowY)) {
+    region = region.parentElement;
+  }
+  if (region === null) throw new Error("The control is in no scrolling region");
+  return region.scrollHeight - region.clientHeight - region.scrollTop;
+}
+
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
   let resolve = (): void => undefined;
   const promise = new Promise<void>((settle) => {
@@ -264,6 +274,49 @@ for (const mode of MODES) {
       contentType: "application/json",
     });
     fixture.assertValidRequests();
+  });
+  // Each keystroke measures the draft anew. The input was one line high for that moment, the dock
+  // lost its place and took it for a person scrolling up: the controls stayed below the window's edge.
+  test(`the composer controls stay in the window while a long draft is typed ${mode.locale} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: mode.width, height: mode.height });
+    await page.addInitScript((locale) => {
+      localStorage.setItem("keiko.locale", locale);
+    }, mode.locale);
+    await installRepositoryCatalog(page);
+    await refuseLostSessionReads(page, WORKBENCH_SESSION_READS);
+    await page.route("**/api/coding-workbench/app-session/browser", (route) =>
+      route.fulfill({ json: { state: "unavailable" } }),
+    );
+    await page.goto("/");
+    await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
+    const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
+    await expect(
+      region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
+    ).toBeVisible();
+    const trigger = region.getByRole("combobox", { name: mode.choose });
+    const draft = region.getByRole("textbox", { name: mode.draft });
+    await draft.fill("");
+    for (let line = 0; line < 12; line += 1) {
+      await draft.press("End");
+      await page.keyboard.type(`Line ${String(line)}`);
+      await page.keyboard.press("Shift+Enter");
+    }
+    await page.keyboard.type("last");
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    // The whole dock ends at the window's edge, the composer's frame below the controls included.
+    await expect
+      .poll(() => trigger.evaluate(distanceFromScrollEnd), {
+        message: "distance from the dock's end",
+      })
+      .toBeLessThanOrEqual(1);
+    const controls = await trigger.boundingBox();
+    const frame = await region.boundingBox();
+    if (controls === null || frame === null) throw new Error("The Workbench has no geometry");
+    expect(controls.y + controls.height).toBeLessThanOrEqual(frame.y + frame.height);
+    await trigger.click({ trial: true });
+    await draft.fill("");
   });
   // The draft lives on the server and outlives a test, so each case states its own. Twelve lines fill
   // the narrow dock, where a longer status line has no room left to grow upward.
