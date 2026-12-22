@@ -75,6 +75,9 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: queued messages keep their order when the computer's clock changes, and before you
   send a spoken question Keiko says when it would leave out attached files. #4928
 - Chat: a Jira draft that could not be read can be loaded again. #4959
+- Knowledge Pods: a PDF cited in an answer opens in Keiko instead of showing "Preview failed".
+  #4905
+- The German interface calls Coding History "Coding-Verlauf". #4905
 - Knowledge Pods: Keiko also asks before it adds a redirected user folder or a mounted drive. #4952
 - Files: all controls stay large enough to click when the workspace is scaled down. #4952
 - Editor: choosing a line in the debugger's call stack moves the editor also when the file is

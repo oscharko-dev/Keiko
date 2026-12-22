@@ -66,7 +66,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.error":
     "Die geplanten Fortsetzungen konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
-  "codingWorkbench.history.title": "Coding History",
+  "codingWorkbench.history.title": "Coding-Verlauf",
   "codingWorkbench.history.action": "Verlauf",
   "codingWorkbench.history.taskMenu": "Aufgabenaktionen",
   "codingWorkbench.attention": "Eine Workbench braucht deine Aufmerksamkeit",
@@ -89,7 +89,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.shortcuts.confirmStop":
     "Dateien werden möglicherweise gerade geändert. Diesen Lauf anhalten?",
   "codingWorkbench.shortcuts.cancelStop": "Weiterlaufen lassen",
-  "codingWorkbench.history.actionLabel": "Verlauf (Coding History)",
+  "codingWorkbench.history.actionLabel": "Coding-Verlauf",
   "codingWorkbench.turnSummary.title": "Zusammenfassung",
   "codingWorkbench.turnSummary.review": "Änderungen prüfen",
   "codingWorkbench.turnSummary.files.one": "1 geänderte Datei · +{additions} −{deletions}",
@@ -133,7 +133,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.active": "Aktiv",
   "codingWorkbench.history.completed": "Abgeschlossen",
   "codingWorkbench.history.error":
-    "Die Coding-Aufgabe konnte nicht geladen oder aktualisiert werden. Versuche es über die Coding History erneut.",
+    "Die Coding-Aufgabe konnte nicht geladen oder aktualisiert werden. Versuche es über den Coding-Verlauf erneut.",
   "codingWorkbench.history.preview":
     "Der Arbeitsbereich konnte nicht geöffnet werden. Der Verlauf ist schreibgeschützt. Versuche es erneut, um die Aufgabe fortzusetzen.",
   "codingWorkbench.history.back": "Zurück zur Workbench",
@@ -753,7 +753,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeBody":
     "Keiko nimmt dieses Repository aus seiner Liste und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeWithTasksBody":
-    "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie zusammen mit seinen Chats endgültig aus der Coding History gelöscht. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+    "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie zusammen mit seinen Chats endgültig aus dem Coding-Verlauf gelöscht. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeUnavailableNote":
     "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst. Hast du den Ordner verschoben, füge ihn mit „Ordner öffnen…“ an seinem neuen Ort hinzu: Seine Chats bleiben bei diesem Eintrag, und beim Entfernen des Eintrags werden sie endgültig gelöscht.",
   "codingWorkbench.repository.removeMemoryNote":
@@ -772,7 +772,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeMultiRoot":
     "Dieses Repository ist ein Ordner eines Arbeitsbereichs mit mehreren Ordnern und lässt sich hier nicht entfernen. Entferne es zuerst in Dateien aus diesem Arbeitsbereich.",
   "codingWorkbench.repository.removeNotPaired":
-    "Zum Löschen der Coding History muss dieses Fenster mit Keiko gekoppelt sein, daher wurde nichts entfernt. Öffne Keiko über den Launcher und entferne das Repository dort.",
+    "Zum Löschen des Coding-Verlaufs muss dieses Fenster mit Keiko gekoppelt sein, daher wurde nichts entfernt. Öffne Keiko über den Launcher und entferne das Repository dort.",
   "codingWorkbench.repository.removeRunActive":
     "Ein Coding-Lauf dieses Repositorys ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“ und entferne das Repository dann. Wird kein Lauf angezeigt, starte Keiko neu.",
   "codingWorkbench.repository.removeOptionHint": "{path} · wähle es, um es aus Keiko zu entfernen",
