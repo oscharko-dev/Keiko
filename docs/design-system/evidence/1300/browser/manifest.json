@@ -1,7 +1,7 @@
 {
   "issue": 1300,
   "epic": 1290,
-  "captureSha256": "bdd1d8bfe8c3e65b2f0707b6ffbd2e9a5d2605d43a14d24b4916292d2ac7f564",
+  "captureSha256": "5412a91556c28d394f5cb30a7ca2ea481784b25998a0e434261a53f67e9bf242",
   "sourceFiles": [
     {
       "path": "design-system/keiko-ai.css",
@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "bdd1d8bfe8c3e65b2f0707b6ffbd2e9a5d2605d43a14d24b4916292d2ac7f564"
+      "sha256": "5412a91556c28d394f5cb30a7ca2ea481784b25998a0e434261a53f67e9bf242"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -65,7 +65,7 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "97576ba94fbfa15b0cf2f9e7ee1bc602b3cb49164a6daf355bc327ccd780b4b3"
+      "sha256": "14e2927a5c55aa1f06f5e0a75b2a96e978fd294dbb50723836dc8125579cef01"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -133,7 +133,7 @@
     }
   ],
   "postCssSha256": "d52ececafab284bdd30038631838e2bcfa3351006cd85ceb307424ea711393fe",
-  "renderedCssBundleSha256": "3be280ee1e08de7b81b144db5fa99c5b502acb2cb377ec4c5be5994b38293462",
+  "renderedCssBundleSha256": "00d85d496bf37404789506275895f36a9df39929e54657530ceb671dc0f19ca6",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,
@@ -258,7 +258,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 571,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -406,7 +406,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 571,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -554,7 +554,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 571,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -702,7 +702,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 571,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -850,7 +850,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 571,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -998,7 +998,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 571,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1146,7 +1146,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1294,7 +1294,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1442,7 +1442,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1590,7 +1590,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1738,7 +1738,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1886,7 +1886,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2034,7 +2034,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2182,7 +2182,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2330,7 +2330,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2478,7 +2478,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2626,7 +2626,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2774,7 +2774,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 624,
+      "textLen": 539,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
