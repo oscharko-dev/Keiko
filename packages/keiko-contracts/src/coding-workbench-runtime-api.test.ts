@@ -3,6 +3,7 @@ import { GITHUB_ISSUE_REFERENCE_MAX_CHARS } from "./github-issue-reference.js";
 import { CODING_WORKBENCH_RUNTIME_EVENT_KINDS } from "./coding-workbench.js";
 import { CODING_WORKBENCH_RUNTIME_FAILURE_CODES } from "./coding-workbench-runtime-constants.js";
 import {
+  CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_AGENTS,
   CODING_WORKBENCH_BUILT_IN_COMMAND_NAMES,
   CODING_WORKBENCH_COMMAND_DESCRIPTION_MAX_CHARS,
@@ -60,14 +61,14 @@ import {
 
 const AT = "2026-07-13T12:00:00.000Z";
 
-// F9 (#3873): the closed causes a failed run settles with instead of `runtime-failed` (an internal
-// error): its own bounds, a repeated output exhaustion, an unreachable provider, a failed model call.
+// Closed terminal causes for the run's bounds, model calls and session resumption.
 const TERMINAL_RUN_CAUSES = [
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
   "output-exhausted-repeated",
   "provider-unavailable",
   "model-turn-failed",
+  ...CODING_SESSION_READ_FAILURE_CODES,
 ] as const;
 
 // A retry states the person's Project Memory choice, as the Workbench's composer does.
@@ -1496,11 +1497,10 @@ describe("Coding Workbench runtime API failure branches", () => {
     if (!failed.ok) expect(failed.errors).toContain("failureCode is invalid");
   });
 
-  // F9 (#3873): a run that ended on one of its bounds or on a failed model call settles under the
-  // closed cause that names it. Each cause is a durable run failure on the snapshot and on the terminal status
-  // frame, while the per-turn gateway vocabulary stays SSE-only and never becomes a run state.
+  // Each cause survives on the snapshot and the terminal status frame. Per-turn gateway codes
+  // stay SSE-only.
   it.each(TERMINAL_RUN_CAUSES)(
-    "carries the %s terminal model-call cause on a failed snapshot and its status frame",
+    "carries the %s terminal cause on a failed snapshot and its status frame",
     (failureCode) => {
       expect(
         validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "failed", failureCode }).ok,

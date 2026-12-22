@@ -1,3 +1,4 @@
+import { CODING_SESSION_READ_FAILURE_CODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { randomBytes } from "node:crypto";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -458,6 +459,7 @@ const CODING_RUNTIME_AUTHORITY_REVALIDATION_REFUSED_OPERATION = defineActivityLo
         "runtime-supervisor-image-path",
         "runtime-supervisor-refused",
         "runtime-path-lookup-denied",
+        ...CODING_SESSION_READ_FAILURE_CODES,
       ],
     },
   },

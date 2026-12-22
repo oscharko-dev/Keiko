@@ -1642,6 +1642,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko ended the run because it reached the maximum number of running processes.",
   "codingWorkbench.event.failure.native-resource-monitor-unavailable":
     "Keiko could not verify resource monitoring for this run.",
+  "codingWorkbench.event.failure.session-read-unavailable":
+    "The saved session was unavailable. Try the task again.",
+  "codingWorkbench.event.failure.session-read-timeout":
+    "Loading the saved session took too long. Try the task again.",
+  "codingWorkbench.event.failure.session-read-incomplete":
+    "Keiko received an incomplete response while loading the saved session. Try the task again.",
+  "codingWorkbench.event.failure.session-read-invalid":
+    "Keiko received an invalid response while loading the saved session. Try the task again.",
+  "codingWorkbench.event.failure.session-read-oversized":
+    "The response for the saved session was too large to load. Start a new task.",
   "codingWorkbench.event.failure.output-limit-reached":
     "The model used up the output allowance of one step, usually by thinking at length, before it answered or used a tool, so Keiko ended the run. Your changes so far stay in the task workspace. Start the task again or split it into smaller steps. If it happens again, choose another model or ask your administrator to raise the model's output limit.",
   "codingWorkbench.event.failure.output-exhausted-repeated":

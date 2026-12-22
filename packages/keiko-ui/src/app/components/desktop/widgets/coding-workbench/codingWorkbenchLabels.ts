@@ -1,5 +1,8 @@
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
-import type { CodingWorkbenchStartupMemoryWaitReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  CODING_SESSION_READ_FAILURE_CODES,
+  type CodingWorkbenchStartupMemoryWaitReason,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
@@ -584,6 +587,7 @@ const NAMED_RUN_FAILURES = [
   "native-memory-bound",
   "native-process-bound",
   "native-resource-monitor-unavailable",
+  ...CODING_SESSION_READ_FAILURE_CODES,
   "output-exhausted-repeated",
   "output-limit-reached",
   "provider-unavailable",
@@ -1072,6 +1076,14 @@ const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey>
   ["CODING_RUNTIME_MODEL_CHANGED_DURING_CHECK", "codingWorkbench.alert.startEndedModelChanged"],
   // #4491: the run failed before Keiko could record its task, so nothing of it can be opened.
   ["CODING_RUNTIME_TASK_HISTORY_FAILED", "codingWorkbench.alert.startFailedTaskHistory"],
+  // Loading a saved session can fail on resume or fork. Use the same reason as the timeline.
+  ...CODING_SESSION_READ_FAILURE_CODES.map(
+    (code) =>
+      [
+        `CODING_RUNTIME_${code.replaceAll("-", "_").toUpperCase()}`,
+        `codingWorkbench.event.failure.${code}`,
+      ] as const,
+  ),
   ["CODING_RUNTIME_NATIVE_MEMORY_BOUND", "codingWorkbench.event.failure.native-memory-bound"],
   ["CODING_RUNTIME_NATIVE_PROCESS_BOUND", "codingWorkbench.event.failure.native-process-bound"],
   [

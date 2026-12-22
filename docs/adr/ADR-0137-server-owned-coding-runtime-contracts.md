@@ -3419,8 +3419,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     run has another workspace or runtime version likewise leaves its source entry intact; it does
     not copy that entry to the refused destination. Integrity and expiry refusals keep the existing
     cleanup rules.
-  - **Fallback.** Every refusal starts a fresh runtime with the Coding History context, today's
-    behaviour, and says why with a closed reason on the Activity Log: `disabled`,
+  - **Fallback.** A refusal before seeding can select a fresh runtime with Coding History
+    context. After seeding, the service must bind the expected session in the admitted workspace.
+    A failed read or an unexpected session stops this start and preserves the retained entry.
+    During a resume or fork, the handshake may repeat one session list or message GET
+    within its original deadlines. A dropped connection, a short body, a transient server
+    error or a transport timeout while the request is still live can trigger this repeat.
+    The client discards the incomplete page and repeats that cursor only. It never replays
+    a write, a tool call or a model response. The Workbench identifies unavailable, timed out, incomplete,
+    invalid and oversized reads separately. The Activity Log uses the following closed reasons,
+    including `session-read-failed` for a failed read and `disabled`,
     `not-native-profile`, `not-succeeded`, `no-session`, `no-task`, `no-retained-state`, `expired`,
     `integrity-failed`, `version-changed`, `workspace-changed`, `window-shrunk`, `schema-unknown`,
     `grant-present`, `credential-present`, `pending-input`, `revert-staged`, `session-mismatch`,
@@ -3434,7 +3442,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     measured size violation counts as oversized history. A failed read preserves the transport
     evidence and leaves the retained source in place.
   - **Evidence.** `coding-runtime.session-continuity` records, per retain, resume, fork and prune, the
-    action, the outcome (`retained`, `resumed`, `forked`, `pruned`, `fresh`, `skipped`, `refused`,
+    action, the outcome (`retained`, `resumed`, `forked`, `pruned`, `fresh`, `skipped`, `refused`, `retrying`,
     `failed`), the closed reason, byte and message counts and digests of the task and its fork source;
     never a path, a message or a session id. A refused or failed line keeps its diagnostic frames
     and cause chain under the run's correlation id.

@@ -7730,6 +7730,11 @@ describe("CodingRuntimeOrchestrator", () => {
     ["runtime-supervisor-refused", "runtime-supervisor-refused"],
     // #4774: Windows denied the started runtime its first path lookup.
     ["runtime-path-lookup-denied", "runtime-path-lookup-denied"],
+    ["session-read-unavailable", "session-read-unavailable"],
+    ["session-read-timeout", "session-read-timeout"],
+    ["session-read-incomplete", "session-read-incomplete"],
+    ["session-read-invalid", "session-read-invalid"],
+    ["session-read-oversized", "session-read-oversized"],
   ] as const)(
     "settles a manager start refusal %s as %s on the run and its settled line (#4335)",
     async (managerCode, runCode) => {

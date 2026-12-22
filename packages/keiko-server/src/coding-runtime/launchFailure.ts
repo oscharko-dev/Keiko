@@ -1,3 +1,5 @@
+import { isSessionReadFailureCode } from "./opencodeReadinessFailure.js";
+
 // Typed launch rejections for the coding-runtime start path (KEIKO-0150, issue #2901).
 //
 // `CodingRuntimeLaunchResolver.resolve` returns launch material and has no failure arm, so a
@@ -280,7 +282,8 @@ function podRefusalCode(error: unknown): CodingWorkbenchRuntimeStartFailureCode 
 export function classifyManagerStartFailure(
   failureCode: CodingRuntimeFailureCode,
 ): CodingWorkbenchRuntimeFailureCode {
-  if (failureCode === "workspace-unqualified") return failureCode;
+  if (failureCode === "workspace-unqualified" || isSessionReadFailureCode(failureCode))
+    return failureCode;
   if (isNativeRuntimeResourceLimitReason(failureCode)) return failureCode;
   // #4774: Windows refused the confined runtime's first path lookup.
   if (failureCode === "runtime-path-lookup-denied") return failureCode;

@@ -354,10 +354,14 @@ import type { OperatorPluginsPort } from "./opencodeOperatorPlugins.js";
 import type { RemoteSkillsPort } from "./opencodeRemoteSkills.js";
 import type { CodingRuntimeRepositoryInstructionsCopyRequest } from "./codingRuntimeRepositoryInstructions.js";
 import {
+  retryableSessionRead,
+  sessionReadFacts,
+  type SessionReadFacts,
+} from "./opencodeReadinessFailure.js";
+import {
   OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS,
   createGeneratedOpenCodeV2Plugins,
   createOpenCodeRuntimeAdapter,
-  readinessFailureFacts,
   type OpenCodeGovernedSinkReceipt,
   type OpenCodeRuntimeAdapter,
   type OpenCodeReadinessPhase,
@@ -1104,6 +1108,7 @@ interface PreparedRun {
   readonly commandPresentation: OpenCodeCommandPresentation;
   /** The retained session this run's database was seeded with (`opencodeSessionContinuation.ts`). */
   continuation?: RunContinuation | undefined;
+  sessionReadFailure?: SessionReadFacts | Pick<SessionReadFacts, "readFailure"> | undefined;
   /** Scheduler handoff evidence written by the wake turn. */
   scheduledWakeHandoff?: ScheduledWakeHandoff | undefined;
   /** The undo staged in the runtime, when there is one (`opencodeRevert.ts`). */
@@ -3595,74 +3600,63 @@ async function seedHandshakenMcpCredentials(
   );
 }
 
-// A closed loopback connection before response headers can be retried only for these two
-// session reads. Never replay a session creation, fork or a response that has started.
-function droppedSessionRead(
-  url: URL | RequestInfo,
-  request: RequestInit | undefined,
-  error: unknown,
-): "ECONNRESET" | "EPIPE" | "UND_ERR_SOCKET" | undefined {
-  if (
-    request?.method !== "GET" ||
-    request.signal?.aborted !== false ||
-    !(url instanceof URL) ||
-    !/^\/api\/session(?:\/[^/]+\/message)?$/u.test(url.pathname)
-  )
-    return undefined;
-  const code = readinessFailureFacts(error).transportCode;
-  return code === "ECONNRESET" || code === "EPIPE" || code === "UND_ERR_SOCKET" ? code : undefined;
-}
-
 function startupHttpRequest(
-  init: RequestInit | undefined,
+  init: RequestInit,
   startupSignal: AbortSignal | undefined,
   mapped: boolean,
-): RequestInit | undefined {
+): RequestInit {
   let request = init;
   if (startupSignal !== undefined) {
-    const requestSignal = init?.signal;
+    const requestSignal = init.signal;
     const signal =
       requestSignal == null ? startupSignal : AbortSignal.any([startupSignal, requestSignal]);
     request = { ...init, signal };
   }
   if (!mapped) return request;
-  const headers = new Headers(init?.headers);
+  const headers = new Headers(init.headers);
   headers.set("connection", "close");
   return { ...request, headers };
 }
 
-/** One repeat per continuation handshake under the original request and launch deadlines. */
-function startupHttpFetch(
-  input: Pick<OpenCodeRuntimeCompositionInput, "fetch" | "activityLog">,
+function handshakeTransport(
+  input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
-  startupSignal: AbortSignal | undefined,
-): typeof globalThis.fetch {
-  const { fetch } = input;
+  request: OpenCodeLifecycleHandshakeRequest,
+  endpoint: string,
+): OpenCodeHandshakeTransport {
+  const prepareRequest = (init: RequestInit): RequestInit =>
+    run.client === undefined
+      ? startupHttpRequest(init, request.signal, run.mappedMcp === true)
+      : init;
+  const startupFetch: typeof globalThis.fetch = (url, init = {}) =>
+    input.fetch(url, prepareRequest(init));
   let retried = false;
-  const startupRead: typeof globalThis.fetch = async (url, request): Promise<Response> => {
-    try {
-      return await fetch(url, request);
-    } catch (error) {
-      if (retried || run.client !== undefined || run.continuation === undefined) throw error;
-      const transportCode = droppedSessionRead(url, request, error);
-      if (transportCode === undefined) throw error;
+  const client = createOpenCodeV2HttpClient({
+    endpoint,
+    password: run.password,
+    fetch: input.fetch,
+    prepareRequest,
+    timeoutMs: request.timeoutMs,
+    retrySessionRead(failure) {
+      if (retried || run.client !== undefined || run.continuation === undefined) return false;
+      const facts = sessionReadFacts(failure);
+      if (!retryableSessionRead(facts)) return false;
       retried = true;
       recordSessionContinuity(input.activityLog, {
         runId: run.runId,
         action: run.continuation.intent.kind,
         outcome: "retrying",
-        transportCode,
-        error,
+        ...facts,
+        error: failure.error,
       });
-      return fetch(url, request);
-    }
-  };
-  return (url, init): Promise<Response> => {
-    if (run.client !== undefined) return fetch(url, init);
-    const request = startupHttpRequest(init, startupSignal, run.mappedMcp === true);
-    if (run.continuation === undefined || request?.method !== "GET") return fetch(url, request);
-    return startupRead(url, request);
-  };
+      return true;
+    },
+    onSessionReadFailure(failure) {
+      if (run.continuation !== undefined && run.client === undefined)
+        run.sessionReadFailure = sessionReadFacts(failure);
+    },
+  });
+  return { endpoint, client, fetch: startupFetch };
 }
 
 async function handshake(
@@ -3682,21 +3676,18 @@ async function handshake(
       await request.startupOutput.nextLine(request.signal),
     );
     if (endpoint === undefined) return { ok: false, reason: "endpoint-invalid" };
-    const startupFetch = startupHttpFetch(input, run, request.signal);
-    const client = createOpenCodeV2HttpClient({
-      endpoint,
-      password: run.password,
-      fetch: startupFetch,
-      timeoutMs: request.timeoutMs,
-    });
-    const transport = { endpoint, client, fetch: startupFetch };
+    const transport = handshakeTransport(input, run, request, endpoint);
+    const { client } = transport;
     adapter = createHandshakeRuntimeAdapter(input, bridge, run, transport, request);
     const result = await adapter.start();
     if (!result.ok) {
       await closeOnce(adapter, () => {
         adapter = undefined;
       });
-      return { ok: false, reason: handshakeFailurePhase(run, result.phase) };
+      return {
+        ok: false,
+        reason: run.sessionReadFailure?.readFailure ?? handshakeFailurePhase(run, result.phase),
+      };
     }
     input.safeActivity?.arm(result.sessionId, input.toolProfile);
     announceRefusedAgentModels(input, run);
@@ -4258,16 +4249,20 @@ async function bindRunSessionOnce(
       ...line,
       outcome: "failed",
       reason: "session-read-failed",
+      ...run.sessionReadFailure,
       error,
     });
     throw error;
   }
   const forked = continuation.intent.kind === "fork";
   if (!bound.ok) {
+    if (bound.reason === "session-mismatch")
+      run.sessionReadFailure = { readFailure: "session-read-unavailable" };
     recordSessionContinuity(input.activityLog, {
       ...line,
       outcome: "failed",
       reason: bound.reason,
+      ...run.sessionReadFailure,
       ...(bound.error === undefined ? {} : { error: bound.error }),
     });
     return "";

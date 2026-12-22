@@ -1042,6 +1042,7 @@ interface FixtureContinuity {
   readonly forkedSessionId?: string;
   /** The runtime answers the session listing with a server error: it cannot be asked at all. */
   readonly listFails?: boolean;
+  readonly messageResponse?: () => Response;
   /** The scopes this run may read memory in, which a retained session's memory text must hold in. */
   readonly memoryScopes?: readonly MemoryScope[];
 }
@@ -1133,7 +1134,8 @@ const CONTINUITY_ROUTES: readonly ContinuityRoute[] = [
     method: "GET",
     pattern: new RegExp(`^/api/session/${SESSION_ID_PATTERN}/message$`, "u"),
     recorded: false,
-    respond: (held): Response => v2Envelope([...held.messages].reverse()),
+    respond: (held): Response =>
+      held.messageResponse?.() ?? v2Envelope([...held.messages].reverse()),
   },
 ];
 
@@ -14757,13 +14759,24 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         ...tools,
         continuity: world.continuity,
         activityLog,
-        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+        expectedStart: {
+          ok: false,
+          failureCode: "session-read-unavailable",
+          retryable: false,
+        },
       });
 
       expect(world.calls.checkouts).toHaveLength(1);
       expect(world.calls.removed).toEqual([]);
       expect(world.calls.retains).toEqual([]);
-      expect(continuityLines(activityLog)).toMatchObject([
+      const lines = continuityLines(activityLog);
+      if ("listFails" in fault)
+        expect(lines.shift()).toMatchObject({
+          phase: "session-list",
+          outcome: "retrying",
+          httpStatus: 500,
+        });
+      expect(lines).toMatchObject([
         {
           action: "resume",
           outcome: "failed",
@@ -15100,7 +15113,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         continuity: world.continuity,
         activityLog,
         diagnostics,
-        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+        expectedStart: { ok: false, failureCode: "session-read-unavailable", retryable: false },
       });
 
       // The failed binding, then the disposal of the run that never started: it retains nothing.
@@ -15114,6 +15127,243 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     },
   );
 
+  function afterMcpCall(): ReturnType<typeof continuedWorld> {
+    const world = continuedWorld({
+      messages: [
+        { id: "msg_user", type: "user", time: { created: 1 }, text: "PRIVATE_TASK" },
+        {
+          id: "msg_assistant",
+          type: "assistant",
+          time: { created: 2 },
+          content: [
+            {
+              type: "tool",
+              id: "call_1",
+              name: "mcp_lookup",
+              executed: true,
+              native: {},
+              time: { created: 3, ran: 4, completed: 5 },
+              state: {
+                status: "completed",
+                input: {},
+                content: [{ type: "text", text: "PRIVATE_RESULT" }],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+    return world;
+  }
+
+  const json = { "content-type": "application/json" };
+  it.each([
+    [
+      "restarting server",
+      (): Response => {
+        throw socketFailure("ECONNREFUSED");
+      },
+      "unavailable",
+      { errorClass: "TypeError", transportCode: "ECONNREFUSED" },
+    ],
+    [
+      "connection reset",
+      (): Response => {
+        throw socketFailure("ECONNRESET");
+      },
+      "unavailable",
+      { errorClass: "TypeError", transportCode: "ECONNRESET" },
+    ],
+    [
+      "request deadline",
+      (): Response => {
+        throw new DOMException("PRIVATE_TIMEOUT", "TimeoutError");
+      },
+      "timeout",
+      { errorClass: "TimeoutError" },
+    ],
+    [
+      "HTTP error",
+      (): Response => new Response("PRIVATE_HTTP", { status: 503 }),
+      "unavailable",
+      { httpStatus: 503, errorClass: "OpenCodeV2HttpStatusError" },
+    ],
+    [
+      "short body",
+      (): Response => new Response('{"data":[]}', { headers: { ...json, "content-length": "31" } }),
+      "incomplete",
+      { httpStatus: 200, errorClass: "Error" },
+    ],
+    [
+      "invalid body",
+      (): Response => new Response('{"data":PRIVATE_BAD_JSON', { headers: json }),
+      "invalid",
+      { httpStatus: 200, errorClass: "Error", causeChain: ["SyntaxError"] },
+    ],
+    [
+      "wrong shape",
+      (): Response => new Response('{"data":false}', { headers: json }),
+      "invalid",
+      { httpStatus: 200, errorClass: "Error" },
+    ],
+    [
+      "oversize body",
+      (): Response =>
+        new Response("PRIVATE_LARGE", {
+          headers: { ...json, "content-length": String(OPENCODE_HISTORY_RESPONSE_MAX_BYTES + 1) },
+        }),
+      "oversized",
+      { httpStatus: 200, errorClass: "Error" },
+    ],
+  ] as const)(
+    "preserves the task and identifies %s on a resume after MCP",
+    async (_case, respond, kind, expected) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = afterMcpCall();
+      const answer = vi.fn(respond);
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        activityLog,
+        continuity: { ...world.continuity, messageResponse: answer },
+        expectedStart: { ok: false, failureCode: "session-read-" + kind, retryable: false },
+      });
+      const repeat = [
+        "restarting server",
+        "connection reset",
+        "request deadline",
+        "HTTP error",
+        "short body",
+      ].includes(_case);
+      expect(answer).toHaveBeenCalledTimes(repeat ? 2 : 1);
+      expect(fixture.runtime.manager.health().status).toBe("stopped");
+      const failed = activityLog.events.find(
+        (event) => event.op === "coding-runtime.session-continuity" && event.level === "warn",
+      );
+      if (failed === undefined) throw new Error("Missing failed continuation");
+      const persisted = formatActivityLogProofLine(failed);
+      const line = expectActivityLogProof(
+        "coding-runtime.session-continuity.emitted-line",
+        persisted,
+      );
+      expect(persisted).not.toContain("PRIVATE_");
+      expect(line).toMatchObject({
+        action: "resume",
+        phase: "session-messages",
+        elapsedMs: expect.any(Number) as number,
+        readFailure: "session-read-" + kind,
+        correlationId: FIXTURE_RUN_ID,
+        ...expected,
+      });
+      if (!("httpStatus" in expected)) expect(line).not.toHaveProperty("httpStatus");
+      expect(world.calls.removed).toEqual([]);
+      expect(world.calls.retains).toEqual([]);
+      expect(world.continuity.requests).toEqual([]);
+      expect(JSON.stringify(activityLog.events)).not.toContain("PRIVATE_");
+    },
+  );
+
+  it("repeats one complete message page if a real loopback reply ends mid-body", async () => {
+    const world = afterMcpCall();
+    const activityLog = createBufferedServerLogSink();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const paths: (string | undefined)[] = [];
+    let interrupt: (() => void) | undefined;
+    const server = createServer((request, response) => {
+      paths.push(request.url);
+      const body = JSON.stringify({ data: [...world.continuity.messages].reverse() });
+      response.writeHead(200, { ...json, "content-length": Buffer.byteLength(body) });
+      if (paths.length > 1) return response.end(body);
+      response.write(body.slice(0, Math.floor(body.length / 2)));
+      interrupt = (): void => {
+        response.destroy();
+      };
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("Missing test port");
+      const origin = `http://127.0.0.1:${String(address.port)}`;
+      let reply: Response | undefined;
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        activityLog,
+        continuity: {
+          ...world.continuity,
+          messageResponse: () => {
+            if (reply === undefined) throw new Error("Missing message response");
+            return reply;
+          },
+        },
+        async observeRuntimeRequest(url, init) {
+          if (requestPath(url) !== "/api/session/ses_tool/message") return;
+          signals.push(init?.signal);
+          const page = new URL(url instanceof Request ? url.url : url);
+          reply = await fetch(new URL(page.pathname + page.search, origin), {
+            signal: init?.signal ?? null,
+          });
+          if (paths.length === 1) interrupt?.();
+        },
+      });
+      try {
+        // Later history refreshes have their own request clocks. Only the interrupted page repeats.
+        expect(signals[0]).toBeInstanceOf(AbortSignal);
+        expect(signals[1]).toBe(signals[0]);
+        expect(signals.filter((signal) => signal === signals[0])).toHaveLength(2);
+        expect(paths[0]).toBe(paths[1]);
+        expect(world.calls.checkouts).toHaveLength(1);
+        expect(world.calls.removed).toEqual([]);
+        expect(continuityLines(activityLog)).toMatchObject([
+          {
+            outcome: "retrying",
+            phase: "session-messages",
+            httpStatus: 200,
+            readFailure: "session-read-incomplete",
+            transportCode: "UND_ERR_SOCKET",
+            elapsedMs: expect.any(Number) as number,
+          },
+          { outcome: "resumed", messageCount: 2 },
+        ]);
+        expect(JSON.stringify(activityLog.events)).not.toContain("PRIVATE_");
+      } finally {
+        await fixture.stop();
+      }
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
+  it("does not mistake an empty server after restart for the retained task", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const world = afterMcpCall();
+    const createCalls: string[] = [];
+    await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      activityLog,
+      sessionCreateCalls: createCalls,
+      continuity: { ...world.continuity, sessions: [] },
+      expectedStart: { ok: false, failureCode: "session-read-unavailable", retryable: false },
+    });
+    expect(createCalls).toEqual([]);
+    expect(world.calls.removed).toEqual([]);
+    expect(world.calls.retains).toEqual([]);
+    expect(continuityLines(activityLog)).toMatchObject([
+      {
+        action: "resume",
+        outcome: "failed",
+        reason: "session-mismatch",
+        readFailure: "session-read-unavailable",
+      },
+      { action: "retain", outcome: "skipped", reason: "no-session" },
+    ]);
+  });
+
   function socketFailure(code: string): Error {
     return new TypeError("fetch failed", {
       cause: Object.assign(new Error("private socket detail"), { code }),
@@ -15126,8 +15376,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     ["/api/session/ses_tool/message", "EPIPE"],
   ])("repeats only a dropped continuity GET %s once on %s", async (path, code) => {
     const activityLog = createBufferedServerLogSink();
-    const world = continuedWorld();
-    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+    const world = afterMcpCall();
     const attempts: RequestInit[] = [];
     const fixture = await startBridgeFixture(facade(), undefined, {
       ...tools,
@@ -15153,6 +15402,9 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
           action: "resume",
           outcome: "retrying",
           transportCode: code,
+          phase: path === "/api/session" ? "session-list" : "session-messages",
+          elapsedMs: expect.any(Number) as number,
+          errorClass: "TypeError",
           correlationId: FIXTURE_RUN_ID,
         },
         { action: "resume", outcome: "resumed" },
@@ -15167,7 +15419,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     ["ECONNRESET", 2],
     ["EACCES", 1],
     ["EPERM", 1],
-    ["ETIMEDOUT", 1],
+    ["ETIMEDOUT", 2],
     ["UNLISTED", 1],
   ] as const)(
     "fails a persistent continuity GET on %s with the original evidence",
@@ -15180,7 +15432,11 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         ...tools,
         continuity: world.continuity,
         activityLog,
-        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+        expectedStart: {
+          ok: false,
+          failureCode: code === "ETIMEDOUT" ? "session-read-timeout" : "session-read-unavailable",
+          retryable: false,
+        },
         observeRuntimeRequest: (url) => {
           if (requestPath(url) !== "/api/session/ses_tool/message") return Promise.resolve();
           requests += 1;
@@ -15237,7 +15493,12 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         expectedStart:
           variant === "aborted"
             ? { ok: false, failureCode: "start-aborted", retryable: true }
-            : { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+            : {
+                ok: false,
+                failureCode:
+                  variant === "two-reads" ? "session-read-unavailable" : "protocol-schema-mismatch",
+                retryable: false,
+              },
         observeRuntimeRequest: (url, init) => {
           const path = requestPath(url);
           if (
@@ -15269,12 +15530,17 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       ...tools,
       continuity: world.continuity,
       activityLog,
-      expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+      expectedStart: { ok: false, failureCode: "session-read-unavailable", retryable: false },
     });
 
-    // Not a mismatch the retained entry caused, so the line carries the failure's frames.
-    const [failed] = continuityLines(activityLog);
+    const [retry, failed] = continuityLines(activityLog);
+    expect(retry).toMatchObject({ outcome: "retrying", phase: "session-list", httpStatus: 500 });
     expect(failed).toMatchObject({
+      phase: "session-list",
+      elapsedMs: expect.any(Number) as number,
+      httpStatus: 500,
+      errorClass: "OpenCodeV2HttpStatusError",
+      readFailure: "session-read-unavailable",
       action: "resume",
       outcome: "failed",
       reason: "session-read-failed",

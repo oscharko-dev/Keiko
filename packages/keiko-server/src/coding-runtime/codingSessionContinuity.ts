@@ -8,7 +8,14 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
-import type { CodingWorkbenchFreshSessionReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  OPEN_CODE_READINESS_TRANSPORT_CODES,
+  type SessionReadFacts,
+} from "./opencodeReadinessFailure.js";
+import {
+  CODING_SESSION_READ_FAILURE_CODES,
+  type CodingWorkbenchFreshSessionReason,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 import { correlationIdOrUnknown } from "../correlation.js";
@@ -431,8 +438,23 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"],
+      values: OPEN_CODE_READINESS_TRANSPORT_CODES,
     },
+    readFailure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: CODING_SESSION_READ_FAILURE_CODES,
+    },
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["session-list", "session-messages"],
+    },
+    elapsedMs: { type: "integer", dataClass: "duration", required: false },
+    httpStatus: { type: "integer", dataClass: "count", required: false },
+    errorClass: { type: "string", dataClass: "error-kind", required: false, maxLength: 128 },
     reason: {
       type: "string",
       dataClass: "closed-enum",
@@ -542,7 +564,7 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
   releaseImpact: "minor",
 });
 
-export interface SessionContinuityRecord {
+export interface SessionContinuityRecord extends Partial<SessionReadFacts> {
   readonly runId: string;
   /** `notice`: recording a bound fresh session's notice with its run. */
   readonly action: "retain" | "resume" | "fork" | "prune" | "notice";
@@ -558,7 +580,6 @@ export interface SessionContinuityRecord {
     | "failed"
     | "blocked";
   readonly reason?: ContinuityReason | "session-read-failed";
-  readonly transportCode?: "ECONNRESET" | "EPIPE" | "UND_ERR_SOCKET";
   /** Hashed before it is written. */
   readonly taskId?: string;
   readonly sourceTaskId?: string;

@@ -55,6 +55,7 @@ import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort } from "./gateway.js
 import { isChatJiraPodId, MAX_LOCAL_KNOWLEDGE_SOURCES } from "./bff-wire.js";
 import { isMcpServerName, MCP_SERVER_MAX } from "./mcp-servers.js";
 export {
+  CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
   CODING_WORKBENCH_STOP_CAUSES,
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,

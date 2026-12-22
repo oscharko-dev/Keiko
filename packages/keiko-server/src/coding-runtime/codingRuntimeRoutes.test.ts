@@ -646,6 +646,54 @@ describe("coding runtime routes", () => {
     expectRequestLease(records, "start-corr-1");
   });
 
+  it.each([
+    ["session-read-timeout", "timeout"],
+    ["session-read-unavailable", "unavailable"],
+    ["session-read-incomplete", "unavailable"],
+    ["session-read-invalid", "validation-failed"],
+    ["session-read-oversized", "validation-failed"],
+  ] as const)(
+    "retains %s on the refusal line and in the start response",
+    async (failureCode, errorKind) => {
+      const session = pairedAppSession();
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: session.channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const runtimeHost = deps.codingRuntimeOrchestrator;
+      if (runtimeHost === undefined) throw new Error("Missing runtime host");
+      vi.spyOn(runtimeHost, "start").mockResolvedValueOnce({
+        ok: false,
+        failureCode,
+        runId: "run-9",
+      });
+      const refused = await handleCreateCodingRuntimeRun(
+        context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "start-corr-1"),
+        deps,
+      );
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain(
+        `CODING_RUNTIME_${failureCode.replaceAll("-", "_").toUpperCase()}`,
+      );
+      const line = records.find((event) => event.op === "coding-runtime.operation.refused");
+      expect(line).toMatchObject({
+        errorKind,
+        correlationId: "start-corr-1",
+        extra: {
+          operation: "start",
+          runId: "run-9",
+          reason: "session-read-failed",
+          readFailure: failureCode,
+        },
+      });
+      expectActivityLogProof(
+        "coding-runtime.operation.refused.emitted-line",
+        formatActivityLogProofLine(line ?? {}),
+      );
+    },
+  );
+
   // #3603: a start refused because of the chosen model's window names that reason in the body the
   // Workbench reads; a refusal without one carries no reason key at all.
   it.each([

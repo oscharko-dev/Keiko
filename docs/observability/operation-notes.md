@@ -991,12 +991,19 @@ projection retains these closed fields on the existing Activity Log timeline.
 
 ## Coding Workbench and coding runtime
 
-- `coding-runtime.session-continuity` reports a repeated read as `retrying` with a closed transport
-  code. A terminal `session-read-failed` retains the error class chain. Neither event includes
-  response content. The readiness failure carries the associated phase and protocol evidence.
 - `coding-runtime.editor-mutation.settled` records `rollback-incomplete` for the exact review
   lease. `coding-runtime.edit.refused` and `coding-runtime.run.refusal-escalated` record the first
   such failure as `EDIT_ROLLBACK_INCOMPLETE` with an escalation bound of one.
+
+During a resume or fork, `coding-runtime.session-continuity` identifies a failed session list
+or message read with `phase`, `elapsedMs`, `errorClass`, `readFailure`, the closed `transportCode`
+when present and `httpStatus` only if that page returned headers. The elapsed time covers that
+page attempt, including its body. A `retrying` line identifies the transient failure that led
+to the one repeat allowed across both reads. The same startup and request deadlines apply.
+The `coding-runtime.operation.refused` line carries `reason` set to `session-read-failed`
+and the specific `readFailure`.
+The run correlation joins these lines to readiness and settlement. Neither the exception text
+nor request or response content is recorded.
 
 `client.coding-run.restored` records, once per distinct restoration, how the Workbench rebuilt a
 settled coding run's conversation from Coding History after a reload, under the run's own id (the

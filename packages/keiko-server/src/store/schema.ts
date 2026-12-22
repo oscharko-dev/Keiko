@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 109;
+export const SCHEMA_VERSION = 110;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -1754,6 +1754,25 @@ const V106_SQL = V97_SQL.replaceAll("coding_runtime_snapshots_v97", "coding_runt
   .replaceAll(
     "verification_gap_detail, workbench_slot, workspace_id",
     "verification_gap_detail, workbench_slot, workspace_id, start_selection, allowed_mode, admitted_identities, fresh_session_reason, fresh_history_dispatched",
+  );
+
+// V110: admit the closed session read failures. Keep the migration vocabulary fixed even when
+// the runtime contract grows again. V108 and V109 appended the two process tracking flags.
+const V110_SQL = V106_SQL.replaceAll(
+  "coding_runtime_snapshots_v106",
+  "coding_runtime_snapshots_v110",
+)
+  .replace(
+    "'runtime-path-lookup-denied'))",
+    "'runtime-path-lookup-denied','session-read-unavailable','session-read-timeout','session-read-incomplete','session-read-invalid','session-read-oversized'))",
+  )
+  .replace(
+    "\n  CHECK (\n    schema_version = '1'",
+    "\n  process_guard_unavailable INTEGER NOT NULL DEFAULT 0 CHECK (process_guard_unavailable IN (0, 1)),\n  windows_process_tracking INTEGER NOT NULL DEFAULT 0 CHECK (windows_process_tracking = 0 OR (windows_process_tracking = 1 AND process_guard_unavailable = 1)),$&",
+  )
+  .replaceAll(
+    "fresh_session_reason, fresh_history_dispatched",
+    "fresh_session_reason, fresh_history_dispatched, process_guard_unavailable, windows_process_tracking",
   );
 
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the
@@ -3935,6 +3954,7 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN windows_process_tracking INTEGER NOT NULL DEFAULT 0
       CHECK (windows_process_tracking = 0 OR (windows_process_tracking = 1 AND process_guard_unavailable = 1));`,
   },
+  { version: 110, sql: V110_SQL, rebuildsReferencedTable: true },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

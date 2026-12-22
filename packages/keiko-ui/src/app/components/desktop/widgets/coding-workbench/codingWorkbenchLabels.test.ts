@@ -32,6 +32,7 @@ import {
   modelSourceLabel,
   readinessAttentionFacts,
   readinessFacts,
+  runFailureFact,
   runPhaseIsAnnounced,
   runStatusAnnouncement,
   startBlockedReason,
@@ -1103,6 +1104,44 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       },
     };
   }
+
+  it.each([
+    ["session-read-unavailable", "SESSION_READ_UNAVAILABLE", "unavailable", "nicht verfügbar"],
+    ["session-read-timeout", "SESSION_READ_TIMEOUT", "too long", "zu lange"],
+    ["session-read-incomplete", "SESSION_READ_INCOMPLETE", "incomplete", "unvollständig"],
+    ["session-read-invalid", "SESSION_READ_INVALID", "invalid", "ungültig"],
+    ["session-read-oversized", "SESSION_READ_OVERSIZED", "too large", "zu groß"],
+  ] as const)(
+    "explains %s consistently in the timeline, run information and action alert",
+    (failureCode, wireCode, english, german) => {
+      const event = runtimeEvent({ kind: "status", state: "failed", failureCode });
+      const state = failedMutationState(undefined, `CODING_RUNTIME_${wireCode}`);
+      const oversized = failureCode === "session-read-oversized";
+      for (const [locale, reason, session, next] of [
+        ["en", english, "saved session", oversized ? "Start a new task" : "Try the task again"],
+        [
+          "de",
+          german,
+          "Sitzung",
+          oversized ? "Starte eine neue Aufgabe" : "Starte die Aufgabe erneut",
+        ],
+      ] as const) {
+        const translate: CodingWorkbenchTranslate = (key, values) =>
+          translateCodingWorkbench(locale, key, values);
+        const message = eventDetail(event, translate);
+        expect(message).toContain(reason);
+        expect(message).toContain(session);
+        expect(message).not.toMatch(/workspace|Arbeitsbereich/u);
+        expect(message).toContain(next);
+        expect(message).not.toMatch(/session-read-|CODING_RUNTIME_|MCP|HTTP|OpenCode/u);
+        expect(runFailureFact(failureCode, translate)).toBe(message);
+        for (const kind of ["start", "retry"] as const) {
+          const mutation = { ...state.mutation, kind };
+          expect(visibleAlert({ ...state, mutation }, translate, false)).toBe(message);
+        }
+      }
+    },
+  );
 
   // U-39 (#4491): a branch changed outside Keiko in the same repository must not read as another
   // repository. Only the selection refusal changes, and only once a changed branch is known.

@@ -1,3 +1,4 @@
+import { CODING_SESSION_READ_FAILURE_CODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import { recordFreshHistoryReceipt, type CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -325,6 +326,7 @@ const CODING_RUNTIME_FAILURE_CODE_FIELD = {
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
     "runtime-path-lookup-denied",
+    ...CODING_SESSION_READ_FAILURE_CODES,
   ],
 } as const;
 

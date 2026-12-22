@@ -49,6 +49,16 @@ export const CODING_WORKBENCH_RUNTIME_STATE_NAMES: readonly CodingWorkbenchRunti
     "recovery-required",
   ] as const);
 
+// A resume can fail while reading the retained session. Only the closed cause travels with
+// the run, never the session contents or transport error text.
+export const CODING_SESSION_READ_FAILURE_CODES = Object.freeze([
+  "session-read-unavailable",
+  "session-read-timeout",
+  "session-read-incomplete",
+  "session-read-invalid",
+  "session-read-oversized",
+] as const);
+
 export type CodingWorkbenchRuntimeFailureCode =
   | "runtime-unavailable"
   | "active-run-conflict"
@@ -158,7 +168,8 @@ export type CodingWorkbenchRuntimeFailureCode =
   | "runtime-supervisor-no-desktop"
   | "runtime-supervisor-image-path"
   | "runtime-supervisor-refused"
-  | "runtime-path-lookup-denied";
+  | "runtime-path-lookup-denied"
+  | (typeof CODING_SESSION_READ_FAILURE_CODES)[number];
 
 /**
  * #4068: refusals of a start the Windows broker cannot confine. A confined Windows run reads only
@@ -345,4 +356,5 @@ export const CODING_WORKBENCH_RUNTIME_FAILURE_CODES: readonly CodingWorkbenchRun
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
     "runtime-path-lookup-denied",
+    ...CODING_SESSION_READ_FAILURE_CODES,
   ] as const);

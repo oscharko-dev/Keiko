@@ -1696,6 +1696,16 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Keiko hat den Lauf beendet, weil die Höchstzahl gleichzeitig laufender Prozesse erreicht wurde.",
   "codingWorkbench.event.failure.native-resource-monitor-unavailable":
     "Keiko konnte die Ressourcenüberwachung für diesen Lauf nicht bestätigen.",
+  "codingWorkbench.event.failure.session-read-unavailable":
+    "Die gespeicherte Sitzung war nicht verfügbar. Starte die Aufgabe erneut.",
+  "codingWorkbench.event.failure.session-read-timeout":
+    "Das Laden der gespeicherten Sitzung dauerte zu lange. Starte die Aufgabe erneut.",
+  "codingWorkbench.event.failure.session-read-incomplete":
+    "Beim Laden der gespeicherten Sitzung erhielt Keiko eine unvollständige Antwort. Starte die Aufgabe erneut.",
+  "codingWorkbench.event.failure.session-read-invalid":
+    "Beim Laden der gespeicherten Sitzung erhielt Keiko eine ungültige Antwort. Starte die Aufgabe erneut.",
+  "codingWorkbench.event.failure.session-read-oversized":
+    "Die Antwort beim Laden der gespeicherten Sitzung war zu groß. Starte eine neue Aufgabe.",
   "codingWorkbench.event.failure.output-limit-reached":
     "Das Modell hat das Ausgabekontingent eines Schritts aufgebraucht, meist weil es lange nachgedacht hat, bevor es geantwortet oder ein Werkzeug genutzt hat. Deshalb hat Keiko den Lauf beendet. Deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich. Starte die Aufgabe erneut oder teile sie in kleinere Schritte auf. Tritt es wieder auf, wähle ein anderes Modell oder bitte deine Administration, das Ausgabelimit des Modells zu erhöhen.",
   "codingWorkbench.event.failure.output-exhausted-repeated":

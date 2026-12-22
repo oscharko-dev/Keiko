@@ -2,6 +2,11 @@
 // POST CSRF and JSON content-type enforcement is centralized in server.ts.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { CODING_SESSION_READ_FAILURE_CODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isSessionReadFailureCode,
+  type SessionReadFailureCode,
+} from "./opencodeReadinessFailure.js";
 import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
@@ -169,8 +174,11 @@ const RUNTIME_REFUSAL_REASONS = [
   "runtime-supervisor-image-path",
   "runtime-supervisor-refused",
   "runtime-path-lookup-denied",
+  "session-read-failed",
   "payload-too-large",
-] as const satisfies readonly RuntimeMutationRefusalReason[];
+] as const satisfies readonly (
+  Exclude<RuntimeMutationRefusalReason, SessionReadFailureCode> | "session-read-failed"
+)[];
 
 const CODING_RUNTIME_OPERATION_REFUSED_BASE = {
   contractKind: "activity-log-operation",
@@ -200,6 +208,12 @@ const CODING_RUNTIME_OPERATION_REFUSED_FIELDS = {
     required: true,
     values: RUNTIME_REFUSAL_REASONS,
   },
+  readFailure: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CODING_SESSION_READ_FAILURE_CODES,
+  },
   runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
 } as const;
 
@@ -214,6 +228,11 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   Readonly<Record<RuntimeMutationRefusalReason, ActivityLogErrorKind>>
 > = {
   "runtime-unavailable": "unavailable",
+  "session-read-timeout": "timeout",
+  "session-read-unavailable": "unavailable",
+  "session-read-incomplete": "unavailable",
+  "session-read-invalid": "validation-failed",
+  "session-read-oversized": "validation-failed",
   "start-abandoned": "cancelled",
   "issue-context-unavailable": "unavailable",
   "model-unavailable": "unavailable",
@@ -362,6 +381,7 @@ function runChannelProjection<Payload extends { readonly session: string }>(
 // A start refused for a state the person can change answers 409; a malformed request 400.
 const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCode> = new Set([
   "active-run-conflict",
+  ...CODING_SESSION_READ_FAILURE_CODES,
   "recovery-required",
   "model-unavailable",
   "workspace-unqualified",
@@ -446,7 +466,13 @@ function logRuntimeOperationRefusal(
         correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
         errorKind: runtimeRefusalErrorKind(reason),
       },
-      { operation, reason, ...(runId === undefined ? {} : { runId }) },
+      {
+        operation,
+        ...(isSessionReadFailureCode(reason)
+          ? { reason: "session-read-failed" as const, readFailure: reason }
+          : { reason }),
+        ...(runId === undefined ? {} : { runId }),
+      },
     ),
   );
 }

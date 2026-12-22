@@ -23,7 +23,14 @@ import {
   CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS,
   validateCodingWorkbenchRuntimeApprovalReviewChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
-import type { CodingWorkbenchStartupMemoryWaitReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isSessionReadFailureCode,
+  type SessionReadFailureCode,
+} from "./opencodeReadinessFailure.js";
+import {
+  CODING_SESSION_READ_FAILURE_CODES,
+  type CodingWorkbenchStartupMemoryWaitReason,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   CODING_WORKBENCH_SCHEMA_VERSION,
   decideCodingWorkbenchActionForMode,
@@ -158,6 +165,7 @@ export type CodingRuntimeFailureCode =
   | "payload-missing"
   | "platform-unsupported"
   | "protocol-schema-mismatch"
+  | SessionReadFailureCode
   | "qualification-missing"
   | "redistribution-unapproved"
   | "runtime-version-mismatch"
@@ -2949,6 +2957,7 @@ function settleOpenCodeHandshake(
 }
 
 const OPEN_CODE_HANDSHAKE_PHASES: ReadonlySet<string> = new Set([
+  ...CODING_SESSION_READ_FAILURE_CODES,
   "target-attestation",
   "config-materialization",
   "endpoint",
@@ -2970,6 +2979,7 @@ const OPEN_CODE_HANDSHAKE_PHASES: ReadonlySet<string> = new Set([
 ]);
 
 function openCodeHandshakeFailureCode(reason: string): CodingRuntimeFailureCode {
+  if (isSessionReadFailureCode(reason)) return reason;
   if (reason === "authenticated-health-version") return "runtime-version-mismatch";
   // The governing plugin is not active: the runtime would run ungoverned, so it never readies.
   if (reason === "policy-plugin") return "runtime-profile-open";

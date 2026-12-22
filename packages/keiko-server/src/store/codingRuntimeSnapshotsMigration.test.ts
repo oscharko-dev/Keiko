@@ -588,6 +588,58 @@ describe("V108 process protection status", () => {
   });
 });
 
+describe("V110 session read failures", () => {
+  it("preserves the V109 snapshot, process guard, indexes and receipt while widening only the failure codes", () => {
+    const db = databaseAtVersion(109);
+    settle(db, "runtime-path-lookup-denied");
+    db.exec(`UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = 1,
+      workbench_slot = 15, workspace_id = 'workspace-1', start_selection = '{}',
+      allowed_mode = 'supervised-coding', admitted_identities = '[]',
+      fresh_session_reason = 'wake-predecessor-fenced', fresh_history_dispatched = 1,
+      terminal_at = 'updated' WHERE run_id = 'run-1'`);
+    const preserved = (): unknown => ({
+      rows: db.prepare("SELECT * FROM coding_runtime_snapshots ORDER BY run_id").all(),
+      columns: db.prepare("PRAGMA table_info(coding_runtime_snapshots)").all(),
+      indexes: db
+        .prepare(
+          "SELECT name, sql FROM sqlite_schema WHERE tbl_name = 'coding_runtime_snapshots' AND type = 'index' ORDER BY name",
+        )
+        .all(),
+      receipts: db.prepare("SELECT * FROM chat_tool_mutations WHERE coding_run_id = 'run-1'").all(),
+    });
+    const before = preserved();
+    const causes = [
+      "session-read-unavailable",
+      "session-read-timeout",
+      "session-read-incomplete",
+      "session-read-invalid",
+      "session-read-oversized",
+    ];
+    for (const cause of causes) {
+      expect(() => {
+        settle(db, cause);
+      }).toThrow(/CHECK constraint failed/u);
+    }
+
+    runMigrations(db);
+    runMigrations(db);
+
+    expect(preserved()).toEqual(before);
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    const failure = db.prepare(
+      "SELECT failure_code FROM coding_runtime_snapshots WHERE run_id = 'run-1'",
+    );
+    for (const cause of causes) {
+      settle(db, cause);
+      expect(failure.get()).toEqual({ failure_code: cause });
+    }
+    expect(() => {
+      settle(db, "session-read-failed");
+    }).toThrow(/CHECK constraint failed/u);
+  });
+});
+
 // Exclude the closed failure list and appended columns when comparing historical table rebuilds.
 const LATER_COLUMNS = [
   "verification_gap",
