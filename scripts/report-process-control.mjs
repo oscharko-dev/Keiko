@@ -113,7 +113,7 @@ async function currentBoard(reader, issue) {
   return readBoard(comments, await maintainersAmong(reader, answerAuthors(comments)));
 }
 
-/** Only shown, so a failure here must not cost the measurement. */
+/** Only shown: read after the alarms are out, and a failure here must not cost the measurement. */
 async function shownReviews(reader, plan, { pulls, comments }, warn = console.error) {
   try {
     return await readReviews(reader, plan.reviewer, pulls, comments);
@@ -123,14 +123,12 @@ async function shownReviews(reader, plan, { pulls, comments }, warn = console.er
   }
 }
 
-async function measure(reader, plan, { now, proofs, warn }) {
+async function measure(reader, plan, { now, proofs }) {
   const data = await readProcess(reader, plan, windowStart(plan, now), now);
-  const reviews = await shownReviews(reader, plan, data, warn);
   // Last, because reading the process takes minutes and an answer may arrive meanwhile.
   const board = await currentBoard(reader, plan.noticeBoardIssue);
-  const judged = evaluate(plan, data, { now, answers: answeredAlarms(board), proofs });
-  const evaluation = { ...judged, reviews, requests: reader.requests() };
-  return { board, evaluation, open: openKeys(board, evaluation) };
+  const evaluation = evaluate(plan, data, { now, answers: answeredAlarms(board), proofs });
+  return { data, board, evaluation, open: openKeys(board, evaluation) };
 }
 
 function mayPublish(argv, env) {
@@ -139,18 +137,18 @@ function mayPublish(argv, env) {
   throw new Error("--publish belongs to the workflow: start process-control.yml instead");
 }
 
-/** The issue text of this measurement; with a writer, alarms and text also go to GitHub. */
-async function updateBoard(write, issue, { board, evaluation, open }, clock) {
-  if (write === null) return boardBody(evaluation, open, { issue });
-  const comments = await publishAlarms(
-    write,
-    issue,
-    board,
-    boardChanges(board, evaluation, clock()),
-  );
-  const body = boardBody(evaluation, open, { issue, comments });
-  await write("PATCH", `issues/${String(issue)}`, body);
-  return body;
+/** The complete evaluation and its issue text; with a writer, alarms and text also go to GitHub. */
+async function report(reader, write, plan, { data, board, evaluation, open }, { clock, warn }) {
+  const issue = plan.noticeBoardIssue;
+  const comments =
+    write === null
+      ? undefined
+      : await publishAlarms(write, issue, board, boardChanges(board, evaluation, clock()));
+  const reviews = await shownReviews(reader, plan, data, warn);
+  const complete = { ...evaluation, reviews, requests: reader.requests() };
+  const body = boardBody(complete, open, { issue, comments });
+  if (write !== null) await write("PATCH", `issues/${String(issue)}`, body);
+  return { complete, body };
 }
 
 function committedPlan() {
@@ -185,15 +183,11 @@ export async function main(
   const chosen = validatePlan(plan ?? committedPlan());
   const proofs = readProofs(argv);
   const reader = githubReader(repo, token, { fetch });
-  const { board, evaluation, open } = await measure(reader, chosen, { now, proofs, warn });
+  const measured = await measure(reader, chosen, { now, proofs });
   const write = publish ? githubWriter(repo, token, fetch) : null;
-  const body = await updateBoard(
-    write,
-    chosen.noticeBoardIssue,
-    { board, evaluation, open },
-    clock,
-  );
-  print(argv, { ...evaluation, open }, body, { env, log });
+  const { complete, body } = await report(reader, write, chosen, measured, { clock, warn });
+  const { open } = measured;
+  print(argv, { ...complete, open }, body, { env, log });
   return stopsReuse(chosen, open) ? ALARM_EXIT : 0;
 }
 

@@ -151,6 +151,7 @@ const ROUTES = [
   [
     /\/pulls\/\d+$/u,
     (world) => {
+      world.writesBeforeReviews ??= world.writes.length;
       if (world.pullsRefused) throw new Error("GitHub refused the pull request");
       return { changed_files: 7 };
     },
@@ -713,6 +714,8 @@ describe("a rise in escaped defects", () => {
     const world = worsening(12);
     const result = await measure(world);
     expect(result).toMatchObject({ code: 3, open: ["escaped-defects"] });
+    // The table of the reviewer must not use up the requests that the alarms need.
+    expect(world.writesBeforeReviews).toBe(1);
     const [comment] = alarmComments(world);
     expect(comment.body).toContain("- #5: dev red at merge-5\n");
     expect(comment.body).toContain("**Reaction:** Start no further gate change.");

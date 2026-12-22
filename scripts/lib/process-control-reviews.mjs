@@ -8,17 +8,34 @@ import { maintainersAmong } from "./process-control-sources.mjs";
 export const SHOWN = 20;
 /** How far back the row of clean merges is followed when the table alone does not decide it. */
 const FOLLOWED = 3 * SHOWN;
-const VERDICT = /^ {0,3}Verdict:[ \t]*(?:(valid)(?:,.*)?|(refuted),[ \t]*\S.*)$/gimu;
-/** A quoted or fenced example is no verdict; an open fence reaches to the end. */
-const FENCED = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|(?![\s\S]))/gmu;
+const VERDICT = /^ {0,3}Verdict:[ \t]*(?:(valid)(?:,.*)?|(refuted),[ \t]*\S.*)$/iu;
+/** A code block opens with a fence, also as a list entry; inline code in backticks is none. */
+const FENCE = /^(`{3,}(?![^`]*`)|~{3,})/u;
+const LIST_MARK = /^(?:[-*+]|\d+[.)])\s+/u;
 
 const isBy = (login) => (entry) => entry.user?.login === login;
 const numberOf = (comment) => Number(comment.pull_request_url.split("/").at(-1));
 
+/** The lines outside code blocks: a quoted example is no verdict. An open block reaches to the end. */
+function proseLines(body) {
+  let fence = null;
+  return body.split(/\r?\n/u).filter((line) => {
+    const text = line.trim();
+    if (fence === null) {
+      fence = FENCE.exec(text.replace(LIST_MARK, ""))?.[1] ?? null;
+      return fence === null;
+    }
+    // Only a line of nothing but at least as many of the same marks closes the block.
+    if (FENCE.exec(text)?.[1] === text && text.startsWith(fence)) fence = null;
+    return false;
+  });
+}
+
 /** The last verdict line of one answer. */
 function verdictOf(body) {
-  const line = [...(body ?? "").replace(FENCED, "").matchAll(VERDICT)].at(-1);
-  return (line?.[1] ?? line?.[2])?.toLowerCase();
+  const verdicts = proseLines(body ?? "").map((line) => VERDICT.exec(line.trimEnd()));
+  const match = verdicts.findLast((found) => found !== null);
+  return (match?.[1] ?? match?.[2])?.toLowerCase();
 }
 
 /** The newest verdict of each finding. Only an answer to one of them costs a question about rights. */

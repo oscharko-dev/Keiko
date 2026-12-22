@@ -68,7 +68,7 @@ the newest twenty merges next to the number of changed files, because a larger c
 findings.
 
 Zero says something only when the reviewer saw the merged commit. A merge that it did not see and in
-which it found nothing is left out, and a finding without a verdict counts like a valid one. Ten merges in
+which it found nothing valid or undecided is left out, and a finding without a verdict counts like a valid one. Ten merges in
 a row without a valid finding are the condition for switching the reviewer off; the decision stays with
 the owner. The row is followed through at most sixty merges. If the findings cannot be read, the board
 says so and the measurement goes on.
@@ -174,8 +174,7 @@ A control that stops working must not look like a calm process:
   or the checkout may be broken.
 - **GitHub refuses the requests.** All workflows of the repository share 1,000 requests an hour. One
   measurement takes about 50 at the start of a phase, 230 for 20 days, 450 for 45 and 570 for the full
-  window of sixty. The table of the automated reviewer adds two for each merge it reads, 40 as a rule and at
-  most 120. The board shows the number of the last one. A merge therefore starts only one
+  window of sixty. The table of the automated reviewer adds two for each merge it reads, about 40 as a rule and 120 at most, once the alarms are out. The board shows the number of the last one. A merge therefore starts only one
   measurement. Two merges within the same hour can still exceed the limit once the window is full. That
   run ends red, so it permits nothing; if GitHub refuses the alarm as well, the board is simply not
   updated. The next measurement judges both merges.
