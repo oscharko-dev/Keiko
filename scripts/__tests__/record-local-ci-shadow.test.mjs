@@ -117,15 +117,18 @@ describe("the runs of a head", () => {
       "actions/jobs/3/logs": MERGE_LINE,
       "commits/1234567": JSON.stringify({ commit: { tree: { sha: IDENTITY.tree } } }),
     };
+    let failure = "Gone (HTTP 410)";
     const read = (path) => {
       if (path in answers) return answers[path];
-      throw new Error(`HTTP 410: ${path}`);
+      throw Object.assign(new Error("Command failed"), { stderr: `gh: ${failure}` });
     };
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     expect(judgedTree({ attempts: [jobs] }, IDENTITY.head, read)).toBe(IDENTITY.tree);
     expect(judgedTree({ attempts: [jobs.slice(0, 3)] }, IDENTITY.head, read)).toBeUndefined();
-    expect(log.mock.calls[0]).toEqual(["No log of job 4: HTTP 410: actions/jobs/4/logs"]);
+    expect(log.mock.calls[0]).toEqual(["GitHub no longer has the log of job 4."]);
     vi.restoreAllMocks();
+    failure = "Bad Gateway (HTTP 502)";
+    expect(() => judgedTree({ attempts: [jobs] }, IDENTITY.head, read)).toThrow("Command failed");
   });
 });
 

@@ -205,11 +205,13 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(steps.map(({ command }) => command)).toEqual([false, false, false, false, true]);
   });
 
-  it("ends what earlier steps left running when a later step cannot be carried out", async () => {
+  it.each([
+    ["an expression nobody can parse", "echo ${{ unknownFunction() }}"],
+    ["a command file nobody can parse", 'echo "a<<END" >> "$GITHUB_OUTPUT"'],
+  ])("ends what earlier steps left running after %s", async (_name, run) => {
     const pid = join(root, "pid");
     const background = { run: `sleep 60 & echo $! > "${pid}"` };
-    const broken = { run: "echo ${{ unknownFunction() }}" };
-    await expect(runJob(specOf([background, broken]))).rejects.toThrow();
+    await expect(runJob(specOf([background, { run }]))).rejects.toThrow();
     const left = Number(readFileSync(pid, "utf8"));
     await vi.waitFor(() => expect(() => process.kill(left, 0)).toThrow("ESRCH"), { timeout: 5000 });
   });

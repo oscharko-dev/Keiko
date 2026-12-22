@@ -303,7 +303,11 @@ class Job {
       });
       child.once("exit", (code) => {
         clearTimeout(timer);
-        resolveStep({ ok: code === 0, outputs: this.collect(files) });
+        try {
+          resolveStep({ ok: code === 0, outputs: this.collect(files) });
+        } catch (error) {
+          reject(error);
+        }
       });
     });
   }

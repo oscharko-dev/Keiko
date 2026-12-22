@@ -91,7 +91,9 @@ function jobLog(id, read) {
   try {
     return read(`actions/jobs/${String(id)}/logs`);
   } catch (error) {
-    console.log(`No log of job ${String(id)}: ${error.message.split("\n")[0]}`);
+    // Any other failure could hide the run that answered differently, so it ends the comparison.
+    if (!/HTTP (?:404|410)/u.test(String(error.stderr))) throw error;
+    console.log(`GitHub no longer has the log of job ${String(id)}.`);
     return "";
   }
 }

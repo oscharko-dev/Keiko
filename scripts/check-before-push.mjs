@@ -7,7 +7,8 @@
 //
 // The commands are read from the pull_request workflows, so a check added there runs here as well.
 // LEFT_OUT names the ones that are too long or need something a checkout does not have. This is not
-// the pull request's CI: tests, lint and browsers run only in `npm run ci:local` and on GitHub.
+// the pull request's CI: the test suites, lint and browsers run only in `npm run ci:local` and on
+// GitHub. Only the Activity Log gate brings its own few tests along.
 
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
@@ -20,6 +21,7 @@ import { parse } from "yaml";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
+import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 
 const WORKFLOWS = join(".github", "workflows");
 const COMMAND = /\b(?:npm|node) [^\n;|&>)]+/gu;
@@ -36,15 +38,6 @@ export const PREPARATION = Object.freeze([
   "npm run build:ui",
   // It repairs files, so it runs before anything reads them.
   "npm run verify:generated",
-]);
-
-/**
- * Checks that build the packages again. A command that loads the built packages meanwhile
- * reads half-written files and fails, so these run alone and before the others.
- */
-export const REBUILDS = Object.freeze([
-  "npm --workspace @oscharko-dev/keiko-editor run typecheck",
-  "npm run typecheck",
 ]);
 
 /** Checks of the workflows this command does not run, each with the reason. */
@@ -233,11 +226,12 @@ export async function main(argv, cwd) {
     return 2;
   }
   const context = { cwd, environment: { QUALITY_BASE_SHA: base } };
-  const alone = planned.run.filter((command) => REBUILDS.includes(command));
+  // A command that builds the packages again would break the ones reading them, so it runs alone.
+  const alone = planned.run.filter((command) => rebuildsPackages(command, cwd));
   const failed = await runAll([...PREPARATION, ...alone], context, 1);
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
-  const others = planned.run.filter((command) => !REBUILDS.includes(command));
+  const others = planned.run.filter((command) => !alone.includes(command));
   failed.push(...(await runAll(others, context, parallel)));
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
   return conclude(failed, planned.leftOut);

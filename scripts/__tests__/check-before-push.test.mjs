@@ -13,17 +13,12 @@ import { delimiter, join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  LEFT_OUT,
-  main,
-  plan,
-  PREPARATION,
-  REBUILDS,
-  workflowCommands,
-} from "../check-before-push.mjs";
+import { LEFT_OUT, main, plan, PREPARATION, workflowCommands } from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
+import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
+const REPOSITORY = resolve(WORKFLOWS, "..", "..");
 const FILES = readdirSync(WORKFLOWS).map((name) => readFileSync(join(WORKFLOWS, name), "utf8"));
 
 function workflow(run, { on = { pull_request: {} }, runsOn = "ubuntu-latest" } = {}) {
@@ -92,20 +87,17 @@ describe("the commands read from the workflows", () => {
     expect(PREPARATION.indexOf("npm run build:ui")).toBeGreaterThan(0);
   });
 
-  it("runs every check that builds the packages again alone", () => {
-    const repository = resolve(WORKFLOWS, "..", "..");
-    const scriptsOf = (folder) =>
-      JSON.parse(readFileSync(join(repository, folder, "package.json"), "utf8")).scripts;
-    /** Follows `npm run` through the manifests until a command names a compiler build. */
-    const builds = (command) => {
-      const [, workspace] = /(?:-w|--workspace)[ =]@oscharko-dev\/(\S+)/u.exec(command) ?? [];
-      const folder = workspace === undefined ? "." : join("packages", workspace);
-      if (/build-packages\.mjs|tsc -b\b|next build/u.test(command)) return true;
-      const names = [...command.matchAll(/npm (?:\S+ \S+ )?run (?:-s )?(?<name>[\w:-]+)/gu)];
-      return names.some(({ groups }) => builds(scriptsOf(folder)[groups.name] ?? ""));
-    };
+  it("finds every check that builds the packages again, however deep the build is hidden", () => {
     const { run } = plan(workflowCommands(FILES), "x64");
-    expect(run.filter(builds)).toEqual([...REBUILDS]);
+    const rebuilding = run.filter((command) => rebuildsPackages(command, REPOSITORY));
+    for (const command of [
+      "npm run typecheck",
+      "npm --workspace @oscharko-dev/keiko-editor run typecheck",
+      "npm run check:activity-log",
+    ]) {
+      expect(rebuilding).toContain(command);
+    }
+    expect(rebuilding.length).toBeLessThan(6);
   });
 
   it("names every command it does not run, and holds no unused exception", () => {
@@ -213,10 +205,19 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }, 30_000);
 
   it("lets no check read the packages while another one builds them again", async () => {
-    const build = "node -e \"require('node:fs').writeFileSync('dist.txt', '')\" && node -e";
-    const slow = "setTimeout(() => require('node:fs').writeFileSync('dist.txt', 'whole'), 1500)";
+    const write = "require('node:fs').writeFileSync('dist.txt', '')";
+    const finish = "setTimeout(() => require('node:fs').writeFileSync('dist.txt', 'whole'), 1500)";
     const read = "process.exit(require('node:fs').readFileSync('dist.txt', 'utf8') ? 0 : 1)";
-    checkout({ typecheck: `${build} "${slow}"`, "check:a": `node -e "${read}"` });
+    checkout({
+      "build:packages": `node -e "${write}; ${finish}"`,
+      typecheck: "node scripts/types.mjs",
+      "check:a": `node -e "${read}"`,
+    });
+    mkdirSync(join(root, "scripts", "lib"), { recursive: true });
+    writeFileSync(join(root, "scripts", "types.mjs"), 'import "./lib/build.mjs";\n');
+    const spawned = 'spawnSync("npm", ["run", "build:packages"], { stdio: "inherit" });\n';
+    const source = `import { spawnSync } from "node:child_process";\n${spawned}`;
+    writeFileSync(join(root, "scripts", "lib", "build.mjs"), source);
     const script = "npm run check:a\nnpm run typecheck";
     writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(script));
     writeFileSync(join(root, ".gitignore"), "dist.txt\n");
