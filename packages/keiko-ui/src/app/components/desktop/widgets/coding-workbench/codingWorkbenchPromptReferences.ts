@@ -78,7 +78,7 @@ function mentionPattern(tokens: readonly string[]): RegExp {
     .map(escapeRegExp)
     .join("|");
   return new RegExp(
-    String.raw`(^|${FILE_MENTION_OPENING})(${choices})(?=$|${FILE_MENTION_BOUNDARY.source.slice(1)})`,
+    `(^|${FILE_MENTION_OPENING})(${choices})(?=$|${FILE_MENTION_BOUNDARY.source.slice(1)})`,
     "gu",
   );
 }

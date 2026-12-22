@@ -8,7 +8,7 @@
    ============================================================ */
 (function () {
   "use strict";
-  var GROUPS = [
+  const GROUPS = [
     {
       label: "Overview",
       items: [
@@ -90,7 +90,7 @@
      sun SVG below preserves that exact geometry AND the stroke-width the ds.css toggle
      was calibrated against. Wrapper classes .ti-moon/.ti-sun stay untouched — ds.css
      depends on them for light/dark visibility. */
-  var THEME_TOGGLE =
+  const THEME_TOGGLE =
     '<button class="theme-toggle" type="button" onclick="dsToggleTheme &amp;&amp; dsToggleTheme()" aria-label="Toggle colour theme">' +
     '<span class="ti">' +
     '<span class="ti-moon">' +
@@ -102,8 +102,8 @@
     "</button>";
 
   function current() {
-    var path = location.pathname;
-    var file = path.substring(path.lastIndexOf("/") + 1);
+    const path = location.pathname;
+    let file = path.substring(path.lastIndexOf("/") + 1);
     try {
       file = decodeURIComponent(file);
     } catch {}
@@ -195,6 +195,6 @@
     wireNavigation(nav);
   }
 
-  var nav = document.querySelector("nav.nav[data-ds-nav]") || document.querySelector("nav.nav");
+  const nav = document.querySelector("nav.nav[data-ds-nav]") || document.querySelector("nav.nav");
   if (nav) build(nav);
 })();
