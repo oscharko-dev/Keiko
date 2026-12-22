@@ -227,6 +227,12 @@ describe("the owner-private question without .NET methods", () => {
     expect(meanwhile(identity(42n))).toBe("owner-private");
     expect(meanwhile(identity(41n))).toBe("replaced");
     expect(meanwhile(identity(42n, 8n))).toBe("replaced");
+    // The inspection says so itself, before anything is compared with an opened file.
+    const guarded = host(machine());
+    const moved = inspect(guarded.runner, [FILE], {
+      identity: () => identity(42n, guarded.asked.length === 0 ? 7n : 8n),
+    });
+    expect(moved.files).toEqual([{ kind: "replaced" }]);
     expect(meanwhile(undefined)).toBe("replaced");
   });
 
@@ -277,6 +283,8 @@ describe("the owner-private question without .NET methods", () => {
     "C:\\Tools \\mcp.json",
     String.raw`C:\Tools\mcp.json.`,
     "C:\\Tools\\mcp.json ",
+    "C:\\Tools\\mcp.json\u0085",
+    "C:\\Tools\u00a0\\mcp.json",
     String.raw`C:\Tools\mcp.json:stream`,
   ])("does not inspect %j, which Node and Windows read differently", (path) => {
     const { runner, asked } = host(machine());
@@ -366,6 +374,10 @@ describe("the owner-private question without .NET methods", () => {
       extra: { failureKind: "untrusted-folder", phase: "folder" },
     });
     expect(JSON.stringify(events)).not.toMatch(/Müller|mcp/u);
+    // One object that counts does not hide the other.
+    expect(seen(machine({ [CHAIN[3]]: open }), [CHAIN[3], FILE])).toMatchObject([
+      { extra: { failureKind: "untrusted-folder", phase: "folder" } },
+    ]);
     expect(seen(machine(), [FILE])).toEqual([]);
     const unread = seen(machine({ [FILE]: undefined }), [FILE, FILE]);
     expect(unread.map(({ extra }) => extra)).toMatchObject([
@@ -381,6 +393,7 @@ describe("the owner-private question without .NET methods", () => {
     ["a part of another object", ["S|1|O:", "F|0|16", "E|1", "E|2", "E|3", "E|4"]],
     ["permissions of an unreadable object", ["S|0|O:", "E|0", "E|1", "E|2", "E|3", "E|4"]],
     ["attributes that are no number", ["S|0|O:", "F|0|x", "E|1", "E|2", "E|3", "E|4"]],
+    ["more than the attributes", ["S|0|O:", "F|0|16|1", "E|1", "E|2", "E|3", "E|4"]],
   ])("refuses the whole answer with %s", (_label, lines) => {
     const guarded = host(machine());
     const runner: WindowsProgramRunner = (command, args, options) => {
@@ -445,14 +458,26 @@ describe("what proves that the permissions read are those of the object", () => 
   });
 
   it("answers for a drive's root itself, which is in no folder", () => {
-    const { files } = inspect(host(machine()).runner, ["C:\\"]);
+    // Even one that does not keep its entries: what is read about the root is about the root.
+    const open = { sddl: `${PRIVATE}(A;;DC;;;${OTHER})`, attributes: DIRECTORY };
+    const { files } = inspect(host(machine({ [CHAIN[0]]: open })).runner, [CHAIN[0]]);
     expect(files).toMatchObject([{ kind: "facts", attributes: DIRECTORY }]);
   });
 
   it("does not trust a folder below one that does not keep its entries", () => {
     const open = { sddl: `${PRIVATE}(A;;DC;;;${OTHER})`, attributes: DIRECTORY };
-    const { files } = inspect(host(machine({ [CHAIN[1]]: open })).runner, [CHAIN[3], FILE]);
+    const { runner } = host(machine({ [CHAIN[1]]: open }));
+    const { principal, files } = inspect(runner, [CHAIN[3], FILE]);
     expect(files.map(({ kind }) => kind)).toEqual(["untrusted-folder", "untrusted-folder"]);
+    // Its own permissions are private, and still nothing accepts it.
+    const [folder = { kind: "unavailable" as const }] = files;
+    const opened = { dev: 7n, ino: 42n };
+    for (const policy of ["none", "directory-ancestor", "directory-parent"] as const) {
+      expect(windowsOwnerPrivateDirectoryVerdict(folder, principal, opened, policy)).toEqual({
+        kind: "refused",
+        reason: "unavailable",
+      });
+    }
   });
 
   it("refuses a file in the place of a folder", () => {
@@ -504,8 +529,18 @@ describe("what proves that the permissions read are those of the object", () => 
       { level: "warn", errorKind: "unavailable", extra: { failureKind: "replaced" } },
     ]);
     events.length = 0;
-    const missing = inspect(host(machine()).runner, [FILE], { identity: () => undefined }, events);
-    expect(missing.files).toEqual([{ kind: "unavailable", cause: "missing" }]);
+    const absent = (): never => {
+      throw Object.assign(new Error("no folder"), { code: "ENOENT" });
+    };
+    let reads = 0;
+    const readers: readonly Partial<WindowsPathReader>[] = [
+      { identity: () => undefined, resolveFolder: absent },
+      { identity: () => (++reads === 1 ? identity(42n) : undefined) },
+    ];
+    for (const reader of readers) {
+      const missing = inspect(host(machine()).runner, [FILE], reader, events);
+      expect(missing.files).toEqual([{ kind: "unavailable", cause: "missing" }]);
+    }
     expect(events).toEqual([]);
   });
 
@@ -530,6 +565,16 @@ describe("what proves that the permissions read are those of the object", () => 
     ]);
   });
 
+  it("judges for an ordinary account whose number only begins like a built-in one", () => {
+    const account = "S-1-5-21-1-2-3-5001";
+    const { runner } = host(machine());
+    const asOrdinary: WindowsProgramRunner = (command, args, options) =>
+      command === WHOAMI
+        ? { status: 0, stdout: `"pc\\x","${account}"\r\n`, stderr: "" }
+        : runner(command, args, options);
+    expect(inspect(asOrdinary, ["C:\\"]).files[0]?.kind).toBe("facts");
+  });
+
   it("keeps the reason when Windows does not start whoami", () => {
     const { runner } = host(machine());
     const blocked = Object.assign(new Error("spawn"), { code: "UNKNOWN" });
@@ -549,7 +594,10 @@ describe("what proves that the permissions read are those of the object", () => 
       cause: { cause: { code: "UNKNOWN" } },
     });
     expect(events).toMatchObject([
-      { level: "error", extra: { failureKind: "account-unknown", phase: "inspect" } },
+      {
+        level: "error",
+        extra: { failureKind: "account-unknown", causeKind: "UNKNOWN", phase: "inspect" },
+      },
     ]);
   });
 });

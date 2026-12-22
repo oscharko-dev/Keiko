@@ -299,15 +299,18 @@ D2's binding needs a proof that the path still names the object they belong to:
   domain. Where the user is such an account nothing is judged: owner-private files are refused and the
   vault stays `unattested`.
 
-The constrained answer may refuse more than D1 and never accepts more. Permissions decide what may be
-opened from now on, in both programs: a handle that another account opened before the object became
-private keeps its access.
+The constrained answer may refuse more than D1 and never accepts more. It refuses files on a mapped
+network drive, below a folder that others may change, and below a folder that Windows still marks as a
+link on the resolved path, for example a mounted volume or a folder of a cloud drive. Permissions decide
+what may be opened from now on, in both programs: a handle that another account opened before the object
+became private keeps its access, deleting and renaming included.
 
-A file refused because of a folder above it is one `security.windows-owner-private.refused` line with the
-phase `folder`: others may do more there than the policy allows, it belongs to another account, or its
-permissions cannot be read. A file that cannot be judged itself is one line with the phase `inspect` and
-the cause: `replaced`, `path-unsupported`, `permissions-unreadable`, `account-ambiguous`,
-`account-unknown` when `whoami` did not answer, or Node's own error code.
+An inspection with refused files writes at most one `security.windows-owner-private.refused` line per cause,
+with the level `warn`. The phase `folder` stands for every folder above a file: others may do more there than
+the policy allows, it belongs to another account, it is still marked as a link, or its permissions cannot be
+read. The phase `inspect` is about a file itself: `replaced`, `path-unsupported`, `permissions-unreadable`,
+`account-ambiguous`, or Node's own error code. Without an answer from `whoami` the whole inspection fails with
+one `error` line, `account-unknown`, whose `causeKind` is the code of the failed start.
 
 **Local volume.** Windows names the kind of the drive letter first, so no folder on a network drive is
 opened. Then it names the attributes of the nearest existing folder, and a folder that is itself a link
@@ -341,8 +344,9 @@ accepts today, so replacing D1 would take these features away from hosts without
   a run's state directory adds the two write processes once per prepared Windows run, and handing a
   resumed run's copy back to it one more.
 - Hosts whose script rules put PowerShell in Constrained Language Mode use these features through
-  D8, except below a folder that other accounts may change. A host that blocks PowerShell altogether
-  cannot; the refusal is explicit and closed.
+  D8, with the exceptions named there: files on a network drive or below a folder that does not keep its
+  entries, files of Administrators for an elevated process, and the built-in Administrator and Guest
+  accounts. A host that blocks PowerShell altogether cannot; the refusal is explicit and closed.
 - Other owner-trust checks (trusted toolchain executables, Keiko-created state reported as
   `platform-inherited`) are unchanged by this decision and keep their current Windows behaviour.
 - Each vault whose key comes from the key file costs one inspection per process on Windows (D5),

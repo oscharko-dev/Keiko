@@ -8,7 +8,8 @@
 //   way to its entries. What the program reads about an entry afterwards is therefore really about it.
 // - So every folder on the way is judged by its own permissions, in that order, and the object last. An
 //   object that passes cannot be exchanged by anybody else from then on: the identity Node reads after
-//   the program is the identity of what was judged.
+//   the program is the identity of what was judged. (A handle opened before that keeps its access, here
+//   as with the handle-bound proof.)
 //
 // Which path is judged decides everything, so it is the resolved one: links, substituted drives, mapped
 // drives and short names above the object are followed first, and the folders really on the way are
@@ -88,9 +89,9 @@ const PREPARATION = [
   windowsModuleImport("Microsoft.PowerShell.Management"),
 ].join("\n");
 
-// Windows drops a dot or a space at the end of a name and reads a colon as a stream, Node does not: the
-// two would look at different objects.
-const SAME_FOR_NODE_AND_WINDOWS = /^[A-Za-z]:\\(?:[^\\:]*[^\\:. ](?:\\|$))*$/u;
+// Windows PowerShell drops a dot or white space at the end of a name and reads a colon as a stream, Node
+// does not: the two would look at different objects.
+const SAME_FOR_NODE_AND_WINDOWS = /^[A-Za-z]:\\(?:[^\\:]*[^\\:.\s\u0085](?:\\|$))*$/u;
 
 /** What Node could establish about one path before the program ran. */
 type Target =

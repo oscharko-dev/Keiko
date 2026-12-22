@@ -2,7 +2,15 @@
 // Constrained Language Mode, against real folders. Full language mode is the reference: the constrained
 // answer may refuse more, never accept more. Only the mode switch ahead of the program is not production.
 import { execFileSync, spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -148,6 +156,28 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
       expect(verdict(path, constrained)).toBe("unavailable");
     },
     timeoutFor(4),
+  );
+
+  it(
+    "judges the folders behind a substituted drive",
+    () => {
+      const folder = join(root, "substituted");
+      mkdirSync(folder);
+      file("substituted", "private.json");
+      const subst = join(system, "subst.exe");
+      const drive = ["B:", "K:", "Q:", "R:", "Y:"].find((letter) => !existsSync(`${letter}\\`));
+      if (drive === undefined) throw new Error("no free drive letter");
+      execFileSync(subst, [drive, folder], { stdio: "ignore" });
+      try {
+        const path = `${drive}\\private.json`;
+        expect(verdict(path, constrained)).toBe("owner-private");
+        execFileSync(icacls, [folder, "/grant", "*S-1-5-32-545:(M)"], { stdio: "ignore" });
+        expect(verdict(path, constrained)).toBe("unavailable");
+      } finally {
+        execFileSync(subst, [drive, "/D"], { stdio: "ignore" });
+      }
+    },
+    timeoutFor(2),
   );
 
   // Node does not see the second kind, a junction by volume name, as a link.

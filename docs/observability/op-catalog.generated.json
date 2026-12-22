@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5b2237f886fb35777bf46e47d3980bae8f71b21a91b3e6fb351c556da7af6c78",
+    "catalogDigest": "e1225c67a6270b61143596cd7c168b95a47e722614828237ce05ee349c9dd152",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -58418,6 +58418,12 @@
             "required": true,
             "maxLength": 64
           },
+          "causeKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
+          },
           "phase": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -58433,8 +58439,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:64",
         "emitterSites": [
-          "packages/keiko-security/src/windows-owner-private.ts:267",
-          "packages/keiko-security/src/windows-owner-private.ts:371"
+          "packages/keiko-security/src/windows-owner-private.ts:269",
+          "packages/keiko-security/src/windows-owner-private.ts:383"
         ]
       },
       {
@@ -58649,7 +58655,7 @@
         "proofIds": ["security.windows-program.run.outcome"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:249",
-        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:540"]
+        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:542"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142296,6 +142302,12 @@
               "causal": "none",
               "analyzerProjection": "failure-cluster",
               "safeContextFields": [
+                {
+                  "name": "causeKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
                 {
                   "name": "failureKind",
                   "type": "string",

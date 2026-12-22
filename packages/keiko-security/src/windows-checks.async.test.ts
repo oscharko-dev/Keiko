@@ -27,7 +27,9 @@ ${body}
 const POWERSHELL = program(`
 const guarded = Buffer.from(process.argv.at(-1), "base64").toString("utf16le").includes("KEIKO_CONSTRAINED_LANGUAGE");
 note(guarded ? "guarded" : "constrained");
-console.log(guarded ? "KEIKO_CONSTRAINED_LANGUAGE" : fs.readFileSync(__dirname + "/answer", "utf8"));
+const allowed = __dirname + "/full-answer";
+if (guarded && fs.existsSync(allowed)) process.stdout.write(fs.readFileSync(allowed, "utf8"));
+else console.log(guarded ? "KEIKO_CONSTRAINED_LANGUAGE" : fs.readFileSync(__dirname + "/answer", "utf8"));
 `);
 const WHOAMI = program(`
 note("whoami");
@@ -76,6 +78,21 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
   });
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
+  });
+
+  // First, because a process remembers that its host is constrained.
+  it("takes the handle-bound answer where the host allows the language", async () => {
+    const lines = [
+      WINDOWS_PROGRAM_STARTED_MARKER,
+      `P|${USER}|${USER}`,
+      "F|0|32|7|1|0|42|AQAEgA==",
+      "",
+    ];
+    await writeFile(join(root, "full-answer"), lines.join("\n"));
+    const { principal, files } = await inspect(signal);
+    expect(principal).toEqual({ userSid: USER, tokenOwnerSid: USER });
+    expect(files).toMatchObject([{ kind: "facts", fileIndex: 42n, volumeSerial: 7n }]);
+    expect(await calls()).toEqual(["guarded"]);
   });
 
   it("asks for the permissions and the account", async () => {

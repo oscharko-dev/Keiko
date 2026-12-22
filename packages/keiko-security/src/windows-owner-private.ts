@@ -70,6 +70,8 @@ const SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION = defineActivityLogOperat
   emitter: "windows-owner-private.inspectWindowsOwnerPrivateFiles",
   fields: {
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    // What Windows or Node reported beneath `failureKind`, for example why `whoami` did not start.
+    causeKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
     phase: {
       type: "string",
       dataClass: "closed-enum",
@@ -361,6 +363,16 @@ function concludeByPath(
 
 type OwnerPrivatePhase = "input" | "resolve" | "inspect" | "protect";
 
+/** The kind of the error at the root of `error`, where that says more than `failureKind`. */
+function rootCauseKind(error: unknown): { readonly causeKind?: string } {
+  let at = error;
+  for (let depth = 0; depth < 8 && at instanceof Error && at.cause !== undefined; depth += 1) {
+    at = at.cause;
+  }
+  const causeKind = securityErrorKind(at);
+  return at === error || causeKind === "Error" ? {} : { causeKind };
+}
+
 function reportPrivateRefusal(
   options: Pick<WindowsOwnerPrivateOptions, "securityLogSink">,
   phase: OwnerPrivatePhase,
@@ -371,7 +383,7 @@ function reportPrivateRefusal(
     activityLogEvent(
       SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION,
       { level: "error", errorKind: phase === "input" ? "invalid-request" : "unavailable" },
-      { failureKind: securityErrorKind(error), phase },
+      { failureKind: securityErrorKind(error), ...rootCauseKind(error), phase },
     ),
   );
   throw error;

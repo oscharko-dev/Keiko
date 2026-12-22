@@ -450,6 +450,12 @@ describe("secureWindowsVaultDirectory", () => {
     expect(h.protectedPaths).toEqual([]);
   });
 
+  it("does not attest a private one below a folder that another account may change", () => {
+    const h = harness([directoryOnly(unbound(privateDirectory))]);
+    expect(secure(h)).toBe("unattested");
+    expect(custodyLine(h)).toMatchObject({ target: "none", reason: "untrusted-folder" });
+  });
+
   it("makes a reachable directory private, with inheritable entries, before any key exists", () => {
     const h = harness([
       directoryOnly(facts(DIRECTORY_ID, DIRECTORY_ATTRIBUTE, READABLE_BY_OTHERS)),

@@ -63443,6 +63443,12 @@
           "analyzerProjection": "failure-cluster",
           "safeContextFields": [
             {
+              "name": "causeKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "failureKind",
               "type": "string",
               "dataClass": "error-kind",

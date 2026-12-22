@@ -160,6 +160,14 @@ describe("readWindowsProcessCommandLine", () => {
 
   it.each([
     ["a failed query", { status: 1, stdout: `${STARTED}${COMMAND_LINE}` }, "query-unanswered"],
+    [
+      "an answer that was too long",
+      {
+        stdout: `${STARTED}${COMMAND_LINE}`,
+        error: Object.assign(new Error("maxBuffer"), { code: "ENOBUFS" }),
+      },
+      "ENOBUFS",
+    ],
     ["a host that never started", { status: null, error: timedOut() }, undefined],
     ["a query the watchdog cut off", { status: 0xffffffff, stdout: STARTED }, undefined],
     ["an answer without the start marker", { stdout: COMMAND_LINE }, "host-ended"],
@@ -168,6 +176,7 @@ describe("readWindowsProcessCommandLine", () => {
     const events: SecurityLogEvent[] = [];
     expect(read(result, undefined, events)).toBeUndefined();
     expect(events).toHaveLength(1);
+    expect(events[0]?.extra).toMatchObject({ languageMode: "full" });
     expect(events[0]?.extra?.failureKind).toBe(failureKind);
   });
 

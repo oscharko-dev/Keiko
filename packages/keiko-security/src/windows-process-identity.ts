@@ -7,7 +7,7 @@
 // identity mismatch. The query keeps its own limit; the host start is bounded separately
 // (windows-powershell-program.ts). An unanswered read still proves nothing and stays `undefined`.
 import { spawnSync } from "node:child_process";
-import type { SecurityLogSink } from "./log-port.js";
+import { securityErrorKind, type SecurityLogSink } from "./log-port.js";
 import {
   emitWindowsProgramUnavailable,
   runBoundedPowerShellProgram,
@@ -94,7 +94,7 @@ function queryCommandLine(
     securityLogSink: options.securityLogSink,
   });
   if (!result.started || result.error !== undefined || result.status !== 0) {
-    throw new WindowsProcessQueryUnansweredError(result.error);
+    throw new WindowsProcessQueryUnansweredError(result);
   }
   return commandLineOf(result);
 }
@@ -102,9 +102,11 @@ function queryCommandLine(
 /** The program ran, but Windows did not answer the query. */
 class WindowsProcessQueryUnansweredError extends Error {
   public override readonly name = "WindowsProcessQueryUnansweredError";
-  public readonly code = "query-unanswered";
-  public constructor(cause?: unknown) {
-    super("windows-process-identity-unanswered", { cause });
+  /** The runner's own code where there is one, for example for an answer that was too long. */
+  public readonly code: string;
+  public constructor(public readonly run: BoundedPowerShellResult) {
+    super("windows-process-identity-unanswered", { cause: run.error });
+    this.code = run.error === undefined ? "query-unanswered" : securityErrorKind(run.error);
   }
 }
 
@@ -123,7 +125,8 @@ export function readWindowsProcessCommandLine(
   } catch (error) {
     // Nothing was learned about the process.
     if (!windowsProgramRecorded(error)) {
-      emitWindowsProgramUnavailable(options.securityLogSink, "process-identity", error);
+      const run = error instanceof WindowsProcessQueryUnansweredError ? error.run : undefined;
+      emitWindowsProgramUnavailable(options.securityLogSink, "process-identity", error, run);
     }
     return undefined;
   }

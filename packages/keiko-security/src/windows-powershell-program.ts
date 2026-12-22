@@ -78,8 +78,8 @@ const BUILT_IN_ALIASES: ReadonlySet<string> = new Set(
 
 /** The functions a program defines under a name that Windows PowerShell resolves to an alias. */
 function functionsHiddenByAliases(source: string): readonly string[] {
-  const names = [...source.matchAll(/\b(?:function|filter)\s+([^\s({]+)/giu)].map(
-    ([, name]) => name,
+  const names = [...source.matchAll(/\b(?:function|filter)\s+([^\s({]+)/giu)].map(([, name]) =>
+    name?.replace(/^(?:global|local|private|script):/iu, ""),
   );
   return names.filter(
     (name): name is string => name !== undefined && BUILT_IN_ALIASES.has(name.toLowerCase()),
@@ -485,6 +485,8 @@ export interface BoundedPowerShellResult {
   readonly started: boolean;
   /** Which of the run's two programs answered. */
   readonly languageMode: LanguageMode;
+  /** How long the run took, both programs included. */
+  readonly durationMs: number;
   /** The runner's own failure after the program had started, other than a time limit. */
   readonly error?: Error | undefined;
   readonly status: number | null;
@@ -552,14 +554,16 @@ function emitProgramRun(
 
 /**
  * Records, for a caller that answers "nothing was learned", what a run does not record itself: the inbox
- * PowerShell could not be resolved, or the program ran and could not answer.
+ * PowerShell could not be resolved, or the program ran and could not answer (`run` is what it returned).
  */
 export function emitWindowsProgramUnavailable(
   sink: SecurityLogSink | undefined,
   program: WindowsProgramName,
   failure: unknown,
+  run?: Pick<BoundedPowerShellResult, "durationMs" | "languageMode">,
 ): void {
-  emitProgramRun(sink, program, "unavailable", 0, "unknown", failure);
+  const { durationMs = 0, languageMode = "unknown" } = run ?? {};
+  emitProgramRun(sink, program, "unavailable", durationMs, languageMode, failure);
 }
 
 function startedOutput(stdout: string, languageMode: LanguageMode): string | undefined {
@@ -723,9 +727,9 @@ function interpretProgramResult(
   result: WindowsProgramResult,
   elapsedMs: number,
 ): BoundedPowerShellResult {
-  const report = (outcome: WindowsProgramOutcome, failure?: Error): void => {
-    const durationMs = Math.round(elapsedMs);
-    emitProgramRun(run.securityLogSink, run.program, outcome, durationMs, languageMode, failure);
+  const durationMs = Math.round(elapsedMs);
+  const report = (outcome: WindowsProgramOutcome, failure?: Error, mode = languageMode): void => {
+    emitProgramRun(run.securityLogSink, run.program, outcome, durationMs, mode, failure);
   };
   const stdout = startedOutput(commandOutputText(result.stdout), languageMode);
   const timedOut = runnerTimedOut(result.error);
@@ -734,11 +738,12 @@ function interpretProgramResult(
     throw new WindowsProgramHostStartError();
   }
   if (stdout === undefined) {
+    const constrained = saysConstrainedLanguage(result);
     const failure = new WindowsProgramNotRunError(
-      saysConstrainedLanguage(result) ? "constrained-language" : "host-ended",
+      constrained ? "constrained-language" : "host-ended",
       result.error,
     );
-    report("unavailable", failure);
+    report("unavailable", failure, constrained ? "constrained" : languageMode);
     throw failure;
   }
   if (timedOut || endedByWatchdog(result.status)) {
@@ -749,6 +754,7 @@ function interpretProgramResult(
   return {
     ...(languageMode === "full" ? { started: true, stdout } : finishedOutput(stdout)),
     languageMode,
+    durationMs,
     error: result.error,
     status: result.status,
     stderr: commandOutputText(result.stderr),

@@ -53,7 +53,7 @@ describe("DiagnosticReadinessNotice credential custody", () => {
       starts: "Keiko konnte nicht bestätigen, dass deine gespeicherten Zugangsdaten",
       names: [
         "Windows PowerShell für dein Konto zuzulassen",
-        "außerhalb deines Benutzerordners, verschiebe sie dorthin",
+        "in deinen Benutzerordner, falls sie außerhalb liegen",
         "Starte Keiko danach neu",
       ],
     },

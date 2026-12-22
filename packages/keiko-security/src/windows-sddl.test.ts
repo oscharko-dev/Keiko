@@ -108,6 +108,8 @@ describe("a security descriptor read as text", () => {
     ["a conditional entry exists", "(XA;;FR;;;WD;(@User.a==1))", "outside the grammar"],
     ["a conditional entry without a nested bracket exists", "(XA;;FR;;;WD;x)", "unsupported-ace"],
     ["an object entry exists", "(OA;;FR;ab;;WD)", "unsupported-ace"],
+    ["an entry for inherited objects exists", "(A;;FR;;ab;WD)", "unsupported-ace"],
+    ["rights are longer than Windows prints", "(A;;0x100000000;;;WD)", "outside the grammar"],
     ["a conditional entry comes without its condition", "(XA;;FA;;;WD)", "unsupported-ace"],
     ["an object entry comes without its object", "(OA;;FA;;;WD)", "unsupported-ace"],
     ["an entry has an unknown type", "(ZZ;;FA;;;WD)", "unsupported-ace"],
@@ -176,8 +178,8 @@ describe("a security descriptor read as text", () => {
   it("keeps every byte of an account's authority, and refuses a list longer than Windows allows", () => {
     const read = descriptorOf("O:S-1-0x010203040506-7D:(A;;FA;;;SY)");
     expect(owner(read)).toBe("010101020304050607000000");
-    expect(verdict(`O:${USER}D:${"(A;;FA;;;SY)".repeat(3_300)}`)).toBe("outside the grammar");
-    expect(verdict(`O:${USER}D:${"(A;;FA;;;SY)".repeat(3_200)}`)).toBe("owner-private");
+    expect(verdict(`O:${USER}D:${"(A;;FA;;;SY)".repeat(3_277)}`)).toBe("outside the grammar");
+    expect(verdict(`O:${USER}D:${"(A;;FA;;;SY)".repeat(3_276)}`)).toBe("owner-private");
   });
 
   it("reads the drive root and user folders of a stock Windows", () => {

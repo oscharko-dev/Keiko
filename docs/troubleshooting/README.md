@@ -972,14 +972,17 @@ The phase `resolve`, and the phase `inspect` with the level `error`, mean that t
 answer, and then every such file is refused. Mostly Windows PowerShell or `whoami.exe` is missing or
 blocked by application control; the check may also have needed too long. The phase `inspect` with the
 level `warn` concerns single files that Keiko or Windows could not read or judge. In both cases
-`failureKind` names the cause, for example `EPERM` or `work-timeout`.
+`failureKind` names the cause, for example `EPERM` or `work-timeout`; for `account-unknown`, where `whoami.exe`
+gave no answer, `causeKind` says why.
 
 Where application control enforces PowerShell script rules (Constrained Language Mode), versions up to
 1.7.2 refused every such file. Later versions check the file and every folder above it. There a file is
 also refused, with the phase `folder`, when other accounts may do more in one of those folders than read
-and create subfolders, or when one of the folders belongs to another account or has permissions that
-Keiko cannot read. A Keiko that runs elevated there also refuses a file that belongs to Administrators,
-and the built-in Administrator account cannot use such files at all (`account-ambiguous`).
+and create subfolders, or when one of the folders belongs to another account, has permissions that Keiko
+cannot read, or is marked by Windows as a link (a mounted volume, a folder of a cloud drive). Files on a
+mapped network drive are refused as well (`path-unsupported`). A Keiko that runs elevated there also
+refuses a file that belongs to Administrators, and the built-in Administrator account cannot use such
+files at all (`account-ambiguous`).
 
 **Diagnostic Steps**
 
@@ -1012,7 +1015,8 @@ For the phase `folder`, run the last two commands on every folder above the file
 The cause is a folder that belongs to an account other than you, SYSTEM, Administrators or
 `NT SERVICE\TrustedInstaller`, or in which such an account may do more than read, execute and create
 subfolders (`R`, `RX`, `AD`). An entry marked `(IO)` applies only to what is below the folder and is no
-cause.
+cause. `(Get-Item -LiteralPath '<folder>' -Force).Attributes` shows `ReparsePoint` for a folder that Windows
+marks as a link.
 
 **Resolution**
 

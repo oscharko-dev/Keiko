@@ -169,12 +169,14 @@ describe("boundedPowerShellProgram", () => {
 
 describe("encodePowerShellProgram", () => {
   // Found on Windows: `function R` never ran, because PowerShell took R as Invoke-History.
-  it.each(["function R($c) { $c }", "FUNCTION\tGc { 1 }", "'x'; filter sort { $_ }"])(
-    "refuses a function that PowerShell would resolve to an alias: %s",
-    (source) => {
-      expect(() => encodePowerShellProgram(source)).toThrow("built-in alias");
-    },
-  );
+  it.each([
+    "function R($c) { $c }",
+    "FUNCTION\tGc { 1 }",
+    "'x'; filter sort { $_ }",
+    "function Global:gc { 1 }",
+  ])("refuses a function that PowerShell would resolve to an alias: %s", (source) => {
+    expect(() => encodePowerShellProgram(source)).toThrow("built-in alias");
+  });
 
   it("accepts other function names and the aliases themselves", () => {
     const source = "function decode($r) { $r | sort }; function New-R { gc x }";
@@ -200,6 +202,7 @@ describe("runBoundedPowerShellProgram", () => {
     expect(result).toEqual({
       started: true,
       languageMode: "full",
+      durationMs: expect.any(Number) as number,
       error: undefined,
       status: 0,
       stdout: "ANSWER",
@@ -472,11 +475,15 @@ describe("a host in Constrained Language Mode", () => {
   });
 
   it("says that a program without a constrained alternative did not run, and why", () => {
+    const { sink, events } = recording();
     const { runner, calls } = host(REFUSED);
-    expect(() => run({}, { runner })).toThrow(
+    expect(() => run({}, { runner, securityLogSink: sink })).toThrow(
       expect.objectContaining({ code: "constrained-language" }),
     );
     expect(calls).toHaveLength(1);
+    expect(events.map(({ extra }) => extra)).toMatchObject([
+      { languageMode: "constrained", failureKind: "constrained-language" },
+    ]);
   });
 
   it.each([
