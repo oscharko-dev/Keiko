@@ -380,13 +380,17 @@ function recoveryWithheldReadiness(context, correlationId) {
   );
 }
 
+function profilePath(check, modelId) {
+  return `/api/coding-sidecar/gateway/profile?check=${check}&modelId=${encodeURIComponent(modelId)}`;
+}
+
 function recoveryProfilePath(check) {
-  return (
-    "/api/coding-sidecar/gateway/profile?check=" +
-    check +
-    "&modelId=" +
-    encodeURIComponent(CUSTOMER_SHAPE_RECOVERY_MODEL)
-  );
+  return profilePath(check, CUSTOMER_SHAPE_RECOVERY_MODEL);
+}
+
+/** Whether the Workbench may use the chosen model, asked without testing the model itself. */
+export function modelProfile(session) {
+  return session.request("GET", profilePath("use", CUSTOMER_SHAPE_MODEL));
 }
 
 async function startRecoveryReadiness(context, session) {

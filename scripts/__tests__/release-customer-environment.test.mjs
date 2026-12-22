@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { dailyStartVerdict } from "../testing/release-lab/customer-daily-start.mjs";
 import {
   archiveVersion,
   assertCustomerReceipt,
@@ -110,18 +111,39 @@ describe("customer environment verdict", () => {
 
   it("runs the same Windows controls in the AppLocker job as the receipts expect", () => {
     const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
-    const [, conditions] = /foreach \(\$condition in @\(([^)]*)\)\)/u.exec(script);
-    const suffixes = conditions.split(",").map((name) => name.trim().replaceAll("'", ""));
-    for (const [lane, version] of [
-      ["negative", undefined],
-      ["staged", stage.version],
-    ]) {
-      expect(suffixes.map((suffix) => `${lane}${suffix}`).toSorted()).toEqual(
-        profileCases(windowsProfile, version)
+    for (const profile of [windowsProfile, "windows-daily-start"]) {
+      const [, names] = new RegExp(`'${profile}' = ('.*')`, "u").exec(script);
+      const controls = names.split(",").map((name) => name.trim().replaceAll("'", ""));
+      expect(controls.toSorted()).toEqual(
+        profileCases(profile)
+          .map(({ file }) => file)
+          .toSorted(),
+      );
+      const staged = controls.map((name) => name.replace(/^(?:negative|reference)/u, "staged"));
+      expect(staged.toSorted()).toEqual(
+        profileCases(profile, stage.version)
           .map(({ file }) => file)
           .toSorted(),
       );
     }
+  });
+
+  it("judges every step of a daily start", () => {
+    const step = (refusal, passed) => ({ refusal, passed });
+    expect(dailyStartVerdict([step("start-refused", true), step("stop-refused", true)])).toBe(
+      "daily-start-complete",
+    );
+    expect(
+      dailyStartVerdict([
+        step("start-refused", true),
+        step("browser-not-opened", false),
+        step("stop-refused", false),
+      ]),
+    ).toBe("browser-not-opened+stop-refused");
+    expect(profileCases("windows-daily-start", "2.0.0").map(({ verdict }) => verdict)).toEqual([
+      "daily-start-complete",
+      "daily-start-complete",
+    ]);
   });
 
   it("reads the version a packed root archive carries", () => {
@@ -442,6 +464,7 @@ describe("customer environment release workflow", () => {
     );
     expect(Object.entries(JSON.parse(runners))).toEqual([
       ["windows-application-control", "windows-2025"],
+      ["windows-daily-start", "windows-2025"],
       ["macos-seatbelt", "macos-15"],
       ["workbench-recovery", "macos-15"],
       ["pod-turns", "ubuntu-24.04"],

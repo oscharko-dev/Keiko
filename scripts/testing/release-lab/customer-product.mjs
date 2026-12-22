@@ -33,6 +33,7 @@ export async function setupProduct(root, profile, artifact, twin) {
     pairingSecret,
     twin,
     port,
+    command: cli,
     start() {
       running = true;
       cli("start");

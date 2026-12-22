@@ -31,14 +31,14 @@ permissions: {}
 jobs:
   exercise:
     name: Customer case (${{ matrix.profile }})
-    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","macos-seatbelt":"macos-15","workbench-recovery":"macos-15","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
+    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","macos-seatbelt":"macos-15","workbench-recovery":"macos-15","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
     timeout-minutes: 55
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","macos-seatbelt","workbench-recovery","pod-turns","workbench-memory"]' || format('["{0}"]', inputs.profile)) }}
+        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","windows-daily-start","macos-seatbelt","workbench-recovery","pod-turns","workbench-memory"]' || format('["{0}"]', inputs.profile)) }}
     env:
       CUSTOMER_PROFILE: ${{ matrix.profile }}
       STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
@@ -107,10 +107,13 @@ jobs:
         shell: pwsh
         run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Enforce AppLocker and qualify the installed Windows Workbench
-        if: matrix.profile == 'windows-application-control'
+        if: matrix.profile == 'windows-application-control' || matrix.profile == 'windows-daily-start'
         shell: powershell
         run: |
-          $params = @{ OutputPath = (Join-Path $env:RUNNER_TEMP 'customer-receipts') }
+          $params = @{
+            CustomerProfile = $env:CUSTOMER_PROFILE
+            OutputPath = (Join-Path $env:RUNNER_TEMP 'customer-receipts')
+          }
           if ($env:STAGED_SHA256) {
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
             $params.Sha256 = $env:STAGED_SHA256

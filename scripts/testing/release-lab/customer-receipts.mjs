@@ -27,6 +27,14 @@ export const PROFILES = Object.freeze({
       "programs-allowed": { negative: "process-guard-active", positive: "process-guard-active" },
     },
   },
+  // Start, browser, second start, stop and the chosen model after a restart, as the same standard
+  // account, once more while AppLocker controls scripts. Its job proves that language mode itself.
+  "windows-daily-start": {
+    reference: "1.7.2",
+    positive: "daily-start-complete",
+    platform: "win32",
+    conditions: { "script-rules": { negative: "browser-not-opened" } },
+  },
   "macos-seatbelt": { reference: "1.7.2", positive: "seatbelt", platform: "darwin" },
   "workbench-recovery": {
     negative: { version: "1.7.1", verdict: "successor-refused" },
@@ -68,7 +76,7 @@ export function profileCases(profile, stagedVersion) {
     ...Object.entries(conditions).map(([condition, { negative: verdict }]) => ({
       file: `negative-${condition}`,
       condition,
-      version: negative.version,
+      version: negative?.version ?? reference,
       verdict,
     })),
     ...(reference === undefined

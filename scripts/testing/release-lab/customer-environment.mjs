@@ -15,6 +15,7 @@ import { platformRuntimePackageName } from "../../release-workspace-policy.mjs";
 import { assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { prepareArtifact } from "./prepare-artifact.mjs";
+import { qualifyDailyStart } from "./customer-daily-start.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import { archiveVersion, PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
@@ -24,8 +25,10 @@ import {
   qualifyWorkbenchBoundary,
 } from "./customer-workbench.mjs";
 
+const APPLOCKER_PROFILES = new Set(["windows-application-control", "windows-daily-start"]);
 const SCENARIOS = {
   "windows-application-control": qualifyWorkbenchBoundary,
+  "windows-daily-start": qualifyDailyStart,
   "macos-seatbelt": qualifyWorkbenchBoundary,
   "workbench-recovery": qualifyRecovery,
   "workbench-memory": qualifySmallMachine,
@@ -86,7 +89,7 @@ async function exercise(root, profile, artifact, condition) {
   let context;
   try {
     context = { ...(await setupProduct(root, profile, artifact, twin)), condition };
-    context.start();
+    if (profile !== "windows-daily-start") context.start(); // Starting is what that one judges.
     return await SCENARIOS[profile](context);
   } finally {
     try {
@@ -100,7 +103,7 @@ async function exercise(root, profile, artifact, condition) {
 async function executeCase({ profile, output, identity, test, stage }) {
   const started = performance.now();
   // AppLocker must decide on the paths produced below the customer profile by the installed app.
-  const scratch = profile === "windows-application-control" ? homedir() : tmpdir();
+  const scratch = APPLOCKER_PROFILES.has(profile) ? homedir() : tmpdir();
   const root = mkdtempSync(join(realpathSync(scratch), "keiko-customer-lab-"));
   try {
     const artifact = installation(root, test, stage);
@@ -157,7 +160,7 @@ function inputs() {
 const input = inputs();
 if (process.platform === "darwin") assertMacHost();
 const selectedCase = process.env.KEIKO_CUSTOMER_CASE;
-if (selectedCase !== undefined && input.profile !== "windows-application-control") {
+if (selectedCase !== undefined && !APPLOCKER_PROFILES.has(input.profile)) {
   throw new Error("only the Windows policy verifier can select one customer case");
 }
 mkdirSync(input.output, { recursive: selectedCase !== undefined });

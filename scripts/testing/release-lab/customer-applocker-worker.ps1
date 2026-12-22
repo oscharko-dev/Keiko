@@ -75,6 +75,16 @@ try {
         if ([bool]$client -ne ($Case -like '*-container-stopped')) {
             throw 'The Docker client does not match the case'
         }
+        # Asked in this very case: a policy that is only configured proves nothing about the account.
+        $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $expected = if ($Case -like '*-script-rules') { 'ConstrainedLanguage' } else { 'FullLanguage' }
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            $mode = "$(& $powershell -NoProfile -NonInteractive -Command '$ExecutionContext.SessionState.LanguageMode')"
+            if ($mode -eq $expected) { break }
+            Start-Sleep -Seconds 2
+        }
+        Set-Content -LiteralPath (Join-Path $output "${Case}.log") -Value "Windows PowerShell $($PSVersionTable.PSVersion) answers in $mode" -Encoding utf8
+        if ($mode -ne $expected) { throw "Expected PowerShell in $expected" }
         $env:GITHUB_SHA = $config.Commit
         $env:GITHUB_RUN_ID = $config.RunId
         $env:GITHUB_RUN_ATTEMPT = $config.Attempt
@@ -87,7 +97,7 @@ try {
 
         Set-Location -LiteralPath $config.Checkout
         $arguments = @('scripts/testing/release-lab/customer-environment.mjs',
-            'windows-application-control', (Join-Path $output 'receipts'))
+            $config.CustomerProfile, (Join-Path $output 'receipts'))
         if ($config.Archive) { $arguments += @($config.Archive, $config.Sha256) }
         if ($Case -eq 'cleanup') {
             $arguments = @('scripts/testing/release-lab/customer-cleanup.mjs', $config.Cleanup,
@@ -100,7 +110,7 @@ try {
         # under 'Stop'. The exit code alone decides the case.
         $ErrorActionPreference = 'Continue'
         & $config.Node @arguments 2>&1 | ForEach-Object { "$_" } |
-            Out-File -LiteralPath (Join-Path $output "${Case}.log") -Encoding utf8
+            Out-File -LiteralPath (Join-Path $output "${Case}.log") -Encoding utf8 -Append
         $exit = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($exit -ne 0) { throw 'The selected customer case failed' }

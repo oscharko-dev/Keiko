@@ -150,11 +150,10 @@ export function lifecycle(
     // runtime the provisioned, digest-verified executable instead of letting it try to download.
     ...(npmRuntime ? {} : customerShapeRipgrepEnvironment()),
   };
-  return (action) =>
-    run(process.execPath, [bin, action, ...args, ...(action === "start" ? ["--no-open"] : [])], {
-      cwd: project,
-      env,
-    });
+  return (action, open = false) => {
+    const browser = action === "start" ? [open ? "--open" : "--no-open"] : [];
+    return run(process.execPath, [bin, action, ...args, ...browser], { cwd: project, env });
+  };
 }
 
 function reportQualificationFailure(stateDir, twin, firstRequest, phase) {

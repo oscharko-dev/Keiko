@@ -1,5 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256,
+    [ValidateSet('windows-application-control', 'windows-daily-start')]
+    [string]$CustomerProfile = 'windows-application-control',
     # A measurement instead of the gate's cases: how long the cleanup of a run takes. It may allow
     # the supervisor, by the hash of exactly that file.
     [ValidateSet('finished', 'stopped', 'killed')][string]$Cleanup,
@@ -196,6 +198,9 @@ function Move-ContainerClient {
 
 function Install-LabPrerequisites([string]$Sid) {
     Disable-Containers
+    # The first-run pages of a fresh account would stand before the address Keiko opens.
+    $edge = New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force
+    Set-ItemProperty -LiteralPath $edge.PSPath -Name HideFirstRunExperience -Value 1 -Type DWord
     $node = (Get-Command node.exe).Source
     $git = (Get-Command git.exe).Source
     if (!$git.StartsWith($env:ProgramFiles + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -227,7 +232,7 @@ function Install-LabPrerequisites([string]$Sid) {
         GitDirectory = (Split-Path $git); Commit = $env:GITHUB_SHA; RunId = $env:GITHUB_RUN_ID
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
         ContainerClient = (Join-Path $nodeRoot 'container-client')
-        Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
+        CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
 
@@ -245,7 +250,7 @@ try {
     Install-LabPrerequisites $sid
     $account = "$env:COMPUTERNAME\$userName"
     $allowedPrograms = if ($Helper -eq 'allowed') { Get-RuntimeHashRules $account }
-        elseif (!$Cleanup) { Get-RuntimeHashRules $account -AllPrograms }
+        elseif (!$Cleanup -and $CustomerProfile -eq 'windows-application-control') { Get-RuntimeHashRules $account -AllPrograms }
     $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $appIdentity = Get-Service AppIDSvc
     if ($appIdentity.StartType -eq 'Disabled') {
@@ -272,26 +277,30 @@ try {
         if ($refused -ne ($Helper -eq 'blocked')) { throw 'AppLocker did not treat the supervisor as this case names it' }
         return
     }
-    # The controls of this profile in customer-receipts.mjs; its test compares both lists.
-    $lane = if ($Archive) { 'staged' } else { 'negative' }
+    # The cases of each profile in customer-receipts.mjs; its test compares both lists.
+    $cases = @{
+        'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed'
+        'windows-daily-start' = 'reference', 'negative-script-rules'
+    }[$CustomerProfile]
+    if ($Archive) { $cases = $cases -replace '^(negative|reference)', 'staged' }
     $failed = @()
-    foreach ($condition in @('', '-container-stopped', '-helper-missing', '-script-rules', '-programs-allowed')) {
+    foreach ($case in $cases) {
         # Every machine state gets its own answer, so one failure hides no other.
         try {
-            if ($condition -eq '-script-rules') {
+            if ($case -like '*-script-rules') {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
                 Invoke-CustomerCase 'language' $sid '' $password
             }
-            if ($condition -eq '-programs-allowed') {
+            if ($case -like '*-programs-allowed') {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid $allowedPrograms)
                 Invoke-CustomerCase 'allowed' $sid '' $password
             }
-            # A helper that is missing or allowed cannot be refused.
-            $image = if ($condition -in '-helper-missing', '-programs-allowed') { '' } else { 'keiko-runtime-supervisor.exe' }
-            Invoke-CustomerCase "$lane$condition" $sid $image $password
+            # A helper that is missing, allowed or not needed cannot be refused.
+            $refused = $CustomerProfile -eq 'windows-application-control' -and $case -notmatch '-(helper-missing|programs-allowed)$'
+            Invoke-CustomerCase $case $sid $(if ($refused) { 'keiko-runtime-supervisor.exe' }) $password
         } catch {
             Write-Host $_.Exception.Message
-            $failed += "$lane$condition"
+            $failed += $case
         }
     }
     if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }

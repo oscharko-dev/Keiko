@@ -1,0 +1,118 @@
+// What a person does with an installed Keiko every morning (#4931): start it and get the browser,
+// start it again by mistake, choose a model, stop it and find that model again after the next start.
+// Keiko asks Windows PowerShell several questions on that way, so the same journey also runs while
+// AppLocker controls scripts. Every step is judged, so one refusal hides no other.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
+import {
+  activateCustomerModel,
+  modelProfile,
+  pairCustomerProduct,
+  until,
+} from "./customer-workbench.mjs";
+
+const BROWSER_BUDGET_MS = 90_000;
+const MODEL_BUDGET_MS = 60_000;
+
+const DAILY_START_COMPLETE = "daily-start-complete";
+
+/** The refused steps in their order, or the one word for a journey without any. */
+export function dailyStartVerdict(steps) {
+  const refused = steps.filter(({ passed }) => !passed).map(({ refusal }) => refusal);
+  return refused.length === 0 ? DAILY_START_COMPLETE : refused.join("+");
+}
+
+/** A command that ended with an error or not at all is an answer here, not a broken lab. */
+function attempt(context, action, open = false) {
+  try {
+    return { ok: true, output: context.command(action, open) };
+  } catch (error) {
+    if (typeof error.status !== "number" && error.code !== "ETIMEDOUT") throw error;
+    return { ok: false, output: "" };
+  }
+}
+
+const TIMED_OUT = "the step did not happen in time";
+
+/** Whether something happened within the budget; any other error is the lab's and stays one. */
+async function happened(observe, budgetMs) {
+  try {
+    await until(observe, budgetMs, TIMED_OUT);
+    return true;
+  } catch (error) {
+    if (error.message !== TIMED_OUT) throw error;
+    return false;
+  }
+}
+
+/** What Keiko itself recorded about handing an address to the browser, in order. */
+function handoffs(context) {
+  return activityLogLines(context.stateDir)
+    .filter(({ op }) => op === "cli.lifecycle.browser-handoff")
+    .map((line) => line.outcome ?? line.extra?.outcome);
+}
+
+const opened = (context, count) => () =>
+  handoffs(context).filter((outcome) => outcome === "requested").length >= count;
+
+/** Only a page that loaded from the exact address, with its secret, can pair. */
+const paired = (context) => () =>
+  activityLogLines(context.stateDir).some(({ op }) => op === "coding-app-session.paired");
+
+/** An open page would reconnect to the next server and could ask its model something itself. */
+function closeBrowser() {
+  spawnSync("taskkill", ["/IM", "msedge.exe", "/F"], { stdio: "ignore" });
+}
+
+/** The chosen model is usable after a restart, and nobody had to ask it anything for that. */
+async function modelKept(context) {
+  const from = context.twin.requests.length;
+  const session = await pairCustomerProduct(context);
+  const available = async () => (await modelProfile(session)).json.status === "available";
+  return (await happened(available, MODEL_BUDGET_MS)) && context.twin.requests.length === from;
+}
+
+/** Ends a server that its own command would not stop, so the journey and the lab can go on. */
+function endServer(context) {
+  const file = join(context.stateDir, "ui.pid");
+  if (!existsSync(file)) return;
+  const pid = readFileSync(file, "utf8").split(/\r?\n/u)[0];
+  if (!/^[1-9]\d*$/u.test(pid)) throw new Error("the server left no readable process id");
+  spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore" });
+}
+
+export async function qualifyDailyStart(context) {
+  const steps = [];
+  const judge = (refusal, passed) => {
+    steps.push({ refusal, passed });
+    process.stdout.write(`${refusal}: ${passed ? "no" : "YES"}\n`);
+    return passed;
+  };
+  try {
+    if (!judge("start-refused", attempt(context, "start", true).ok))
+      return dailyStartVerdict(steps);
+    // Two answers: whether Keiko could hand the address over, and whether it arrived whole.
+    if (judge("browser-not-opened", opened(context, 1)())) {
+      judge("browser-not-paired", await happened(paired(context), BROWSER_BUDGET_MS));
+    }
+    await activateCustomerModel(await pairCustomerProduct(context));
+    const before = handoffs(context).filter((outcome) => outcome === "requested").length;
+    const second = attempt(context, "start", true);
+    if (judge("second-start-refused", second.ok && /already running/u.test(second.output))) {
+      const again = opened(context, before + 1);
+      judge("second-browser-not-opened", await happened(again, BROWSER_BUDGET_MS));
+    }
+    process.stdout.write(`browser handoffs: ${handoffs(context).join(", ")}\n`);
+    closeBrowser();
+    if (!judge("stop-refused", attempt(context, "stop").ok)) endServer(context);
+    if (judge("restart-refused", attempt(context, "start").ok)) {
+      judge("model-lost", await modelKept(context));
+    }
+    return dailyStartVerdict(steps);
+  } finally {
+    closeBrowser();
+    if (!attempt(context, "stop").ok) endServer(context);
+  }
+}

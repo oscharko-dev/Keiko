@@ -33,6 +33,7 @@ on:
         options:
           - all
           - windows-application-control
+          - windows-daily-start
           - macos-seatbelt
           - workbench-recovery
           - pod-turns
