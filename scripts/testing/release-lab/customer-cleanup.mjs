@@ -149,12 +149,13 @@ class CleanupLab {
   /** A person can send again once the run has ended; an unproven end first has to be confirmed. */
   async accepted(runId, at) {
     let state;
+    let failureCode;
     let unproven = false;
     let probe;
     this.context.twin.delayAcceptedStreamingBy(0);
     const acceptsMessageMs = await elapsedUntil(at, async () => {
       if (!TERMINAL_STATES.includes(state)) {
-        ({ state } = await observeRun(this.session, runId));
+        ({ state, failureCode } = await observeRun(this.session, runId));
         if (!TERMINAL_STATES.includes(state)) return undefined;
       }
       if (state === "recovery-required" && !unproven) {
@@ -166,7 +167,7 @@ class CleanupLab {
       probe = snapshotOf(next).runId;
       return Date.now();
     });
-    return { state, unproven, acceptsMessageMs, probe };
+    return { state, failureCode, unproven, acceptsMessageMs, probe };
   }
 
   acknowledge(runId) {

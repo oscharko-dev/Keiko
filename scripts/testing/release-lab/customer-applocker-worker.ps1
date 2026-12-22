@@ -7,6 +7,9 @@ try {
     if ($identity.User.Value -ne $config.UserSid -or $identity.Groups.Value -contains 'S-1-5-32-544') {
         throw 'Unexpected Windows account or administrator group membership'
     }
+    if (![Environment]::UserInteractive -or $env:USERPROFILE -notlike "*\$($env:USERNAME)*") {
+        throw 'The lab needs the desktop and the profile of a person'
+    }
     if ((Test-Path '\\.\pipe\docker_engine') -or (Get-Service docker -ErrorAction SilentlyContinue).Status -eq 'Running') {
         throw 'A customer machine has no container runtime'
     }

@@ -50,7 +50,6 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix 20
     if (!(Test-Path "$prefix.ok")) {
         try {
-            Write-AccountTaskState $userName
             if ($Image) { Write-AppLockerState $Image }
         } catch { Write-Host "no further state: $($_.Exception.Message)" }
         throw "Windows customer case $Case failed"
@@ -225,7 +224,7 @@ try {
     if ($stock.AppLockerPolicy.RuleCollection | Where-Object { $_.Type -eq 'Exe' -and $_.ChildNodes.Count -gt 0 }) {
         throw 'Expected a fresh hosted runner without existing local executable rules'
     }
-    $sid = (New-StandardAccount $userName $password $labRoot).SID.Value
+    $sid = (New-StandardAccount $userName $password).SID.Value
     Install-LabPrerequisites $sid
     $helperRule = if ($Helper -eq 'allowed') { Get-HelperHashRule "$env:COMPUTERNAME\$userName" }
     $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -244,7 +243,6 @@ try {
         # Kept before any verdict: a broken repetition must not cost the measured ones.
         if (Test-Path "$prefix.json") { Copy-Item "$prefix.json" -Destination $OutputPath }
         if (!(Test-Path "$prefix.ok")) {
-            Write-AccountTaskState $userName
             Write-AppLockerState 'keiko-runtime-supervisor.exe'
             throw "The cleanup measurement '$Cleanup' broke"
         }

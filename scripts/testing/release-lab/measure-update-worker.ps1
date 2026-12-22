@@ -7,6 +7,9 @@ try {
     if ($identity.User.Value -ne $config.UserSid -or $identity.Groups.Value -contains 'S-1-5-32-544') {
         throw 'Unexpected Windows account or administrator group membership'
     }
+    if (![Environment]::UserInteractive -or $env:USERPROFILE -notlike "*\$($env:USERNAME)*") {
+        throw 'The lab needs the desktop and the profile of a person'
+    }
     # The installer's own entry for global npm programs comes with the account's profile.
     $env:PATH = $config.Node + ';' + (Join-Path $env:APPDATA 'npm') + ';' + $config.GitDirectory + ';' +
         (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot + ';' +

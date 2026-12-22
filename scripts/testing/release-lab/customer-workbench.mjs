@@ -80,11 +80,16 @@ export async function observeRun(session, runId) {
   return snapshot;
 }
 
-export function watchRun(session, runId) {
-  return watchRunWithCleanup(session, runId, {
+export async function watchRun(session, runId) {
+  const snapshot = await watchRunWithCleanup(session, runId, {
     approve: "none",
     deadline: Date.now() + RUN_BUDGET_MS,
   });
+  // The closed code tells a refused sandbox from a refused program; without it both read "failed".
+  if (snapshot?.failureCode !== undefined) {
+    process.stdout.write(`run ended as ${snapshot.state}: ${snapshot.failureCode}\n`);
+  }
+  return snapshot;
 }
 
 export async function selectRepository(session, repository) {
