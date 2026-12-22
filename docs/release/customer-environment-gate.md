@@ -28,8 +28,8 @@ ask. A candidate completes in each state a first message and a coding task
 that reads, edits, creates, renames and deletes files and sees the project's test fail and pass. An
 edit bound to an outdated file and one to a protected file have to be refused.
 Where every shipped program is allowed, a file is also edited while another program holds it open:
-sharing everything, refusing to let it be deleted, and letting go after one second or after five. The last edit has
-to succeed. The other two may be refused, but then the file is unchanged, nothing is left beside it
+sharing everything, refusing to let it be deleted, and letting go after one second or after five. The edit whose file
+is free after one second has to succeed. The other three may be refused, but then the file is unchanged, nothing is left beside it
 and the answer claims no damage. Afterwards the same file has to accept the next edit.
 Script rules count only after PowerShell itself reported Constrained Language Mode to the test
 account.
@@ -57,7 +57,7 @@ synthetic data and disposable user state. The workflow retains only closed verdi
 
 ## Measurements
 
-Nine values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
+Ten values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
 
 - `update` replaces an installed release with the next one while Keiko is stopped, running or
   working, and after npm was ended or lost its network, and once through the update inside the app. It installs published releases only and refuses a
@@ -99,10 +99,10 @@ Nine values of `customer_profile` measure instead of qualifying a release and ar
   many outgoing connections the firewall refused; it does not judge that number.
 - `replaced-programs` works on a Windows machine whose protection starts its own message program instead of
   one it refuses, so that Keiko sees a started process and no error. The stand-in ends at once, after a
-  few seconds with 0 or 1 as if a person closed the message, after 30 or 120 seconds, or never. It
-  takes the place of the process supervisor alone or of all three unsigned programs, in two cases of
-  Windows PowerShell too, and once only of the signed runtime. Two more machines have AppLocker or no
-  protection. Coding tasks run in the project folder and in a new worktree, in every autonomy mode,
+  few seconds with 0 or 1 as if a person closed the message, after 30 or 120 seconds, or never. Here
+  it takes the place of the process supervisor alone and ends after a few seconds; one more machine has no
+  protection. `replaced-programs-more` replaces all three unsigned programs in every way, in two cases
+  Windows PowerShell too, and once only the signed runtime; its last machine has AppLocker. Coding tasks run in the project folder and in a new worktree, in every autonomy mode,
   those with Full access and with Ask for approval in a real browser window, whose pictures the job
   retains. Two more tasks run a Maven project. The job prints how often
   each program was started, how long each step took and which process started the runtime. Every
