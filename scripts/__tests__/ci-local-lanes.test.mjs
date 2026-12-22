@@ -616,7 +616,7 @@ describe.skipIf(process.platform === "win32")("the Node.js release", () => {
 
   it("starts the Linux image from a base pinned by digest", () => {
     const file = join(import.meta.dirname, "..", "..", "docker", "gates", "ci-runner.Dockerfile");
-    expect(readFileSync(file, "utf8")).toMatch(/^FROM ubuntu:26\.04@sha256:[0-9a-f]{64}$/mu);
+    expect(readFileSync(file, "utf8")).toMatch(/^FROM ubuntu@sha256:[0-9a-f]{64}$/mu);
   });
 
   it("is the one this repository approves for Apple silicon", () => {

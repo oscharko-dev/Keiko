@@ -9,7 +9,7 @@ Assert-DisposableWindowsRunner
 $name = 'KeikoStandardUser'
 $password = [guid]::NewGuid().ToString('N') + 'aA1!'
 $workspace = (Resolve-Path "$PSScriptRoot\..\..").Path
-if (!(Test-Path (Join-Path $workspace $Suite) -PathType Leaf)) { throw "No such suite: $Suite" }
+if (-not (Test-Path (Join-Path $workspace $Suite) -PathType Leaf)) { throw "No such suite: $Suite" }
 $node = (Get-Command node.exe).Source
 $results = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "standard-account-$([guid]::NewGuid())")
 $report = Join-Path $results 'report.json'
@@ -33,7 +33,7 @@ try {
 }
 # Both have to agree: Vitest ends with success when every case is skipped, and its report leaves out
 # an unhandled error. The check reads reports below its working directory only.
-if (!(Test-Path $exitCode) -or (Get-Content -Raw $exitCode).Trim() -ne '0') { throw 'The suite did not end with success' }
+if (-not (Test-Path $exitCode) -or (Get-Content -Raw $exitCode).Trim() -ne '0') { throw 'The suite did not end with success' }
 Push-Location $results
 & $node (Join-Path $workspace 'scripts\check-vitest-report-ran.mjs') 'report.json'
 $code = $LASTEXITCODE

@@ -184,6 +184,10 @@ async function closeLog(log) {
 
 /** Runs Linux jobs in containers that share one install of the dependencies. */
 export class LinuxLane {
+  prepared = false;
+  clients = new Map();
+  disposed = false;
+
   constructor(options) {
     const { runId, directory, contexts, limits, docker } = options;
     this.docker = docker;
@@ -196,9 +200,6 @@ export class LinuxLane {
     this.shared = `keiko-ci-shared-${runId}`;
     this.artifacts = `keiko-ci-artifacts-${runId}`;
     this.label = `keiko-ci-run=${runId}`;
-    this.prepared = false;
-    this.clients = new Map();
-    this.disposed = false;
   }
 
   static async machine(docker) {
@@ -428,14 +429,15 @@ find packages -mindepth 2 -maxdepth 2 ! -name node_modules -exec rm -rf {} +
 
 /** Runs macOS jobs on this Mac, each in its own directory and home. */
 export class MacLane {
+  agents = new Set();
+  jobs = new Set();
+
   constructor({ directory, origin, contexts, cache, release = nodeRelease }) {
     this.directory = directory;
     this.origin = origin;
     this.contexts = contexts;
     this.cache = cache;
     this.release = release;
-    this.agents = new Set();
-    this.jobs = new Set();
   }
 
   /** Ends the running jobs with the steps they started, and waits until their folders are gone. */

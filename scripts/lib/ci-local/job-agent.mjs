@@ -91,18 +91,19 @@ function lazyVariables(known, own, scope) {
 }
 
 class Job {
+  steps = {};
+  results = [];
+  env = {};
+  path = [];
+  groups = [];
+  posts = [];
+  failed = false;
+  unchecked = false;
+  uncheckedIds = new Set();
+  counter = 0;
+
   constructor(spec) {
     this.spec = spec;
-    this.steps = {};
-    this.results = [];
-    this.env = {};
-    this.path = [];
-    this.groups = [];
-    this.posts = [];
-    this.failed = false;
-    this.unchecked = false;
-    this.uncheckedIds = new Set();
-    this.counter = 0;
     this.deadline = Date.now() + spec.timeoutMinutes * MINUTE;
   }
 
