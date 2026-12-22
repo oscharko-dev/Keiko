@@ -1,7 +1,9 @@
 const INSTALLED_PHASES = new Set(["handoff-pending", "restart-required", "succeeded"]);
 
 /** One closed word per measured update, so no table has to be read to see that something was lost. */
-export function updateVerdict(way, { update, after, keptBefore }, to) {
+export function updateVerdict(way, { update, after, keptBefore, taskBefore }, to) {
+  // A machine whose tasks fail before the update says nothing about tasks after it.
+  if (taskBefore !== "succeeded") return "lab-not-ready";
   if (way === "in-app" && !INSTALLED_PHASES.has(update.sessionPhase)) return "update-refused";
   if (missedInterruption(update.interruption)) return "not-interrupted";
   if (update.installed !== to) return "update-lost";

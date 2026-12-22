@@ -5,7 +5,7 @@ const keptBefore = { chat: true, message: true, setting: true, tasks: 1 };
 const after = { runsNewVersion: true, kept: keptBefore, newTask: "succeeded" };
 const update = { installed: "1.7.2" };
 const verdict = (way, facts) =>
-  updateVerdict(way, { keptBefore, update, after, ...facts }, "1.7.2");
+  updateVerdict(way, { taskBefore: "succeeded", keptBefore, update, after, ...facts }, "1.7.2");
 
 describe("measured update verdict", () => {
   it("calls an update complete only when nothing was lost", () => {
@@ -19,6 +19,11 @@ describe("measured update verdict", () => {
     );
     expect(verdict("running-task", {})).toBe("updated-with-loss");
     expect(verdict("stopped", { after: { runsNewVersion: true } })).toBe("updated-with-loss");
+  });
+
+  it("measures no update on a machine whose tasks already failed", () => {
+    expect(verdict("stopped", { taskBefore: "failed" })).toBe("lab-not-ready");
+    expect(verdict("stopped", { taskBefore: undefined })).toBe("lab-not-ready");
   });
 
   it("names a lost update and an old server that kept running", () => {

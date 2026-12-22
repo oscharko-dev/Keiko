@@ -495,6 +495,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build:packages
           npm config list --location=user
+      - name: Restore stock Windows sandbox prerequisites
+        shell: pwsh
+        run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Update a published release as a standard account
         shell: powershell
         env:
