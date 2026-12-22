@@ -1895,6 +1895,18 @@ describe("files API helpers", () => {
   // (AbortSignal.any) rather than forwarding it verbatim -- same as the "abortable no-store reads"
   // case above -- so the assertion is that the composed signal reacts to the caller aborting, not
   // strict object identity.
+  it("forwards an abort signal from fetchGitBlame to the underlying fetch", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("request seen"));
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const input = { root: "/repo", path: "src/a.ts", startLine: 1, maxLines: 20 };
+    await expect(fetchGitBlame(input, controller.signal)).rejects.toThrow("request seen");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(init.signal?.aborted).toBe(true);
+  });
+
   it("forwards an abort signal from fetchGitStructuredDiff to the underlying fetch", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({

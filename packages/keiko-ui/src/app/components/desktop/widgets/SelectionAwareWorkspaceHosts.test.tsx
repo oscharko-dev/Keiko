@@ -649,6 +649,39 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
     expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["one root", 1],
+    ["several roots", 0],
+  ])("settles a selection cleared before the manifest loaded (%s)", async (_name, reports) => {
+    const stale = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
+    manifestLoadingRef.current = true;
+    const view = render(filesHost(stale, context()));
+    await screen.findByTestId("files-without-root-bar");
+    // The mounted widget reports its own folder at once, which clears the saved selection.
+    const cleared = { root: "/repo-a", resolvedRoot: "/repo-a", selectionRoot: "/repo-a" };
+    view.rerender(filesHost(cleared, context()));
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
+
+    manifestLoadingRef.current = false;
+    manifestRef.current =
+      reports === 1
+        ? singleRootManifest("/repo-a")
+        : manifestOf("workspace-a", [REPO_A, root("root-b", "/repo-b")]);
+    view.rerender(filesHost(cleared, context()));
+    expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(reports);
+  });
+
+  it("reports one replaced selection once while the manifest is read again", async () => {
+    const stale = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
+    const view = render(filesHost(stale, context()));
+    await waitFor(() => expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(1));
+    for (const loading of [true, false]) {
+      manifestLoadingRef.current = loading;
+      view.rerender(filesHost(stale, context()));
+    }
+    expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not claim another root's selection for the window's own root in a multi-root project", async () => {
     const other = root("root-b", "/repo-b");
     manifestRef.current = {

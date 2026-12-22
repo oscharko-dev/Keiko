@@ -459,7 +459,9 @@ describe("EditorRuntimeWidget Git gutter", () => {
     rendered.rerender(
       <EditorRuntimeWidget windowId="git-switch" root="/repo-b" file="src/app.ts" />,
     );
-    await waitFor((): void => expect(fetchGitStatus).toHaveBeenCalledWith("/repo-b"));
+    await waitFor((): void =>
+      expect(fetchGitStatus).toHaveBeenCalledWith("/repo-b", { signal: expect.any(AbortSignal) }),
+    );
     const switched = surface.props?.gitGutterRefreshNonce ?? 0;
     act((): void => notifyGitRepositoryStateInvalidated("/canonical/repo-a"));
     expect(surface.props?.gitGutterRefreshNonce).toBe(switched);
@@ -510,15 +512,23 @@ describe("EditorRuntimeWidget Git gutter", () => {
     expect(fetchGitBlame).not.toHaveBeenCalled();
     const blame = surface.props?.editorBlame;
     expect(blame).toBeDefined();
-    await blame?.resolve();
-    expect(fetchGitBlame).toHaveBeenCalledWith({
-      root: "/repo",
-      path: "src/app.ts",
-      startLine: 1,
-      maxLines: 2_000,
-    });
+    const { signal } = new AbortController();
+    await blame?.resolve(signal);
+    expect(fetchGitBlame).toHaveBeenCalledWith(
+      { root: "/repo", path: "src/app.ts", startLine: 1, maxLines: 2_000 },
+      signal,
+    );
     blame?.onCommit("a".repeat(40));
     expect(onOpenGitCommit).toHaveBeenCalledWith("/repo", "a".repeat(40));
+  });
+
+  it("ends the repository status request when the editor closes", async () => {
+    vi.mocked(fetchGitStatus).mockReturnValue(new Promise(() => undefined));
+    const view = await renderEditor();
+    const signal = vi.mocked(fetchGitStatus).mock.calls.at(-1)?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
   });
 
   it("does not expose blame in degraded mode", async () => {

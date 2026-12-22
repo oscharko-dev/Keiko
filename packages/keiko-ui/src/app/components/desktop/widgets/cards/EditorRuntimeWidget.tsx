@@ -2006,7 +2006,7 @@ function EditorRuntimeWidget({
       return;
     }
     const request = new AbortController();
-    fetchGitStatus(root)
+    fetchGitStatus(root, { signal: request.signal })
       .then((status) => {
         if (request.signal.aborted) return;
         observeDeadline(status, request.signal, refreshGit);
@@ -3784,12 +3784,10 @@ function EditorRuntimeWidget({
         }),
       formatAge: (authorTime: string) => relativeAge(locale, authorTime),
       resolve: async (signal, retry) => {
-        const response = await fetchGitBlame({
-          root,
-          path: file,
-          startLine: 1,
-          maxLines: GIT_EDITOR_BLAME_MAX_LINES,
-        }).catch((error: unknown) => {
+        const response = await fetchGitBlame(
+          { root, path: file, startLine: 1, maxLines: GIT_EDITOR_BLAME_MAX_LINES },
+          signal,
+        ).catch((error: unknown) => {
           if (
             signal !== undefined &&
             retry !== undefined &&
