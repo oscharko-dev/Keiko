@@ -494,12 +494,26 @@ describe("new code only (--new-lines)", () => {
 
     expect(setExitCode.mock.calls).toEqual([[1], [0]]);
     expect(readAdded.mock.calls).toEqual([["a".repeat(40)]]);
-    const commands = log.mock.calls.map(([line]) => line).filter((line) => line.startsWith("::"));
+    const lines = log.mock.calls.map(([line]) => line);
+    const commands = lines.filter((line) => line.startsWith("::"));
     const token = commands[0].slice("::stop-commands::".length);
     expect(commands).toEqual([
       `::stop-commands::${token}`,
       `::${token}::`,
       "::error file=scripts/a.mjs,line=8::javascript:S1 m",
     ]);
+    // The quoted report sits inside the window in which the runner reads no command.
+    const report = lines.findIndex((line) => line.startsWith("local-sonar: 1 finding"));
+    expect(report).toBeGreaterThan(lines.indexOf(commands[0]));
+    expect(report).toBeLessThan(lines.indexOf(commands[1]));
+  });
+});
+
+describe("a capped issue list", () => {
+  it("is never called a pass", () => {
+    const report = renderFindings([], { total: 501, issues: [{}] }, "changed");
+
+    expect(report).toContain("local-sonar: NOT MEASURED");
+    expect(report).not.toContain("PASS");
   });
 });

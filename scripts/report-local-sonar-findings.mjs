@@ -194,9 +194,13 @@ export function renderFindings(findings, payload, scope, leftOut = new Map()) {
   const total = typeof payload.total === "number" ? payload.total : payload.issues.length;
   const capped = total > payload.issues.length;
   const subject = scope === SCOPE_CHANGED ? "the files you changed" : "this project";
+  // An empty selection out of a capped list is no verdict: the finding may be among the rest.
+  const clean = capped
+    ? `local-sonar: NOT MEASURED - no finding on ${subject} among those fetched.`
+    : `local-sonar: PASS - no unresolved finding on ${subject}.`;
   const header =
     findings.length === 0
-      ? `local-sonar: PASS - no unresolved finding on ${subject}.`
+      ? clean
       : `local-sonar: ${String(findings.length)} finding(s) SonarCloud would likely report.`;
   const note = capped
     ? `\nlocal-sonar: NOTE - the server holds ${String(total)} finding(s); only ${String(payload.issues.length)} were fetched.`

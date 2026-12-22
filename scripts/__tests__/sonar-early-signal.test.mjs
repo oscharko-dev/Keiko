@@ -53,6 +53,14 @@ describe.skipIf(process.platform === "win32")("the early Sonar signal", () => {
     }
   });
 
+  it("leaves whole-file shell findings out, so they cannot end the run before a verdict", () => {
+    const runner = readFileSync(
+      join(import.meta.dirname, "../../docker/gates/run-sonar.sh"),
+      "utf8",
+    );
+    expect(runner).toContain("if ((!new_lines)) && [[ ${#shell_files[@]} -gt 0 ]]; then");
+  });
+
   it("never turns the workflow run red and is no part of the required result", () => {
     expect(job["continue-on-error"]).toBe(true);
     expect(workflow.jobs.ci.needs).not.toContain("sonar-early");

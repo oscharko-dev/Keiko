@@ -729,7 +729,8 @@ jobs:
         run: |
           set +e
           sudo sysctl -w vm.max_map_count=262144
-          ./docker/gates/run-sonar.sh --base "$BASE_SHA" --new-lines 2>&1 | tee "$RUNNER_TEMP/local-sonar.log"
+          # Ends a hung analyzer inside the job's limit, so it reads as not measured below.
+          timeout 12m ./docker/gates/run-sonar.sh --base "$BASE_SHA" --new-lines 2>&1 | tee "$RUNNER_TEMP/local-sonar.log"
           status=${PIPESTATUS[0]}
           if grep -Eq '^local-sonar: (PASS|[0-9]+ finding)' "$RUNNER_TEMP/local-sonar.log"; then
             exit "$status"
