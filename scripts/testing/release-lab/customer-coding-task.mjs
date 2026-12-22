@@ -61,6 +61,8 @@ const runTests = () => ({
   name: "keiko_verification",
   arguments: { verifierId: "test", targetPath: "", packageDir: "" },
 });
+// A refused edit says nothing about tests, so the untouched project is still tested once.
+const CHECKS_ALONE = Object.freeze({ proves: "checks-alone", call: runTests });
 
 function changeset(edits, files) {
   return {
@@ -163,9 +165,10 @@ function nativeOutcome({ proves, done }, content, root) {
 }
 
 // Without an isolated verifier Keiko tells its model to run the project's own command in the shell.
+// Its detail says so for this very step; the general guidance names the shell for a denied step too.
 function advisedShell({ usable, reason }, step, result, offered) {
   if (usable || reason !== "VERIFICATION_NOT_RUN" || !offered.has("shell")) return undefined;
-  if (!/\bin your shell\b/u.test(result.guidance ?? "")) return undefined;
+  if (!/\bin your (?:own )?shell\b/u.test(result.detail ?? "")) return undefined;
   return NATIVE_STEPS.find(({ proves }) => proves === step.proves);
 }
 
@@ -173,6 +176,7 @@ function advisedShell({ usable, reason }, step, result, offered) {
  * The task as the synthetic gateway drives it. `next` receives the decoded result of the call it
  * planned last, or undefined for the first one, and returns the next call or undefined at the end.
  * A task stops at the first result it cannot build on; a red test run is a result like any other.
+ * After a refused governed edit it asks for the tests once more, as a fact beside the verdict.
  * A check that Keiko sends to the shell is asked there once and judged by the runner's summary.
  * The first request decides the tools: Keiko's governed ones, or the runtime's own when a run
  * offers no governed edit (`offered` and the undecoded `content` come from that request).
@@ -200,8 +204,12 @@ export function codingTaskPlan(root) {
     }
     if (shell !== undefined) return true;
     plan.results.push(outcome);
-    if (!outcome.usable) reportRefusal(native ? content : result);
-    return outcome.usable;
+    if (outcome.usable) return true;
+    reportRefusal(native ? content : result);
+    if (native || REFUSAL_VERDICTS[last.proves] !== "edits-refused") return false;
+    steps = [CHECKS_ALONE];
+    step = 0;
+    return true;
   };
   plan.next = (result, { offered = new Set(), content } = {}) => {
     if (step === 0 && usesNativeTools(offered)) {
@@ -234,6 +242,7 @@ function closedCode(value) {
 // A red run is what the failing test proves; a read is usable only with the digest an edit binds to.
 function usableResult(proves, result, reason) {
   if (proves === "failing-test") return reason === "VERIFICATION_FAILED";
+  if (proves === "checks-alone" && reason === "VERIFICATION_FAILED") return true;
   if (proves.startsWith("read") && typeof result?.read?.digest !== "string") return false;
   return result?.status === "completed";
 }
@@ -241,6 +250,9 @@ function usableResult(proves, result, reason) {
 /** What the product told its model about a refused step; the project behind it is synthetic. */
 function reportRefusal(result) {
   const text = JSON.stringify(result) ?? "no answer";
+  // The path hides what follows it in the same sentence, so the closed words are named on their own.
+  const codes = text.match(/\b(?:E[A-Z]{3,15}|[\w-]+\.(?:exe|cmd)|errno:? -?\d+)\b/gu) ?? [];
+  process.stderr.write(`refused step names: ${[...new Set(codes)].slice(0, 12).join(" ")}\n`);
   process.stderr.write(
     `refused step: ${text.replaceAll(/[A-Z]:[^"]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>").slice(0, 800)}\n`,
   );

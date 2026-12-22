@@ -76,9 +76,32 @@ function failureTimeline(lines) {
     });
 }
 
+const PROTECTED_STEP = /^(?:editor\.verification|coding-runtime\.verification|runtime\.)/u;
+const STEP_REASON = /^[a-z-]{1,32}:[a-z-]{1,64}$/u;
+
+/** How the project's checks were isolated, from every level: also a success explains a refusal. */
+export function protectionRecords(lines) {
+  return lines
+    .filter(({ op }) => PROTECTED_STEP.test(op ?? ""))
+    .slice(-60)
+    .map((line) => {
+      const fields = Object.entries({ ...line.extra }).filter(
+        ([, value]) => typeof value === "number" || typeof value === "boolean",
+      );
+      const steps = [line.steps ?? line.extra?.steps ?? []].flat();
+      return JSON.stringify({
+        op: line.op,
+        ...Object.fromEntries([...closedFields(line), ...fields]),
+        ...(steps.length > 0 ? { steps: steps.filter((step) => STEP_REASON.test(step)) } : {}),
+      });
+    });
+}
+
 export function reportTimeline(stateDir) {
   try {
-    process.stderr.write(`${failureTimeline(activityLogLines(stateDir)).join("\n")}\n`);
+    const lines = activityLogLines(stateDir);
+    process.stderr.write(`${failureTimeline(lines).join("\n")}\n`);
+    process.stderr.write(`how checks were isolated:\n${protectionRecords(lines).join("\n")}\n`);
   } catch {
     process.stderr.write("the installed app left no readable Activity Log\n");
   }

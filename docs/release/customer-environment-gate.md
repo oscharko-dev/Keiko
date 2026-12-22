@@ -49,7 +49,7 @@ synthetic data and disposable user state. The workflow retains only closed verdi
 
 ## Measurements
 
-Four values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
+Five values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
 
 - `update` replaces an installed release with the next one while Keiko is stopped, running or
   working, and after npm was ended or lost its network, and once through the update inside the app. It installs published releases only and refuses a
@@ -63,6 +63,10 @@ Four values of `customer_profile` measure instead of qualifying a release and ar
 - `host-facts` asks Windows without Keiko, as a standard account under program rules, under script
   rules and with Windows PowerShell refused: which error a refused, missing or damaged program gives, and
   whether and how fast Windows PowerShell lists all processes. It installs no package.
+- `guard` runs the coding task on Windows while Keiko's own process guard is active: once under a
+  policy that allows the runtime's programs and once without any AppLocker rule. A difference
+  between the two comes from the policy, not from Keiko. After a refused edit the untouched project
+  is still tested once.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured

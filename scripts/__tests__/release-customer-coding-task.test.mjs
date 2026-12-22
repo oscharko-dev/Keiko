@@ -107,8 +107,26 @@ describe("customer coding task", () => {
     const { results, calls } = drive((call, count) =>
       count === at ? refusal : applyCall(call, realTests),
     );
-    expect(calls).toHaveLength(at);
+    const alone = verdict === "edits-refused" ? 1 : 0;
+    expect(calls).toHaveLength(at + alone);
     expect(codingTaskVerdict(results, root)).toBe(verdict);
+  });
+
+  it.each([
+    [true, { status: "completed" }],
+    [true, RED],
+    [false, { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" }],
+  ])("still asks for the tests after a refused edit: usable %s for %o", (usable, answer) => {
+    const { results, calls } = drive((call, count) => {
+      if (count === 1) return applyCall(call, realTests);
+      return count === 2 ? { status: "denied" } : answer;
+    });
+    expect(calls.map(({ name }) => name).slice(1)).toEqual([
+      "keiko_changeset_edit",
+      "keiko_verification",
+    ]);
+    expect(results.at(-1)).toMatchObject({ proves: "checks-alone", usable });
+    expect(codingTaskVerdict(results, root)).toBe("edits-refused");
   });
 
   it.each([
@@ -132,7 +150,8 @@ describe("customer coding task", () => {
         const refused = {
           status: "failed",
           reasonCode: "VERIFICATION_NOT_RUN",
-          guidance: "run the repository's own command for that check in your shell",
+          detail:
+            "These verification steps did not run: test (the verifier could not run this check in a protected environment, so run this check in your own shell).",
         };
         const result = applyCall(call, () => refused);
         call = plan.next(result, { offered, content: JSON.stringify(result) });
@@ -152,7 +171,12 @@ describe("customer coding task", () => {
     expect(results.at(-1)).toMatchObject({ proves: "failing-test", usable: false });
     const plan = codingTaskPlan(root);
     const offered = new Set(["shell", "keiko_changeset_edit"]);
-    const silent = { status: "failed", reasonCode: "VERIFICATION_NOT_RUN", guidance: "Report it." };
+    const silent = {
+      status: "failed",
+      reasonCode: "VERIFICATION_NOT_RUN",
+      detail: "These verification steps did not run: test (denied by policy).",
+      guidance: "Otherwise run the repository's own command for that check in your shell.",
+    };
     let last;
     for (let call = plan.next(undefined, { offered }); call !== undefined;) {
       last = call.name;

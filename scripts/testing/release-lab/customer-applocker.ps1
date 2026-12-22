@@ -9,12 +9,17 @@ param(
     [ValidateSet('blocked', 'allowed', 'intercepted')][string]$Helper = 'blocked',
     [string]$Version = '1.7.2', [int]$Repetitions = 10,
     # Another measurement without Keiko: what Windows answers a program under each policy.
-    [switch]$HostFacts
+    [switch]$HostFacts,
+    # Only the machine that allows the runtime's programs, on request without any AppLocker rule. It
+    # tells a refusal by Keiko's own process guard from one by this lab's policy.
+    [switch]$GuardOnly, [switch]$WithoutPolicy
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
+if ($WithoutPolicy -and !$GuardOnly) { throw 'Only the guard measurement runs without a policy' }
+if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
@@ -189,6 +194,13 @@ function Write-AppLockerState([string]$Name) {
     }
 }
 
+function Write-Refusals([datetime]$Began) {
+    # File names only: which programs Windows refused while the case ran, for whichever account.
+    $names = Get-WinEvent -FilterHashtable @{ LogName = $eventLog; Id = 8004; StartTime = $Began } -ErrorAction SilentlyContinue |
+        ForEach-Object { Split-Path ([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath -Leaf }
+    Write-Host "programs AppLocker refused: $(($names | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
+}
+
 function Disable-Containers {
     # Customers have no container runtime, and the hosted image starts one.
     foreach ($service in Get-Service docker, com.docker.service -ErrorAction SilentlyContinue) {
@@ -259,6 +271,16 @@ try {
     }
     $sid = (New-StandardAccount $userName $password).SID.Value
     Install-LabPrerequisites $sid
+    if ($WithoutPolicy) {
+        $rules = @(([xml](Get-AppLockerPolicy -Effective -Xml)).AppLockerPolicy.RuleCollection | Where-Object { $_.ChildNodes.Count -gt 0 })
+        if ($rules.Count -ne 0) { throw 'This machine already has AppLocker rules' }
+        Write-Host '== without any AppLocker rule'
+        $began = Get-Date
+        try {
+            Invoke-CustomerCase $(if ($Archive) { 'staged-programs-allowed' } else { 'negative-programs-allowed' }) $sid '' $password
+        } finally { Write-Refusals $began }
+        return
+    }
     $account = "$env:COMPUTERNAME\$userName"
     $allowedPrograms = if ($Helper -ne 'blocked') { Get-RuntimeHashRules $account }
         elseif (!$Cleanup -and !$HostFacts -and $CustomerProfile -eq 'windows-application-control') { Get-RuntimeHashRules $account -AllPrograms }
@@ -329,9 +351,11 @@ try {
         'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed'
         'windows-daily-start' = 'negative', 'negative-script-rules'
     }[$CustomerProfile]
+    if ($GuardOnly) { $cases = @($cases -like '*-programs-allowed') }
     if ($Archive) { $cases = $cases -replace '^(negative|reference)', 'staged' }
     $failed = @()
     foreach ($case in $cases) {
+        $caseBegan = Get-Date
         # Every machine state gets its own answer, so one failure hides no other.
         try {
             if ($case -like '*-script-rules') {
@@ -348,6 +372,7 @@ try {
         } catch {
             Write-Host $_.Exception.Message
             $failed += $case
+            Write-Refusals $caseBegan
             if ($CustomerProfile -eq 'windows-daily-start') {
                 # Explains a refused browser step. Never before a case: it would open the account's
                 # first browser window, which is what the case has to see.

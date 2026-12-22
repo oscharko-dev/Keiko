@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { dailyStartVerdict } from "../testing/release-lab/customer-daily-start.mjs";
 import { installRequestedPackage } from "../testing/release-lab/customer-package.mjs";
+import { protectionRecords } from "../testing/release-lab/customer-product.mjs";
 import {
   archiveVersion,
   assertCustomerReceipt,
@@ -408,6 +409,33 @@ describe("refused Windows supervisor control", () => {
   });
 });
 
+describe("records of the isolation of checks", () => {
+  it("keeps counts, flags and closed words of successful lines and no other text", () => {
+    const lines = [
+      {
+        op: "editor.verification.windows-step-refused",
+        level: "info",
+        extra: { phase: "before-launch", refusalCode: 5, note: "C:\\Users\\person\\file" },
+      },
+      {
+        op: "coding-runtime.verification",
+        level: "warn",
+        steps: ["test:denied", "a person's text"],
+        runDigest: "abcdef",
+      },
+      { op: "http.request", level: "error", extra: { status: 500 } },
+    ];
+    expect(protectionRecords(lines).map((line) => JSON.parse(line))).toEqual([
+      {
+        op: "editor.verification.windows-step-refused",
+        phase: "before-launch",
+        refusalCode: 5,
+      },
+      { op: "coding-runtime.verification", steps: ["test:denied"] },
+    ]);
+  });
+});
+
 describe("customer environment release workflow", () => {
   it("qualifies the one npm stage on the portable tag build's parallel path", () => {
     const { jobs } = parse(readFileSync(".github/workflows/portable-assets.yml", "utf8"));
@@ -470,7 +498,7 @@ describe("customer environment release workflow", () => {
       default: false,
     });
     expect(calibration).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
+      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
     });
@@ -483,6 +511,7 @@ describe("customer environment release workflow", () => {
         "cleanup",
         "cleanup-macos",
         "host-facts",
+        "guard",
       ],
       default: "all",
     });
@@ -499,9 +528,12 @@ describe("customer environment release workflow", () => {
         "${{ (inputs.qualify_npm_runtime || inputs.npm_runtime_candidate) && !inputs.calibrate_customer_environment }}",
       "stage-customer-candidate":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_candidate != ''",
-      "customer-candidate": "${{ !startsWith(inputs.customer_profile, 'cleanup') }}",
+      "customer-candidate":
+        "${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' }}",
       "measure-cleanup":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
+      "measure-guard":
+        "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'guard' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-host-facts":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'host-facts' && inputs.customer_candidate == ''",
       "measure-cleanup-macos":
