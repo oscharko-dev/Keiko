@@ -113,16 +113,18 @@ export class RunProcesses {
   }
 }
 
+/**
+ * The lab's own PowerShell. A machine that replaces `powershell.exe` replaces it by that name, so the
+ * lab then keeps a copy under another one.
+ */
+export function labPowerShell() {
+  const { KEIKO_CUSTOMER_SHELL: copy, SystemRoot = "C:\\Windows" } = process.env;
+  return copy || join(SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
 function watcher() {
   if (process.platform === "darwin") return ["/bin/sh", ["-c", MAC_WATCH], parseMacProcess];
-  const powershell = join(
-    process.env.SystemRoot,
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe",
-  );
-  return [powershell, ["-NoProfile", "-NonInteractive", "-Command", WATCH], parseProcess];
+  return [labPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", WATCH], parseProcess];
 }
 
 /** Reads the machine's process table over and over in one process of its own. */

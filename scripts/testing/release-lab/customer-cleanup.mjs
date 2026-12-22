@@ -138,12 +138,23 @@ class CleanupLab {
         const answering = this.context.twin.requests
           .slice(this.from)
           .some(({ delayed }) => delayed);
-        return ended || (answering && this.processes.live(this.table).length > 0);
+        return ended || (answering && this.eventIsPossible());
       },
       90_000,
       "the run neither ended nor reached its model",
     );
     return this.lost !== undefined || !ended;
+  }
+
+  /** On a busy machine the process list shows the runtime later than the model hears from it. */
+  eventIsPossible() {
+    if (this.name === "killed") return this.victim() !== undefined;
+    return this.processes.live(this.table).length > 0;
+  }
+
+  /** Without the helper the runtime itself is the process whose loss the product has to notice. */
+  victim() {
+    return this.processes.named(this.table, HELPER) ?? this.processes.named(this.table, RUNTIME);
   }
 
   async event(runId) {
@@ -154,9 +165,7 @@ class CleanupLab {
       const answer = this.session.request("POST", `${RUNS}/${runId}/stop`, { requestId: runId });
       return { at, answer };
     }
-    // Without the helper the runtime itself is the process whose loss the product has to notice.
-    const victim =
-      this.processes.named(this.table, HELPER) ?? this.processes.named(this.table, RUNTIME);
+    const victim = this.victim();
     if (victim === undefined) throw new Error("the run has no process to end");
     const at = Date.now();
     process.kill(victim.pid, "SIGKILL");

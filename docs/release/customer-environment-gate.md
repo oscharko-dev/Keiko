@@ -57,7 +57,7 @@ synthetic data and disposable user state. The workflow retains only closed verdi
 
 ## Measurements
 
-Six values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
+Eight values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
 
 - `update` replaces an installed release with the next one while Keiko is stopped, running or
   working, and after npm was ended or lost its network, and once through the update inside the app. It installs published releases only and refuses a
@@ -97,6 +97,21 @@ Six values of `customer_profile` measure instead of qualifying a release and are
   the state folder, a support report, a request to the model or a program's command line. Before the
   rule the same account has to reach both public registries, afterwards neither. The job prints how
   many outgoing connections the firewall refused; it does not judge that number.
+- `replaced-programs` works on a Windows machine whose protection starts its own message program instead of
+  one it refuses, so that Keiko sees a started process and no error. The stand-in ends at once, after a
+  few seconds with 0 or 1 as if a person closed the message, after 30 or 120 seconds, or never. It
+  takes the place of the process supervisor alone or of all three unsigned programs, in two cases of
+  Windows PowerShell too, and once only of the signed runtime. Two more machines have AppLocker or no
+  protection. Coding tasks run in the project folder and in a new worktree, in every autonomy mode,
+  those with Full access and with Ask for approval in a real browser window, whose pictures the job
+  retains. Two more tasks run a Maven project. The job prints how often
+  each program was started, how long each step took and which process started the runtime. Every
+  release has to pass everything here, so the job of a published one can end red.
+- `cold-starts` starts the process supervisor and the file reader twenty times each on an idle, a busy
+  (one working thread per processor) and an overloaded (four) Windows machine whose policy allows them. It reports
+  the median and maximum time until the program answers a check and until the real start answers after
+  its data was handed over. The very first start of a machine is reported apart; five machines have
+  it while idle and five while overloaded. It starts no Keiko server.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured

@@ -617,6 +617,23 @@ export function lateHoldVerdict({ first, later, remaining }) {
   return later.outcome.usable ? undefined : "later-edit-refused";
 }
 
+/** The file as it was or as the edit wanted it; anything else is damage. */
+export function isWholeAfterEdit(before, now) {
+  return now === before || now === before.replace(BODY.original, BODY.first);
+}
+
+/**
+ * An edit that Keiko's own end interrupted: no answer to judge, only what the next start finds. Keiko
+ * clears its leftover when that file is asked for again, so only what is left after that counts.
+ */
+export function endedEditVerdict({ first, later, remaining }) {
+  if (!first.held) return "not-measured";
+  if (!first.whole) return "file-damaged";
+  if (later.outcome === undefined) return "later-edit-not-measured";
+  if (remaining.length > 0) return "file-still-left-behind";
+  return later.outcome.usable ? undefined : "later-edit-refused";
+}
+
 function caughtEditDefect({ usable, untouched, disk, reason, finished }) {
   if (disk !== undefined && disk !== "file-left-behind") return disk;
   if (reason === "EDIT_ROLLBACK_INCOMPLETE") return "wrong-reason";

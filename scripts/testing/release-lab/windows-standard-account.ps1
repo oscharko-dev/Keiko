@@ -21,12 +21,12 @@ function Stop-AccountProcesses([string]$Name) {
         Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
-function Invoke-AccountScript([string]$Name, [string]$Password, [string]$Arguments, [string]$ResultPrefix, [int]$Minutes) {
+function Invoke-AccountScript([string]$Name, [string]$Password, [string]$Arguments, [string]$ResultPrefix, [int]$Minutes, [string]$Shell) {
     # Never with `-File`: that loads the script into the session itself, which PowerShell refuses
     # when script rules constrain the session but trust the script.
     $call = $Arguments.Replace('"', "'")
     $command = "-NoProfile -NonInteractive -Command try { & $call; exit `$LASTEXITCODE } catch { Set-Content -LiteralPath '$ResultPrefix.error' -Value `$_.Exception.Message; exit 1 }"
-    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $powershell = if ($Shell) { $Shell } else { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
     Invoke-AccountProgram $Name $Password $powershell $command $ResultPrefix $Minutes
 }
 

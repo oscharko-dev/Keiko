@@ -1,0 +1,225 @@
+// How long the two native programs of the coding runtime need until they identify themselves, as
+// Keiko starts them (#4931): the supervisor from a fresh copy in a folder of its own, the reader from
+// where npm installed it. Its first start after the installation is kept apart from the later ones.
+// Times count from the start call, which is where Keiko's own limits begin.
+import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { clearTimeout, setTimeout } from "node:timers";
+import { isMainModule } from "../../lib/is-main-module.mjs";
+import { median } from "./cleanup-summary.mjs";
+import { assertBusy, onBusyMachine } from "./customer-load.mjs";
+import { installRequestedPackage } from "./customer-package.mjs";
+import { archiveVersion } from "./customer-receipts.mjs";
+
+const SUPERVISOR = "keiko-runtime-supervisor.exe";
+const READER = "keiko-secure-workspace-read.exe";
+// The supervisor's first word: that the program below it exists, or why it does not.
+const REFUSED = 3;
+const STARTS = 20;
+// Far above Keiko's own limit of 15 s, so a slow answer is measured and not cut off.
+const LIMIT_MS = 120_000;
+
+/** Starts a program, hands it its data and times its first byte on the answering stream. */
+export function firstAnswer(program, args, { pipes = 3, answers = 1, options, handOver } = {}) {
+  return new Promise((resolve) => {
+    const started = performance.now();
+    let answeredMs;
+    let settled = false;
+    const settle = (outcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(limit);
+      child?.kill();
+      resolve(outcome);
+    };
+    const limit = setTimeout(() => settle({ failed: "no answer in time" }), LIMIT_MS);
+    let child;
+    try {
+      child = spawn(program, args, {
+        stdio: Array.from({ length: pipes }, () => "pipe"),
+        windowsHide: true,
+        ...options,
+      });
+    } catch (error) {
+      settle({ failed: error.code ?? "unknown" });
+      return;
+    }
+    child.on("error", (error) => settle({ failed: error.code ?? "unknown" }));
+    for (const stream of child.stdio) stream?.on("error", () => undefined);
+    const parts = [];
+    child.stdio[answers].on("data", (part) => {
+      answeredMs ??= Math.round(performance.now() - started);
+      parts.push(part);
+      const answer = Buffer.concat(parts);
+      if (answer.length >= 14 || (pipes === 3 && answer.length >= 4))
+        settle({ answeredMs, answer });
+    });
+    child.on("close", (code) => {
+      const answer = Buffer.concat(parts);
+      settle(answeredMs === undefined ? { failed: `ended with ${code}` } : { answeredMs, answer });
+    });
+    handOver?.(child.stdio);
+  });
+}
+
+const EVERY_PROGRAM_NAMES = { SYSTEMROOT: process.env.SystemRoot ?? "" };
+
+async function onFreshCopy(program, use) {
+  const folder = mkdtempSync(join(realpathSync(tmpdir()), "keiko-native-runtime-"));
+  const copy = join(folder, basename(program));
+  copyFileSync(program, copy);
+  try {
+    return await use(copy, folder);
+  } finally {
+    rmSync(folder, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+/** The protocol's own words tell an answer from an accident, such as a message program's output. */
+function said(outcome, magic) {
+  if (outcome.failed !== undefined) return outcome;
+  const { answer, answeredMs } = outcome;
+  if (answer.subarray(0, magic.length).toString("latin1") !== magic)
+    return { failed: "another answer" };
+  return { answeredMs };
+}
+
+async function coldStarts(programs, repository) {
+  const { encodeLaunchPacket } =
+    await import("../../../packages/keiko-server/dist/coding-runtime/nativeRuntimeProcessProtocol.js");
+  const { encodeSecureWorkspaceReadRequest } =
+    await import("../../../packages/keiko-server/dist/coding-runtime/secureWorkspaceTextReadProtocol.js");
+  const readRequest = (relativePath) =>
+    encodeSecureWorkspaceReadRequest({ root: repository, relativePath, byteCap: 65_536 });
+  const read = async (relativePath) =>
+    said(
+      await firstAnswer(programs[READER], [], {
+        options: { cwd: dirname(programs[READER]), env: {} },
+        handOver: ([input]) => input.end(readRequest(relativePath)),
+      }),
+      "KSS1",
+    );
+  return {
+    "supervisor probe": () =>
+      onFreshCopy(programs[SUPERVISOR], async (copy, cwd) => {
+        const options = { cwd, env: EVERY_PROGRAM_NAMES };
+        const outcome = await firstAnswer(copy, ["--probe-stdio-owner"], { options });
+        return outcome.failed === undefined ? { answeredMs: outcome.answeredMs } : outcome;
+      }),
+    // The run itself: the launch packet goes over the control pipe, and the first word back says
+    // that the program below the supervisor exists.
+    "supervisor start": () =>
+      onFreshCopy(programs[SUPERVISOR], async (copy, cwd) => {
+        const packet = encodeLaunchPacket(
+          {
+            recoveryHandle: randomBytes(16).toString("hex"),
+            args: ["-e", "setTimeout(() => undefined, 1000)"],
+            env: EVERY_PROGRAM_NAMES,
+          },
+          { executable: realpathSync(process.execPath), cwd },
+        );
+        const outcome = await firstAnswer(copy, [], {
+          pipes: 5,
+          answers: 4,
+          options: { cwd, env: EVERY_PROGRAM_NAMES },
+          handOver: (stdio) => stdio[3].write(packet),
+        });
+        const kind = outcome.answer?.readUInt16LE(6);
+        if (kind === REFUSED) return { failed: `refused with ${outcome.answer.readUInt16LE(12)}` };
+        return said(outcome, "KRS1");
+      }),
+    // The reader has no probe of its own; a question about a missing file is its cheapest answer.
+    "reader probe": () => read("missing.txt"),
+    "reader start": () => read("present.txt"),
+  };
+}
+
+export function coldStartSummary(rows) {
+  const times = rows.map(({ answeredMs }) => answeredMs).filter((value) => value !== undefined);
+  return {
+    starts: rows.length,
+    answered: times.length,
+    medianMs: median(times),
+    maximumMs: times.length === 0 ? undefined : Math.max(...times),
+    failures: [...new Set(rows.map(({ failed }) => failed).filter((text) => text !== undefined))],
+  };
+}
+
+function print(facts) {
+  process.stdout.write(`cold start ${JSON.stringify(facts)}\n`);
+}
+
+const CONDITIONS = {
+  idle: (exercise) => exercise(),
+  // One spinning thread per processor: the machine has no time left.
+  busy: (exercise) => onBusyMachine(exercise, assertBusy),
+  // Four of them per processor leave a new program about a fifth of one.
+  throttled: (exercise) => onBusyMachine(exercise, assertBusy, 4),
+};
+
+async function measure(condition, starts, isFirst) {
+  await CONDITIONS[condition](async () => {
+    for (const [name, start] of Object.entries(starts)) {
+      const rows = [];
+      for (let index = 0; index < STARTS; index += 1) rows.push(await start());
+      // Only the first start of a program in this installation is the first one.
+      if (isFirst && !name.endsWith("start")) {
+        print({ condition, name, first: rows.shift() });
+      }
+      print({
+        condition,
+        name,
+        later: coldStartSummary(rows),
+        ms: rows.map((row) => row.answeredMs ?? row.failed),
+      });
+    }
+  });
+}
+
+function installedPrograms(installDir) {
+  const root = join(installDir, "node_modules");
+  const files = readdirSync(root, { recursive: true });
+  return Object.fromEntries(
+    [SUPERVISOR, READER].map((name) => {
+      const found = files.filter((entry) => basename(entry) === name);
+      if (found.length !== 1) throw new Error(`expected one installed ${name}`);
+      return [name, join(root, found[0])];
+    }),
+  );
+}
+
+async function main([first, kind, source, sha256]) {
+  if (!(first in CONDITIONS)) throw new Error("usage: windows-cold-start.mjs CONDITION SOURCE");
+  const root = mkdtempSync(join(realpathSync(homedir()), "keiko-cold-start-"));
+  try {
+    const out = join(root, "consumer");
+    const stage = { archive: source, sha256, buildCommit: process.env.KEIKO_CUSTOMER_BUILD_COMMIT };
+    const artifact =
+      kind === "npm"
+        ? installRequestedPackage(out, { version: source })
+        : installRequestedPackage(out, { version: archiveVersion(source) }, stage);
+    const repository = join(root, "project");
+    mkdirSync(repository);
+    writeFileSync(join(repository, "present.txt"), "present\n");
+    const starts = await coldStarts(installedPrograms(artifact.installDir), repository);
+    const order = [first, ...Object.keys(CONDITIONS).filter((name) => name !== first)];
+    for (const condition of order) await measure(condition, starts, condition === first);
+  } finally {
+    rmSync(root, { force: true, recursive: true, maxRetries: 3 });
+  }
+}
+
+if (isMainModule(import.meta.url)) await main(process.argv.slice(2));

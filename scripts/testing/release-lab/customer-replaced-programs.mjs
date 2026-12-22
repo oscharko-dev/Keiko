@@ -2,26 +2,30 @@
 // start. Measured per phase: how long a person waits, and how often each of our programs was tried,
 // because every try can put one more window in front of that person.
 import { readFileSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { CUSTOMER_SHAPE_MODEL } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import {
   addCodingProject,
+  addMavenProject,
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
   searchDefect,
   searchPlan,
+  singleCheckDefect,
   singleCheckPlan,
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { watchProcesses } from "./customer-processes.mjs";
+import { runInWindow } from "./customer-window.mjs";
 import {
   admitted,
   ASK_FIRST,
   FULL_ACCESS,
   observeRun,
+  ownMavenWorks,
   pairCustomerProduct,
   prepareWorkbench,
   reportEditPath,
@@ -138,43 +142,97 @@ async function finish(session, runId, budgetMs, { watched = session, approve = "
   return { state: "no-end", told: toldToPerson(seen) };
 }
 
-/** Where a person lets a task work, and how much it may do on its own. */
+/**
+ * Where a person lets a task work, and how much it may do on its own. Full access in a new worktree
+ * is how a customer works on such a machine. The ways in the window also show what the person reads.
+ */
 const WAYS = [
+  { name: "worktree-full-access", worktree: true, mode: FULL_ACCESS, inWindow: true },
+  { name: "local-full-access", mode: FULL_ACCESS, inWindow: true },
+  // The mode a new installation starts with; there the window itself applies the changes.
+  { name: "local-ask-first", mode: ASK_FIRST, inWindow: true },
+  { name: "worktree-ask-first", worktree: true, mode: ASK_FIRST, inWindow: true },
   { name: "local-supervised" },
   { name: "worktree-supervised", worktree: true },
-  { name: "local-full-access", mode: FULL_ACCESS },
-  { name: "worktree-full-access", worktree: true, mode: FULL_ACCESS },
 ];
+const MAVEN_WAYS = WAYS.filter(({ mode }) => mode === FULL_ACCESS);
 
-async function prepareWay(context, session, { name, worktree }) {
-  const repository = join(dirname(context.repository), `task-${name}`);
+function createProject(context, name, addProject) {
+  const repository = join(dirname(context.repository), name);
   createRepository(repository, `https://code.example.invalid/team/${name}.git`);
-  addCodingProject(repository);
+  addProject(repository);
+  return realpathSync(repository);
+}
+
+async function selectWay(session, repository, { worktree }) {
   if (!worktree) {
     await selectRepository(session, repository);
-    return realpathSync(repository);
+    return repository;
   }
   return realpathSync((await selectWorktree(session, repository)).managedWorktreePath);
 }
 
-async function codingTask(context, session, way) {
-  const root = await prepareWay(context, session, way);
-  const plan = codingTaskPlan(root);
-  context.twin.planToolSequence(plan);
+/** What the window tells the person at the end, without the folders of this machine. */
+function reportWindow(name, text) {
+  const tail = withoutPaths(text).split("\n").filter(Boolean).slice(-40).join(" | ");
+  process.stdout.write(`window ${name}: ${tail.slice(-3_000)}\n`);
+}
+
+/**
+ * One task in one way of working. `plan` answers the model's part for the folder the task works in;
+ * the person allows the project's scripts and approves what they are asked.
+ */
+async function runWay(context, session, way, { repository, text, plan, budgetMs }) {
+  const task = { text, model: CUSTOMER_SHAPE_MODEL, mode: way.mode };
+  let root;
+  let planned;
+  const prepare = async (signedIn) => {
+    root = await selectWay(signedIn, repository, way);
+    planned = plan(root);
+    context.twin.planToolSequence(planned);
+  };
+  if (way.inWindow) {
+    const name = basename(repository);
+    const shown = await runInWindow(context, { name, repository, prepare, task, budgetMs });
+    reportWindow(name, shown.text);
+    const { runId, snapshot } = shown;
+    return { root, planned, runId, state: snapshot.state, told: toldToPerson(snapshot) };
+  }
+  await prepare(session);
   const person = trustWhenAsked(session, root);
+  // A start names the project; Keiko knows which worktree of it is selected.
+  const started = await startWorkbench(session, repository, text, task.model, task.mode);
+  const { runId } = admitted(started);
+  const ended = await finish(session, runId, budgetMs, { watched: person.session });
+  return { root, planned, runId, ...ended };
+}
+
+async function codingTask(context, session, way) {
+  const repository = createProject(context, `task-${way.name}`, addCodingProject);
+  let plan;
   try {
-    const started = admitted(
-      await startWorkbench(session, root, CODING_TASK, CUSTOMER_SHAPE_MODEL, way.mode),
-    );
-    const { state, told } = await finish(session, started.runId, CODING_TASK_MS, {
-      watched: person.session,
+    const { root, runId, state, told } = await runWay(context, session, way, {
+      ...{ repository, text: CODING_TASK, budgetMs: CODING_TASK_MS },
+      plan: (folder) => (plan = codingTaskPlan(folder)),
     });
-    reportEditPath(context, started.runId);
+    reportEditPath(context, runId);
     return { state, told, verdict: codingTaskVerdict(plan.results, root) };
   } finally {
-    process.stdout.write(`${plan.tools} tools: ${[...plan.offered].sort().join(" ")}\n`);
-    for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
+    if (plan !== undefined) {
+      process.stdout.write(`${plan.tools} tools: ${[...plan.offered].sort().join(" ")}\n`);
+      for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
+    }
   }
+}
+
+/** The tests of a Maven project, which the same machine runs without Keiko. */
+async function mavenTests(context, session, way) {
+  const repository = createProject(context, `maven-${way.name}`, addMavenProject);
+  const { planned, told } = await runWay(context, session, way, {
+    ...{ repository, text: "Run the tests.", budgetMs: FIRST_TASK_MS },
+    plan: () => singleCheckPlan("maven check"),
+  });
+  return { told, defect: singleCheckDefect(planned.answer) };
 }
 
 /** Without an answer nobody was asked, or the run ended before; that proves no refusal. */
@@ -185,7 +243,8 @@ export function refusedApprovalDefect(answer) {
 
 /** In Ask for approval a person says no to the project's tests; they must not run then. */
 async function refusedApproval(context, session) {
-  const repository = await prepareWay(context, session, { name: "refused-approval" });
+  const repository = createProject(context, "task-refused-approval", addCodingProject);
+  await selectRepository(session, repository);
   const plan = singleCheckPlan("refused approval");
   context.twin.planToolSequence(plan);
   const { runId } = admitted(
@@ -234,6 +293,11 @@ async function exerciseReplacedPrograms(context) {
   for (const way of WAYS) {
     coding.push(await phase(way.name, () => codingTask(context, session, way)));
   }
+  const maven = [];
+  if (await ownMavenWorks(context)) {
+    for (const way of MAVEN_WAYS)
+      maven.push(await phase(`maven-${way.name}`, () => mavenTests(context, session, way)));
+  }
   const refused = await phase("refused-approval", () => refusedApproval(context, session));
   const found = await phase("search", () => search(context, session));
   await phase("restart", async () => {
@@ -242,7 +306,7 @@ async function exerciseReplacedPrograms(context) {
     session = await pairCustomerProduct(context);
   });
   const later = await phase("task-after-restart", () => simple(context, session));
-  return replacedVerdict({ first, second, coding, refused, found, later });
+  return replacedVerdict({ first, second, coding, maven, refused, found, later });
 }
 
 const taskDefect = (name, answer) =>
@@ -254,12 +318,21 @@ function codingDefect(way, answer) {
   return taskDefect(way, answer);
 }
 
+/** The person's own Maven failed as well, so its case was left out and names no defect of Keiko. */
+function mavenDefect(way, maven, index) {
+  if (maven.length === 0) return undefined;
+  const answer = maven[index];
+  const defect = answer?.told === undefined ? "broke" : answer.defect;
+  return defect === undefined ? undefined : `maven-${way}-${defect}`;
+}
+
 /** The first thing a person could not do; `works-without-programs` when everything worked. */
-export function replacedVerdict({ first, second, coding, refused, found, later }) {
+export function replacedVerdict({ first, second, coding, maven, refused, found, later }) {
   const defects = [
     taskDefect("first-task", first),
     taskDefect("second-task", second),
     ...WAYS.map(({ name }, index) => codingDefect(name, coding[index])),
+    ...MAVEN_WAYS.map(({ name }, index) => mavenDefect(name, maven, index)),
     refused?.told === undefined ? "refused-approval-broke" : refused.defect,
     found?.told === undefined ? "search-broke" : found.defect,
     taskDefect("later-task", later),

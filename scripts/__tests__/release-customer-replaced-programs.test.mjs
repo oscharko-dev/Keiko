@@ -42,22 +42,32 @@ describe("programs that protection software replaces", () => {
     const coded = { ...done, verdict: "task-completed" };
     const all = {
       ...{ first: done, second: done, refused: done, found: done, later: done },
-      coding: [coded, coded, coded, coded],
+      coding: [coded, coded, coded, coded, coded, coded],
+      maven: [done, done],
     };
     expect(replacedVerdict(all)).toBe("works-without-programs");
     const failed = { state: "failed", told: "{}" };
     expect(replacedVerdict({ ...all, first: failed })).toBe("first-task-failed");
     expect(replacedVerdict({ ...all, second: { broke: "x" } })).toBe("second-task-broke");
     const refused = { ...done, verdict: "edits-refused" };
-    expect(replacedVerdict({ ...all, coding: [coded, refused, coded, coded] })).toBe(
-      "worktree-supervised-edits-refused",
+    expect(replacedVerdict({ ...all, coding: [coded, refused] })).toBe(
+      "local-full-access-edits-refused",
     );
     expect(replacedVerdict({ ...all, coding: [coded, coded, coded, {}] })).toBe(
-      "worktree-full-access-broke",
+      "worktree-ask-first-broke",
     );
     expect(replacedVerdict({ ...all, coding: [{ ...coded, state: "failed" }] })).toBe(
-      "local-supervised-failed",
+      "worktree-full-access-failed",
     );
+    const red = { ...done, defect: "failed" };
+    expect(replacedVerdict({ ...all, maven: [red, done] })).toBe(
+      "maven-worktree-full-access-failed",
+    );
+    expect(replacedVerdict({ ...all, maven: [done, { broke: "x" }] })).toBe(
+      "maven-local-full-access-broke",
+    );
+    // The person's own Maven failed too, so nobody asked Keiko for it.
+    expect(replacedVerdict({ ...all, maven: [] })).toBe("works-without-programs");
     expect(replacedVerdict({ ...all, found: { ...done, defect: "search-without-the-hit" } })).toBe(
       "search-without-the-hit",
     );

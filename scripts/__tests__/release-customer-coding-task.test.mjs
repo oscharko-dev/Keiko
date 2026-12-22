@@ -13,9 +13,11 @@ import {
   addWrapperProject,
   codingTaskPlan,
   codingTaskVerdict,
+  endedEditVerdict,
   heldEditDefect,
   heldEditPlan,
   heldFileVerdict,
+  isWholeAfterEdit,
   lateHoldVerdict,
   offeredToolsPlan,
   singleCheckDefect,
@@ -345,6 +347,22 @@ describe("customer coding task", () => {
       expect(verdict({ held: true, outcome: { ...left, finished: false } })).toBe("not-on-disk");
       expect(verdict({ ...refused(), held: false })).toBe("refused");
       expect(verdict({ ...done, held: false })).toBeUndefined();
+    });
+
+    it("judges an edit that the end of Keiko interrupted by what the next start finds", () => {
+      const [before, after] = ["return a - b;", "return a / b;"];
+      expect([before, after].map((now) => isWholeAfterEdit(before, now))).toEqual([true, true]);
+      expect(isWholeAfterEdit(before, "")).toBe(false);
+      const ended = { held: true, whole: true };
+      const again = { outcome: { usable: true } };
+      const verdict = (first, later = again, remaining = []) =>
+        endedEditVerdict({ first, later, remaining });
+      expect(verdict(ended)).toBeUndefined();
+      expect(verdict({ ...ended, held: false })).toBe("not-measured");
+      expect(verdict({ ...ended, whole: false })).toBe("file-damaged");
+      expect(verdict(ended, {})).toBe("later-edit-not-measured");
+      expect(verdict(ended, { outcome: { usable: false } })).toBe("later-edit-refused");
+      expect(verdict(ended, again, [".keiko-remove.0.tmp"])).toBe("file-still-left-behind");
     });
 
     it("lets go only after a working file of Keiko appeared or an answer came first", async () => {

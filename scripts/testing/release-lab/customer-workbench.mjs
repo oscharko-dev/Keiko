@@ -340,11 +340,13 @@ async function editHindered(context, session) {
   const bench = {
     select: (repository) => selectRepository(current, repository),
     edit: (repository, beforeEdit) => runHeldEdit(context, current, repository, beforeEdit),
-    restart: async (meanwhile) => {
-      context.stop();
+    restart: async (meanwhile, atOnce = false) => {
+      if (atOnce) await killKeiko(context);
+      else context.stop();
       await meanwhile();
       context.start();
       current = await pairCustomerProduct(context);
+      if (atOnce) await confirmInterruptedRun(current);
     },
   };
   await editWithoutHardLinks(bench, process.env.KEIKO_CUSTOMER_PLAIN_DRIVE);
@@ -376,7 +378,7 @@ const managedJava = () => {
 };
 
 /** In a copy of its own, so it cannot change what Keiko's step finds in the project. */
-async function ownMavenWorks(context) {
+export async function ownMavenWorks(context) {
   try {
     const copy = join(dirname(context.repository), "maven-without-keiko");
     createRepository(copy, "https://code.example.invalid/team/maven-without-keiko.git");
@@ -580,6 +582,14 @@ async function crashInterruptedRun(context, session) {
     60_000,
     "the interrupted run never reached an active model turn",
   );
+  await killKeiko(context);
+  context.twin.delayAcceptedStreamingBy(0);
+  context.start();
+  return started;
+}
+
+/** The server ends as in a power cut: at once, without any cleaning up. */
+async function killKeiko(context) {
   // This fresh, private state directory belongs to just the installed CLI just launched here.
   const [pidText, launchId] = readFileSync(join(context.stateDir, "ui.pid"), "utf8").split(
     /\r?\n/u,
@@ -594,7 +604,6 @@ async function crashInterruptedRun(context, session) {
     throw new Error("the installed app did not publish its owned process identity");
   }
   process.kill(pid, "SIGKILL");
-  context.twin.delayAcceptedStreamingBy(0);
   await until(
     async () => {
       try {
@@ -608,8 +617,16 @@ async function crashInterruptedRun(context, session) {
     15_000,
     "the interrupted app did not exit",
   );
-  context.start();
-  return started;
+}
+
+/** What a person does after an interruption: they see the interrupted run and confirm it. */
+async function confirmInterruptedRun(session) {
+  const { json } = await session.request("GET", "/api/coding-workbench/runtime/status");
+  const { state, runId } = json.snapshot ?? json;
+  if (state !== "recovery-required") return;
+  const body = { requestId: runId, acknowledged: true };
+  const answer = await session.request("POST", `${RUNS}/${runId}/recovery-ack`, body);
+  process.stdout.write(`interrupted run confirmed: HTTP ${answer.status}\n`);
 }
 
 export async function qualifyRecovery(context) {

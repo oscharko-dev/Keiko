@@ -22,11 +22,11 @@ export function busyShare(before, after) {
   return total <= 0 ? 0 : 1 - (after.idle - before.idle) / total;
 }
 
-/** Runs the exercise beside one spinning thread per processor; `qualify` judges the busy share. */
-export async function onBusyMachine(exercise, qualify) {
+/** Runs the exercise beside spinning threads on every processor; `qualify` judges the busy share. */
+export async function onBusyMachine(exercise, qualify, threadsPerProcessor = 1) {
   const before = processorTimes();
   const workers = Array.from(
-    { length: availableParallelism() },
+    { length: availableParallelism() * threadsPerProcessor },
     () => new Worker(new URL(import.meta.url), { workerData: ROLE }),
   );
   let share;

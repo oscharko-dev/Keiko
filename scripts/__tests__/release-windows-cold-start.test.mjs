@@ -1,0 +1,33 @@
+import process from "node:process";
+import { describe, expect, it } from "vitest";
+import { coldStartSummary, firstAnswer } from "../testing/release-lab/windows-cold-start.mjs";
+
+const run = (script, more) => firstAnswer(process.execPath, ["-e", script], more);
+
+describe("cold starts", () => {
+  it("times the first answer, after the program got its data", async () => {
+    const echo = "process.stdin.once('data', (data) => process.stdout.write(data + '!'))";
+    const { answeredMs, answer } = await run(echo, { handOver: ([input]) => input.write("KSS1") });
+    expect(answer.toString()).toBe("KSS1!");
+    expect(answeredMs).toBeGreaterThan(0);
+  });
+
+  it("reads the answer from the pipe the protocol names", async () => {
+    const script = "require('node:fs').writeSync(4, 'KRS1 and ten more')";
+    const { answer } = await run(script, { pipes: 5, answers: 4 });
+    expect(answer.toString()).toBe("KRS1 and ten more");
+  });
+
+  it("names a program that never answered or never started", async () => {
+    expect(await run("process.exit(3)")).toEqual({ failed: "ended with 3" });
+    expect(await firstAnswer("/no/such/program", [])).toEqual({ failed: "ENOENT" });
+  });
+
+  it("keeps failed starts out of the times and in the count", () => {
+    const rows = [{ answeredMs: 10 }, { failed: "UNKNOWN" }, { answeredMs: 30 }];
+    expect(coldStartSummary(rows)).toEqual({
+      ...{ starts: 3, answered: 2, medianMs: 20, maximumMs: 30, failures: ["UNKNOWN"] },
+    });
+    expect(coldStartSummary([{ failed: "UNKNOWN" }]).maximumMs).toBeUndefined();
+  });
+});

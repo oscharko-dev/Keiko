@@ -18,10 +18,15 @@ param(
     [switch]$WithoutToolHomes,
     # What happens to a start of our programs. Some protection starts its own message program instead,
     # so the caller sees a process and no error: it ends at once, after a person's click, or never.
-    # 'runtime' replaces the signed coding runtime itself. 'refused' leaves the refusal to AppLocker.
-    [ValidateSet('ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'runtime', 'refused')][string]$Replaced,
+    # 'closed-*' replaces only the process supervisor and ends as if a person closed a message after a
+    # few seconds; the others replace all three unsigned programs. 'shell-*' replaces Windows PowerShell as well, 'runtime' only the signed coding runtime itself.
+    # 'refused' leaves the refusal to AppLocker, 'nothing' is the same machine without protection.
+    [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'refused', 'nothing')][string]$Replaced,
     # JAVA_HOME names a copy below Program Files, as a software distribution installs it.
-    [switch]$ManagedJava
+    [switch]$ManagedJava,
+    # A measurement without Keiko's server: how long its two native programs need to answer, where the
+    # policy allows them. The value names the state of the machine for their very first start.
+    [ValidateSet('idle', 'busy', 'throttled')][string]$ColdStart
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
@@ -31,15 +36,21 @@ if (($WithoutPolicy -or $WithoutToolHomes -or $ManagedJava) -and !$GuardOnly) { 
 if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
 if ([bool]$Replaced -ne ($CustomerProfile -eq 'windows-replaced-programs')) { throw 'Replaced programs are a profile of their own' }
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
+if ($ColdStart -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced)) { throw 'The cold starts are a measurement of their own' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
 $imageOptions = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
 $interception = "$imageOptions\keiko-runtime-supervisor.exe"
-$replacedImages = if ($Replaced -eq 'runtime') { @('opencode.exe') } else { @('keiko-runtime-supervisor.exe', 'keiko-secure-workspace-read.exe', 'rg.exe') }
+$replacedImages = if ($Replaced -eq 'runtime') { @('opencode.exe') }
+    elseif ($Replaced -like 'closed-*') { @('keiko-runtime-supervisor.exe') }
+    else { @('keiko-runtime-supervisor.exe', 'keiko-secure-workspace-read.exe', 'rg.exe') }
+if ($Replaced -like 'shell-*') { $replacedImages += 'powershell.exe' }
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
+# Windows replaces a program by its name, so the lab keeps Windows PowerShell under another one.
+$labShell = if ($Replaced -like 'shell-*') { Join-Path $nodeRoot 'lab-shell.exe' } else { '' }
 # Under Program Files, where the script rules of a managed machine allow it.
 $worker = Join-Path $nodeRoot 'customer-applocker-worker.ps1'
 $plainDisk = Join-Path $labRoot 'plain.vhdx'
@@ -85,14 +96,18 @@ public static class MessageProgram {
     }
     public static int Main(string[] a) {
         int seconds = int.Parse(a[0]);
-        Note(a[1], "started", a[2]);
+        Note(a[1], "started", a[3]);
         Thread.Sleep(seconds < 0 ? Timeout.Infinite : seconds * 1000);
-        Note(a[1], "ended", a[2]);
-        return 0;
+        Note(a[1], "ended", a[3]);
+        return int.Parse(a[2]);
     }
 }
 '@
-    $seconds = @{ 'ends-at-once' = 0; 'runtime' = 0; 'waits-30' = 30; 'waits-120' = 120; 'never-ends' = -1 }[$Replaced]
+    $seconds = @{
+        'closed-with-0' = 5; 'closed-with-1' = 5; 'ends-at-once' = 0; 'waits-30' = 30; 'waits-120' = 120
+        'never-ends' = -1; 'shell-ends' = 0; 'shell-never-ends' = -1; 'runtime' = 0
+    }[$Replaced]
+    $code = if ($Replaced -eq 'closed-with-1') { 1 } else { 0 }
     $attempts = Join-Path $labRoot 'results\attempts.log'
     New-Item -ItemType File -Path $attempts | Out-Null
     # The sandbox of a guarded run may start the stand-in as well.
@@ -100,7 +115,7 @@ public static class MessageProgram {
     if ($LASTEXITCODE -ne 0) { throw 'Could not share the list of starts' }
     foreach ($image in $replacedImages) {
         New-Item -Path "$imageOptions\$image" -Force | Out-Null
-        Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}"' -f $standIn, $seconds, $attempts)
+        Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}" {3}' -f $standIn, $seconds, $attempts, $code)
     }
 }
 
@@ -112,7 +127,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 65 } elseif ($Case -like '*-programs-allowed') { 30 } else { 12 })
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -like '*-programs-allowed') { 30 } else { 12 }) $labShell
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -332,6 +347,7 @@ function Install-LabPrerequisites([string]$Sid) {
     }
     # The administrator only provisions Node and the lab. Keiko is installed by the test user.
     Copy-Item "$PSScriptRoot\customer-applocker-worker.ps1" $worker
+    if ($labShell) { Copy-Item (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') $labShell }
     $checkout = Join-Path $labRoot 'checkout'
     robocopy $env:GITHUB_WORKSPACE $checkout /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw 'Could not stage the lab checkout' }
@@ -348,7 +364,8 @@ function Install-LabPrerequisites([string]$Sid) {
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
         WithoutToolHomes = [bool]$WithoutToolHomes; JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
-        PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts) { Add-PlainDrive } else { '' })
+        PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart) { Add-PlainDrive } else { '' })
+        Shell = $labShell; ColdStart = $ColdStart
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
@@ -365,6 +382,10 @@ try {
     }
     $sid = (New-StandardAccount $userName $password).SID.Value
     Install-LabPrerequisites $sid
+    if ($Replaced -eq 'nothing') {
+        Invoke-CustomerCase $(if ($Archive) { 'staged' } else { 'negative' }) $sid '' $password
+        return
+    }
     if ($Replaced -and $Replaced -ne 'refused') {
         Set-ReplacedPrograms
         try {
@@ -387,7 +408,8 @@ try {
         return
     }
     $account = "$env:COMPUTERNAME\$userName"
-    $allowedPrograms = if ($Helper -ne 'blocked') { Get-RuntimeHashRules $account }
+    $allowedPrograms = if ($ColdStart) { Get-RuntimeHashRules $account -AllPrograms }
+        elseif ($Helper -ne 'blocked') { Get-RuntimeHashRules $account }
         elseif (!$Cleanup -and !$HostFacts -and $CustomerProfile -eq 'windows-application-control') { Get-RuntimeHashRules $account -AllPrograms }
     $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $appIdentity = Get-Service AppIDSvc
@@ -395,9 +417,15 @@ try {
         throw 'Application Identity service is disabled on this hosted image'
     }
     $policyApplied = $true
-    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup) { $allowedPrograms }))
+    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup -or $ColdStart) { $allowedPrograms }))
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
+    if ($ColdStart) {
+        # The refused canary proves the policy. To ask with an allowed program would be its first start.
+        $began = Get-Date
+        try { Invoke-CustomerCase 'cold-start' $sid '' $password } finally { Write-Refusals $began }
+        return
+    }
     if ($HostFacts) {
         # Files as endpoint protection or a broken installation leaves them, where the policy allows programs.
         $states = New-Item -ItemType Directory -Path (Join-Path $nodeRoot 'states')
@@ -493,8 +521,10 @@ try {
         # Also after a failed case, so the receipts of the others survive.
         $receipts = Join-Path $labRoot 'results\receipts'
         if (Test-Path $receipts) { Copy-Item $receipts -Destination $OutputPath -Recurse }
+        $pictures = Join-Path $labRoot 'results\pictures'
+        if (Test-Path $pictures) { Copy-Item $pictures -Destination (Join-Path $env:RUNNER_TEMP 'pictures') -Recurse }
         if ($Helper -eq 'intercepted') { Remove-Item -LiteralPath $interception -Force -ErrorAction SilentlyContinue }
-        if ($Replaced -and $Replaced -ne 'refused') {
+        if ($Replaced -and $Replaced -notin 'refused', 'nothing') {
             foreach ($image in $replacedImages) { Remove-Item -LiteralPath "$imageOptions\$image" -Force -ErrorAction SilentlyContinue }
         }
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }

@@ -114,13 +114,13 @@ try {
         $env:PATH = (Split-Path $config.Node) + ';' + $config.GitDirectory + ';' +
             (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
         if ($Case -like '*-container-stopped') { $env:PATH += ';' + $config.ContainerClient }
-        if ($Case -like '*-programs-allowed') { $env:PATH += ';' + $config.MavenBin }
+        if ($Case -like '*-programs-allowed' -or $config.CustomerProfile -eq 'windows-replaced-programs') { $env:PATH += ';' + $config.MavenBin }
         $client = Get-Command docker.exe -ErrorAction SilentlyContinue
         if ([bool]$client -ne ($Case -like '*-container-stopped')) {
             throw 'The Docker client does not match the case'
         }
         # Asked in this very case: a policy that is only configured proves nothing about the account.
-        $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $powershell = if ($config.Shell) { $config.Shell } else { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
         $expected = if ($Case -like '*-script-rules') { 'ConstrainedLanguage' } else { 'FullLanguage' }
         for ($attempt = 0; $attempt -lt 60; $attempt++) {
             $mode = "$(& $powershell -NoProfile -NonInteractive -Command '$ExecutionContext.SessionState.LanguageMode')"
@@ -143,6 +143,8 @@ try {
         $env:KEIKO_CUSTOMER_BUILD_COMMIT = $config.BuildCommit
         $env:KEIKO_CUSTOMER_PLAIN_DRIVE = $config.PlainDrive
         $env:KEIKO_CUSTOMER_ATTEMPTS = Join-Path $output 'attempts.log'
+        $env:KEIKO_CUSTOMER_PICTURES = Join-Path $output 'pictures'
+        $env:KEIKO_CUSTOMER_SHELL = $config.Shell
         $env:CI = 'true'
         # Trust the administrator-provisioned fixture checkout for this child only.
         $env:GIT_CONFIG_COUNT = '1'
@@ -156,6 +158,12 @@ try {
         if ($Case -eq 'cleanup') {
             $arguments = @('scripts/testing/release-lab/customer-cleanup.mjs', $config.Cleanup,
                 $config.Repetitions, (Join-Path $output 'cleanup.json'))
+            $arguments += if ($config.Archive) {
+                @('tarball', $config.Archive, $config.Sha256)
+            } else { @('npm', $config.Version) }
+        }
+        if ($Case -eq 'cold-start') {
+            $arguments = @('scripts/testing/release-lab/windows-cold-start.mjs', $config.ColdStart)
             $arguments += if ($config.Archive) {
                 @('tarball', $config.Archive, $config.Sha256)
             } else { @('npm', $config.Version) }

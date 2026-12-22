@@ -2,13 +2,15 @@
 // drive without hard links. Every state is a project of its own; its edit may be refused, but the file
 // stays whole, nothing of Keiko stays beside it, and the next edit works once the hindrance is gone.
 import { execFileSync } from "node:child_process";
-import { chmodSync, realpathSync } from "node:fs";
+import { chmodSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import {
   addCodingProject,
+  endedEditVerdict,
   heldFileVerdict,
+  isWholeAfterEdit,
   lateHoldVerdict,
   SOURCE,
   withoutPaths,
@@ -93,6 +95,28 @@ const caughtUntilRestart = (pattern) => async (repository, edit, restart) => {
   }
 };
 
+/**
+ * Keiko ends the moment its working file for the original appears, so between two steps of one
+ * change. The other program keeps that file open meanwhile, or the next step could be over already.
+ */
+const endedBetweenSteps = (pattern) => async (repository, edit, restart) => {
+  const before = readFileSync(join(repository, SOURCE), "utf8");
+  const hold = await catchOpen(join(repository, dirname(SOURCE)), pattern, 100_000);
+  try {
+    // The request goes down with the server it was sent to.
+    const editing = edit(repository).catch(() => undefined);
+    const held = await Promise.race([hold.caught, editing.then(() => false)]);
+    await restart(() => hold.release(true), true);
+    await editing;
+    return {
+      held,
+      whole: isWholeAfterEdit(before, readFileSync(join(repository, SOURCE), "utf8")),
+    };
+  } finally {
+    await hold.release(true);
+  }
+};
+
 const judged =
   (staysHeld) =>
   ({ first, later }) =>
@@ -106,6 +130,7 @@ const STATES = {
   "caught-original": { hinder: caughtOpen(RETAINED, 2_000), verdict: lateHoldVerdict },
   "caught-new-file": { hinder: caughtOpen(NEW_FILE, 2_000), verdict: lateHoldVerdict },
   "caught-until-restart": { hinder: caughtUntilRestart(RETAINED), verdict: lateHoldVerdict },
+  "ended-between-steps": { hinder: endedBetweenSteps(RETAINED), verdict: endedEditVerdict },
 };
 
 /** A person tries again once the hindrance is gone. */
@@ -145,7 +170,8 @@ async function editInState(bench, name, folder, { hinder, verdict }) {
 
 /**
  * Edits a file in each state; answers the first defect, and every outcome is printed. `bench.edit`
- * runs one edit, `bench.restart` ends Keiko, lets the caller act and starts it again.
+ * runs one edit, `bench.restart` ends Keiko (at once when asked so), lets the caller act and starts
+ * it again.
  */
 export async function editHinderedFiles(bench, parent) {
   let defect;
