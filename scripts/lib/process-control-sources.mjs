@@ -1,0 +1,288 @@
+// What the process control reads (docs/qa/process-control.md): run, pull request, issue label and
+// release metadata of the GitHub API, turned into dated opportunities and events. No log, artifact,
+// title or text is read, so nothing a stranger writes can reach the notice board.
+
+import { api } from "../report-ci-health.mjs";
+
+const PAGE_SIZE = 100;
+/** GitHub answers at most this many runs per query, however many pages are asked for. */
+const RUN_QUERY_CEILING = 1000;
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const RUN_SLICE_DAYS = 3;
+const HOTFIX_HOURS = 72;
+const DEV = "dev";
+const USER_FINDING_LABEL = "type: user-finding";
+/** This control's own workflow: its red runs report defects and must not count as one. */
+const OWN_WORKFLOW = ".github/workflows/process-control.yml";
+const CI_WORKFLOW = ".github/workflows/ci.yml";
+/** A maintainer closed the issue with one of these: it was no defect, or is already counted. */
+const DISCOUNTED = new Set(["not_planned", "duplicate"]);
+const RED = new Set(["failure", "timed_out", "startup_failure"]);
+const DECIDED = new Set(["success", ...RED]);
+
+export const isRed = (run) => RED.has(run.conclusion);
+const isDecided = (run) => run.status === "completed" && DECIDED.has(run.conclusion);
+
+/** The entries of one page; a malformed answer is a failed measurement, never an empty page. */
+function pageEntries(body, key, path) {
+  const batch = key === null ? body : body?.[key];
+  if (!Array.isArray(batch)) throw new TypeError(`GitHub answered ${path} without a list`);
+  if (key === "workflow_runs" && body.total_count > RUN_QUERY_CEILING) {
+    throw new RangeError(`${path} matches more than ${String(RUN_QUERY_CEILING)} runs`);
+  }
+  return batch;
+}
+
+/** A reader bound to one repository; every list is checked before anything is counted. */
+export function githubReader(repo, token, options = {}) {
+  const get = (path) => api(`/repos/${repo}/${path}`, token, options);
+  async function pages(path, key, until = () => false, page = 1, found = []) {
+    const separator = path.includes("?") ? "&" : "?";
+    const body = await get(`${path}${separator}per_page=${PAGE_SIZE}&page=${page}`);
+    const batch = pageEntries(body, key, path);
+    found.push(...batch);
+    if (batch.length < PAGE_SIZE || batch.some(until)) return found;
+    return pages(path, key, until, page + 1, found);
+  }
+  return { get, pages };
+}
+
+/** Short windows, because one run query answers at most a thousand runs. */
+async function runsSince(reader, path, from, now) {
+  const slices = [];
+  for (let start = Date.parse(from); start < now.getTime(); start += RUN_SLICE_DAYS * DAY_MS) {
+    const end = Math.min(start + RUN_SLICE_DAYS * DAY_MS - 1000, now.getTime());
+    slices.push(`${new Date(start).toISOString()}..${new Date(end).toISOString()}`);
+  }
+  const lists = await Promise.all(
+    slices.map((slice) =>
+      reader.pages(`${path}&created=${encodeURIComponent(slice)}`, "workflow_runs"),
+    ),
+  );
+  return [...new Map(lists.flat().map((run) => [run.id, run])).values()];
+}
+
+async function mergedPulls(reader, from) {
+  const pulls = await reader.pages(
+    `pulls?state=closed&base=${DEV}&sort=updated&direction=desc`,
+    null,
+    (pull) => pull.updated_at < from,
+  );
+  // A pull request updated while the pages are read can appear on two of them.
+  return [...new Map(pulls.map((pull) => [pull.number, pull])).values()]
+    .filter((pull) => pull.merged_at !== null && pull.merged_at > from)
+    .sort((left, right) => Date.parse(left.merged_at) - Date.parse(right.merged_at));
+}
+
+/** Runs whose first attempt was red and whose newest one is green: same commit, other verdict. */
+async function recoveredRuns(reader, runs) {
+  const candidates = runs.filter((run) => run.conclusion === "success" && run.run_attempt > 1);
+  const first = await Promise.all(
+    candidates.map((run) => reader.get(`actions/runs/${String(run.id)}/attempts/1`)),
+  );
+  return new Set(candidates.filter((_, index) => isRed(first[index])).map((run) => run.id));
+}
+
+async function scheduledRuns(reader, workflow) {
+  const body = await reader.get(
+    `actions/workflows/${workflow}/runs?branch=${DEV}&status=completed&per_page=${PAGE_SIZE}`,
+  );
+  if (!Array.isArray(body?.workflow_runs)) {
+    throw new TypeError(`GitHub answered ${workflow} without a run list`);
+  }
+  return body.workflow_runs.filter((run) => run.event !== "pull_request" && isDecided(run));
+}
+
+/** A pull request merged in the window may have opened, run and been reviewed before it. */
+function earliest(pulls, from) {
+  const starts = pulls.map((pull) => Date.parse(pull.created_at));
+  return new Date(Math.min(Date.parse(from), ...starts)).toISOString();
+}
+
+/** Reads everything one measurement needs. Any refused or malformed answer fails the whole one. */
+export async function readProcess(reader, plan, from, now) {
+  const pulls = await mergedPulls(reader, from);
+  const opened = earliest(pulls, from);
+  const [devRuns, pullRuns, comments, findings, releases, monitors] = await Promise.all([
+    runsSince(reader, `actions/runs?branch=${DEV}&event=push`, from, now),
+    runsSince(reader, "actions/workflows/ci.yml/runs?event=pull_request", opened, now),
+    reader.pages(`pulls/comments?since=${opened}`, null),
+    reader.pages(
+      `issues?state=all&labels=${encodeURIComponent(USER_FINDING_LABEL)}&since=${from}`,
+      null,
+    ),
+    reader.get("releases?per_page=100"),
+    Promise.all(plan.monitors.map(({ workflow }) => scheduledRuns(reader, workflow))),
+  ]);
+  const byWorkflow = new Map(
+    plan.monitors.map(({ workflow }, index) => [workflow, monitors[index]]),
+  );
+  const controlRuns = byWorkflow
+    .get(plan.fullControl)
+    .filter((run) => Date.parse(run.created_at) > Date.parse(from));
+  // Every full or partial CI run of the window, wherever it ran: the base of the unstable chart.
+  const ciRuns = [
+    ...pullRuns,
+    ...devRuns.filter((run) => run.path === CI_WORKFLOW),
+    ...controlRuns,
+  ];
+  return {
+    pulls,
+    ciRuns,
+    devRuns: devRuns.filter((run) => run.path !== OWN_WORKFLOW),
+    pullRuns,
+    findings: findings.filter(
+      (issue) => issue.pull_request === undefined && !DISCOUNTED.has(issue.state_reason),
+    ),
+    releases,
+    comments,
+    monitors: byWorkflow,
+    recovered: await recoveredRuns(reader, ciRuns),
+  };
+}
+
+/** Product releases that repair the one before within 72 hours: a patch number above zero. */
+export function hotfixReleases(releases) {
+  const products = releases
+    .filter((release) => !release.draft && !release.prerelease)
+    .map((release) => ({
+      at: release.published_at,
+      match: /^v\d+\.\d+\.(\d+)$/u.exec(release.tag_name),
+    }))
+    .filter(({ match }) => match !== null)
+    .sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  return products
+    .filter(({ at, match }, index) => {
+      const previous = products[index - 1];
+      if (previous === undefined || match[1] === "0") return false;
+      return Date.parse(at) - Date.parse(previous.at) < HOTFIX_HOURS * HOUR_MS;
+    })
+    .map(({ at, match }) => ({ at, event: `hotfix release ${match[0]}` }));
+}
+
+/**
+ * Full control runs that turned red after a green one. A second red night is the same escape, and
+ * the first run ever is the baseline: nothing says when its defects arrived.
+ */
+function controlEscapes(controlRuns) {
+  const runs = [...controlRuns].sort(
+    (left, right) => Date.parse(left.created_at) - Date.parse(right.created_at),
+  );
+  return runs
+    .filter((run, index) => index > 0 && isRed(run) && !isRed(runs[index - 1]))
+    .map((run) => ({ at: run.updated_at, event: `red full control run ${String(run.id)}` }));
+}
+
+function redPushEvents(devRuns, pull) {
+  const red = devRuns.some((run) => run.head_sha === pull.merge_commit_sha && isRed(run));
+  // Several red workflows on one merge are one event, named after the merge: an answered event must
+  // keep its name when another workflow of the same merge turns red later.
+  return red ? [`dev red at ${pull.merge_commit_sha.slice(0, 12)}`] : [];
+}
+
+/**
+ * One opportunity per merged pull request. A dev run counts at the merge it judged; everything
+ * dated (a user finding, a hotfix release, a red full control) counts at the next merge, and what
+ * happened after the newest merge opens the next opportunity.
+ */
+export function escapeOpportunities({ pulls, devRuns, findings, releases, controlRuns }, from) {
+  const dated = [
+    ...findings.map((issue) => ({
+      at: issue.created_at,
+      event: `user finding #${String(issue.number)}`,
+    })),
+    ...hotfixReleases(releases),
+    ...controlEscapes(controlRuns),
+  ].filter(({ at }) => Date.parse(at) > Date.parse(from));
+  const between = (start, end) =>
+    dated.filter(({ at }) => Date.parse(at) > start && Date.parse(at) <= end);
+  let previous = Date.parse(from);
+  const opportunities = pulls.map((pull) => {
+    const end = Date.parse(pull.merged_at);
+    const events = [
+      ...redPushEvents(devRuns, pull),
+      ...between(previous, end).map(({ event }) => event),
+    ];
+    previous = end;
+    return { at: pull.merged_at, label: `#${String(pull.number)}`, events };
+  });
+  const open = between(previous, Infinity);
+  if (open.length === 0) return opportunities;
+  const at = new Date(Math.max(...open.map((entry) => Date.parse(entry.at)))).toISOString();
+  return [
+    ...opportunities,
+    { at, label: "since the last merge", events: open.map(({ event }) => event) },
+  ];
+}
+
+/** The pull request of a run: GitHub names it while it is open, the merged branch afterwards. */
+function pullLabel(run, merged) {
+  const number = run.pull_requests?.[0]?.number ?? merged.get(run.head_branch);
+  return Number.isInteger(number) ? `#${String(number)}` : `run ${String(run.id)}`;
+}
+
+/** One opportunity per decided run of `runs`; `isEvent` says which of them count. */
+export function runOpportunities({ runs, pulls }, from, isEvent, describe) {
+  const merged = new Map(pulls.map((pull) => [pull.head.ref, pull.number]));
+  return runs
+    .filter((run) => isDecided(run) && Date.parse(run.created_at) > Date.parse(from))
+    .map((run) => ({
+      at: run.created_at,
+      label: pullLabel(run, merged),
+      events: isEvent(run) ? [`${describe} ${String(run.id)}`] : [],
+    }));
+}
+
+function flowReadings(pull, pullRuns, threads) {
+  const runs = pullRuns.filter(
+    (run) =>
+      run.head_branch === pull.head.ref &&
+      run.created_at >= pull.created_at &&
+      run.created_at <= pull.merged_at,
+  );
+  const final = runs.filter((run) => run.head_sha === pull.head.sha);
+  return {
+    "lead-hours": (Date.parse(pull.merged_at) - Date.parse(pull.created_at)) / HOUR_MS,
+    "ci-runs": runs.length,
+    "review-threads": threads.get(pull.number) ?? 0,
+    "final-head-attempts":
+      final.length === 0 ? null : Math.max(...final.map((run) => run.run_attempt)),
+  };
+}
+
+/** The flow readings of every merged pull request, in merge order. */
+export function flowRows({ pulls, pullRuns, comments }) {
+  const threads = new Map();
+  for (const comment of comments) {
+    if (comment.in_reply_to_id !== undefined) continue;
+    const number = Number(comment.pull_request_url.split("/").at(-1));
+    threads.set(number, (threads.get(number) ?? 0) + 1);
+  }
+  return pulls.map((pull) => ({
+    at: pull.merged_at,
+    label: `#${String(pull.number)}`,
+    ...flowReadings(pull, pullRuns, threads),
+  }));
+}
+
+/**
+ * The newest decided run of a scheduled workflow and whether it is overdue. Its age counts from its
+ * start: a re-run of an old night judges the old commit again and is not a fresh measurement.
+ */
+export function monitorState({ workflow, maxHours, stopsReuse }, runs, now) {
+  const newest = [...runs].sort(
+    (left, right) => Date.parse(right.created_at) - Date.parse(left.created_at),
+  )[0];
+  const hours =
+    newest === undefined ? null : (now.getTime() - Date.parse(newest.created_at)) / HOUR_MS;
+  return {
+    workflow,
+    maxHours,
+    stopsReuse,
+    hours,
+    conclusion: newest?.conclusion ?? null,
+    run: newest?.id ?? null,
+    overdue: hours === null || hours > maxHours,
+  };
+}

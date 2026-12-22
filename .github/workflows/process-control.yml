@@ -1,0 +1,93 @@
+# Statistical process control of the delivery (#4858, docs/qa/process-control.md). When the checks of a
+# merge into `dev` have finished, and every six hours, it measures whether escaped defects, red
+# pull-request runs or unstable tests rise, and whether a scheduled quality run is missing. Alarms go
+# to one permanent issue, one comment each.
+#
+# A run that concludes `success` is meant as the permission for local proofs to replace a check: an
+# open stopping alarm, a failed measurement and a run that never happened all lack it.
+#
+# `workflow_run` is the only trigger GitHub offers for "the checks of this merge have finished"; on the
+# push itself their result does not exist yet, and the measurement would call an unjudged merge calm.
+# Nothing of the triggering run is read or executed: the checkout is always `dev`.
+#
+# It reads metadata only, never a log, an artifact or a pull request's code. No `npm ci`: the report
+# imports only Node builtins and `scripts/`.
+name: Process control
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - CodeQL
+      - Portable assets
+      - Nightly test control
+    types:
+      - completed
+    branches:
+      - dev
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# One writer at a time, so two measurements never post the same alarm twice.
+concurrency:
+  group: process-control
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Measure the delivery process
+    runs-on: ubuntu-latest
+    # A healthy measurement takes under a minute; 10 bounds a stalled API.
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Measure and update the notice board
+        id: measure
+        # Shorter than the job, so a stalled API still reaches the alarm step below.
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set +e
+          node scripts/report-process-control.mjs --publish
+          code=$?
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+          exit "${code}"
+      # Exit 3 is a measured alarm and already on the board. Everything else means nobody measured,
+      # which must not look like "no alarm". Plain shell, because the program itself may be broken.
+      - name: Raise an alarm when nothing was measured
+        if: ${{ failure() && steps.measure.outputs.code != '3' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eo pipefail
+          issue="$(jq -er '.noticeBoardIssue' docs/qa/instruments/process-control.json)"
+          marker='<!-- process-control-alarm:measurement -->'
+          open="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments?per_page=100" \
+            | jq -r --arg marker "${marker}" \
+              '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker))) | .id')"
+          if [ -z "${open}" ]; then
+            body="$(printf '%s\n### Alarm: the process control could not measure\n\n- %s\n\n**Reaction:** repair the measurement. Until the next one succeeds nobody knows whether defects rise.\n\nWhile it is open, no local proof replaces a check on GitHub.\n\nThis alarm closes by itself with the next successful measurement.\n' \
+              "${marker}" "${RUN_URL}")"
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments" -f body="${body}" --silent
+          fi

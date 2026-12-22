@@ -10,11 +10,15 @@ import {
   codingRuntimeRepeatability,
   cumulativeDetectionProbability,
   formatStabilityPower,
+  PROCESS_HISTORY,
+  processControlPower,
+  replayHistory,
   runStudy,
   seededRandom,
   stabilityDetectionProbability,
   STABILITY_FAILURE_RATES,
 } from "../instrument-msa.mjs";
+import { PLAN_PATH } from "../lib/process-control-plan.mjs";
 
 // #4858 stage 1: the MSA tool must judge instruments by their OWN production rules. The stability
 // power is computed through report-unstable-tests' classify, and the perf repeatability through the
@@ -130,6 +134,42 @@ describe("coding-runtime repeatability", () => {
     };
     const rows = codingRuntimeRepeatability(calibration, tight, { draws: 1000 });
     for (const row of rows) expect(row.sameBuildFailureShare).toBeGreaterThan(0.1);
+  });
+});
+
+describe("process control study", () => {
+  const plan = readJson(PLAN_PATH);
+  const history = readJson(PROCESS_HISTORY);
+
+  it("finds a larger rise sooner, and sooner still right after a gate change", () => {
+    const power = processControlPower(plan);
+    expect(power).toHaveLength(plan.characteristics.length * 4);
+    for (const [index, row] of power.entries()) {
+      expect(row.afterChange.mean).toBeLessThan(row.steady.mean);
+      if (index % 4 > 0) expect(row.steady.mean).toBeLessThan(power[index - 1].steady.mean);
+    }
+  });
+
+  it("alarms on the recorded bad period and stays calm in the accepted one", () => {
+    const escaped = replayHistory(plan, history).slice(0, 3);
+    expect(escaped.map(({ signalAfter }) => signalAfter)).toEqual([19, null, null]);
+    expect(escaped.map(({ events, opportunities }) => [events, opportunities])).toEqual([
+      [37, 51],
+      [10, 41],
+      [4, 12],
+    ]);
+  });
+
+  it("is the source of the published tables", () => {
+    const published = readFileSync(
+      join(repoRoot, "docs/qa/instruments/msa/2026-12-22-process-control.md"),
+      "utf8",
+    ).replaceAll(/ {2,}/gu, " ");
+    const rows = runStudy(["process-control"], repoRoot)
+      .split("\n")
+      .filter((line) => line.startsWith("| ") && !line.startsWith("| ---"));
+    expect(rows).toHaveLength(23);
+    for (const row of rows) expect(published).toContain(row);
   });
 });
 

@@ -55,7 +55,7 @@ Every workflow run uploads the same schema as `code-task-real-binary-evidence` w
 gh workflow run code-task-real-binary.yml --ref <branch>
 ```
 
-The nightly `schedule` (cron `30 5 * * *`, 05:30 UTC) is active — a scheduled workflow only fires
+The nightly `schedule` (cron `7 15 * * *`, 15:07 UTC) is active — a scheduled workflow only fires
 from the default branch, which is where this lane now resides.
 
 The reusable-workflow (`workflow_call`) path remains available as an alternative for re-proving the

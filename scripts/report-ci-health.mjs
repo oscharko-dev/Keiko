@@ -27,13 +27,14 @@ const MAX_PAGES = 10;
  * as the plan's section 1: 37 of 71 decided runs failed, and a successful verdict took a median of
  * 82 minutes (the hand measurement's 71 came from a smaller sample and is superseded). The target
  * state of section 2 is stricter; these only stop the gates from getting worse unseen. Heads run
- * more than once are reported but hold no ceiling: since ADR-0178 D6 a title or body edit runs a
- * second, evidence-reusing run on the same head on purpose, and run metadata cannot tell it from
- * a second full matrix.
+ * more than once are reported but hold no ceiling: run metadata cannot tell a reopened pull request
+ * or an evidence-reusing run from a second full matrix.
+ *
+ * The failed share is reported here and judged by the process control (docs/qa/process-control.md),
+ * after every run and with the same accepted 0.53. As a weekly ceiling that average was crossed by
+ * chance every second week, so its alarm said nothing.
  */
 export const CEILINGS = Object.freeze({
-  /** Failed share of decided (failed or successful) pull-request runs. */
-  failedShareOfDecided: 0.53,
   /** Median minutes from creation to verdict of a successful pull-request run. */
   successVerdictMedianMinutes: 85,
 });
@@ -109,12 +110,6 @@ export function topFailingJobs(jobsByRun, limit = 10) {
 /** Every ceiling the measures cross, as a sentence naming the measure, its value and its ceiling. */
 export function ceilingViolations(health, ceilings = CEILINGS) {
   const violations = [];
-  const decided = health.failed + health.succeeded;
-  if (decided > 0 && health.failed / decided > ceilings.failedShareOfDecided) {
-    violations.push(
-      `failed share of decided runs ${health.failed}/${decided} is above ${ceilings.failedShareOfDecided}`,
-    );
-  }
   const median = health.successVerdictMinutes.median;
   if (median !== null && median > ceilings.successVerdictMedianMinutes) {
     violations.push(
