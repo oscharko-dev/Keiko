@@ -924,6 +924,7 @@ const CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION = defineActivityLogOperatio
   emitter: "coding-runtime.codingRuntimeOrchestrator.acknowledgeRecovery",
   fields: {
     runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    restored: { type: "boolean", dataClass: "closed-enum", required: false },
     revision: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
@@ -974,7 +975,7 @@ export interface WorkspaceSelectionBlock {
 /**
  * A run the previous process left unfinished holds the runtime slot as `recovery-required` at
  * startup: `interrupted` when this start moved it there, `carried-over` when an earlier start did
- * and nobody started anew since. While it is unacknowledged every workspace selection is refused,
+ * and nobody has confirmed it since. Until confirmation the run holds its workspace,
  * so a customer log must name it before the first refusal (#4666).
  */
 const CODING_RUNTIME_RECOVERY_PENDING_OPERATION = defineActivityLogOperation({
@@ -2939,6 +2940,7 @@ export class CodingRuntimeOrchestrator {
     preparePrevious: (() => Promise<boolean>) | undefined,
   ): Promise<CodingRuntimeStartResult> {
     const { runId, terminalAt } = prior;
+    if (this.deps.snapshots.hasActiveSuccessor?.(runId)) return slotRefusal("task-held-elsewhere");
     const claim = this.deps.claimRecoveryRetry;
     let releaseClaim = claim?.(runId);
     if (claim !== undefined && releaseClaim === undefined)
@@ -2964,14 +2966,7 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
-  /**
-   * A retry settles its predecessor's recovery row only once the fresh run has actually been
-   * admitted to the ledger (`settlePredecessorRecovery`). When the start never gets that far — the
-   * authority mint still refuses while the predecessor's process tree is unreaped, or no workspace
-   * is bound — the recovery row is untouched and the orchestrator must keep pointing at it.
-   * Without this the slot would fall back to the unbound idle projection, and every readiness
-   * surface would offer "Ready to start" for a runtime whose every start is rejected.
-   */
+  /** Keep a refused Retry on its recovery record. Only legacy confirmations can still be open. */
   private restoreUnsettledRecoverySlot(runId: string): void {
     if (this.activeRunId !== undefined) return;
     const prior = this.deps.snapshots.get(runId);
@@ -2980,7 +2975,7 @@ export class CodingRuntimeOrchestrator {
     else this.settledRunId = runId;
   }
 
-  /** Finalizes recovery cleanup once — and only once — its successor holds the active slot. */
+  /** Finalizes only legacy confirmations still open at successor insertion. */
   private finishRecoveryRelease(selection: PredecessorSelection): void {
     const { releasedRecoveryRunId, releasedSlotRecoveryRunId } = selection;
     if (releasedRecoveryRunId === undefined && releasedSlotRecoveryRunId === undefined) return;
@@ -4021,14 +4016,22 @@ export class CodingRuntimeOrchestrator {
       if (this.activeRunId === runId) this.current();
       this.retireSettledController(runId);
     }
+    this.recordAcknowledgement(acknowledged, false);
+    return { ok: true, snapshot: this.publicSnapshotWithDescription(acknowledged) };
+  }
+
+  private recordAcknowledgement(acknowledged: CodingRuntimeSnapshot, restored: boolean): void {
     this.deps.activityLog?.write(
       activityLogEvent(
         CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION,
         { correlationId: runtimeDiagnosticCorrelationId(acknowledged.runId) },
-        { runId: acknowledged.runId, revision: acknowledged.revision },
+        {
+          runId: acknowledged.runId,
+          revision: acknowledged.revision,
+          ...(restored ? { restored } : {}),
+        },
       ),
     );
-    return { ok: true, snapshot: this.publicSnapshotWithDescription(acknowledged) };
   }
 
   private recoveryAcknowledgementTarget(runId: string): CodingRuntimeSnapshot | undefined {
@@ -5323,9 +5326,14 @@ export class CodingRuntimeOrchestrator {
 
   /** Synchronous bootstrap boundary used before the HTTP dependency graph becomes observable. */
   startupReconcileNow(startupSnapshots = this.deps.snapshots): void {
+    const confirmed = startupSnapshots.listRecentActive().filter(isAcknowledgedRecovery);
     const interrupted = new Set(
       startupSnapshots.markNonterminalRecoveryRequired(this.now().toISOString()),
     );
+    for (const prior of confirmed) {
+      const restored = startupSnapshots.get(prior.runId);
+      if (restored?.terminalAt !== undefined) this.recordAcknowledgement(restored, true);
+    }
     // #3401: a description attempt still `dispatched` from a prior process has no live promise to
     // resume — it is reconciled to a closed blocked status, never silently re-run or lost.
     this.reconcileInterruptedDescriptionJobs(this.description);
@@ -5378,6 +5386,16 @@ export class CodingRuntimeOrchestrator {
     if (this.activeRunId !== undefined)
       this.deps.safeActivityProjection?.markUnavailable(this.activeRunId);
   }
+  private async finishIdleShutdown(
+    correlationId?: string,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    await this.reapSettledRuntimeSlot();
+    if (this.pendingStartCleanup !== undefined || this.deps.manager.health().status !== "stopped")
+      return this.fail("recovery-required");
+    this.deps.safeActivityProjection?.purgeAll("shutdown", correlationId);
+    return { ok: true, snapshot: this.projection.idle() };
+  }
+
   /**
    * Ends the live run because the SERVER is going away, not because an operator asked. Both take the
    * same stop path, so the settled evidence is identical — `state: "cancelled"`, `reason: "stop"` —
@@ -5398,10 +5416,7 @@ export class CodingRuntimeOrchestrator {
     await this.undoWindow.close("shutdown");
     await this.retryPendingStartCleanup();
     const current = this.current();
-    if (current === undefined) {
-      this.deps.safeActivityProjection?.purgeAll("shutdown", correlationId);
-      return { ok: true, snapshot: this.projection.idle() };
-    }
+    if (current === undefined) return this.finishIdleShutdown(correlationId);
     // Named before the end so the settlement this stop produces carries it, whichever path settles.
     const cause = shutdownStopCause(current);
     if (cause !== undefined) this.shutdownStopCause = { runId: current.runId, cause };
@@ -5982,11 +5997,9 @@ export class CodingRuntimeOrchestrator {
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "snapshot-create", error);
       finishWorkspaceReservation(await this.stopForSettlement(runId, "failed"));
-      return {
-        ok: false,
-        failureCode:
-          error instanceof CodingRuntimeRetryConflict ? "active-run-conflict" : "runtime-failed",
-      };
+      return error instanceof CodingRuntimeRetryConflict
+        ? slotRefusal("task-held-elsewhere")
+        : { ok: false, failureCode: "runtime-failed" };
     }
   }
 

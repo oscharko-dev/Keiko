@@ -547,6 +547,7 @@ function failedAgainstLiveRun(state: CodingWorkbenchRuntimeState): boolean {
     runId !== undefined &&
     runId !== null &&
     run?.runId === runId &&
+    !isAcknowledgedRecoveryRequired(run) &&
     !STARTABLE_RUN_STATES.has(run.state)
   );
 }

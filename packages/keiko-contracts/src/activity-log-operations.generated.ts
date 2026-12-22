@@ -17964,6 +17964,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         maxLength: 128,
       },
+      restored: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       revision: {
         type: "integer",
         dataClass: "count",

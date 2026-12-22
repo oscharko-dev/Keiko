@@ -262,6 +262,8 @@ type HistoricalDraftScope = Pick<
 >;
 
 export interface CodingRuntimeSnapshotStore {
+  /** Shared across windows. A retry may not fork a recovery chain with a live successor. */
+  readonly hasActiveSuccessor?: (runId: string) => boolean;
   /** Optional only for explicitly injected legacy/test stores; absent means CI work is unavailable. */
   readonly ciReadiness?: CodingRuntimeCiReadinessStore;
   readonly ciRepairBudget?: CodingRuntimeCiRepairBudgetStore;
@@ -569,6 +571,22 @@ export function createCodingRuntimeRunStore(
 
   const one = (runId: string): CodingRuntimeSnapshot | undefined =>
     map(get.get(runId) as Row | undefined);
+  // Walk backwards from at most sixteen holders. UNION closes even a malformed cycle.
+  const lineage = db.prepare(`
+    WITH RECURSIVE owners(holder, ancestor) AS (
+      SELECT run_id, predecessor_run_id FROM coding_runtime_snapshots
+        WHERE terminal_at IS NULL AND predecessor_run_id IS NOT NULL
+      UNION
+      SELECT owners.holder, parent.predecessor_run_id FROM owners
+        JOIN coding_runtime_snapshots parent ON parent.run_id = owners.ancestor
+        WHERE parent.predecessor_run_id IS NOT NULL
+    )
+    SELECT holder FROM owners WHERE ancestor = ?
+  `);
+  const hasActiveSuccessor = (runId: string): boolean =>
+    lineage
+      .all(runId)
+      .some(({ holder }) => typeof holder === "string" && codingRunHoldsSlot(one(holder)));
   const releaseAcknowledged = (
     runId: string,
     releasedAt: string,
@@ -581,6 +599,8 @@ export function createCodingRuntimeRunStore(
   const settlePredecessor = (runId: string, settledAt: string): void => {
     const predecessor = one(runId);
     if (predecessor === undefined) throw new Error("predecessor runtime snapshot was not found");
+    if (predecessor.state === "recovery-required" && hasActiveSuccessor(runId))
+      throw new CodingRuntimeRetryConflict();
     if (predecessor.terminalAt === undefined) releaseAcknowledged(runId, settledAt);
     else if (!isAdmissibleClosedPredecessor(predecessor))
       throw new Error("predecessor runtime snapshot was not settled");
@@ -637,6 +657,7 @@ export function createCodingRuntimeRunStore(
     });
   };
   const store: CodingRuntimeRunStore = {
+    hasActiveSuccessor,
     ciReadiness: createCodingRuntimeCiReadinessStore(db, { get: one }),
     ciRepairBudget: createCodingRuntimeCiRepairBudgetStore({
       db,

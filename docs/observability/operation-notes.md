@@ -1228,7 +1228,9 @@ These are the SHA-256 digests of the selected workspace id and its canonical bou
 lifecycle can be selected by the run's correlation in `keiko support analyze`.
 A refused Start or Retry with an active run conflict records its closed cause in
 `coding-runtime.operation.refused` as `slotHold`. The client receives the same cause. Recovery
-acknowledgement itself releases the durable slot at the logged revision. A start or retry
+acknowledgement itself releases the durable slot at the logged revision. A
+`coding-runtime.run.recovery-acknowledged` event with `restored` set to true records the one-time
+release of a legacy confirmation on restart. The operator already confirmed it earlier. A start or retry
 that still releases a legacy open confirmation names it in this operation as
 `releasedRecoveryRunId`. When a continuation also releases a different acknowledged recovery in
 its destination Workbench, the same operation records `releasedSlotRecoveryRunId`. Both releases

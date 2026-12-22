@@ -6618,8 +6618,7 @@ describe("CodingRuntimeOrchestrator", () => {
     );
   });
 
-  // #4698 review: the retry's durable start ends the acknowledged predecessor without a state
-  // transition, so it passes the one terminal hook there and its memory list stops counting as live.
+  // Confirmation releases the memory list even when the person never starts a successor.
   it("settles a recovery predecessor's memory list exactly once at acknowledgement", async () => {
     const settled: string[] = [];
     const f = fixtureFrom({
@@ -7048,6 +7047,32 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(JSON.stringify(line)).not.toContain(start.taskIntent);
   });
 
+  it("logs an upgraded legacy confirmation exactly once at the closed revision", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshotStore = createCodingRuntimeRunStore(db);
+    const captured = captureActivityLog();
+    const f = fixtureFrom({ snapshotStore, activityLog: captured.activityLog });
+    await f.orchestrator.start(start);
+    const row = snapshotStore.get("run-1");
+    if (!row) throw new Error("missing run");
+    snapshotStore.create({ ...row, runId: "retired" }, undefined, 15);
+    snapshotStore.markNonterminalRecoveryRequired(row.updatedAt);
+    db.prepare(
+      "UPDATE coding_runtime_snapshots SET recovery_acknowledged_at=? WHERE run_id='retired'",
+    ).run(row.updatedAt);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.startupReconcile();
+    expect(snapshotStore.listRecentActive().map((entry) => entry.runId)).toEqual(["run-1"]);
+    expect(
+      captured.records
+        .filter((event) => event.op === "coding-runtime.run.recovery-acknowledged")
+        .map((event) => event.extra),
+    ).toEqual([
+      expect.objectContaining({ runId: "retired", revision: row.revision + 2, restored: true }),
+    ]);
+  });
+
   // #4666: a run the previous process left unfinished held the slot after every restart and
   // refused every workspace selection, yet no line named it; the log showed only LOCK_CONTENTION.
   it("names the interrupted run that holds the slot at startup, and again on the next start", async () => {
@@ -7128,6 +7153,35 @@ describe("CodingRuntimeOrchestrator", () => {
       ok: true,
     });
   });
+
+  it.each([true, false])(
+    "checks a manager still holding a confirmed recovery on shutdown (released %s)",
+    async (released) => {
+      const f = fixture();
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      f.manager.health.mockReturnValue({
+        status: "recovery-required",
+        activeRunId: "run-1",
+        failureCode: "runtime-reap-unproven",
+        restartDenied: true,
+      });
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      f.manager.reconcile.mockClear();
+      f.manager.reconcile.mockImplementationOnce(() => {
+        if (!released)
+          return Promise.resolve({
+            ok: false,
+            failureCode: "runtime-reap-unproven",
+            retryable: false,
+          });
+        f.manager.health.mockReturnValue({ status: "stopped" });
+        return Promise.resolve({ ok: true, status: "stopped" });
+      });
+      expect((await f.orchestrator.shutdown()).ok).toBe(released);
+      expect(f.manager.reconcile).toHaveBeenCalledExactlyOnceWith("run-1");
+    },
+  );
 
   it("#4944 rechecks a held slot after acknowledgement and releases it only after cleanup", async () => {
     const f = fixture();
@@ -14183,6 +14237,46 @@ describe("native session continuity requested by a start", () => {
         expect(origin.status()).toMatchObject({ runId: "run-prior", recoveryAcknowledged: true });
       }
     });
+
+    it.each(["manual", "scheduled"] as const)(
+      "keeps only the admitted %s continuation when an explicit Retry was preparing",
+      async (entry) => {
+        using db = new DatabaseSync(":memory:");
+        runMigrations(db);
+        const ledger = createCodingRuntimeRunStore(db);
+        const { peer, history } = await continuationRecoveryWorld(ledger, 15);
+        ledger.acknowledgeRecovery("run-prior", "2026-01-01T00:00:00.000Z");
+        const entered = deferred<undefined>();
+        const proceed = deferred<undefined>();
+        const other = fixtureFrom({
+          history,
+          newRunId: () => "late-retry",
+          snapshotStore: ledger.forWorkbench(1),
+          prepareLaunch: () => {
+            entered.resolve(undefined);
+            return proceed.promise;
+          },
+        });
+        const retry = other.orchestrator.retry("run-prior", {
+          ...start,
+          requestId: "retry-racing",
+        });
+        try {
+          await expect(Promise.race([entered.promise, retry])).resolves.toBeUndefined();
+          expect(await continueRecoveryAt(peer, entry)).toMatchObject({ ok: true });
+        } finally {
+          proceed.resolve(undefined);
+        }
+        await expect(retry).resolves.toMatchObject({
+          ok: false,
+          failureCode: "active-run-conflict",
+          slotHold: "task-held-elsewhere",
+        });
+        expect(ledger.listRecentActive().map(({ runId }) => runId)).toEqual(["run-2"]);
+        expect(other.manager.start).not.toHaveBeenCalled();
+        expect(other.manager.stop).toHaveBeenCalledWith("late-retry", "failed");
+      },
+    );
 
     it("preserves the acknowledged cross-Workbench recovery record if SQLite cannot insert its successor", async () => {
       using db = new DatabaseSync(":memory:");

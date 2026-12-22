@@ -676,8 +676,7 @@ function runtimeMutationResult(
   if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
   if (result.controlAdmissionLost === true) return refuseLostAdmission(input);
   // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
-  const hold =
-    result.failureCode === "active-run-conflict" ? (result.slotHold ?? "run-executing") : undefined;
+  const hold = result.failureCode === "active-run-conflict" ? result.slotHold : undefined;
   logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result), hold);
   return failureResult(
     result.failureCode,

@@ -1247,6 +1247,38 @@ describe("a refused action belongs to the attempt that produced it (U-42, U-46)"
     expect(left.mutation).toMatchObject({ status: "idle", error: null });
   });
 
+  it("clears a refused Retry on confirmed recovery when leaving the task", () => {
+    const run = snapshot({
+      runId: "run-1",
+      state: "recovery-required",
+      recoveryAcknowledged: true,
+      pendingPermission: undefined,
+    });
+    const recovered = codingWorkbenchRuntimeReducer(readyState(), {
+      kind: "run-set",
+      snapshot: run,
+    });
+    const pending = codingWorkbenchRuntimeReducer(recovered, {
+      kind: "mutation-start",
+      mutation: "retry",
+      requestId: "request-2",
+    });
+    const failed = codingWorkbenchRuntimeReducer(pending, {
+      kind: "mutation-failed",
+      error: {
+        code: "CODING_RUNTIME_ACTIVE_RUN_CONFLICT",
+        slotHold: "checkout-switching",
+        message: "redacted",
+        retryable: true,
+      },
+    });
+    const refreshed = codingWorkbenchRuntimeReducer(failed, { kind: "run-set", snapshot: run });
+    expect(refreshed.mutation.error?.slotHold).toBe("checkout-switching");
+    expect(
+      codingWorkbenchRuntimeReducer(refreshed, { kind: "refusal-dismissed" }).mutation.error,
+    ).toBeNull();
+  });
+
   it("keeps the failure of a run that is still live when a task is left", () => {
     const live = codingWorkbenchRuntimeReducer(readyState(), {
       kind: "run-set",

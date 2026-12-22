@@ -1,3 +1,4 @@
+import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import {
   CodingRunAdmissionWindow,
@@ -36,7 +37,7 @@ const CLOSED_WAKE = { ok: false, refusal: "active-run-conflict" } as const;
 export interface CodingRunWindowView {
   readonly control: CodingWorkbenchRuntimeControl;
   readonly wakeHost: ScheduledWakeHost;
-  readonly canAdmitInteractiveRetry: () => boolean;
+  readonly retryHold: () => CodingWorkbenchSlotHold | undefined;
   readonly projection?: CodingSafeActivityProjection | undefined;
   readonly withRepositoryRemoval: CodingRuntimeOrchestrator["withRepositoryRemoval"];
   readonly close: () => readonly CodingRuntimeOrchestrator[];
@@ -44,6 +45,7 @@ export interface CodingRunWindowView {
 
 export interface CodingRunWindowViewInput {
   readonly fallback: CodingRuntimeOrchestrator;
+  readonly retiredRecovery?: (() => CodingRuntimeSnapshot | undefined) | undefined;
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly projection?: CodingSafeActivityProjection | undefined;
   readonly createActor: (durable: () => void) => CodingRunAdmissionActor<CodingRuntimeOrchestrator>;
@@ -59,9 +61,15 @@ export function createCodingRunWindowView(input: CodingRunWindowViewInput): Codi
   return {
     control: scopedWorkbenchControl(input, window, wakeHost),
     wakeHost,
-    canAdmitInteractiveRetry: (): boolean => {
+    retryHold: (): CodingWorkbenchSlotHold | undefined => {
+      if (window.selectionReserved()) return "checkout-switching";
+      if (window.starting()) return "run-starting";
+      const row = activeRow(input);
+      if (row !== undefined)
+        return row.state === "recovery-required" ? "recovery-unacknowledged" : "run-executing";
       const block = wakeHost.blocked();
-      return block === undefined || block === "undo-window";
+      if (block === undefined || block === "undo-window") return undefined;
+      return window.current()?.workspaceSelectionBlock()?.cause ?? "runtime-slot-held";
     },
     projection: input.projection,
     close: () => window.close(),
@@ -92,11 +100,13 @@ function readViewStatus(
   input: CodingRunWindowViewInput,
   current: CodingRuntimeOrchestrator | undefined,
 ): CodingWorkbenchRuntimeSnapshot {
-  if (current !== undefined) return current.status();
-  const recent =
-    input.snapshots.listRecentActive(1)[0] ??
-    input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
-  const snapshot = recent === undefined ? undefined : input.fallback.getSnapshot(recent.runId);
+  if (current?.workspaceSelectionBlock() !== undefined) return current.status();
+  const recent = activeRow(input) ?? input.retiredRecovery?.();
+  if (recent === undefined && current !== undefined) return current.status();
+  const displayed =
+    recent ?? input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
+  const snapshot =
+    displayed === undefined ? undefined : input.fallback.getSnapshot(displayed.runId);
   return snapshot ?? codingRuntimeIdleSnapshot(new Date());
 }
 
@@ -207,7 +217,7 @@ function scopedWorkbenchControl(
         results.at(-1) ?? { ok: true, snapshot: readViewStatus(input, undefined) }
       );
     },
-    hasLiveRun: () => activeRow(input) !== undefined,
+    hasLiveRun: () => window.starting() || activeRow(input) !== undefined,
     hasExecutingRun: () => codingRunExecutes(activeRow(input)),
     ...windowSelection(input, window),
   };

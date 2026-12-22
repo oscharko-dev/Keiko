@@ -6474,6 +6474,23 @@ function buildWorkbenchWindow(
   };
 }
 
+/** An interrupted window above the new limit has no view of its own. Only offer
+ * its recovery on the exact checkout selected in this otherwise idle window. */
+function retiredWorkspaceRecovery(
+  args: UiHandlerRuntimeAssemblyArgs,
+): CodingRuntimeSnapshot | undefined {
+  const runs = args.bundle.codingRuntimeRunStore;
+  const active = args.bundle.workspaceLifecycle?.getActive();
+  if (!runs || !active) return undefined;
+  const recovery = runs.workspaceRecovery(
+    createHash("sha256").update(active.binding.activeRoot, "utf8").digest("hex"),
+  );
+  if (!recovery) return undefined;
+  const slot = runs.workbenchSlotOf(recovery.runId);
+  const limit = parseParallelSessionLimit(args.options.env[PARALLEL_SESSION_LIMIT_ENV]);
+  return slot !== undefined && slot >= limit ? recovery : undefined;
+}
+
 function createWorkbenchView(
   args: UiHandlerRuntimeAssemblyArgs,
   bootstrap: WorkbenchSlotServices["codingRuntimeControlPlane"],
@@ -6485,6 +6502,7 @@ function createWorkbenchView(
   const hostView = shared.runtimeHost?.forView();
   const runView: CodingRunWindowView = createCodingRunWindowView({
     fallback: bootstrap.orchestrator,
+    retiredRecovery: () => retiredWorkspaceRecovery(args),
     snapshots,
     projection: hostView?.projection,
     createActor: (durable) => {
@@ -7364,7 +7382,7 @@ function hasLiveCodingRun(
   return codingRunWindows(services).some((window) => {
     const control = window.runView?.control ?? window.codingRuntimeControlPlane?.orchestrator;
     const cause = control?.workspaceSelectionBlock()?.cause;
-    return control?.hasExecutingRun() === true || cause !== undefined;
+    return control?.hasLiveRun() === true || cause !== undefined;
   });
 }
 
@@ -7405,15 +7423,21 @@ function retryRetainedRun(
   admissionSlot: number | undefined,
   invocation: Parameters<CodingWorkbenchRuntimeControl["retry"]>,
 ): ReturnType<CodingWorkbenchRuntimeControl["retry"]> {
-  const isAvailable = ({ runView }: WorkbenchSlotServices): boolean =>
-    runView?.canAdmitInteractiveRetry() === true;
-  const lane = (
-    windows.find((window) => window.slot === admissionSlot && isAvailable(window)) ??
-    windows.find(isAvailable)
-  )?.runView;
-  return lane === undefined
-    ? Promise.resolve({ ok: false, failureCode: "active-run-conflict" })
-    : lane.control.retry(...invocation);
+  const preferred = windows.find(({ slot }) => slot === admissionSlot);
+  const lanes =
+    preferred === undefined ? windows : [preferred, ...windows.filter((w) => w !== preferred)];
+  let slotHold: ReturnType<CodingRunWindowView["retryHold"]>;
+  for (const { runView } of lanes) {
+    if (runView === undefined) continue;
+    const hold = runView.retryHold();
+    if (hold === undefined) return runView.control.retry(...invocation);
+    slotHold ??= hold;
+  }
+  return Promise.resolve(
+    slotHold === undefined
+      ? { ok: false, failureCode: "runtime-unavailable" }
+      : { ok: false, failureCode: "active-run-conflict", slotHold },
+  );
 }
 
 /**

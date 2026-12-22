@@ -17915,6 +17915,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "restored",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "revision",
               "type": "integer",
               "dataClass": "count",
@@ -17927,7 +17933,13 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "loss-state", "opaque-id"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "opaque-id"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
