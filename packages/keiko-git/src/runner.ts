@@ -822,10 +822,15 @@ function defaultPort(protocol: string): string {
 }
 
 // A rule that names a port: `host:port` or `[ipv6]:port`. A bare IPv6 address has several colons.
+// The target's address comes from the URL parser, so a rule's address is read by the same one:
+// `[0:0:0:0:0:0:0:1]:443` names the target `::1`.
 function portRule(entry: string): HostPort | undefined {
   const match = /^\[([^\]]+)\]:(\d+)$|^([^:]+):(\d+)$/u.exec(entry.toLowerCase());
   if (match === null) return undefined;
-  return { host: match[1] ?? match[3] ?? "", port: String(Number(match[2] ?? match[4])) };
+  const port = String(Number(match[2] ?? match[4]));
+  const address = match[1];
+  if (address === undefined) return { host: match[3] ?? "", port };
+  return { host: noProxyTarget(`http://[${address}]/`)?.host ?? address, port };
 }
 
 /**
