@@ -19,12 +19,14 @@ export const PROFILES = Object.freeze({
     // whose protection software removed the helper from the installation, one whose policy also
     // covers scripts, which puts PowerShell into Constrained Language Mode, and one whose policy
     // allows the programs of the runtime package. npm 1.7.2 is guarded there and still refuses every
-    // edit of its coding task.
+    // edit of its coding task. The last machine allows them too, and only the program that reads
+    // project files is gone.
     conditions: {
       "container-stopped": { negative: "supervisor-blocked" },
       "helper-missing": { negative: "runtime-unavailable" },
       "script-rules": { negative: "supervisor-blocked" },
       "programs-allowed": { negative: "edits-refused", positive: "process-guard-active" },
+      "reader-missing": { negative: "runtime-unavailable", positive: "process-guard-active" },
     },
   },
   // Start, browser, second start, stop and the chosen model after a restart, as the same standard

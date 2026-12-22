@@ -21,8 +21,10 @@ the aggregate receipt in the exact authorized tag build before publishing the qu
 | Workbench memory            | A 16 GiB Windows runner completes a real Workbench run while a bounded allocation holds physical available memory between 3.125 and 4.25 GiB. The model endpoint is the loopback LiteLLM fixture.                                                                                                                            | npm 1.7.0 waits on memory admission in the same range. npm 1.7.1 already contains the memory fix.                                                         |
 
 Windows application control also runs with a container client but no engine, without the supervisor
-file, with script rules, and with every shipped program allowed. The last state must use the process
-guard. A candidate completes in each state a first message and a coding task
+file, with script rules, with every shipped program allowed, and with those programs allowed but the
+one that reads project files missing. The last two states must use the process
+guard. The project's scripts run only after the person at the window allowed them, and Keiko has to
+ask. A candidate completes in each state a first message and a coding task
 that reads, edits, creates, renames and deletes files and sees the project's test fail and pass. An
 edit bound to an outdated file and one to a protected file have to be refused.
 Script rules count only after PowerShell itself reported Constrained Language Mode to the test

@@ -18,9 +18,11 @@ import {
   summaryLane,
 } from "../testing/release-lab/customer-receipts.mjs";
 import {
+  assertScriptsTrusted,
   endedAtRefusedSupervisor,
   onlyExpectedApprovals,
-  refusedWithoutHelper,
+  refusedWithoutProgram,
+  trustWhenAsked,
 } from "../testing/release-lab/customer-workbench.mjs";
 
 const HEX = "a".repeat(64);
@@ -85,6 +87,12 @@ describe("customer environment verdict", () => {
         version: "1.7.2",
         verdict: "edits-refused",
       },
+      {
+        file: "negative-reader-missing",
+        condition: "reader-missing",
+        version: "1.7.2",
+        verdict: "runtime-unavailable",
+      },
     ]);
     expect(profileCases("macos-seatbelt")).toEqual([
       { file: "reference", version: "1.7.2", verdict: "seatbelt" },
@@ -96,11 +104,14 @@ describe("customer environment verdict", () => {
       "staged-helper-missing",
       "staged-script-rules",
       "staged-programs-allowed",
+      "staged-reader-missing",
     ]);
     for (const { file, version, verdict } of staged) {
       expect(version).toBe("2.0.0");
       expect(verdict).toBe(
-        file === "staged-programs-allowed" ? "process-guard-active" : "process-guard-unavailable",
+        /-(?:programs-allowed|reader-missing)$/u.test(file)
+          ? "process-guard-active"
+          : "process-guard-unavailable",
       );
     }
     expect(profileCases("workbench-memory")[0]).toEqual({
@@ -372,12 +383,17 @@ describe("missing Windows helper control", () => {
   };
 
   it("accepts only the refusal that names the incomplete runtime", () => {
-    expect(refusedWithoutHelper(refusal, [line])).toBe(true);
-    expect(refusedWithoutHelper(refusal, [])).toBe(false);
-    expect(refusedWithoutHelper(refusal, [{ ...line, extra: { reason: "digest-mismatch" } }])).toBe(
-      false,
-    );
-    expect(refusedWithoutHelper({ status: 202, json: {} }, [line])).toBe(false);
+    const reader = { ...line, extra: { reason: "secure-read-helper-missing" } };
+    const other = { ...line, extra: { reason: "digest-mismatch" } };
+    expect(refusedWithoutProgram(refusal, [line], "helper-missing")).toBe(true);
+    expect(refusedWithoutProgram(refusal, [reader], "reader-missing")).toBe(true);
+    // Each machine lost one program, so the answer for the other one is no proof.
+    expect(refusedWithoutProgram(refusal, [reader], "helper-missing")).toBe(false);
+    expect(refusedWithoutProgram(refusal, [line], "reader-missing")).toBe(false);
+    expect(refusedWithoutProgram(refusal, [line], undefined)).toBe(false);
+    expect(refusedWithoutProgram(refusal, [], "helper-missing")).toBe(false);
+    expect(refusedWithoutProgram(refusal, [other], "helper-missing")).toBe(false);
+    expect(refusedWithoutProgram({ status: 202, json: {} }, [line], "helper-missing")).toBe(false);
   });
 });
 
@@ -489,6 +505,47 @@ describe("customer environment release workflow", () => {
       ["GET", approvals],
       ["POST", approvals, {}, { timeout: 1 }],
     ]);
+  });
+
+  it("allows the project's scripts once, and only when the run stops to ask", async () => {
+    const waiting = { state: "paused", pauseReason: "workspace-script-trust" };
+    const answers = [{ state: "running" }, { state: "paused" }, waiting, waiting];
+    const sent = [];
+    const person = trustWhenAsked(
+      {
+        request: (method, path, body) => {
+          sent.push([method, path, body]);
+          return Promise.resolve({
+            status: 200,
+            json: method === "GET" ? { snapshot: answers.shift() } : {},
+          });
+        },
+      },
+      "project-1",
+    );
+    await person.session.request("GET", "/run");
+    await person.session.request("GET", "/run");
+    expect(person.asked()).toBe(false);
+    await person.session.request("GET", "/run");
+    await person.session.request("GET", "/run");
+    expect(person.asked()).toBe(true);
+    expect(sent.filter(([method]) => method === "POST")).toEqual([
+      ["POST", "/api/editor/verification/trust", { projectId: "project-1" }],
+    ]);
+  });
+
+  it("refuses a task whose project scripts ran unasked", () => {
+    const task = (result, tools = "governed") => ({ tools, results: [result] });
+    const ran = { proves: "failing-test", usable: true };
+    expect(() => assertScriptsTrusted(task(ran), false)).toThrow("no person was asked");
+    expect(() =>
+      assertScriptsTrusted(task({ proves: "checks-alone", usable: true }), false),
+    ).toThrow("no person was asked");
+    assertScriptsTrusted(task(ran), true);
+    assertScriptsTrusted(task({ ...ran, usable: false }), false);
+    assertScriptsTrusted(task({ ...ran, via: "shell" }), false);
+    assertScriptsTrusted(task(ran, "native"), false);
+    assertScriptsTrusted(task({ proves: "read", usable: true }), false);
   });
 
   it("dispatches calibration from the existing workflow on the feature branch only", () => {

@@ -134,9 +134,16 @@ export async function startSimpleRun(session, repository) {
   return admitted(await requestSimpleRun(session, repository));
 }
 
-/** Up to npm 1.7.2 an installation that lost its helper has no Coding runtime at all. */
-export function refusedWithoutHelper({ status, json }, lines) {
+const MISSING_PROGRAM_REASONS = Object.freeze({
+  "helper-missing": "payload-missing",
+  "reader-missing": "secure-read-helper-missing",
+});
+
+/** Up to npm 1.7.2 an installation that lost one of its programs has no Coding runtime at all. */
+export function refusedWithoutProgram({ status, json }, lines, condition) {
+  const reason = MISSING_PROGRAM_REASONS[condition];
   return (
+    reason !== undefined &&
     status >= 300 &&
     ["CODING_RUNTIME_RUNTIME_UNAVAILABLE", "CODING_RUNTIME_UNAVAILABLE"].includes(
       json.error?.code,
@@ -145,7 +152,7 @@ export function refusedWithoutHelper({ status, json }, lines) {
     lines.some(
       (line) =>
         line.op === "coding-runtime.dev-lane.refused" &&
-        (line.reason ?? line.extra?.reason) === "payload-missing",
+        (line.reason ?? line.extra?.reason) === reason,
     )
   );
 }
@@ -158,10 +165,7 @@ export async function qualifyWorkbenchBoundary(context) {
     context.twin.planSingleWorkspaceDiscovery(join(realpathSync(context.repository), "README.md"));
   const task = seatbelt ? "Find README.md with a read-only tool and report back." : SIMPLE_TASK;
   const answer = await startWorkbench(session, context.repository, task);
-  if (
-    context.condition === "helper-missing" &&
-    refusedWithoutHelper(answer, activityLogLines(context.stateDir))
-  ) {
+  if (refusedWithoutProgram(answer, activityLogLines(context.stateDir), context.condition)) {
     return "runtime-unavailable";
   }
   const started = admitted(answer);
@@ -276,11 +280,15 @@ async function reportMavenCheck(context, session) {
     createRepository(repository, "https://code.example.invalid/team/maven.git");
     addMavenProject(repository);
     await selectRepository(session, repository);
-    await trustProject(session, realpathSync(repository));
     const plan = singleCheckPlan();
     context.twin.planToolSequence(plan);
     const started = admitted(await startWorkbench(session, repository, "Run the tests."));
-    const finished = await watchRun(onlyExpectedApprovals(session, plan), started.runId, "all");
+    const person = trustWhenAsked(session, realpathSync(repository));
+    const finished = await watchRun(
+      onlyExpectedApprovals(person.session, plan),
+      started.runId,
+      "all",
+    );
     process.stdout.write(`maven check: answered ${plan.answered}, run ${finished?.state}\n`);
   } catch (error) {
     process.stdout.write(`maven check: not measured, ${error.name} ${error.code ?? ""}\n`);
@@ -299,21 +307,61 @@ async function trustProject(session, projectId) {
   }
 }
 
+/**
+ * The person at the window: allows the project's own scripts when the run stops for that question,
+ * and never before. So the task also proves that Keiko asks.
+ */
+export function trustWhenAsked(session, projectId) {
+  let asked = false;
+  const request = async (method, path, ...rest) => {
+    const answer = await session.request(method, path, ...rest);
+    const snapshot = answer.json?.snapshot ?? answer.json;
+    if (
+      !asked &&
+      method === "GET" &&
+      snapshot?.state === "paused" &&
+      snapshot.pauseReason === "workspace-script-trust"
+    ) {
+      asked = true;
+      process.stdout.write("the run asked a person before it runs the project's scripts\n");
+      await trustProject(session, projectId);
+    }
+    return answer;
+  };
+  return {
+    asked: () => asked,
+    session: Object.create(session, { request: { value: request } }),
+  };
+}
+
+/** Every governed check of the project runs its scripts, on this machine or in the sandbox. */
+export function assertScriptsTrusted({ results, tools }, asked) {
+  if (tools !== "governed") return;
+  const ran = results.some(
+    ({ proves, usable, via }) =>
+      /(?:-test|checks-alone)$/u.test(proves) && usable && via !== "shell",
+  );
+  if (ran && !asked) throw new Error("the project's scripts ran although no person was asked");
+}
+
 async function completeCodingTask(context, session) {
   const root = realpathSync(context.repository);
-  await trustProject(session, root);
   const expectedTools = context.profile === "macos-seatbelt" ? "native" : "governed";
+  // The sandboxed shell of a Mac runs a script like any other command and asks about the command.
+  if (expectedTools === "native") await trustProject(session, root);
+  const person = trustWhenAsked(session, root);
   const plan = codingTaskPlan(root);
   context.twin.planToolSequence(plan);
   const started = admitted(await startWorkbench(session, context.repository, CODING_TASK));
   let finished;
   try {
-    finished = await watchRun(onlyExpectedApprovals(session, plan), started.runId, "all");
+    finished = await watchRun(onlyExpectedApprovals(person.session, plan), started.runId, "all");
   } finally {
     process.stdout.write(`tools offered: ${[...plan.offered].sort().join(" ")}\n`);
     for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
   }
   assertOfferedTools(plan, expectedTools);
+  assertScriptsTrusted(plan, person.asked());
   const verdict = codingTaskVerdict(plan.results, root);
   process.stdout.write(`coding task: ${verdict}, run ${finished?.state}, ${plan.tools} tools\n`);
   reportEditPath(context, started.runId);
@@ -356,7 +404,7 @@ function windowsBoundaryVerdict(context, finished) {
   const runId = finished?.runId;
   if (finished?.state === "succeeded") {
     assertNpmRuntimeAdmission(activityLogLines(context.stateDir), "windows-x64", runId);
-    if (context.condition === "programs-allowed") {
+    if (["programs-allowed", "reader-missing"].includes(context.condition)) {
       assertGuardedRun(context, runId);
       return "process-guard-active";
     }

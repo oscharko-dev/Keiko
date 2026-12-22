@@ -358,7 +358,7 @@ try {
     }
     # The cases of each profile in customer-receipts.mjs; its test compares both lists.
     $cases = @{
-        'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed'
+        'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed', 'negative-reader-missing'
         'windows-daily-start' = 'negative', 'negative-script-rules'
     }[$CustomerProfile]
     if ($GuardOnly) { $cases = @($cases -like '*-programs-allowed') }
@@ -373,12 +373,12 @@ try {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
                 Invoke-CustomerCase 'language' $sid '' $password
             }
-            if ($case -like '*-programs-allowed') {
+            if ($case -match '-(programs-allowed|reader-missing)$') {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid $allowedPrograms)
                 Invoke-CustomerCase 'allowed' $sid '' $password
             }
             # A helper that is missing, allowed or not needed cannot be refused.
-            $refused = $CustomerProfile -eq 'windows-application-control' -and $case -notmatch '-(helper-missing|programs-allowed)$'
+            $refused = $CustomerProfile -eq 'windows-application-control' -and $case -notmatch '-(helper-missing|programs-allowed|reader-missing)$'
             Invoke-CustomerCase $case $sid $(if ($refused) { 'keiko-runtime-supervisor.exe' }) $password
         } catch {
             Write-Host $_.Exception.Message

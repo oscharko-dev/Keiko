@@ -52,13 +52,16 @@ function assertNoMacProcessSupervisor(artifact) {
   }
 }
 
-/** Protection software that deletes an unsigned file leaves an installation without the helper. */
-function removeProcessHelper(artifact) {
+/** The program each condition takes away, as protection software does with an unsigned file. */
+const REMOVED_PROGRAMS = Object.freeze({
+  "helper-missing": "keiko-runtime-supervisor.exe",
+  "reader-missing": "keiko-secure-workspace-read.exe",
+});
+
+function removeProgram(artifact, name) {
   const root = join(artifact.installDir, "node_modules");
-  const found = readdirSync(root, { recursive: true }).filter(
-    (entry) => basename(entry) === "keiko-runtime-supervisor.exe",
-  );
-  if (found.length !== 1) throw new Error("expected one installed process helper to remove");
+  const found = readdirSync(root, { recursive: true }).filter((entry) => basename(entry) === name);
+  if (found.length !== 1) throw new Error(`expected one installed ${name} to remove`);
   rmSync(join(root, found[0]));
 }
 
@@ -90,7 +93,8 @@ async function executeCase({ profile, output, identity, test, stage }) {
   try {
     const artifact = installRequestedPackage(join(root, "consumer"), test, stage);
     if (profile === "macos-seatbelt") assertNoMacProcessSupervisor(artifact);
-    if (test.condition === "helper-missing") removeProcessHelper(artifact);
+    const removed = REMOVED_PROGRAMS[test.condition];
+    if (removed !== undefined) removeProgram(artifact, removed);
     const verdict = await exercise(root, profile, artifact, test.condition);
     const elapsedMs = Math.ceil(performance.now() - started);
     const receipt = {
