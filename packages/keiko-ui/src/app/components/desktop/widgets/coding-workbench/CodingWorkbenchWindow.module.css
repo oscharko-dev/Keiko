@@ -444,7 +444,7 @@
   /* The compact dock gives the transcript the remaining height. If the composer wraps or
      readiness expands, the dock has room to show its controls and scrolls long notices. */
   --workbench-dock-share: 50%;
-  grid-template-rows: minmax(3rem, 1fr) fit-content(var(--workbench-dock-share));
+  grid-template-rows: minmax(3rem, 1fr) fit-content(var(--workbench-dock-share, 50%));
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   overflow: hidden;
@@ -771,7 +771,7 @@ output.summary {
   --decision-surface: var(--surface-inset);
   --decision-message: 0px;
   min-block-size: calc(
-    var(--space-16) + var(--control-height) + 2 * var(--space-3) + var(--decision-message)
+    var(--space-16) + var(--control-height) + 2 * var(--space-3) + var(--decision-message, 0px)
   );
 }
 
@@ -780,7 +780,7 @@ output.summary {
    already, and focusing one would scroll the title away. */
 .cmpDockNotices[data-decision="true"] :not(.cmpDecisionAnswers, .cmpDecisionAnswers *) {
   scroll-margin-block-end: calc(
-    2 * var(--control-height) + 2 * var(--space-4) + var(--space-3) + var(--decision-message)
+    2 * var(--control-height) + 2 * var(--space-4) + var(--space-3) + var(--decision-message, 0px)
   );
 }
 
@@ -795,7 +795,7 @@ output.summary {
   margin-block-start: var(--space-3);
   border-block-start: thin solid var(--border-subtle);
   padding-block: var(--space-3);
-  background: var(--decision-surface);
+  background: var(--decision-surface, var(--surface-inset));
 }
 
 .cmpDecisionAnswers > p {
