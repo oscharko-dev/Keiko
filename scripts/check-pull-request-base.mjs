@@ -8,8 +8,8 @@
 // Later text edits ask again, so they cannot turn that red green.
 //
 // GitHub files a CI run under its commit and branch and names no pull request that started it. So a
-// run counts when this pull request was reopened after the change, or while no other pull request of
-// the same branch could have started it.
+// run counts when this pull request was reopened or marked ready after the change, or while no other
+// pull request of the same branch could have started it.
 //
 // Every other pull-request event starts CI itself, against the base it names. A re-run of such a run
 // keeps its old event, so the base it names must still be the pull request's base: a re-run from

@@ -197,7 +197,7 @@ less than a minute. An edit runs the whole job again, so its verdict never hides
   other event the check requires that the base it names is still the current one. GitHub files a CI
   run under its commit and branch and does not say which pull request started it, so the run does not
   count while another pull request of the same branch could have started it, unless this one was
-  reopened after the change. An unreadable
+  reopened or marked ready after the change. An unreadable
   answer fails the check.
 
 An edit of a closed or merged pull request runs neither (ADR-0139 D4). The skipped job it leaves on

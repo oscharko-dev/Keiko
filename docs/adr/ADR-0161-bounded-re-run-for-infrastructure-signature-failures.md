@@ -125,8 +125,9 @@ run and answer for an old head, base, title or body. A reopen, or an edit in `wo
 a newer run on the same head. The same rule leaves a tag build alone after its tag was moved. The question is asked
 last, right before the re-run, and with it whether the run is still the attempt the observer judged:
 somebody may have re-run or cancelled it meanwhile. A push in the moment between the answer and the re-run can still be
-overtaken; GitHub offers no conditional re-run, and the next push or a manual re-run repairs it. A run from
-before a change of the base branch is re-run too, because that change starts no newer run; its green
+overtaken; GitHub offers no conditional re-run, and the next push or a manual re-run repairs it. A run of
+another lane from before a change of the base branch is re-run too, because that change starts no newer
+run there; its green
 result cannot merge, since `workflow hygiene` stays red until CI measured the new base (ADR-0178 D6).
 
 A run that somebody cancelled is never brought back, for example one stopped to free its runners. GitHub

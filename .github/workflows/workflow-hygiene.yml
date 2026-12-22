@@ -165,7 +165,7 @@ jobs:
         run: node scripts/check-review-bot-suppression.mjs
       - name: Refuse a base branch that CI has not measured
         if: ${{ !cancelled() && steps.checkout.outcome != 'failure' && github.event_name == 'pull_request' }}
-        # A few short API reads, only one of them unless the base ever changed.
+        # Usually one short API read; a few more once the base has changed.
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
