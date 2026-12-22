@@ -15,13 +15,15 @@ param(
     [switch]$GuardOnly, [switch]$WithoutPolicy,
     # The hosted image names toolchain folders of its administrator, such as JAVA_HOME. Without them
     # the measurement tells whether one of those folders decides about a project's own tests.
-    [switch]$WithoutToolHomes
+    [switch]$WithoutToolHomes,
+    # JAVA_HOME names a copy below Program Files, as a software distribution installs it.
+    [switch]$ManagedJava
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
-if (($WithoutPolicy -or $WithoutToolHomes) -and !$GuardOnly) { throw 'Only the guard measurement changes the machine of a case' }
+if (($WithoutPolicy -or $WithoutToolHomes -or $ManagedJava) -and !$GuardOnly) { throw 'Only the guard measurement changes the machine of a case' }
 if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
@@ -33,6 +35,10 @@ $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_
 $originalPolicy = Join-Path $labRoot 'original.xml'
 # Under Program Files, where the script rules of a managed machine allow it.
 $worker = Join-Path $nodeRoot 'customer-applocker-worker.ps1'
+# A path with a space, as an administrator installs it, and on the machines without AppLocker one without.
+$mavenRoot = if ($WithoutPolicy) { "$env:SystemDrive\KeikoCustomerLabMaven-$($env:GITHUB_RUN_ID)" } else { Join-Path $nodeRoot 'maven' }
+# A Java below Program Files: every program may read it, only an administrator may change it.
+$javaRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabJava-$($env:GITHUB_RUN_ID)"
 
 function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid, [string]$ProfilePath) {
     $escapedProfile = [regex]::Escape($ProfilePath)
@@ -240,10 +246,18 @@ function Install-LabPrerequisites([string]$Sid) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not seal the lab checkout and staged archive directory' }
     Copy-Item (Split-Path $node) $nodeRoot -Recurse
     Move-ContainerClient
-    # Below Program Files, where a sandboxed program may read it. JAVA_HOME stays where the image has it.
+    # JAVA_HOME stays where the image has it, unless the machine is one with a managed Java.
     # Only a printed answer needs it, so an image without Maven costs that answer and nothing else.
     $maven = Get-Command mvn.cmd -ErrorAction SilentlyContinue
-    if ($maven) { Copy-Item (Split-Path (Split-Path $maven.Source)) (Join-Path $nodeRoot 'maven') -Recurse }
+    if ($maven) {
+        Copy-Item (Split-Path (Split-Path $maven.Source)) $mavenRoot -Recurse
+        # Outside Program Files no sandboxed program may read a folder unless its administrator says so.
+        if ($WithoutPolicy) {
+            & icacls.exe $mavenRoot /grant '*S-1-15-2-1:(OI)(CI)(RX)' '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not open the Maven folder to sandboxed programs' }
+        }
+    }
+    if ($ManagedJava) { Copy-Item $env:JAVA_HOME $javaRoot -Recurse }
     $canary = Join-Path $nodeRoot 'keiko-customer-lab-denial.exe'
     Add-Type -TypeDefinition 'public static class ReleaseLabCanary { public static int Main() { return 0; } }' -OutputAssembly $canary -OutputType ConsoleApplication -Language CSharp
     if ((Get-AuthenticodeSignature -FilePath $canary).Status -ne 'NotSigned') {
@@ -266,7 +280,7 @@ function Install-LabPrerequisites([string]$Sid) {
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
-        WithoutToolHomes = [bool]$WithoutToolHomes; MavenBin = (Join-Path $nodeRoot 'maven\bin')
+        WithoutToolHomes = [bool]$WithoutToolHomes; JavaHome = $(if ($ManagedJava) { $javaRoot }); MavenBin = (Join-Path $mavenRoot 'bin')
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
@@ -403,6 +417,6 @@ try {
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
     } finally {
         Remove-StandardAccount $userName
-        Remove-Item $labRoot, $nodeRoot -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $labRoot, $nodeRoot, $mavenRoot, $javaRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

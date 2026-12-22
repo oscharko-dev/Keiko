@@ -129,6 +129,7 @@ try {
         }
         Set-Content -LiteralPath (Join-Path $output "${Case}.log") -Value "Windows PowerShell $($PSVersionTable.PSVersion) answers in $mode" -Encoding utf8
         if ($mode -ne $expected) { throw "Expected PowerShell in $expected" }
+        if ($config.JavaHome) { $env:JAVA_HOME = $config.JavaHome }
         foreach ($name in 'JAVA_HOME', 'MAVEN_HOME', 'M2_HOME') {
             if ($config.WithoutToolHomes) { Remove-Item "env:$name" -ErrorAction SilentlyContinue }
             $folder = [Environment]::GetEnvironmentVariable($name)

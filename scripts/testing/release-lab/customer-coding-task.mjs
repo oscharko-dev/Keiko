@@ -362,9 +362,6 @@ function reportAnswer(result, label = "refused step") {
   // The path hides what follows it in the same sentence, so the closed words are named on their own.
   const codes = text.match(/\b(?:E[A-Z]{3,15}|[\w-]+\.(?:exe|cmd)|errno:? -?\d+)\b/gu) ?? [];
   process.stderr.write(`${label} names: ${[...new Set(codes)].slice(0, 12).join(" ")}\n`);
-  // The temporary Maven probe answers inside a failure, behind what Keiko says about it.
-  const facts = text.indexOf("MAVENFACTS");
-  if (facts !== -1) process.stderr.write(`${label} facts: ${text.slice(facts, facts + 2_500)}\n`);
   process.stderr.write(`${label}: ${withoutPaths(text).slice(0, 800)}\n`);
 }
 
@@ -450,17 +447,39 @@ export function codingTaskVerdict(results, root) {
   return "task-completed";
 }
 
-/** Asks for the project's tests once and writes down what the product told its model about them. */
-export function singleCheckPlan(label) {
-  const plan = { answered: false, mayAsk: () => false, next: undefined };
+/** The command scripts a Java project brings along. Synthetic: they only say that they ran. */
+export const WRAPPERS = Object.freeze({ gradle: "gradlew.bat", maven: "mvnw.cmd" });
+
+export function addWrapperProject(root) {
+  const files = Object.values(WRAPPERS);
+  for (const file of files) {
+    writeFileSync(join(root, file), `@echo off\r\necho ${file} ran with %1\r\n`);
+  }
+  commit(root, files, "Add the synthetic wrappers");
+}
+
+const wrapperCall = (file) => ({
+  name: "shell",
+  arguments: { command: `.\\${file} test`, description: "Run the tests with the wrapper" },
+});
+
+/**
+ * Asks for the project's tests once, or for one of its wrappers in the shell, and writes down what
+ * the product told its model about them.
+ */
+export function singleCheckPlan(label, wrapper) {
+  const call = wrapper === undefined ? runTests() : wrapperCall(wrapper);
+  const plan = { answered: false, mayAsk: () => call.name === "shell", next: undefined };
   let asked = false;
-  plan.next = (result) => {
+  plan.next = (result, { offered, content } = {}) => {
     if (!asked) {
       asked = true;
-      return toolCall(runTests());
+      if (offered === undefined || offered.has(call.name)) return toolCall(call);
+      process.stderr.write(`${label}: ${call.name} not offered\n`);
+      return undefined;
     }
     plan.answered = true;
-    reportAnswer(result, label);
+    reportAnswer(call.name === "shell" ? content : result, label);
     return undefined;
   };
   return plan;

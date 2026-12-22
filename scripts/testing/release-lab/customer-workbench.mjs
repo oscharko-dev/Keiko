@@ -23,6 +23,7 @@ import {
   addCodingProject,
   addFinishedProject,
   addMavenProject,
+  addWrapperProject,
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
@@ -33,9 +34,9 @@ import {
   SOURCE,
   withoutPaths,
   workingFiles,
+  WRAPPERS,
 } from "./customer-coding-task.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
-import { addMavenProbeProject } from "./maven-sandbox-probe.mjs";
 import { holdOpen } from "./windows-file-identity.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
@@ -392,7 +393,9 @@ async function editHeldFile(context, session, held) {
 async function reportSingleChecks(context, session) {
   await reportSingleCheck(context, session, "npm check", addFinishedProject);
   await reportSingleCheck(context, session, "maven check", addMavenProject);
-  await reportSingleCheck(context, session, "maven probe", addMavenProbeProject);
+  for (const [name, wrapper] of Object.entries(WRAPPERS)) {
+    await reportSingleCheck(context, session, `${name} wrapper`, addWrapperProject, wrapper);
+  }
   // Afterwards and in a copy of its own, so it cannot change what Keiko's step finds.
   try {
     const copy = join(dirname(context.repository), "maven-without-keiko");
@@ -404,14 +407,15 @@ async function reportSingleChecks(context, session) {
   }
 }
 
-async function reportSingleCheck(context, session, label, addProject) {
+async function reportSingleCheck(context, session, label, addProject, wrapper) {
   try {
+    // The folder keeps the space of its label, as below a person's folder with two names.
+    const repository = join(dirname(context.repository), label);
     const name = label.replace(" ", "-");
-    const repository = join(dirname(context.repository), name);
     createRepository(repository, `https://code.example.invalid/team/${name}.git`);
     addProject(repository);
     await selectRepository(session, repository);
-    const plan = singleCheckPlan(label);
+    const plan = singleCheckPlan(label, wrapper);
     context.twin.planToolSequence(plan);
     const started = admitted(await startWorkbench(session, repository, "Run the tests."));
     const person = trustWhenAsked(session, realpathSync(repository));

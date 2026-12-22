@@ -15,6 +15,8 @@ import {
   heldEditDefect,
   heldEditPlan,
   heldFileVerdict,
+  singleCheckPlan,
+  WRAPPERS,
 } from "../testing/release-lab/customer-coding-task.mjs";
 import { letGoAfterFirstTouch } from "../testing/release-lab/customer-workbench.mjs";
 
@@ -220,6 +222,24 @@ describe("customer coding task", () => {
       return count === at ? refusedEdit("EDIT_ROLLBACK_INCOMPLETE") : answer;
     });
     expect(codingTaskVerdict(results, root)).toBe("edit-changed-despite-refusal");
+  });
+
+  it("asks once for the project's tests or for its wrapper, and for no tool that is not there", () => {
+    const names = (plan, offered) => plan.next(undefined, { offered: new Set(offered) })?.name;
+    const tests = singleCheckPlan("npm check");
+    expect(names(tests, ["keiko_verification"])).toBe("keiko_verification");
+    expect(tests.mayAsk()).toBe(false);
+    expect(tests.next(GREEN)).toBeUndefined();
+    expect(tests.answered).toBe(true);
+    const wrapper = singleCheckPlan("gradle wrapper", WRAPPERS.gradle);
+    expect(wrapper.next(undefined, { offered: new Set(["shell"]) })).toMatchObject({
+      name: "shell",
+      arguments: expect.stringContaining("gradlew.bat test"),
+    });
+    expect(wrapper.mayAsk()).toBe(true);
+    const missing = singleCheckPlan("gradle wrapper", WRAPPERS.gradle);
+    expect(names(missing, ["keiko_verification"])).toBeUndefined();
+    expect(missing.answered).toBe(false);
   });
 
   describe("an edit of a file that another program holds open", () => {

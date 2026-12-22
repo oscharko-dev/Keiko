@@ -548,7 +548,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [with AppLocker, without AppLocker, without AppLocker and tool homes]
+        machine:
+          - with AppLocker
+          - without AppLocker
+          - without AppLocker and tool homes
+          - without AppLocker and with managed Java
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -585,6 +589,7 @@ jobs:
             OutputPath = (Join-Path $env:RUNNER_TEMP 'guard')
             GuardOnly = $true; WithoutPolicy = $env:MACHINE.StartsWith('without AppLocker')
             WithoutToolHomes = $env:MACHINE.EndsWith('tool homes')
+            ManagedJava = $env:MACHINE.EndsWith('managed Java')
           }
           if ($env:CANDIDATE_SHA256) {
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
