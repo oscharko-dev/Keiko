@@ -1081,15 +1081,17 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
       const closed = new Promise<number | null>((resolve) => {
         launcher.once("close", resolve);
       });
-      // Four Node.js processes start one after the other here, slowly on a busy machine. A run that
-      // ends before it is ready says why instead of running into the deadline.
-      await Promise.race([
-        waitForPath(ready, 15_000),
-        closed.then((status) => {
-          throw new Error(`ended-before-ready:${String(status)}:${stderr}`);
-        }),
-      ]);
-      if (ending !== "exit") launcher.kill(ending);
+      if (ending !== "exit") {
+        // Four Node.js processes start one after the other here, slowly on a busy machine. A run that
+        // ends before it is ready says why instead of running into the deadline.
+        await Promise.race([
+          waitForPath(ready, 15_000),
+          closed.then((status) => {
+            throw new Error(`ended-before-ready:${String(status)}:${stderr}`);
+          }),
+        ]);
+        launcher.kill(ending);
+      }
       expect(await closed).toBe(ending === "exit" ? 0 : ending === "SIGKILL" ? null : 1);
       await vi.waitFor(async () => {
         expect(await processesNaming(directory)).toEqual([]);
