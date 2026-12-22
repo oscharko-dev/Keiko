@@ -32,7 +32,7 @@ jobs:
   exercise:
     name: Customer case (${{ matrix.profile }})
     runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","macos-seatbelt":"macos-15","workbench-recovery":"macos-15","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
-    timeout-minutes: 55
+    timeout-minutes: 90 # 55 again once the temporary PowerShell probe is gone.
     permissions:
       contents: read
     strategy:

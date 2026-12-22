@@ -66,10 +66,24 @@ function closeBrowser() {
   spawnSync("taskkill", ["/IM", "msedge.exe", "/F"], { stdio: "ignore" });
 }
 
+/**
+ * A reset first request has two possible causes: a connection of this lab to the stopped server, or
+ * a new server that does not stay up. The second attempt tells them apart, and the log names both.
+ */
+async function pairAfterRestart(context) {
+  try {
+    return await pairCustomerProduct(context);
+  } catch (error) {
+    if (error.cause?.code !== "ECONNRESET") throw error;
+    process.stdout.write("the first request after the restart was reset\n");
+    return pairCustomerProduct(context);
+  }
+}
+
 /** The chosen model is usable after a restart, and nobody had to ask it anything for that. */
 async function modelKept(context) {
   const from = context.twin.requests.length;
-  const session = await pairCustomerProduct(context);
+  const session = await pairAfterRestart(context);
   const available = async () => (await modelProfile(session)).json.status === "available";
   return (await happened(available, MODEL_BUDGET_MS)) && context.twin.requests.length === from;
 }

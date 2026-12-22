@@ -46,7 +46,7 @@ function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid,
     return $false
 }
 
-function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password) {
+function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password, [int]$Minutes = 12) {
     $latest = Get-WinEvent -LogName $eventLog -MaxEvents 1 -ErrorAction SilentlyContinue
     $after = if ($latest) { $latest.RecordId } else { 0 }
     $began = Get-Date
@@ -54,7 +54,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix 12
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $Minutes
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -322,7 +322,7 @@ try {
         }
         if ($CustomerProfile -eq 'windows-daily-start') {
             # Under the case's own rules, and after it, so that it prepares no module for the product.
-            try { Invoke-CustomerCase 'facts' $sid '' $password } catch { Write-Host $_.Exception.Message }
+            try { Invoke-CustomerCase 'facts' $sid '' $password 20 } catch { Write-Host $_.Exception.Message }
         }
     }
     if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
