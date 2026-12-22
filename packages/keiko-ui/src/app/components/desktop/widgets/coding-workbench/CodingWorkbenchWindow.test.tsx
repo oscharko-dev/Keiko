@@ -6572,7 +6572,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(liveActions.stop).not.toHaveBeenCalled();
   });
 
-  it.each(["keiko_changeset_edit", "execute", "shell", "bash"])(
+  it.each(["task", "keiko_git_execute", "keiko_verify", "jira_create_issue", "shell", "edit"])(
     "asks before the Escape shortcut stops an active %s call",
     async (tool) => {
       const user = userEvent.setup();
@@ -6615,6 +6615,58 @@ describe("CodingWorkbenchWindow", () => {
       const stop = screen.getByRole("dialog", { name: "Stop run" });
       await user.click(within(stop).getByRole("button", { name: "Stop run" }));
       expect(liveActions.stop).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("stops at once on Escape while a tool only reads", async () => {
+    const user = userEvent.setup();
+    const feed = activityFeed();
+    const [turn] = feed.turns;
+    if (turn === undefined) throw new Error("Missing turn");
+    const tools = [{ callId: "r-1", tool: "grep", state: "running", occurredAt: AT }] as const;
+    activityHookMock.mockReturnValue({
+      ...IDLE_ACTIVITY,
+      status: "live",
+      feed: { ...feed, turns: [{ ...turn, tools }] },
+    });
+    const liveActions = renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          value: snapshot({ state: "running", runId: "run-1" }),
+          error: null,
+        },
+      }),
+    );
+    screen.getByRole("log").focus();
+    await user.keyboard("{Escape}");
+    expect(liveActions.stop).toHaveBeenCalledOnce();
+  });
+
+  // Review of #4923: after a reload the run's only event is its restored settlement, which the
+  // viewer lists, while the menu said there was none.
+  it.each([
+    ["a run restored after a reload", "/repo", false],
+    ["the setup view, which has no viewer", null, true],
+  ] as const)(
+    "offers Technical events by what the viewer can show: %s",
+    (_name, root, disabled) => {
+      runtimeHookMock.mockReturnValue({
+        state: liveState({
+          events: [],
+          run: {
+            status: "ready",
+            value: snapshot({ state: "succeeded", runId: "run-1" }),
+            error: null,
+          },
+        }),
+        actions: actions(),
+      });
+      render(<CodingWorkbenchWindow {...(root === null ? {} : { selectedRoot: root })} />);
+      fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+      const item = screen.getByRole("menuitem", { name: "Technical events" });
+      if (disabled) expect(item).toHaveAttribute("aria-disabled", "true");
+      else expect(item).not.toHaveAttribute("aria-disabled", "true");
     },
   );
 

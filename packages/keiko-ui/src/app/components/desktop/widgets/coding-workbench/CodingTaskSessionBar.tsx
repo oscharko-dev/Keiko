@@ -11,7 +11,11 @@ import { Icons } from "../../Icons";
 import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
-import { matchesTranscript, TranscriptQuery } from "./CodingWorkbenchTranscriptFind";
+import {
+  matchesTranscript,
+  TranscriptQuery,
+  useTranscriptMatches,
+} from "./CodingWorkbenchTranscriptFind";
 import { fetchCodingTask } from "@/lib/coding-history-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { correlationIdOf } from "@/lib/client-error-summary";
@@ -478,6 +482,7 @@ function TranscriptMessages({
       ? transcriptMessageVisible(shownRun, message)
       : transcriptShows(shownRun, message) && matchesTranscript(message.content, query),
   );
+  useTranscriptMatches(query, visible.length);
   const hidden = Math.max(0, visible.length - windowSize);
   const showEarlier = (): void => {
     if (hidden > 0) setWindowSize((size) => size + TRANSCRIPT_WINDOW_MESSAGES);
@@ -486,20 +491,13 @@ function TranscriptMessages({
         if (loaded) setWindowSize((size) => size + TRANSCRIPT_WINDOW_MESSAGES);
       });
   };
-  const searchMiss = query !== "" && visible.length === 0;
-  if (visible.length === 0 && earlier.before === undefined && !(searchMiss && messages.length > 0))
-    return null;
+  if (visible.length === 0 && earlier.before === undefined) return null;
   return (
     <section className={styles.cmpTranscript} aria-label={t("codingWorkbench.history.transcript")}>
       {truncated && before === undefined ? (
         <output>{t("codingWorkbench.history.truncated")}</output>
       ) : null}
       <EarlierMessagesControl earlier={earlier} hidden={hidden} showEarlier={showEarlier} t={t} />
-      {searchMiss ? (
-        <p>
-          <output>{t("codingWorkbench.find.noMatches")}</output>
-        </p>
-      ) : null}
       {visible.slice(hidden).map((message) => (
         <TranscriptMessageCard
           key={message.id}
@@ -567,10 +565,12 @@ function KeikoTranscriptNote({
   readonly showText: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  // A note is listed in a search because its text matches, so it shows that text.
+  const searching = useContext(TranscriptQuery) !== "";
   return (
     <article className={styles.cmpMessage} data-role="user" data-origin="keiko">
       {showText ? (
-        <details>
+        <details open={searching || undefined}>
           <summary>
             {t("codingWorkbench.history.keiko")}
             <DisclosureChevron />

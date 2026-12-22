@@ -639,6 +639,7 @@ function useComposerPicker(
     agents: mentions.agents,
     root: files ? (input.referenceRoot ?? null) : null,
     draft: input.taskIntent,
+    draftSetAside: input.temporaryDraft,
     onDraftChange: input.onTaskIntentChange,
     textareaRef,
   });
@@ -786,7 +787,33 @@ function useComposerAttachments(input: TaskStartSectionProps): {
     model,
     owner: input.draftOwner,
   });
-  return { model, attachments };
+  // Reported whether the files are shown or not: they are the draft's either way.
+  const present = attachments.preparing || attachments.attachments.length > 0;
+  const report = input.onAttachmentsPresent;
+  useEffect(() => {
+    report?.(present);
+    return (): void => report?.(false);
+  }, [report, present]);
+  return {
+    model,
+    attachments: input.temporaryDraft === true ? withoutSavedFiles(attachments) : attachments,
+  };
+}
+
+// A temporary summary request stands in the composer for a while; the files belong to the draft it
+// stands in for. They are neither shown nor sent with it, and are there again when the draft is.
+function withoutSavedFiles(saved: WorkbenchAttachments): WorkbenchAttachments {
+  return {
+    ...saved,
+    attachments: [],
+    rejection: undefined,
+    preparing: false,
+    sendable: () => ({ ids: [], references: [], acceptedByModel: true }),
+  };
+}
+
+function draftLocked(input: TaskStartSectionProps): boolean {
+  return input.mutationPending || input.draftHeld === true;
 }
 
 function useTaskComposerController(
@@ -805,12 +832,6 @@ function useTaskComposerController(
   const picker = useComposerPicker(input, textareaRef, mentions);
   const menu = useComposerMenu(input, t, textareaRef);
   const { model, attachments } = useComposerAttachments(input);
-  const reportAttachments = input.onAttachmentsPresent;
-  const attachmentsPresent = attachments.preparing || attachments.attachments.length > 0;
-  useEffect(() => {
-    reportAttachments?.(attachmentsPresent);
-    return (): void => reportAttachments?.(false);
-  }, [reportAttachments, attachmentsPresent]);
   const lists: ComposerLists = { picker, menu, mentions, attachments };
   const { submit, submitBlocked, submitFeedback } = useComposerSubmit(input, t, textareaRef, lists);
   const deliveryEnabled = canDeliver(input);
@@ -829,8 +850,7 @@ function useTaskComposerController(
     menu,
     skillMenu: mentions.skillMenu,
     deliveryEnabled,
-    deliveryBlocked:
-      input.mutationPending || input.draftHeld === true || taskIntent.trim().length === 0,
+    deliveryBlocked: draftLocked(input) || taskIntent.trim().length === 0,
     onKeyDown,
     attachments,
     model,
@@ -885,7 +905,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
         )}
         textareaRef={controller.textareaRef}
         maxLength={CODING_WORKBENCH_TASK_INTENT_MAX_CHARS}
-        readOnly={input.mutationPending || input.draftHeld === true}
+        readOnly={draftLocked(input)}
         ariaControls={
           controller.picker.controls ?? controller.menu.controls ?? controller.skillMenu.controls
         }

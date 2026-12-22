@@ -117,7 +117,7 @@ describe("CodingWorkbenchQuestions", () => {
       <>
         {outside}
         <section data-state="running">
-          <textarea aria-label="Task" />
+          <textarea id="coding-workbench-task-intent" aria-label="Task" />
           <input aria-label="Find" />
           {asked ? <CodingWorkbenchQuestionsSurface variant="inline" result={result} /> : null}
         </section>
@@ -177,6 +177,20 @@ describe("CodingWorkbenchQuestions", () => {
 
       expect(answer).toHaveBeenCalledOnce();
       expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
+    });
+
+    // Review of #4923: an empty search field gave its focus up, and the digit meant for it answered.
+    it("leaves focus and digits with an empty field that is not the composer", async () => {
+      const user = userEvent.setup();
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const { rerender } = render(workbench(result, false));
+      const find = screen.getByRole("textbox", { name: "Find" });
+      await user.click(find);
+      rerender(workbench(result, true));
+      await user.keyboard("2");
+
+      expect(find).toHaveValue("2");
+      expect(result.answer).not.toHaveBeenCalled();
     });
 
     it("takes focus from the empty composer, so a digit answers", async () => {

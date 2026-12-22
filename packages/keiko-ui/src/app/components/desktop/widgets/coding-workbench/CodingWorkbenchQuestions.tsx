@@ -78,18 +78,19 @@ export interface CodingWorkbenchQuestionsSurfaceProps {
 }
 
 /**
- * Whether a question, or the frame once it is answered, may take focus. The number keys answer at once, so focus never moves out
- * of a field the person is writing in, nor out of another window: an editor or terminal there does
- * not always look like a text field.
+ * Whether a question, or the frame once it is answered, may take focus. The number keys answer at
+ * once, so focus never moves out of a field the person is writing in, nor out of another window: an
+ * editor or terminal there does not always look like a text field. Only the composer gives it up
+ * while it is empty: an empty search or name field is one the person just went to.
  */
-function mayTakeFocus(target: HTMLElement): boolean {
+function mayTakeFocus(target: HTMLElement, composerId: string): boolean {
   const focused = document.activeElement;
   if (focused === null || focused === document.body) return true;
   if (target.closest("section[data-state]")?.contains(focused) !== true) return false;
   if (!isTextInputTarget(focused)) return true;
-  return focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement
-    ? focused.value === ""
-    : focused.textContent === "";
+  return (
+    focused.id === composerId && focused instanceof HTMLTextAreaElement && focused.value === ""
+  );
 }
 
 export function CodingWorkbenchQuestionsSurface({
@@ -102,15 +103,17 @@ export function CodingWorkbenchQuestionsSurface({
   const focusedRequestRef = useRef<string | undefined>(undefined);
   const promptId = useWorkbenchDomId()("coding-workbench-question-prompt");
   const firstRequestId = result.questions[0]?.id;
-  const answer = useFocusRestoringAction(result.answer, restoreFocusRef);
-  const reject = useFocusRestoringAction(result.reject, restoreFocusRef);
+  const composerId = useWorkbenchDomId()("coding-workbench-task-intent");
+  const answer = useFocusRestoringAction(result.answer, restoreFocusRef, composerId);
+  const reject = useFocusRestoringAction(result.reject, restoreFocusRef, composerId);
 
   useEffect(() => {
     if (firstRequestId === undefined || focusedRequestRef.current === firstRequestId) return;
     focusedRequestRef.current = firstRequestId;
     const heading = headingRef.current;
-    if (heading !== null && mayTakeFocus(heading)) heading.focus({ preventScroll: true });
-  }, [firstRequestId]);
+    if (heading !== null && mayTakeFocus(heading, composerId))
+      heading.focus({ preventScroll: true });
+  }, [firstRequestId, composerId]);
 
   const retryable =
     result.status === "offline" || result.status === "error" || result.status === "stale";
@@ -173,16 +176,17 @@ export function CodingWorkbenchQuestionsSurface({
 function useFocusRestoringAction<T extends readonly unknown[]>(
   action: (...args: T) => Promise<boolean>,
   restoreFocusRef: RefObject<HTMLElement | null> | undefined,
+  composerId: string,
 ): (...args: T) => Promise<boolean> {
   return useCallback(
     async (...args: T): Promise<boolean> => {
       const accepted = await action(...args);
       const target = restoreFocusRef?.current ?? null;
-      if (accepted && target !== null && mayTakeFocus(target))
+      if (accepted && target !== null && mayTakeFocus(target, composerId))
         target.focus({ preventScroll: true });
       return accepted;
     },
-    [action, restoreFocusRef],
+    [action, restoreFocusRef, composerId],
   );
 }
 

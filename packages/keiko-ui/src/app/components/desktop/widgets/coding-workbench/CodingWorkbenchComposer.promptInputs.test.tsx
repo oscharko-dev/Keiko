@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import { useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FilesSearchResponse } from "@/lib/types";
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
@@ -638,6 +639,35 @@ describe("the @ file picker for a new task", () => {
       references: [{ path: "src/app.ts" }],
     });
     expect(idle.onSend).not.toHaveBeenCalled();
+  });
+
+  // Review of #4923: a summary request that stood in for the draft dropped the draft's picked files.
+  it("keeps the draft's picked files while a temporary request stands in for it", async () => {
+    respondWith("src/app.ts");
+    const idle = actions();
+    function Draft({ temporary }: { readonly temporary: boolean }): ReactElement {
+      const [draft, setDraft] = useState("");
+      return (
+        <TaskStartSection
+          {...props("idle", idle, { promptInputs: ENABLED, referenceRoot: ROOT })}
+          taskIntent={temporary ? "Run the check again" : draft}
+          temporaryDraft={temporary}
+          onTaskIntentChange={setDraft}
+        />
+      );
+    }
+    const { rerender } = render(<Draft temporary={false} />);
+    const user = await typeMention();
+    await screen.findByRole("list", { name: "Matching task files" });
+    await user.keyboard("{Enter}");
+
+    rerender(<Draft temporary />);
+    expect(screen.queryByRole("list", { name: "Referenced files" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(idle.onStart).toHaveBeenLastCalledWith("Run the check again");
+
+    rerender(<Draft temporary={false} />);
+    expect(screen.getByRole("list", { name: "Referenced files" })).toHaveTextContent("src/app.ts");
   });
 
   it("starts with the historical single argument when nothing is referenced", async () => {

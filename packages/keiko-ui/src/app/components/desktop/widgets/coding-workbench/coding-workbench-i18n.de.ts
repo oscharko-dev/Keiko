@@ -64,12 +64,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.find.close": "Gesprächssuche schließen",
   "codingWorkbench.find.scope":
     "Durchsucht geladene Nachrichten. Lade frühere Nachrichten, um weiter zurück zu suchen.",
-  "codingWorkbench.find.noMatches": "Keine passenden Nachrichten in diesem Abschnitt.",
+  "codingWorkbench.find.noMatches": "Keine passenden Nachrichten.",
   "codingWorkbench.currentRequest": "Aktuelle Anfrage",
   "codingWorkbench.shortcuts.label": "Tastenkürzel",
   "codingWorkbench.shortcuts.close": "Tastenkürzel schließen",
   "codingWorkbench.shortcuts.review": "Änderungen prüfen",
-  "codingWorkbench.shortcuts.answer": "Eine Frage mit Einzelauswahl beantworten",
+  "codingWorkbench.shortcuts.send": "Nachricht senden oder Lauf starten",
+  "codingWorkbench.shortcuts.queue": "Nachricht einreihen, während ein Lauf arbeitet",
+  "codingWorkbench.shortcuts.answer":
+    "Eine Frage mit Einzelauswahl beantworten; 1 und 2 genehmigen oder verweigern auch eine Anfrage",
   "codingWorkbench.shortcuts.line": "Zeilenumbruch einfügen",
   "codingWorkbench.shortcuts.confirmStop":
     "Dateien werden möglicherweise gerade geändert. Diesen Lauf stoppen?",

@@ -1,7 +1,15 @@
 "use client";
 import { formatDate } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import type {
   CodingWorkbenchSchedule,
@@ -220,6 +228,26 @@ function useFollowRun(onWakeMayHaveRun: (() => Promise<boolean>) | undefined): R
   return { followRun, runReads };
 }
 
+interface HeldChange {
+  readonly taskId: string;
+  readonly hold: ScheduleHold;
+  readonly reads: number;
+}
+
+// The wait ends once the run is shown, or once any later run read shows none, the background
+// reads after a wake included: a wake run that ended before this window saw it start leaves
+// nothing to wait for.
+function useEndedHold(
+  runActive: boolean,
+  runReads: number,
+  setHeldFor: Dispatch<SetStateAction<HeldChange | undefined>>,
+): void {
+  useEffect(() => {
+    if (runActive) setHeldFor(undefined);
+    else setHeldFor((held) => (held?.hold === "run" && runReads > held.reads ? undefined : held));
+  }, [runActive, runReads, setHeldFor]);
+}
+
 // Pause, resume or delete one schedule. The task whose last change failed keeps its alert through
 // the list read that follows, and another task never shows it; a change the server held back
 // because a run holds the task is a wait, which a settled run ends.
@@ -231,9 +259,7 @@ function useScheduleAction(
 ): Omit<ScheduleView, "schedules" | "loading"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
   // `reads` is the count of shown run reads when the change was held: a later one settles it.
-  const [heldFor, setHeldFor] = useState<
-    { readonly taskId: string; readonly hold: ScheduleHold; readonly reads: number } | undefined
-  >(undefined);
+  const [heldFor, setHeldFor] = useState<HeldChange | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const shownReads = useRef(runReads);
   useEffect(() => {
@@ -261,13 +287,7 @@ function useScheduleAction(
     },
     [taskId, followRun, reread],
   );
-  // The wait ends once the run is shown, or once any later run read shows none, the background
-  // reads after a wake included: a wake run that ended before this window saw it start leaves
-  // nothing to wait for.
-  useEffect(() => {
-    if (runActive) setHeldFor(undefined);
-    else setHeldFor((held) => (held?.hold === "run" && runReads > held.reads ? undefined : held));
-  }, [runActive, runReads]);
+  useEndedHold(runActive, runReads, setHeldFor);
   // Reading the list again answers the failed change: it shows what the schedule is now.
   const retry = useCallback((): void => {
     setFailedFor(undefined);

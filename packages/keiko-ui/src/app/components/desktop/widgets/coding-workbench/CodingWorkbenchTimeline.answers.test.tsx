@@ -23,6 +23,7 @@ import { useCodingWorkbenchModelTexts } from "@/lib/useCodingWorkbenchAnswers";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
 import { Timeline } from "./CodingWorkbenchTimeline";
+import { TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 vi.mock("@/lib/coding-app-session-channel-api", async (importOriginal) => {
@@ -438,5 +439,66 @@ describe("CodingWorkbenchTimeline answer copy", () => {
     await waitFor(() => {
       expect(copyStatus()).toHaveTextContent("Antwort als Markdown kopiert");
     });
+  });
+});
+
+// Review of #4923: an opened answer folded again once its row had left the page and come back, and a
+// search listed a folded answer without showing the line it had found.
+describe("a long answer the reader opens or searches", () => {
+  const LINES = [...Array.from({ length: 60 }, (_, index) => `line ${String(index)}`), "needle"];
+  const message: CodingSafeActivityMessage = {
+    messageId: MESSAGE_ID,
+    role: "assistant",
+    occurredAt: AT,
+    segments: [{ kind: "text", text: LINES.join("\n\n"), truncated: false }],
+    truncated: false,
+  };
+  const searched = (search: string, shown = message): ReactNode => (
+    <TranscriptSearch search={search}>
+      <LiveTimeline feed={feedOf(shown)} />
+    </TranscriptSearch>
+  );
+
+  it("stays open after its row was away", async () => {
+    const view = render(searched(""));
+    fireEvent.click(await foldedAnswerControl());
+    expect(answerText(view.container)).toContain("needle");
+
+    view.rerender(searched("no such text"));
+    await waitFor(() => expect(answerText(view.container)).toBe(""));
+    view.rerender(searched(""));
+    await waitFor(() => expect(answerText(view.container)).toContain("needle"));
+    expect(screen.getByRole("button", { name: "Show fewer lines" })).toBeVisible();
+  });
+
+  it("shows the whole answer while a search lists it, and folds it again afterwards", async () => {
+    const view = render(searched(""));
+    await foldedAnswerControl();
+    expect(answerText(view.container)).not.toContain("needle");
+
+    view.rerender(searched("NEEDLE"));
+    await waitFor(() => expect(answerText(view.container)).toContain("needle"));
+    expect(screen.queryByRole("button", { name: /lines/u })).toBeNull();
+
+    view.rerender(searched(""));
+    await foldedAnswerControl();
+    expect(answerText(view.container)).not.toContain("needle");
+  });
+
+  it("opens Keiko's own note while a search lists it", async () => {
+    const note: CodingSafeActivityMessage = {
+      ...message,
+      role: "user",
+      origin: "keiko",
+      segments: [{ kind: "text", text: "Rerun the failed check.", truncated: false }],
+    };
+    const view = render(searched("", note));
+    const details = (): Element | null =>
+      view.container.querySelector('[data-message-origin="keiko"] details');
+    expect(details()).not.toHaveAttribute("open");
+    view.rerender(searched("failed check", note));
+    await waitFor(() => expect(details()).toHaveAttribute("open"));
+    view.rerender(searched("", note));
+    await waitFor(() => expect(details()).not.toHaveAttribute("open"));
   });
 });

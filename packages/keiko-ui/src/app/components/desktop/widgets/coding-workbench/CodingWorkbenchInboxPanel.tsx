@@ -76,6 +76,26 @@ interface InboxViewProps {
   readonly children: ReactNode;
 }
 
+// The composer's notice is a button; what arrives while the Inbox is closed is said beside it.
+function InboxNotice({
+  text,
+  panel,
+}: {
+  readonly text: string;
+  readonly panel: InboxViewProps["panel"];
+}): ReactNode {
+  return (
+    <>
+      <output className="sr-only">{panel.open ? "" : text}</output>
+      {text === "" ? null : (
+        <Button variant="ghost" size="sm" onClick={panel.onOpen}>
+          {text}
+        </Button>
+      )}
+    </>
+  );
+}
+
 function InboxView({ panel, inbox, available, children }: InboxViewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const count = inbox.items.length;
@@ -90,13 +110,7 @@ function InboxView({ panel, inbox, available, children }: InboxViewProps): React
   const emptyLabel = inbox.status === "ready" ? "codingWorkbench.inbox.empty" : pendingLabel;
   return (
     <>
-      {/* The composer's notice is a button; what arrives while the Inbox is closed is said here. */}
-      <output className="sr-only">{hasUpdate && !panel.open ? text : ""}</output>
-      {hasUpdate ? (
-        <Button variant="ghost" size="sm" onClick={panel.onOpen}>
-          {text}
-        </Button>
-      ) : null}
+      <InboxNotice text={hasUpdate ? text : ""} panel={panel} />
       {panel.open ? (
         <CodingWorkbenchReadPanel
           title={t("codingWorkbench.inbox.title")}

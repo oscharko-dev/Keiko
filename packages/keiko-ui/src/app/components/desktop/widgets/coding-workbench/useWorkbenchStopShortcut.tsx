@@ -5,18 +5,9 @@ import type { AvailableCodingSafeActivityFeed } from "@oscharko-dev/keiko-contra
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { ViewerDialog } from "../../modals/ViewerDialog";
 import { Button } from "../shared/Button";
-import { isFileChangeTool } from "./codingWorkbenchToolSubject";
+import { isReadOnlyWorkspaceTool } from "./codingWorkbenchChangesSignal";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchTranscriptFind.module.css";
-
-// The governed editor and shell commands can write. The shell's name says nothing about whether
-// a specific command writes, so a live shell call always asks before Escape stops it.
-const POTENTIALLY_WRITING_TOOLS: ReadonlySet<string> = new Set([
-  "keiko_changeset_edit",
-  "execute",
-  "shell",
-  "bash",
-]);
 
 function isStopShortcut(event: KeyboardEvent<HTMLDivElement>, composerId: string): boolean {
   const { target } = event;
@@ -50,15 +41,13 @@ export function useWorkbenchStopShortcut({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (runId === undefined || !isStopShortcut(event, composerId)) return;
     event.preventDefault();
+    // A subagent, a Git call, a check or a connected tool can write as well as the editor and the
+    // shell can, and a tool added later is not known at all: only a known reader stops unasked.
     const couldBeWriting =
       feed?.runId !== runId ||
       feed.turns
         .at(-1)
-        ?.tools.some(
-          (tool) =>
-            tool.state === "running" &&
-            (isFileChangeTool(tool) || POTENTIALLY_WRITING_TOOLS.has(tool.tool)),
-        );
+        ?.tools.some((tool) => tool.state === "running" && !isReadOnlyWorkspaceTool(tool.tool));
     if (couldBeWriting) setConfirming(runId);
     else onStop();
   };

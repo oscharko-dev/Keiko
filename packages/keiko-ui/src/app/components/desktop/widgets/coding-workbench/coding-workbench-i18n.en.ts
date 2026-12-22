@@ -60,12 +60,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.find.close": "Close transcript search",
   "codingWorkbench.find.scope":
     "Search loaded messages. Load earlier messages to search farther back.",
-  "codingWorkbench.find.noMatches": "No matching messages in this section.",
+  "codingWorkbench.find.noMatches": "No matching messages.",
   "codingWorkbench.currentRequest": "Current request",
   "codingWorkbench.shortcuts.label": "Keyboard shortcuts",
   "codingWorkbench.shortcuts.close": "Close keyboard shortcuts",
   "codingWorkbench.shortcuts.review": "Review changes",
-  "codingWorkbench.shortcuts.answer": "Answer a single-choice question",
+  "codingWorkbench.shortcuts.send": "Send the message or start the run",
+  "codingWorkbench.shortcuts.queue": "Queue the message while a run is working",
+  "codingWorkbench.shortcuts.answer":
+    "Answer a single-choice question; 1 and 2 also approve or deny a request",
   "codingWorkbench.shortcuts.line": "Insert a line break",
   "codingWorkbench.shortcuts.confirmStop": "File changes may be in progress. Stop this run?",
   "codingWorkbench.shortcuts.cancelStop": "Keep running",

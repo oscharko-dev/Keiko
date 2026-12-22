@@ -15,7 +15,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, fetchFilesSearch: searchMock, readAttachmentText: readTextMock };
 });
 
-import { StrictMode, createRef } from "react";
+import { StrictMode, createRef, type ReactNode } from "react";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import type { ClientDiagnosticMeta } from "@/lib/client-diagnostics";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
@@ -121,6 +121,37 @@ afterEach(() => {
 });
 
 describe("attaching images to a Workbench prompt", () => {
+  // Review of #4923: the saved draft's files were shown beside, and sent with, a summary request.
+  it("neither shows nor sends the draft's files with a temporary request, and keeps them", async () => {
+    const taskActions = actions();
+    const onAttachmentsPresent = vi.fn();
+    const composer = (temporaryDraft: boolean): ReactNode => (
+      <Harness
+        runState="idle"
+        taskActions={taskActions}
+        initialDraft="Run the check again"
+        overrides={{
+          models: [IMAGE_MODEL],
+          selectedModelId: IMAGE_MODEL.id,
+          temporaryDraft,
+          onAttachmentsPresent,
+        }}
+      />
+    );
+    const view = render(composer(false));
+    await paste([png()]);
+    await screen.findByRole("list", { name: /attach/i });
+
+    view.rerender(composer(true));
+    expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
+    expect(onAttachmentsPresent).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(taskActions.onStart).toHaveBeenCalledExactlyOnceWith("Run the check again");
+
+    view.rerender(composer(false));
+    expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("image.png");
+  });
+
   it("shows a pasted screenshot as a chip and sends its bytes with the task", async () => {
     const { taskActions } = renderComposer();
     await paste([png()]);

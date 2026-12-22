@@ -56,6 +56,8 @@ export function isAgentOption(option: ReferenceOption): option is AgentReference
 }
 
 export interface FileReferencePickerInput {
+  /** Another text stands in for the draft for a while: the draft's picks are kept, not tidied up. */
+  readonly draftSetAside?: boolean | undefined;
   /** False hides the picker and drops every pick: the run offers no references, or has no root. */
   readonly enabled: boolean;
   /**
@@ -241,7 +243,10 @@ interface PickedPaths {
  * shows, and so is every pick made under another root, whose relative paths mean something else
  * here.
  */
-function usePickedPaths(enabled: boolean, draft: string, root: string | null): PickedPaths {
+function usePickedPaths(
+  { enabled, draft, draftSetAside = false }: FileReferencePickerInput,
+  root: string | null,
+): PickedPaths {
   const [pickedIn, setPickedIn] = useState<{
     readonly root: string | null;
     readonly paths: readonly string[];
@@ -257,10 +262,10 @@ function usePickedPaths(enabled: boolean, draft: string, root: string | null): P
     // Only a real difference is written back: an equal-length list is already the picked one.
     if (!enabled) {
       if (picked.length > 0) setPicked([]);
-    } else if (picked.length !== paths.length) {
+    } else if (!draftSetAside && picked.length !== paths.length) {
       setPicked(paths);
     }
-  }, [enabled, picked.length, paths, setPicked]);
+  }, [enabled, draftSetAside, picked.length, paths, setPicked]);
   return { picked, setPicked, references, paths };
 }
 
@@ -307,7 +312,7 @@ function usePickActions(
 ): PickActions {
   const { draft, onDraftChange, textareaRef } = input;
   const { mention, dismiss, close } = mentionState;
-  const { setPicked, paths } = pickedPaths;
+  const { picked, setPicked, paths } = pickedPaths;
   const placeCaret = useCaretAfterInsert(textareaRef);
   const pick = useCallback(
     (option: ReferenceOption): void => {
@@ -325,11 +330,11 @@ function usePickActions(
       }
       const inserted = insertFileMention(draft, mention, option.path);
       onDraftChange(inserted.value);
-      setPicked([...paths, option.path]);
+      setPicked([...new Set([...picked, option.path])]);
       close();
       placeCaret(inserted.cursor);
     },
-    [addAgent, close, dismiss, draft, mention, onDraftChange, paths, placeCaret, setPicked],
+    [addAgent, close, dismiss, draft, mention, onDraftChange, paths, picked, placeCaret, setPicked],
   );
   const remove = useCallback(
     (path: string): void => {
@@ -352,7 +357,7 @@ export function useFileReferencePicker(input: FileReferencePickerInput): FileRef
   const baseId = useId();
   const mentionState = useMentionState(enabled, draft);
   const { mention, open, highlighted, setHighlighted, track, dismiss } = mentionState;
-  const pickedPaths = usePickedPaths(enabled, draft, root);
+  const pickedPaths = usePickedPaths(input, root);
   const { picked, references, paths } = pickedPaths;
   const search = useFileSearch(enabled ? root : null, mention?.query ?? null, paths);
   const { pickedAgents, agentOptions } = useAgentOptions(enabled, input.agents, mention);

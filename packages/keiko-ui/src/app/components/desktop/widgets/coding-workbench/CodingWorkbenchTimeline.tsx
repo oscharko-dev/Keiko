@@ -75,7 +75,11 @@ import {
   verificationDidNotStart,
 } from "./codingWorkbenchRunFacts";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
-import { matchesTranscript, TranscriptQuery } from "./CodingWorkbenchTranscriptFind";
+import {
+  matchesTranscript,
+  TranscriptQuery,
+  useTranscriptMatches,
+} from "./CodingWorkbenchTranscriptFind";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { Icons } from "../../Icons";
@@ -380,7 +384,7 @@ interface ModelTextsView {
   readonly reasoning: CodingWorkbenchAnswers;
   readonly readReasoning: (messageId: string) => void;
   readonly retryText: (part: CodingSafeActivityTextPart, messageId: string) => void;
-  readonly openReasoning: Set<string>;
+  readonly openRows: Set<string>;
 }
 
 const NO_ANSWERS: CodingWorkbenchAnswers = new Map();
@@ -390,12 +394,12 @@ const NO_MODEL_TEXTS: ModelTextsView = {
   reasoning: NO_ANSWERS,
   readReasoning: () => undefined,
   retryText: () => undefined,
-  openReasoning: new Set(),
+  openRows: new Set(),
 };
 const ModelTextsContext = createContext<ModelTextsView>(NO_MODEL_TEXTS);
 
 function useModelTextsView(activity: UseCodingWorkbenchSafeActivityResult): ModelTextsView {
-  const openReasoning = useRef(new Set<string>()).current;
+  const openRows = useRef(new Set<string>()).current;
   const { answers, reasoning, readReasoning, retryText } = activity;
   const runId = activity.feed?.runId;
   return useMemo(
@@ -405,9 +409,9 @@ function useModelTextsView(activity: UseCodingWorkbenchSafeActivityResult): Mode
       reasoning: reasoning ?? NO_ANSWERS,
       readReasoning: readReasoning ?? NO_MODEL_TEXTS.readReasoning,
       retryText: retryText ?? NO_MODEL_TEXTS.retryText,
-      openReasoning,
+      openRows,
     }),
-    [runId, answers, reasoning, readReasoning, retryText, openReasoning],
+    [runId, answers, reasoning, readReasoning, retryText, openRows],
   );
 }
 
@@ -440,6 +444,7 @@ function useTimelineView(
         : shown.filter((item) => timelineMessageMatches(item, modelTexts, query)),
     [shown, query, modelTexts],
   );
+  useTranscriptMatches(query, items.length);
   return {
     allItems,
     items,
@@ -505,7 +510,7 @@ export function Timeline({
           onToggle={() => setShowEvents(!showEvents)}
         />
         <QuestionSummary questions={questions} />
-        <TimelineMessages allItems={allItems} items={items} timeline={timeline} t={t} />
+        <TimelineMessages items={items} timeline={timeline} t={t} />
         <RunModelProgress
           {...{ activity, events, t }}
           generating={generating && !modelHeld}
@@ -516,20 +521,9 @@ export function Timeline({
   );
 }
 
-function TimelineMessages({
-  allItems,
-  items,
-  timeline,
-  t,
-}: TimelineListProps & { readonly allItems: readonly TimelineItem[] }): ReactNode {
-  const query = useDeferredValue(useContext(TranscriptQuery));
+function TimelineMessages({ items, timeline, t }: TimelineListProps): ReactNode {
   if (items.length > 0) return <TimelineList items={items} timeline={timeline} t={t} />;
-  const hasMessages = allItems.some((item) => item.kind === "message");
-  return query !== "" && hasMessages ? (
-    <p>
-      <output>{t("codingWorkbench.find.noMatches")}</output>
-    </p>
-  ) : null;
+  return null;
 }
 
 function TimelineDetails({
@@ -1706,7 +1700,7 @@ function MessageRow({
       data-timeline-kind="message"
     >
       {item.message.origin === "keiko" ? (
-        <KeikoNote message={item.message} t={t} />
+        <KeikoNote message={item.message} runId={item.runId} t={t} />
       ) : (
         <article className={styles.timelineBody} data-message-role={item.message.role}>
           {/* The agent's role is announced, not drawn above every step: repeated on each message
@@ -1759,14 +1753,25 @@ function SentFilesNote({
 // the reader opens it, and it is told apart by the message's own origin, never by its text.
 function KeikoNote({
   message,
+  runId,
   t,
 }: {
   readonly message: CodingSafeActivityMessage;
+  readonly runId: string;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const [opened, setOpened] = useRowOpened(`note\u0000${runId}\u0000${message.messageId}`);
+  // A note is listed in a search because its text matches, so it shows that text.
+  const searching = useContext(TranscriptQuery) !== "";
   return (
     <article className={styles.timelineBody} data-message-role="user" data-message-origin="keiko">
-      <details className={styles.cmpKeikoNote}>
+      <details
+        className={styles.cmpKeikoNote}
+        open={opened || searching}
+        onToggle={(event) => {
+          if (!searching) setOpened(event.currentTarget.open);
+        }}
+      >
         <summary className={styles.cmpActivitySummary}>
           <span>{t("codingWorkbench.activity.role.keiko")}</span>
           <DisclosureChevron />
@@ -1807,7 +1812,7 @@ function ModelReasoning({
   const { messageId } = message;
   // The texts belong to the shown run; an earlier run's row keeps its retained excerpt, settled.
   const own = texts.runId === runId;
-  const openKey = `${runId}\u0000${messageId}`;
+  const openKey = `reasoning\u0000${runId}\u0000${messageId}`;
   const shown = shownText(
     message.reasoning?.text ?? "",
     message.reasoning?.truncated === true,
@@ -1822,7 +1827,7 @@ function ModelReasoning({
     <details
       className={styles.cmpReasoning}
       aria-live="off"
-      open={texts.openReasoning.has(openKey)}
+      open={texts.openRows.has(openKey)}
       onToggle={onToggle}
     >
       <ReasoningSummary title={title} source={shown.source} t={t} />
@@ -1899,10 +1904,10 @@ function toggleReasoning(
   readMessageId: string | undefined,
 ): void {
   if (!open) {
-    texts.openReasoning.delete(openKey);
+    texts.openRows.delete(openKey);
     return;
   }
-  texts.openReasoning.add(openKey);
+  texts.openRows.add(openKey);
   if (readMessageId !== undefined) texts.readReasoning(readMessageId);
 }
 
@@ -2004,20 +2009,42 @@ function shownAnswer(
   );
 }
 
-function useAnswerFold(
-  source: string,
-  live: boolean,
-): {
+/**
+ * Whether the reader opened a row, remembered for the run: a row that leaves the rendered part of a
+ * long timeline and comes back is as the reader left it.
+ */
+function useRowOpened(key: string): readonly [boolean, (opened: boolean) => void] {
+  const { openRows } = useContext(ModelTextsContext);
+  const [opened, setOpened] = useState(() => openRows.has(key));
+  return [
+    opened,
+    (next): void => {
+      if (next) openRows.add(key);
+      else openRows.delete(key);
+      setOpened(next);
+    },
+  ];
+}
+
+interface AnswerFold {
   readonly source: string;
   readonly lineCount: number;
+  readonly foldable: boolean;
   readonly expanded: boolean;
   readonly setExpanded: (expanded: boolean) => void;
-} {
-  const [expanded, setExpanded] = useState(false);
+}
+
+function useAnswerFold(source: string, live: boolean, key: string): AnswerFold {
+  const [expanded, setExpanded] = useRowOpened(`answer\u0000${key}`);
+  // While the reader searches, only matching answers are listed, and the match can be anywhere in
+  // the text: a folded answer would be a result that does not show what was found.
+  const searching = useContext(TranscriptQuery) !== "";
   const lines = useMemo(() => (live ? [] : source.split(/\r?\n/u)), [live, source]);
+  const long = lines.length > 40;
   return {
-    source: lines.length > 40 && !expanded ? lines.slice(0, 24).join("\n") : source,
+    source: long && !expanded && !searching ? lines.slice(0, 24).join("\n") : source,
     lineCount: lines.length,
+    foldable: long && !searching,
     expanded,
     setExpanded,
   };
@@ -2041,7 +2068,11 @@ function AssistantAnswer({
   // 100 KB), but a long answer's deltas can arrive faster than it renders: the deferred source lets
   // React skip the stale ones and keep the window responsive, and always settles on the newest.
   const deferredSource = useDeferredValue(shown.source);
-  const fold = useAnswerFold(live ? deferredSource : shown.source, live);
+  const fold = useAnswerFold(
+    live ? deferredSource : shown.source,
+    live,
+    `${runId}\u0000${message.messageId}`,
+  );
   if (shown.state === "cut" && shown.source.trim() === "") return <MessageShedNote t={t} />;
   // SafeMarkdown defers code highlighting and list evidence while the answer streams. Once the
   // answer settles, those features are available and long answers can be expanded.
@@ -2063,19 +2094,32 @@ function AssistantAnswer({
         }
         richContent={CODING_WORKBENCH_RICH_CONTENT}
       />
-      {fold.lineCount > 40 ? <AnswerFoldControl fold={fold} runId={runId} t={t} /> : null}
+      {fold.foldable ? <AnswerFoldControl fold={fold} runId={runId} t={t} /> : null}
       <OutputLimitNote message={message} t={t} />
-      {live || shown.source.trim().length === 0 ? null : (
-        <div className={styles.cmpMessageActions}>
-          <WorkbenchAnswerCopyButton
-            text={shown.source}
-            partial={shown.state !== "whole"}
-            runId={runId}
-            t={t}
-          />
-        </div>
-      )}
+      {live ? null : <AnswerActions shown={shown} runId={runId} t={t} />}
     </>
+  );
+}
+
+function AnswerActions({
+  shown,
+  runId,
+  t,
+}: {
+  readonly shown: ShownAnswer;
+  readonly runId: string;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (shown.source.trim().length === 0) return null;
+  return (
+    <div className={styles.cmpMessageActions}>
+      <WorkbenchAnswerCopyButton
+        text={shown.source}
+        partial={shown.state !== "whole"}
+        runId={runId}
+        t={t}
+      />
+    </div>
   );
 }
 
@@ -2084,7 +2128,7 @@ function AnswerFoldControl({
   runId,
   t,
 }: {
-  readonly fold: ReturnType<typeof useAnswerFold>;
+  readonly fold: AnswerFold;
   readonly runId: string;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {

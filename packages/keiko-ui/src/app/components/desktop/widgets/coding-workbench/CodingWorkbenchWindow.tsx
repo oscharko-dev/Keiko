@@ -43,7 +43,7 @@ import {
   WorkbenchShortcuts,
   type FramePanel,
 } from "./CodingWorkbenchFrameActions";
-import { TranscriptFind, TranscriptQuery } from "./CodingWorkbenchTranscriptFind";
+import { TranscriptFind, TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import { useWorkbenchStopShortcut } from "./useWorkbenchStopShortcut";
 import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
@@ -301,7 +301,7 @@ import {
   runDockPhase,
   runPhase,
 } from "./codingWorkbenchRunFacts";
-import { useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
+import { eventsWithRestoredSettlement, useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
 import {
   offeredSavedCodingModel,
   rememberCodingModel,
@@ -1464,6 +1464,14 @@ function usePersistedDraftTask(
   }, [next, persistedTaskId, publish]);
 }
 
+function nothingDrafted(
+  text: string,
+  hasFiles: boolean,
+  persistence: ChatDraftPersistence | undefined,
+): boolean {
+  return text === "" && !hasFiles && reconciledDraft(persistence);
+}
+
 function reconciledDraft(persistence: ChatDraftPersistence | undefined): boolean {
   return (
     persistence === undefined ||
@@ -1630,7 +1638,7 @@ export function CodingWorkbenchWindow({
     [dismissRefusal, onLeftRun],
   );
   const [composerHasFiles, setComposerHasFiles] = useState(false);
-  const draftEmpty = draftIntent === "" && !composerHasFiles && reconciledDraft(draftPersistence);
+  const draftEmpty = nothingDrafted(draftIntent, composerHasFiles, draftPersistence);
   const selectedHistory = useCodingTaskSession({
     snapshot: runtimeState.run.value,
     active: activeRunState(runtimeState.run.value?.state),
@@ -2681,16 +2689,16 @@ function WorkbenchFrameBody({
   const transcriptNotice = pinnedAlert || actionNotice !== null ? null : alert;
   return (
     <div className={styles.body}>
-      {frame.panel === "find" ? (
-        <TranscriptFind
-          input={frame.searchInput}
-          value={frame.search}
-          onChange={frame.setSearch}
-          onClose={frame.closeFind}
-        />
-      ) : null}
-      {pinnedAlert ? <WorkbenchAlert notice={alert} /> : null}
-      <TranscriptQuery.Provider value={frame.search.trim().toLocaleLowerCase()}>
+      <TranscriptSearch search={frame.search}>
+        {frame.panel === "find" ? (
+          <TranscriptFind
+            input={frame.searchInput}
+            value={frame.search}
+            onChange={frame.setSearch}
+            onClose={frame.closeFind}
+          />
+        ) : null}
+        {pinnedAlert ? <WorkbenchAlert notice={alert} /> : null}
         <WorkbenchColumns
           {...columns}
           notices={
@@ -2710,7 +2718,7 @@ function WorkbenchFrameBody({
           onClosePanel={frame.close}
           onReviewChanges={onReviewChanges}
         />
-      </TranscriptQuery.Provider>
+      </TranscriptSearch>
     </div>
   );
 }
@@ -2799,6 +2807,26 @@ function WorkbenchHeader({
 
 const WorkbenchInfoIcon = Icons.info;
 
+// What the task menu can open now.
+function menuAvailability({
+  repositoryRoot,
+  runIsActive,
+  state,
+  history,
+}: WorkbenchHeaderMenuProps["columns"]): Parameters<typeof useWorkbenchMenuActions>[1] {
+  return {
+    bound: repositoryRoot !== null,
+    // The rows the viewer lists: a run restored after a reload has its settlement and no more. The
+    // setup view shows no conversation, so it has no viewer either.
+    hasEvents:
+      (repositoryRoot !== null || runIsActive) &&
+      eventsWithRestoredSettlement(state.events, state.run.value).length > 0,
+    hasTask: history.detail !== null,
+    canQueue:
+      state.run.value?.state === "running" && offeredCodingWorkbenchPromptInputs(state).delivery,
+  };
+}
+
 function WorkbenchHeaderMenu({
   columns,
   onChanges,
@@ -2806,13 +2834,7 @@ function WorkbenchHeaderMenu({
 }: WorkbenchHeaderMenuProps): ReactNode {
   const { repositoryRoot, runIsActive, runWorkspace, state, history, skills } = columns;
   const t = useCodingWorkbenchTranslate();
-  const menu = useWorkbenchMenuActions(openPanel, {
-    bound: repositoryRoot !== null,
-    hasEvents: state.events.length > 0,
-    hasTask: history.detail !== null,
-    canQueue:
-      state.run.value?.state === "running" && offeredCodingWorkbenchPromptInputs(state).delivery,
-  });
+  const menu = useWorkbenchMenuActions(openPanel, menuAvailability(columns));
   return (
     <SessionContextBar
       state={state}

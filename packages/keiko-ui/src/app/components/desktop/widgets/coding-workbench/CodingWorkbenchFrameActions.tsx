@@ -2,7 +2,10 @@
 
 import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ViewerDialog, VIEWER_SCROLL_REGION } from "../../modals/ViewerDialog";
-import type { AvailableCodingSafeActivityFeed } from "@oscharko-dev/keiko-contracts";
+import type {
+  AvailableCodingSafeActivityFeed,
+  CodingSafeActivityMessage,
+} from "@oscharko-dev/keiko-contracts";
 import { Icons } from "../../Icons";
 import type { ActionsMenuItem } from "../shared/ActionsMenu";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
@@ -148,7 +151,8 @@ export function useWorkbenchMenuActions(
 export function WorkbenchShortcuts({ onClose }: { readonly onClose: () => void }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const bindings = [
-    ["Enter", t("codingWorkbench.task.start")],
+    ["Enter", t("codingWorkbench.shortcuts.send")],
+    ["Ctrl / ⌘ + Enter", t("codingWorkbench.shortcuts.queue")],
     ["Shift + Enter", t("codingWorkbench.shortcuts.line")],
     ["Esc", t("codingWorkbench.controls.stop")],
     ["1–4", t("codingWorkbench.shortcuts.answer")],
@@ -181,24 +185,34 @@ export function WorkbenchCurrentRequest({
   readonly feed: AvailableCodingSafeActivityFeed | null;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const messages = feed?.turns.at(-1)?.messages;
-  const request =
-    messages?.find((message) => message.role === "user" && message.origin === undefined) ??
-    messages?.find((message) => message.role === "user");
+  const request = newestPersonRequest(feed);
   const text = request?.segments
     .map((segment) => segment.text)
     .join("")
     .trim();
-  if (!text) return null;
+  if (request === undefined || !text) return null;
+  const shortened = request.truncated || request.segments.some((segment) => segment.truncated);
   return (
-    <details key={request?.messageId} className={styles.cmpCurrentRequest}>
+    <details key={request.messageId} className={styles.cmpCurrentRequest}>
       <summary>
         <span className="sr-only">{t("codingWorkbench.currentRequest")}</span>
         <span className={styles.cmpRequestPreview}>{text}</span>
       </summary>
-      <p>{text}</p>
+      <p>
+        {text}
+        {shortened ? <span>… {t("codingWorkbench.activity.truncationMark")}</span> : null}
+      </p>
     </details>
   );
+}
+
+// Keiko continues an accepted request in turns of its own; the request stays the person's last one.
+function newestPersonRequest(
+  feed: AvailableCodingSafeActivityFeed | null,
+): CodingSafeActivityMessage | undefined {
+  return feed?.turns
+    .flatMap((turn) => turn.messages)
+    .findLast((message) => message.role === "user" && message.origin === undefined);
 }
 
 export function activateDecisionKey(event: KeyboardEvent<HTMLElement>): void {

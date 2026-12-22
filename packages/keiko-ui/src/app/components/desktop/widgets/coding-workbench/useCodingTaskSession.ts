@@ -1094,6 +1094,65 @@ function useSettledDraftOwner(
   return offScreen && !nothingHeld;
 }
 
+interface DraftOwnership {
+  readonly latest: { readonly current: SessionInput };
+  readonly shown: { readonly current: CodingHistoryDetail | null };
+  readonly left: { readonly current: CodingHistoryDetail | null };
+  readonly draftOwner: { current: string | undefined };
+  readonly slotTask: { readonly current: string | undefined };
+  readonly forgetDraftOwner: () => void;
+}
+
+/** Binds the draft to the task it was written for, before another task is read. */
+function claimDraft(ownership: DraftOwnership, id: string | undefined): void {
+  const { latest, shown, left, draftOwner, slotTask } = ownership;
+  const current = latest.current;
+  // A task already left behind took its draft with it; what was typed since is not its own.
+  const displayed = shown.current === left.current ? null : shown.current;
+  const owner = current.heldDraftTaskId ?? displayed?.task.id ?? slotTask.current;
+  if (draftOwner.current !== undefined || owner === undefined || owner === id) return;
+  draftOwner.current = owner;
+  current.onDraftHeld?.(owner);
+}
+
+function useSwitchTo(load: LoadTask, ownership: DraftOwnership): LoadTask {
+  const { latest, shown, left, draftOwner, slotTask, forgetDraftOwner } = ownership;
+  return useCallback<LoadTask>(
+    async (id, activate, followed) => {
+      claimDraft({ latest, shown, left, draftOwner, slotTask, forgetDraftOwner }, id);
+      const accept = (): void => {
+        const owner = draftOwner.current;
+        if (owner !== undefined && id !== owner) reportTaskLeft(latest.current);
+        forgetDraftOwner();
+      };
+      const outcome = await load(id, activate, followed, accept);
+      // A remembered task that was completed meanwhile leaves the scope without a task, like a scope
+      // that remembers none: the old task's draft goes with it. After a read that failed the draft
+      // stays held, and the session bar says how to go on.
+      if (followed === "refresh" && outcome === "refused" && draftOwner.current !== undefined)
+        accept();
+      return outcome;
+    },
+    [latest, shown, left, draftOwner, slotTask, forgetDraftOwner, load],
+  );
+}
+
+function useReleaseDraftOf(
+  latest: DraftOwnership["latest"],
+  draftOwner: DraftOwnership["draftOwner"],
+  forgetDraftOwner: () => void,
+): TaskSwitch["releaseDraftOf"] {
+  return useCallback(
+    (tasks): void => {
+      const owner = draftOwner.current ?? latest.current.heldDraftTaskId;
+      if (owner === undefined || !tasks.has(owner)) return;
+      forgetDraftOwner();
+      latest.current.onDraftHeld?.(undefined);
+    },
+    [draftOwner, forgetDraftOwner, latest],
+  );
+}
+
 /** Clear a carried draft only after a different task was read and its workspace accepted. */
 function useTaskSwitch(
   latest: { current: SessionInput },
@@ -1123,41 +1182,15 @@ function useTaskSwitch(
     },
     [forgetDraftOwner, latest],
   );
-  const { load } = controller;
-  const switchTo = useCallback<LoadTask>(
-    async (id, activate, followed) => {
-      const current = latest.current;
-      // A task already left behind took its draft with it; what was typed since is not its own.
-      const displayed = shown.current === left.current ? null : shown.current;
-      const owner = current.heldDraftTaskId ?? displayed?.task.id ?? slotTask.current;
-      if (draftOwner.current === undefined && owner !== undefined && owner !== id) {
-        draftOwner.current = owner;
-        current.onDraftHeld?.(owner);
-      }
-      const accept = (): void => {
-        const owner = draftOwner.current;
-        if (owner !== undefined && id !== owner) reportTaskLeft(latest.current);
-        forgetDraftOwner();
-      };
-      const outcome = await load(id, activate, followed, accept);
-      // A remembered task that was completed meanwhile leaves the scope without a task, like a scope
-      // that remembers none: the old task's draft goes with it. After a read that failed the draft
-      // stays held, and the session bar says how to go on.
-      if (followed === "refresh" && outcome === "refused" && draftOwner.current !== undefined)
-        accept();
-      return outcome;
-    },
-    [forgetDraftOwner, latest, load, slotTask],
-  );
-  const releaseDraftOf = useCallback(
-    (tasks: ReadonlySet<string | undefined>): void => {
-      const owner = draftOwner.current ?? latest.current.heldDraftTaskId;
-      if (owner === undefined || !tasks.has(owner)) return;
-      forgetDraftOwner();
-      latest.current.onDraftHeld?.(undefined);
-    },
-    [forgetDraftOwner, latest],
-  );
+  const switchTo = useSwitchTo(controller.load, {
+    latest,
+    shown,
+    left,
+    draftOwner,
+    slotTask,
+    forgetDraftOwner,
+  });
+  const releaseDraftOf = useReleaseDraftOf(latest, draftOwner, forgetDraftOwner);
   const syncScope = useCallback((): void => {
     if (draftOwner.current !== undefined || latest.current.waitingForDraft === true) return;
     if (shown.current === null) return;

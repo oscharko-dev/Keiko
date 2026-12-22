@@ -446,26 +446,7 @@ function ChangesLayout(props: ChangesLayoutProps): ReactNode {
       data-review={inReview}
       style={{ [CHANGES_SPLIT_PROPERTY]: `${String(split.share)}%` } as CSSProperties}
     >
-      {inReview ? (
-        <ViewerFileJump
-          key={`jump:${changes.selectedPath ?? ""}`}
-          files={changes.files}
-          activeIndex={changes.files.findIndex((file) => file.path === changes.selectedPath)}
-          className={styles.cmpReviewFileJump}
-          // The list with its title gives way to this picker when narrow, so a shortened list says
-          // so here as well.
-          label={
-            changes.totalFiles > changes.files.length
-              ? changedFilesText(changes.files.length, t, changes.totalFiles)
-              : t("codingWorkbench.changes.filePicker")
-          }
-          submitLabel={t("codingWorkbench.changes.goToFile")}
-          onJump={(index): void => {
-            const file = changes.files[index];
-            if (file !== undefined) selectPath(file.path);
-          }}
-        />
-      ) : null}
+      {inReview ? <ReviewFilePicker changes={changes} selectPath={selectPath} t={t} /> : null}
       <ChangedFileList
         changes={changes}
         t={t}
@@ -487,6 +468,35 @@ function ChangesLayout(props: ChangesLayoutProps): ReactNode {
         regionRef={diff}
       />
     </div>
+  );
+}
+
+function ReviewFilePicker({
+  changes,
+  selectPath,
+  t,
+}: Pick<ChangesLayoutProps, "changes" | "t"> & {
+  readonly selectPath: (path: string) => void;
+}): ReactNode {
+  return (
+    <ViewerFileJump
+      key={`jump:${changes.selectedPath ?? ""}`}
+      files={changes.files}
+      activeIndex={changes.files.findIndex((file) => file.path === changes.selectedPath)}
+      className={styles.cmpReviewFileJump}
+      // The list with its title gives way to this picker when narrow, so a shortened list says
+      // so here as well.
+      label={
+        changes.totalFiles > changes.files.length
+          ? changedFilesText(changes.files.length, t, changes.totalFiles)
+          : t("codingWorkbench.changes.filePicker")
+      }
+      submitLabel={t("codingWorkbench.changes.goToFile")}
+      onJump={(index): void => {
+        const file = changes.files[index];
+        if (file !== undefined) selectPath(file.path);
+      }}
+    />
   );
 }
 

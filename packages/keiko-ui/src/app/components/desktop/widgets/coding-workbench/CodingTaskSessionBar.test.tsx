@@ -16,6 +16,7 @@ import {
 } from "./CodingTaskSessionBar";
 import { CodingWorkbenchProgress } from "./CodingWorkbenchProgress";
 import type { ShownRun } from "./codingWorkbenchRestoredRun";
+import { TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import * as historyApi from "@/lib/coding-history-api";
 import * as inputApi from "@/lib/jira-human-input-api";
@@ -447,6 +448,22 @@ describe("CodingTaskTranscript", () => {
     expect(note?.querySelector("summary")).toHaveTextContent("Keiko");
     expect(note?.querySelector("details")).not.toHaveAttribute("open");
     expect(note?.querySelector("button")).toBeNull();
+  });
+
+  it("opens Keiko's note while a search lists it", () => {
+    const keiko: HistoryMessage = {
+      ...historyMessage("m-k", undefined, "Rerun the failed check."),
+      taskType: "keiko-continuation",
+    };
+    const searched = (search: string): ReactNode => (
+      <TranscriptSearch search={search}>
+        <CodingTaskTranscript session={sessionWith([keiko])} shownRun={undefined} />
+      </TranscriptSearch>
+    );
+    const view = render(searched("failed"));
+    expect(view.container.querySelector("details")).toHaveAttribute("open");
+    view.rerender(searched(""));
+    expect(view.container.querySelector("details")).not.toHaveAttribute("open");
   });
 
   it("shows nothing of a run whose feed carries the whole conversation, other runs excepted", () => {
