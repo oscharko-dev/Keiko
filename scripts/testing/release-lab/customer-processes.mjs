@@ -71,10 +71,18 @@ export class RunProcesses {
 
   /** `goneAt` is the first reading without any process of the run since the last one with some. */
   observe(table, at) {
-    const live = this.frozen ? descendants(table, this.live(table)) : this.belowServer(table);
+    const live = this.frozen ? descendants(table, this.parents(table)) : this.belowServer(table);
     for (const [key, entry] of live) if (!this.before.has(key)) this.known.set(key, entry);
     if (this.live(table).length > 0) this.goneAt = undefined;
     else if (this.known.size > 0) this.goneAt ??= at;
+  }
+
+  /** Known processes, also ended ones: a child can outlive the parent that just started it. */
+  parents(table) {
+    const holders = new Map(table.map((entry) => [entry.pid, identity(entry)]));
+    return [...this.known.values()].filter(
+      (entry) => (holders.get(entry.pid) ?? identity(entry)) === identity(entry),
+    );
   }
 
   freeze() {

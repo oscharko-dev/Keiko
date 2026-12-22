@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cleanupDefects, cleanupSummary, median } from "../testing/release-lab/cleanup-summary.mjs";
 import {
   descendants,
@@ -49,6 +49,20 @@ describe("processes of one run", () => {
     expect(run.goneAt).toBeUndefined();
   });
 
+  it("keeps a child that outlives a runtime ended before it was listed", () => {
+    const run = new RunProcesses(10, [server]);
+    run.observe([server, helper, runtime], 100);
+    run.freeze();
+    const child = entry(40, 30, "git.exe");
+    const tool = entry(50, 10, "taskkill.exe");
+    run.observe([server, child, tool], 200);
+    expect(run.live([server, child, tool])).toEqual([child]);
+    const stranger = entry(30, 1, "other.exe", "90");
+    const its = entry(60, 30, "other-child.exe", "95");
+    run.observe([server, stranger, its], 300);
+    expect(run.goneAt).toBe(300);
+  });
+
   it("does not take a reused process id for a leftover", () => {
     const run = new RunProcesses(10, [server]);
     run.observe([server, helper], 100);
@@ -60,9 +74,11 @@ describe("processes of one run", () => {
 describe("runtime age", () => {
   it("reads the local creation time Windows reports", () => {
     const at = Date.UTC(2026, 11, 22, 7, 0, 1);
-    const local = at - 1_000 - new Date(at).getTimezoneOffset() * 60_000;
-    const created = String((BigInt(local) + 62_135_596_800_000n) * 10_000n);
+    // 08:00:00 on the wall of a machine one hour ahead of UTC, as .NET counts it from year 1.
+    const created = String((BigInt(Date.UTC(2026, 11, 22, 8)) + 62_135_596_800_000n) * 10_000n);
+    const zone = vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-60);
     expect(livedMs({ created }, at)).toBe(1_000);
+    zone.mockRestore();
   });
 });
 

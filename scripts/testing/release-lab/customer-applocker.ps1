@@ -283,11 +283,11 @@ try {
         $refused = Find-Block 0 $began 'keiko-runtime-supervisor.exe' $sid $profilePath
         Write-Host "helper policy ${Helper}: refused by AppLocker $refused"
         if ($refused -ne ($Helper -eq 'blocked')) { throw 'AppLocker did not treat the supervisor as this case names it' }
-        if ($Helper -eq 'intercepted') {
-            $rows = @((Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json).rows)
-            $guarded = @($rows | Where-Object { $_.helperSeen -or $_.recorded -notcontains 'runtime.process-guard.unavailable' })
-            if ($guarded.Count -gt 0) { throw "$($guarded.Count) repetitions did not run without the helper" }
-        }
+        # And every single repetition has to have run with or without the helper, as its label says.
+        $rows = @((Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json).rows)
+        $unguarded = @($rows | Where-Object { @($_.recorded) -contains 'runtime.process-guard.unavailable' })
+        $expected = if ($Helper -eq 'allowed') { 0 } else { $rows.Count }
+        if ($unguarded.Count -ne $expected) { throw "$($unguarded.Count) of $($rows.Count) repetitions ran without the helper" }
         return
     }
     # The cases of each profile in customer-receipts.mjs; its test compares both lists.
