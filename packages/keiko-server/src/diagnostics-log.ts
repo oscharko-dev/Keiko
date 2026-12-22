@@ -824,6 +824,14 @@ function appendDiagnosticToActivityLog(record: ServerDiagnosticRecord): void {
 
 export const DEFAULT_SERVER_DIAGNOSTIC_SUMMARY = "server-operation-failed";
 
+const WORKBENCH_DIAGNOSTIC_SUMMARIES = [
+  WRITE_ROLLED_BACK_MESSAGE,
+  ROLLBACK_INCOMPLETE_MESSAGE,
+  // The Workbench uses the workspace package's contained descriptor. The closed error class
+  // distinguishes a known absence from an OS refusal without recording a path or process text.
+  "secure-read-contained",
+] as const;
+
 // Compatibility summaries are accepted only by exact match. Existing producers may still supply
 // the historical `redact` callback, but it receives only DEFAULT_SERVER_DIAGNOSTIC_SUMMARY; it is
 // never handed foreign error text. A callback that returns request/provider content therefore
@@ -841,8 +849,7 @@ export const DEFAULT_SERVER_DIAGNOSTIC_SUMMARY = "server-operation-failed";
 // `allowlistedSummary`, so a record whose `message` fails the runtime check does not leak — it
 // silently loses its summary on the log line instead of ever being echoed as-is.
 const SERVER_DIAGNOSTIC_SUMMARIES = [
-  WRITE_ROLLED_BACK_MESSAGE,
-  ROLLBACK_INCOMPLETE_MESSAGE,
+  ...WORKBENCH_DIAGNOSTIC_SUMMARIES,
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
   "jira-private-input-activity-log-failed",
   "jira-private-input-cleanup-failed",
@@ -950,9 +957,6 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   // One complete point-of-use verification of the secure-read helper ran (the unchanged helper is
   // otherwise served from its identity-bound verdict); the run it served is not known here.
   "secure-read-helper-verified",
-  // The Workbench uses the workspace package's contained descriptor. The closed error class
-  // distinguishes a known absence from an OS refusal without recording a path or process text.
-  "secure-read-contained",
   // The point-of-use verification of the secure-read helper threw instead of answering; the read is
   // refused, and the closed error class, Keiko frames and cause chain say why.
   "secure-read-helper-verification-failed",
