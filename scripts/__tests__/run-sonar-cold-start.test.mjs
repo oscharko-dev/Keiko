@@ -103,7 +103,7 @@ describe("the local Sonar runner's cold start", () => {
       runRunner(bin);
 
       const masks = readFileSync(join(bin, "masks"), "utf8").trim().split("\n");
-      expect(masks).not.toContain("0077");
+      expect(masks.filter((mask) => mask === "0077")).toEqual([]);
       expect(masks.length).toBeGreaterThan(0);
     },
   );
