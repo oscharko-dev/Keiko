@@ -5489,10 +5489,12 @@ export class CodingRuntimeOrchestrator {
     try {
       const root = store.readWindowsRoot?.(runId);
       if (!root) return "identity-missing";
-      const reconcile =
-        this.deps.reconcileWindowsRoot ??
-        (process.platform === "win32" ? reconcileInterruptedWindowsRoot : undefined);
-      return reconcile ? await reconcile(root) : "table-unavailable";
+      if (this.deps.reconcileWindowsRoot) return await this.deps.reconcileWindowsRoot(root);
+      if (process.platform !== "win32") return "table-unavailable";
+      return await reconcileInterruptedWindowsRoot(root, undefined, {
+        runId,
+        diagnostics: this.deps.diagnostics,
+      });
     } catch (error) {
       recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
       return "stop-unconfirmed";

@@ -31,7 +31,10 @@ import {
 } from "./nativeRuntimeProcessBackend.js";
 import { deferred } from "../_support.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
-import { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
+import {
+  reconcileInterruptedWindowsRoot,
+  WindowsJobObservation,
+} from "./windowsRuntimeReconciliation.js";
 import * as custody from "./windowsHelperCopyCustody.js";
 import {
   createRuntimeProcessSupervisor,
@@ -1777,6 +1780,45 @@ describe("an interrupted unguarded Windows root", () => {
     expect(releaseProcessTable).toHaveBeenCalled();
   });
 
+  it.each(["snapshot", "tree-stop", "job-capture"])(
+    "reports a failed Windows %s without claiming a cleanup receipt",
+    async (stage) => {
+      const record = vi.fn();
+      const context = { runId: "run-4931", diagnostics: { record } };
+      const rejected = (): Promise<never> => Promise.reject(new TypeError("private-process-body"));
+      const host = {
+        ...fakeHost([unrelated, entry]).host,
+        listProcesses:
+          stage === "tree-stop"
+            ? (): Promise<UnguardedProcessEntry[]> => Promise.resolve([unrelated, entry])
+            : rejected,
+        killTree: vi.fn(rejected),
+        releaseProcessTable: vi.fn(),
+      };
+      if (stage === "job-capture") {
+        const helper = Object.assign(new FakeHelper(), { pid });
+        const observation = new WindowsJobObservation(helper, host, context);
+        observation.launched();
+        helper.emit("exit", 1);
+        await expect(observation.absent()).resolves.toBe(false);
+      } else {
+        await expect(reconcileInterruptedWindowsRoot(root, host, context)).resolves.toBe(
+          stage === "tree-stop" ? "stop-unconfirmed" : "table-unavailable",
+        );
+      }
+      expect(host.killTree).toHaveBeenCalledTimes(stage === "tree-stop" ? 1 : 0);
+      expect(host.releaseProcessTable).toHaveBeenCalledOnce();
+      expect(record).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          correlationId: "run-4931",
+          source: `coding-runtime.windows-${stage}`,
+          errorClass: "TypeError",
+        }),
+      );
+      expect(JSON.stringify(record.mock.calls)).not.toContain("private-process-body");
+    },
+  );
+
   it.each(["gone", "root alive", "child alive", "unknown", "no boot"] as const)(
     "rechecks the observed family after one matched tree stop (%s)",
     async (scenario) => {
@@ -2412,6 +2454,45 @@ describe("the production Windows process table", () => {
       await expect(host.listProcesses(true)).resolves.toBeUndefined();
       expect(child.kill).toHaveBeenCalledOnce();
       expect(createProcess).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["throw", "event", "deferred", "both"])(
+    "reports a refused reader stop (%s) and keeps its handle until close",
+    async (failure) => {
+      const record = vi.fn();
+      const child = new ProcessTableChild(() => {
+        child.stderr.write("diagnostic");
+      }, null);
+      child.kill.mockImplementation(() => {
+        const error = new TypeError("private-reader-body");
+        if (failure === "deferred") {
+          queueMicrotask(() => child.emit("error", error));
+          return false;
+        }
+        if (failure !== "throw") child.emit("error", error);
+        if (failure !== "event") throw error;
+        return false;
+      });
+      createProcess.mockReturnValue(child);
+      const host = windowsUnguardedProcessHost(false, {
+        runId: "run-4931",
+        diagnostics: { record },
+      });
+      await expect(host.listProcesses()).resolves.toBeUndefined();
+      host.releaseProcessTable?.();
+      await expect(host.listProcesses()).resolves.toBeUndefined();
+      expect(createProcess).toHaveBeenCalledOnce();
+      expect(child.stdout.destroyed && child.stderr.destroyed).toBe(true);
+      child.emit("close", null);
+      expect(record).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          correlationId: "run-4931",
+          source: "coding-runtime.windows-reader-stop",
+          errorClass: "TypeError",
+        }),
+      );
+      expect(JSON.stringify(record.mock.calls)).not.toContain("private-reader-body");
     },
   );
 

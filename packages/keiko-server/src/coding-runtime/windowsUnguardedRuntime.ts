@@ -1,3 +1,4 @@
+import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
 import type { HelperUnavailable } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 // #4931 (ADR-0043 D21): corporate application control (AppLocker, WDAC, third-party allowlisting)
@@ -648,8 +649,13 @@ function startProcessTableReader(withBoot: boolean): ChildProcessWithoutNullStre
 }
 
 /** Production host: Node child processes, `taskkill`, and the CIM process table. */
-export function windowsUnguardedProcessHost(includeBootTime = false): UnguardedProcessHost {
-  let reader = new WindowsProcessTable(startProcessTableReader, includeBootTime);
+export function windowsUnguardedProcessHost(
+  includeBootTime = false,
+  context?: RuntimeCleanupContext,
+): UnguardedProcessHost {
+  const createReader = (): WindowsProcessTable =>
+    new WindowsProcessTable(startProcessTableReader, includeBootTime, context);
+  let reader = createReader();
   let policyOnly: boolean | undefined;
   return {
     startProcess: (executable, args, options): UnguardedChildProcess =>
@@ -669,8 +675,7 @@ export function windowsUnguardedProcessHost(includeBootTime = false): UnguardedP
         resolve();
       }),
     listProcesses: async (final = false): Promise<readonly UnguardedProcessEntry[] | undefined> => {
-      if (reader.replaceable)
-        reader = new WindowsProcessTable(startProcessTableReader, includeBootTime);
+      if (reader.replaceable) reader = createReader();
       const current = reader;
       try {
         return await current.read(final);

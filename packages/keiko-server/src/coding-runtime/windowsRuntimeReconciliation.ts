@@ -12,6 +12,10 @@ import {
   type UnguardedProcessHost,
 } from "./windowsUnguardedRuntime.js";
 import { decimalFileTime } from "./windowsProcessTable.js";
+import {
+  reportRuntimeCleanupFailure,
+  type RuntimeCleanupContext,
+} from "./codingRuntimeReapEvidence.js";
 
 export type { InterruptedWindowsRoot };
 
@@ -35,14 +39,17 @@ interface RootSnapshot {
   readonly bootTime: string | undefined;
 }
 
-async function interruptedSnapshot(host: RecoveryHost): Promise<RootSnapshot | undefined> {
+async function interruptedSnapshot(
+  host: RecoveryHost,
+  context: RuntimeCleanupContext | undefined,
+): Promise<RootSnapshot | undefined> {
   try {
     // Each decision uses a complete frame and a clean reader exit.
     const rows = await host.listProcesses(true);
     if (!rows?.length) return undefined;
     return { rows, bootTime: host.readBootTime?.() };
-  } catch {
-    // The caller records the unavailable table without publishing process or reader details.
+  } catch (error) {
+    reportRuntimeCleanupFailure(context, "windows-snapshot", error);
     return undefined;
   } finally {
     host.releaseProcessTable?.();
@@ -97,18 +104,21 @@ function observedFamily(
 /** One startup attempt. A later PID check cannot make Windows tree termination atomic. */
 export async function reconcileInterruptedWindowsRoot(
   root: InterruptedWindowsRoot,
-  host: RecoveryHost = windowsUnguardedProcessHost(true),
+  suppliedHost?: RecoveryHost,
+  context?: RuntimeCleanupContext,
 ): Promise<WindowsRootReconciliation> {
-  const before = await interruptedSnapshot(host);
+  const host = suppliedHost ?? windowsUnguardedProcessHost(true, context);
+  const before = await interruptedSnapshot(host, context);
   if (!before) return "table-unavailable";
   const family = matchInterruptedRoot(root, before);
   if (typeof family === "string") return family;
   try {
     await host.killTree(root.pid);
-  } catch {
+  } catch (error) {
+    reportRuntimeCleanupFailure(context, "windows-tree-stop", error);
     return "stop-unconfirmed";
   }
-  const after = await interruptedSnapshot(host);
+  const after = await interruptedSnapshot(host, context);
   if (!after) return "stop-unconfirmed";
   const remains = after.rows.some(
     (row) => family.get(row.pid) === row.createdAt || family.has(row.parentPid),
@@ -192,6 +202,7 @@ export class WindowsJobObservation {
   public constructor(
     private readonly child: NativeRuntimeHelperProcess,
     private readonly host: UnguardedProcessHost,
+    private readonly context?: RuntimeCleanupContext,
   ) {
     child.onExit(() => {
       this.exited = true;
@@ -208,8 +219,9 @@ export class WindowsJobObservation {
     let rows: readonly UnguardedProcessEntry[] | undefined;
     try {
       rows = await this.host.listProcesses(true);
-    } catch {
+    } catch (error) {
       // No observed identities means the original job still needs a native receipt.
+      reportRuntimeCleanupFailure(this.context, "windows-job-capture", error);
       return;
     } finally {
       this.host.releaseProcessTable?.();

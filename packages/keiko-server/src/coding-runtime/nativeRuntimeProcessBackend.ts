@@ -303,7 +303,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         ...paths,
         onRootIdentity: admission.onWindowsRoot,
       },
-      this.options.unguardedProcessHost ?? windowsUnguardedProcessHost(true),
+      this.options.unguardedProcessHost ??
+        windowsUnguardedProcessHost(true, { runId: request.runId }),
       this.options.activityLog,
     );
   }
@@ -531,7 +532,8 @@ function spawnWindowsGateway(
   const { recoveryHandle, runId } = request;
   const observation = new WindowsJobObservation(
     child,
-    options.unguardedProcessHost ?? windowsUnguardedProcessHost(),
+    options.unguardedProcessHost ?? windowsUnguardedProcessHost(false, { runId }),
+    { runId },
   );
   const tree = new NativeRuntimeTree(recoveryHandle, child, "win32", {
     launched: (): void => {

@@ -1,5 +1,9 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { HelperNotCreated } from "./nativeChildCreation.js";
+import {
+  reportRuntimeCleanupFailure,
+  type RuntimeCleanupContext,
+} from "./codingRuntimeReapEvidence.js";
 
 export interface UnguardedProcessEntry {
   readonly pid: number;
@@ -173,6 +177,7 @@ export class WindowsProcessTable {
   public constructor(
     private readonly startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams,
     private readonly includeBootTime: boolean,
+    private readonly context?: RuntimeCleanupContext,
   ) {}
 
   public get bootTime(): string | undefined {
@@ -331,12 +336,20 @@ export class WindowsProcessTable {
     const child = this.child;
     if (!child) return;
     child.stdin.destroy();
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // Unblock a writer if signalling failed. Keep the handle until process close.
+    // A signal error can be thrown or emitted. Unblock the writer once and wait for close.
+    let reported = false;
+    const reportReaderStopFailure = (error: unknown): void => {
+      if (reported || this.child !== child) return;
+      reported = true;
       child.stdout.destroy();
       child.stderr.destroy();
+      reportRuntimeCleanupFailure(this.context, "windows-reader-stop", error);
+    };
+    child.once("error", reportReaderStopFailure);
+    try {
+      child.kill("SIGKILL");
+    } catch (error) {
+      reportReaderStopFailure(error);
     }
   }
 }
