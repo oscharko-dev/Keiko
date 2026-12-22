@@ -22,7 +22,7 @@ import { CODING_TASK, codingTaskPlan, codingTaskVerdict } from "./customer-codin
 import { withMemoryPressure } from "./customer-memory.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
-const RUNS = "/api/coding-workbench/runtime/runs";
+export const RUNS = "/api/coding-workbench/runtime/runs";
 const RUN_BUDGET_MS = 180_000;
 
 export async function until(observe, durationMs, failure) {
@@ -71,7 +71,7 @@ function admitted(result) {
   return snapshot;
 }
 
-async function observeRun(session, runId) {
+export async function observeRun(session, runId) {
   const result = await session.request("GET", `${RUNS}/${runId}`);
   const snapshot = result.json.snapshot ?? result.json;
   if (result.status !== 200 || snapshot.runId !== runId) {
@@ -104,7 +104,7 @@ function runLine(context, runId, op, fields) {
   );
 }
 
-async function prepareWorkbench(context) {
+export async function prepareWorkbench(context) {
   const session = await pairCustomerProduct(context);
   await activateCustomerModel(session);
   await selectRepository(session, context.repository);
@@ -113,8 +113,13 @@ async function prepareWorkbench(context) {
 
 const SIMPLE_TASK = "Reply briefly without using a tool or changing any file.";
 
+/** The raw answer, for a caller that measures when the window accepts a message again. */
+export function requestSimpleRun(session, repository) {
+  return startWorkbench(session, repository, SIMPLE_TASK);
+}
+
 export async function startSimpleRun(session, repository) {
-  return admitted(await startWorkbench(session, repository, SIMPLE_TASK));
+  return admitted(await requestSimpleRun(session, repository));
 }
 
 export async function qualifyWorkbenchBoundary(context) {

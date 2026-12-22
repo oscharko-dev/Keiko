@@ -38,6 +38,7 @@ on:
           - pod-turns
           - workbench-memory
           - update
+          - cleanup
         default: all
       customer_candidate:
         description: "With calibrate_customer_environment: qualify this unreleased commit instead of the published controls"
@@ -375,7 +376,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_candidate == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'cleanup' && inputs.customer_candidate == ''
     permissions:
       actions: read
       contents: read
@@ -442,6 +443,7 @@ jobs:
   customer-candidate:
     name: Customer environment candidate
     needs: stage-customer-candidate
+    if: inputs.customer_profile != 'cleanup'
     permissions:
       actions: read
       contents: read
@@ -453,6 +455,71 @@ jobs:
       candidate_version: ${{ needs.stage-customer-candidate.outputs.version }}
       staged_root_artifact_id: ${{ needs.stage-customer-candidate.outputs.artifact-id }}
       staged_root_sha256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
+
+  measure-cleanup:
+    # A measurement, not a gate: how long a run's processes and its window need after the run ended,
+    # was stopped or lost its helper process, with that helper allowed and refused by AppLocker.
+    name: Measure the cleanup on Windows (${{ matrix.helper }}, ${{ matrix.case }})
+    needs: stage-customer-candidate
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
+    runs-on: windows-2025
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        helper: [allowed, blocked]
+        case: [finished, stopped, killed]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Build the lab API client
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+      - name: Download the unreleased npm root tarball
+        if: inputs.customer_candidate != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.stage-customer-candidate.outputs.artifact-id }}
+          path: ${{ runner.temp }}/customer-release
+          merge-multiple: true
+      - name: Restore stock Windows sandbox prerequisites
+        shell: pwsh
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Measure the cleanup as a standard account under AppLocker
+        shell: powershell
+        env:
+          CLEANUP_CASE: ${{ matrix.case }}
+          HELPER_POLICY: ${{ matrix.helper }}
+          CANDIDATE_SHA256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
+        run: |
+          $params = @{
+            OutputPath = (Join-Path $env:RUNNER_TEMP 'cleanup.json')
+            Cleanup = $env:CLEANUP_CASE; Helper = $env:HELPER_POLICY
+          }
+          if ($env:CANDIDATE_SHA256) {
+            $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
+            $params.Sha256 = $env:CANDIDATE_SHA256
+          }
+          ./scripts/testing/release-lab/customer-applocker.ps1 @params
+      - name: Retain the measured times
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: customer-cleanup-${{ github.run_attempt }}-${{ matrix.helper }}-${{ matrix.case }}
+          path: ${{ runner.temp }}/cleanup.json
+          if-no-files-found: error
+          retention-days: 7
 
   measure-update:
     # A measurement, not a gate: how a published release a standard account installed globally gets

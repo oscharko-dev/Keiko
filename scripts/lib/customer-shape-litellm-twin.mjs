@@ -350,6 +350,9 @@ async function handleTwinChat(request, response, requests, behavior) {
       ),
     };
     requests.push(observed);
+    response.once("finish", () => {
+      observed.answeredAt = Date.now();
+    });
     if (rejectsStreaming(body, behavior)) {
       sendJson(response, { error: streamRejection(behavior) }, 400);
       return;

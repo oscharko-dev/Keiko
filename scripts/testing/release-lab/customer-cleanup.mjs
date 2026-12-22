@@ -1,0 +1,292 @@
+// How long an installed Windows Workbench needs to clean up after a run (#4931): from the event
+// until no process of the run is left and the window accepts the next message. A measurement, not a
+// gate; it needs the disposable Windows account of customer-applocker.ps1.
+//
+//   node customer-cleanup.mjs finished|stopped|killed REPETITIONS OUTPUT npm VERSION
+//   node customer-cleanup.mjs finished|stopped|killed REPETITIONS OUTPUT tarball PATH SHA256
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { activityLogLines, assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
+import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
+import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
+import { cleanupSummary } from "./cleanup-summary.mjs";
+import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
+import { setupProduct } from "./customer-product.mjs";
+import {
+  observeRun,
+  prepareWorkbench,
+  requestSimpleRun,
+  RUNS,
+  until,
+} from "./customer-workbench.mjs";
+import { prepareArtifact } from "./prepare-artifact.mjs";
+
+const HELPER = "keiko-runtime-supervisor.exe";
+const RUNTIME = "opencode.exe";
+const CASES = new Set(["finished", "stopped", "killed"]);
+const CLEANUP_BUDGET_MS = 120_000;
+const LONG_ANSWER_MS = 30_000;
+
+/** Resolves with the elapsed time, or undefined when the budget ends first. */
+async function elapsedUntil(from, observe) {
+  while (Date.now() - from < CLEANUP_BUDGET_MS) {
+    const at = await observe();
+    if (at !== undefined) return Math.max(0, at - from);
+    await sleep(100);
+  }
+  return undefined;
+}
+
+function snapshotOf(result) {
+  return result.json.snapshot ?? result.json;
+}
+
+/** One paired window whose runs are followed through the live process table. */
+class CleanupLab {
+  constructor(context, session, name) {
+    this.context = context;
+    this.session = session;
+    this.name = name;
+    this.table = [];
+    this.tableAt = 0;
+    this.pid = Number(readFileSync(join(context.stateDir, "ui.pid"), "utf8").split(/\r?\n/u)[0]);
+  }
+
+  /** A reading without the server itself is a failed query, never an empty machine. */
+  read(table, at) {
+    if (!table.some(({ pid }) => pid === this.pid)) return;
+    this.table = table;
+    this.tableAt = at;
+    // From its last answer on, a finishing run starts nothing; the server's own tools are not its.
+    if (this.name === "finished" && this.answers().length > 0) this.processes?.freeze();
+    this.processes?.observe(table, at);
+  }
+
+  /** When the model finished each delayed answer of the current run. */
+  answers() {
+    return this.context.twin.requests
+      .slice(this.from)
+      .filter(({ delayed, answeredAt }) => delayed && answeredAt !== undefined)
+      .map(({ answeredAt }) => answeredAt);
+  }
+
+  async repetition() {
+    const { twin } = this.context;
+    twin.delayAcceptedStreamingBy(this.name === "finished" ? 1_500 : LONG_ANSWER_MS);
+    this.from = twin.requests.length;
+    this.runId = undefined;
+    this.processes = new RunProcesses(this.pid, this.table);
+    const started = await requestSimpleRun(this.session, this.context.repository);
+    if (started.status >= 300) throw new Error(`a repetition was refused (${started.status})`);
+    const { runId } = snapshotOf(started);
+    this.runId = runId;
+    const reachedEvent = await this.activeTurn(runId);
+    const helperSeen = this.processes.named(this.table, HELPER) !== undefined;
+    const event = reachedEvent ? await this.event(runId) : { at: Date.now() };
+    this.processes.freeze();
+    return { runId, reachedEvent, helperSeen, ...(await this.cleanup(runId, event)) };
+  }
+
+  /** The model is answering and the run's own processes were seen; false when the run ended first. */
+  async activeTurn(runId) {
+    let ended = false;
+    await until(
+      async () => {
+        const { state } = await observeRun(this.session, runId);
+        ended = TERMINAL_STATES.includes(state);
+        const answering = this.context.twin.requests
+          .slice(this.from)
+          .some(({ delayed }) => delayed);
+        return ended || (answering && this.processes.live(this.table).length > 0);
+      },
+      90_000,
+      "the run neither ended nor reached its model",
+    );
+    return !ended;
+  }
+
+  async event(runId) {
+    if (this.name === "finished") return this.finished(runId);
+    if (this.name === "stopped") {
+      const at = Date.now();
+      const answer = this.session.request("POST", `${RUNS}/${runId}/stop`, { requestId: runId });
+      return { at, answer };
+    }
+    // Without the helper the runtime itself is the process whose loss the product has to notice.
+    const victim =
+      this.processes.named(this.table, HELPER) ?? this.processes.named(this.table, RUNTIME);
+    if (victim === undefined) throw new Error("the run has no process to end");
+    const at = Date.now();
+    process.kill(victim.pid, "SIGKILL");
+    return { at, killed: victim.name };
+  }
+
+  async finished(runId) {
+    await until(
+      async () => TERMINAL_STATES.includes((await observeRun(this.session, runId)).state),
+      CLEANUP_BUDGET_MS,
+      "the run did not end after its last answer",
+    );
+    const answers = this.answers();
+    if (answers.length === 0) throw new Error("the run ended without its model's answer");
+    return { at: Math.max(...answers) };
+  }
+
+  async cleanup(runId, { at, answer, killed }) {
+    const { processes } = this;
+    const gone = elapsedUntil(at, () => processes.goneAt).then((processesGoneMs) => ({
+      processesGoneMs,
+      left: processes.live(this.table).map(({ name }) => name),
+    }));
+    const [ended, next, stop] = await Promise.all([gone, this.accepted(runId, at), answer]);
+    if (stop !== undefined && stop.status >= 300) throw new Error(`Stop answered ${stop.status}`);
+    if (next.probe !== undefined) await this.settle(next.probe);
+    return { killed, ...ended, ...next, probe: undefined };
+  }
+
+  /** A person can send again once the run has ended; an unproven end first has to be confirmed. */
+  async accepted(runId, at) {
+    let state;
+    let unproven = false;
+    let probe;
+    this.context.twin.delayAcceptedStreamingBy(0);
+    const acceptsMessageMs = await elapsedUntil(at, async () => {
+      if (!TERMINAL_STATES.includes(state)) {
+        ({ state } = await observeRun(this.session, runId));
+        if (!TERMINAL_STATES.includes(state)) return undefined;
+      }
+      if (state === "recovery-required" && !unproven) {
+        unproven = true;
+        await this.acknowledge(runId);
+      }
+      const next = await requestSimpleRun(this.session, this.context.repository);
+      if (next.status >= 300) return undefined;
+      probe = snapshotOf(next).runId;
+      return Date.now();
+    });
+    return { state, unproven, acceptsMessageMs, probe };
+  }
+
+  acknowledge(runId) {
+    const body = { requestId: runId, acknowledged: true };
+    return this.session.request("POST", `${RUNS}/${runId}/recovery-ack`, body);
+  }
+
+  /** After a broken repetition: no run of it may still hold the window. */
+  async release() {
+    if (this.runId === undefined) return;
+    const { state } = await observeRun(this.session, this.runId);
+    if (!TERMINAL_STATES.includes(state)) {
+      await this.session.request("POST", `${RUNS}/${this.runId}/stop`, { requestId: this.runId });
+    }
+    await this.settle(this.runId);
+  }
+
+  /** The message that proved the window free is a run of its own; it must be over before the next. */
+  async settle(runId) {
+    await until(
+      async () => {
+        const { state } = await observeRun(this.session, runId);
+        if (state === "recovery-required") await this.acknowledge(runId);
+        return TERMINAL_STATES.includes(state);
+      },
+      CLEANUP_BUDGET_MS,
+      "the message after the cleanup never ended",
+    );
+    await sleep(2_000);
+  }
+}
+
+const PROOF_OPS = new Set([
+  "runtime.confinement.spawned",
+  "runtime.confinement.failed",
+  "runtime.confinement.tree-reaped",
+  "runtime.process-guard.unavailable",
+  "runtime.process-guard.unguarded-reap",
+]);
+
+/** What the product itself recorded about the run's processes: operation names and closed words. */
+function recorded(lines, runId) {
+  return lines
+    .filter(({ op, correlationId }) => correlationId === runId && PROOF_OPS.has(op))
+    .map((line) => [line.op, line.outcome ?? line.extra?.outcome].filter(Boolean).join("="));
+}
+
+function installation(root, [kind, source, sha256]) {
+  const out = join(root, "consumer");
+  if (kind === "npm") return prepareArtifact({ out, from: "npm", source });
+  if (kind !== "tarball") throw new Error("the package comes from npm or a tarball");
+  assertNpmReleaseTarball(source, sha256);
+  return prepareArtifact({ out, from: "tarball", source, sha256 });
+}
+
+/** Every repetition is written at once, so a later failure costs no result. */
+async function repeat(lab, repetitions, record) {
+  for (let index = 0; index < repetitions; index += 1) {
+    try {
+      record(await lab.repetition());
+    } catch (error) {
+      record({ runId: lab.runId, error: error.message.slice(0, 200) });
+      await lab.release();
+    }
+  }
+}
+
+function recorder(output, context, artifact, name) {
+  const rows = [];
+  return (row) => {
+    rows.push(row);
+    process.stdout.write(`${JSON.stringify(row)}\n`);
+    const lines = activityLogLines(context.stateDir);
+    const complete = rows.map((entry) => ({ ...entry, recorded: recorded(lines, entry.runId) }));
+    const { productVersion: version, tarballSha256 } = artifact;
+    const summary = cleanupSummary(complete);
+    const result = { case: name, version, tarballSha256, summary, rows: complete };
+    writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`);
+    return summary;
+  };
+}
+
+async function measure(name, repetitions, output, source) {
+  const root = mkdtempSync(join(realpathSync(homedir()), "keiko-cleanup-lab-"));
+  let context;
+  let watcher;
+  const twin = await startCustomerShapeLiteLlmTwin();
+  try {
+    const artifact = installation(root, source);
+    context = await setupProduct(root, "windows-application-control", artifact, twin);
+    context.start();
+    const lab = new CleanupLab(context, await prepareWorkbench(context), name);
+    const watched = Promise.withResolvers();
+    watched.promise.catch(() => undefined); // Reported by the race below, if it is reached.
+    watcher = watchProcesses(
+      (table, at) => lab.read(table, at),
+      () => watched.reject(new Error("the process watcher ended")),
+    );
+    await until(() => lab.tableAt > 0, 30_000, "the process table stayed unreadable");
+    let summary;
+    const record = recorder(output, context, artifact, name);
+    const all = repeat(lab, repetitions, (row) => {
+      summary = record(row);
+    });
+    await Promise.race([all, watched.promise]);
+    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+    if (summary.broken > 0) throw new Error(`${summary.broken} repetitions broke`);
+  } finally {
+    watcher?.close();
+    try {
+      context?.stop();
+    } finally {
+      await twin.close();
+      rmSync(root, { force: true, recursive: true, maxRetries: 3 });
+    }
+  }
+}
+
+const [name, repetitions, output, ...source] = process.argv.slice(2);
+if (process.platform !== "win32" || !CASES.has(name) || !/^[1-9]\d?$/u.test(repetitions)) {
+  throw new Error("usage: customer-cleanup.mjs finished|stopped|killed REPETITIONS OUTPUT SOURCE");
+}
+await measure(name, Number(repetitions), output, source);

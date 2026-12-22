@@ -1,22 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { platformRuntimePackageName } from "../../release-workspace-policy.mjs";
 import { activityLogLines, assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
-import {
-  startCustomerShapeLiteLlmTwin,
-  writeCustomerShapeGatewayConfig,
-} from "../../lib/customer-shape-litellm-twin.mjs";
-import {
-  createRepository,
-  lifecycle,
-  reservePort,
-} from "../qualify-coding-workbench-customer-shape.mjs";
+import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { prepareArtifact } from "./prepare-artifact.mjs";
-import { addCodingProject } from "./customer-coding-task.mjs";
+import { setupProduct } from "./customer-product.mjs";
 import { archiveVersion, PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
 import {
@@ -67,41 +58,6 @@ function assertNoMacProcessSupervisor(artifact) {
       "the macOS case needs the installed runtime without a Keiko process supervisor",
     );
   }
-}
-
-async function setupProduct(root, profile, artifact, twin) {
-  const stateDir = join(root, "state");
-  const config = join(root, "gateway.json");
-  const repository = join(root, "project");
-  const port = await reservePort();
-  const pairingSecret = randomBytes(32).toString("hex");
-  writeCustomerShapeGatewayConfig(config, twin.baseUrl, {
-    pod: profile === "pod-turns",
-    recovery: profile === "workbench-recovery",
-  });
-  createRepository(repository, "https://code.example.invalid/team/synthetic.git");
-  if (profile === "windows-application-control") addCodingProject(repository);
-  const cli = lifecycle(artifact.installDir, stateDir, port, config, pairingSecret, {
-    npmRuntime: true,
-  });
-  let running = false;
-  return {
-    profile,
-    stateDir,
-    repository,
-    pairingSecret,
-    twin,
-    port,
-    start() {
-      running = true;
-      cli("start");
-    },
-    stop() {
-      if (!running) return;
-      cli("stop");
-      running = false;
-    },
-  };
 }
 
 async function exercise(root, profile, artifact) {

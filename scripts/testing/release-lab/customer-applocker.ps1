@@ -1,8 +1,16 @@
-param([Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256)
+param(
+    [Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256,
+    # A measurement instead of the gate's cases: how long the cleanup of a run takes. Only it may
+    # allow the supervisor, by the hash of exactly that file.
+    [ValidateSet('finished', 'stopped', 'killed')][string]$Cleanup,
+    [ValidateSet('blocked', 'allowed')][string]$Helper = 'blocked',
+    [string]$Version = '1.7.2', [int]$Repetitions = 10
+)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
+if ($Helper -eq 'allowed' -and !$Cleanup) { throw 'The gate never allows the supervisor' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
@@ -60,7 +68,36 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     throw "Windows did not attest a matching AppLocker block for case $Case"
 }
 
-function New-ExePolicy([string]$Sid, [string]$RunnerSid) {
+function Get-HelperHashRule([string]$Account) {
+    # The runtime package the tested release selects holds the file; the rule allows only its hash.
+    $download = New-Item -ItemType Directory -Path (Join-Path $labRoot 'helper')
+    $package = '@oscharko-dev/keiko-coding-runtime-win32-x64'
+    Push-Location $download.FullName
+    try {
+        if ($Archive) {
+            Copy-Item -LiteralPath $Archive -Destination 'root.tgz'
+            & "$env:SystemRoot\System32\tar.exe" -xzf root.tgz package/package.json
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read the staged archive' }
+            $selected = (Get-Content package\package.json -Raw | ConvertFrom-Json).optionalDependencies.$package
+        } else {
+            $selected = (& npm.cmd view "@oscharko-dev/keiko@$Version" optionalDependencies --json | Out-String | ConvertFrom-Json).$package
+        }
+        if ($selected -notmatch '^\d+\.\d+\.\d+$') { throw 'The release selects no exact Windows runtime' }
+        & npm.cmd pack "$package@$selected" --silent | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not download the Windows runtime package' }
+        & "$env:SystemRoot\System32\tar.exe" -xzf (Get-ChildItem 'oscharko-dev-*.tgz').Name
+        if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the Windows runtime package' }
+        $file = @(Get-ChildItem -Recurse -Filter 'keiko-runtime-supervisor.exe')
+        if ($file.Count -ne 1) { throw 'Expected one process supervisor in the runtime package' }
+        $rules = [xml](Get-AppLockerFileInformation -Path $file[0].FullName |
+            New-AppLockerPolicy -RuleType Hash -User $Account -Xml)
+        $rule = @($rules.AppLockerPolicy.RuleCollection.FileHashRule)
+        if ($rule.Count -ne 1) { throw 'Expected one hash rule for the process supervisor' }
+        return $rule[0].OuterXml
+    } finally { Pop-Location }
+}
+
+function New-ExePolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule) {
     # The runner can provision the fixture. The test account never receives a user-path allow rule.
     $allow = @(
         @('Trusted Windows path', 'S-1-1-0', '%WINDIR%\*'),
@@ -76,7 +113,7 @@ function New-ExePolicy([string]$Sid, [string]$RunnerSid) {
     $signed = '<FilePublisherRule Id="{0}" Name="Signed executables" Description="" UserOrGroupSid="{1}" Action="Allow"><Conditions><FilePublisherCondition PublisherName="*" ProductName="*" BinaryName="*"><BinaryVersionRange LowSection="*" HighSection="*" /></FilePublisherCondition></Conditions></FilePublisherRule>'
     $rules += $signed -f [guid]::NewGuid(), $Sid
     return '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled">' +
-        ($rules -join '') + '</RuleCollection></AppLockerPolicy>'
+        ($rules -join '') + $HelperRule + '</RuleCollection></AppLockerPolicy>'
 }
 
 function Wait-EffectiveExePolicy {
@@ -152,6 +189,7 @@ function Install-LabPrerequisites([string]$Sid) {
         UserSid = $Sid; Canary = $canary; Node = (Join-Path $nodeRoot 'node.exe'); Checkout = $checkout
         GitDirectory = (Split-Path $git); Commit = $env:GITHUB_SHA; RunId = $env:GITHUB_RUN_ID
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
+        Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
 
@@ -168,7 +206,8 @@ try {
     $sid = (New-StandardAccount $userName $password $labRoot).SID.Value
     Install-LabPrerequisites $sid
     $policy = Join-Path $labRoot 'enforced.xml'
-    New-ExePolicy $sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) | Set-Content $policy
+    $helperRule = if ($Helper -eq 'allowed') { Get-HelperHashRule "$env:COMPUTERNAME\$userName" }
+    New-ExePolicy $sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) $helperRule | Set-Content $policy
     $appIdentity = Get-Service AppIDSvc
     if ($appIdentity.StartType -eq 'Disabled') {
         throw 'Application Identity service is disabled on this hosted image'
@@ -178,6 +217,24 @@ try {
     Wait-EffectiveExePolicy
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
+    if ($Cleanup) {
+        $prefix = Join-Path $labRoot 'results\cleanup'
+        $began = Get-Date
+        Invoke-AccountScript $userName $password ('"{0}" -LabRoot "{1}" -Case cleanup' -f (Join-Path $labRoot 'customer-applocker-worker.ps1'), $labRoot) $prefix 40
+        # Kept before any verdict: a broken repetition must not cost the measured ones.
+        if (Test-Path "$prefix.json") { Copy-Item "$prefix.json" -Destination $OutputPath }
+        if (!(Test-Path "$prefix.ok")) {
+            Write-AccountTaskState $userName
+            Write-AppLockerState 'keiko-runtime-supervisor.exe'
+            throw "The cleanup measurement '$Cleanup' broke"
+        }
+        # The label of a measurement has to be what Windows did.
+        $profilePath = (Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").LocalPath
+        $refused = Find-Block 0 $began 'keiko-runtime-supervisor.exe' $sid $profilePath
+        Write-Host "helper policy ${Helper}: refused by AppLocker $refused"
+        if ($refused -ne ($Helper -eq 'blocked')) { throw 'AppLocker did not treat the supervisor as this case names it' }
+        return
+    }
     # The controls of this profile in customer-receipts.mjs; its test compares both lists.
     $cases = if ($Archive) { @('staged') } else { @('negative') }
     foreach ($case in $cases) {

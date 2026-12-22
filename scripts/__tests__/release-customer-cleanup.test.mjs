@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { cleanupSummary, median } from "../testing/release-lab/cleanup-summary.mjs";
+import {
+  descendants,
+  parseProcess,
+  RunProcesses,
+} from "../testing/release-lab/customer-processes.mjs";
+
+const entry = (pid, parent, name, created = String(pid)) => ({ pid, parent, created, name });
+const server = entry(10, 1, "node.exe");
+const helper = entry(20, 10, "keiko-runtime-supervisor.exe");
+const runtime = entry(30, 20, "opencode.exe");
+
+describe("Windows process table", () => {
+  it("reads one line per process and skips anything else", () => {
+    expect(parseProcess("30 20 638000 opencode.exe\r")).toEqual(
+      entry(30, 20, "opencode.exe", "638000"),
+    );
+    expect(parseProcess("0 0  System Idle Process")).toEqual(
+      entry(0, 0, "System Idle Process", ""),
+    );
+    expect(parseProcess("keiko-process-table-end")).toBeUndefined();
+  });
+
+  it("follows the parent chain and never adopts a child older than its parent", () => {
+    const reused = entry(40, 30, "older.exe", "5");
+    const found = [...descendants([runtime, reused, helper, server], [server]).values()];
+    expect(found).toEqual([helper, runtime]);
+  });
+});
+
+describe("processes of one run", () => {
+  it("ignores what ran before and the server's own tools after the event", () => {
+    const earlier = entry(15, 10, "git.exe");
+    const run = new RunProcesses(10, [server, earlier]);
+    run.observe([server, earlier, helper, runtime], 100);
+    expect(run.goneAt).toBeUndefined();
+    expect(run.live([server, earlier, helper, runtime])).toEqual([helper, runtime]);
+    run.freeze();
+    const cleanupTool = entry(50, 10, "taskkill.exe");
+    const lateChild = entry(60, 30, "node.exe");
+    run.observe([server, helper, runtime, cleanupTool, lateChild], 200);
+    expect(run.live([server, cleanupTool, lateChild])).toEqual([lateChild]);
+    run.observe([server, cleanupTool], 300);
+    run.observe([server], 400);
+    expect(run.goneAt).toBe(300);
+    run.observe([server, lateChild], 500);
+    expect(run.goneAt).toBeUndefined();
+  });
+
+  it("does not take a reused process id for a leftover", () => {
+    const run = new RunProcesses(10, [server]);
+    run.observe([server, helper], 100);
+    expect(run.live([server, { ...helper, created: "999" }])).toEqual([]);
+    expect(run.named([server, helper], "KEIKO-runtime-supervisor.exe")).toEqual(helper);
+  });
+});
+
+describe("cleanup summary", () => {
+  it("reports median, maximum and every repetition without a proven or finished cleanup", () => {
+    const row = { reachedEvent: true, helperSeen: true, unproven: false, state: "succeeded" };
+    const rows = [
+      { ...row, processesGoneMs: 100, acceptsMessageMs: 400 },
+      { ...row, processesGoneMs: 900, acceptsMessageMs: 200 },
+      { ...row, state: "recovery-required", unproven: true, acceptsMessageMs: 300 },
+      { reachedEvent: false, state: "failed", processesGoneMs: 1, acceptsMessageMs: 1 },
+      { error: "the run has no process to end" },
+    ];
+    expect(cleanupSummary(rows)).toEqual({
+      repetitions: 5,
+      broken: 1,
+      endedBeforeEvent: 1,
+      ended: [],
+      reachedEvent: 3,
+      helperSeen: 3,
+      processesGoneMs: { measured: 2, median: 500, maximum: 900 },
+      acceptsMessageMs: { measured: 3, median: 300, maximum: 400 },
+      unproven: 1,
+      neverGone: 1,
+      neverAccepted: 0,
+      states: { succeeded: 2, "recovery-required": 1 },
+    });
+    expect(median([])).toBeUndefined();
+  });
+});

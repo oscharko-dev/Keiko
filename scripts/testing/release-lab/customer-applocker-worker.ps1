@@ -46,6 +46,13 @@ try {
         $arguments = @('scripts/testing/release-lab/customer-environment.mjs',
             'windows-application-control', (Join-Path $output 'receipts'))
         if ($config.Archive) { $arguments += @($config.Archive, $config.Sha256) }
+        if ($Case -eq 'cleanup') {
+            $arguments = @('scripts/testing/release-lab/customer-cleanup.mjs', $config.Cleanup,
+                $config.Repetitions, (Join-Path $output 'cleanup.json'))
+            $arguments += if ($config.Archive) {
+                @('tarball', $config.Archive, $config.Sha256)
+            } else { @('npm', $config.Version) }
+        }
         # Windows PowerShell turns a native program's first stderr line into a terminating error
         # under 'Stop'. The exit code alone decides the case.
         $ErrorActionPreference = 'Continue'

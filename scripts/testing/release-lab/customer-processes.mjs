@@ -1,0 +1,115 @@
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const END = "keiko-process-table-end";
+// Cmdlets and property reads only, so the watcher also works in Constrained Language Mode.
+const WATCH = [
+  "while ($true) {",
+  "Get-CimInstance Win32_Process | ForEach-Object {",
+  '"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks) $($_.Name)" };',
+  `"${END}"; Start-Sleep -Milliseconds 100 }`,
+].join(" ");
+
+export function parseProcess(line) {
+  const match = /^(\d+) (\d+) (\d*) (.+)$/u.exec(line.trim());
+  if (match === null) return undefined;
+  const [, pid, parent, created, name] = match;
+  return { pid: Number(pid), parent: Number(parent), created, name };
+}
+
+const identity = ({ pid, created }) => `${pid}@${created}`;
+
+/** Every process below one of the given ones. A child never starts before its parent. */
+export function descendants(table, roots) {
+  const found = new Map();
+  const parents = new Map(roots.map((entry) => [entry.pid, entry]));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const entry of table) {
+      const parent = parents.get(entry.pid) === undefined ? parents.get(entry.parent) : undefined;
+      if (parent === undefined || BigInt(entry.created || 0) < BigInt(parent.created || 0))
+        continue;
+      parents.set(entry.pid, entry);
+      found.set(identity(entry), entry);
+      grew = true;
+    }
+  }
+  return found;
+}
+
+/**
+ * The processes one run started below the server. Until `freeze` every new process below the server
+ * is the run's; afterwards only children of a known one, so that the server's own cleanup tools
+ * are not counted as leftovers.
+ */
+export class RunProcesses {
+  constructor(serverPid, table) {
+    this.serverPid = serverPid;
+    this.before = new Set(this.belowServer(table).keys());
+    this.known = new Map();
+    this.frozen = false;
+    this.goneAt = undefined;
+  }
+
+  belowServer(table) {
+    return descendants(
+      table,
+      table.filter(({ pid }) => pid === this.serverPid),
+    );
+  }
+
+  /** `goneAt` is the first reading without any process of the run since the last one with some. */
+  observe(table, at) {
+    const live = this.frozen ? descendants(table, this.live(table)) : this.belowServer(table);
+    for (const [key, entry] of live) if (!this.before.has(key)) this.known.set(key, entry);
+    if (this.live(table).length > 0) this.goneAt = undefined;
+    else if (this.known.size > 0) this.goneAt ??= at;
+  }
+
+  freeze() {
+    this.frozen = true;
+  }
+
+  live(table) {
+    return table.filter((entry) => this.known.has(identity(entry)));
+  }
+
+  named(table, name) {
+    return this.live(table).find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+  }
+}
+
+/** Reads the Windows process table over and over in one process, so a reading costs no start. */
+export function watchProcesses(onTable, onEnd) {
+  const powershell = join(
+    process.env.SystemRoot,
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-Command", WATCH], {
+    stdio: ["ignore", "pipe", "inherit"],
+    windowsHide: true,
+  });
+  child.once("error", onEnd);
+  child.once("exit", onEnd);
+  let table = [];
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    if (line.trim() === END) {
+      onTable(table, Date.now());
+      table = [];
+      return;
+    }
+    const entry = parseProcess(line);
+    if (entry !== undefined) table.push(entry);
+  });
+  return {
+    close: () => {
+      child.removeListener("exit", onEnd);
+      child.kill();
+    },
+  };
+}

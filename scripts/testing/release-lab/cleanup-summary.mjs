@@ -1,0 +1,45 @@
+export function median(values) {
+  if (values.length === 0) return undefined;
+  const sorted = values.toSorted((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[middle]
+    : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+function spread(rows, field) {
+  const values = rows.map((row) => row[field]).filter((value) => value !== undefined);
+  return {
+    measured: values.length,
+    median: median(values),
+    maximum: values.toSorted((a, b) => b - a)[0],
+  };
+}
+
+/**
+ * One case: how long the cleanup took, and every repetition that did not prove or finish it. A run
+ * that ended before the event has no cleanup to time; it only counts as a repetition.
+ */
+export function cleanupSummary(repetitions) {
+  const rows = repetitions.filter(({ reachedEvent }) => reachedEvent === true);
+  const count = (matches) => rows.filter(matches).length;
+  return {
+    repetitions: repetitions.length,
+    broken: repetitions.filter(({ error }) => error !== undefined).length,
+    endedBeforeEvent: repetitions.filter(({ reachedEvent }) => reachedEvent === false).length,
+    reachedEvent: rows.length,
+    ended: [...new Set(rows.map(({ killed }) => killed).filter((name) => name !== undefined))],
+    helperSeen: count(({ helperSeen }) => helperSeen),
+    processesGoneMs: spread(rows, "processesGoneMs"),
+    acceptsMessageMs: spread(rows, "acceptsMessageMs"),
+    unproven: count(({ unproven }) => unproven),
+    neverGone: count(({ processesGoneMs }) => processesGoneMs === undefined),
+    neverAccepted: count(({ acceptsMessageMs }) => acceptsMessageMs === undefined),
+    states: Object.fromEntries(
+      [...new Set(rows.map(({ state }) => state))].map((state) => [
+        state,
+        count((row) => row.state === state),
+      ]),
+    ),
+  };
+}
