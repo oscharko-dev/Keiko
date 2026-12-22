@@ -137,10 +137,10 @@ function report(name, facts, defect) {
 
 const secondsSince = (began) => Math.round((Date.now() - began) / 1_000);
 
-/** A task that did not end has no state, whatever it said last. */
-function endFacts({ last, failure, slowestAnswerMs }) {
+/** A task that did not end has no state, whatever it said last; one that did not start "broke". */
+function endFacts({ last, failure, slowestAnswerMs, state }) {
   return {
-    state: failure === undefined ? last.state : undefined,
+    state: failure === undefined ? last.state : state,
     failure: failure ?? last.failureCode,
     slowestAnswerMs,
     guarded: last !== undefined && last.processGuardUnavailable !== true,
@@ -163,7 +163,7 @@ async function measuredTask({ context, table, session }, name, repository = cont
       await ended(session, runId, STOP_MS);
     }
   } catch (error) {
-    seen = { failure: error.message.slice(0, 200) };
+    seen = { failure: error.message.slice(0, 200), state: "broke" };
   }
   const facts = {
     ...endFacts(seen),

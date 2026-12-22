@@ -103,13 +103,21 @@ function toldDefect(said, changed) {
   return said ? "wrong-reason" : "damage-not-reported";
 }
 
-/** `refusal` is the reason in Keiko's own log. A lost text counts whatever else went wrong. */
+/**
+ * `refusal` is the reason in Keiko's own log. A text lost by a refused edit counts whatever else went
+ * wrong; an edit that nobody hindered replaces it as asked.
+ */
 export function halfwayVerdict({ caught, outcome, refusal, exists, changed, read }) {
-  if (!caught) return "not-measured";
+  const done = outcome?.status === "completed";
+  const reason = outcome?.reason ?? refusal;
+  if (!caught && (done || reason === undefined)) return "not-measured";
   const lost = Object.keys(LOST).find((moment) => exists[moment] === false);
   if (lost !== undefined) return LOST[lost];
-  if (outcome?.status === "completed") return "reported-as-done";
-  const reason = outcome?.reason ?? refusal;
+  return caught ? answerDefect(done, reason, changed, read) : "not-measured";
+}
+
+function answerDefect(done, reason, changed, read) {
+  if (done) return "reported-as-done";
   if (reason === undefined) return "answer-not-measured";
   const told = toldDefect(reason === "EDIT_ROLLBACK_INCOMPLETE", changed);
   if (told !== undefined) return told;
@@ -127,12 +135,16 @@ async function stopHalfway(bench, root, project, facts) {
     const size = Buffer.byteLength(originalOf(FIRST));
     const first = await holding(catchChanged(join(root, FIRST), size, 300_000));
     const plan = halfwayEditPlan(root);
-    Object.assign(facts, await bench.run(project, "Change the state of every part.", plan));
-    facts.outcome = plan.outcome;
-    await sleep(TIDIED_MS);
-    facts.exists.afterRun = originalExists(root);
-    facts.changed = changedParts(root);
-    facts.leftBehind = workingFiles(root);
+    try {
+      Object.assign(facts, await bench.run(project, "Change the state of every part.", plan));
+    } finally {
+      // Also when the run broke: the files say what it did until then.
+      facts.outcome = plan.outcome;
+      await sleep(TIDIED_MS);
+      facts.exists.afterRun = originalExists(root);
+      facts.changed = changedParts(root);
+      facts.leftBehind = workingFiles(root);
+    }
     await bench.restart(async () => {
       facts.caught = await first.release(true);
       await holders[0].release();
@@ -160,7 +172,7 @@ async function halfwayIn(bench, folder, select, facts) {
   facts.read = plan.outcome?.read;
 }
 
-const isLost = (defect) => Object.values(LOST).includes(defect);
+export const isLost = (defect) => Object.values(LOST).some((lost) => defect?.endsWith(lost));
 
 /** A lost text first, then what else is wrong, and last what nobody could measure. */
 export function worstHalfway(found) {

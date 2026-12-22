@@ -34,7 +34,7 @@ import {
   withoutPaths,
   WRAPPERS,
 } from "./customer-coding-task.mjs";
-import { editStoppedHalfway } from "./customer-halfway-edit.mjs";
+import { editStoppedHalfway, isLost } from "./customer-halfway-edit.mjs";
 import { editHinderedFiles, editWithoutHardLinks } from "./customer-held-files.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 
@@ -333,7 +333,8 @@ async function qualifyWindowsBoundary(context, session, first) {
   if (boundary === "process-guard-active") assertGuardedRun(context, task.runId);
   else assertWindowsIsolation(context, task.runId);
   if (task.verdict !== "task-completed") return task.verdict;
-  return further.find((defect) => defect !== undefined) ?? boundary;
+  // A lost text of the person outweighs every other finding of a candidate that can do its work.
+  return further.find(isLost) ?? further.find((defect) => defect !== undefined) ?? boundary;
 }
 
 /** Why Keiko refused an edit of this run, by its own log. */
@@ -395,8 +396,7 @@ async function editHindered(context, session) {
   const parent = dirname(context.repository);
   const halfway = await editStoppedHalfway(bench, parent);
   const hindered = await editHinderedFiles(bench, parent);
-  // A lost text of the person outweighs every other finding.
-  return halfway ?? hindered;
+  return isLost(halfway) ? halfway : (hindered ?? halfway);
 }
 
 /**

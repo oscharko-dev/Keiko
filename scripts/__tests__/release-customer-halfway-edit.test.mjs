@@ -13,6 +13,7 @@ import {
   typeIntoFirst,
   worstHalfway,
 } from "../testing/release-lab/customer-halfway-edit.mjs";
+import { refusedEditReason } from "../testing/release-lab/customer-workbench.mjs";
 
 describe("an edit of several files that stops halfway", () => {
   let root;
@@ -75,6 +76,12 @@ describe("an edit of several files that stops halfway", () => {
     ["the original kept beside it", {}, undefined],
     ["a file put back after all", { changed: [], outcome: failed("EDIT_BUSY") }, undefined],
     ["a first file nobody caught", { caught: false }, "not-measured"],
+    [
+      "an edit nobody hindered",
+      { caught: false, outcome: { status: "completed" }, ...without("afterRun") },
+      "not-measured",
+    ],
+    ["a lost text nobody caught", { caught: false, ...without("afterRun") }, LOST_AT_ONCE],
     ["a run without an answer", { outcome: undefined }, "answer-not-measured"],
     ["the log for a run that ended first", { outcome: undefined, refusal: SAID }, undefined],
     ["a lost text without an answer", { outcome: undefined, ...without("afterRun") }, LOST_AT_ONCE],
@@ -88,6 +95,15 @@ describe("an edit of several files that stops halfway", () => {
     ["a read that failed", { read: false }, "read-not-measured"],
   ])("judges %s", (_name, facts, verdict) => {
     expect(halfwayVerdict({ ...kept, ...facts })).toBe(verdict);
+  });
+
+  it("reads the reason of the last refused edit of a run from the log", () => {
+    const line = (correlationId, reasonCode) => ({
+      ...{ op: "coding-runtime.edit.refused", correlationId, extra: { reasonCode } },
+    });
+    const lines = [line("run-1", "FIRST"), line("run-1", SAID), line("run-2", "OTHER")];
+    expect(refusedEditReason(lines, "run-1")).toBe(SAID);
+    expect(refusedEditReason(lines, "run-3")).toBeUndefined();
   });
 
   it("names a lost text before anything else, and what nobody measured last", () => {
