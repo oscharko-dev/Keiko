@@ -54,6 +54,21 @@ describe("Coding Workbench window frame styles", () => {
     expect(block).toContain("overflow: clip;");
     expect(block).not.toContain("overflow: hidden");
   });
+
+  // The window clips what reaches past it, so a panel sized by the screen lost its labels in a narrow
+  // window and its end in a low one. The browser proof is coding-workbench-2253.spec.ts (nightly).
+  it("sizes the information panel by its own window and header row, never by the screen", () => {
+    const block = cssBlock("\n.cmpInfoPopover");
+
+    expect(block).toMatch(/^ {2}width: [^;]*100%/mu);
+    expect(block).toMatch(/^ {2}max-height: [^;]*100cqb - 100%/mu);
+    expect(block).toContain("overflow: auto;");
+    expect(cssBlock("\n.cmpInfoBar")).toContain("position: relative;");
+    for (const [rule] of css.matchAll(/[^{}]*\.cmpInfoPopover\s*\{[^}]*\}/gu)) {
+      expect(rule).not.toMatch(/\d(?:d|s|l)?v(?:[wh]|min|max|i|b)\b/u);
+    }
+    expect(cssBlock(".shell")).toContain("container-type: size;");
+  });
 });
 
 describe("Coding Workbench body notice flow", () => {

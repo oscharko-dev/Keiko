@@ -230,8 +230,10 @@
   z-index: 70;
   inset-block-start: calc(100% + var(--space-2));
   inset-inline-start: var(--space-4);
-  width: min(22rem, calc(100vw - 8rem));
-  max-height: min(28rem, calc(100vh - 10rem));
+  /* Bounded by the Workbench window, which clips what reaches past it, never by the screen. A
+     percentage is the row it hangs from: its width, and the height that row takes from the shell. */
+  width: min(22rem, calc(100% - 2 * var(--space-4)));
+  max-height: min(28rem, calc(100cqb - 100% - 2 * var(--space-4)));
   margin: 0;
   overflow: auto;
   border: 1px solid var(--border-subtle);

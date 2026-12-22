@@ -1293,6 +1293,7 @@ async function answerVisibleQuestion(page: Page): Promise<void> {
 }
 
 async function answerQuestionForm(form: Locator): Promise<void> {
+  if (await answerDirectQuestion(form)) return;
   const fields = form.locator("fieldset[data-question-index]");
   const answers = planQuestionAnswers(await fields.evaluateAll(questionFieldFacts));
   const chosen: string[] = [];
@@ -1308,6 +1309,27 @@ async function answerQuestionForm(form: Locator): Promise<void> {
   }
   process.stderr.write(`[lane] answered runtime question: ${chosen.join(" | ")}\n`);
   await clickWhenActionable(form.getByRole("button", { name: "Send answer", exact: true }));
+}
+
+// A single question whose listed choices answer it shows one button per choice and no Send.
+async function answerDirectQuestion(form: Locator): Promise<boolean> {
+  const choices = form.locator("fieldset button");
+  const options = await choices.evaluateAll(directChoiceLabels);
+  const [answer] = planQuestionAnswers([{ field: 0, options, custom: false }]);
+  if (answer?.kind !== "option") return false;
+  process.stderr.write(`[lane] answered runtime question: ${answer.label}\n`);
+  await clickWhenActionable(choices.nth(answer.option));
+  return true;
+}
+
+/** The choices' own labels, without the shortcut digit drawn beside the first four. Runs inside
+ * the page, so it must stay free of any reference outside its own body. */
+export function directChoiceLabels(buttons: readonly Element[]): string[] {
+  return buttons.map((button) => {
+    const label = button.querySelector("strong")?.cloneNode(true) as Element | undefined;
+    label?.querySelector("kbd")?.remove();
+    return (label?.textContent ?? "").trim();
+  });
 }
 
 const QUESTION_OPTION_INPUTS = 'input[type="radio"], input[type="checkbox"]';
