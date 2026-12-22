@@ -11,7 +11,9 @@
 // fails closed and NEVER spawns, and the report never claims enforcement it did not actually apply.
 
 import { mkdtemp, rm, realpath, writeFile, readFile, access, mkdir } from "node:fs/promises";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { lstatSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server as NetServer, type Socket } from "node:net";
@@ -29,7 +31,10 @@ import {
   planDirectTargetedTests,
   scriptTableDigest,
 } from "@oscharko-dev/keiko-verification";
-import { probeWindowsProgram } from "../coding-runtime/windowsProgramProbe.js";
+import {
+  probeWindowsProgram,
+  type WindowsLaunchProbeOutcome,
+} from "../coding-runtime/windowsProgramProbe.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import * as tools from "@oscharko-dev/keiko-tools";
 import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -1158,6 +1163,49 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       "verification.step-node-copy.probe-mismatch",
     ]);
   });
+
+  it.each([0, 1])(
+    "remembers a step Node.js probe that writes to stderr and exits %s without identifying itself",
+    async (code) => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const child = Object.assign(new EventEmitter(), {
+        stdin,
+        stdout,
+        stderr,
+        stdio: [stdin, stdout, stderr],
+        unref: vi.fn(),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      stdin.resume();
+      stdin.on("end", () => {
+        stderr.end("private detail");
+        stdout.end();
+        child.emit("exit", code);
+      });
+      const spawn = vi.fn(() => child);
+      const source = { path: "step-node-stderr-fixture", identity: String(code) };
+      const records: ServerDiagnosticRecord[] = [];
+      const copy = {
+        probeStart: ({ signal }: { signal: AbortSignal }): Promise<WindowsLaunchProbeOutcome> =>
+          probeWindowsProgram(
+            { spawn, expected: [Buffer.from("v26.13.1")], closeInput: true },
+            signal,
+            source,
+          ),
+      };
+      for (let attempt = 0; attempt < 2; attempt++)
+        await expect(runWith(true, copy, records)).rejects.toMatchObject({
+          code: "VERIFICATION_RUNNER_UNAVAILABLE",
+        });
+      expect(records.map(({ source: operation }) => operation)).toEqual([
+        "verification.step-node-copy.probe-silent-exit",
+        "verification.step-node-copy.probe-silent-exit",
+      ]);
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(JSON.stringify(records)).not.toContain("private detail");
+    },
+  );
 
   it("uses the Workbench host permission after each of three step Node.js creation refusals", async () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");

@@ -1782,8 +1782,10 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   in the foreground. Keiko continues to observe a silent probe and accepts a valid late reply
   for a later run after rechecking the installed file. A project check leaves both execution
   paths idle while the probe is still pending. Creation and transport errors apply to the
-  current attempt. A definite refusal can be checked again when a Workbench opens. The probe
-  holds its private copy until the child closes. The actual supervisor start has 120 seconds
+  current attempt. The shared probe takes its verdict from stdout and process exit. It drains
+  stderr within the inspection budget and discards the rest without retaining its contents.
+  A definite refusal can be checked again when a Workbench opens. The probe holds its private
+  copy until the child closes. The actual supervisor start has 120 seconds
   for the profile, recovery sweeps, folder grants and launch reply. Stop can interrupt it, and
   an elapsed deadline is never remembered as a refusal.
   - **Confined step Node.js (#4492).** Inside the AppContainer every official Node.js 26.13.1 hangs
@@ -1825,9 +1827,10 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     Before it grants a private copy to a step, Keiko checks its pinned bytes and expects the
     fixed version line from a probe that receives no project input or credentials. An exit without
     a valid reply is remembered for the installed file identity and pin. If Windows refuses to
-    create the private Node.js probe, a Workbench project check with a confirmed supervisor can
-    select the existing host route for that check. The host route still requires the person's
-    script trust in every mode. A creation refusal is evaluated again for the next check.
+    create the private Node.js probe or the probe exits without identifying itself, a Workbench
+    project check with a confirmed supervisor can select the existing host route for that check.
+    The host route still requires the person's script trust in every mode. A creation refusal is
+    evaluated again for the next check.
     Other callers and unconfirmed checks stay protected and explain why the check did not start.
     This is a check on the copied image; the supervisor's process receipt reports ownership of the subsequent
     step, and does not identify a Node.js process launched in that step.

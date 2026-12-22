@@ -2074,6 +2074,7 @@ describe("loss of the Windows supervisor after launch", () => {
 
 function quietHelperProbe(): EventEmitter & {
   readonly stdout: PassThrough;
+  readonly stderr: PassThrough;
   readonly stdin: PassThrough;
   readonly kill: ReturnType<typeof vi.fn>;
   readonly unref: ReturnType<typeof vi.fn>;
@@ -2102,14 +2103,21 @@ function quietHelperProbe(): EventEmitter & {
 
 describe("the helper launch probe", () => {
   it.each([0, 1])(
-    "abandons silent exit %s without opening a second message process",
+    "remembers a supervisor probe that writes to stderr and exits %s without identifying itself",
     async (code) => {
       const child = quietHelperProbe();
       createProcess.mockReturnValueOnce(child);
-      const started = probeWindowsHelperLaunch("helper", admission.signal);
+      const source = { path: "helper", identity: `stderr-exit-${String(code)}` };
+      const started = probeWindowsHelperLaunch("helper", admission.signal, source);
+      child.stderr.end(
+        code === 0 ? Buffer.from("private detail") : Buffer.alloc(2 * 1024 * 1024, 65),
+      );
       child.emit("exit", code);
       child.stdout.end();
       await expect(started).resolves.toBe("probe-silent-exit");
+      await expect(probeWindowsHelperLaunch("helper", admission.signal, source)).resolves.toBe(
+        "probe-silent-exit",
+      );
       expect(createProcess).toHaveBeenCalledOnce();
       expect(execute).not.toHaveBeenCalled();
       expect(child.kill).not.toHaveBeenCalled();

@@ -7,6 +7,7 @@ import {
 } from "@oscharko-dev/keiko-security";
 import { raceAbort } from "../abort-race.js";
 import { emitServerDiagnostic } from "../diagnostics-log.js";
+import { createCodingRuntimeStderrDrainer } from "./codingRuntimeProcessIo.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 
@@ -194,6 +195,18 @@ async function probeProgramOnce(
   return observeProbe(child, probe, signal, deadlineAt, waiting);
 }
 
+function drainProbeStderr(stderr: ChildProcessWithoutNullStreams["stderr"]): void {
+  const drainer = createCodingRuntimeStderrDrainer();
+  const drain = (chunk: Buffer | string): void => {
+    drainer.push(chunk);
+    if (!drainer.snapshot().overflowed) return;
+    // Keep the pipe flowing past the inspection budget without retaining or inspecting output.
+    stderr.off("data", drain).resume();
+  };
+  stderr.on("error", () => undefined);
+  stderr.on("data", drain);
+}
+
 async function observeProbe(
   child: ChildProcessWithoutNullStreams,
   probe: WindowsProbe,
@@ -207,10 +220,7 @@ async function observeProbe(
   };
   child.on("error", fail);
   child.stdin.on("error", fail);
-  child.stderr.on("error", fail);
-  child.stderr.once("data", (): void => {
-    fail(new Error("windows-program-probe-stderr"));
-  });
+  drainProbeStderr(child.stderr);
   const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
   const owner = AbortSignal.any([signal, transport.signal]);
   let pending = false;

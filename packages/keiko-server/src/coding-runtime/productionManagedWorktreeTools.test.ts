@@ -2,6 +2,8 @@ import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
+import * as tools from "@oscharko-dev/keiko-tools";
+import { executeVerificationEnforced } from "../editor/verificationExecution.js";
 import type { VerificationCommandPreview } from "../editor/verificationRunner.js";
 import { verificationPlanDigest } from "./verificationApprovalPreview.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
@@ -6079,6 +6081,153 @@ describe("verification waiting on the operator's package-script trust decision",
       } finally {
         store.close();
         rmSync(workspaceRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  function replacedStepNodeRunner(
+    store: ReturnType<typeof createInMemoryUiStore>,
+    trusted: () => boolean,
+    refusal: "probe-silent-exit" | "probe-mismatch",
+  ): VerificationRunnerManager {
+    return createVerificationRunnerManager({
+      store,
+      evidenceStore: createInMemoryEvidenceStore(),
+      isWorkspaceTrustedForPackageScripts: trusted,
+      probeIsolation: () =>
+        Promise.resolve({
+          probe: { available: true, backend: "windows-appcontainer" },
+          durationMs: 0,
+          windowsStep: {
+            probeWorkbench: () => Promise.resolve("started"),
+            supervisor: {
+              acquire: (): never => {
+                throw new Error("Unconfirmed step Node.js reached the supervisor");
+              },
+              readRoots: [],
+              profile: "fixture",
+              admitReadRoot: (directory: string): string => directory,
+              stepNode: {
+                directory: "/install/step-node",
+                executable: "/install/step-node/node.exe",
+                record: () => undefined,
+              },
+            },
+          },
+        }),
+      execute: (args) =>
+        executeVerificationEnforced({
+          ...args,
+          dependencyBootstrap: "off",
+          stepNodeCopy: {
+            pin: () => ({ sha256: DIGEST, sizeBytes: 1, sourceSha256: "", patchSha256s: [] }),
+            makeDirectory: () => Promise.resolve("/private/step-node"),
+            copyFile: () => Promise.resolve(),
+            sizeOf: () => Promise.resolve(1),
+            sha256: () => Promise.resolve(DIGEST),
+            removeDirectory: () => Promise.resolve(),
+            probeStart: () => Promise.resolve(refusal),
+          },
+        }),
+    });
+  }
+
+  it.each([
+    ["probe-silent-exit", true],
+    ["probe-silent-exit", false],
+    ["probe-mismatch", true],
+    ["probe-mismatch", false],
+  ] as const)(
+    "asks before a host check when step Node.js returns %s (allow=%s)",
+    async (refusal, allow) => {
+      vi.useFakeTimers();
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const workspaceRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-step-node-trust-")));
+      const store = createInMemoryUiStore();
+      onTestFinished(() => {
+        platform.mockRestore();
+        store.close();
+        rmSync(workspaceRoot, { recursive: true, force: true });
+      });
+      store.createProject(workspaceRoot, "step-node-trust");
+      writeFileSync(
+        join(workspaceRoot, "package.json"),
+        JSON.stringify({
+          name: "fixture",
+          scripts: { test: "node --version" },
+        }),
+      );
+      let granted = false;
+      const runner = replacedStepNodeRunner(store, () => granted, refusal);
+      const asked = deferred<"asked">();
+      const requestOperatorDecision = vi.fn(
+        (
+          _decision: CodingWorkbenchOperatorDecision,
+          outcome?: CodingWorkbenchAuxiliaryStatus,
+        ): void => {
+          if (outcome === undefined) asked.resolve("asked");
+        },
+      );
+      const command = vi.spyOn(tools, "runCommand").mockImplementation((request) =>
+        Promise.resolve({
+          command: request.command,
+          args: request.args,
+          stdout: "",
+          stderr: "",
+          exitCode: 0,
+          signal: null,
+          durationMs: 1,
+          timedOut: false,
+          truncated: false,
+        }),
+      );
+      onTestFinished(() => {
+        command.mockRestore();
+      });
+      const trustDecision = trustRefusedThenGranted(() => granted);
+      const scriptTrustFor: VerificationRunnerManager["scriptTrustFor"] = (_root, _mode, scope) =>
+        scope === "host" ? trustDecision() : undefined;
+      const facade = verificationFacade({
+        records: [],
+        workspaceRoot,
+        requestOperatorDecision,
+        scriptTrustFor,
+        runToReport: async (input, signal) => (await runner.runToReport(input, signal)).report,
+      });
+      const pending = facade.execute(verificationCall("replaced-step-node"));
+      await expect(Promise.race([asked.promise, pending.then(() => "settled")])).resolves.toBe(
+        "asked",
+      );
+      expect(requestOperatorDecision.mock.calls).toEqual([["workspace-script-trust"]]);
+      expect(command).not.toHaveBeenCalled();
+      granted = allow;
+      await vi.advanceTimersByTimeAsync(allow ? 600 : SCRIPT_TRUST_WAIT_CEILING_MS + 600);
+      if (allow) {
+        await expect(pending).resolves.toMatchObject({ status: "completed" });
+        expect(command).toHaveBeenCalledOnce();
+        expect(command.mock.calls[0]?.[1].windowsStepSupervisor).toBeUndefined();
+        expect(command.mock.calls[0]?.[1].windowsWorkbenchHost).toBeTypeOf("function");
+        expect(requestOperatorDecision).toHaveBeenLastCalledWith(
+          "workspace-script-trust",
+          "accepted",
+        );
+      } else {
+        await expect(pending).resolves.toMatchObject({
+          status: "failed",
+          reasonCode: "WORKSPACE_TRUST_REQUIRED",
+        });
+        expect(command).not.toHaveBeenCalled();
+        expect(requestOperatorDecision).toHaveBeenLastCalledWith(
+          "workspace-script-trust",
+          "limit-reached",
+        );
+        granted = true;
+        await expect(
+          facade.execute(verificationCall("next-step-node-check")),
+        ).resolves.toMatchObject({
+          status: "completed",
+        });
+        expect(command).toHaveBeenCalledOnce();
       }
     },
   );

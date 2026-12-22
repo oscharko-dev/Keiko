@@ -452,7 +452,11 @@ describe("loss of a Windows Workbench reader after activation", () => {
   });
 });
 
-function readerProbeChild(reply?: Uint8Array): {
+function readerProbeChild(
+  reply?: Uint8Array,
+  exitCode = 0,
+  noise?: string,
+): {
   child: ChildProcessWithoutNullStreams;
   input: ReturnType<typeof vi.fn>;
   kill: ReturnType<typeof vi.fn>;
@@ -475,8 +479,9 @@ function readerProbeChild(reply?: Uint8Array): {
   }) as unknown as ChildProcessWithoutNullStreams;
   if (reply !== undefined) {
     stdin.on("end", () => {
+      if (noise !== undefined) stderr.end(noise);
       stdout.end(reply);
-      child.emit("exit", 0);
+      child.emit("exit", exitCode);
     });
   }
   return { child, input, kill };
@@ -496,6 +501,22 @@ describe("Windows Workbench reader identification before the request", () => {
     expect(probe.input).not.toHaveBeenCalled();
     expect(probe.kill).not.toHaveBeenCalled();
   });
+
+  it.each([0, 1])(
+    "remembers a reader probe that writes to stderr and exits %s without identifying itself",
+    async (code) => {
+      const probe = readerProbeChild(Buffer.alloc(0), code, "private detail");
+      const spawn = vi.fn(() => probe.child);
+      const launchRead = vi.fn(() => readerClose());
+      await expectWindowsText(
+        windowsPort(launchRead, undefined, true, spawn),
+        "ReaderProbeNoReply",
+      );
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(launchRead).not.toHaveBeenCalled();
+      expect(probe.input).not.toHaveBeenCalled();
+    },
+  );
 
   it("reads exact binary bytes and file information after a confirmed refusal", async () => {
     const probe = readerProbeChild(Buffer.alloc(0));
