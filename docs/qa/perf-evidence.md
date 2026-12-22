@@ -76,8 +76,7 @@ npm run build:ui
 npm run check:editor-release-evidence
 ```
 
-A mismatch reported on macOS or Windows proves nothing about the committed record, because CI
-compares the Linux build: confirm it on Linux first. If the fresh export differs there, inspect the reported discrepancy and run the
+If the fresh export differs from the committed record, inspect the reported discrepancy and run the
 canonical producer against that same actual export, then rerun the unchanged gate:
 
 ```bash
