@@ -287,7 +287,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
           ? { ...result, stdout: '"computer\\administrator","S-1-5-21-1-2-3-500"\r\n' }
           : result;
       };
-      expect(verdict(path, runner, { emit: (event) => events.push(event) })).toBe("unavailable");
+      expect(verdict(path, runner, { write: (event) => events.push(event) })).toBe("unavailable");
       expect(JSON.stringify(events)).toContain('"account-ambiguous"');
     },
     timeoutFor(2),

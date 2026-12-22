@@ -31,7 +31,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build the package
         shell: pwsh
-        run: node node_modules/typescript/bin/tsc -b packages/keiko-security
+        run: npm run build:packages
       - name: As the runner's account
         run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-constrained-language.windows.real.test.ts --reporter=verbose
       - name: As a standard account

@@ -30,6 +30,10 @@ try {
 } finally {
     Remove-StandardAccount $name
 }
-# Vitest also ends with success when every case is skipped, so the report decides.
-& $node (Join-Path $workspace 'scripts\check-vitest-report-ran.mjs') $report
-if ($LASTEXITCODE) { throw 'Not every case of the suite passed as a standard account' }
+# Vitest also ends with success when every case is skipped, so the report decides. The check reads
+# reports below its working directory only.
+Push-Location $results
+& $node (Join-Path $workspace 'scripts\check-vitest-report-ran.mjs') 'report.json'
+$code = $LASTEXITCODE
+Pop-Location
+if ($code) { throw 'Not every case of the suite passed as a standard account' }
