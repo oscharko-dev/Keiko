@@ -110,7 +110,8 @@ export function selectFindings(payload, options, inactive = RULES_SONARCLOUD_DOE
 // A PASS speaks only for what this server can measure, so every report says what it cannot.
 const NOT_MEASURED =
   "local-sonar: not measured here: PowerShell, GitHub Actions, shell and Docker Compose rules, " +
-  "taint analysis (a path or command built from input), and rules newer than this server. " +
+  "taint analysis (a path or command built from input), some Docker, secrets and Python rules, " +
+  "and rules newer than this server. " +
   "Only SonarCloud measures them (docs/qa/local-sonar.md).";
 
 /**

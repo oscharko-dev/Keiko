@@ -248,7 +248,8 @@ this server has no analyzer for: PowerShell, GitHub Actions, shell and Docker Co
 the taint analysis (`jssecurity` / `tssecurity`, for example `S8707`, a path built from a command
 line argument), more Docker, secrets and Python rules, and a newer JavaScript analyzer (`S7757` also
 reports a static value assigned in a constructor after other statements, which this server misses).
-PR #4923 passed this scan and SonarCloud reported 27 findings of these kinds. Every report therefore
+PR #4923 passed this scan and SonarCloud then reported 27 findings. Two were Dockerfile rules the
+scan had not selected and now runs; the other 25 are of the kinds above. Every report therefore
 names what it did not measure. For a changed file of these kinds, only SonarCloud answers.
 
 **It is not the full analysis.** The complete verdict stays with SonarCloud on `dev` after
