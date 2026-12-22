@@ -92,6 +92,16 @@ export function githubReader(repo, token, options = {}) {
   return { get, pages, mergesBetween, requests: () => sent };
 }
 
+const WRITERS = new Set(["admin", "write"]);
+
+/** Who of the given people may write to the repository. A private member looks like a stranger. */
+export async function maintainersAmong(reader, logins) {
+  const roles = await Promise.all(
+    logins.map((login) => reader.get(`collaborators/${encodeURIComponent(login)}/permission`)),
+  );
+  return new Set(logins.filter((_, index) => WRITERS.has(roles[index].permission)));
+}
+
 const wholeSecond = (time) => new Date(Math.floor(time / 1000) * 1000).toISOString();
 
 /**

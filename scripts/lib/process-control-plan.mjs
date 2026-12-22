@@ -68,6 +68,10 @@ export function validatePlan(plan) {
   plan.characteristics.forEach(validateCharacteristic);
   validateFlow(plan.flow);
   requirePlan(
+    isText(plan.reviewer?.login) && isTime(plan.reviewer.since) && plan.reviewer.cleanMerges > 0,
+    "reviewer needs login, since and cleanMerges",
+  );
+  requirePlan(
     typeof plan.flowLimitsSettled === "boolean",
     "flowLimitsSettled must be true or false",
   );
@@ -338,6 +342,7 @@ export function evaluate(plan, data, { now, answers = new Map(), proofs = [] }) 
     flow,
     monitors,
     proof,
+    reviewer: plan.reviewer,
     gateChanges: plan.gateChanges,
     alarms: [
       ...chartAlarms(plan, charts, now),

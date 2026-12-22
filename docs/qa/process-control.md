@@ -52,9 +52,25 @@ means of five pull requests with X̄-R limits. They alarm, but never stop anythi
 are counted from the start of the phase, so they stay the same when older merges leave the window of
 sixty days. A chart skips a group with a missing reading, and its rules look at the groups that it judged.
 
-Not measured, on purpose: findings of the local review before a push leave no trace on GitHub, and
-automated review comments cover only part of the pull requests and grow with their size. A chart of
-either would show who was measured, not how good the change was. A nightly run that is red again is
+Shown, but never an alarm: **what the automated reviewer still found** after our own review. Every
+inline finding of CodeRabbit arrives after the first push, so each valid one is a defect that our review
+before the push missed. The target is zero. A maintainer writes the verdict into the thread, on a line of
+its own; the newest one counts:
+
+```text
+Verdict: valid
+Verdict: refuted, the caller already checks this
+```
+
+`valid` means that the finding was right, whether it is repaired now or later. The board shows both
+counts next to the number of changed files, because a larger change draws more findings. Zero says
+something only when the reviewer saw the merged commit: of the 13 merges from 2026-12-20 04:18Z to
+2026-12-22 04:48Z it never looked at four. Such a merge does not count, and a finding without a verdict
+counts like a valid one. Ten merges in a row without a valid finding are the condition for switching the
+reviewer off; the decision stays with the owner. The starting point, read by hand from the answers of
+those 13 merges: 71 findings, 69 valid, 1 refuted, 1 unclear.
+
+Not measured, on purpose: findings of the local review before a push leave no trace on GitHub. A nightly run that is red again is
 no new alarm either: the board shows its last verdict, and only the full control stops anything.
 
 ### Why this chart

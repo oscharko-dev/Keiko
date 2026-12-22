@@ -2,6 +2,7 @@
 // comments carry one alarm each. An alarm that is still open is updated, never repeated, and it is
 // handled only by a maintainer's comment that names the cause and the countermeasure.
 
+import { cleanStreak } from "./process-control-reviews.mjs";
 import {
   CONTROL_KEY,
   DISAGREEMENT_KEY,
@@ -247,6 +248,20 @@ function openRows(open, comments, issue) {
   });
 }
 
+function reviewRows({ reviews, reviewer }) {
+  if (reviews.length === 0) return ["No merge yet since the verdicts are written down."];
+  return [
+    `Merges in a row that the reviewer saw without a valid finding: ${String(cleanStreak(reviews))} of ${String(reviewer.cleanMerges)}.`,
+    "",
+    "| Pull request | Changed files | Valid | Refuted | No verdict | Saw the merged commit |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...reviews.map(
+      ({ label, files, valid, refuted, open, reviewed }) =>
+        `| ${label} | ${String(files)} | ${String(valid)} | ${String(refuted)} | ${String(open)} | ${reviewed ? "yes" : "no"} |`,
+    ),
+  ];
+}
+
 /**
  * The permanent issue text: open alarms first, then the state of every chart. `comments` maps an
  * alarm key to its comment.
@@ -272,6 +287,10 @@ export function boardBody(evaluation, open, { issue, comments = new Map() }) {
     `| From | Phase | ${evaluation.charts.map(({ title }) => title).join(" | ")} |`,
     `| --- | --- | ${evaluation.charts.map(() => "---").join(" | ")} |`,
     ...phaseRows(evaluation),
+    "",
+    "## What the automated reviewer still found",
+    "",
+    ...reviewRows(evaluation),
     "",
     "## Scheduled quality runs",
     "",

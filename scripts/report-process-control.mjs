@@ -36,13 +36,13 @@ import {
   validatePlan,
   windowStart,
 } from "./lib/process-control-plan.mjs";
-import { githubReader, readProcess } from "./lib/process-control-sources.mjs";
+import { readReviews } from "./lib/process-control-reviews.mjs";
+import { githubReader, maintainersAmong, readProcess } from "./lib/process-control-sources.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOCAL = new Set(["success", "failure", "partial", "not-run"]);
 const GITHUB = new Set(["success", "failure", "not-run"]);
 const ALARM_EXIT = 3;
-const WRITERS = new Set(["admin", "write"]);
 
 /** The comparisons of the local CI, one JSON line each; the last line per tree and job counts. */
 export function parseProofs(text) {
@@ -107,14 +107,6 @@ function connection(env) {
   return { token, repo: env.GITHUB_REPOSITORY || "oscharko-dev/Keiko" };
 }
 
-/** Who of the given people may write to the repository. A private member looks like a stranger. */
-async function maintainersAmong(reader, logins) {
-  const roles = await Promise.all(
-    logins.map((login) => reader.get(`collaborators/${encodeURIComponent(login)}/permission`)),
-  );
-  return new Set(logins.filter((_, index) => WRITERS.has(roles[index].permission)));
-}
-
 async function currentBoard(reader, issue) {
   if (issue <= 0) return [];
   const comments = await reader.pages(`issues/${String(issue)}/comments`, null);
@@ -123,10 +115,11 @@ async function currentBoard(reader, issue) {
 
 async function measure(reader, plan, { now, proofs }) {
   const data = await readProcess(reader, plan, windowStart(plan, now), now);
+  const reviews = await readReviews(reader, plan.reviewer, data.pulls, data.comments);
   // Last, because reading the process takes minutes and an answer may arrive meanwhile.
   const board = await currentBoard(reader, plan.noticeBoardIssue);
   const judged = evaluate(plan, data, { now, answers: answeredAlarms(board), proofs });
-  const evaluation = { ...judged, requests: reader.requests() };
+  const evaluation = { ...judged, reviews, requests: reader.requests() };
   return { board, evaluation, open: openKeys(board, evaluation) };
 }
 

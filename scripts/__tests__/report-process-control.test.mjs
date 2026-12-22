@@ -40,6 +40,7 @@ const plan = {
   ...committed,
   noticeBoardIssue: ISSUE,
   start: hour(0),
+  reviewer: { ...committed.reviewer, since: hour(35) },
   gateChanges: [{ at: hour(1), pullRequest: 1, change: "Reuse.", switchBack: "Undo it." }],
 };
 
@@ -147,6 +148,13 @@ const ROUTES = [
   [/\/actions\/runs$/u, (world, url) => runList(inWindow(url, world.devRuns))],
   [/\/pulls\/comments$/u, (world) => world.reviewComments],
   [/\/pulls$/u, (world) => [...world.pulls].reverse()],
+  [/\/pulls\/\d+$/u, () => ({ changed_files: 7 })],
+  [
+    /\/pulls\/(\d+)\/reviews$/u,
+    (_, __, [, number]) => [
+      { user: { login: committed.reviewer.login }, commit_id: `head-${number}` },
+    ],
+  ],
   [
     /\/collaborators\/([^/]+)\/permission$/u,
     (_, __, [, login]) => ({ permission: login === "maintainer" ? "write" : "read" }),
@@ -1301,6 +1309,27 @@ describe("a measurement that fails", () => {
 });
 
 describe("the notice board", () => {
+  it("shows what the automated reviewer still found, without an alarm", async () => {
+    const world = calm();
+    const finding = {
+      id: 9001,
+      user: { login: committed.reviewer.login, type: "Bot" },
+      pull_request_url: "https://api.github.com/repos/o/r/pulls/12",
+      created_at: hour(36),
+      body: "**Potential issue**",
+    };
+    await measure(world);
+    expect(world.issueBody).toContain("without a valid finding: 1 of 10.");
+    expect(world.issueBody).toContain("| #12 | 7 | 0 | 0 | 0 | yes |");
+    world.reviewComments = [finding];
+    expect(await measure(world)).toMatchObject({ code: 0, open: [] });
+    expect(world.issueBody).toContain("without a valid finding: 0 of 10.");
+    expect(world.issueBody).toContain("| #12 | 7 | 0 | 0 | 1 | yes |");
+    const later = { ...plan, reviewer: { ...plan.reviewer, since: hour(99) } };
+    await measure(world, ["--publish"], later);
+    expect(world.issueBody).toContain("No merge yet since the verdicts are written down.");
+  });
+
   it("ignores an alarm marker that the control did not write", () => {
     const forged = {
       id: 1,
@@ -1379,6 +1408,7 @@ describe("the committed plan", () => {
       ["2026-12-21T21:46:40Z", 4945],
     ]);
     expect(committed.fullControl).toBe("nightly-test-control.yml");
+    expect(committed.reviewer).toMatchObject({ since: "2026-12-22T07:30:00Z", cleanMerges: 10 });
     const stopping = ({ stopsReuse }) => stopsReuse;
     expect(committed.characteristics.filter(stopping).map(({ id }) => id)).toEqual([
       "escaped-defects",
@@ -1417,6 +1447,7 @@ describe("the committed plan", () => {
     ["a missing flow chart", { flow: {} }],
     ["an unmonitored full control", { fullControl: "other.yml" }],
     ["a monitor with an empty job", { monitors: [{ ...committed.monitors[0], job: " " }] }],
+    ["a reviewer without a start", { reviewer: { ...committed.reviewer, since: "" } }],
     ["no word on the flow limits", { flowLimitsSettled: undefined }],
     ["a monitor without a limit", { monitors: [{ workflow: "a.yml", maxHours: 0 }] }],
     ["a gate change without the way back", { gateChanges: [{ at: hour(1), change: "x" }] }],

@@ -116,6 +116,11 @@
       "switchBack": "Let the dev push run every job again (revert the reuse of #4945 in ci.yml)."
     }
   ],
+  "reviewer": {
+    "login": "coderabbitai[bot]",
+    "since": "2026-12-22T07:30:00Z",
+    "cleanMerges": 10
+  },
   "flowLimitsSettled": false,
   "flow": {
     "lead-hours": {
