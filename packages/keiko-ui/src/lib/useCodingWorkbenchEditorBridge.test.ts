@@ -520,6 +520,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
       { timeout: 5_000 },
     );
 
+    const expiredRetry = result.current.retry;
     postResultSpy.mockReset().mockResolvedValue({ result: { status: "failed" } });
     act(() => {
       result.current.retry();
@@ -530,6 +531,15 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     expect(postResultSpy).toHaveBeenCalledWith(
       expect.objectContaining({ result: expect.objectContaining({ status: "failed" }) }),
     );
+    postResultSpy.mockClear();
+    const next = latestSource();
+    act(() => {
+      emitApplyChangeset(next, sessionId ?? "", { actionId: "action-2" });
+      expiredRetry();
+    });
+    await flushMicrotasks();
+    expect(postResultSpy).not.toHaveBeenCalled();
+    expect(result.current.pendingReview?.actionId).toBe("action-2");
   });
 
   it("ignores a second approve() while the first decision is still in flight", async () => {
@@ -886,6 +896,30 @@ describe("useCodingWorkbenchEditorBridge — settled review", () => {
       if (actionId === "action-2") expect(result.current.pendingReview).toBeNull();
       else expect(result.current.pendingReview?.actionId).toBe("action-2");
       expect(postResultSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["approve", "deny", "retry"] as const)(
+    "never lets a rendered card's %s decide a newer review",
+    async (method) => {
+      const { result, source, sessionId } = await reviewing();
+      const previous = result.current[method];
+      act(() => {
+        emitResult(source, sessionId, "action-1");
+        emitApplyChangeset(source, sessionId, { actionId: "action-2" });
+        previous();
+      });
+      await flushMicrotasks();
+      expect(postResultSpy).not.toHaveBeenCalled();
+      expect(result.current.pendingReview?.actionId).toBe("action-2");
+      act(() => {
+        result.current.approve();
+      });
+      await flushMicrotasks();
+      expect(postResultSpy).toHaveBeenCalledOnce();
+      expect(postResultSpy.mock.calls[0]?.[0]).toMatchObject({
+        result: { actionId: "action-2", status: "succeeded" },
+      });
     },
   );
 

@@ -299,6 +299,7 @@ function noopConflictHandler(): void {
 }
 
 interface PendingChangeset {
+  readonly retryDecision?: { readonly status: "succeeded" | "failed"; readonly message?: string };
   readonly action: EditorAgentAction;
   readonly diff: DiffParseResult;
   readonly deciding: boolean;
@@ -485,18 +486,12 @@ export function useCodingWorkbenchEditorBridge(
     return (): void => clearTimeout(timer);
   }, [enabled, registrationFailureEpoch, forceReconnect]);
 
-  // `lastDecisionRef` remembers which decision to retry: a failed Approve must resurface as a
-  // retryable Approve, never silently as a Deny (or vice versa).
-  const lastDecisionRef = useRef<{
-    readonly status: "succeeded" | "failed";
-    readonly message?: string;
-  }>({ status: "succeeded" });
-
   const decide = useCallback(
     (status: "succeeded" | "failed", message?: string): void => {
       const current = pendingRef.current;
-      if (current === null || current.deciding) return;
-      lastDecisionRef.current = { status, ...(message === undefined ? {} : { message }) };
+      // A click belongs to the card that rendered this handler. A newer event
+      // can already be in the ref while the previous card is still visible.
+      if (current === null || current !== pending || current.deciding) return;
       setPending({ ...current, deciding: true, deliveryFailed: false, deliveryFailure: null });
       void (async () => {
         let outcome = await submitDecisionWithRetry(current.action, status, message);
@@ -514,19 +509,20 @@ export function useCodingWorkbenchEditorBridge(
                 ...current,
                 deciding: false,
                 deliveryFailed: true,
+                retryDecision: { status, ...(message === undefined ? {} : { message }) },
                 deliveryFailure: outcome.failure,
               },
         );
       })();
     },
-    [forceReconnect, setPending],
+    [forceReconnect, setPending, pending],
   );
   const approve = useCallback((): void => decide("succeeded"), [decide]);
   const deny = useCallback((): void => decide("failed", "Rejected by the operator."), [decide]);
   const retry = useCallback((): void => {
-    const { status, message } = lastDecisionRef.current;
-    decide(status, message);
-  }, [decide]);
+    const last = pending?.retryDecision;
+    if (last && pending.deliveryFailed) decide(last.status, last.message);
+  }, [decide, pending]);
 
   return {
     pendingReview:
