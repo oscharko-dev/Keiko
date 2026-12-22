@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 
 const END = "keiko-process-table-end";
@@ -10,6 +10,21 @@ const WATCH = [
   '"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks) $($_.Name)" };',
   `"${END}"; Start-Sleep -Milliseconds 100 }`,
 ].join(" ");
+
+// macOS prints the start time as text and the whole path of the program.
+const MAC_WATCH = [
+  "while :; do",
+  "LC_ALL=C /bin/ps -axo pid=,ppid=,lstart=,comm=;",
+  `echo ${END}; sleep 0.1; done`,
+].join(" ");
+
+export function parseMacProcess(line) {
+  const match = /^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.+)$/u.exec(line);
+  if (match === null) return undefined;
+  const [, pid, parent, started, command] = match;
+  const created = String(Date.parse(started.replaceAll(/\s+/gu, " ")));
+  return { pid: Number(pid), parent: Number(parent), created, name: basename(command.trim()) };
+}
 
 export function parseProcess(line) {
   const match = /^(\d+) (\d+) (\d*) (.+)$/u.exec(line.trim());
@@ -98,8 +113,8 @@ export class RunProcesses {
   }
 }
 
-/** Reads the Windows process table over and over in one process, so a reading costs no start. */
-export function watchProcesses(onTable, onEnd) {
+function watcher() {
+  if (process.platform === "darwin") return ["/bin/sh", ["-c", MAC_WATCH], parseMacProcess];
   const powershell = join(
     process.env.SystemRoot,
     "System32",
@@ -107,7 +122,13 @@ export function watchProcesses(onTable, onEnd) {
     "v1.0",
     "powershell.exe",
   );
-  const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-Command", WATCH], {
+  return [powershell, ["-NoProfile", "-NonInteractive", "-Command", WATCH], parseProcess];
+}
+
+/** Reads the machine's process table over and over in one process of its own. */
+export function watchProcesses(onTable, onEnd) {
+  const [command, args, parse] = watcher();
+  const child = spawn(command, args, {
     stdio: ["ignore", "pipe", "inherit"],
     windowsHide: true,
   });
@@ -120,7 +141,7 @@ export function watchProcesses(onTable, onEnd) {
       table = [];
       return;
     }
-    const entry = parseProcess(line);
+    const entry = parse(line);
     if (entry !== undefined) table.push(entry);
   });
   return {

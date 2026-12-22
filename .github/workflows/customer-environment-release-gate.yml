@@ -31,14 +31,14 @@ permissions: {}
 jobs:
   exercise:
     name: Customer case (${{ matrix.profile }})
-    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","macos-seatbelt":"macos-15","workbench-recovery":"macos-15","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
+    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","macos-seatbelt":"macos-15","macos-daily-start":"macos-15","workbench-recovery":"macos-15","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
     timeout-minutes: 90 # 55 again once the temporary PowerShell probe is gone.
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","windows-daily-start","macos-seatbelt","workbench-recovery","pod-turns","workbench-memory"]' || format('["{0}"]', inputs.profile)) }}
+        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","windows-daily-start","macos-seatbelt","macos-daily-start","workbench-recovery","pod-turns","workbench-memory"]' || format('["{0}"]', inputs.profile)) }}
     env:
       CUSTOMER_PROFILE: ${{ matrix.profile }}
       STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
@@ -90,19 +90,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          temp="$(sudo -u keikoqa getconf DARWIN_USER_TEMP_DIR)"
           args=()
           if [ -n "${STAGED_SHA256}" ]; then
             sudo install -m 0444 "$RUNNER_TEMP/customer-release/keiko-root.tgz" /Users/keikoqa/customer.tgz
             args=(/Users/keikoqa/customer.tgz "$STAGED_SHA256")
           fi
-          cd /Users/keikoqa/keiko
-          sudo -u keikoqa -H /usr/bin/env -i \
-            HOME=/Users/keikoqa USER=keikoqa LOGNAME=keikoqa LANG=en_US.UTF-8 CI=true \
-            TMPDIR="$temp" PATH=/Users/keikoqa/.local/node/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin \
-            GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
-            KEIKO_CUSTOMER_BUILD_COMMIT="$KEIKO_CUSTOMER_BUILD_COMMIT" \
-            node scripts/testing/release-lab/customer-environment.mjs "$CUSTOMER_PROFILE" /Users/keikoqa/customer-receipts "${args[@]}"
+          ./scripts/testing/release-lab/run-as-macos-account.sh \
+            scripts/testing/release-lab/customer-environment.mjs "$CUSTOMER_PROFILE" /Users/keikoqa/customer-receipts ${args[@]+"${args[@]}"}
           cp -R /Users/keikoqa/customer-receipts "$RUNNER_TEMP/customer-receipts"
       - name: Restore stock Windows sandbox prerequisites
         if: runner.os == 'Windows'

@@ -80,9 +80,9 @@ export async function observeRun(session, runId) {
   return snapshot;
 }
 
-export async function watchRun(session, runId) {
+export async function watchRun(session, runId, approve = "none") {
   const snapshot = await watchRunWithCleanup(session, runId, {
-    approve: "none",
+    approve,
     deadline: Date.now() + RUN_BUDGET_MS,
   });
   // The closed code tells a refused sandbox from a refused program; without it both read "failed".
@@ -162,6 +162,8 @@ export async function qualifyWorkbenchBoundary(context) {
   if (context.profile === "windows-application-control") {
     return qualifyWindowsBoundary(context, session, finished);
   }
+  const toolRoundTrip = completedToolRoundTripEvidence(context.twin.requests, firstModelRequest);
+  const coding = await completeCodingTask(context, session);
   context.stop();
   assertNpmRuntimeAdmission(
     activityLogLines(context.stateDir),
@@ -176,11 +178,10 @@ export async function qualifyWorkbenchBoundary(context) {
     })
   )
     throw new Error("the installed Workbench has no run-bound Seatbelt evidence");
-  const toolRoundTrip = completedToolRoundTripEvidence(context.twin.requests, firstModelRequest);
   if (!toolRoundTrip) {
     throw new Error("the installed Seatbelt run did not complete its workspace discovery");
   }
-  return "seatbelt";
+  return coding.verdict === "task-completed" ? "seatbelt" : coding.verdict;
 }
 
 function assertWindowsIsolation(context, runId) {
@@ -262,21 +263,41 @@ async function completeCodingTask(context, session) {
   if (trust.status >= 300) {
     throw new Error(`the package-script decision was refused (HTTP ${trust.status})`);
   }
-  const plan = codingTaskPlan();
+  const plan = codingTaskPlan(root);
   context.twin.planToolSequence(plan);
   const started = admitted(await startWorkbench(session, context.repository, CODING_TASK));
   let finished;
   try {
-    finished = await watchRun(session, started.runId);
+    // A person watching the run answers its questions; the log names each one.
+    finished = await watchRun(session, started.runId, "all");
   } finally {
     for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
   }
   const verdict = codingTaskVerdict(plan.results, root);
-  process.stdout.write(`coding task: ${verdict}, run ${finished?.state}\n`);
+  process.stdout.write(`coding task: ${verdict}, run ${finished?.state}, ${plan.tools} tools\n`);
+  reportEditPath(context, started.runId);
   if (verdict === "task-completed" && finished?.state !== "succeeded") {
     throw new Error("the finished coding task did not end as a successful run");
   }
   return { runId: started.runId, verdict };
+}
+
+const EDIT_OPS = new Set([
+  "coding-runtime.edit.refused",
+  "coding-runtime.editor-mutation.settled",
+  "coding-runtime.editor-review.decided",
+]);
+
+/** Whether the run's edits went through Keiko's own edit path, from what the server recorded. */
+function reportEditPath(context, runId) {
+  const lines = activityLogLines(context.stateDir).filter(
+    ({ op, correlationId }) => correlationId === runId && EDIT_OPS.has(op),
+  );
+  const paths = new Set(lines.map((line) => line.executionPath ?? line.extra?.executionPath));
+  paths.delete(undefined);
+  process.stdout.write(
+    `server-side edit records: ${lines.length}${paths.size > 0 ? ` (${[...paths].join(", ")})` : ""}\n`,
+  );
 }
 
 function windowsBoundaryVerdict(context, finished) {

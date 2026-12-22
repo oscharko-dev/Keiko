@@ -3,6 +3,7 @@ import { cleanupDefects, cleanupSummary, median } from "../testing/release-lab/c
 import {
   descendants,
   livedMs,
+  parseMacProcess,
   parseProcess,
   RunProcesses,
 } from "../testing/release-lab/customer-processes.mjs";
@@ -21,6 +22,19 @@ describe("Windows process table", () => {
       entry(0, 0, "System Idle Process", ""),
     );
     expect(parseProcess("keiko-process-table-end")).toBeUndefined();
+  });
+
+  it("reads the macOS table, whose programs are paths and may contain spaces", () => {
+    const read = parseMacProcess(
+      "  812     1 Tue Dec  2 08:11:17 2026     /Users/lab/My Files/opencode",
+    );
+    expect(read).toEqual({
+      pid: 812,
+      parent: 1,
+      created: String(new Date(2026, 11, 2, 8, 11, 17).getTime()),
+      name: "opencode",
+    });
+    expect(parseMacProcess("keiko-process-table-end")).toBeUndefined();
   });
 
   it("follows the parent chain and never adopts a child older than its parent", () => {

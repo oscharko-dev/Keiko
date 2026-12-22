@@ -38,7 +38,13 @@ export const PROFILES = Object.freeze({
     platform: "win32",
     conditions: { "script-rules": { negative: "browser-not-opened+second-start-refused" } },
   },
+  // A read-only task and the coding task, both under Seatbelt, without any container program.
   "macos-seatbelt": { reference: "1.7.2", positive: "seatbelt", platform: "darwin" },
+  "macos-daily-start": {
+    reference: "1.7.2",
+    positive: "daily-start-complete",
+    platform: "darwin",
+  },
   "workbench-recovery": {
     negative: { version: "1.7.1", verdict: "successor-refused" },
     reference: "1.7.2",

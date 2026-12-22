@@ -9,6 +9,8 @@ import {
 } from "../qualify-coding-workbench-customer-shape.mjs";
 import { addCodingProject } from "./customer-coding-task.mjs";
 
+const CODING_PROFILES = new Set(["windows-application-control", "macos-seatbelt"]);
+
 /** One installed product with its own state, project, gateway settings and port. */
 export async function setupProduct(root, profile, artifact, twin) {
   const stateDir = join(root, "state");
@@ -21,7 +23,7 @@ export async function setupProduct(root, profile, artifact, twin) {
     recovery: profile === "workbench-recovery",
   });
   createRepository(repository, "https://code.example.invalid/team/synthetic.git");
-  if (profile === "windows-application-control") addCodingProject(repository);
+  if (CODING_PROFILES.has(profile)) addCodingProject(repository);
   const cli = lifecycle(artifact.installDir, stateDir, port, config, pairingSecret, {
     npmRuntime: true,
   });

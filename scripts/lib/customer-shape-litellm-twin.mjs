@@ -219,17 +219,18 @@ function plannedSequenceCall(body, behavior) {
   if (sequence === undefined || sequence.ended || forcedToolName(body) !== undefined) {
     return undefined;
   }
-  if (offeredToolNames(body).size === 0) return undefined;
+  const offered = offeredToolNames(body);
+  if (offered.size === 0) return undefined;
   if (sequence.current !== undefined) {
     const content = toolResultContent(body, sequence.current.id);
     if (content === undefined) return sequence.current;
-    advanceSequence(sequence, decodedToolResult(content));
-  } else advanceSequence(sequence, undefined);
+    advanceSequence(sequence, decodedToolResult(content), { offered, content });
+  } else advanceSequence(sequence, undefined, { offered });
   return sequence.current;
 }
 
-function advanceSequence(sequence, result) {
-  const call = sequence.plan.next(result);
+function advanceSequence(sequence, result, request) {
+  const call = sequence.plan.next(result, request);
   sequence.step += 1;
   sequence.ended = call === undefined;
   sequence.current = call === undefined ? undefined : { ...call, id: `call-twin-${sequence.step}` };

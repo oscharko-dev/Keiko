@@ -3,7 +3,7 @@
 // asks for exactly these governed tool calls, so the outcome names what the installed product did
 // with each one and never depends on a model's judgement.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const CODING_TASK =
@@ -108,25 +108,95 @@ const STEPS = Object.freeze([
   { proves: "passing-test", call: runTests },
 ]);
 
+const native = {
+  read: { name: "read", arguments: { path: SOURCE } },
+  runTests: { name: "shell", arguments: { command: "npm test", description: "Run the tests" } },
+  edit: (oldString, newString) => ({
+    name: "edit",
+    arguments: { path: SOURCE, oldString, newString },
+  }),
+};
+const summaryCount = (text, word) => new RegExp(`\\b${word} (\\d+)\\b`, "u").exec(text)?.[1];
+
+// On macOS the runtime edits with its own tools inside the sandbox. They answer the model in plain
+// text, so the project itself proves an edit and the test runner's own summary proves a test run.
+const NATIVE_STEPS = Object.freeze([
+  { proves: "read", call: () => native.read, done: (text) => text.includes(BODY.original) },
+  {
+    proves: "edit",
+    call: () => native.edit(BODY.original, BODY.wrong),
+    done: (_text, files) => files.source.includes(BODY.wrong),
+  },
+  {
+    proves: "create",
+    call: () => ({ name: "write", arguments: { path: TEST, content: TEST_TEXT } }),
+    done: (_text, files) => files.test === TEST_TEXT,
+  },
+  {
+    proves: "failing-test",
+    call: () => native.runTests,
+    done: (text) => summaryCount(text, "fail") === "1",
+  },
+  { proves: "read-again", call: () => native.read, done: (text) => text.includes(BODY.wrong) },
+  {
+    proves: "repair",
+    call: () => native.edit(BODY.wrong, BODY.repaired),
+    done: (_text, files) => files.source.includes(BODY.repaired),
+  },
+  {
+    proves: "passing-test",
+    call: () => native.runTests,
+    done: (text) => summaryCount(text, "pass") === "1" && summaryCount(text, "fail") === "0",
+  },
+]);
+
+function projectFiles(root) {
+  const text = (file) =>
+    existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : undefined;
+  return { source: text(SOURCE) ?? "", test: text(TEST) };
+}
+
+function nativeOutcome({ proves, done }, content, root) {
+  const answered = typeof content === "string";
+  const usable = answered && done(content, projectFiles(root));
+  return { proves, status: answered ? "answered" : "unreadable", usable };
+}
+
 /**
  * The task as the synthetic gateway drives it. `next` receives the decoded result of the call it
  * planned last, or undefined for the first one, and returns the next call or undefined at the end.
  * A task stops at the first result it cannot build on; a red test run is a result like any other.
+ * The first request decides the tools: Keiko's governed ones, or the runtime's own when a run
+ * offers no governed edit (`offered` and the undecoded `content` come from that request).
  */
-export function codingTaskPlan() {
-  const results = [];
+export function codingTaskPlan(root) {
+  const plan = { results: [], tools: "governed", next: undefined };
+  let steps = STEPS;
   let step = 0;
-  return {
-    results,
-    next(result) {
-      if (step > 0) results.push(outcomeOf(STEPS[step - 1].proves, result));
-      if (step > 0 && !results.at(-1).usable) reportRefusal(result);
-      if (step === STEPS.length || (step > 0 && !results.at(-1).usable)) return undefined;
-      const call = STEPS[step].call(result);
-      step += 1;
-      return { name: call.name, arguments: JSON.stringify(call.arguments) };
-    },
+  const judge = (result, content) => {
+    const native = plan.tools === "native";
+    const last = steps[step - 1];
+    const outcome = native ? nativeOutcome(last, content, root) : outcomeOf(last.proves, result);
+    plan.results.push(outcome);
+    if (!outcome.usable) reportRefusal(native ? content : result);
+    return outcome.usable;
   };
+  plan.next = (result, { offered = new Set(), content } = {}) => {
+    if (step === 0 && usesNativeTools(offered)) {
+      plan.tools = "native";
+      steps = NATIVE_STEPS;
+    }
+    if (step > 0 && !judge(result, content)) return undefined;
+    if (step === steps.length) return undefined;
+    const call = steps[step].call(result);
+    step += 1;
+    return { name: call.name, arguments: JSON.stringify(call.arguments) };
+  };
+  return plan;
+}
+
+function usesNativeTools(offered) {
+  return offered.has("edit") && !offered.has("keiko_changeset_edit");
 }
 
 const CLOSED_CODE = /^[A-Za-z0-9_-]{1,64}$/u;
@@ -146,7 +216,7 @@ function usableResult(proves, result, reason) {
 function reportRefusal(result) {
   const text = JSON.stringify(result) ?? "no answer";
   process.stderr.write(
-    `refused step: ${text.replaceAll(/[A-Z]:[^"]*/gu, "<path>").slice(0, 800)}\n`,
+    `refused step: ${text.replaceAll(/[A-Z]:[^"]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>").slice(0, 800)}\n`,
   );
 }
 

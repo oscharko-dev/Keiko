@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -100,6 +100,65 @@ describe("customer coding task", () => {
     );
     expect(calls).toHaveLength(at);
     expect(codingTaskVerdict(results, root)).toBe(verdict);
+  });
+
+  describe("with the runtime's own tools", () => {
+    const request = { offered: new Set(["read", "edit", "write", "shell"]) };
+
+    function runNative(call) {
+      const args = JSON.parse(call.arguments);
+      const path = args.path && join(root, args.path);
+      if (call.name === "read") return readFileSync(path, "utf8");
+      if (call.name === "write") writeFileSync(path, args.content);
+      if (call.name === "edit") {
+        const before = readFileSync(path, "utf8");
+        writeFileSync(path, before.replace(args.oldString, args.newString));
+      }
+      if (call.name !== "shell") return "done";
+      expect(args.command).toBe("npm test");
+      const env = { PATH: process.env.PATH, HOME: root };
+      const run = spawnSync(process.execPath, ["--test"], { cwd: root, encoding: "utf8", env });
+      return run.stdout;
+    }
+
+    function driveNative(answer) {
+      const plan = codingTaskPlan(root);
+      let count = 0;
+      for (let call = plan.next(undefined, request); call !== undefined;) {
+        count += 1;
+        call = plan.next(undefined, { ...request, content: answer(call, count) });
+      }
+      return { plan, count };
+    }
+
+    it("finishes the same task and proves it from the project and the real test summary", () => {
+      const { plan } = driveNative(runNative);
+      expect(plan.tools).toBe("native");
+      expect(plan.results.map(({ usable }) => usable)).toEqual(Array(7).fill(true));
+      expect(codingTaskVerdict(plan.results, root)).toBe("task-completed");
+    });
+
+    it.each([
+      ["reads-refused", 1, "The file could not be read"],
+      // The answer sounds like success, but the file kept its content.
+      ["edits-refused", 2, "Edit applied successfully."],
+      ["edits-refused", 3, "Wrote file successfully."],
+      ["checks-unavailable", 4, "command not permitted"],
+      ["checks-unavailable", 4, "# pass 1\n# fail 0"],
+      ["edits-refused", 6, undefined],
+      ["checks-unavailable", 7, "# pass 0\n# fail 1"],
+    ])("names %s when call %i answers %o", (verdict, at, answer) => {
+      const { plan, count } = driveNative((call, step) => (step === at ? answer : runNative(call)));
+      expect(count).toBe(at);
+      expect(codingTaskVerdict(plan.results, root)).toBe(verdict);
+    });
+
+    it("keeps the governed tools whenever a run offers their edit", () => {
+      const plan = codingTaskPlan(root);
+      const offered = new Set(["edit", "keiko_changeset_edit"]);
+      expect(plan.next(undefined, { offered }).name).toBe("keiko_workspace_read");
+      expect(plan.tools).toBe("governed");
+    });
   });
 
   it("never calls an interrupted or a false finish complete", () => {

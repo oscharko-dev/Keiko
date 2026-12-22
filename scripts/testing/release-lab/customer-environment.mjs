@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +13,7 @@ import { performance } from "node:perf_hooks";
 import { platformRuntimePackageName } from "../../release-workspace-policy.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { qualifyDailyStart } from "./customer-daily-start.mjs";
+import { assertMacHost } from "./customer-mac-host.mjs";
 import { installRequestedPackage } from "./customer-package.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import { archiveVersion, PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
@@ -29,22 +29,11 @@ const SCENARIOS = {
   "windows-application-control": qualifyWorkbenchBoundary,
   "windows-daily-start": qualifyDailyStart,
   "macos-seatbelt": qualifyWorkbenchBoundary,
+  "macos-daily-start": qualifyDailyStart,
   "workbench-recovery": qualifyRecovery,
   "workbench-memory": qualifySmallMachine,
   "pod-turns": qualifyPodTurns,
 };
-
-function assertMacHost() {
-  const groups = execFileSync("/usr/bin/id", ["-Gn"], { encoding: "utf8" }).trim().split(/\s+/u);
-  const extensions = execFileSync("/usr/bin/systemextensionsctl", ["list"], { encoding: "utf8" });
-  if (
-    process.getuid() === 0 ||
-    groups.includes("admin") ||
-    extensions.includes("com.oscharko.keiko.runtime-monitor")
-  ) {
-    throw new Error("macOS case requires a standard account and no Keiko system extension");
-  }
-}
 
 function assertNoMacProcessSupervisor(artifact) {
   const packageName = platformRuntimePackageName(`macos-${process.arch}`);
@@ -81,7 +70,8 @@ async function exercise(root, profile, artifact, condition) {
   let context;
   try {
     context = { ...(await setupProduct(root, profile, artifact, twin)), condition };
-    if (profile !== "windows-daily-start") context.start(); // Starting is what that one judges.
+    // Starting is what a daily start judges.
+    if (SCENARIOS[profile] !== qualifyDailyStart) context.start();
     return await SCENARIOS[profile](context);
   } finally {
     try {

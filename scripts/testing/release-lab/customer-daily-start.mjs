@@ -1,6 +1,6 @@
 // What a person does with an installed Keiko every morning (#4931): start it and get the browser,
 // start it again by mistake, choose a model, stop it and find that model again after the next start.
-// Keiko asks Windows PowerShell several questions on that way, so the same journey also runs while
+// On Windows Keiko asks PowerShell several questions on that way, so the same journey also runs while
 // AppLocker controls scripts. Every step is judged, so one refusal hides no other.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -63,7 +63,24 @@ const paired = (context) => () =>
 
 /** An open page would reconnect to the next server and could ask its model something itself. */
 function closeBrowser() {
-  spawnSync("taskkill", ["/IM", "msedge.exe", "/F"], { stdio: "ignore" });
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/IM", "msedge.exe", "/F"], { stdio: "ignore" });
+    return;
+  }
+  // Only the disposable account's own browsers.
+  for (const name of ["Safari", "Google Chrome"]) {
+    spawnSync("/usr/bin/pkill", ["-U", String(process.getuid()), "-x", name], { stdio: "ignore" });
+  }
+}
+
+/** Whether this Mac opens an address for the account at all, asked without Keiko. Decides no case. */
+function reportMacBrowser() {
+  const direct = spawnSync("/usr/bin/open", ["http://127.0.0.1:9/keiko-lab-direct"], {
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  const reason = (direct.stderr ?? "").replaceAll(/\s+/gu, " ").slice(0, 300);
+  process.stdout.write(`the system's own open ended with ${direct.status} ${reason}\n`);
 }
 
 /**
@@ -94,7 +111,15 @@ function endServer(context) {
   if (!existsSync(file)) return;
   const pid = readFileSync(file, "utf8").split(/\r?\n/u)[0];
   if (!/^[1-9]\d*$/u.test(pid)) throw new Error("the server left no readable process id");
-  spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore" });
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore" });
+    return;
+  }
+  try {
+    process.kill(Number(pid), "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
 }
 
 export async function qualifyDailyStart(context) {
@@ -110,7 +135,7 @@ export async function qualifyDailyStart(context) {
     // Two answers: whether Keiko could hand the address over, and whether it arrived whole.
     if (judge("browser-not-opened", opened(context, 1)())) {
       judge("browser-not-paired", await happened(paired(context), BROWSER_BUDGET_MS));
-    }
+    } else if (process.platform === "darwin") reportMacBrowser();
     await activateCustomerModel(await pairCustomerProduct(context));
     const before = handoffs(context).filter((outcome) => outcome === "requested").length;
     const second = attempt(context, "start", true);

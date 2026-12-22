@@ -3,8 +3,8 @@
 A stable tag push starts portable assembly, the published reference controls and npm staging in
 parallel. The staged customer profiles start as soon as the single npm tarball is uploaded.
 They install that exact archive into fresh consumers with npm lifecycle scripts disabled. The
-controls use exact versions from npm. All six profiles use GitHub standard runners.
-The native runtime qualification and the six staged customer profiles use the existing
+controls use exact versions from npm. All seven profiles use GitHub standard runners.
+The native runtime qualification and the seven staged customer profiles use the existing
 [stable tag build]'s artifact ID and SHA-256. The publisher verifies both customer matrices and
 the aggregate receipt in the exact authorized tag build before publishing the qualified bytes.
 
@@ -14,7 +14,8 @@ the aggregate receipt in the exact authorized tag build before publishing the qu
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Windows application control | A standard-account Workbench run succeeds while enforced AppLocker refuses the unsigned process supervisor. The outcome is `process-guard-unavailable`.                                                                                                                                                                      | npm 1.7.2 must fail at the start of the run with an observed AppLocker block. No published release passes yet.     |
 | Windows daily start         | A standard account starts the installed Keiko with its browser, starts it again, stops it and starts it once more, with Windows PowerShell in Full and in Constrained Language Mode. The browser opens and pairs, the second start finds the running Keiko, and the chosen model stays usable without another model request. | npm 1.7.2 must open no browser. No published release passes yet.                                                   |
-| macOS Seatbelt              | A standard-account Workbench run succeeds on a machine without Keiko's Endpoint Security extension. The installed run records its own operation under Seatbelt.                                                                                                                                                              | npm 1.7.2 is the reference. The existing macOS native boundary qualification continues to exercise kernel denials. |
+| macOS Seatbelt              | A standard account without Docker, Podman and Keiko's Endpoint Security extension completes a read-only task and a coding task that reads, edits, sees a test fail, repairs it and sees it pass. The installed run records its own operation under Seatbelt.                                                                 | npm 1.7.2 is the reference. The existing macOS native boundary qualification continues to exercise kernel denials. |
+| macOS daily start           | The same daily start on a Mac, as a standard account.                                                                                                                                                                                                                                                                        | npm 1.7.2 is the reference.                                                                                        |
 | Workbench recovery          | After an interrupted model turn the restarted installation retains the recovery record. Acknowledging recovery and starting a new task yields a distinct successful run. A concurrent gateway settings change makes the Workbench refresh a stale readiness check while the recovery record remains.                         | npm 1.7.1 retains a recovery record and refuses the successor with a withheld model check.                         |
 | Pod turns                   | One installed server completes 120 grounded questions with a connected, indexed synthetic Knowledge Pod. The activity log accounts for the tool-authority registrations.                                                                                                                                                     | npm 1.7.1 completes the first 64 questions and refuses question 65 through the authority registry.                 |
 | Workbench memory            | A 16 GiB Windows runner completes a real Workbench run while a bounded allocation holds physical available memory between 3.125 and 4.25 GiB. The model endpoint is the loopback LiteLLM fixture.                                                                                                                            | npm 1.7.0 waits on memory admission in the same range. npm 1.7.1 already contains the memory fix.                  |
@@ -41,20 +42,22 @@ to produce a fresh result set. A rerun of **Release** reuses the already authori
 After npm 1.7.2 is published, the owner can dispatch **Coding Workbench customer-shape
 qualification** on the gate branch with `calibrate_customer_environment` enabled. This runs the
 published controls with no staged candidate. `customer_profile` narrows a calibration to one
-profile; a tag build always runs all six. `customer_candidate` names an exact unreleased commit of
+profile; a tag build always runs all seven. `customer_candidate` names an exact unreleased commit of
 one of this repository's branches: the run packs it as a tag build does and qualifies that archive
 instead of the published controls. A candidate run approves nothing for publication. The tag build runs the independent controls and the staged profiles as overlapping branches. The fixtures use a loopback LiteLLM-compatible endpoint,
 synthetic data and disposable user state. The workflow retains only closed verdicts and timings.
 
 ## Measurements
 
-Two values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
+Three values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
 
 - `update` replaces an installed release with the next one while Keiko is stopped, running or
-  working, and after npm was ended or lost its network, and once through the update inside the app.
-- `cleanup` repeats a run ten times per case and reports the median and maximum time until no process
+  working, and after npm was ended or lost its network, and once through the update inside the app. It installs published releases only and refuses a
+  `customer_candidate`.
+- `cleanup` on Windows and `cleanup-macos` on a Mac repeat a run ten times per case and reports the median and maximum time until no process
   of the run is left and until the window accepts the next message. The run ends normally, is
-  stopped, loses its helper during an answer, or loses its runtime right after the start. Published
+  stopped, loses its helper during an answer (on macOS its runtime), or on Windows loses its runtime right
+  after the start. Published
   releases are only measured. A `customer_candidate` fails when a run ends too early, leaves a
   process or keeps its window closed.
 

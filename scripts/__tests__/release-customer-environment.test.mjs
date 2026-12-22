@@ -452,13 +452,13 @@ describe("customer environment release workflow", () => {
       default: false,
     });
     expect(calibration).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'cleanup' && inputs.customer_candidate == ''",
+      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
     });
     expect(workflow.on.workflow_dispatch.inputs.customer_profile).toMatchObject({
       type: "choice",
-      options: ["all", ...Object.keys(PROFILES), "update", "cleanup"],
+      options: ["all", ...Object.keys(PROFILES), "update", "cleanup", "cleanup-macos"],
       default: "all",
     });
     expect(
@@ -474,9 +474,11 @@ describe("customer environment release workflow", () => {
         "${{ (inputs.qualify_npm_runtime || inputs.npm_runtime_candidate) && !inputs.calibrate_customer_environment }}",
       "stage-customer-candidate":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_candidate != ''",
-      "customer-candidate": "inputs.customer_profile != 'cleanup'",
+      "customer-candidate": "${{ !startsWith(inputs.customer_profile, 'cleanup') }}",
       "measure-cleanup":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
+      "measure-cleanup-macos":
+        "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup-macos' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-update":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'update'",
     });
@@ -485,6 +487,14 @@ describe("customer environment release workflow", () => {
     expect(qualification["measure-cleanup"].strategy.matrix).toEqual({
       helper: `\${{ fromJSON(inputs.customer_candidate == '' && '["allowed","intercepted"]' || '["allowed","blocked"]') }}`,
       case: ["finished", "stopped", "killed", "lost-at-start"],
+    });
+    expect(qualification["measure-cleanup-macos"].strategy.matrix).toEqual({
+      case: ["finished", "stopped", "killed"],
+    });
+    // The update measures published releases only, so a candidate must not look measured by it.
+    expect(qualification["measure-update"].steps[0]).toMatchObject({
+      env: { CANDIDATE: "${{ inputs.customer_candidate }}" },
+      run: 'test -z "$CANDIDATE"',
     });
     const measurement = qualification["measure-update"];
     expect(measurement.permissions).toEqual({ contents: "read" });
@@ -532,6 +542,39 @@ describe("customer environment release workflow", () => {
     });
   });
 
+  it("hands the archive's digest and commit to every case on its way through the jobs", () => {
+    const text = (file) => readFileSync(file, "utf8");
+    const lab = "scripts/testing/release-lab";
+    const gate = parse(text(".github/workflows/customer-environment-release-gate.yml"));
+    const shape = parse(text(".github/workflows/coding-workbench-customer-shape.yml"));
+    expect(gate.jobs.exercise.env).toMatchObject({
+      STAGED_SHA256: "${{ inputs.staged_root_sha256 }}",
+      KEIKO_CUSTOMER_BUILD_COMMIT: "${{ inputs.candidate_commit || github.sha }}",
+    });
+    for (const job of ["measure-cleanup", "measure-cleanup-macos"]) {
+      expect(shape.jobs[job].steps.map(({ env }) => env)).toContainEqual(
+        expect.objectContaining({
+          CANDIDATE_SHA256: "${{ needs.stage-customer-candidate.outputs.sha256 }}",
+          KEIKO_CUSTOMER_BUILD_COMMIT: "${{ needs.stage-customer-candidate.outputs.commit }}",
+        }),
+      );
+    }
+    expect(text(`${lab}/run-as-macos-account.sh`)).toContain(
+      'KEIKO_CUSTOMER_BUILD_COMMIT="${KEIKO_CUSTOMER_BUILD_COMMIT:-}"',
+    );
+    expect(text(`${lab}/customer-applocker.ps1`)).toContain(
+      "BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT",
+    );
+    expect(text(`${lab}/customer-applocker-worker.ps1`)).toContain(
+      "$env:KEIKO_CUSTOMER_BUILD_COMMIT = $config.BuildCommit",
+    );
+    // Nothing else may choose a package: the archive check sits in the one shared installer.
+    for (const script of ["customer-environment.mjs", "customer-cleanup.mjs"]) {
+      expect(text(`${lab}/${script}`)).toContain("installRequestedPackage(");
+      expect(text(`${lab}/${script}`)).not.toContain("prepareArtifact");
+    }
+  });
+
   it("requires the complete standard runner profile set without optional lane failures", () => {
     const { jobs, on } = parse(
       readFileSync(".github/workflows/customer-environment-release-gate.yml", "utf8"),
@@ -549,6 +592,7 @@ describe("customer environment release workflow", () => {
       ["windows-application-control", "windows-2025"],
       ["windows-daily-start", "windows-2025"],
       ["macos-seatbelt", "macos-15"],
+      ["macos-daily-start", "macos-15"],
       ["workbench-recovery", "macos-15"],
       ["pod-turns", "ubuntu-24.04"],
       ["workbench-memory", "windows-2025"],

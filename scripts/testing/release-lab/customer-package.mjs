@@ -7,14 +7,14 @@ import { prepareArtifact } from "./prepare-artifact.mjs";
 const COMMIT = /^[a-f0-9]{40}$/u;
 
 /** The archive under test for every case of a staged run, else the published release of the case. */
-export function requestedPackage(test, stage) {
+function requestedPackage(test, stage) {
   return stage === undefined
     ? { from: "npm", source: test.version }
     : { from: "tarball", source: stage.archive, sha256: stage.sha256 };
 }
 
 /** A case on another package is not measured; its answer must never count for the requested one. */
-export function assertRequestedPackage(artifact, test, stage) {
+function assertRequestedPackage(artifact, test, stage) {
   const { from, sha256 = artifact.tarballSha256 } = requestedPackage(test, stage);
   if (
     artifact.from !== from ||

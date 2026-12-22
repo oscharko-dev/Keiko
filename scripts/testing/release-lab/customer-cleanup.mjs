@@ -1,20 +1,22 @@
-// How long an installed Windows Workbench needs to clean up after a run (#4931): from the event
-// until no process of the run is left and the window accepts the next message. Published releases are
-// only measured; a candidate must pass. Needs the disposable Windows account of customer-applocker.ps1.
+// How long an installed Workbench needs to clean up after a run (#4931): from the event until no
+// process of the run is left and the window accepts the next message. Published releases are only
+// measured; a candidate must pass. Needs the disposable standard account of customer-applocker.ps1 on
+// Windows and of the macos-standard-account action on macOS.
 //
 //   node customer-cleanup.mjs CASE REPETITIONS OUTPUT npm VERSION
 //   node customer-cleanup.mjs CASE REPETITIONS OUTPUT tarball PATH SHA256
 //
 // CASE: finished | stopped | killed (the helper, or without one the runtime, ends during an answer)
-// | lost-at-start (the runtime ends as soon as Windows lists it).
+// | lost-at-start (Windows only: the runtime ends as soon as Windows lists it).
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { cleanupDefects, cleanupSummary } from "./cleanup-summary.mjs";
+import { assertMacHost } from "./customer-mac-host.mjs";
 import { installRequestedPackage } from "./customer-package.mjs";
 import { livedMs, RunProcesses, watchProcesses } from "./customer-processes.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
@@ -29,8 +31,9 @@ import {
 } from "./customer-workbench.mjs";
 
 const HELPER = "keiko-runtime-supervisor.exe";
-const RUNTIME = "opencode.exe";
-const CASES = new Set(["finished", "stopped", "killed", "lost-at-start"]);
+const MAC = process.platform === "darwin";
+const RUNTIME = MAC ? "opencode" : "opencode.exe";
+const CASES = new Set(["finished", "stopped", "killed", ...(MAC ? [] : ["lost-at-start"])]);
 const CLEANUP_BUDGET_MS = 120_000;
 const LONG_ANSWER_MS = 30_000;
 
@@ -309,13 +312,15 @@ function recorder(output, context, artifact, name) {
 }
 
 async function measure(name, repetitions, output, source) {
-  const root = mkdtempSync(join(realpathSync(homedir()), "keiko-cleanup-lab-"));
+  const scratch = realpathSync(MAC ? tmpdir() : homedir());
+  const root = mkdtempSync(join(scratch, "keiko-cleanup-lab-"));
   let context;
   let watcher;
   const twin = await startCustomerShapeLiteLlmTwin();
   try {
     const artifact = installation(root, source);
-    context = await setupProduct(root, "windows-application-control", artifact, twin);
+    const profile = MAC ? "macos-seatbelt" : "windows-application-control";
+    context = await setupProduct(root, profile, artifact, twin);
     context.start();
     const watched = Promise.withResolvers();
     watched.promise.catch(() => undefined); // Reported by the race below, if it is reached.
@@ -348,7 +353,12 @@ async function measure(name, repetitions, output, source) {
 }
 
 const [name, repetitions, output, ...source] = process.argv.slice(2);
-if (process.platform !== "win32" || !CASES.has(name) || !/^[1-9]\d?$/u.test(repetitions)) {
+if (MAC) assertMacHost();
+if (
+  !["win32", "darwin"].includes(process.platform) ||
+  !CASES.has(name) ||
+  !/^[1-9]\d?$/u.test(repetitions)
+) {
   throw new Error("usage: customer-cleanup.mjs CASE REPETITIONS OUTPUT SOURCE");
 }
 await measure(name, Number(repetitions), output, source);
