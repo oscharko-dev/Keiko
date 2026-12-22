@@ -237,12 +237,21 @@ export async function switchJiraPodOn(page, podName) {
   await page.keyboard.press("Escape");
 }
 
-export async function startRun(page, workbench, { model, mode, text, jiraPod }) {
+async function leaveLastTask(page) {
   const newTask = page.getByRole("button", { name: "New task", exact: true });
   if (await newTask.isVisible().catch(() => false)) {
     await newTask.click();
     await sleep(1000);
   }
+}
+
+/**
+ * "New task" in a worktree makes the task a worktree of its own. `inSelectedPlace` therefore leaves
+ * that button alone, for a caller that opened a fresh window on the worktree it wants to work in.
+ */
+export async function startRun(page, workbench, task) {
+  const { model, mode, text, jiraPod, inSelectedPlace = false } = task;
+  if (!inSelectedPlace) await leaveLastTask(page);
   await chooseOption(page, "Coding model", model, { waitMs: MODEL_READINESS_WAIT_MS });
   await chooseOption(page, "Run authority", mode.label);
   if (jiraPod !== undefined) await switchJiraPodOn(page, jiraPod);

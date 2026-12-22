@@ -53,6 +53,7 @@ import {
   readSchedules,
   scheduleOptions,
   selectCheckout as selectUiCheckout,
+  startRun as startUiRun,
   switchJiraPodOn,
 } from "../testing/coding-workbench-lab/wb-ui.mjs";
 
@@ -615,6 +616,29 @@ describe("wb-ui.mjs: choosing an option of a Workbench select", () => {
       chooseOption(page, "Coding model", "gemma-4-31b-it", { waitMs: 60_000, retryMs: 0, now }),
     ).rejects.toThrow(/no option is labelled "gemma-4-31b-it"/u);
     expect(clicked).toEqual([]);
+  });
+});
+
+describe("wb-ui.mjs: where a run works", () => {
+  const task = { text: "Run the tests.", mode: MODES[0], model: "gemma-4-31b-it" };
+  // Each control ends the start with its own name, so the error says which one was used first.
+  const page = {
+    getByRole: (role, { name }) => ({
+      isVisible: async () => true,
+      click: async () => {
+        throw new Error(`clicked ${role} ${name}`);
+      },
+    }),
+  };
+
+  it("leaves the last task first, which gives a task in a worktree a new one", async () => {
+    await expect(startUiRun(page, undefined, task)).rejects.toThrow("clicked button New task");
+  });
+
+  it("stays in the worktree that the caller selected for a fresh window", async () => {
+    await expect(startUiRun(page, undefined, { ...task, inSelectedPlace: true })).rejects.toThrow(
+      "clicked combobox Coding model",
+    );
   });
 });
 

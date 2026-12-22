@@ -46,7 +46,8 @@ export async function runInWindow(
     const picture = async (file) => {
       if (shots !== undefined) await page.screenshot({ path: join(shots, file) });
     };
-    const runId = await workbench.startRun(page, window, task).catch(async (error) => {
+    const placed = { ...task, inSelectedPlace: true };
+    const runId = await workbench.startRun(page, window, placed).catch(async (error) => {
       await picture("start-refused.png");
       throw error;
     });
