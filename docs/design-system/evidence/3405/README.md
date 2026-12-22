@@ -1420,3 +1420,10 @@ The message catalogs gained texts for connector lists, Jira drafts and voices, a
 moved out of the base catalog into the module that shows them. No updater text or layout changed. All
 nine Chromium cases passed on Linux x64 with Node 26.15.1, and the three records bind the new sources.
 The captures were not kept; the committed captures stay.
+
+## Texts of lazily loaded windows and Windows checks — 2026-12-22 (#4902, #4794, #4923)
+
+80 texts per language moved from the base catalog into the optional one, and the custody notice names the
+new Windows answer. No updater text or layout changed. All nine Chromium cases passed on Linux x64 with
+Node 26.13.1, and the three records bind the new sources. The captures were not kept; the committed
+captures stay.
