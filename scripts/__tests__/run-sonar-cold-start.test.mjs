@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -47,6 +55,7 @@ function executable(dir, name, body) {
 function fakeTools() {
   const bin = scratch("keiko-sonar-cold-bin-");
   const state = join(bin, "probes");
+  const masks = join(bin, "masks");
   executable(bin, "docker", "exit 0");
   executable(bin, "sleep", "exit 0");
   executable(
@@ -58,25 +67,44 @@ function fakeTools() {
       `    count=$(cat "${state}" 2>/dev/null || echo 0); count=$((count + 1)); echo "$count" > "${state}"`,
       '    if [ "$count" -eq 1 ]; then exit 52; fi',
       '    echo \'{"status":"UP"}\'; exit 0 ;;',
-      "  *) exit 22 ;;",
+      // Every other request records the mask the runner hands to what it starts.
+      `  *) umask >> "${masks}"; exit 22 ;;`,
       "esac",
     ].join("\n"),
   );
   return bin;
 }
 
+function runRunner(bin) {
+  return spawnSync("bash", [join(checkout(), "docker", "gates", "run-sonar.sh")], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME: "",
+    },
+  });
+}
+
 describe("the local Sonar runner's cold start", () => {
   it("keeps waiting when the first status probe of a starting server fails", () => {
-    const bin = fakeTools();
-    const result = spawnSync("bash", [join(checkout(), "docker", "gates", "run-sonar.sh")], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH ?? ""}`,
-        KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME: "",
-      },
-    });
+    const result = runRunner(fakeTools());
+
     expect(result.stdout).toContain("waiting for the server. up");
     expect(result.stderr).not.toContain("did not become ready");
   });
+
+  // The first run writes the server credential. A restrictive mask left set closed the generated
+  // `.keiko` directories to the scanner's user, and every analysis of a fresh Linux checkout failed.
+  it.skipIf(process.platform === "win32")(
+    "keeps the restrictive mask to the credential it writes",
+    () => {
+      const bin = fakeTools();
+      runRunner(bin);
+
+      const masks = readFileSync(join(bin, "masks"), "utf8").trim().split("\n");
+      expect(masks).not.toContain("0077");
+      expect(masks.length).toBeGreaterThan(0);
+    },
+  );
 });

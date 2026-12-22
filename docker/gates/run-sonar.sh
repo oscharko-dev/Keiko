@@ -221,9 +221,10 @@ process.stdin.on("data", (d) => (s += d)).on("end", () => {
 });')"
 credentials="${git_common_dir}/keiko-local-sonar-${instance_id}"
 if [[ ! -f "${credentials}" ]]; then
-  umask 077
   # Satisfies SonarQube's policy (upper, lower, digit, special) without ever being predictable.
-  printf 'K%s-a1!\n' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)" > "${credentials}"
+  # The restrictive mask stays in the subshell: left set, the `.keiko` directories written further
+  # down are closed to the scanner's own user, and the analysis fails on Linux.
+  (umask 077 && printf 'K%s-a1!\n' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)" > "${credentials}")
 fi
 password="$(cat "${credentials}")"
 
