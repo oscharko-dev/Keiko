@@ -21,9 +21,9 @@ export const preparationResults = [
 ] as const;
 type Failure = (typeof preparationResults)[number][0];
 
-function preparationFailure(verdict: Failure): unknown {
-  if (verdict === "missing-host") return new WindowsSystemBinaryMissingError();
-  if (verdict === "unclassified") return new Error("private-custody-details");
+function simulateInspection(verdict: Failure): void {
+  if (verdict === "missing-host") throw new WindowsSystemBinaryMissingError();
+  if (verdict === "unclassified") throw new Error("private-custody-details");
   const path = "C:\\workbench";
   const common = {
     resolvePowerShell: (): string =>
@@ -49,19 +49,14 @@ function preparationFailure(verdict: Failure): unknown {
       };
     return { status: 1, stdout: "", stderr: "private-custody-details" };
   };
-  try {
-    if (verdict.startsWith("inspection-"))
-      inspectWindowsOwnerPrivateFiles([path], { ...common, runner });
-    else
-      assertWindowsLocalVolume(verdict === "not-local" ? "" : path, {
-        ...common,
-        platform: "win32",
-        runner,
-      });
-  } catch (error) {
-    return error;
-  }
-  throw new Error("expected unavailable inspection");
+  if (verdict.startsWith("inspection-"))
+    inspectWindowsOwnerPrivateFiles([path], { ...common, runner });
+  else
+    assertWindowsLocalVolume(verdict === "not-local" ? "" : path, {
+      ...common,
+      platform: "win32",
+      runner,
+    });
 }
 
 // Both the runtime and a project test read and verify the actual executable before this
@@ -71,8 +66,15 @@ export async function withHelperPreparationFailure<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   const platform = process.platform;
-  const error = preparationFailure(verdict);
-  const prepare = vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockRejectedValue(error);
+  const [inspection] = await Promise.allSettled([
+    Promise.resolve().then(() => {
+      simulateInspection(verdict);
+    }),
+  ]);
+  if (inspection.status !== "rejected") throw new Error("expected unavailable inspection");
+  const prepare = vi
+    .spyOn(custody, "prepareWindowsHelperCopyCustody")
+    .mockRejectedValue(inspection.reason);
   try {
     Object.defineProperty(process, "platform", { value: "win32" });
     return await operation();

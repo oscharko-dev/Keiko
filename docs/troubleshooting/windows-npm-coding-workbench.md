@@ -39,6 +39,27 @@ The Workbench keeps its modes, approvals and audit trail.
    `unknown` alone does not identify a policy decision. Ask the team that manages the
    machine to check application control events for the installed runtime at that time.
 
+## Reading the Windows support inventory
+
+The following three identifiers help locate the code that handled a launch. They do
+not appear as error messages in the Workbench.
+
+- `keiko-security/windows-process-creation` is a module. It distinguishes a program
+  that never started from a failure after launch. Check the launch phase before
+  interpreting a refusal.
+- `OwnerInspectionNotStarted` is an internal error class. Windows could not start
+  the owner check. Look for `security.windows-owner-private.refused` and the related
+  supervisor availability event. This alone does not establish a policy refusal.
+- `WindowsStepToolchainError` is an internal signal for a refused folder grant before
+  a project command started. Look for `editor.verification.windows-step-refused`
+  with code 8 and `editor.verification.windows-step-toolchain-roots` on the same
+  correlation. The count tells how many optional folders Keiko omitted. The step
+  names the affected variables (`JAVA_HOME`, `MAVEN_HOME` or `M2_HOME`) without
+  identifying a refused path. If the check needs those tools, ask the team that
+  manages the machine to make the installation available to the signed-in user.
+  A second refusal ends the step in the sandbox. The helper does not identify
+  which folder it refused.
+
 ## Resolution
 
 Choose a regular project checkout. If the Workbench reports a missing or damaged runtime,
