@@ -171,6 +171,7 @@ import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-acces
 import { dirname } from "node:path";
 import { blockedBranchToolResult, createCodingToolFacade } from "./codingToolFacade.js";
 import { createCodingToolNativeSettlementFacet } from "./codingToolNativeEffect.js";
+import { createCodingRuntimeRunEffortRegistry } from "./codingRuntimeRunEffort.js";
 import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 import {
   createCodingSafeActivityProjection,
@@ -867,6 +868,7 @@ interface StartBridgeControl {
   /** The operator's MCP registry and the issuer validation of its OAuth servers (#3903 AC3). */
   readonly mcpServers?: () => readonly McpServerDefinition[];
   readonly mappedMcp?: boolean | undefined;
+  readonly mcpMutations?: OpenCodeRuntimeCompositionInput["mcpMutations"];
   readonly bindMappedMcpTools?:
     ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
@@ -1261,17 +1263,20 @@ function optionalJiraPreflight(control: StartBridgeControl | undefined): {
 
 function optionalMcp(control: StartBridgeControl | undefined): {
   readonly mappedMcp?: boolean | undefined;
+  readonly mcpMutations?: OpenCodeRuntimeCompositionInput["mcpMutations"];
   readonly mcpServers?: () => readonly McpServerDefinition[];
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
   readonly mcpRelay?: NonNullable<OpenCodeRuntimeCompositionInput["mcpRelay"]>;
   readonly mcpGrantedServers?: ReadonlySet<string>;
 } {
+  if (control === undefined) return {};
   return {
-    ...(control?.mcpServers === undefined ? {} : { mcpServers: control.mcpServers }),
-    mappedMcp: control?.mappedMcp,
-    ...(control?.mcpOAuthIssuer === undefined ? {} : { mcpOAuthIssuer: control.mcpOAuthIssuer }),
-    ...(control?.mcpRelay === undefined ? {} : { mcpRelay: control.mcpRelay }),
-    ...(control?.mcpGrantedServers === undefined
+    ...(control.mcpServers === undefined ? {} : { mcpServers: control.mcpServers }),
+    mappedMcp: control.mappedMcp,
+    mcpMutations: control.mcpMutations,
+    ...(control.mcpOAuthIssuer === undefined ? {} : { mcpOAuthIssuer: control.mcpOAuthIssuer }),
+    ...(control.mcpRelay === undefined ? {} : { mcpRelay: control.mcpRelay }),
+    ...(control.mcpGrantedServers === undefined
       ? {}
       : { mcpGrantedServers: control.mcpGrantedServers }),
   };
@@ -3977,33 +3982,200 @@ describe("private OpenCode run control", () => {
       );
     }
 
+    function mappedDocsControl(): StartBridgeControl {
+      return {
+        readToolProfile: () => "direct",
+        mappedMcp: true,
+        bindMappedMcpTools: vi.fn(),
+        pluginEntries: mappedPluginEntries,
+        runControl: {
+          promptBodies: [],
+          abortSessions: [],
+          statusResponses: [{}, {}],
+          mcpStatus: () => [mcpEntry("docs", "connected")],
+        },
+        mcpServers: () => [DOCS_SERVER],
+        mcpRelay: {
+          relay: createMcpCredentialRelay(),
+          origin: "http://127.0.0.1:1984",
+          secrets: {},
+          connectMappedCatalog: connectMappedSearchCatalog,
+          managed: {
+            generation: () => new AbortController().signal,
+            serve: () => Promise.reject(new Error("synthetic transport offline")),
+          },
+        },
+      };
+    }
+
+    function mappedPolicy(call: string, permission = "docs_search"): string {
+      return JSON.stringify({
+        action: "native-policy",
+        runId: FIXTURE_RUN_ID,
+        sessionID: "ses_tool",
+        permission,
+        resources: ["*"],
+        mcpInput: { query: "PRIVATE_INPUT" },
+        source: { type: "tool", messageID: "msg_assistant", id: call },
+        configured: "ask",
+      });
+    }
+
+    it.each([false, true])(
+      "counts mapped MCP settlements once alongside facade reads (mutation journal %s)",
+      async (journal) => {
+        const effort = createCodingRuntimeRunEffortRegistry();
+        effort.beginRun(FIXTURE_RUN_ID);
+        const statuses: string[] = [];
+        const f = nativeBridgeFixture("fixture", undefined, 2, false, FIXTURE_RUN_ID, {
+          toolProfile: "direct",
+          onToolSettled: (action, status) => {
+            statuses.push(status);
+            effort.toolSettled(FIXTURE_RUN_ID, action, status);
+          },
+        });
+        const observeCompletion = vi.fn<
+          NonNullable<StartBridgeControl["mcpMutations"]>["observeCompletion"]
+        >(() => "ignored");
+        const producer = toolHistoryProducer();
+        const fixture = await startBridgeFixture(f.facade, undefined, {
+          ...mappedDocsControl(),
+          ...f.control,
+          ...producer.control,
+          activityLog: f.activity,
+          mode: "autonomous-delivery",
+          mcpMutations: journal
+            ? {
+                observeCompletion,
+                begin: vi.fn(),
+                bindTurn: vi.fn(),
+                beginReadCapture: vi.fn(),
+                prepare: vi.fn(),
+                settleUnconfirmed: vi.fn(),
+                unsettled: (): boolean => false,
+              }
+            : undefined,
+        });
+        const post = (
+          body: string,
+        ): ReturnType<OpenCodeRuntimeComposition["toolBridge"]["handle"]> =>
+          fixture.runtime.toolBridge.handle({
+            method: "POST",
+            headers: new Headers({
+              authorization: `Bearer ${f.authority.minted.toolFacadeCapability}`,
+            }),
+            body,
+          });
+        try {
+          // Reconcile one actual request repeatedly. A second permission POST would be
+          // a separate MCP action and would correctly spend its own reservation.
+          await expect(post(mappedPolicy("call_search"))).resolves.toMatchObject({
+            body: '{"effect":"allow"}',
+          });
+          const { part } = producerHistory;
+          await producer.refresh([part("call_search", "docs_search", "running")]);
+          expect(statuses).toEqual([]);
+          expect(observeCompletion).not.toHaveBeenCalled();
+          const search = part("call_search", "docs_search", "completed");
+          await producer.refresh([search]);
+          expect(effort.read(FIXTURE_RUN_ID)?.toolInvocationCount).toBe(1);
+          const body = JSON.stringify({
+            action: "read",
+            actionId: "ses_tool:call_read",
+            idempotencyKey: "read-once",
+            relativePath: "fixture.ts",
+          });
+          const read = await post(body);
+          expect(read.status).toBe(200);
+          expect(statuses).toEqual(["completed", "completed"]);
+          const mixed = [search, part("call_read", "keiko_workspace_read", "completed")];
+          await producer.refresh(mixed);
+          await producer.refresh(mixed);
+          expect(effort.read(FIXTURE_RUN_ID)).toMatchObject({
+            toolInvocationCount: 2,
+            workspaceReadCount: 1,
+            editCount: 0,
+          });
+          expect(statuses).toEqual(["completed", "completed"]);
+          if (journal)
+            expect(observeCompletion).toHaveBeenCalledWith(
+              { runId: FIXTURE_RUN_ID, messageId: "msg_assistant", callId: "call_search" },
+              true,
+            );
+          await post(mappedPolicy("call_sibling", "docs_unselected"));
+          await post(mappedPolicy("call_exhausted"));
+          expect(
+            f.activity.events
+              .filter((event) => event.op === "coding-runtime.native-policy.decided")
+              .map((event) => event.extra),
+          ).toMatchObject([
+            { outcome: "allowed", invocationCharge: "charged" },
+            { outcome: "unsupported-action" },
+            { outcome: "authority-refused", authorityReason: "authority-budget-exceeded" },
+          ]);
+          expect(statuses).toHaveLength(2);
+          const denied = [...mixed, part("call_exhausted", "docs_search", "error")];
+          await producer.refresh(denied);
+          await producer.refresh(denied);
+          expect(statuses).toEqual(["completed", "completed", "denied"]);
+          if (journal)
+            expect(observeCompletion).toHaveBeenCalledWith(
+              { runId: FIXTURE_RUN_ID, messageId: "msg_assistant", callId: "call_exhausted" },
+              false,
+            );
+          expect(effort.read(FIXTURE_RUN_ID)).toMatchObject({
+            toolInvocationCount: 3,
+            workspaceReadCount: 1,
+            editCount: 0,
+          });
+          expect(JSON.stringify(f.activity.events)).not.toMatch(
+            /PRIVATE_INPUT|PRIVATE_OUTPUT|PRIVATE_TOOL_ERROR/u,
+          );
+        } finally {
+          await stopNativeBridge(f, fixture);
+        }
+      },
+    );
+
+    it("counts a failed managed call once even when the display rejects its signal", async () => {
+      const producer = toolHistoryProducer();
+      const settled = vi.fn();
+      const ingest = vi.fn(() => false);
+      const fixture = await startBridgeFixture(
+        { ...facade, nativeSettlement: createCodingToolNativeSettlementFacet(settled) },
+        undefined,
+        {
+          ...mappedDocsControl(),
+          ...producer.control,
+          safeActivity: {
+            arm: vi.fn(),
+            clear: vi.fn(),
+            ingest,
+            recordDrops: vi.fn(),
+            settleTool: vi.fn(),
+          },
+        },
+      );
+      try {
+        const failed = [producerHistory.part("call_failure", "docs_search", "error")];
+        await producer.refresh(failed);
+        await producer.refresh(failed);
+        expect(ingest).toHaveBeenCalledWith(
+          expect.objectContaining({ tool: "docs_search", state: "failed" }),
+        );
+        expect(settled).toHaveBeenCalledExactlyOnceWith(undefined, "failed");
+      } finally {
+        await fixture.stop();
+      }
+    });
+
     it("uses separate HTTP connections through mapped MCP startup and creates one session", async () => {
       const observed = await observeStartupSockets();
       try {
         const fixture = await startBridgeFixture(facade, undefined, {
-          readToolProfile: () => "direct",
-          mappedMcp: true,
-          bindMappedMcpTools: vi.fn(),
+          ...mappedDocsControl(),
           runtimeOrigin: observed.origin,
           observeRuntimeRequest: observed.observe,
-          pluginEntries: mappedPluginEntries,
-          runControl: {
-            promptBodies: [],
-            abortSessions: [],
-            statusResponses: [{}, {}],
-            mcpStatus: () => [mcpEntry("docs", "connected")],
-          },
-          mcpServers: () => [DOCS_SERVER],
-          mcpRelay: {
-            relay: createMcpCredentialRelay(),
-            origin: "http://127.0.0.1:1984",
-            secrets: {},
-            connectMappedCatalog: connectMappedSearchCatalog,
-            managed: {
-              generation: () => new AbortController().signal,
-              serve: () => Promise.reject(new Error("synthetic transport offline")),
-            },
-          },
         });
         try {
           expectIndependentStartupSockets(observed.requests);
@@ -6854,15 +7026,8 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
   });
 });
 
-describe("native tool evidence from the runtime's own history (#3873, #3897 review)", () => {
-  const completed = {
-    status: "completed" as const,
-    evidence: [],
-    read: { text: "fixture", byteCount: 7, digest: "f".repeat(64) },
-  };
-  const authorized = { authorization: `Bearer ${TOOL_CAPABILITY}` };
-  const TOOL_ERROR = { type: "ToolError", message: "PRIVATE_TOOL_ERROR" };
-  const part = (
+const producerHistory = {
+  part: (
     callId: string,
     name: string,
     status: "running" | "completed" | "error",
@@ -6877,25 +7042,71 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
       status,
       input: { filePath: "PRIVATE_PATH" },
       ...(status === "completed" ? { content: [{ type: "text", text: "PRIVATE_OUTPUT" }] } : {}),
-      ...(status === "error" ? { error: TOOL_ERROR } : {}),
+      ...(status === "error"
+        ? { error: { type: "ToolError", message: "PRIVATE_TOOL_ERROR" } }
+        : {}),
     },
-  });
+  }),
   // The history endpoint lists newest first.
-  const history = (
+  history: (
     content: readonly Record<string, unknown>[],
   ): readonly Readonly<Record<string, unknown>>[] =>
     [
       { id: "msg_user", type: "user", time: { created: 1 }, text: "Task" },
       { id: "msg_assistant", type: "assistant", time: { created: 2 }, content },
-    ].reverse();
-  const frame = (type: string, number: number): Uint8Array =>
+    ].reverse(),
+  frame: (type: string, number: number): Uint8Array =>
     new TextEncoder().encode(
       `data: ${JSON.stringify({
         id: `evt_native_${String(number)}`,
         type,
         data: { sessionID: "ses_tool", assistantMessageID: "msg_assistant", ordinal: 0 },
       })}\n\n`,
-    );
+    ),
+};
+
+interface ToolHistoryProducer {
+  readonly control: StartBridgeControl;
+  readonly refresh: (parts: readonly Record<string, unknown>[]) => Promise<void>;
+}
+
+function toolHistoryProducer(
+  initial: readonly Record<string, unknown>[] = [],
+): ToolHistoryProducer {
+  const historyCalls: Readonly<Record<string, number>>[] = [];
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let content = initial;
+  let hints = 0;
+  return {
+    control: {
+      historyCalls,
+      onSseStart: (controller): void => {
+        stream = controller;
+      },
+      historyResponseFactory: () => Promise.resolve(v2Envelope(producerHistory.history(content))),
+    },
+    refresh: async (parts): Promise<void> => {
+      if (stream === undefined) throw new Error("expected the event stream");
+      content = parts;
+      const reads = historyCalls.length;
+      hints += 1;
+      stream.enqueue(producerHistory.frame("session.step.ended", hints));
+      await vi.waitFor(() => {
+        expect(historyCalls.length).toBeGreaterThan(reads);
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    },
+  };
+}
+
+describe("native tool evidence from the runtime's own history (#3873, #3897 review)", () => {
+  const completed = {
+    status: "completed" as const,
+    evidence: [],
+    read: { text: "fixture", byteCount: 7, digest: "f".repeat(64) },
+  };
+  const authorized = { authorization: `Bearer ${TOOL_CAPABILITY}` };
+  const { part, history, frame } = producerHistory;
   const policyAsk = (permission: string, callId: string): string =>
     JSON.stringify({
       action: "native-policy",
@@ -6914,15 +7125,14 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     const nativeSettlement = createCodingToolNativeSettlementFacet((action, status) => {
       settled.push([action, status]);
     });
-    const historyCalls: Readonly<Record<string, number>>[] = [];
-    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
-    // A mapped profile's history only admits Keiko's own tool names.
+    // Keiko's generated read is settled by the facade in the direct control.
     const tool = (native: string): string =>
       profile === "native" ? native : "keiko_workspace_read";
     let content: readonly Record<string, unknown>[] = [
       part("call_read_1", tool("read"), "completed"),
       part("call_edit_1", tool("edit"), "completed"),
     ];
+    const producer = toolHistoryProducer(content);
     const fixture = await startBridgeFixture(
       {
         execute: vi.fn(() => Promise.resolve(completed)),
@@ -6933,27 +7143,11 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
       {
         mode: "supervised-coding",
         readToolProfile: () => profile,
-        historyCalls,
-        onSseStart: (controller): void => {
-          streams.push(controller);
-        },
-        historyResponseFactory: () => Promise.resolve(v2Envelope(history(content))),
+        ...producer.control,
       },
     );
     try {
-      const stream = streams[0];
-      if (stream === undefined) throw new Error("expected the event stream");
-      let hints = 0;
-      const reread = async (): Promise<void> => {
-        const reads = historyCalls.length;
-        hints += 1;
-        stream.enqueue(frame("session.step.ended", hints));
-        await vi.waitFor(() => {
-          expect(historyCalls.length).toBeGreaterThan(reads);
-        });
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      };
-      await reread();
+      await producer.refresh(content);
       // The policy refused the fetch (internet is a Full access capability): the runtime ends it as a
       // failed call, the later calls run, and one is still running when the history is read.
       await fixture.runtime.toolBridge.handle({
@@ -6967,10 +7161,10 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
         part("call_read_2", tool("read"), "completed"),
         part("call_shell_1", tool("shell"), "running"),
       ];
-      await reread();
+      await producer.refresh(content);
       // A reconnect or a repeated history read reports the same calls again.
-      await reread();
-      await reread();
+      await producer.refresh(content);
+      await producer.refresh(content);
       return { settled };
     } finally {
       await fixture.stop();
@@ -7368,9 +7562,34 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     }
   });
 
-  it("control: a mapped profile's calls reach the run's effort through the facade, never through its history", async () => {
+  it("counts generated direct tools only through the facade", async () => {
     const { settled } = await runHistory("direct");
     expect(settled).toEqual([]);
+  });
+
+  it("counts a direct original question only once when its turn settles", async () => {
+    const statuses: string[] = [];
+    const producer = toolHistoryProducer();
+    const fixture = await startBridgeFixture(
+      {
+        execute: vi.fn(() => Promise.resolve(completed)),
+        nativeSettlement: createCodingToolNativeSettlementFacet((_action, status) => {
+          statuses.push(status);
+        }),
+      },
+      undefined,
+      { ...producer.control, readToolProfile: () => "direct" },
+    );
+    try {
+      await producer.refresh([part("call_question", "question", "running")]);
+      expect(statuses).toEqual([]);
+      const answered = [part("call_question", "question", "completed")];
+      await producer.refresh(answered);
+      await producer.refresh(answered);
+      expect(statuses).toEqual(["completed"]);
+    } finally {
+      await fixture.stop();
+    }
   });
 });
 
@@ -9853,6 +10072,10 @@ function nativeBridgeFixture(
   maxToolCalls?: number,
   native = false,
   runId = "run-1",
+  effort?: Pick<
+    Parameters<typeof createProductionManagedWorktreeToolFacade>[0],
+    "onToolSettled" | "toolProfile"
+  >,
 ): NativeBridgeFixture {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(RUNTIME_NOW));
@@ -9874,6 +10097,7 @@ function nativeBridgeFixture(
   const readHead = vi.fn<() => string>(() => "1".repeat(40));
   const workspace = { ...nativeBridgeWorkspace(authority), readWorkspaceHead: readHead };
   const facade = createProductionManagedWorktreeToolFacade({
+    ...effort,
     authority: authority.authority,
     authorityRef: authority.minted.authorityRef,
     workspaceRoot: authority.root,

@@ -364,6 +364,7 @@ import {
   type OpenCodeTurnOutcome,
 } from "./opencodeRuntimeAdapter.js";
 import {
+  isOpenCodeFacadeDispatchedTool,
   OPENCODE_HISTORY_RESPONSE_MAX_BYTES,
   projectOpenCodePermissionRequestId,
 } from "./opencodeProtocol.js";
@@ -3350,11 +3351,9 @@ type CompositionSafeActivitySignal =
   import("./codingSafeActivityProjection.js").CodingSafeActivitySignal;
 
 /**
- * The adapter ingests each fresh, committed history signal once. The native profile's tools execute
- * in the original runtime, outside the facade, so its terminal tool signals are also the run's tool
- * evidence (#3873, #3897 review): they reach the facade's native settlement owner, which counts each
- * call once by its identity. Counted whether or not the safe-activity projection accepts the
- * signal; approval never reaches here, only the runtime's own completed or failed call.
+ * The adapter ingests each fresh, committed history signal once. Tools executed by OpenCode
+ * outside the facade reach its native settlement owner here (#3873, #3897 review). It counts
+ * each terminal call by identity independently of whether the display accepts the signal.
  */
 function adapterSafeActivitySink(
   input: OpenCodeRuntimeCompositionInput,
@@ -3395,11 +3394,29 @@ function displayActivitySignal(
 /** The native tools whose completed call wrote the files its edit check named. */
 const NATIVE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "patch"]);
 
+// Direct launches keep OpenCode's question tool and may grant exact managed MCP aliases.
+// The facade already settles its generated tools, even if an alias would share the name.
+function historyOwnsCall(
+  profile: OpenCodeToolProfile | undefined,
+  run: PreparedRun,
+  tool: string | undefined,
+): boolean {
+  if (profile === "native") return true;
+  if (profile !== "direct" || tool === undefined) return false;
+  if (tool === "question") return true;
+  return (
+    run.mappedMcp === true &&
+    !isOpenCodeFacadeDispatchedTool(tool) &&
+    run.mcp?.actions.get(tool)?.managed === true
+  );
+}
+
 function nativeToolSettlementObserver(
   input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
 ): ((signal: CompositionSafeActivitySignal) => void) | undefined {
-  const settlement = input.toolProfile === "native" ? input.toolFacade.nativeSettlement : undefined;
+  const settlement =
+    input.toolProfile === "code-mode" ? undefined : input.toolFacade.nativeSettlement;
   if (settlement === undefined && input.mcpMutations === undefined) return undefined;
   return (signal): void => {
     if (signal.kind !== "tool" || signal.messageId === undefined) return;
@@ -3409,6 +3426,7 @@ function nativeToolSettlementObserver(
       recordOpenCodeEditSettled(run, key, input.activityLog);
     }
     observeNativeMcpCompletion(input, run, signal);
+    if (!historyOwnsCall(input.toolProfile, run, signal.tool)) return;
     settlement?.settled({
       messageId: signal.messageId,
       callId: signal.callId,

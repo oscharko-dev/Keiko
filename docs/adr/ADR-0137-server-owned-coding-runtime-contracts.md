@@ -774,6 +774,12 @@ the orchestrator. A count nothing was observed for is 0; a run this process did 
 completion count without saying whether the provider reported it or it was estimated from output
 bytes, and the roll-up never presents an estimate as a provider count.
 
+On the direct profile, OpenCode itself handles questions and the managed MCP aliases offered
+to that run. Their committed successful and failed calls enter the same tool accounting by
+message and call identity as native completions. A repeated history read adds no call. A
+permission request alone adds no completion. Generated Keiko tools still report through the
+facade exactly once. Counting a call neither approves it nor reserves a second budget slot.
+
 The runtime adapter port accepts only the opaque authority reference, immutable execution binding,
 and closed runtime/model sources. Launch paths, argv, environment, endpoint, and credentials are
 adapter-internal server concerns deliberately excluded from the public contract.
