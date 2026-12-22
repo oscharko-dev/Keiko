@@ -370,7 +370,10 @@ A typed refusal before claim or a person's rejection leaves the prior mutation o
 unchanged. A browser review that fails to load or returns an invalid result counts as a failure
 even before claim (#3625). A claimed edit reports whether Keiko wrote no file, restored the files,
 or could not confirm restoration. A lost permission and a cancellation each retain their own
-reason after restoration. Incomplete rollback blocks further edits even when another in-flight
+reason after restoration. A successful claim receipt counts the applied edit once even when
+cancellation wins the tool response. A committed code change invalidates earlier verification
+before the reply arrives. The run never infers a write from a discarded response.
+Incomplete rollback blocks further edits even when another in-flight
 edit succeeds. Neither a missing result nor a lost connection authorizes a repeat write.
 
 The ordinary Editor remains a human-operated editor and its safety-only publications never make

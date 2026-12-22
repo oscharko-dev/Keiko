@@ -34,6 +34,8 @@ export interface CodingToolProducerBinding extends ProjectedWorkspace {
 }
 
 export interface CodingToolMutationGuard extends ToolEffectGuard {
+  /** Private observation of a claimed write, independent of the tool reply. */
+  readonly onEditCommitted?: (() => void) | undefined;
   /** Server-held one-use delivery execution lease, never populated from IPC. */
   readonly deliveryApproval?: object;
   readonly stageApproval?: object;
@@ -211,7 +213,7 @@ export interface CodingToolFacadeOptions {
     | ((action: CodingToolAction | undefined, status: CodingToolResult["status"]) => void)
     | undefined;
   /**
-   * F5 (#3873): told every applied or refused edit this facade answered, so the run's orchestration
+   * F5 (#3873): told of committed writes and edit refusals, so the run's orchestration
    * can bound consecutive refusals instead of letting the model resend an edit that cannot apply.
    */
   readonly observeEditOutcome?: ((outcome: CodingToolEditOutcome) => void) | undefined;

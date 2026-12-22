@@ -100,6 +100,7 @@ import type {
   CodingToolFacadeInput,
   CodingToolFacadeOptions,
   CodingToolFacadePorts,
+  CodingToolMutationGuard,
   EditPrepareCause,
   EditReadReason,
 } from "./codingToolFacadePorts.js";
@@ -272,7 +273,9 @@ async function executeCatalogRequest(
     const result = await bridge.execute(request, input, async (signal, mutationGuard) => {
       input.onDelegateStarted?.();
       try {
-        const value = await context.ports.delegate.execute(request, signal, mutationGuard);
+        const guard =
+          request.action === "edit" ? observedEditGuard(input, mutationGuard) : mutationGuard;
+        const value = await context.ports.delegate.execute(request, signal, guard);
         if (request.action === "edit") input.recordRollback?.(value);
         return project(request, value, context.hasShell);
       } catch (error) {
@@ -333,6 +336,7 @@ async function executeParsed(
 }
 
 interface DelegateInput extends CodingToolFacadeInput {
+  readonly onEditCommitted?: (() => void) | undefined;
   readonly recordRollback?: (value: unknown) => void;
 }
 
@@ -355,6 +359,38 @@ function rollbackReason(value: unknown): CodingSafeActivityEditRefusalReason | u
     default:
       return undefined;
   }
+}
+
+function observedEditGuard(
+  input: DelegateInput,
+  guard: CodingToolMutationGuard,
+): CodingToolMutationGuard {
+  return input.onEditCommitted === undefined
+    ? guard
+    : { ...guard, onEditCommitted: input.onEditCommitted };
+}
+
+// Retain only the paths admitted for this call. A late response is never proof of a write.
+function editReceipt(
+  context: ExecutionContext,
+  actionId: string,
+  changedPaths: readonly string[],
+): { readonly applied: () => boolean; readonly record: () => void } | undefined {
+  const { observeEditOutcome, diagnostics } = context;
+  if (!observeEditOutcome) return undefined;
+  let applied = false;
+  return {
+    applied: () => applied,
+    record(): void {
+      if (applied) return;
+      applied = true;
+      try {
+        observeEditOutcome({ kind: "applied", changedPaths });
+      } catch (error) {
+        emitToolHandlerFailure(diagnostics, actionId, error);
+      }
+    },
+  };
 }
 
 // The catalog decides the answer and budget exactly once. The run must also learn whether
@@ -385,12 +421,19 @@ async function executeEdit(
     reason = rollbackReason(value);
     report();
   };
-  const result = await routeParsed(context, { ...input, recordRollback }, request);
+  const paths = editChangedPaths(request);
+  const receipt = editReceipt(context, request.actionId, paths);
+  const result = await routeParsed(
+    context,
+    { ...input, recordRollback, onEditCommitted: receipt?.record },
+    request,
+  );
+  if (receipt?.applied()) return result;
   if (result.status === "cancelled" || result.status === "timeout" || result.status === "denied") {
     interrupted = result;
     report();
   } else {
-    observeEditResult(context.observeEditOutcome, result, editChangedPaths(request));
+    observeEditResult(context.observeEditOutcome, result, paths);
   }
   return result;
 }
@@ -795,7 +838,7 @@ async function executeClaimedEdit(
   if (isAborted(signal)) return empty("cancelled");
   input.onDelegateStarted?.();
   const runDelegate = (): Promise<unknown> =>
-    ports.delegate.execute(request, signal, admission.mutationGuard);
+    ports.delegate.execute(request, signal, observedEditGuard(input, admission.mutationGuard));
   try {
     const result = await runDelegate();
     if (!isAborted(signal)) return project(request, result);

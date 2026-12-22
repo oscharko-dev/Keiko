@@ -91,6 +91,8 @@ import {
 } from "./secureWorkspaceTextRead.js";
 import { decodeSecureWorkspaceText } from "./secureWorkspaceTextReadProtocol.js";
 import type { CodingToolResult } from "./codingToolIpc.js";
+import type { CodingToolEditOutcome } from "./codingToolFacadePorts.js";
+import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
 import { createMaterializedPatchRegistry } from "./materializedPatchRegistry.js";
 
 const RUN = "run-4931";
@@ -432,6 +434,9 @@ function route(
 }
 
 interface EditRun {
+  readonly effort: CodingRuntimeRunEffortLedger;
+  readonly outcomes: readonly CodingToolEditOutcome[];
+  readonly discarded: Promise<undefined>;
   readonly refuseReviewAccess: () => void;
   readonly clearSelection: () => void;
   readonly idle: () => Promise<string>;
@@ -441,7 +446,7 @@ interface EditRun {
   readonly repo: string;
   readonly other: string;
   readonly raw: string;
-  readonly edit: (changeset: object) => Promise<CodingToolResult>;
+  readonly edit: (changeset: object, signal?: AbortSignal) => Promise<CodingToolResult>;
   readonly apply: Mock<RuntimeChangesetApplyPort>;
 }
 async function setup(
@@ -482,9 +487,22 @@ async function setup(
           },
         )
       : undefined;
+  const discarded = deferred<undefined>();
+  const outcomes: CodingToolEditOutcome[] = [];
+  const effort = new CodingRuntimeRunEffortLedger();
+  effort.begin(runId);
   const facade = createProductionManagedWorktreeToolFacade({
     toolProfile: "direct",
-    activityLog: log,
+    activityLog: {
+      write(event): void {
+        log.write(event);
+        if (event.op === "tool-catalog.completion-discarded") discarded.resolve(undefined);
+      },
+    },
+    observeEditOutcome(outcome): void {
+      outcomes.push(outcome);
+      if (outcome.kind === "applied") effort.edit(runId, outcome.changedPaths);
+    },
     workspaceKind: context.workspaceKind,
     authority,
     authorityRef: minted.authorityRef,
@@ -506,10 +524,11 @@ async function setup(
     onRuntimeEvent: vi.fn(),
   });
   let n = 0;
-  const edit = (changeset: object): Promise<CodingToolResult> => {
+  const edit = (changeset: object, signal?: AbortSignal): Promise<CodingToolResult> => {
     const id = "edit-" + String(++n);
     return facade.execute({
       capability: minted.toolFacadeCapability,
+      signal,
       body: JSON.stringify({
         action: "edit",
         actionId: id,
@@ -521,6 +540,9 @@ async function setup(
   return {
     review,
     log,
+    discarded: discarded.promise,
+    outcomes,
+    effort,
     clearSelection: (): void => {
       s.lifecycle.clearActive();
     },
@@ -905,6 +927,84 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
     expect(result.status).toBe("invalid");
     expect(f.apply).not.toHaveBeenCalled();
     expect(read(f.other, "x.ts")).toBeUndefined();
+  });
+});
+
+// Hold only the reply. The actual editor route retains the one claim and settles it normally.
+function holdEditReply(f: EditRun): { readonly ready: Promise<undefined>; release: () => void } {
+  const ready = deferred<undefined>();
+  const gate = deferred<undefined>();
+  if (f.review) {
+    const { client } = f.review;
+    const send = client.action.bind(client);
+    vi.spyOn(client, "action").mockImplementationOnce(async (request, signal) => {
+      const queued = await send(request, signal);
+      ready.resolve(undefined);
+      await gate.promise;
+      return queued;
+    });
+  } else {
+    const apply = f.apply.getMockImplementation();
+    if (!apply) throw new Error("Missing server apply port");
+    f.apply.mockImplementationOnce(async (input) => {
+      const result = await apply(input);
+      ready.resolve(undefined);
+      await gate.promise;
+      return result;
+    });
+  }
+  return {
+    ready: ready.promise,
+    release: (): void => {
+      gate.resolve(undefined);
+    },
+  };
+}
+
+describe.each(["governed-assist", "supervised-coding"] as const)("a committed %s edit", (mode) => {
+  it("invalidates the prior check once even if cancellation wins the reply", async () => {
+    const f = await setup("folder", mode);
+    const controller = new AbortController();
+    const prior = f.effort.verificationRevision(RUN);
+    f.effort.verification(RUN, true, "project", prior);
+    expect(f.effort.needsVerification(RUN)).toBe(false);
+    expect(f.effort.summaryIsCurrent(RUN, prior)).toBe(true);
+    const held = holdEditReply(f);
+    const answer = f.edit(forms.replace[0], controller.signal);
+    try {
+      await held.ready;
+      if (f.review) {
+        expect(f.outcomes).toEqual([]);
+        const pending = await f.review.nextAction();
+        expectUnchanged(f.root);
+        expect((await f.review.decide(pending, true)).status).toBe(200);
+      }
+      expect(read(f.root, "src/a.ts")).toBe("one\nTWO\n");
+      controller.abort();
+      expect(await answer).toEqual({ status: "cancelled", evidence: [] });
+      expect(f.outcomes).toEqual([{ kind: "applied", changedPaths: ["src/a.ts"] }]);
+      expect(f.effort.needsVerification(RUN)).toBe(true);
+      expect(f.effort.summaryIsCurrent(RUN, prior)).toBe(false);
+    } finally {
+      held.release();
+    }
+    await f.discarded;
+    expect(f.outcomes).toEqual([{ kind: "applied", changedPaths: ["src/a.ts"] }]);
+    expect(f.effort.verificationRevision(RUN)).toBe(1);
+    expect(await f.idle()).toBe("idle-succeeded");
+    expectUnchanged(f.other);
+  });
+
+  it("accounts a successful reply once", async () => {
+    const f = await setup("folder", mode);
+    const answer = f.edit(forms.replace[0]);
+    if (f.review) {
+      const pending = await f.review.nextAction();
+      expect((await f.review.decide(pending, true)).status).toBe(200);
+    }
+    expect((await answer).status).toBe("completed");
+    expect(f.outcomes).toEqual([{ kind: "applied", changedPaths: ["src/a.ts"] }]);
+    expect(f.effort.verificationRevision(RUN)).toBe(1);
   });
 });
 

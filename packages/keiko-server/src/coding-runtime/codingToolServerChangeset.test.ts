@@ -1011,7 +1011,7 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     },
   );
 
-  it.each(["EDIT_CANCELLED_ROLLED_BACK", "EDIT_ROLLBACK_INCOMPLETE", "INVALID_EDITS"])(
+  it.each(["EDIT_CANCELLED_ROLLED_BACK", "EDIT_ROLLBACK_INCOMPLETE", "INVALID_EDITS", "unproven"])(
     "forwards only a real rollback outcome on staged cancellation (%s)",
     async (reasonCode) => {
       const { port, capability } = editAuthority(managedFixture());
@@ -1027,7 +1027,11 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
           delegate: {
             execute: () => {
               controller.abort();
-              return Promise.resolve({ outcome: "failed", reasonCode });
+              return Promise.resolve(
+                reasonCode === "unproven"
+                  ? { outcome: "completed", committed: true }
+                  : { outcome: "failed", reasonCode },
+              );
             },
           },
         },
@@ -1045,7 +1049,9 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
       expect(controller.signal.aborted).toBe(true);
       expect(result).toEqual({ status: "cancelled", evidence: [] });
       expect(outcomes).toEqual(
-        reasonCode === "INVALID_EDITS" ? [] : [{ kind: "refused", reasonCode }],
+        reasonCode === "INVALID_EDITS" || reasonCode === "unproven"
+          ? []
+          : [{ kind: "refused", reasonCode }],
       );
     },
   );

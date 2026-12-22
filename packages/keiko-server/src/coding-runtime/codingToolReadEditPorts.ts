@@ -1847,9 +1847,17 @@ async function executeMaterializedEdit(
   const server = apply !== undefined && serverInput !== undefined;
   const dispatch: EditFormEvidence = { ...evidence, executionPath: server ? "server" : "browser" };
   try {
+    const committed = mutationGuard.onEditCommitted;
     if (server)
-      return await executeServerPreparedEdit(deps, apply, serverInput, correlationId, dispatch);
-    return await executeBrowserPreparedEdit(deps, prepared, correlationId, dispatch);
+      return await executeServerPreparedEdit(
+        deps,
+        apply,
+        serverInput,
+        correlationId,
+        dispatch,
+        committed,
+      );
+    return await executeBrowserPreparedEdit(deps, prepared, correlationId, dispatch, committed);
   } catch (error) {
     discardMutationLease(deps, prepared.leaseRequest);
     emitEditFailureDiagnostic(
@@ -1883,23 +1891,32 @@ function serverPreparedEditInput(prepared: PreparedEdit): RuntimeChangesetApplyI
   };
 }
 
+// Only the coordinator can attest that this exact lease was claimed and committed. Observe its
+// receipt immediately, even when the caller has stopped waiting for the action response.
+function editCompletion(
+  deps: CodingToolReadEditPortDeps,
+  { leaseRequest, signal }: Pick<PreparedEdit, "leaseRequest" | "signal">,
+  committed: CodingToolMutationGuard["onEditCommitted"],
+): Promise<CodingRuntimeMutationOutcome> | undefined {
+  if (!leaseRequest) return undefined;
+  const completion = deps.mutationLeaseCoordinator?.waitForMutation(leaseRequest, signal, "effect");
+  if (!committed) return completion;
+  return completion?.then((outcome) => {
+    if (outcome === "succeeded") committed();
+    return outcome;
+  });
+}
+
 async function executeBrowserPreparedEdit(
   deps: CodingToolReadEditPortDeps,
   prepared: PreparedEdit,
   correlationId: string,
   evidence: EditFormEvidence,
+  committed: CodingToolMutationGuard["onEditCommitted"],
 ): Promise<EditOutcome> {
   const bound = await bindPreparedEdit(deps, prepared, correlationId, evidence);
   if ("refused" in bound) return bound.refused;
-  // Capture before dispatch: an automatic editor apply may settle before its HTTP response.
-  const completion =
-    prepared.leaseRequest === undefined
-      ? undefined
-      : deps.mutationLeaseCoordinator?.waitForMutation(
-          prepared.leaseRequest,
-          prepared.signal,
-          "effect",
-        );
+  const completion = editCompletion(deps, prepared, committed);
   let result: Awaited<ReturnType<EditorAgentActionClient["action"]>> | undefined;
   try {
     result = await deps.editorAgentClient.action(bound.action, prepared.signal);
@@ -1954,11 +1971,9 @@ async function executeServerPreparedEdit(
   input: RuntimeChangesetApplyInput,
   correlationId: string,
   evidence: EditFormEvidence,
+  committed: CodingToolMutationGuard["onEditCommitted"],
 ): Promise<EditOutcome> {
-  const completion = deps.mutationLeaseCoordinator?.waitForMutation(
-    input.leaseRequest,
-    input.signal,
-  );
+  const completion = editCompletion(deps, input, committed);
   const result = await apply(input);
   if (result.status === "succeeded")
     return completedEdit(deps, correlationId, completion, evidence);
