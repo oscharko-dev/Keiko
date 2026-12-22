@@ -27,6 +27,17 @@ on:
         description: "Run the installed npm customer environment controls on this branch"
         type: boolean
         default: false
+      customer_profile:
+        description: "The customer environment profile a calibration runs"
+        type: choice
+        options:
+          - all
+          - windows-application-control
+          - macos-seatbelt
+          - workbench-recovery
+          - pod-turns
+          - workbench-memory
+        default: all
       published_install:
         description: "Also verify the published root package with npm, npx and Yarn on Windows x64 and Intel macOS"
         type: boolean
@@ -366,3 +377,4 @@ jobs:
     uses: ./.github/workflows/customer-environment-release-gate.yml
     with:
       qualify_stage: false
+      profile: ${{ inputs.customer_profile }}

@@ -14,13 +14,18 @@ try {
         $copy = Join-Path $env:USERPROFILE 'keiko-customer-lab-denial.exe'
         Copy-Item $config.Canary $copy -ErrorAction Stop
         try {
-            $allowed = $false
-            try {
-                Start-Process -FilePath $copy -Wait -ErrorAction Stop
-                $allowed = $true
-            } catch {
-                # The controlling job independently requires AppLocker event 8004 for this image.
-                Write-Output 'The user-writable executable was refused'
+            # Windows applies a new policy with a delay, so an allowed start is asked again.
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+                $allowed = $false
+                try {
+                    Start-Process -FilePath $copy -Wait -ErrorAction Stop
+                    $allowed = $true
+                } catch {
+                    # The controlling job independently requires AppLocker event 8004 for this image.
+                    Write-Output 'The user-writable executable was refused'
+                }
+                if (!$allowed) { break }
+                Start-Sleep -Seconds 2
             }
             if ($allowed) { throw 'AppLocker did not refuse the user-writable executable' }
         } finally { Remove-Item $copy -Force }
@@ -41,11 +46,17 @@ try {
         $arguments = @('scripts/testing/release-lab/customer-environment.mjs',
             'windows-application-control', (Join-Path $output 'receipts'))
         if ($config.Archive) { $arguments += @($config.Archive, $config.Sha256) }
-        & $config.Node @arguments *>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'The selected customer case failed' }
+        # Windows PowerShell turns a native program's first stderr line into a terminating error
+        # under 'Stop'. The exit code alone decides the case.
+        $ErrorActionPreference = 'Continue'
+        & $config.Node @arguments 2>&1 | ForEach-Object { "$_" } |
+            Out-File -LiteralPath (Join-Path $output "${Case}.log") -Encoding utf8
+        $exit = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($exit -ne 0) { throw 'The selected customer case failed' }
     }
     Set-Content -LiteralPath (Join-Path $output "${Case}.ok") -Value 'passed'
 } catch {
-    Set-Content -LiteralPath (Join-Path $output "${Case}.error") -Value "worker-failed"
+    Set-Content -LiteralPath (Join-Path $output "${Case}.error") -Value "worker-failed: $($_.Exception.Message)"
     exit 1
 }

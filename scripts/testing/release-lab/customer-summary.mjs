@@ -1,7 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROFILES, readCustomerProfile, releaseIdentity } from "./customer-receipts.mjs";
+import {
+  profileDirectories,
+  readCustomerProfile,
+  releaseIdentity,
+  selectedProfiles,
+} from "./customer-receipts.mjs";
 import { customerTagReceipt } from "./customer-tag-evidence.mjs";
 
 function profileTimings(profiles, lane) {
@@ -35,7 +40,7 @@ function profileTimings(profiles, lane) {
 }
 
 const [directory, stagedSha256, stagedArtifactId] = process.argv.slice(2);
-const profiles = Object.keys(PROFILES);
+const profiles = selectedProfiles(process.env.CUSTOMER_PROFILE_SELECTION);
 const identity = releaseIdentity();
 const stage =
   stagedSha256 === undefined || stagedSha256 === ""
@@ -45,18 +50,12 @@ const stage =
         version: JSON.parse(readFileSync("package.json", "utf8")).version,
       };
 const lane = stage === undefined ? "controls" : "staged";
-const expectedFolders = profiles.map(
-  (profile) => `customer-${lane}-${identity.attempt}-${profile}`,
-);
-const folders = readdirSync(directory);
-if (
-  folders.length !== expectedFolders.length ||
-  expectedFolders.some((folder) => !folders.includes(folder))
-) {
-  throw new Error("missing or extra customer environment profile artifacts");
+if (lane === "staged" && process.env.CUSTOMER_PROFILE_SELECTION !== "all") {
+  throw new Error("a staged release archive requires every customer environment profile");
 }
+const directories = profileDirectories(directory, profiles, lane, identity.attempt);
 const receipts = profiles.flatMap((profile, index) =>
-  readCustomerProfile(join(directory, expectedFolders[index]), profile, identity, stage),
+  readCustomerProfile(directories[index], profile, identity, stage),
 );
 const report = [
   "## Customer environment release gate",

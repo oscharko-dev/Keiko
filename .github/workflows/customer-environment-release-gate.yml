@@ -9,6 +9,10 @@ on:
       tag_controls:
         type: boolean
         default: false
+      # Only a branch calibration narrows this; the summary refuses a staged archive without "all".
+      profile:
+        type: string
+        default: all
       staged_root_artifact_id:
         type: string
       staged_root_sha256:
@@ -19,19 +23,14 @@ permissions: {}
 jobs:
   exercise:
     name: Customer case (${{ matrix.profile }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","macos-seatbelt":"macos-15","workbench-recovery":"macos-15","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
     timeout-minutes: 55
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { profile: windows-application-control, runner: windows-2025 }
-          - { profile: macos-seatbelt, runner: macos-15 }
-          - { profile: workbench-recovery, runner: macos-15 }
-          - { profile: pod-turns, runner: ubuntu-24.04 }
-          - { profile: workbench-memory, runner: windows-2025 }
+        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","macos-seatbelt","workbench-recovery","pod-turns","workbench-memory"]' || format('["{0}"]', inputs.profile)) }}
     env:
       CUSTOMER_PROFILE: ${{ matrix.profile }}
       STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
@@ -156,6 +155,7 @@ jobs:
       - name: Verify the exact result set and report runner minutes
         env:
           GH_TOKEN: ${{ github.token }}
+          CUSTOMER_PROFILE_SELECTION: ${{ inputs.profile }}
           STAGED_ARTIFACT_ID: ${{ inputs.staged_root_artifact_id }}
           STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
         run: node scripts/testing/release-lab/customer-summary.mjs "$RUNNER_TEMP/customer-results" "$STAGED_SHA256" "$STAGED_ARTIFACT_ID"

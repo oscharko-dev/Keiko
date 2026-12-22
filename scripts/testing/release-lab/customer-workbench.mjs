@@ -163,6 +163,26 @@ function assertWindowsIsolation(context, runId) {
   }
 }
 
+/**
+ * The known npm 1.7.2 defect and nothing else: Windows refuses the start probe of the supervisor, the
+ * refusal escapes the probe itself, and the run ends before any fallback was recorded.
+ */
+export function endedAtRefusedSupervisor(lines, runId) {
+  const own = lines.filter(({ correlationId }) => correlationId === runId);
+  return (
+    !own.some(({ op }) => op === "runtime.process-guard.unavailable") &&
+    own.some((line) => {
+      const frames = line.frames ?? line.extra?.frames;
+      return (
+        line.op === "runtime.confinement.failed" &&
+        line.errorKind === "internal" &&
+        Array.isArray(frames) &&
+        frames.some((frame) => /(?:^|\/)windowsUnguardedRuntime\.js:/u.test(frame))
+      );
+    })
+  );
+}
+
 function windowsBoundaryVerdict(context, finished) {
   const runId = finished?.runId;
   if (finished?.state === "succeeded") {
@@ -178,10 +198,12 @@ function windowsBoundaryVerdict(context, finished) {
     assertWindowsIsolation(context, runId);
     return "process-guard-unavailable";
   }
-  if (finished?.state === "failed" && runLine(context, runId, "runtime.confinement.failed", {})) {
-    // The controlling Windows job also requires the OS denial for this exact supervisor name.
+  // The controlling Windows job also requires the OS denial for this exact supervisor name.
+  if (
+    finished?.state === "failed" &&
+    endedAtRefusedSupervisor(activityLogLines(context.stateDir), runId)
+  )
     return "supervisor-blocked";
-  }
   throw new Error("the Windows run did not expose a closed application-control outcome");
 }
 

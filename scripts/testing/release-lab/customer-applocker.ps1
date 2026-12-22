@@ -11,8 +11,8 @@ $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
 
-function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid, [string]$Profile) {
-    $escapedProfile = [regex]::Escape($Profile)
+function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid, [string]$ProfilePath) {
+    $escapedProfile = [regex]::Escape($ProfilePath)
     $prefix = if ($Name -eq 'keiko-runtime-supervisor.exe') {
         $escapedProfile + '\\keiko-native-runtime-[^\\]+\\'
     } else {
@@ -21,9 +21,9 @@ function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid,
     $expectedPath = '^' + $prefix + [regex]::Escape($Name) + '$'
 
     $filter = "*[System[(EventID=8004) and (EventRecordID>$After)]]"
-    foreach ($event in Get-WinEvent -LogName $eventLog -FilterXPath $filter -ErrorAction SilentlyContinue) {
-        if ($event.TimeCreated -lt $Began) { continue }
-        $xml = [xml]$event.ToXml()
+    foreach ($record in Get-WinEvent -LogName $eventLog -FilterXPath $filter -ErrorAction SilentlyContinue) {
+        if ($record.TimeCreated -lt $Began) { continue }
+        $xml = [xml]$record.ToXml()
         $facts = @{}
         foreach ($datum in $xml.Event.UserData.RuleAndFileData.ChildNodes) {
             $facts[$datum.LocalName] = $datum.InnerText
@@ -53,13 +53,22 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     $prefix = Join-Path $labRoot "results\$Case"
     while (!(Test-Path "$prefix.ok") -and !(Test-Path "$prefix.error") -and (Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 1
+        if (((Get-Date) - $began).TotalSeconds -gt 60 -and
+            (Get-ScheduledTask -TaskName $taskName).State -ne 'Running') { break }
     }
-    if (!(Test-Path "$prefix.ok")) { throw "Windows customer case $Case failed" }
-    $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
-    if ([string]::IsNullOrWhiteSpace($profile.LocalPath)) { throw 'Missing standard-account profile' }
+    # The case's verdict and body-free Activity Log fields; the lab directory is removed below.
+    foreach ($file in "$prefix.error", "$prefix.log") {
+        if (Test-Path $file) { Get-Content $file | Write-Host }
+    }
+    if (!(Test-Path "$prefix.ok")) {
+        $result = (Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult
+        throw "Windows customer case $Case failed (task result $result)"
+    }
+    $account = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
+    if ([string]::IsNullOrWhiteSpace($account.LocalPath)) { throw 'Missing standard-account profile' }
     # Windows delivers the event asynchronously. Never infer enforcement from the process exit.
     for ($poll = 0; $poll -lt 30; $poll++) {
-        if (Find-Block $after $began $Image $Sid $profile.LocalPath) {
+        if (Find-Block $after $began $Image $Sid $account.LocalPath) {
             Write-Output "AppLocker confirmed the policy denial for $Case"
             return
         }
@@ -149,7 +158,8 @@ try {
         throw 'Executable AppLocker rules did not reach the effective policy'
     }
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
-    $cases = if ($Archive) { @('staged') } else { @('negative', 'reference') }
+    # The controls of this profile in customer-receipts.mjs; its test compares both lists.
+    $cases = if ($Archive) { @('staged') } else { @('negative') }
     foreach ($case in $cases) {
         Invoke-CustomerCase $case $sid 'keiko-runtime-supervisor.exe' $password
     }

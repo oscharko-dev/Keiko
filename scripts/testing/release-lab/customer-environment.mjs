@@ -13,7 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { platformRuntimePackageName } from "../../release-workspace-policy.mjs";
-import { assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
+import { activityLogLines, assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
 import {
   startCustomerShapeLiteLlmTwin,
   writeCustomerShapeGatewayConfig,
@@ -129,6 +129,35 @@ async function exercise(root, profile, artifact) {
   }
 }
 
+const FAILURE_FIELDS = [
+  ...["reason", "reasonCode", "errorKind", "outcome", "state", "stage", "code", "launchPhase"],
+  ...["verificationOutcome", "resultStatus"],
+];
+const CLOSED_WORD = /^[A-Za-z0-9_.-]{1,64}$/u;
+const FRAME = /^[A-Za-z0-9_@./:-]{1,200}$/u;
+
+/** The body-free warnings and errors of the case's own server; the job deletes its state. */
+function failureTimeline(lines) {
+  return lines
+    .filter(({ level }) => level === "warn" || level === "error")
+    .slice(-40)
+    .map((line) => {
+      const fields = FAILURE_FIELDS.map((name) => [name, line[name] ?? line.extra?.[name]]).filter(
+        ([, value]) => typeof value === "string" && CLOSED_WORD.test(value),
+      );
+      const frames = [line.frames ?? line.extra?.frames ?? []].flat().filter((f) => FRAME.test(f));
+      return JSON.stringify({ op: line.op, ...Object.fromEntries(fields), frames });
+    });
+}
+
+function reportTimeline(stateDir) {
+  try {
+    process.stderr.write(`${failureTimeline(activityLogLines(stateDir)).join("\n")}\n`);
+  } catch {
+    process.stderr.write("the installed app left no readable Activity Log\n");
+  }
+}
+
 async function executeCase({ profile, output, identity, test, stage }) {
   const started = performance.now();
   // AppLocker must decide on the paths produced below the customer profile by the installed app.
@@ -157,6 +186,8 @@ async function executeCase({ profile, output, identity, test, stage }) {
     process.stdout.write(`${profile} ${test.file} ${test.version} ${verdict} ${elapsedMs} ms\n`);
     if (verdict !== test.verdict) throw new Error(`expected ${test.verdict}, received ${verdict}`);
   } finally {
+    // Also for a case that met its expectation: the log then names why a control failed.
+    reportTimeline(join(root, "state"));
     rmSync(root, { force: true, recursive: true, maxRetries: 3 });
   }
 }

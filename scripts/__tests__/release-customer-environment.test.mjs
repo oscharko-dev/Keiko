@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -6,9 +6,12 @@ import { parse } from "yaml";
 import {
   assertCustomerReceipt,
   profileCases,
+  profileDirectories,
   PROFILES,
   readCustomerProfile,
+  selectedProfiles,
 } from "../testing/release-lab/customer-receipts.mjs";
+import { endedAtRefusedSupervisor } from "../testing/release-lab/customer-workbench.mjs";
 
 const HEX = "a".repeat(64);
 const identity = {
@@ -46,8 +49,10 @@ function withReceipts(visit) {
 describe("customer environment verdict", () => {
   it("requires the historical product failure and gives Windows availability no sandbox verdict", () => {
     expect(profileCases(windowsProfile)).toEqual([
-      { file: "negative", version: "1.7.1", verdict: "supervisor-blocked" },
-      { file: "reference", version: "1.7.2", verdict: "process-guard-unavailable" },
+      { file: "negative", version: "1.7.2", verdict: "supervisor-blocked" },
+    ]);
+    expect(profileCases("macos-seatbelt")).toEqual([
+      { file: "reference", version: "1.7.2", verdict: "seatbelt" },
     ]);
     expect(profileCases(windowsProfile, "2.0.0")).toEqual([
       { file: "staged", version: "2.0.0", verdict: "process-guard-unavailable" },
@@ -59,6 +64,22 @@ describe("customer environment verdict", () => {
     });
     for (const profile of ["workbench-recovery", "pod-turns"]) {
       expect(profileCases(profile)[0]).toMatchObject({ file: "negative", version: "1.7.1" });
+    }
+  });
+
+  it("runs the same Windows controls in the AppLocker job as the receipts expect", () => {
+    const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
+    const [, controls] = /else \{ @\(([^)]*)\) \}/u.exec(script);
+    expect(controls.split(",").map((name) => name.trim().replaceAll("'", ""))).toEqual(
+      profileCases(windowsProfile).map(({ file }) => file),
+    );
+  });
+
+  it("selects one calibration profile or the complete release set", () => {
+    expect(selectedProfiles("all")).toEqual(Object.keys(PROFILES));
+    expect(selectedProfiles(windowsProfile)).toEqual([windowsProfile]);
+    for (const selection of [undefined, "", "none", "toString"]) {
+      expect(() => selectedProfiles(selection)).toThrow("unknown customer environment profile");
     }
   });
 
@@ -105,6 +126,70 @@ describe("customer environment verdict", () => {
     expect(() => assertCustomerReceipt({ ...receipt(row), ...change }, expected)).toThrow(
       "invalid or unexpected",
     );
+  });
+});
+
+describe("customer environment profile artifacts", () => {
+  function withDirectory(folders, visit) {
+    const dir = mkdtempSync(join(tmpdir(), "customer-artifacts-test-"));
+    try {
+      for (const folder of folders) mkdirSync(join(dir, folder));
+      visit(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const profiles = Object.keys(PROFILES);
+  const complete = profiles.map((profile) => `customer-controls-2-${profile}`);
+
+  it("reads a single downloaded artifact from the target itself", () => {
+    withDirectory([], (dir) => {
+      expect(profileDirectories(dir, [windowsProfile], "controls", "2")).toEqual([dir]);
+    });
+  });
+
+  it("requires one folder per profile for the complete set", () => {
+    withDirectory(complete, (dir) => {
+      expect(profileDirectories(dir, profiles, "controls", "2")).toEqual(
+        complete.map((folder) => join(dir, folder)),
+      );
+      expect(() => profileDirectories(dir, profiles, "staged", "2")).toThrow("missing or extra");
+    });
+    for (const folders of [complete.slice(1), [...complete, "extra"]]) {
+      withDirectory(folders, (dir) => {
+        expect(() => profileDirectories(dir, profiles, "controls", "2")).toThrow(
+          "missing or extra",
+        );
+      });
+    }
+  });
+});
+
+describe("refused Windows supervisor control", () => {
+  const refused = {
+    op: "runtime.confinement.failed",
+    correlationId: "run-1",
+    errorKind: "internal",
+    frames: ["packages/keiko-server/dist/coding-runtime/windowsUnguardedRuntime.js:33:9"],
+  };
+  const otherFrame = "packages/keiko-server/dist/coding-runtime/nativeRuntimeProcessBackend.js:1:1";
+
+  it("accepts the refusal that escaped the start probe", () => {
+    expect(endedAtRefusedSupervisor([refused], "run-1")).toBe(true);
+  });
+
+  it.each([
+    ["another run", [{ ...refused, correlationId: "run-2" }]],
+    ["another failure", [{ ...refused, frames: [otherFrame] }]],
+    ["a failure without frames", [{ ...refused, frames: undefined }]],
+    ["another error kind", [{ ...refused, errorKind: "conflict" }]],
+    [
+      "a run that had already fallen back",
+      [refused, { op: "runtime.process-guard.unavailable", correlationId: "run-1" }],
+    ],
+    ["no failure at all", []],
+  ])("rejects %s", (_name, lines) => {
+    expect(endedAtRefusedSupervisor(lines, "run-1")).toBe(false);
   });
 });
 
@@ -155,7 +240,12 @@ describe("customer environment release workflow", () => {
     expect(calibration).toMatchObject({
       if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
-      with: { qualify_stage: false },
+      with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
+    });
+    expect(workflow.on.workflow_dispatch.inputs.customer_profile).toMatchObject({
+      type: "choice",
+      options: ["all", ...Object.keys(PROFILES)],
+      default: "all",
     });
     expect(
       Object.fromEntries(Object.entries(qualification).map(([id, job]) => [id, job.if])),
@@ -178,18 +268,24 @@ describe("customer environment release workflow", () => {
   });
 
   it("requires the complete standard runner profile set without optional lane failures", () => {
-    const { jobs } = parse(
+    const { jobs, on } = parse(
       readFileSync(".github/workflows/customer-environment-release-gate.yml", "utf8"),
     );
     const { exercise, required } = jobs;
-    const cases = exercise.strategy.matrix.include;
-    expect(cases.map(({ profile }) => profile)).toEqual(Object.keys(PROFILES));
-    expect(cases.map(({ runner }) => runner)).toEqual([
-      "windows-2025",
-      "macos-15",
-      "macos-15",
-      "ubuntu-24.04",
-      "windows-2025",
+    expect(on.workflow_call.inputs.profile.default).toBe("all");
+    const [, profiles] = /inputs\.profile == 'all' && '(\[[^']*\])' \|\|/u.exec(
+      exercise.strategy.matrix.profile,
+    );
+    expect(JSON.parse(profiles)).toEqual(Object.keys(PROFILES));
+    const [, runners] = /^\$\{\{ fromJSON\('(\{[^']*\})'\)\[matrix\.profile\] \}\}$/u.exec(
+      exercise["runs-on"],
+    );
+    expect(Object.entries(JSON.parse(runners))).toEqual([
+      ["windows-application-control", "windows-2025"],
+      ["macos-seatbelt", "macos-15"],
+      ["workbench-recovery", "macos-15"],
+      ["pod-turns", "ubuntu-24.04"],
+      ["workbench-memory", "windows-2025"],
     ]);
     expect(JSON.stringify(jobs)).not.toContain("continue-on-error");
     const requireStage = exercise.steps.find(
@@ -207,6 +303,7 @@ describe("customer environment release workflow", () => {
       ({ name }) => name === "Verify the exact result set and report runner minutes",
     );
     expect(summary.run).toContain("customer-summary.mjs");
+    expect(summary.env.CUSTOMER_PROFILE_SELECTION).toBe("${{ inputs.profile }}");
     expect(required.steps.at(-1)).toMatchObject({
       name: "Retain the tag-build approval of the staged npm root",
       if: requireStage.if,

@@ -6,25 +6,31 @@ const SHA256 = /^[a-f0-9]{64}$/u;
 const COMMIT = /^[a-f0-9]{40}$/u;
 const POSITIVE_ID = /^[1-9]\d*$/u;
 
+// `reference` names a published release that already passes the profile. Windows application control
+// has none yet: npm 1.7.2 carries the fallback, but Windows refuses the supervisor synchronously and
+// the run still ends at its start, so 1.7.2 is that profile's negative control.
 export const PROFILES = Object.freeze({
   "windows-application-control": {
-    negative: { version: "1.7.1", verdict: "supervisor-blocked" },
+    negative: { version: "1.7.2", verdict: "supervisor-blocked" },
     positive: "process-guard-unavailable",
     platform: "win32",
   },
-  "macos-seatbelt": { positive: "seatbelt", platform: "darwin" },
+  "macos-seatbelt": { reference: "1.7.2", positive: "seatbelt", platform: "darwin" },
   "workbench-recovery": {
     negative: { version: "1.7.1", verdict: "successor-refused" },
+    reference: "1.7.2",
     positive: "successor-succeeded",
     platform: "darwin",
   },
   "pod-turns": {
     negative: { version: "1.7.1", verdict: "authority-limit" },
+    reference: "1.7.2",
     positive: "120-turns-completed",
     platform: "linux",
   },
   "workbench-memory": {
     negative: { version: "1.7.0", verdict: "memory-admission-wait" },
+    reference: "1.7.2",
     positive: "low-memory-succeeded",
     platform: "win32",
   },
@@ -32,14 +38,37 @@ export const PROFILES = Object.freeze({
 
 export function profileCases(profile, stagedVersion) {
   if (!Object.hasOwn(PROFILES, profile)) throw new Error("unknown customer environment profile");
-  const { negative, positive } = PROFILES[profile];
+  const { negative, positive, reference } = PROFILES[profile];
   if (stagedVersion !== undefined) {
     return [{ file: "staged", version: stagedVersion, verdict: positive }];
   }
   return [
     ...(negative === undefined ? [] : [{ file: "negative", ...negative }]),
-    { file: "reference", version: "1.7.2", verdict: positive },
+    ...(reference === undefined
+      ? []
+      : [{ file: "reference", version: reference, verdict: positive }]),
   ];
+}
+
+/** `all` is the release's complete set; a calibration may dispatch one profile. */
+export function selectedProfiles(selection) {
+  if (selection === "all") return Object.keys(PROFILES);
+  if (!Object.hasOwn(PROFILES, selection)) throw new Error("unknown customer environment profile");
+  return [selection];
+}
+
+/**
+ * Where each selected profile's receipts were downloaded. actions/download-artifact unpacks a single
+ * matching artifact into the target itself and several into one folder each.
+ */
+export function profileDirectories(directory, profiles, lane, attempt) {
+  if (profiles.length === 1) return [directory];
+  const expected = profiles.map((profile) => `customer-${lane}-${attempt}-${profile}`);
+  const folders = readdirSync(directory);
+  if (folders.length !== expected.length || expected.some((folder) => !folders.includes(folder))) {
+    throw new Error("missing or extra customer environment profile artifacts");
+  }
+  return expected.map((folder) => join(directory, folder));
 }
 
 export function customerLabVersion() {
