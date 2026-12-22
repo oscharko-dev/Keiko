@@ -47,6 +47,7 @@ import {
 } from "./patch-text-view.js";
 import {
   createContainedNodeWorkspaceWriter,
+  forgetAbsentReservations,
   IncompleteWriteError,
   type RetainedChange,
   type WorkspaceWriter,
@@ -1345,6 +1346,80 @@ function summarize(plans: readonly PlannedWrite[]): PatchApplyResult {
   };
 }
 
+function patchWriters(
+  root: string,
+  writer: WorkspaceWriter | undefined,
+): {
+  writer: WorkspaceWriter;
+  local?: ReturnType<typeof createContainedNodeWorkspaceWriter>;
+} {
+  if (writer) return { writer };
+  const local = createContainedNodeWorkspaceWriter(root);
+  return { writer: local, local };
+}
+
+// Even an SQLite commit or observer failure after verified publication must never
+// turn a completed edit into a request to repeat that edit.
+function cleanupWarning(
+  result: PatchApplyResult,
+  error: unknown,
+  report: ApplyDeps["onCleanup"],
+): PatchApplyResult {
+  const previous = result.cleanup ?? { pendingCount: 0, storeFailureCount: 0, recoveredCount: 0 };
+  const cleanup = { ...previous, storeFailureCount: previous.storeFailureCount + 1 };
+  try {
+    report?.({ ...cleanup }, error);
+  } catch {
+    return { ...result, cleanup: { ...cleanup, reportFailed: true } };
+  }
+  return { ...result, cleanup };
+}
+
+function reportReservationFailure(report: ApplyDeps["onCleanup"], error: unknown): void {
+  try {
+    report?.({ pendingCount: 0, storeFailureCount: 1, recoveredCount: 0 }, error);
+  } catch {
+    throw error;
+  }
+}
+
+function publishPatch(
+  local: ReturnType<typeof createContainedNodeWorkspaceWriter> | undefined,
+  plans: readonly PlannedWrite[],
+  deps: ApplyDeps,
+  requireEffect: () => void,
+  publish: () => PatchApplyResult,
+): PatchApplyResult {
+  const store = deps.cleanupStore;
+  if (!local || !store?.windows || process.platform !== "win32") return publish();
+  using temps = new DisposableStack();
+  let result: PatchApplyResult | undefined;
+  try {
+    const records = local.prepareWindows(plans, requireEffect, temps, deps.onCleanup);
+    requireEffect();
+    const publication = { started: false };
+    try {
+      store.windows.run(records, () => {
+        publication.started = true;
+        try {
+          result = publish();
+        } finally {
+          temps.dispose();
+          forgetAbsentReservations(records, store);
+        }
+      });
+    } catch (error) {
+      if (!publication.started) reportReservationFailure(deps.onCleanup, error);
+      throw error;
+    }
+  } catch (error) {
+    if (result === undefined) throw error;
+    return cleanupWarning(result, error, deps.onCleanup);
+  }
+  if (!result) throw new Error("patch staging did not invoke publication");
+  return result;
+}
+
 // Applies a validated patch atomically. Fail-closed: no write unless applyEnabled === true.
 // Order: gate → validate → abort check → plan (pure) → write with multi-file rollback.
 export function applyPatch(
@@ -1358,7 +1433,7 @@ export function applyPatch(
   const { signal, beforeEffect } = deps;
   const requireEffect = patchEffectGuard(signal, beforeEffect);
   const fs = deps.fs ?? nodeWorkspaceFs;
-  const writer = deps.writer ?? createContainedNodeWorkspaceWriter(workspace.root);
+  const { writer, local } = patchWriters(workspace.root, deps.writer);
   const allowOverwrite = deps.allowOverwrite ?? false;
   const validation = validatePatch(workspace, diff, {
     fs,
@@ -1377,9 +1452,11 @@ export function applyPatch(
     throw new CommandCancelledError("apply cancelled before write phase");
   }
   const plans = planWrites(workspace, fs, signal, validation.files, allowOverwrite);
-  const done = commit(writer, fs, plans, requireEffect, deps, workspace.root);
-  // Past the final guard every effect has committed. A discard may already have destroyed
-  // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
-  const cleanup = discardCommittedWrites(workspace.root, writer, done, requireEffect, deps);
-  return cleanup === undefined ? summarize(plans) : { ...summarize(plans), cleanup };
+  return publishPatch(local, plans, deps, requireEffect, () => {
+    const done = commit(writer, fs, plans, requireEffect, deps, workspace.root);
+    // Past the final guard every effect has committed. A discard may already have destroyed
+    // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
+    const cleanup = discardCommittedWrites(workspace.root, writer, done, requireEffect, deps);
+    return cleanup === undefined ? summarize(plans) : { ...summarize(plans), cleanup };
+  });
 }

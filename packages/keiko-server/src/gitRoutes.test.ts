@@ -5,7 +5,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { Buffer } from "node:buffer";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +49,7 @@ import {
   selectedRootPathspecArgs,
   type GitProcessRunner,
 } from "./gitRoutes.js";
+import { parsePorcelainV2Branch } from "./gitPorcelainStatus.js";
 import { handleGitHistory, handleGitRemotes, handleGitSummary } from "./gitRepositoryReads.js";
 
 let root: string;
@@ -382,6 +383,7 @@ describe("GET /api/git/status", () => {
             "R  workspace/src/new-name.ts",
             "workspace/src/old-name.ts",
             "AA workspace/src/conflict.ts",
+            "M  workspace/src/visible.ts",
             "M  other-package/hidden.ts",
           ].join("\0") + "\0",
         ),
@@ -2857,6 +2859,103 @@ describe("git route activity log (AGENTS.md §8 Rule 1)", () => {
 
     expect(normalized.runnerIdentity).toBe(raw);
     expect(normalized.runner).not.toBe(raw);
+  });
+});
+
+describe("workspace writer names in Git read views", () => {
+  const token = "e374b1f1-37fc-43bc-9eba-fb9dc33b7aea";
+  const removed = `.keiko-remove.${token}.tmp`;
+  const written = `.file name.md.keiko-write.132.${token}.tmp`;
+
+  it("omits aliases from Changes and summary while retaining raw sync readiness", async () => {
+    await runRealGit(["init", "--quiet"]);
+    await mkdir(join(root, "docs"));
+    await writeFile(join(root, removed), "held");
+    await writeFile(join(root, "docs", written), "pending");
+    const query = `root=${encodeURIComponent(root)}`;
+    const owner = deps(defaultGitProcessRunner);
+    const statusUrl = `/api/git/status?${query}&includeIgnored=true`;
+    const status = await handleGitStatus(ctx(statusUrl), owner);
+    const summary = await handleGitSummary(ctx(`/api/git/summary?${query}`), owner);
+    expect(status.body).toMatchObject({
+      clean: true,
+      changes: [],
+      totalChanges: 0,
+      untrackedCount: 0,
+      truncated: false,
+    });
+    expect(status.body).not.toHaveProperty("untrackedDirectories");
+    expect(summary.body).toMatchObject({ clean: true, untrackedCount: 0 });
+    const raw = await defaultGitProcessRunner(
+      ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"],
+      { cwd: root, maxBytes: 4096, timeoutMs: 60_000 },
+    );
+    expect(parsePorcelainV2Branch(raw.stdout)).toMatchObject({ dirty: true, untrackedCount: 2 });
+  });
+
+  it("skips only untracked previews and leaves the same file visible once tracked", async () => {
+    await runRealGit(["init", "--quiet"]);
+    await writeFile(join(root, removed), "held\n");
+    const query = `/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree&path=${removed}`;
+    const diff = (): Promise<RouteResult> =>
+      handleGitDiff(ctx(query), deps(defaultGitProcessRunner), {
+        runner: defaultGitProcessRunner,
+        maxDiffBytes: 4096,
+      });
+    expect((await diff()).body).toMatchObject({ available: true, truncated: false, diff: "" });
+    expect(await readFile(join(root, removed), "utf8")).toBe("held\n");
+    await runRealGit(["add", "--force", "--", removed]);
+    await writeFile(join(root, removed), "tracked\n");
+    expect((await diff()).body).toHaveProperty("diff", expect.stringContaining("+tracked"));
+  });
+
+  it("filters before the list bound without hiding tracked paths, renames or near matches", () => {
+    const visible = [
+      ` M src/${removed}`,
+      `A  src/${written}`,
+      "?? src/.keiko-remove.notes.tmp",
+      `?? src/.keiko-remove.${token.replace("-43bc-", "-13bc-")}.tmp`,
+      `?? src/.file.keiko-write.0.${token}.tmp`,
+      `?? src/${written}/inside.txt`,
+    ];
+    const records = ["## main", `!! src/a/${written}`, `?? src/b/${removed}`, ...visible];
+    const raw = `${records.join("\0")}\0`;
+    const status = parseStatus(raw, "/repo/src", "/repo", "src", visible.length, false);
+    expect(status).toMatchObject({
+      totalChanges: visible.length,
+      untrackedCount: 4,
+      stagedCount: 1,
+      unstagedCount: 1,
+      truncated: false,
+    });
+    const paths = visible.map((row) => row.slice(7));
+    expect(status.changes.map((change) => change.path)).toEqual(paths);
+    const moved = `## main\0?? nested/${removed}\0R  ${written}\0${removed}\0`;
+    const exact = parseStatus(moved, "/repo", "/repo", "", 1, false);
+    expect(exact).toMatchObject({
+      truncated: false,
+      totalChanges: 1,
+      stagedCount: 1,
+      changes: [{ path: written, oldPath: removed }],
+    });
+    const extra = moved + " M other.ts\0";
+    expect(parseStatus(extra, "/repo", "/repo", "", 1, false)).toMatchObject({
+      truncated: true,
+      totalChanges: 2,
+      changes: [{ path: written, oldPath: removed }],
+    });
+    expect(parseStatus(extra, "/repo", "/repo", "", 1, false, "other.ts")).toMatchObject({
+      truncated: false,
+      totalChanges: 1,
+      changes: [{ path: "other.ts" }],
+    });
+  });
+
+  it("keeps a byte cut unknown even if the only complete record is a staging name", () => {
+    const raw = `## main\0?? ${removed}\0`;
+    const result = parseStatus(raw, "/repo", "/repo", "", 1, true, removed);
+    expect(result).toMatchObject({ clean: false, changes: [], truncated: true, untrackedCount: 0 });
+    expect(result).not.toHaveProperty("totalChanges");
   });
 });
 

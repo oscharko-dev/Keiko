@@ -2856,7 +2856,7 @@ interface PendingAliasAccess {
 export interface RuntimeChangesetApplyPort {
   (input: RuntimeChangesetApplyInput): Promise<EditorAgentActionResult>;
   /** Only the previous operation's recorded staging name can be removed. */
-  readonly resumeAlias?: (access: PendingAliasAccess) => void;
+  readonly resumeAlias?: (access: PendingAliasAccess) => string | undefined;
 }
 
 export function createRuntimeChangesetApplyPort(
@@ -2867,14 +2867,14 @@ export function createRuntimeChangesetApplyPort(
   const store = deps.store?.patchCleanup;
   if (process.platform !== "win32" || !store) return apply;
   return Object.assign(apply, {
-    resumeAlias({ root, relativePath, runId, current }: PendingAliasAccess): void {
+    resumeAlias({ root, relativePath, runId, current }: PendingAliasAccess): string | undefined {
       if (isDenied(relativePath)) return;
       const authorized = (): boolean =>
         current() &&
         !isNativeWorkspaceWriteRunning(root) &&
         workspaceRootAccessOrUndefined(deps.workspaceRootAccessResolver?.(root, runId))
           ?.canonicalRoot === root;
-      resumeWindowsPatchAlias(root, relativePath, store, authorized, (counts, error) => {
+      return resumeWindowsPatchAlias(root, relativePath, store, authorized, (counts, error) => {
         recordChangesetCleanup(runId, counts, error);
       });
     },

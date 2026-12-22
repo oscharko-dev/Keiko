@@ -427,16 +427,29 @@ each only after its own proof. Missing proof or a failed restoration requires re
 Restoring a deleted file recreates its name only if still vacant. A new lock can prevent
 removal of the staging link at this point too. Once all restorations have run, the
 Workbench checks each remaining pair independently, including earlier deletions.
-A locked alias still points at the working file. The Workbench records its random staging
-token and a separate digest scope for the exact canonical root and target in the existing
-cleanup store. A later authorized access to that target can finish the earlier cleanup,
-including after restart. Before reading or preparing another edit, the writer requires
-the recorded names to be the only two links to the same regular file. It checks the
-stored root, parent and file identities including creation times, then removes only
-the staging name. A program holding the file may have edited its contents. These bytes
-remain at the working name and go through the ordinary read, approval and patch checks.
-An active lock can still refuse removal. Missing proof or an interruption before the
-receipt was stored requires review. This maintenance does not scan directories.
+Before the first Windows Workbench link, the writer prepares and flushes the temporary
+files. V112 records the whole batch in the private SQLite store. Each locator binds the
+canonical root, target, reserved name, root and parent identities and file identity.
+The writer commits with full synchronization, then takes an immediate transaction and
+checks the records again. It holds that claim through synchronous publication, rollback
+and cleanup. A competing startup that claimed an unused reservation first prevents
+publication. A process exit releases the SQLite lock. No retry timer runs under it.
+
+Startup and later authorized access to the exact target claim each record before
+inspecting the names. An absent reserved name clears only the record. When both names
+still identify the same recorded regular file and there are exactly two links, Keiko
+removes only the reserved name. An editor may have changed the bytes while holding
+that file. They remain at the working name and go through the ordinary read, approval
+and patch checks. When replacement already succeeded, discarding a lone original
+requires its recorded bytes and identity and the complete replacement's file ID and
+bytes. A missing working name after deletion requires a committed deletion receipt.
+A verified exclusive creation with only the temporary name still locked counts as
+applied. Failed withdrawal of an earlier creation still counts as incomplete rollback.
+
+A held name or an unproven record stays pending. Only the authorized target receives
+the validated reserved basename. A lost or unreadable locator may make even that name
+unavailable. The Activity Log receives counts and failure categories. This maintenance
+never scans directories. Checks and unlink remain separate filesystem operations.
 
 A scanner may hold the private Windows write file after publication failed. Its removal
 gets one immediate retry with a fresh identity check. A retained single-link temporary
@@ -475,13 +488,12 @@ empty reservation. Node offers no portable atomic no-replace rename, so checking
 renaming remain distinct operations. A process kill in between may leave a reservation for review.
 
 The final live guard commits the patch. Cleanup then discards each retained original independently.
-A locked original cannot reverse a committed edit. The Workbench records the committed batch in
-its private SQLite store before the first discard. V111 keeps only random tokens and digests of
-scope, identity and content. After a lock or interruption a later authorized edit in the same
-directory can finish cleanup, including after restart. The writer verifies the root, directory,
-single-link file identity and bytes again. It never searches for temporary files by name.
-Missing proof, a changed original or a crash before the cleanup batch was recorded leaves the
-file for human recovery. A process kill during a write can still leave a partial edit.
+A locked original cannot reverse a committed edit. The Workbench records committed originals
+in the digest-only V111 cleanup table before discard. V112 also uses the pre-link records
+above for Windows publication. Legacy receipts without a locator can be recovered only
+under an authorized access in their scope. The writer checks identity and bytes again.
+Missing proof leaves the file for human recovery. A process kill during a multi-file
+write can still leave a partial edit.
 
 ### D5 — Redaction at the tool-output edge; tool stdout never enters a HarnessEvent
 
@@ -621,7 +633,8 @@ Tool consumers (`WorkspaceToolHost` callers) depend only on the `ToolPort` inter
   rename and restricted fallback for filesystems without links. Rollback checks the published file's identity
   and contents before removing it. If another writer has changed the file, Keiko preserves
   the competing work and reports incomplete restoration for review. A process kill (OOM, `SIGKILL` from the OS) during rollback can
-  leave the working tree in a partially reverted state. Only committed cleanup has durable receipts. For
+  leave the working tree in a partially reverted state. The Windows staging records above recover private names.
+  They cannot reconstruct a whole multi-file rollback. For
   the regulated environment, the mitigating control is that the developer reviews and commits:
   `git status` exposes any partial write, and the repository's VCS history is the recovery path.
 - **Windows termination safety deliberately caps concurrency.** At most three Windows
