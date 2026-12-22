@@ -35,7 +35,7 @@ function ciRuns(...runs) {
   return runs
     .map(([base, number = 7, title = "fix: a title"], index) => ({
       display_title: runName(number, base, title),
-      run_number: 100 + index,
+      run_started_at: `2026-12-22T03:${String(10 + index)}:00Z`,
     }))
     .reverse();
 }
@@ -122,10 +122,26 @@ describe("staleBaseProblem", () => {
     expect(problem(event("edited"), answers, true)).toBeUndefined();
   });
 
-  it("judges the newest run by its number, not by the order of the answer", () => {
+  it("judges the run that started last, not the order of the answer", () => {
     const runs = ciRuns(["release/2.0"], ["dev"]);
     expect(problem(event("edited"), { runs })).toBeUndefined();
     expect(problem(event("edited"), { runs: [...runs].reverse() })).toBeUndefined();
+  });
+
+  it("counts a re-run of an older run as the last measurement", () => {
+    const [second, first] = ciRuns(["dev"], ["release/2.0"]);
+    const runs = [second, { ...first, run_started_at: "2026-12-22T04:00:00Z" }];
+    expect(problem(event("edited"), { runs })).toBeUndefined();
+    expect(problem(event("edited"), { base: "release/2.0", runs })).toContain("against dev");
+  });
+
+  it("refuses to choose between two bases measured in the same second", () => {
+    const together = (...bases) =>
+      ciRuns(...bases).map((run) => ({ ...run, run_started_at: "2026-12-22T03:10:00Z" }));
+    expect(() => problem(event("edited"), { runs: together(["dev"], ["release/2.0"]) })).toThrow(
+      "started together",
+    );
+    expect(problem(event("edited"), { runs: together(["dev"], ["dev"]) })).toBeUndefined();
   });
 
   it("counts no run of another pull request on the same head", () => {
@@ -135,7 +151,12 @@ describe("staleBaseProblem", () => {
   });
 
   it("refuses a head without a run that names this pull request", () => {
-    const unnamed = [{ display_title: "fix: a title", run_number: 100 }, { run_number: 101 }];
+    const started = "2026-12-22T03:10:00Z";
+    // Runs from before ci.yml had a run name carry the bare title of the pull request.
+    const unnamed = ["fix: a title", "fix: PR 7 into dev: x", undefined].map((title) => ({
+      display_title: title,
+      run_started_at: started,
+    }));
     for (const runs of [[], unnamed, ciRuns(["dev", 8])]) {
       expect(problem(event("edited"), { runs })).toContain("no CI run of this head names this");
     }
@@ -183,9 +204,9 @@ describe("staleBaseProblem", () => {
     ["a run list that is no list", { runs: null }, "not a list"],
     ["more runs than one page", { runs: new Array(100).fill(ciRuns(["dev"])[0]) }, "too many"],
     [
-      "an own run without a number",
+      "an own run without a start",
       { runs: [{ display_title: runName(7, "dev", "x") }] },
-      "no usable run number",
+      "no usable start",
     ],
   ])("throws on %s", (_description, answers, message) => {
     expect(() => problem(event("edited"), answers)).toThrow(message);

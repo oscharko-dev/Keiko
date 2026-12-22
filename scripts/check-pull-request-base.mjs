@@ -4,7 +4,8 @@
 // ci.yml does not run for `edited` events (ADR-0178 D6): a title or a description changes nothing it
 // measures. A new base branch arrives as the same event, and it does: another merge candidate, other
 // changed-file ranges. GitHub cannot tell the two apart in a workflow trigger, so the required
-// `workflow hygiene` context stays red here until a push or a reopen starts CI against the new base.
+// `workflow hygiene` context stays red here until a push or a reopen starts CI against the new base,
+// or the pull request goes back to the base CI measured last.
 //
 // GitHub files a CI run under its commit and branch and names neither the pull request that started
 // it nor its base. ci.yml therefore writes both into its run name, and the newest CI run of this pull
@@ -49,15 +50,19 @@ function measuredBase(runGh, repository, number, sha) {
   const runs = readFound(runGh, path, "the CI runs of this head")?.workflow_runs;
   if (!Array.isArray(runs)) throw new Error("the CI run answer is not a list");
   if (runs.length >= PAGE_SIZE) throw new Error("this head has too many CI runs to judge");
+  // By the start of the latest attempt: a re-run of an older run is the last measurement.
   const own = runs
     .map((run) => ({
-      order: run?.run_number,
+      started: Date.parse(String(run?.run_started_at)),
       ...RUN_NAME.exec(String(run?.display_title))?.groups,
     }))
     .filter((run) => run.number === String(number));
-  if (!own.every((run) => Number.isSafeInteger(run.order)))
-    throw new Error("a CI run carries no usable run number");
-  return own.sort((left, right) => right.order - left.order)[0]?.base;
+  if (own.some((run) => Number.isNaN(run.started)))
+    throw new Error("a CI run carries no usable start");
+  const last = Math.max(...own.map((run) => run.started));
+  const bases = new Set(own.filter((run) => run.started === last).map((run) => run.base));
+  if (bases.size > 1) throw new Error("two CI runs with different bases started together");
+  return [...bases][0];
 }
 
 function identityOf(event, repository) {
@@ -82,7 +87,7 @@ export function staleBaseProblem({ event, repository, rerun, runGh }) {
       : measuredBase(runGh, repository, number, sha);
   if (measured === current) return undefined;
   return measured === undefined
-    ? `no CI run of this head names this pull request. ${MEASURE_AGAIN}`
+    ? `no CI run of this head names this pull request. If CI has only just started, re-run this check. ${MEASURE_AGAIN}`
     : `CI measured this head against ${String(measured)}, and the base branch is ${current} now. ${MEASURE_AGAIN}`;
 }
 

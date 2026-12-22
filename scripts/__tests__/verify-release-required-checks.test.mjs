@@ -563,6 +563,35 @@ describe("tree-identity evidence lookup", () => {
       expect(runs.map((run) => run.name)).toEqual(["ui"]);
     });
 
+    // The job an edit of the merged pull request leaves, as GitHub names it: unevaluated.
+    it("drops only a check that was skipped after the merge", async () => {
+      const lifecycle =
+        "(github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'workflow hygiene' || 'inactive PR - workflow hygiene'";
+      const reused = {
+        failed: [{ name: "workflow hygiene", state: "skipped", appId: 15368 }],
+        missing: [],
+        ok: false,
+        passed: [],
+        pending: [],
+      };
+      const proves = async (skippedAt) => {
+        const checks = [
+          { ...actionsSuccess("workflow hygiene"), started_at: "2026-12-21T10:00:00Z" },
+          { ...actionsSuccess(lifecycle), conclusion: "skipped", started_at: skippedAt },
+        ];
+        routeFetch({
+          [`/commits/${SHA}/pulls`]: [mergedPull(HEAD)],
+          "/actions/runs": pullRequestRuns(HEAD),
+          "/check-runs": { check_runs: checks },
+          "/commits/": { commit: { tree: { sha: TREE } } },
+        });
+        const input = { owner: OWNER, repo: REPO, sha: SHA, token: TOKEN };
+        return resolveWithTreeEvidence(reused, await fetchTreeIdenticalCheckRuns(input)).ok;
+      };
+      await expect(proves("2026-12-21T14:00:00Z")).resolves.toBe(true);
+      await expect(proves("2026-12-21T12:00:00Z")).resolves.toBe(false);
+    });
+
     it("returns nothing when this commit's own tree cannot be read", async () => {
       routeFetch({ "/commits/": "throw" });
       await expect(

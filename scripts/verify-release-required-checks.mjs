@@ -224,7 +224,8 @@ export function mergedPullHead(pull, sha) {
  * of its jobs check out another ref (the coverage jobs on dispatch), so it proves nothing about
  * this tree. A check run is admitted only when its check suite belongs to such a run.
  *
- * An edit of the merged pull request leaves a skipped `workflow hygiene` on the head. It judged
+ * An edit of the merged pull request leaves a skipped `workflow hygiene` job on the head, under its
+ * unevaluated name expression, which normalizeSkippedJobName reads as the required check. It judged
  * nothing, so it must not outvote the result the merge relied on. A check skipped before the merge
  * stays: there the job was skipped for a reason, for example because a job it needs had failed.
  * @param {unknown} checkRuns the head's check runs
