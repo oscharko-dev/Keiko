@@ -99,8 +99,8 @@ describe("issue-free branch push to a local bare origin", () => {
         "pushing",
         "pushed",
       ]);
-      // `origin` is re-verified before the proposal and again before the effect.
-      expect(subject.branchTargetCalls).toBeGreaterThanOrEqual(2);
+      // `origin` is re-verified before the proposal, before the effect and again inside the push.
+      expect(subject.branchTargetCalls).toBe(3);
       // No GitHub read exists for a branch push, and no issue fact reaches the Activity Log.
       expect(subject.events.some((event) => event.op === "git.draft-remote.observed")).toBe(false);
       const delivery = subject.events.filter((event) => event.op === "git.draft-delivery");
