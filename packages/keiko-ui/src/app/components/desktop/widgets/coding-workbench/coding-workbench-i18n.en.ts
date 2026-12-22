@@ -1,6 +1,9 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 
-const WINDOWS_CHECK = "Keiko is checking whether the earlier Windows process has ended.";
+const ACKNOWLEDGE_INTERRUPTED_RUN =
+  "Open the interrupted run and choose “Acknowledge recovery” ({code}).";
+const WINDOWS_CHECK =
+  "The result of the Windows process check is still pending. The interrupted run stays in Coding History.";
 const WINDOWS_UNCONFIRMED =
   "Keiko could not confirm that the earlier process has ended. Files in this folder may still change. Check Task Manager or restart Windows.";
 
@@ -2104,10 +2107,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedBranchChanged":
     "The branch of this repository changed to {branch} outside Keiko after the window last read it, so nothing was started and nothing was changed ({code}). Keiko has read the checkout again and shows {branch} now. Check the branch, and press Start again.",
   "codingWorkbench.alert.startRefusedActiveRun": "Check the current run and try again ({code}).",
-  "codingWorkbench.hold.recovery-unacknowledged":
-    "Open the interrupted run and choose “Acknowledge recovery” ({code}).",
-  "codingWorkbench.hold.windows-cleanup-pending": `${WINDOWS_CHECK} ({code})`,
-  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} ({code})`,
+  "codingWorkbench.hold.recovery-unacknowledged": ACKNOWLEDGE_INTERRUPTED_RUN,
+  "codingWorkbench.hold.windows-cleanup-pending":
+    "The Windows process check was still pending. The interrupted run is still in Coding History. Open it, check recovery and try again ({code}).",
+  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} The interrupted run stays in Coding History. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko cannot confirm cleanup of the last run yet. Try again later ({code}).",
   "codingWorkbench.hold.run-executing":

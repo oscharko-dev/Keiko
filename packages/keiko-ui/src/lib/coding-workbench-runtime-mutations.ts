@@ -643,26 +643,31 @@ export function createResearchRevokeMutation(
   };
 }
 
+export type CodingWorkbenchRecoveryTarget = NonNullable<CodingWorkbenchMutationCommand["expected"]>;
+
 export function createRecoveryAcknowledgementMutation(
   current: CodingWorkbenchRuntimeState,
+  target: CodingWorkbenchRecoveryTarget,
 ): CodingWorkbenchMutationCommand {
   const snapshot = current.run.value;
   if (
-    !snapshot?.runId ||
+    snapshot?.runId !== target.runId ||
+    snapshot.revision !== target.revision ||
     snapshot.state !== "recovery-required" ||
     snapshot.windowsCleanup === "pending"
   )
     throw codingWorkbenchRuntimeActionError("No recovery acknowledgement is available.");
   return {
-    requestId: snapshot.runId,
-    expected: { runId: snapshot.runId, revision: snapshot.revision },
+    requestId: target.runId,
+    expected: target,
     mayInstallNewRun: false,
     run: (signal) =>
       acknowledgeCodingWorkbenchRuntimeRecovery(
-        snapshot.runId!,
+        target.runId,
         {
-          requestId: snapshot.runId!,
+          requestId: target.runId,
           acknowledged: true,
+          expectedRevision: target.revision,
         },
         signal,
       ),

@@ -1994,6 +1994,12 @@ function slotRefusal(slotHold: CodingWorkbenchSlotHold): SlotRefusal {
   return { ok: false, failureCode: "active-run-conflict", slotHold };
 }
 
+function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unconfirmed" {
+  return reason === "absent" || reason === "rebooted" || reason === "stopped"
+    ? "done"
+    : "unconfirmed";
+}
+
 function awaitingRecoveryAcknowledgement(snapshot: CodingRuntimeSnapshot | undefined): boolean {
   return snapshot?.state === "recovery-required" && codingRunHoldsSlot(snapshot);
 }
@@ -2908,7 +2914,7 @@ export class CodingRuntimeOrchestrator {
   startHold(): CodingWorkbenchSlotHold {
     const current = this.current();
     if (current?.state === "recovery-required" && codingRunHoldsSlot(current))
-      return recoverySlotHold(current);
+      return recoverySlotHold(this.persistWindowsCleanup(current));
     return this.workspaceSelectionBlock()?.cause ?? "runtime-slot-held";
   }
 
@@ -3332,7 +3338,8 @@ export class CodingRuntimeOrchestrator {
   }
   snapshot(): PublicSnapshot {
     const active = this.current();
-    if (active !== undefined) return this.publicSnapshotWithDescription(active);
+    if (active !== undefined)
+      return this.publicSnapshotWithDescription(this.persistWindowsCleanup(active));
     const settled =
       this.settledRunId === undefined ? undefined : this.deps.snapshots.get(this.settledRunId);
     return this.publicSnapshotWithDescription(settled);
@@ -3351,12 +3358,14 @@ export class CodingRuntimeOrchestrator {
   getSnapshot(runId: string): PublicSnapshot | undefined {
     this.retryRecoveryWrite(runId);
     const snapshot = this.deps.snapshots.get(runId);
-    return snapshot ? this.publicSnapshotWithDescription(snapshot) : undefined;
+    return snapshot
+      ? this.publicSnapshotWithDescription(this.persistWindowsCleanup(snapshot))
+      : undefined;
   }
 
   retainedRunRecords(): CodingRetainedRunRecords {
     return {
-      snapshot: (record) => this.publicSnapshotWithDescription(record),
+      snapshot: (record) => this.publicSnapshotWithDescription(this.persistWindowsCleanup(record)),
       idle: () => this.projection.idle(),
       end: (record, kind, input, purge): CodingRuntimeOrchestratorResult => {
         const parsed = this.parseEndRequest(kind, input);
@@ -4099,7 +4108,8 @@ export class CodingRuntimeOrchestrator {
       current.state !== "recovery-required"
     )
       return this.fail("invalid-intent");
-    if (current.windowsCleanup === "pending") return slotRefusal("windows-cleanup-pending");
+    const hold = this.recoveryAcknowledgementHold(current, parsed.value.expectedRevision);
+    if (hold !== undefined) return slotRefusal(hold);
     const acknowledged = this.deps.snapshots.acknowledgeRecovery(runId, this.now().toISOString());
     if (acknowledged.terminalAt !== undefined) {
       this.forgetTerminalRunState(runId);
@@ -4108,6 +4118,19 @@ export class CodingRuntimeOrchestrator {
     }
     this.recordAcknowledgement(acknowledged, false);
     return { ok: true, snapshot: this.publicSnapshotWithDescription(acknowledged) };
+  }
+
+  private recoveryAcknowledgementHold(
+    current: CodingRuntimeSnapshot,
+    expectedRevision: number | undefined,
+  ): CodingWorkbenchSlotHold | undefined {
+    if (current.windowsCleanup === "pending")
+      return recoverySlotHold(this.persistWindowsCleanup(current));
+    // Reading the record for HTTP admission can save the result. The request can only
+    // confirm a Windows warning if the caller acted on the now-visible revision.
+    if (expectedRevision === undefined && current.windowsCleanup !== "unconfirmed")
+      return undefined;
+    return expectedRevision === current.revision ? undefined : recoverySlotHold(current);
   }
 
   private recordAcknowledgement(acknowledged: CodingRuntimeSnapshot, restored: boolean): void {
@@ -5477,6 +5500,16 @@ export class CodingRuntimeOrchestrator {
   }
 
   private readonly pendingWindowsChecks = new Map<string, Promise<void>>();
+  // The bootstrap actor reads status for every restored lane. Keep a measured result on that
+  // actor until the same ledger confirms the write, without repeating a process query or stop.
+  private readonly unsavedWindowsCleanup = new Map<
+    string,
+    {
+      readonly store: CodingRuntimeSnapshotStore;
+      readonly origin: "interrupted" | "carried-over";
+      readonly reason: WindowsRootReconciliation;
+    }
+  >();
 
   private recordWindowsRoot(runId: string, root: InterruptedWindowsRoot): void {
     try {
@@ -5561,19 +5594,20 @@ export class CodingRuntimeOrchestrator {
       !store.recordWindowsCleanup
     )
       return;
+    if (this.unsavedWindowsCleanup.has(runId)) {
+      this.persistWindowsCleanup(snapshot);
+      return;
+    }
     // Reserve synchronously before any process query. No acknowledgement or new
     // run can race the check and its one stop attempt.
     store.recordWindowsCleanup(runId, "pending", this.now().toISOString());
     const check = this.verifyWindowsRoot(store, runId)
       .then((reason) => {
-        const completed = reason === "absent" || reason === "rebooted" || reason === "stopped";
-        store.recordWindowsCleanup?.(
-          runId,
-          completed ? "done" : "unconfirmed",
-          this.now().toISOString(),
-        );
-        const updated = store.get(runId);
-        if (updated) this.logPendingRecovery(updated, origin, reason);
+        this.unsavedWindowsCleanup.set(runId, { store, origin, reason });
+        this.persistWindowsCleanup(snapshot);
+        // Retry a transient write once before startup returns. A longer outage can
+        // recover on a later read without another query or process termination.
+        if (this.unsavedWindowsCleanup.has(runId)) this.persistWindowsCleanup(snapshot);
       })
       .catch((error: unknown) => {
         recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
@@ -5582,6 +5616,29 @@ export class CodingRuntimeOrchestrator {
         this.pendingWindowsChecks.delete(runId);
       });
     this.pendingWindowsChecks.set(runId, check);
+  }
+
+  private persistWindowsCleanup(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot {
+    const { runId } = snapshot;
+    const measured = this.unsavedWindowsCleanup.get(runId);
+    if (!measured) return snapshot;
+    const { store, origin, reason } = measured;
+    const outcome = windowsCleanupOutcome(reason);
+    try {
+      // A failure after commit can leave only the confirming read outstanding.
+      let saved = store.get(runId);
+      if (saved?.windowsCleanup === "pending") {
+        store.recordWindowsCleanup?.(runId, outcome, this.now().toISOString());
+        saved = store.get(runId);
+      }
+      if (saved?.windowsCleanup !== outcome) throw new Error("Windows cleanup write unconfirmed");
+      this.unsavedWindowsCleanup.delete(runId);
+      this.logPendingRecovery(saved, origin, reason);
+      return saved;
+    } catch (error) {
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
+      return snapshot;
+    }
   }
 
   private async verifyWindowsRoot(
@@ -6535,7 +6592,10 @@ export class CodingRuntimeOrchestrator {
     const prior = this.latestTaskRun(taskId);
     if (prior === undefined) return { gap: "prior-run-missing" };
     if (awaitingRecoveryAcknowledgement(prior))
-      return { gap: "recovery-acknowledgement-required", hold: recoverySlotHold(prior) };
+      return {
+        gap: "recovery-acknowledgement-required",
+        hold: recoverySlotHold(this.persistWindowsCleanup(prior)),
+      };
     return {
       ...scope,
       request: this.continuedIssueRequest(scope.request, prior),

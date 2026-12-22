@@ -39,6 +39,11 @@ The Workbench keeps its modes, approvals and audit trail.
    `unknown` alone does not identify a policy decision. Ask the team that manages the
    machine to check application control events for the installed runtime at that time.
 
+5. After an interruption, look up `coding-runtime.run.recovery-pending` for the run.
+   The first entry identifies the interrupted run. The result entry names `windowsCleanupReason`.
+   A `coding-runtime.lifecycle` diagnostic with `reconcile-failed` can mean Keiko could not
+   save the result. Refresh the run to retry the write.
+
 ## Reading the Windows support inventory
 
 The following three identifiers help locate the code that handled a launch. They do
@@ -67,9 +72,15 @@ restore the approved package using the installation method for that machine. In 
 installation, contact the team that supplies the package. Keep application control enabled.
 The process tracking notice alone needs no action.
 
-If a task was interrupted, acknowledge recovery after checking the saved work. Selecting the
-task in Coding History asks Keiko to check cleanup again. While the workspace cannot switch,
-the saved conversation remains available read-only.
+Open the interrupted run in Coding History and check the saved work. While the workspace
+cannot switch, the saved conversation remains available read-only.
+
+- `windows-cleanup-pending` means the Windows check has no saved result yet. Wait for the
+  check to finish and refresh the run. Acknowledgment stays unavailable until the result is saved.
+- `windows-cleanup-unconfirmed` means files in the folder may still change. Check Task Manager
+  or restart Windows. Open the interrupted run and choose **Acknowledge recovery**.
+- `recovery-unacknowledged` means the run still needs **Acknowledge recovery**. A completed
+  Windows check removes the process notice. It does not confirm the recovery for you.
 
 ## Release impact
 

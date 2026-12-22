@@ -1,7 +1,10 @@
 import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 
-const WINDOWS_CHECK = "Keiko prüft, ob der frühere Windows-Prozess beendet ist.";
+const ACKNOWLEDGE_INTERRUPTED_RUN =
+  "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“ ({code}).";
+const WINDOWS_CHECK =
+  "Das Ergebnis der Windows-Prozessprüfung steht noch aus. Der unterbrochene Lauf bleibt im Coding-Verlauf.";
 const WINDOWS_UNCONFIRMED =
   "Keiko konnte nicht bestätigen, dass der frühere Prozess beendet ist. Dateien in diesem Ordner können sich noch ändern. Prüfe den Task-Manager oder starte Windows neu.";
 
@@ -2171,10 +2174,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Branch dieses Repositorys wurde außerhalb von Keiko auf {branch} gewechselt, nachdem das Fenster ihn zuletzt gelesen hatte, deshalb wurde nichts gestartet und nichts geändert ({code}). Keiko hat den Checkout erneut gelesen und zeigt jetzt {branch}. Prüfe den Branch und drücke erneut auf Start.",
   "codingWorkbench.alert.startRefusedActiveRun":
     "Prüfe den aktuellen Lauf und versuche es erneut ({code}).",
-  "codingWorkbench.hold.recovery-unacknowledged":
-    "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“ ({code}).",
-  "codingWorkbench.hold.windows-cleanup-pending": `${WINDOWS_CHECK} ({code})`,
-  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} ({code})`,
+  "codingWorkbench.hold.recovery-unacknowledged": ACKNOWLEDGE_INTERRUPTED_RUN,
+  "codingWorkbench.hold.windows-cleanup-pending":
+    "Die Prüfung des Windows-Prozesses war noch offen. Der unterbrochene Lauf steht weiter im Coding-Verlauf. Öffne ihn, prüfe die Wiederherstellung und versuche es erneut ({code}).",
+  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} Der unterbrochene Lauf bleibt im Coding-Verlauf. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko kann das Aufräumen nach dem letzten Lauf noch nicht bestätigen. Versuche es später erneut ({code}).",
   "codingWorkbench.hold.run-executing":

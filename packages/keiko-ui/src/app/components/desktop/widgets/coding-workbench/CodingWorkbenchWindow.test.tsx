@@ -5871,7 +5871,7 @@ describe("CodingWorkbenchWindow", () => {
       const acknowledge = screen.getByRole("button", { name: "Acknowledge recovery" });
       expect(acknowledge).toBeDisabled();
       expect(
-        screen.getByText(/Keiko is checking whether the earlier Windows process/u),
+        screen.getByText(/The result of the Windows process check is still pending/u),
       ).toBeVisible();
       fireEvent.click(acknowledge);
       expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
@@ -5888,7 +5888,10 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
       expect(await axe(document.body)).toHaveNoViolations();
       fireEvent.click(acknowledge);
-      expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
+      expect(liveActions.acknowledgeRecovery).toHaveBeenCalledExactlyOnceWith({
+        runId: previous.run.value?.runId,
+        revision: previous.run.value?.revision,
+      });
     });
 
     it("explains an unavailable host-memory reading while Retry waits", async () => {

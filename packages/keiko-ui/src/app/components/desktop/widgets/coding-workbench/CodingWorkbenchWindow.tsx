@@ -4880,6 +4880,7 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
         expectedBranch={props.expectedBranch}
         composerHandle={props.composerHandle}
         runId={snapshot.runId}
+        revision={snapshot.revision}
       />
       <RecoveryPanelFooter
         toolStarted={props.anyToolStarted}
@@ -5136,6 +5137,7 @@ type RecoveryButtonsProps = Pick<LiveSectionProps, "actions"> & {
   readonly expectedBranch: string | null;
   /** The run the window shows; the Retry is bound to it at the click. */
   readonly runId: string | undefined;
+  readonly revision: number;
   readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
   readonly acknowledged: boolean;
   readonly busy: boolean;
@@ -5163,9 +5165,12 @@ function RecoveryButtons(props: RecoveryButtonsProps): ReactNode {
     <button
       className={styles.button}
       type="button"
-      disabled={props.busy}
+      disabled={props.busy || props.runId === undefined}
       aria-busy={props.busy}
-      onClick={() => void props.actions.acknowledgeRecovery()}
+      onClick={() => {
+        if (props.runId !== undefined)
+          void props.actions.acknowledgeRecovery({ runId: props.runId, revision: props.revision });
+      }}
     >
       {t("codingWorkbench.recovery.acknowledge")}
     </button>

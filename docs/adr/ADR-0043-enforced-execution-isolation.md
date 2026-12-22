@@ -1592,6 +1592,13 @@ stop leaves a notice that files may still change. Check Task Manager or restart 
 Acknowledging the notice releases the run through the ordinary recovery rule. It does not
 certify that a process ended. An already acknowledged run is never targeted again.
 
+Keiko saves a pending check before querying Windows. If saving the result fails, the
+bootstrap actor retries the same result once and retains it for later status reads in
+any Workbench window. These retries never repeat the query or tree stop. A pending
+row continues to hold the slot and refuses acknowledgment. Confirmation of an uncertain
+result requires the revision of the notice shown to the person. A pending view or an older
+window cannot confirm a notice disclosed while the server reads the acknowledgment request.
+
 **Follow-up after 1.7.3.** Windows can reuse the PID between the last observation and
 `taskkill`. The two operations are not atomic. A later change must bind the stop itself to
 the verified process object, for example by checking creation time on a retained process

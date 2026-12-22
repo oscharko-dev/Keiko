@@ -1612,10 +1612,10 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     const { mutations: recoveryMutations, dispatch } = renderMutations(
       readyRunState(snapshot({ state: "recovery-required" })),
     );
-    await act(() => recoveryMutations.acknowledgeRecovery());
+    await act(() => recoveryMutations.acknowledgeRecovery({ runId: "run-1", revision: 4 }));
     expect(acknowledgeCodingWorkbenchRuntimeRecovery).toHaveBeenCalledWith(
       "run-1",
-      { requestId: "run-1", acknowledged: true },
+      { requestId: "run-1", acknowledged: true, expectedRevision: 4 },
       expect.any(AbortSignal),
     );
     expect(dispatch).toHaveBeenCalledWith({

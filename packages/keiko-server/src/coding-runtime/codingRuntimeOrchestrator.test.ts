@@ -32,6 +32,7 @@ import {
 } from "./codingRuntimeSnapshotStore.js";
 import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
 import type { CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
+import { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingRuntimeQuestionPort } from "./codingRuntimeQuestionPort.js";
 import {
   createCodingSafeActivityProjection,
@@ -52,6 +53,7 @@ import {
   MAX_QUEUED_APPROVALS_PER_RUN,
   type CodingRuntimeDescriptionSupport,
   type CodingRuntimeIssueIntake,
+  type CodingRuntimeOrchestrator,
   type CodingRuntimeStartResult,
   type CodingRuntimeLaunchResolver,
   type WorkbenchDescriptionDispatchOutcome,
@@ -1558,13 +1560,188 @@ describe("CodingRuntimeOrchestrator", () => {
         extra: { runId: "run-1" },
       });
       expect(JSON.stringify([proof, actor.snapshot()])).not.toContain(root.createdAt);
-      expect((await actor.acknowledgeRecovery("run-1", confirm)).ok).toBe(true);
+      expect(
+        (
+          await actor.acknowledgeRecovery("run-1", {
+            ...confirm,
+            expectedRevision: actor.snapshot().revision,
+          })
+        ).ok,
+      ).toBe(true);
       expect(actor.snapshot().windowsCleanup).toBeUndefined();
       expect(await actor.start({ ...start, requestId: "request-replacement" })).toMatchObject({
         ok: true,
       });
     },
   );
+
+  async function seedInterruptedWindowsRun(
+    snapshotStore: CodingRuntimeSnapshotStore,
+  ): Promise<{ readonly pid: number; readonly createdAt: string }> {
+    const original = fixtureFrom({ snapshotStore });
+    await original.orchestrator.start(start);
+    const root = { pid: process.pid + 1, createdAt: "116444736000000033" };
+    const launch = original.manager.start.mock.calls[0]?.[0];
+    launch?.onWindowsRoot?.({ pid: root.pid });
+    launch?.onWindowsRoot?.(root);
+    return root;
+  }
+
+  it.each(["before", "after"] as const)(
+    "retries only an incomplete Windows result write (%s commit)",
+    async (fault) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const store = createCodingRuntimeSnapshotStore(db);
+      const root = await seedInterruptedWindowsRun(store);
+      const sink = captureDiagnostics();
+      const log = captureActivityLog();
+      let failed = false;
+      const reconcileWindowsRoot = vi.fn(() => Promise.resolve("absent" as const));
+      const record = vi.fn<NonNullable<CodingRuntimeSnapshotStore["recordWindowsCleanup"]>>(
+        (id, outcome, at) => {
+          if (outcome !== "pending" && !failed) {
+            failed = true;
+            if (fault === "after") store.recordWindowsCleanup?.(id, outcome, at);
+            throw new RangeError(PRIVATE_FAILURE_TEXT);
+          }
+          store.recordWindowsCleanup?.(id, outcome, at);
+        },
+      );
+      const { orchestrator } = fixtureFrom({
+        snapshotStore: { ...store, recordWindowsCleanup: record },
+        reconcileWindowsRoot,
+        activityLog: log.activityLog,
+        diagnostics: sink.diagnostics,
+      });
+      await orchestrator.startupReconcile();
+      const saved = createCodingRuntimeSnapshotStore(db).get("run-1");
+      expect(saved).toMatchObject({ state: "recovery-required", windowsCleanup: "done" });
+      expect(reconcileWindowsRoot).toHaveBeenCalledExactlyOnceWith(root);
+      expect(record.mock.calls.map(([, outcome]) => outcome)).toEqual(
+        fault === "before" ? ["pending", "done", "done"] : ["pending", "done"],
+      );
+      expectRecordedLifecycleFailure(sink.records, "reconcile-failed", "RangeError");
+      expect(
+        log.records.filter((row) => row.extra?.windowsCleanupReason === "absent"),
+      ).toMatchObject([
+        {
+          op: "coding-runtime.run.recovery-pending",
+          correlationId: UNKNOWN_CORRELATION_ID,
+          extra: { runId: "run-1", revision: saved?.revision },
+        },
+      ]);
+    },
+  );
+
+  const cleanupReads = [
+    ["status", "stopped", 0],
+    ["start-hold", "stop-unconfirmed", 0],
+    ["peer", "stopped", 1],
+    ["retained", "stop-unconfirmed", 1],
+    ["confirmation", "stop-unconfirmed", 0],
+  ] as const;
+
+  it.each(cleanupReads)(
+    "retries only a failed Windows cleanup write on the next %s read",
+    async (read, result, slot) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const root = await seedInterruptedWindowsRun(createCodingRuntimeSnapshotStore(db, slot));
+
+      const ledger = createCodingRuntimeRunStore(db);
+      const sink = captureDiagnostics();
+      const captured = captureActivityLog();
+      const killTree = vi.fn(() => Promise.resolve());
+      const live = [{ ...root, parentPid: 0 }];
+      const gone = [{ pid: process.pid, parentPid: 0, createdAt: "1" }];
+      const listProcesses = vi
+        .fn(() => Promise.resolve(result === "stopped" ? gone : live))
+        .mockResolvedValueOnce(live);
+      const { orchestrator: actor } = fixtureFrom({
+        snapshotStore: ledger.forWorkbench(0),
+        reconcileWindowsRoot: (identity) =>
+          reconcileInterruptedWindowsRoot(identity, { listProcesses, killTree }),
+        diagnostics: sink.diagnostics,
+        activityLog: captured.activityLog,
+      });
+      db.exec(`CREATE TEMP TRIGGER fail_cleanup BEFORE UPDATE OF cleanup ON coding_windows_runtime_recovery
+      WHEN NEW.cleanup <> 'pending' BEGIN SELECT RAISE(ABORT, 'cleanup write unavailable'); END`);
+      actor.startupReconcileNow(ledger);
+      await vi.waitFor(() => {
+        expect(sink.records).toContainEqual(
+          expect.objectContaining({
+            operation: "coding-runtime.lifecycle",
+            code: "stage=lifecycle:reason=reconcile-failed",
+            correlationId: UNKNOWN_CORRELATION_ID,
+          }),
+        );
+      });
+      const pending = ledger.get("run-1");
+      if (pending?.windowsCleanup !== "pending")
+        throw new Error("expected a pending Windows check");
+      const confirm = { requestId: "run-1", acknowledged: true };
+      expect(actor.retainedRunRecords().acknowledgeRecovery(pending, confirm)).toMatchObject({
+        ok: false,
+        slotHold: "windows-cleanup-pending",
+      });
+      if (read === "status") {
+        // A second fault must keep the original measurement and the hold.
+        expect(actor.status().windowsCleanup).toBe("pending");
+        expect(ledger.get("run-1")?.revision).toBe(pending.revision);
+      }
+      db.exec("DROP TRIGGER fail_cleanup");
+      await confirmRecoveryRead(actor, pending, read, result);
+      const saved = ledger.get("run-1");
+      expect(saved).toMatchObject({
+        windowsCleanup: result === "stopped" ? "done" : "unconfirmed",
+        revision: pending.revision + 1,
+      });
+      expect(actor.getSnapshot("run-1")?.revision).toBe(saved?.revision);
+      expect(listProcesses).toHaveBeenCalledTimes(2);
+      expect(killTree).toHaveBeenCalledExactlyOnceWith(root.pid);
+      const evidence = captured.records.filter(
+        (event) => event.extra?.windowsCleanupReason === result,
+      );
+      expect(evidence).toMatchObject([
+        { op: "coding-runtime.run.recovery-pending", extra: { runId: "run-1" } },
+      ]);
+      expect(JSON.stringify(evidence)).not.toContain(root.createdAt);
+      if (!saved) throw new Error("missing durable cleanup");
+      expect(
+        actor.retainedRunRecords().acknowledgeRecovery(saved, {
+          ...confirm,
+          expectedRevision: saved.revision,
+        }).ok,
+      ).toBe(true);
+      expect(ledger.listRecentActive()).toHaveLength(0);
+    },
+  );
+
+  async function confirmRecoveryRead(
+    actor: CodingRuntimeOrchestrator,
+    pending: CodingRuntimeSnapshot,
+    read: (typeof cleanupReads)[number][0],
+    result: (typeof cleanupReads)[number][1],
+  ): Promise<void> {
+    const visible = result === "stopped" ? undefined : "unconfirmed";
+    if (read === "confirmation") {
+      // A stale request for a pending check cannot confirm a notice the person has yet to see.
+      expect(
+        await actor.acknowledgeRecovery("run-1", {
+          requestId: "run-1",
+          acknowledged: true,
+          expectedRevision: pending.revision,
+        }),
+      ).toMatchObject({ ok: false, slotHold: "windows-cleanup-unconfirmed" });
+    }
+    if (read === "start-hold") expect(actor.startHold()).toBe("windows-cleanup-unconfirmed");
+    if (read === "status") expect(actor.status().windowsCleanup).toBe(visible);
+    if (read === "peer")
+      expect(actor.getSnapshot("run-1")).toMatchObject({ revision: pending.revision + 1 });
+    if (read === "retained")
+      expect(actor.retainedRunRecords().snapshot(pending).windowsCleanup).toBe(visible);
+  }
 
   it("persists Windows tracking before the handshake and through recovery", async () => {
     using db = new DatabaseSync(":memory:");

@@ -1307,7 +1307,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   it.each([
     ["recovery-unacknowledged", "Acknowledge recovery", "Wiederherstellung bestätigen"],
     ["runtime-slot-held", "cleanup", "Aufräumen"],
-    ["windows-cleanup-pending", "Keiko is checking", "Keiko prüft"],
+    ["windows-cleanup-pending", "was still pending", "war noch offen"],
     [
       "windows-cleanup-unconfirmed",
       "Check Task Manager or restart Windows",
@@ -1333,6 +1333,14 @@ describe("visibleAlert mutation failures (F-09a)", () => {
           false,
         );
         expect(alert).toContain(text);
+        if (slotHold === "windows-cleanup-pending" || slotHold === "windows-cleanup-unconfirmed")
+          expect(alert).toContain(locale === "en" ? "in Coding History" : "im Coding-Verlauf");
+        if (slotHold === "windows-cleanup-unconfirmed")
+          expect(alert).toContain(
+            locale === "en"
+              ? "Open the interrupted run and choose “Acknowledge recovery”"
+              : "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“",
+          );
         expect(alert).toContain(code);
         expect(alert).toContain("support-1");
         expect(alert).not.toContain("raw");
