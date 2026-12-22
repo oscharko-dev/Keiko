@@ -131,7 +131,7 @@ function turnSection(turn: SalienceWindowTurn, index: number): string {
  * message before the window as context, then every turn with its day, the person's words and the
  * answer as context.
  */
-export function salienceWindowMessages(
+function salienceWindowMessages(
   turns: readonly SalienceWindowTurn[],
   known: readonly KnownFact[],
   previousUserText?: string,

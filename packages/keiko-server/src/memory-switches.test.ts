@@ -23,7 +23,7 @@ import {
 } from "./chat-handlers.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
-import { captureSalientFromTurn } from "./memory-salience.js";
+import { actionsForStoredTurn } from "./test-support/salience-turn.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
@@ -191,7 +191,7 @@ describe("chat memory switches", () => {
     "stops routine learning independently of recall while %s disables memory",
     async (source) => {
       const { deps, vault, context, model } = fixture();
-      await captureSalientFromTurn(
+      await actionsForStoredTurn(
         off(deps, source),
         chatRequest(FACT),
         context,

@@ -335,8 +335,8 @@ explicit user action. It does not intercept `collectMemoryActions` or change
 `CONVERSATION_SYSTEM_PROMPT`; both capture surfaces converge only at the shared governed persistence
 policy, including mode-aware promotion and suppression.
 
-The assistant's response text (`assistantText` in `collectMemoryActions`) is used as context-only in
-per-turn salience capture (`captureSalientFromTurn`); it is never stored as a user fact. The recap
+The learning pass (`learnStoredTurn`) uses the assistant's response only as context.
+The person's own words must supply the evidence. The recap
 must preserve this invariant: `extractCandidatesFromUserText` is called only on the user's committed
 spoken text, never on the assistant's response text. The `VoiceRecapAssistantTurnDescriptor` (D1) is
 a content-free descriptor that records assistant turns for auditing purposes only; it carries no

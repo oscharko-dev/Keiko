@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { URL } from "node:url";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import {
   changedFilesFromGit,
@@ -19,6 +19,7 @@ import {
   isUiProductionSource,
   pruneLiteralBaseline,
   LITERAL_BASELINE,
+  runUiI18nGuard,
   untranslatedLiteralsInLine,
   untranslatedLiteralsInSource,
 } from "../check-ui-i18n-guard.mjs";
@@ -1178,6 +1179,52 @@ async function withGitFixture(callback) {
     await rm(repoRoot, { recursive: true, force: true });
   }
 }
+
+test("the i18n entry point prefers explicit files to the environment selection", async () => {
+  vi.stubEnv("KEIKO_I18N_GUARD_CHANGED_FILES", "README.md");
+  try {
+    await withFixture(
+      { [UI_FILE]: "export const Example = () => <p>Untranslated copy</p>;\n" },
+      async (repoRoot) => {
+        expect(await runUiI18nGuard([], repoRoot)).toBe(0);
+        expect(await runUiI18nGuard(["--files", UI_FILE], repoRoot)).toBe(1);
+      },
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test.each(["--write-baseline", "--prune-baseline"])(
+  "%s keeps the i18n baseline in the repository's Prettier format",
+  async (mode) => {
+    await withGitFixture(async (repoRoot) => {
+      await writeRepoFile(repoRoot, ".prettierrc.json", '{"useTabs":true}\n');
+      await writeRepoFile(repoRoot, UI_FILE, "export const Example = () => <p>Legacy title</p>;\n");
+      await writeRepoFile(
+        repoRoot,
+        LITERAL_BASELINE,
+        baselineFixture({ [UI_FILE]: ["Legacy title", "Removed title"] })[LITERAL_BASELINE],
+      );
+      expect(await runUiI18nGuard([mode], repoRoot)).toBe(0);
+      const baseline = await readFile(join(repoRoot, LITERAL_BASELINE), "utf8");
+      expect(JSON.parse(baseline).files).toEqual({ [UI_FILE]: ["Legacy title"] });
+      expect(baseline).toContain(`\t\t"${UI_FILE}": ["Legacy title"]`);
+      expect(await runUiI18nGuard([mode], repoRoot)).toBe(0);
+      expect(await readFile(join(repoRoot, LITERAL_BASELINE), "utf8")).toBe(baseline);
+      expect(await runUiI18nGuard(["--all"], repoRoot)).toBe(0);
+
+      await writeRepoFile(
+        repoRoot,
+        UI_FILE,
+        "export const Example = () => <p>Untranslated copy</p>;\n",
+      );
+      expect(await runUiI18nGuard(["--all"], repoRoot)).toBe(1);
+      await rm(join(repoRoot, LITERAL_BASELINE));
+      expect(await runUiI18nGuard(["--prune-baseline"], repoRoot)).toBe(1);
+    });
+  },
+);
 
 test("passes a pure refactor of an already-translated file with no new user-facing text", async () => {
   const result = await withGitFixture(async (repoRoot, run) => {

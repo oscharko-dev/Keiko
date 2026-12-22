@@ -64,7 +64,8 @@ import {
   MEMORY_LEARN_DROP_REASONS,
   MEMORY_LEARN_RELATION_LABELS,
 } from "./memory-learned-facts-log.js";
-import { captureSalientFromTurn, learnStoredTurn } from "./memory-salience.js";
+import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext } from "./routes.js";
 import { createInMemoryUiStore } from "./store/index.js";
@@ -212,7 +213,7 @@ function say(
   mode?: CodingWorkbenchMode,
 ): Promise<unknown> {
   const request = { content, memory: { enabled: true } };
-  return captureSalientFromTurn(makeDeps(vault, items, mode), request, ctx, "gpt-test", "ok");
+  return actionsForStoredTurn(makeDeps(vault, items, mode), request, ctx, "gpt-test", "ok");
 }
 
 function stated(body: string): ScriptedItem {
@@ -530,7 +531,7 @@ describe("what the person repeats and what the answer repeats", () => {
       };
 
       await expect(
-        captureSalientFromTurn(
+        actionsForStoredTurn(
           { ...deps, modelPortFactory: () => changingModel },
           { content: fact, memory: { enabled: true } },
           ctx,
@@ -867,7 +868,7 @@ describe("what a pronoun and a team's decision become", () => {
         const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
         const ctx = { ...base, conversationId: chatId as ConversationId };
         const first = userMessage(deps, chatId, fact, start);
-        await captureSalientFromTurn(
+        await actionsForStoredTurn(
           deps,
           { content: fact, sourceMessageId: first.id, memory: { enabled: true } },
           ctx,
@@ -950,7 +951,7 @@ describe("what a pronoun and a team's decision become", () => {
       );
       expect(learning.markMessage(earlier.id, { surface: "desktop" })).toBe(true);
       const current = userMessage(deps, chatId, content, 2);
-      await captureSalientFromTurn(
+      await actionsForStoredTurn(
         deps,
         { content, sourceMessageId: current.id, memory: { enabled: true } },
         ctx,
@@ -988,7 +989,7 @@ describe("what a pronoun and a team's decision become", () => {
       sourceMessageId: current.id,
       memory: { enabled: true },
     };
-    await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+    await actionsForStoredTurn(deps, request, ctx, "gpt-test", "ok");
 
     expect(liveBodies(vault, ctx)).toEqual([body]);
   });
@@ -1132,7 +1133,7 @@ describe("what a pronoun and a team's decision become", () => {
           changeWhileRunning(vault, ctx);
         }),
     };
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: "Weil Kork leiser ist.", memory: { enabled: true } },
       ctx,
@@ -1490,7 +1491,7 @@ describe("what a pronoun and a team's decision become", () => {
             clock.mockReturnValue(endsAt + 1);
           }),
       };
-      await captureSalientFromTurn(
+      await actionsForStoredTurn(
         deps,
         { content: "Weil Kork leiser ist.", memory: { enabled: true } },
         ctx,
@@ -1519,7 +1520,7 @@ describe("what a pronoun and a team's decision become", () => {
         },
       }),
     };
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: `${decided}.`, memory: { enabled: true } },
       ctx,
@@ -1591,7 +1592,7 @@ describe("a replacement that cannot complete", () => {
         },
       },
     };
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: "Ich nutze PostgreSQL 16", memory: { enabled: true } },
       ctx,
@@ -1631,7 +1632,7 @@ describe("a replacement that cannot complete", () => {
         },
       },
     };
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: "Ich nutze PostgreSQL 16", memory: { enabled: true } },
       ctx,
@@ -1662,7 +1663,7 @@ describe("a replacement that cannot complete", () => {
         },
       },
     };
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: "Ich nutze PostgreSQL 16. Ich trinke gern Tee.", memory: { enabled: true } },
       ctx,
@@ -1686,7 +1687,7 @@ describe("learning leaves body-free evidence", () => {
     const vault = makeVault();
     const ctx = context();
     const fact = "Ich nutze Tabellen";
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       makeDeps(vault, [stated(fact)]),
       { content: fact, sourceMessageId: "message-7", memory: { enabled: true } },
       ctx,
@@ -1713,7 +1714,7 @@ describe("learning leaves body-free evidence", () => {
     setServerLogger(createServerLogger({ sink, level: "info" }));
     const vault = makeVault();
     const ctx = context();
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       makeDeps(vault, []),
       { content: "Thanks! Ich bevorzuge Tabellen.", memory: { enabled: true } },
       ctx,
@@ -1758,7 +1759,7 @@ describe("learning leaves body-free evidence", () => {
     const refusedVault = makeVault();
     const refusedCtx = context();
     await say(refusedVault, refusedCtx, `${decided}.`, [decisionItem]);
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       {
         ...makeDeps(refusedVault, [reasonItem]),
         modelPortFactory: () =>
