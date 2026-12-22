@@ -1,5 +1,4 @@
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
 import { CommandDeniedError } from "@oscharko-dev/keiko-security/errors/tools";
 import { npmCredentialUsesEnvironment } from "./repository-relay/npmRepositoryCredentials.js";
 import {
@@ -14,6 +13,7 @@ import {
 } from "./repository-relay/npmPackageSource.js";
 import {
   npmGlobalConfigPath,
+  operatorNpmConfig,
   npmUserConfigPath,
   readNpmConfigFiles,
   readPackageSourceFile,
@@ -49,33 +49,16 @@ export interface UpdatePackageSourceOptions {
   readonly read?: PackageSourceFileReader | undefined;
 }
 
-// The launch directory can be a checkout. Only a fixed host path or an explicit home
-// reference can name operator configuration, including on Windows after a drive change.
-function absoluteNpmConfigPath(path: string, location: PackageSourceLocation): string | undefined {
-  const windows = location.platform === "win32";
-  const paths = windows ? win32 : posix;
-  const fromHome = path.startsWith("~/") || (windows && path.startsWith("~\\"));
-  const absolute = fromHome ? paths.join(location.realHome, path.slice(2)) : paths.normalize(path);
-  if (!paths.isAbsolute(absolute) || absolute.includes("\0") || absolute.includes("${"))
-    return undefined;
-  if (windows && paths.parse(absolute).root.length < 3) return undefined;
-  return absolute;
-}
-
 function packageSourceLocation(
   env: PackageSourceEnv,
   options: UpdatePackageSourceOptions,
-): PackageSourceLocation | undefined {
-  const location = {
+): PackageSourceLocation {
+  return {
     realHome: options.realHome ?? homedir(),
     env,
     platform: options.platform ?? process.platform,
     execPath: options.execPath ?? process.execPath,
   };
-  const user = absoluteNpmConfigPath(npmUserConfigPath(location), location);
-  const global = absoluteNpmConfigPath(npmGlobalConfigPath(location), location);
-  if (user === undefined || global === undefined) return undefined;
-  return { ...location, env: { npm_config_userconfig: user, npm_config_globalconfig: global } };
 }
 
 /** The merged npm configuration, or undefined when one of its files exists but was refused. */
@@ -84,7 +67,6 @@ function mergedNpmText(
   options: UpdatePackageSourceOptions,
 ): string | undefined {
   const location = packageSourceLocation(env, options);
-  if (location === undefined) return undefined;
   const files = readNpmConfigFiles(location, options.read ?? readPackageSourceFile);
   return files.refused > 0 ? undefined : mergedNpmConfig(files, env);
 }
@@ -230,7 +212,7 @@ export function updateCommandEnvironment(
   egress: OutboundHttpEgressConfig | undefined,
   options: UpdatePackageSourceOptions = {},
 ): Readonly<Record<string, string>> {
-  const location = packageSourceLocation(env, options);
+  const location = operatorNpmConfig(packageSourceLocation(env, options));
   // A candidate can outlive a change to the user's or administrator's npm configuration.
   const source = updateNpmPackageSource(env, options);
   if (location === undefined || source.status === "refused") {

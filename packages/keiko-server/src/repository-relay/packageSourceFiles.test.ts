@@ -105,6 +105,44 @@ describe("readPackageSourceFile", () => {
     }
   });
 
+  it.each(["PIP_CONFIG_FILE", "UV_CONFIG_FILE", "XDG_CONFIG_HOME"])(
+    "rejects a checkout-relative %s before reading the path",
+    (variable) => {
+      const paths: string[] = [];
+      const result = readPythonConfigFiles(linux({ [variable]: "project/private" }), (file) => {
+        paths.push(file);
+        return undefined;
+      });
+      expect(paths.some((path) => path.startsWith("project"))).toBe(false);
+      expect(result.refused).toBeGreaterThan(0);
+    },
+  );
+
+  it("also refuses a relative Windows app data source", () => {
+    const result = readPythonConfigFiles(
+      {
+        ...linux({ APPDATA: "profile" }),
+        realHome: "D:/Users/p",
+        platform: "win32",
+      },
+      (file) => {
+        expect(file).not.toMatch(/^profile/u);
+        return undefined;
+      },
+    );
+    expect(result.refused).toBeGreaterThan(0);
+  });
+
+  it("refuses ambiguous npm paths at the common file reader", () => {
+    const paths: string[] = [];
+    const result = readNpmConfigFiles(linux({ npm_config_userconfig: "./.npmrc" }), (file) => {
+      paths.push(file);
+      return undefined;
+    });
+    expect(paths).toEqual([]);
+    expect(result.refused).toBeGreaterThan(0);
+  });
+
   it("reads the npm and Python files through an injected reader", () => {
     const files: Record<string, string> = {
       "/home/p/.npmrc": "user",

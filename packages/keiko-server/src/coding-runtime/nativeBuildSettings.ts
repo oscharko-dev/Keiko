@@ -34,6 +34,7 @@ import {
 import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
 import {
   npmGlobalConfigPath,
+  operatorNpmConfig,
   npmUserConfigPath,
   packageSourceFileReader,
   readPythonConfigFiles,
@@ -852,7 +853,8 @@ function packageSourceLocation(input: NativeBuildSettingsInput): PackageSourceLo
  * administrator's registry reaches the run through the relay as well.
  */
 function npmConfigSource(input: NativeBuildSettingsInput): Source {
-  const location = packageSourceLocation(input);
+  const location = operatorNpmConfig(packageSourceLocation(input));
+  if (location === undefined) return { state: "refused" };
   const user = readSettingsFile(npmUserConfigPath(location), input.runId);
   const global = (input.packageSourceRead ?? packageSourceFileReader(input.runId))(
     npmGlobalConfigPath(location),

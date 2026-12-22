@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { dirname, join, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 
@@ -110,11 +110,11 @@ export function packageSourceEnvValue(env: PackageSourceEnv, name: string): stri
 }
 
 function pathJoin(platform: NodeJS.Platform, ...segments: string[]): string {
-  return platform === "win32" ? win32.join(...segments) : join(...segments);
+  return platform === "win32" ? win32.join(...segments) : posix.join(...segments);
 }
 
 function pathDirname(platform: NodeJS.Platform, path: string): string {
-  return platform === "win32" ? win32.dirname(path) : dirname(path);
+  return platform === "win32" ? win32.dirname(path) : posix.dirname(path);
 }
 
 /** npm's user configuration: `npm_config_userconfig`, or `~/.npmrc`. */
@@ -141,9 +141,35 @@ export function npmGlobalConfigPath(location: PackageSourceLocation): string {
   );
 }
 
+// The launch directory can be a checkout. Only a fixed host path or an explicit home
+// reference can name operator configuration, including on Windows after a drive change.
+function absolutePackageConfigPath(
+  path: string,
+  location: PackageSourceLocation,
+): string | undefined {
+  const windows = location.platform === "win32";
+  const paths = windows ? win32 : posix;
+  const fromHome = path.startsWith("~/") || (windows && path.startsWith("~\\"));
+  const absolute = fromHome ? paths.join(location.realHome, path.slice(2)) : paths.normalize(path);
+  if (!paths.isAbsolute(absolute) || absolute.includes("\0") || absolute.includes("${"))
+    return undefined;
+  if (windows && paths.parse(absolute).root.length < 3) return undefined;
+  return absolute;
+}
+
+/** Resolve both settings before reading either file, including for a native run. */
+export function operatorNpmConfig(
+  location: PackageSourceLocation,
+): PackageSourceLocation | undefined {
+  const user = absolutePackageConfigPath(npmUserConfigPath(location), location);
+  const global = absolutePackageConfigPath(npmGlobalConfigPath(location), location);
+  if (user === undefined || global === undefined) return undefined;
+  return { ...location, env: { npm_config_userconfig: user, npm_config_globalconfig: global } };
+}
+
 export interface NpmConfigFiles {
   /** Where npm reads the user configuration; the file may not exist. */
-  readonly userPath: string;
+  readonly userPath: string | undefined;
   readonly user: string | undefined;
   readonly global: string | undefined;
   /** How many of the two files exist but were refused; their registry is then unknown. */
@@ -154,9 +180,12 @@ export function readNpmConfigFiles(
   location: PackageSourceLocation,
   read: PackageSourceFileReader = readPackageSourceFile,
 ): NpmConfigFiles {
-  const userPath = npmUserConfigPath(location);
+  const resolved = operatorNpmConfig(location);
+  if (resolved === undefined)
+    return { userPath: undefined, user: undefined, global: undefined, refused: 1 };
+  const userPath = npmUserConfigPath(resolved);
   const user = read(userPath);
-  const global = read(npmGlobalConfigPath(location));
+  const global = read(npmGlobalConfigPath(resolved));
   return {
     userPath,
     user: isRefusedFile(user) ? undefined : user,
@@ -195,11 +224,14 @@ function posixPipFiles(location: PackageSourceLocation): readonly string[] {
   const user =
     location.platform === "darwin"
       ? [
-          join(home, ".pip", "pip.conf"),
-          join(xdgConfigHome(location), "pip", "pip.conf"),
-          join(home, "Library", "Application Support", "pip", "pip.conf"),
+          posix.join(home, ".pip", "pip.conf"),
+          posix.join(xdgConfigHome(location), "pip", "pip.conf"),
+          posix.join(home, "Library", "Application Support", "pip", "pip.conf"),
         ]
-      : [join(home, ".pip", "pip.conf"), join(xdgConfigHome(location), "pip", "pip.conf")];
+      : [
+          posix.join(home, ".pip", "pip.conf"),
+          posix.join(xdgConfigHome(location), "pip", "pip.conf"),
+        ];
   return [...system, ...user];
 }
 
@@ -228,7 +260,7 @@ export function uvConfigPaths(location: PackageSourceLocation): readonly string[
       appData === undefined ? undefined : win32.join(appData, "uv", "uv.toml"),
     ].filter((path): path is string => path !== undefined);
   }
-  return ["/etc/uv/uv.toml", join(xdgConfigHome(location), "uv", "uv.toml")];
+  return ["/etc/uv/uv.toml", posix.join(xdgConfigHome(location), "uv", "uv.toml")];
 }
 
 export interface PythonConfigFiles {
@@ -244,8 +276,12 @@ export function readPythonConfigFiles(
   location: PackageSourceLocation,
   read: PackageSourceFileReader = readPackageSourceFile,
 ): PythonConfigFiles {
-  const pip = pipConfigPaths(location).map((path) => read(path));
-  const uv = uvConfigPaths(location).map((path) => read(path));
+  const readSource: PackageSourceFileReader = (path) => {
+    const absolute = absolutePackageConfigPath(path, location);
+    return absolute === undefined ? REFUSED_PACKAGE_SOURCE_FILE : read(absolute);
+  };
+  const pip = pipConfigPaths(location).map(readSource);
+  const uv = uvConfigPaths(location).map(readSource);
   const texts = (reads: readonly (string | undefined | RefusedPackageSourceFile)[]): string[] =>
     reads.filter((text): text is string => typeof text === "string");
   return {
