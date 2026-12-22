@@ -5804,6 +5804,63 @@ describe("verification waiting on the operator's package-script trust decision",
     };
   }
 
+  it("waits for a real grant before retrying a Full access targeted host test", async () => {
+    vi.useFakeTimers();
+    const workspaceRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-target-trust-")));
+    const store = createInMemoryUiStore();
+    try {
+      store.createProject(workspaceRoot, "target-trust");
+      writeFileSync(join(workspaceRoot, "package.json"), JSON.stringify({ name: "fixture" }));
+      let granted = false;
+      const runner = createVerificationRunnerManager({
+        store,
+        isWorkspaceTrustedForPackageScripts: () => granted,
+      });
+      const report = verificationReport("passed");
+      const runToReport = vi.fn(() =>
+        granted
+          ? Promise.resolve({
+              ...report,
+              results: report.results.map((step) => ({ ...step, kind: "targeted-test" as const })),
+            })
+          : Promise.reject(new WorkspaceTrustRequiredError("root-not-trusted")),
+      );
+      const requestOperatorDecision = vi.fn();
+      const facade = verificationFacade({
+        records: [],
+        runToReport,
+        requestOperatorDecision,
+        workspaceRoot,
+        effectiveMode: "autonomous-delivery",
+        scriptTrustFor: runner.scriptTrustFor,
+      });
+      const pending = facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: "target-grant",
+          idempotencyKey: "target-grant-key",
+          verifierId: "targeted-test",
+          targetPath: "src/math.test.ts",
+        }),
+      });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(requestOperatorDecision.mock.calls).toEqual([["workspace-script-trust"]]);
+      expect(runToReport).toHaveBeenCalledOnce();
+      granted = true;
+      await vi.advanceTimersByTimeAsync(600);
+      await expect(pending).resolves.toMatchObject({ status: "completed" });
+      expect(runToReport).toHaveBeenCalledTimes(2);
+      expect(requestOperatorDecision).toHaveBeenLastCalledWith(
+        "workspace-script-trust",
+        "accepted",
+      );
+    } finally {
+      store.close();
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
   it("announces the decision, waits, and verifies once the operator allows the scripts", async () => {
     vi.useFakeTimers();
     let granted = false;

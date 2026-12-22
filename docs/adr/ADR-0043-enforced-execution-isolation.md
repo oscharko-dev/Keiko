@@ -1392,6 +1392,14 @@ temporary home. The person's file permissions and network policy apply. The repo
 inherited network access without OS enforcement. Keiko records the decision in
 `editor.verification.workspace` and the reason in `runtime.process-guard.unavailable`.
 
+A targeted test under enforced isolation keeps its synthesized invocation. On the Windows
+Workbench host, every mode including Full access requires a current human grant for package
+scripts. The grant can cover the root, an unchanged managed worktree through its repository,
+or a managed worktree directly. The run's own manifest admission and autonomous envelope
+cannot supply that grant. The initial host choice and a switch after a proven supervisor
+non-start use the same check. Waiting for approval uses that same rule. A revocation while
+the command waits for a slot prevents launch.
+
 A governed dependency installation uses the dedicated host npm path with install scripts
 disabled and registry access through the relay. The installer remains independent of the step
 supervisor. Host checks use dependencies for the host, and package managers run offline.

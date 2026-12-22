@@ -8,8 +8,8 @@
 // Security parity with the command runner: script-backed kinds (test | typecheck | lint | build) run
 // arbitrary package.json scripts and require the SAME server-owned workspace-trust decision, defaulting
 // fail-closed to `() => false`, exactly as deps.ts's buildCommandRunner wiring does today. targeted-test
-// is a Keiko-synthesized `npx vitest/jest run <files>` invocation and is exempt (parity with
-// postApplyVerification.ts). Only an explicitly authorized Windows Workbench can offer a host step.
+// is synthesized and needs no script grant under enforced isolation. A Windows Workbench target
+// on the host needs a human grant even in Full access, including after a supervisor non-start.
 
 import { createHash, randomUUID } from "node:crypto";
 import type {
@@ -513,6 +513,7 @@ export interface VerificationRunnerManager {
   readonly scriptTrustFor: (
     projectId: string,
     autonomyMode?: CodingWorkbenchMode,
+    purpose?: "targeted-host",
   ) => ScriptTrustDecision | undefined;
   /**
    * The command lines a governed verification would run, planned from the project exactly as
@@ -749,6 +750,8 @@ function targetedProjectSelectionFields(plan: VerificationPlan): {
 interface InFlightRun extends CancellableRunnerExecution {
   readonly correlationId: string;
   terminalEmitted: boolean;
+  // Wait only on a first host admission. A revoked grant must never replay a started step.
+  pendingTrust?: WorkspaceTrustRequiredError;
   // Which registry the run's dependency install was handed (#4877), for its dependencies line.
   registry?: DependencyRegistryEvidence;
 }
@@ -980,7 +983,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     try {
       const { execution, failureOutput } = await this.executeAgentPlan(plan, resolved, entry, {
         sharedHostPlatform: input.sharedHostPlatform,
-        windowsWorkbenchHost: this.hostGuard(input, resolved, plan),
+        windowsWorkbenchHost: this.hostGuard(input, resolved, plan, entry),
         onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
         isolation,
       });
@@ -993,11 +996,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       // Evidence stays filed under the workspace root, also for a run in a nested package.
       const { root } = resolved.workspace;
       this.persistAndEmitTerminalOrThrow(runId, root, report, startedAtMs, entry);
+      // A host denial is a real unexecuted step, including during target discovery.
+      // Settle its report before the Workbench offers to wait for the operator.
+      if (entry.pendingTrust && !controller.signal.aborted) throw entry.pendingTrust;
       this.recordRunnerCompletion(workspace, entry.correlationId, execution);
       return { report, failureOutput };
     } catch (error) {
       this.recordRunnerFailure(workspace, entry.correlationId, error);
-      if (!(error instanceof VerificationRunnerError && error.code === "EVIDENCE_WRITE_FAILED")) {
+      if (!entry.terminalEmitted) {
         this.settleThrownExecution(runId, startedAtMs, entry, error);
       }
       throw error;
@@ -1061,12 +1067,40 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     input: VerificationRunInput,
     resolved: ResolvedVerificationWorkspace,
     plan: ApprovedVerificationPlan,
+    entry: InFlightRun,
   ): (() => boolean) | undefined {
     const authorized = workbenchAdmission(input);
     if (authorized === undefined) return undefined;
+    if (plan.steps.some((step) => step.kind === "targeted-test" && step.skipReason === undefined)) {
+      return this.targetedHostGuard(input, resolved, authorized, entry);
+    }
     const needsTrust = plan.steps.some(runsPackageScript);
     return (): boolean =>
       authorized() && (!needsTrust || this.scriptTrust(resolved, input.autonomyMode).trusted);
+  }
+
+  // The first host check precedes the step, either at plan admission or after a proven
+  // supervisor non-start. Only then can the tool wait for trust and retry. A later revocation
+  // at the command slot must stop the admitted plan without replaying it.
+  private targetedHostGuard(
+    input: VerificationRunInput,
+    resolved: ResolvedVerificationWorkspace,
+    authorized: () => boolean,
+    entry: InFlightRun,
+  ): () => boolean {
+    let admitted = false;
+    return (): boolean => {
+      if (entry.pendingTrust || !authorized()) return false;
+      const decision = this.scriptTrust(resolved, input.autonomyMode, "targeted-host");
+      if (decision.trusted) {
+        admitted = true;
+        return true;
+      }
+      const refusal = new WorkspaceTrustRequiredError(decision.refusal);
+      if (!admitted) entry.pendingTrust = refusal;
+      else this.recordRunnerFailure(resolved.workspace, entry.correlationId, refusal);
+      return false;
+    };
   }
 
   // The agent path's execution: dependencies bootstrapped, and the orchestrator's redacted output
@@ -1802,9 +1836,10 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   scriptTrustFor = (
     projectId: string,
     autonomyMode?: CodingWorkbenchMode,
+    purpose?: "targeted-host",
   ): ScriptTrustDecision | undefined => {
     try {
-      return this.scriptTrust(this.resolveWorkspace(projectId), autonomyMode);
+      return this.scriptTrust(this.resolveWorkspace(projectId), autonomyMode, purpose);
     } catch {
       // Resolution failing closed is not a trust verdict. Swallowing it here is deliberate and
       // narrow: `prepare` still surfaces the same failure through the runner's structured error
@@ -1846,15 +1881,20 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private scriptTrust(
     resolved: ResolvedVerificationWorkspace,
     autonomyMode?: CodingWorkbenchMode,
+    purpose?: "targeted-host",
   ): ScriptTrustDecision {
+    // The operator's grant can cover this root or an unchanged worktree. The run's
+    // envelope and its own manifest admission depend on enforced isolation.
+    const hostTarget = purpose === "targeted-host";
     return decideScriptTrust({
       access: resolved.access,
-      autonomyMode,
+      autonomyMode: hostTarget ? undefined : autonomyMode,
       repositoryFs: this.fs,
       standingTrust: (): boolean =>
         this.isTrusted(resolved.trustProjectId, resolved.trustWorkspace),
       worktreeHumanGrant: (): boolean => this.worktreeHumanGrant(resolved.access.canonicalRoot),
-      runAdmittedManifest: (): boolean => this.runAdmittedManifest(resolved.access.canonicalRoot),
+      runAdmittedManifest: (): boolean =>
+        !hostTarget && this.runAdmittedManifest(resolved.access.canonicalRoot),
     });
   }
 

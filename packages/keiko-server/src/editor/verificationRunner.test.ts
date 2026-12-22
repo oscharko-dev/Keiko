@@ -29,8 +29,11 @@ import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import {
   executeVerificationEnforced,
   type ExecuteVerificationResult,
+  type TimedNetworkIsolationProbe,
 } from "./verificationExecution.js";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
+import * as tools from "@oscharko-dev/keiko-tools";
+import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
 import {
   DEFAULT_VERIFICATION_LIMITS,
   ISOLATION_UNAVAILABLE_DENIAL_PREFIX,
@@ -1225,7 +1228,7 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
     });
   });
 
-  it("does NOT gate targeted-test on workspace trust (parity with post-apply)", async () => {
+  it("keeps the editor's enforced targeted tests independent of package-script trust", async () => {
     const port = fakePort(report(["targeted-test"]));
     const manager = makeManager({
       execute: port.port,
@@ -1237,6 +1240,197 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
     await done;
     expect(port.calls).toBe(1);
   });
+});
+
+describe("targeted Workbench tests on the Windows host", () => {
+  function target(over: Partial<VerificationRunInput> = {}): VerificationRunInput {
+    return input({
+      kinds: ["targeted-test"],
+      targetPath: "src/a.test.ts",
+      codingRunId: "run-targeted",
+      correlationId: "run-targeted",
+      windowsWorkbenchHost: true,
+      beforeEffect: () => true,
+      autonomyMode: "autonomous-delivery",
+      ...over,
+    });
+  }
+
+  function expectTrustWaitEvidence(stream: readonly EditorVerificationEvent[]): void {
+    const terminal = stream.at(-1);
+    expect(terminal?.kind).toBe("run-completed");
+    if (terminal?.kind !== "run-completed") throw new Error("expected a refusal report");
+    expect(terminal.report.results[0]?.status).toBe("denied");
+    const receipt = evidenceStore.get(terminal.runId);
+    expect(receipt).toContain('"denied"');
+    expect(receipt).not.toContain("failed unexpectedly");
+  }
+
+  it.each([
+    ["governed-assist", "initial"],
+    ["supervised-coding", "initial"],
+    ["autonomous-delivery", "initial"],
+    ["autonomous-delivery", "late"],
+    ["autonomous-delivery", "probe"],
+  ] as const)(
+    "blocks an untrusted target in %s at %s host selection",
+    async (autonomyMode, stage) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const command = vi
+        .spyOn(tools, "runCommand")
+        .mockRejectedValue(new WindowsStepUnavailableError("npx", "stopped-before-start", 2));
+      const events: ServerLogEvent[] = [];
+      const diagnostics = vi.fn();
+      const manager = makeManager({
+        activityLog: { write: (event): void => void events.push(event) },
+        diagnostics: { record: diagnostics },
+        execute: (args) =>
+          executeVerificationEnforced({
+            ...args,
+            dependencyBootstrap: stage === "probe" ? "auto" : "off",
+          }),
+        probeIsolation: () => Promise.resolve(targetIsolation(stage === "probe" ? "late" : stage)),
+      });
+      const { events: stream } = collect(manager);
+      try {
+        await expect(
+          manager.runToReport(target({ autonomyMode }), new AbortController().signal),
+        ).rejects.toMatchObject({
+          code: "WORKSPACE_TRUST_REQUIRED",
+          trustRefusal: "root-not-trusted",
+        });
+        expect(command).toHaveBeenCalledTimes(stage === "initial" ? 0 : 1);
+        if (stage === "probe") expect(command.mock.calls[0]?.[0].command).toBe("node");
+        expectTrustWaitEvidence(stream);
+        expect(command.mock.calls.some(([, deps]) => deps.windowsWorkbenchHost)).toBe(false);
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            correlationId: "run-targeted",
+            errorKind: "authority-denied",
+            extra: expect.objectContaining({ reason: "WORKSPACE_TRUST_REQUIRED" }) as unknown,
+          }),
+        );
+        if (stage === "probe") {
+          // The supervisor really failed to start the probe. A trust wait itself is not
+          // an unexpected execution failure.
+          expect(diagnostics).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              source: "verification.dependency-bootstrap.target-probe",
+              errorClass: "WindowsStepUnavailableError",
+              correlationId: "run-targeted",
+            }),
+          );
+        } else expect(diagnostics).not.toHaveBeenCalled();
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
+
+  function targetIsolation(stage: "initial" | "late"): TimedNetworkIsolationProbe {
+    return {
+      probe: { available: true, backend: "windows-appcontainer" },
+      durationMs: 1,
+      installed: {
+        bubblewrap: false,
+        unshare: false,
+        seatbelt: false,
+        docker: false,
+        podman: false,
+      },
+      windowsStep: {
+        probeWorkbench: () =>
+          Promise.resolve<"started" | "missing">(stage === "late" ? "started" : "missing"),
+        supervisor: {
+          acquire: (): never => {
+            throw new Error("the command port stops the launch before spawning");
+          },
+          readRoots: [],
+          profile: "profile",
+          admitReadRoot: (directory: string): string => directory,
+        },
+      },
+    };
+  }
+
+  it("rechecks the human grant and authority at spawn without retrying a revoked admission", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    let trusted = true;
+    let live = true;
+    const manager = makeManager({
+      isWorkspaceTrustedForPackageScripts: () => trusted,
+      execute: (args) => {
+        expect(args.windowsWorkbenchHost?.()).toBe(true);
+        trusted = false;
+        expect(args.windowsWorkbenchHost?.()).toBe(false);
+        trusted = true;
+        live = false;
+        expect(args.windowsWorkbenchHost?.()).toBe(false);
+        return Promise.resolve({
+          report: report(["targeted-test"]),
+          probe: DEFAULT_EXECUTION.probe,
+        });
+      },
+    });
+    try {
+      await manager.runToReport(target({ beforeEffect: () => live }), new AbortController().signal);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("only accepts a human grant for a worktree whose run changed the manifest", () => {
+    const worktree = join(workspaceRoot, "worktree");
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, "package.json"), JSON.stringify({ name: "rewritten" }));
+    let granted = false;
+    const manager = makeManager({
+      resolveWorkspaceRootAccess: (root) =>
+        root === worktree
+          ? {
+              kind: "managed-task",
+              canonicalRoot: root,
+              repositoryRoot: workspaceRoot,
+              fs: nodeWorkspaceFs,
+            }
+          : { kind: "ordinary", canonicalRoot: root, fs: nodeWorkspaceFs },
+      isWorkspaceTrustedForPackageScripts: () => true,
+      isWorktreeManifestRunAdmitted: () => true,
+      isWorktreeTrustedByHumanGrant: () => granted,
+    });
+    const check = (): ReturnType<typeof manager.scriptTrustFor> =>
+      manager.scriptTrustFor(worktree, "autonomous-delivery", "targeted-host");
+    expect(manager.scriptTrustFor(worktree, "autonomous-delivery")?.trusted).toBe(true);
+    expect(check()).toEqual({ trusted: false, refusal: "worktree-manifest-drift" });
+    granted = true;
+    expect(check()).toEqual({ trusted: true, basis: "worktree-human-grant" });
+  });
+
+  it.each(["win32", "darwin", "linux"] as const)(
+    "leaves an isolated targeted test on %s independent of script trust",
+    async (os) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue(os);
+      const trusted = vi.fn(() => false);
+      const port = fakePort(report(["targeted-test"]));
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: trusted,
+        probeIsolation: () =>
+          Promise.resolve({
+            probe: { available: true, backend: "container-docker" },
+            durationMs: 1,
+          }),
+        execute: port.port,
+      });
+      try {
+        await manager.runToReport(target(), new AbortController().signal);
+        expect(port.calls).toBe(1);
+        expect(trusted).not.toHaveBeenCalled();
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
 });
 
 describe("VerificationRunnerManager — content-free lifecycle events (AC7)", () => {
