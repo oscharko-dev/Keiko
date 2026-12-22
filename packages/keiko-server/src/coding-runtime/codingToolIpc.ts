@@ -368,6 +368,7 @@ export type CodingToolResult =
       readonly status: "completed";
       readonly evidence: readonly CodingToolEvidence[];
       readonly verification: CodingToolVerificationResult;
+      readonly windowsNotice?: string;
     }
   | {
       readonly status: "completed";
@@ -424,6 +425,7 @@ export type CodingToolResult =
       /** The fixed recovery instruction for a refused edit's reason code. */
       readonly guidance?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
+      readonly windowsNotice?: string;
     }
   | {
       readonly status: "completed";

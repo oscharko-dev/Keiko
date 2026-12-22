@@ -1721,6 +1721,31 @@ describe("the helper launch probe", () => {
     },
   );
 
+  it("keeps evidence that a helper ran even when Windows refuses to create the second probe", async () => {
+    let count = 0;
+    execute.mockImplementation(
+      (_path, _args, _options, callback: (error: Error, stdout: string) => void) => {
+        const first = ++count === 1;
+        const code = first ? 1 : "EACCES";
+        queueMicrotask(() => {
+          callback(
+            Object.assign(new Error("failure"), {
+              code,
+              syscall: "spawn helper.exe",
+              errno: -4094,
+            }),
+            "",
+          );
+        });
+        return { pid: first ? 123 : undefined };
+      },
+    );
+    await expect(probeWindowsHelperLaunch("helper", admission.signal)).resolves.toBe(
+      "probe-failed",
+    );
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
   it("does not mistake a probe transport error after creation for a refused start", async () => {
     const failure = Object.assign(new Error("post-launch"), { code: "UNKNOWN" });
     execute.mockImplementation(

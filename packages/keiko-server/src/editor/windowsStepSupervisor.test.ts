@@ -42,6 +42,7 @@ import {
   realDirectory,
   realLocation,
   resolveWindowsStepSupervisor,
+  resolveWindowsStepSupervisorSync,
   windowsMavenRepository,
   windowsReadRootAdmission,
   windowsStepReadRoots,
@@ -127,6 +128,7 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
       { root: String.raw`C:\Program Files\Java\jdk-21`, drive: "Y:" },
     ]);
     expect(supervisor.readRoots).toEqual([]);
+    expect(supervisor).not.toHaveProperty("toolchainHomes");
     expect(supervisor.mavenRepository).toBeUndefined();
     const outcomes = persistedOutcomes(stateRoot);
     expect(outcomes).toHaveLength(1);
@@ -142,11 +144,48 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
       mavenRepository: false,
       stepNodeMismatch: "none",
     });
+    const beforeRelease = copy.drivesReleased?.();
     copy.release();
-    expect(defined.size).toBe(0);
     await prepared.discard();
+    expect(beforeRelease).toBe(false);
+    expect(copy.drivesReleased?.()).toBe(true);
+    expect(defined.size).toBe(0);
     expect(existsSync(copy.path)).toBe(false);
   });
+
+  it.each(["empty", "refused", "threw", "stranded", "recovered"] as const)(
+    "reports drive release only after every letter was removed (%s)",
+    async (kind) => {
+      const install = temporary("keiko-drive-proof-");
+      const helper = join(install, "keiko-runtime-supervisor.exe");
+      writeFileSync(helper, "verified");
+      const pin = createHash("sha256").update("verified").digest("hex");
+      const supervisor = await resolveWindowsStepSupervisor({
+        platform: "win32",
+        env: {},
+        activityLog: createActivityLogSink(temporary("keiko-drive-log-")),
+        runtime: () => releasedRuntime(helper, pin),
+        driveHost: {
+          define: (drive) =>
+            drive === "Z:" && (kind === "stranded" || kind === "recovered")
+              ? "stranded"
+              : "defined",
+          remove: (drive) => {
+            if (kind === "threw") throw new Error("PRIVATE_subst");
+            return drive !== "Z:" || (kind !== "refused" && kind !== "stranded");
+          },
+        },
+      });
+      if (!supervisor) throw new Error("Missing step supervisor");
+      const copy = supervisor.acquire(kind === "empty" ? [] : ["D:\\work"]);
+      try {
+        expect(copy.drivesReleased?.()).toBe(false);
+      } finally {
+        copy.release();
+      }
+      expect(copy.drivesReleased?.()).toBe(kind === "empty" || kind === "recovered");
+    },
+  );
 
   // #4492: a refused step names the supervisor's closed code, and whether the step had started.
   it("records the supervisor's refusal code on the step's correlation", async () => {
@@ -318,6 +357,97 @@ describe("windowsStepReadRoots", () => {
       },
     });
 
+    it.each(["distinct", "shared", "refused", "unset"] as const)(
+      "preserves each name only for admitted real toolchain roots (%s)",
+      async (kind) => {
+        const install = temporary("keiko-toolchain-install-");
+        const helper = join(install, "keiko-runtime-supervisor.exe");
+        writeFileSync(helper, "verified");
+        const pin = createHash("sha256").update("verified").digest("hex");
+        const alias = "C:\\JAVA~1";
+        const jdk = "D:\\PRIVATE_jdk";
+        const maven = kind === "shared" ? jdk : "D:\\PRIVATE_maven";
+        const config = {
+          platform: "win32" as const,
+          env: {
+            USERPROFILE: profile,
+            MAVEN_HOME: maven,
+            M2_HOME: "D:\\MAVEN~1",
+            ...(kind === "unset" ? {} : { JAVA_HOME: alias }),
+          },
+          activityLog: createActivityLogSink(temporary("keiko-toolchain-log-")),
+          runtime: (): QualifiedPortableOpenCodeRuntime => releasedRuntime(helper, pin),
+          readRootHost: host(kind === "refused" ? { [jdk]: [".npmrc"] } : {}, {
+            [alias]: jdk,
+            "D:\\MAVEN~1": maven,
+          }),
+        };
+        for (const supervisor of [
+          await resolveWindowsStepSupervisor(config),
+          resolveWindowsStepSupervisorSync(config),
+        ]) {
+          if (!supervisor) throw new Error("Missing step supervisor");
+          expect(supervisor.readRoots).toEqual(kind === "distinct" ? [jdk, maven] : [maven]);
+          const homes = { MAVEN_HOME: maven, M2_HOME: maven };
+          if (kind === "distinct" || kind === "shared") {
+            expect(supervisor.toolchainHomes).toStrictEqual({ ...homes, JAVA_HOME: jdk });
+            expect(supervisor.admitReadRoot(alias)).toBe(supervisor.toolchainHomes?.JAVA_HOME);
+          } else expect(supervisor.toolchainHomes).toStrictEqual(homes);
+          expect(Object.isFrozen(supervisor.toolchainHomes)).toBe(true);
+        }
+      },
+    );
+
+    it("records ordinary and narrowed toolchain omissions as counts on the step correlation", async () => {
+      const stateRoot = temporary("keiko-step-omissions-");
+      const helper = join(temporary("keiko-toolchain-"), "keiko-runtime-supervisor.exe");
+      writeFileSync(helper, "verified");
+      const pin = createHash("sha256").update("verified").digest("hex");
+      const supervisor = await resolveWindowsStepSupervisor({
+        platform: "win32",
+        env: {
+          USERPROFILE: profile,
+          JAVA_HOME: "D:\\PRIVATE_jdk",
+          MAVEN_HOME: "D:\\PRIVATE_maven",
+        },
+        readRootHost: host(),
+        activityLog: createActivityLogSink(stateRoot),
+        runtime: () => releasedRuntime(helper, pin),
+        correlationId: "step-toolchain-proof",
+        driveHost: { define: () => "defined", remove: () => true },
+      });
+      if (!supervisor?.omittedToolchainRoots) throw new Error("Missing toolchain reporter");
+      supervisor.omittedToolchainRoots(0);
+      supervisor.omittedToolchainRoots(2);
+      const copy = supervisor.acquire(["D:\\work", ...supervisor.readRoots]);
+      try {
+        copy.refused(8, false);
+      } finally {
+        copy.release();
+      }
+      supervisor.omittedToolchainRoots(1);
+      closeFileServerLogSinks();
+      const log = readPersistedActivityLog(stateRoot);
+      const omissions = persistedActivityLogLines(
+        log,
+        "editor.verification.windows-step-toolchain-roots",
+      ).map((line) =>
+        expectActivityLogProof(
+          "editor.verification.windows-step-toolchain-roots.emitted-line",
+          line,
+        ),
+      );
+      expect(omissions).toHaveLength(2);
+      expect(omissions.map((event) => event.omittedCount)).toEqual([2, 1]);
+      for (const event of omissions)
+        expect(event).toMatchObject({ level: "info", correlationId: "step-toolchain-proof" });
+      expect(
+        persistedActivityLogLines(log, "editor.verification.windows-step-refused"),
+      ).toHaveLength(1);
+      for (const value of ["PRIVATE_", profile, helper, "JAVA_HOME", "MAVEN_HOME"])
+        expect(JSON.stringify(omissions)).not.toContain(value);
+    });
+
     it.each([
       ["inside .m2", String.raw`C:\Users\dev\.m2\toolchain`],
       ["inside .m2 in another case", String.raw`c:\USERS\Dev\.M2\jdk`],
@@ -475,7 +605,12 @@ describe("windowsStepReadRoots", () => {
         { JAVA_HOME: String.raw`C:\PROGRA~1\jdk`, MAVEN_HOME: maven, USERPROFILE: profile },
         host({ [maven]: ["bin", "conf", "lib"] }, { [String.raw`C:\PROGRA~1\jdk`]: jdk }),
       );
-      expect(result).toEqual({ roots: [jdk, maven], profile, refused: none });
+      expect(result).toEqual({
+        roots: [jdk, maven],
+        toolchainHomes: { JAVA_HOME: jdk, MAVEN_HOME: maven },
+        profile,
+        refused: none,
+      });
     });
 
     it("admits a step's own toolchain folder by the same rules", () => {

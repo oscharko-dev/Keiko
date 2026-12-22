@@ -1672,10 +1672,17 @@ do.
 ## Confined Windows verification steps and the step Node.js
 
 `editor.verification.windows-step-refused` records a warning with the closed refusal code
-and launch phase. Only a complete, first-frame technical refusal with a clean channel and
-the expected exit can select the authorized host path. Code zero
-with `before-launch` records host refusal or loss of the supervisor before START. A missing
-acknowledgement after START does not establish a refusal.
+and launch phase. Code zero with `before-launch` records refusal to start the supervisor
+or loss of the supervisor before START. A reply or a missing acknowledgement from a running
+supervisor never authorizes switching to the host. A launch probe that ran without a valid
+answer leaves the isolated backend selected. `editor.verification.workspace` records
+`probe-failed`, `probe-timeout` or `probe-mismatch` on that correlation.
+
+`editor.verification.windows-step-toolchain-roots` records `omittedCount` when the launcher
+leaves out admitted toolchain directories or narrows the grants after an access refusal.
+The count carries no directory names, paths or environment variables. A refusal still has
+its own warning on the same correlation. Retrying with narrower grants requires confirmed
+removal of every drive mapping, including stranded letters.
 
 `runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
 The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused

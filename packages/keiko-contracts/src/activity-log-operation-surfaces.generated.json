@@ -314,6 +314,7 @@
   "editor.verification.windows-step-node": "editor-delivery",
   "editor.verification.windows-step-refused": "editor-delivery",
   "editor.verification.windows-step-supervisor": "editor-delivery",
+  "editor.verification.windows-step-toolchain-roots": "editor-delivery",
   "editor.verification.workspace": "editor-delivery",
   "editor.workspace-watch.authority-revoked": "editor-delivery",
   "editor.workspace-watch.health-changed": "editor-delivery",

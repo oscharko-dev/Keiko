@@ -14,6 +14,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import {
   CommandTimeoutError,
+  CommandDeniedError,
   DEFAULT_COMMAND_RULES,
   DEFAULT_SANDBOX_POLICY,
   runCommand,
@@ -25,6 +26,7 @@ import {
   type SpawnFn,
 } from "@oscharko-dev/keiko-tools";
 import {
+  WindowsStepToolchainError,
   WindowsStepUnavailableError,
   defaultResolveExecutable,
   executionRootBackendFor,
@@ -105,6 +107,8 @@ export interface VerificationDeps {
   // Set only by the Windows Workbench after it rules out a served container and a usable
   // supervisor. Check live authority and script trust again when the command gets its slot.
   readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  // A started but inconclusive probe permits only a new isolated preparation.
+  readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
   // Only for the Workbench's positively probed Windows supervisor, before any step effect.
   readonly windowsWorkbenchFallback?:
     | {
@@ -1336,6 +1340,42 @@ function refusedStep(
   return deniedResult(step, reason);
 }
 
+function mavenAdmission(
+  step: VerificationStep,
+  deps: VerificationDeps,
+): (() => boolean) | undefined {
+  if (step.command !== MAVEN_EXECUTABLE || deps.signal?.aborted) return undefined;
+  return deps.windowsWorkbenchNarrow ?? deps.windowsWorkbenchFallback?.admit;
+}
+
+// A Workbench grant refusal cannot select the host. A fresh supervisor gets the
+// same private workspace and required grants, without optional toolchain homes.
+// No fallback on this attempt, even if its own supervisor cannot be created.
+function narrowerWorkbenchStep(
+  step: VerificationStep,
+  host: StepHost,
+  run: StepRun,
+  started: number,
+): Promise<VerificationResult> | undefined {
+  const refusal = run.error;
+  if (!(refusal instanceof WindowsStepToolchainError) || run.abortReason !== undefined)
+    return undefined;
+  const { deps } = host;
+  const supervisor = deps.windowsStepSupervisor;
+  const admit = mavenAdmission(step, deps);
+  if (!supervisor || !admit || executionRootBackend(deps) !== "windows-appcontainer" || !admit())
+    return undefined;
+  const narrow: VerificationDeps = {
+    ...deps,
+    windowsStepSupervisor: refusal.narrow(supervisor, admit),
+    windowsWorkbenchNarrow: undefined,
+    windowsWorkbenchFallback: undefined,
+  };
+  return executeStep(step, { ...host, deps: narrow }, started + step.limits.wallTimeMs).then(
+    (result) => ({ ...result, detail: [refusal.notice, result.detail].filter(Boolean).join("\n") }),
+  );
+}
+
 // One admitted step: bind the approved script bytes where the host runs them itself, refuse a step
 // whose scripts are not the approved ones, run it, prove the scripts again once it ended (a nested
 // package-manager call may have read a changed file) and report its output.
@@ -1361,6 +1401,8 @@ async function executeStep(
   const { baseSpawn, monitor } = host;
   const started = globalThis.performance.now();
   const run = await runStep(step, deps, baseSpawn, monitor, resolution.network, boundRun, deadline);
+  const narrowed = narrowerWorkbenchStep(step, host, run, started);
+  if (narrowed !== undefined) return narrowed;
   if (selectWorkbenchHost(host, run.error, run.abortReason)) {
     if (input.signal?.aborted) return cancelledResult(step);
     return executeStep(step, host, started + step.limits.wallTimeMs);
@@ -1382,7 +1424,10 @@ function settleStep(
   const result = unchanged
     ? toResult(step, run, deps.workspace.root, monitor.canEnforceProcessTreeMemory(), hostStep)
     : deniedResult(step, `${SCRIPTS_CHANGED_DENIAL_PREFIX}${changedText}`);
-  const unstarted = hostStep || run.error instanceof WindowsStepUnavailableError;
+  const unstarted =
+    hostStep ||
+    run.error instanceof WindowsStepUnavailableError ||
+    (deps.windowsStepSupervisor !== undefined && run.error instanceof CommandDeniedError);
   if (!unstarted || run.result !== undefined || !unchanged)
     reportRanBinding(step, deps, ranBindingOutcome(unchanged, bound));
   reportStepOutput(deps, step, run, result);

@@ -432,6 +432,8 @@ export interface WindowsStepSupervisorCopy {
   readonly drives: readonly WindowsStepDrive[];
   /** Removes the copy and the drive letters; called once, after the step settled or failed. */
   readonly release: () => void;
+  /** Only true after release confirmed removal of every mapping this copy created. */
+  readonly drivesReleased?: () => boolean;
   /**
    * Records the supervisor's refusal by its closed code, and whether the step had already started;
    * called at most once, before the step settles (#4492).
@@ -490,16 +492,21 @@ export interface WindowsStepSupervisor {
   readonly acquire: (grantedRoots: readonly string[]) => WindowsStepSupervisorCopy;
   /** Live Windows runs await custody before resolving the workspace grants they will use. */
   readonly prepare?: (signal: AbortSignal) => Promise<PreparedWindowsStepSupervisorCopy>;
-  /** Absolute read-only directories a step's toolchains need besides its executable's own. */
+  /** Admitted toolchain directories from which the launcher selects its grants. */
   readonly readRoots: readonly string[];
+  /** Each admitted name points to its real directory in readRoots. Names can share a directory. */
+  readonly toolchainHomes?:
+    Readonly<Partial<Record<"JAVA_HOME" | "MAVEN_HOME" | "M2_HOME", string>>> | undefined;
+  /** Records only the number of admitted toolchain directories left out of the step. */
+  readonly omittedToolchainRoots?: (count: number) => void;
   /**
    * The person's profile folder by its real path (long names, links resolved); absent when it is
    * unknown, and every step is then refused, since no grant can be shown to stay out of it.
    */
   readonly profile: string | undefined;
   /**
-   * The real path of a toolchain folder (the step executable's own, and each of `readRoots` again
-   * before every step), or `undefined` when that folder is a drive root, holds or sits in the
+   * The real path of a toolchain folder (the step executable's own and each selected root
+   * checked again before the step), or `undefined` when that folder is a drive root, holds or sits in the
    * profile's `.m2` or a credential store, holds a credential-named entry, cannot be listed or is no
    * drive path (#4496). The step is then refused.
    */

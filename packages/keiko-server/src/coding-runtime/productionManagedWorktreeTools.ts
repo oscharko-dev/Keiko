@@ -130,7 +130,11 @@ import {
 } from "./codingRepositorySearchHandler.js";
 import { detectWorkspaceAt, readWorkspaceFile } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { closedWindowsStepIssue } from "@oscharko-dev/keiko-tools/internal/exec";
+import {
+  closedWindowsStepIssue,
+  windowsToolchainNotice,
+  withoutToolchainNotice,
+} from "@oscharko-dev/keiko-tools/internal/exec";
 import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
 import type {
   RepositorySemanticSearchLease,
@@ -1764,11 +1768,13 @@ type VerificationPortResult =
   | {
       readonly status: "completed";
       readonly verification?: CodingToolVerificationResult;
+      readonly windowsNotice?: string;
     }
   | {
       readonly status: "failed";
       readonly reasonCode?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
+      readonly windowsNotice?: string;
       readonly notRun?: readonly VerificationNotRunStep[] | undefined;
       /** Present when this call installed the dependencies of the run's own shell (#4522). */
       readonly shellDependencies?: "installed" | undefined;
@@ -2261,6 +2267,7 @@ function passedVerificationOutcome(
   );
   return {
     status: "completed",
+    ...windowsToolchainOmission(report),
     verification: { status: "passed", completed, ...(commit === undefined ? {} : { commit }) },
   };
 }
@@ -2317,6 +2324,14 @@ function executedResourceLimit(
   return undefined;
 }
 
+function windowsToolchainOmission(report: VerificationReport): { readonly windowsNotice?: string } {
+  for (const step of report.results) {
+    const windowsNotice = windowsToolchainNotice(step.detail);
+    if (windowsNotice !== undefined) return { windowsNotice };
+  }
+  return {};
+}
+
 function failedVerificationOutcome(
   input: ProductionManagedWorktreeToolInput,
   attempt: Extract<VerificationAttempt, { readonly outcome: "completed" }>,
@@ -2336,6 +2351,7 @@ function failedVerificationOutcome(
   return {
     status: "failed",
     reasonCode,
+    ...windowsToolchainOmission(report),
     ...(verificationFailure === undefined ? {} : { verificationFailure }),
     ...(resourceLimit === undefined ? {} : { resourceLimit }),
     ...(notRun === undefined ? {} : { notRun }),
@@ -2415,7 +2431,7 @@ function dependenciesNotRunReason(
 function isIsolationUnavailableDenial(result: VerificationResult): boolean {
   return (
     result.status === "denied" &&
-    (result.detail ?? "").startsWith(ISOLATION_UNAVAILABLE_DENIAL_PREFIX)
+    withoutToolchainNotice(result.detail ?? "").startsWith(ISOLATION_UNAVAILABLE_DENIAL_PREFIX)
   );
 }
 

@@ -74,13 +74,14 @@ import {
 import { buildWindowsShellInvocation, resolveSystemBinaryPath } from "./windows-shell.js";
 import {
   STEP_PROTECTION,
+  STEP_UNAVAILABLE,
   windowsStepFrames,
   windowsStepLaunch,
   windowsStepRefusal,
   windowsStepTerminateFrame,
   WindowsStepResponses,
   type WindowsStepLaunch,
-  type WindowsStepSetupFailure,
+  WindowsStepToolchainError,
 } from "./windows-step.js";
 import { planWindowsStepNode, type WindowsStepNodeProbe } from "./windows-step-node.js";
 import {
@@ -92,7 +93,13 @@ import {
   type DescendantSweepEvidence,
 } from "./darwin-step-custody.js";
 
-export { closedWindowsStepIssue } from "./windows-step.js";
+export {
+  closedWindowsStepIssue,
+  windowsStepRefusal,
+  windowsToolchainNotice,
+  withoutToolchainNotice,
+  WindowsStepToolchainError,
+} from "./windows-step.js";
 
 export interface SpawnOptions {
   readonly cwd: string;
@@ -1239,6 +1246,7 @@ interface SpawnTarget {
   readonly windowsStep?:
     | {
         readonly launch: WindowsStepLaunch;
+        readonly drivesReleased?: (() => boolean) | undefined;
         readonly drives: readonly WindowsStepDrive[];
         readonly release: () => void;
         readonly refused: (code: number, launched: boolean) => void;
@@ -1782,6 +1790,7 @@ function bindWindowsStepTarget(
       drives: copy.drives,
       release: onceOnly(copy.release),
       refused: copy.refused,
+      drivesReleased: copy.drivesReleased,
     },
   };
 }
@@ -1951,6 +1960,8 @@ interface RunState {
 }
 
 interface WindowsStepState {
+  readonly optional: WindowsStepLaunch["optional"];
+  readonly drivesReleased: (() => boolean) | undefined;
   readonly responses: WindowsStepResponses;
   readonly release: () => void;
   readonly refused: (code: number, launched: boolean) => void;
@@ -2374,42 +2385,41 @@ function commandTimedOutAtClose(ctx: ExecContext): boolean {
   );
 }
 
-const STEP_UNAVAILABLE = {
-  missing: "the verified Windows step supervisor is missing",
-  "policy-refused": "Windows could not prepare the step supervisor copy",
-  "spawn-refused": "Windows could not start the step supervisor",
-  "stopped-before-start": "the Windows step supervisor ended without reporting the step's exit",
-} as const;
-
 /** Only a proven non-start. The Workbench must still authorize any host execution. */
 export class WindowsStepUnavailableError extends CommandDeniedError {
   public constructor(
     command: string,
     public readonly reason: keyof typeof STEP_UNAVAILABLE,
-    setupCode?: WindowsStepSetupFailure,
   ) {
-    const cause =
-      setupCode === undefined ? STEP_UNAVAILABLE[reason] : windowsStepRefusal(setupCode);
-    super("isolation unavailable: " + cause, command);
+    super("isolation unavailable: " + STEP_UNAVAILABLE[reason], command);
   }
 }
 
-function completeWindowsStepReply(ctx: ExecContext, step: WindowsStepState): boolean {
+function completeGrantRefusal(
+  ctx: ExecContext,
+  step: WindowsStepState,
+  exit: number | null,
+): boolean {
   return (
-    ctx.state.spawnConfirmed && step.pipeFailed !== true && step.answers?.readableEnded === true
+    exit === 1 &&
+    ctx.child.signalCode == null &&
+    ctx.state.spawnConfirmed &&
+    !step.pipeFailed &&
+    step.answers?.readableEnded === true
   );
 }
 
-function stoppedBeforeStart(
-  ctx: ExecContext,
-  step: WindowsStepState,
-  code: number | null,
-): boolean {
-  return (
-    completeWindowsStepReply(ctx, step) &&
-    (code === null ? ctx.child.signalCode != null : code !== 0) &&
-    step.responses.untouched()
-  );
+// The pinned supervisor revokes partial grants before replying and writes a diagnostic
+// to stderr if revocation fails. Wait for close, clean EOF on all pipes and unmapping.
+function grantRefusal(ctx: ExecContext, step: WindowsStepState, exit: number | null): Error {
+  const command = ctx.input.command;
+  const { child, buffers } = ctx;
+  if (buffers.attempted !== 0 || !child.stdout?.readableEnded || !child.stderr?.readableEnded)
+    return new CommandDeniedError(STEP_PROTECTION.revoke, command);
+  if (!step.drivesReleased?.()) return new CommandDeniedError(STEP_PROTECTION.release, command);
+  if (step.optional && completeGrantRefusal(ctx, step, exit))
+    return new WindowsStepToolchainError(command, step.optional);
+  return new CommandDeniedError(windowsStepRefusal(8), command);
 }
 
 function refusedWindowsStep(
@@ -2424,14 +2434,8 @@ function refusedWindowsStep(
     return new Error(
       "the Windows step supervisor failed after the step started (" + String(refusal) + ")",
     );
-  const setup = step.responses.refusedSetup();
-  if (
-    setup !== undefined &&
-    exit === 1 &&
-    ctx.child.signalCode == null &&
-    completeWindowsStepReply(ctx, step)
-  )
-    return new WindowsStepUnavailableError(ctx.input.command, "stopped-before-start", setup);
+  if (step.responses.refusedGrants() && (step.optional || ctx.buffers.attempted > 0))
+    return grantRefusal(ctx, step, exit);
   return new CommandDeniedError(windowsStepRefusal(refusal), ctx.input.command);
 }
 
@@ -2447,22 +2451,15 @@ function settledExitCode(ctx: ExecContext, code: number | null): number | null |
   if (ctx.state.terminalReason !== undefined) return code;
   if (answer.kind === "refused") return refusedWindowsStep(ctx, step, code, answer.code);
   if (answer.kind === "pending" || answer.kind === "prepared") {
-    return missingWindowsStepReply(ctx, step, code);
+    return missingWindowsStepReply(ctx, step);
   }
   return new Error("the Windows step supervisor ended without reporting the step's exit");
 }
 
-function missingWindowsStepReply(
-  ctx: ExecContext,
-  step: WindowsStepState,
-  code: number | null,
-): CommandDeniedError {
+function missingWindowsStepReply(ctx: ExecContext, step: WindowsStepState): CommandDeniedError {
   step.refused(0, false);
-  if (stoppedBeforeStart(ctx, step, code)) {
-    return new WindowsStepUnavailableError(ctx.input.command, "stopped-before-start");
-  }
   return new CommandDeniedError(
-    "isolation unavailable: the Windows step supervisor ended without reporting the step's exit",
+    "isolation unavailable: " + STEP_PROTECTION.stopped,
     ctx.input.command,
   );
 }
@@ -2765,6 +2762,19 @@ function beginCommandExecution(
   deadline.beginExecution();
 }
 
+function windowsStepState(step: NonNullable<SpawnTarget["windowsStep"]>): WindowsStepState {
+  return {
+    responses: new WindowsStepResponses(),
+    optional: step.launch.optional,
+    drivesReleased: step.drivesReleased,
+    release: step.release,
+    refused: step.refused,
+    control: undefined,
+    answers: undefined,
+    completion: undefined,
+  };
+}
+
 function spawnChild(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -2777,14 +2787,7 @@ function spawnChild(
   try {
     // Held first, so every refusal below releases the supervisor copy through `cleanup`.
     if (target.windowsStep !== undefined) {
-      state.windowsStep = {
-        responses: new WindowsStepResponses(),
-        release: target.windowsStep.release,
-        refused: target.windowsStep.refused,
-        control: undefined,
-        answers: undefined,
-        completion: undefined,
-      };
+      state.windowsStep = windowsStepState(target.windowsStep);
     }
     if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
     // Encoded before the spawn: a supervisor that never receives its frames is never started.

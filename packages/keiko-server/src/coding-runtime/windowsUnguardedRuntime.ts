@@ -58,7 +58,9 @@ export const probeWindowsHelperLaunch: HelperLaunchProbe = async (helperPath, si
   const first = await probeHelperOnce(helperPath, signal);
   if (first === "started" || first === "spawn-refused") return first;
   signal.throwIfAborted();
-  return probeHelperOnce(helperPath, signal);
+  const second = await probeHelperOnce(helperPath, signal);
+  // A refused second creation cannot erase proof that the first probe ran.
+  return second === "spawn-refused" ? first : second;
 };
 
 function probeHelperOnce(

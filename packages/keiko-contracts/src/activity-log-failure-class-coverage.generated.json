@@ -54854,6 +54854,7 @@
           "editor.verification.windows-step-node",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
+          "editor.verification.windows-step-toolchain-roots",
           "runtime.confinement.unavailable",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap"
@@ -54880,6 +54881,10 @@
           "mode": "correlation"
         },
         {
+          "op": "editor.verification.windows-step-toolchain-roots",
+          "mode": "correlation"
+        },
+        {
           "op": "runtime.confinement.unavailable",
           "mode": "correlation"
         },
@@ -54898,6 +54903,7 @@
         "editor.verification.windows-step-node",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
+        "editor.verification.windows-step-toolchain-roots",
         "runtime.confinement.unavailable",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap"
@@ -55093,6 +55099,30 @@
             "causeChain": false
           },
           "proofIds": ["editor.verification.windows-step-supervisor.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "editor.verification.windows-step-toolchain-roots",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "omittedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["editor.verification.windows-step-toolchain-roots.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },

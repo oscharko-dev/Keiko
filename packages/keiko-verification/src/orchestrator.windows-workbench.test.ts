@@ -1,10 +1,26 @@
 // The server owns the Windows helper decision. The verifier still checks every script approval
 // against the copy the command receives, including after the command's Windows capacity wait.
-import { realpathSync, rmSync } from "node:fs";
+import { realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
+import type {
+  WindowsStepSupervisor,
+  WindowsStepSupervisorCopy,
+} from "@oscharko-dev/keiko-contracts";
+import {
+  encodeControlPacket,
+  RESPONSE_HEADER_BYTES,
+} from "@oscharko-dev/keiko-contracts/runtime/native-runtime-wire";
+import { CommandDeniedError, type SpawnFn } from "@oscharko-dev/keiko-tools";
 import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
-import { fakeMonitor, makeWorkspace, recordingSpawn, scriptChildClose } from "./_support.js";
+import {
+  fakeMonitor,
+  makeFakeChild,
+  makeWorkspace,
+  recordingSpawn,
+  scriptChildClose,
+} from "./_support.js";
 import { detectScripts, scriptTableDigest } from "./detect.js";
 import { planMavenSteps } from "./maven.js";
 import {
@@ -13,7 +29,7 @@ import {
   type VerificationDeps,
 } from "./orchestrator.js";
 import { buildVerificationPlan, planDirectTargetedTests } from "./plan.js";
-import { DEFAULT_VERIFICATION_LIMITS } from "./types.js";
+import { DEFAULT_VERIFICATION_LIMITS, type VerificationReport } from "./types.js";
 
 const approved = { test: "node --test", pretest: "node prepare.js" };
 const noBackend = {
@@ -64,10 +80,10 @@ function fixture(exitCode = 0): {
   };
 }
 
-function afterProbe(
+function withSupervisor(
   deps: VerificationDeps,
-  prepare: () => Promise<never>,
-  select = vi.fn(),
+  windowsStepSupervisor: WindowsStepSupervisor,
+  select: NonNullable<VerificationDeps["windowsWorkbenchFallback"]>["select"],
   admit = (): boolean => true,
 ): VerificationDeps {
   return {
@@ -78,7 +94,19 @@ function afterProbe(
     sandboxAvailability: { ...noBackend, windowsAppContainer: true },
     windowsWorkbenchHost: undefined,
     windowsWorkbenchFallback: { admit, select },
-    windowsStepSupervisor: {
+    windowsStepSupervisor,
+  };
+}
+
+function afterProbe(
+  deps: VerificationDeps,
+  prepare: () => Promise<never>,
+  select = vi.fn(),
+  admit = (): boolean => true,
+): VerificationDeps {
+  return withSupervisor(
+    deps,
+    {
       prepare,
       acquire: (): never => {
         throw new Error("unexpected acquisition");
@@ -87,11 +115,286 @@ function afterProbe(
       admitReadRoot: () => undefined,
       readRoots: [],
     },
-  };
+    select,
+    admit,
+  );
 }
 
+const JDK = String.raw`C:\tools\jdk`;
+const SUPERVISOR = String.raw`C:\Temp\keiko-step\keiko-runtime-supervisor.exe`;
+const START = encodeControlPacket(1);
+
+type StepCase =
+  | "npm"
+  | "maven"
+  | "policy"
+  | "stopped"
+  | "stderr"
+  | "spawn"
+  | "twice"
+  | "npm-refused"
+  | "nested"
+  | "drive"
+  | "required-drift"
+  | "revoked";
+
+function stepReply(kind: 1 | 2 | 3 | 4, length: number, code = 0): Buffer {
+  const frame = Buffer.alloc(RESPONSE_HEADER_BYTES + length);
+  frame.write("KRS1");
+  frame.writeUInt16LE(1, 4);
+  frame.writeUInt16LE(kind, 6);
+  frame.writeUInt32LE(length, 8);
+  if (kind === 3) frame.writeUInt16LE(code, RESPONSE_HEADER_BYTES);
+  if (kind === 2) frame.writeUInt32LE(code, RESPONSE_HEADER_BYTES);
+  return frame;
+}
+
+// Refuse the actual Java grant before PREPARED. Only a protected step with no such grant can
+// reach START. The supervisor exits successfully even when the command it reaped failed.
+function answerStep(kind: StepCase, writes: Buffer[], answers: PassThrough): number {
+  const packet = Buffer.concat(writes);
+  const grants = packet.subarray(RESPONSE_HEADER_BYTES + packet.readUInt32LE(8));
+  if (kind === "stopped") return 1;
+  if (kind === "policy" || kind === "twice" || kind === "npm-refused" || grants.includes(JDK)) {
+    answers.write(stepReply(3, 2, kind === "policy" ? 3 : 8));
+    return 1;
+  }
+  answers.write(stepReply(4, 0));
+  if (!writes.at(-1)?.equals(START)) return 1;
+  answers.write(Buffer.concat([stepReply(1, 16), stepReply(2, 8, kind === "npm" ? 0 : 1)]));
+  return 0;
+}
+
+function stepChild(kind: StepCase, writes: Buffer[]): SpawnFn {
+  const [stdout, stderr, control, answers] = [
+    new PassThrough(),
+    new PassThrough(),
+    new PassThrough(),
+    new PassThrough(),
+  ] as const;
+  const child = Object.assign(makeFakeChild(), {
+    stdout,
+    stderr,
+    stdio: [null, stdout, stderr, control, answers],
+  });
+  control.on("data", (chunk: Buffer) => writes.push(chunk));
+  queueMicrotask(() => {
+    child.emit("spawn");
+    const code = answerStep(kind, writes, answers);
+    const pipes = [stdout, stderr, answers];
+    let remaining = pipes.length;
+    for (const stream of pipes) {
+      stream.once("end", () => {
+        if (--remaining === 0) child.emit("close", code, null);
+      });
+    }
+    stdout.end();
+    stderr.end(kind === "stderr" ? "ACL cleanup failed" : "");
+    answers.end();
+  });
+  return recordingSpawn(child).fn;
+}
+
+class WorkbenchSupervisor implements WindowsStepSupervisor {
+  readonly readRoots: string[] = [JDK];
+  readonly toolchainHomes: Record<string, string> = { JAVA_HOME: JDK };
+  readonly binding = vi.fn();
+  readonly profile = String.raw`C:\Users\dev`;
+  readonly admitReadRoot = (directory: string): string => directory;
+  readonly omittedToolchainRoots = vi.fn<(count: number) => void>();
+  readonly refused = vi.fn<WindowsStepSupervisorCopy["refused"]>();
+  readonly grants: (readonly string[])[] = [];
+  readonly packets: Buffer[][] = [];
+  readonly select = vi.fn<NonNullable<VerificationDeps["windowsWorkbenchFallback"]>["select"]>();
+
+  constructor(readonly kind: StepCase) {
+    if (kind === "nested") {
+      const child = JDK + "\\more";
+      this.readRoots.push(child);
+      this.toolchainHomes.MAVEN_HOME = child;
+      this.toolchainHomes.M2_HOME = child;
+    }
+  }
+
+  readonly acquire = (granted: readonly string[]): WindowsStepSupervisorCopy => {
+    this.grants.push(granted);
+    let released = false;
+    const copy = {
+      path: SUPERVISOR,
+      drives: granted.map((root, index) => ({ root, drive: "KLMN".charAt(index) + ":" })),
+      release: (): void => {
+        released = true;
+      },
+      drivesReleased: (): boolean => released && this.kind !== "drive",
+      refused: this.refused,
+    };
+    return copy;
+  };
+
+  readonly spawn = vi.fn<SpawnFn>((...args) => {
+    if (args[0] !== SUPERVISOR) throw new Error("Unexpected host command");
+    if (this.kind === "spawn" && this.packets.length === 1)
+      throw Object.assign(new Error("Cannot create supervisor"), {
+        code: "EACCES",
+        syscall: "spawn",
+      });
+    if (this.packets.length >= 2) throw new Error("Unexpected further supervisor");
+    const writes: Buffer[] = [];
+    this.packets.push(writes);
+    return stepChild(this.kind, writes)(...args);
+  });
+}
+
+async function protectedCheck(
+  supervisor: WorkbenchSupervisor,
+  attempts: number,
+): Promise<VerificationReport> {
+  const { deps, copy, plan } = fixture();
+  const npm = supervisor.kind === "npm" || supervisor.kind === "npm-refused";
+  if (!npm) {
+    for (const root of [deps.workspace.root, copy.root]) {
+      rmSync(join(root, "package.json"));
+      writeFileSync(join(root, "pom.xml"), "<project/>");
+    }
+  }
+  const steps = npm ? plan.steps : planMavenSteps(["test"], DEFAULT_VERIFICATION_LIMITS, {});
+  const report = await runVerification(
+    { ...plan, steps },
+    {
+      ...withSupervisor(
+        deps,
+        supervisor,
+        supervisor.select,
+        () => supervisor.kind !== "revoked" || supervisor.grants.length === 0,
+      ),
+      approvedScriptsDigest: npm ? deps.approvedScriptsDigest : undefined,
+      spawn: supervisor.spawn,
+      onScriptBinding: supervisor.binding,
+      processEnv: { ...deps.processEnv, JAVA_HOME: JDK },
+      resolveExecutable: (name) =>
+        supervisor.kind === "required-drift" && supervisor.grants.length > 0
+          ? String.raw`C:\changed\bin\mvn.cmd`
+          : name === "mvn"
+            ? String.raw`C:\tools\maven\bin\mvn.cmd`
+            : String.raw`C:\tools\node\npm.cmd`,
+    },
+  );
+  expect(supervisor.select).not.toHaveBeenCalled();
+  expect(supervisor.spawn).toHaveBeenCalledTimes(attempts);
+  for (const [command, args, options] of supervisor.spawn.mock.calls) {
+    expect(command).toBe(SUPERVISOR);
+    expect(args).toEqual(["--step-supervised-v2"]);
+    expect(options).toMatchObject({ cwd: realpathSync(copy.root), env: {}, shell: false });
+  }
+  return report;
+}
+
+function expectNarrowedMaven(
+  supervisor: WorkbenchSupervisor,
+  controls: Buffer[],
+  report: VerificationReport,
+): void {
+  expect(supervisor.grants[0]).toContain(JDK);
+  expect(controls[0]?.includes("JAVA_HOME")).toBe(true);
+  expect(controls[0]?.includes(START)).toBe(false);
+  expect(supervisor.refused).toHaveBeenCalledExactlyOnceWith(8, false);
+  expect(supervisor.omittedToolchainRoots).toHaveBeenCalledExactlyOnceWith(1);
+  expect(report.results[0]?.detail).toContain("Java folder");
+  expect(report.results[0]?.detail).toContain("JAVA_HOME");
+}
+
+describe("Windows Workbench toolchain grants through runVerification", () => {
+  it("checks live Workbench authority again before narrowing after code 8", async () => {
+    const supervisor = new WorkbenchSupervisor("revoked");
+    const report = await protectedCheck(supervisor, 1);
+    expect(report.results[0]?.status).toBe("denied");
+    expect(supervisor.grants).toHaveLength(1);
+  });
+
+  it("charges the refusal and the cleanup against the one Maven deadline", async () => {
+    let now = 0;
+    const clock = vi.spyOn(globalThis.performance, "now").mockImplementation(() => now);
+    try {
+      const supervisor = new WorkbenchSupervisor("maven");
+      supervisor.omittedToolchainRoots.mockImplementation(() => {
+        now += DEFAULT_VERIFICATION_LIMITS.wallTimeMs;
+      });
+      const report = await protectedCheck(supervisor, 1);
+      expect(report.results[0]?.status).toBe("timed-out");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("does not claim script execution on a required grant refusal", async () => {
+    const supervisor = new WorkbenchSupervisor("npm-refused");
+    const report = await protectedCheck(supervisor, 1);
+    expect(report.results[0]?.status).toBe("denied");
+    expect(report.results[0]?.detail).toContain("required folder access");
+    expect(supervisor.binding).not.toHaveBeenCalled();
+  });
+
+  it("omits nested optional homes together, including aliases, while retaining mandatory roots", async () => {
+    const supervisor = new WorkbenchSupervisor("nested");
+    const report = await protectedCheck(supervisor, 2);
+    expect(report.results[0]?.detail).toMatch(/JAVA_HOME.*MAVEN_HOME.*M2_HOME/u);
+    expect(supervisor.omittedToolchainRoots).toHaveBeenCalledExactlyOnceWith(2);
+    expect(supervisor.grants[1]).toEqual(supervisor.grants[0]?.slice(0, 2));
+  });
+
+  it.each(["drive", "required-drift"] as const)("cannot narrow on %s", async (kind) => {
+    const supervisor = new WorkbenchSupervisor(kind);
+    const report = await protectedCheck(supervisor, 1);
+    expect(report.results[0]?.status).toBe("denied");
+    expect(report.results[0]?.detail).toContain(
+      kind === "drive" ? "drive letters" : "folders changed",
+    );
+  });
+
+  it.each(["npm", "maven"] as const)(
+    "runs %s once without the Java grant, still isolated",
+    async (kind) => {
+      const supervisor = new WorkbenchSupervisor(kind);
+      const npm = kind === "npm";
+      const report = await protectedCheck(supervisor, npm ? 1 : 2);
+      const status = npm ? "passed" : "failed";
+      expect(report.overallStatus).toBe(status);
+      expect(report.results).toMatchObject([{ status, exitCode: npm ? 0 : 1 }]);
+      expect(report.results[0]?.appliedLimits).toContainEqual(
+        expect.objectContaining({ dimension: "network", enforced: true, limit: "none" }),
+      );
+      const controls = supervisor.packets.map((writes) => Buffer.concat(writes));
+      const final = controls.at(-1);
+      if (!final) throw new Error("Missing step packet");
+      expect(final.includes(START)).toBe(true);
+      expect(final.includes(npm ? "npm.cmd" : "mvn.cmd")).toBe(true);
+      expect(final.includes("JAVA_HOME")).toBe(false);
+      expect(final.includes(JDK)).toBe(false);
+      expect(supervisor.grants.at(-1)).not.toContain(JDK);
+      if (!npm) expectNarrowedMaven(supervisor, controls, report);
+    },
+  );
+
+  it.each(["policy", "stopped", "stderr", "spawn", "twice"] as const)(
+    "never issues START or selects the host after %s",
+    async (kind) => {
+      const supervisor = new WorkbenchSupervisor(kind);
+      const report = await protectedCheck(supervisor, kind === "spawn" || kind === "twice" ? 2 : 1);
+      expect(report.results).toMatchObject([{ status: "denied", exitCode: null }]);
+      for (const writes of supervisor.packets)
+        expect(Buffer.concat(writes).includes(START)).toBe(false);
+      if (kind === "stderr") expect(report.results[0]?.detail).toMatch(/revoke/iu);
+      if (kind === "twice") {
+        expect(report.results[0]?.detail).toContain("JAVA_HOME");
+        expect(report.results[0]?.detail).toContain("required folder access");
+        expect(report.results[0]?.detail).not.toContain(JDK);
+      }
+    },
+  );
+});
+
 describe("Windows Workbench after a successful supervisor probe", () => {
-  it.each(["missing", "policy-refused", "spawn-refused", "stopped-before-start"] as const)(
+  it.each(["missing", "policy-refused", "spawn-refused"] as const)(
     "reselects the private host once for %s and preserves the actual command result",
     async (reason) => {
       const { deps, copy, plan, rec, outcomes } = fixture(1);

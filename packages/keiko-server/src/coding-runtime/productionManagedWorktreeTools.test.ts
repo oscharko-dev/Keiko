@@ -1,4 +1,4 @@
-import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
+import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
@@ -2991,26 +2991,13 @@ describe("production managed worktree tools", () => {
   });
 
   it.each([
-    [
-      new WindowsStepUnavailableError("node", "stopped-before-start", 8).message,
-      "outside Program Files",
-      "isolation-unavailable",
-    ],
-    [
-      "Windows execution isolation refused the step: Windows could not start the protected process",
-      "Windows could not start the protected process",
-      "not-run",
-    ],
-    [
-      "Windows execution isolation refused the step: a directory the step needs is missing or is a link",
-      "missing or is a link",
-      "not-run",
-    ],
-    [
-      "Windows execution isolation refused the step: the supervisor refused the launch (99)",
-      "refused the launch (99)",
-      "not-run",
-    ],
+    [windowsStepRefusal(2), "Job Object", "not-run"],
+    [windowsStepRefusal(3), "Windows could not start the protected process", "not-run"],
+    [windowsStepRefusal(7), "missing or is a link", "not-run"],
+    [windowsStepRefusal(8), "required folder access", "not-run"],
+    [windowsStepRefusal(14), "AppContainer profile", "not-run"],
+    [windowsStepRefusal(18), "signed-in desktop session", "not-run"],
+    [windowsStepRefusal(99), "refused the launch (99)", "not-run"],
     ["the user profile folder is unknown", "profile folder is unknown", "not-run"],
   ] as const)(
     "names a Windows step refusal in the model and tool row (%s)",
@@ -3160,6 +3147,87 @@ describe("production managed worktree tools", () => {
     );
     return report;
   }
+
+  it.each([
+    [windowsStepRefusal(14), "AppContainer profile", "not-run"],
+    [windowsStepRefusal(99), "launch (99)", "not-run"],
+    [
+      "isolation unavailable: Windows could not start the step supervisor",
+      "could not start",
+      "isolation-unavailable",
+    ],
+    ["PRIVATE_SUFFIX", "JAVA_HOME", "not-run"],
+  ] as const)(
+    "preserves only the closed second reason after narrowing (%s)",
+    async (reason, cause, outcome) => {
+      const report = verificationReport("passed");
+      const detail =
+        "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME).\n" +
+        reason;
+      const facade = verificationFacade({
+        toolProfile: "direct",
+        runToReport: () =>
+          Promise.resolve({
+            ...verificationReport("denied"),
+            results: report.results.map((step) => ({
+              ...step,
+              command: "mvn",
+              status: "denied" as const,
+              exitCode: null,
+              detail,
+            })),
+          }),
+        records: [],
+      });
+      const result = await executeVerification(facade, "second-windows-refusal");
+      const view = codingToolVerificationPresentation(result);
+      expect(view.verificationOutcome).toBe(outcome);
+      expect(view.errorText?.text).toContain(cause);
+      expect(JSON.stringify(result)).toContain(cause);
+      expect(JSON.stringify([view, result])).not.toContain("PRIVATE_SUFFIX");
+    },
+  );
+
+  it.each(["passed", "failed", "denied", "timed-out", "resource-exceeded"] as const)(
+    "reports omitted Windows toolchain folders to the model and person on %s",
+    async (status) => {
+      const report = status === "failed" ? failedVerificationReport() : verificationReport(status);
+      const note =
+        "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME) and the Maven folder (M2_HOME).";
+      const detail =
+        status === "denied"
+          ? note +
+            "\nWindows execution isolation refused the step: Windows could not grant the required folder access"
+          : note;
+      const facade = verificationFacade({
+        toolProfile: "direct",
+        runToReport: () =>
+          Promise.resolve({
+            ...report,
+            results: (status === "failed" ? report : verificationReport("passed")).results.map(
+              (step) => ({
+                ...step,
+                command: "mvn",
+                detail,
+                status,
+                exitCode: status === "denied" ? null : step.exitCode,
+              }),
+            ),
+          }),
+        records: [],
+      });
+      const result = await executeVerification(facade, "windows-maven-omitted");
+      expect(result.status).toBe(status === "passed" ? "completed" : "failed");
+      const presentation = codingToolVerificationPresentation(result);
+      const message =
+        status === "passed" ? presentation.output?.head : presentation.errorText?.text;
+      expect(message).toContain("JAVA_HOME");
+      expect(message).toContain("M2_HOME");
+      expect(JSON.stringify(result)).toContain("JAVA_HOME");
+      expect(JSON.stringify(result)).toContain("M2_HOME");
+      if (status === "denied") expect(message).toContain("required folder access");
+    },
+  );
 
   it("tells the model to run a step behind a foreign install target in its own shell", async () => {
     const log: ServerLogEvent[] = [];

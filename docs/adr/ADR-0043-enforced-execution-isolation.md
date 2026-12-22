@@ -1408,16 +1408,24 @@ If the supervisor cannot start the dependency target probe and reports a proven 
 the Workbench can select the host before installation. It rechecks host admission and the
 project's install rules, then uses the same host target and receipt as an initial host
 selection. Invalid metadata and other probe failures still stop the installation.
-If Windows refuses the copy or process creation, or the supervisor stops with a clean empty
-reply stream before START, the Workbench may select the host for the unstarted step and the
-remaining steps. The same applies when the verified supervisor's first and only response
-refuses Windows setup with code 2 (Job Object), 8 (directory access grant),
-14 (AppContainer profile) or 18 (interactive desktop). Its reply pipe must end cleanly
-and it must exit with code 1. Code 3 cannot distinguish a policy refusal at process
-creation from a technical failure and can also follow START. It remains terminal.
-No response after PREPARED, protection or protocol refusal, Stop, damaged reply or
-unknown code can authorize another backend. The Activity Log records the refusal code and
-launch phase as a warning.
+Host selection requires proof that the supervisor itself could not start. An ambiguous
+probe, missing reply or any refusal from a running supervisor keeps the check isolated.
+The Activity Log records the refusal code and launch phase as a warning.
+
+One Workbench step can request fewer grants inside the same isolation boundary. The pinned
+helper reports code 8 before preparing a command if it cannot apply directory access.
+It revokes partial grants before replying and reports a revocation error on standard error.
+Only a complete first and only refusal with code 8, clean end of all streams, no output or
+diagnostics, exit code 1 and confirmed drive removal permit another preparation. The step
+must have requested optional toolchain access. It can omit only separate grants associated
+with `JAVA_HOME`, `MAVEN_HOME` and `M2_HOME`. Keiko compares all mandatory grant paths again
+before mapping them. It keeps the same project, runtime, Maven repository and protections.
+A second refusal ends the step. The tool result names the omitted variables and preserves
+the second outcome. The log records how many folders were omitted without paths.
+
+After 1.7.3, extend the helper receipt to identify the refused folder by grant index.
+The current protocol does not identify it. No diagnostic attributes the refusal to
+a particular folder. A new helper will require its own qualification.
 
 The Workbench keeps the original private workspace, the remaining time on the step's
 deadline and all prior results. It checks live authority and approved scripts again. Neither
@@ -1659,8 +1667,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     with runtime 1.1.9; the published 1.1.8 still waits for the job to empty.
   - **Grants.** The execution root is the run's private copy of the workspace (below), granted for
     modification. The toolchain folder of the step's executable (a `bin` folder's parent) and the
-    existing `JAVA_HOME`, `MAVEN_HOME` and `M2_HOME` folders are granted for reading, at most eight
-    grants, and no grant may hold the whole user profile. A toolchain root that is, holds or sits inside the
+    installed Maven launcher's extra Java and Maven homes are granted for reading. Other steps
+    such as npm checks never request those extra homes. At most eight grants apply and no grant
+    may hold the whole user profile. A toolchain root that is, holds or sits inside the
     profile's `.m2` (bar its `repository` folder, which a Maven launcher is given explicitly) is
     never granted, and neither is a toolchain folder that directly holds a credential-named entry
     or cannot be listed. A drive root (`D:\`) is never granted, and no toolchain root may hold or sit
@@ -1676,7 +1685,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     cannot hide an overlap; a folder whose real path cannot be resolved is no folder. The named
     homes are judged once per resolution and once per real folder (refusals are counted on the
     supervisor line by reason, `readRootRefusedDriveRootCount`, `readRootRefusedM2Count`,
-    `readRootRefusedCredentialCount`, `readRootRefusedUnlistableCount`); before each step the admitted
+    `readRootRefusedCredentialCount`, `readRootRefusedUnlistableCount`); before each step the selected
     homes are admitted again, so a credential-named entry added to one later refuses the step, and so
     is the executable's own folder, unless it lies in the execution root. A folder that is no drive path
     (UNC, `\\?\`) is left out when a named home names it and refused when it is a step's own
@@ -1776,7 +1785,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     step runs without the tail. `.m2` itself is never granted, so the person's `settings.xml` and
     its credentials stay out of the tree, and the step's home lies inside the execution root, so
     Maven reads no user settings. The step's environment adds `JAVA_HOME`, `MAVEN_HOME` and
-    `M2_HOME`. The orchestrator admits a Maven step only in exactly the planned shape (the planned
+    `M2_HOME` when available. A narrower preparation also removes the omitted variables
+    from the environment. The orchestrator admits a Maven step only in exactly the planned shape (the planned
     arguments, or a planned skip without arguments); the command rule, which admits `mvn` with
     `-B -o` first and the `test` phase only and refuses `-s`, `-gs`, `-t`, `-f` and `--define`, is
     defense in depth behind it. The step runs the project's own build, including its `.mvn`

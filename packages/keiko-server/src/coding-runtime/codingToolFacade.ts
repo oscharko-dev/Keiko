@@ -1,3 +1,4 @@
+import { toolOutputPreview } from "./codingSafeActivityToolDetail.js";
 import {
   CODING_RUNTIME_DELIVERY_UNAVAILABLE_REASONS,
   isCodingRuntimeDeliveryResult,
@@ -23,7 +24,10 @@ import {
   type VerifiedCommitResult,
 } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import { isVerificationKind } from "@oscharko-dev/keiko-contracts/runtime/editor-verification";
-import { closedWindowsStepIssue } from "@oscharko-dev/keiko-tools/internal/exec";
+import {
+  closedWindowsStepIssue,
+  windowsToolchainNotice,
+} from "@oscharko-dev/keiko-tools/internal/exec";
 import {
   boundedCodingRepositoryResult,
   isCodingRepositoryResult,
@@ -566,7 +570,8 @@ export function codingToolVerificationPresentation(
   result: CodingToolResult,
 ): CodingSafeActivityToolPresentation {
   if (result.status === "completed") {
-    return "verification" in result ? Object.freeze({ verificationOutcome: "passed" }) : {};
+    if (!("verification" in result)) return {};
+    return passedVerificationPresentation(result.windowsNotice);
   }
   if (result.status !== "failed") return {};
   if (dependenciesUnavailable(result)) {
@@ -577,8 +582,29 @@ export function codingToolVerificationPresentation(
     result.reasonCode === undefined
       ? undefined
       : VERIFICATION_OUTCOME_BY_REASON.get(result.reasonCode);
-  if (verificationOutcome === undefined) return {};
-  return verificationIssue(verificationOutcome, WINDOWS_STEP_EXPLANATIONS.get(result));
+  if (verificationOutcome === undefined) return limitNotice(result);
+  return verificationIssue(
+    verificationOutcome,
+    WINDOWS_STEP_EXPLANATIONS.get(result) ?? windowsToolchainNotice(result.windowsNotice),
+  );
+}
+
+function limitNotice(
+  result: Extract<CodingToolResult, { status: "failed" }>,
+): CodingSafeActivityToolPresentation {
+  const note = windowsToolchainNotice(result.windowsNotice);
+  return note ? { errorText: { text: note, truncated: false } } : {};
+}
+
+function passedVerificationPresentation(
+  notice: string | undefined,
+): CodingSafeActivityToolPresentation {
+  const note = windowsToolchainNotice(notice);
+  const output = note === undefined ? undefined : toolOutputPreview(note);
+  return Object.freeze({
+    verificationOutcome: "passed",
+    ...(output === undefined ? {} : { output }),
+  });
 }
 
 function verificationIssue(
@@ -1045,6 +1071,7 @@ function projectVerification(
     status: "completed",
     evidence: [{ kind: "governed-delegate", code: "completed" }],
     verification: value.verification,
+    ...validatedToolchainNotice(request, value),
   };
 }
 
@@ -1204,6 +1231,17 @@ function projectSearch(
       };
 }
 
+function validatedToolchainNotice(
+  request: CodingToolActionRequest,
+  value: Record<string, unknown>,
+): {
+  readonly windowsNotice?: string;
+} {
+  if (request.action !== "verification") return {};
+  const windowsNotice = windowsToolchainNotice(value.windowsNotice);
+  return windowsNotice === undefined ? {} : { windowsNotice };
+}
+
 function projectGovernedFailure(
   request: CodingToolActionRequest,
   value: Record<string, unknown>,
@@ -1227,6 +1265,7 @@ function projectGovernedFailure(
     ...projected("failed", reasonCode, true),
     ...governedFailureCoaching(request, reasonCode, hasShell),
     ...notRun,
+    ...validatedToolchainNotice(request, value),
     ...verificationPackageDetail(request, reasonCode, value.packageCandidates),
     ...verificationResourceLimitDetail(request, reasonCode, value.resourceLimit),
   };
@@ -1242,6 +1281,7 @@ function projectGovernedFailure(
         reasonCode,
         evidence: [{ kind: "governed-delegate", code: reasonCode }],
         verificationFailure,
+        ...validatedToolchainNotice(request, value),
         ...(hasShell ? hostShellDependencyGuidance(verificationFailure) : {}),
       };
 }

@@ -62,6 +62,7 @@ export type GovernedCodingToolResult =
       readonly ci?: CodingRuntimeCiResult;
       readonly search?: CodingRepositoryResult;
       readonly verification?: CodingToolVerificationResult;
+      readonly windowsNotice?: string;
       readonly skills?: SkillDiscoveryResultV1 | undefined;
       /** Fresh server-only approval-store observation; the immutable domain receipt is unchanged. */
       readonly approvalDisposition?: "ready" | undefined;
@@ -82,6 +83,7 @@ export type GovernedCodingToolResult =
       /** Only the authenticated live UI may display this validated path. */
       readonly affectedRelativePath?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
+      readonly windowsNotice?: string;
       /** The steps of a verification that never executed, each with its closed reason (F74). */
       readonly notRun?: readonly VerificationNotRunStep[] | undefined;
       /** Keiko installed the npm dependencies for the run's own shell while refusing (#4522). */
@@ -225,6 +227,13 @@ function governedFailureOutcome(
   if (result.reasonCode === undefined) return { outcome: "failed" };
   if (action === "verification") {
     const verification = verificationFailureOutcome(result, result.reasonCode);
+    if (result.windowsNotice !== undefined)
+      return {
+        outcome: "failed",
+        reasonCode: result.reasonCode,
+        ...verification,
+        windowsNotice: result.windowsNotice,
+      };
     if (verification !== undefined) return verification;
   }
   return action === "edit"
@@ -238,7 +247,7 @@ function governedFailureOutcome(
 function verificationFailureOutcome(
   result: Extract<GovernedCodingToolResult, { readonly status: "failed" }>,
   reasonCode: string,
-): unknown {
+): Record<string, unknown> | undefined {
   if (result.verificationFailure !== undefined) {
     return { outcome: "failed", reasonCode, verificationFailure: result.verificationFailure };
   }
@@ -317,7 +326,11 @@ function verificationOutcome(
   result: Extract<GovernedCodingToolResult, { readonly status: "completed" }>,
 ): unknown {
   return action === "verification" && result.verification !== undefined
-    ? { outcome: "completed", verification: result.verification }
+    ? {
+        outcome: "completed",
+        verification: result.verification,
+        ...(result.windowsNotice === undefined ? {} : { windowsNotice: result.windowsNotice }),
+      }
     : undefined;
 }
 

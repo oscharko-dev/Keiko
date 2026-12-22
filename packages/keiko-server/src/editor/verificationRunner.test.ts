@@ -1278,7 +1278,7 @@ describe("targeted Workbench tests on the Windows host", () => {
       const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
       const command = vi
         .spyOn(tools, "runCommand")
-        .mockRejectedValue(new WindowsStepUnavailableError("npx", "stopped-before-start", 2));
+        .mockRejectedValue(new WindowsStepUnavailableError("npx", "spawn-refused"));
       const events: ServerLogEvent[] = [];
       const diagnostics = vi.fn();
       const manager = makeManager({

@@ -91,7 +91,16 @@ const VERIFICATION_WORKSPACE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["waiting", "acquired", "released", "runtime-target", "windows-workbench-host"],
+      values: [
+        "waiting",
+        "acquired",
+        "released",
+        "runtime-target",
+        "windows-workbench-host",
+        "probe-failed",
+        "probe-timeout",
+        "probe-mismatch",
+      ],
     },
     workspaceDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     runtimeTargetOutcome: {
@@ -112,7 +121,15 @@ const VERIFICATION_WORKSPACE_OPERATION = defineActivityLogOperation({
 
 function workspaceAdmission(
   args: ExecuteVerificationArgs,
-  state: "waiting" | "acquired" | "released" | "runtime-target" | "windows-workbench-host",
+  state:
+    | "waiting"
+    | "acquired"
+    | "released"
+    | "runtime-target"
+    | "windows-workbench-host"
+    | "probe-failed"
+    | "probe-timeout"
+    | "probe-mismatch",
   runtimeTargetOutcome?: "measured" | "refused",
   runtimeIdentityDigest?: string,
 ): void {
@@ -815,7 +832,7 @@ function canProbeWorkbench(args: ExecuteVerificationArgs, probe: NetworkIsolatio
 
 // The editor and workflows never receive Workbench admission. Preserve a served
 // backend and distinguish verified absence from a missing or invalid attestation.
-type WorkbenchBackend = "none" | "probed" | "host";
+type WorkbenchBackend = "none" | "isolated" | "probed" | "host";
 
 function recordWorkbenchHost(
   args: ExecuteVerificationArgs,
@@ -839,6 +856,11 @@ async function workbenchBackend(
   args.signal.throwIfAborted();
   if (outcome === undefined) return "none";
   if (outcome === "started") return "probed";
+  // A probe that ran and gave no valid answer cannot authorize host execution.
+  if (outcome !== "missing" && outcome !== "policy-refused" && outcome !== "spawn-refused") {
+    workspaceAdmission(args, outcome);
+    return "isolated";
+  }
   recordWorkbenchHost(args, log, outcome);
   return "host";
 }
@@ -953,7 +975,12 @@ interface StepNodeRun {
 // for this attempt and only if the probe actually stopped this bootstrap.
 function withTargetRefusal(run: StepNodeRun, report: VerificationReport): VerificationReport {
   const { dependencies } = report;
-  if (run.workbench !== "probed" || run.targetRefusal === undefined || !dependencies) return report;
+  if (
+    (run.workbench !== "probed" && run.workbench !== "isolated") ||
+    run.targetRefusal === undefined ||
+    !dependencies
+  )
+    return report;
   if (dependencies.state !== "failed" && dependencies.refusalReason !== "install-target-invalid")
     return report;
   const detail = run.targetRefusal;
@@ -1067,7 +1094,9 @@ function windowsExecutionFields(
 // A container, a failed attestation and a non-Workbench caller never receive this capability.
 function lateWorkbenchPolicy(run: StepNodeRun): Partial<VerificationDeps> {
   const admit = run.args.windowsWorkbenchHost;
-  if (run.workbench !== "probed" || !run.stepNode.supervisor || !admit) return {};
+  if (!run.stepNode.supervisor || !admit) return {};
+  if (run.workbench === "isolated") return { windowsWorkbenchNarrow: admit };
+  if (run.workbench !== "probed") return {};
   return {
     platform: currentPlatform(),
     windowsWorkbenchFallback: {

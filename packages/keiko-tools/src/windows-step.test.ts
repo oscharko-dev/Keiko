@@ -364,16 +364,14 @@ describe("windowsStepReadRoots (#4492)", () => {
       ).toEqual([String.raw`C:\jdk`, repository]);
     }
     for (const other of [String.raw`C:\node\node.exe`, String.raw`C:\maven\bin\mvnDebug.cmd`]) {
-      expect(windowsStepReadRoots(other, ROOT, supervisor(repository))).toEqual([
-        String.raw`C:\jdk`,
-      ]);
+      expect(windowsStepReadRoots(other, ROOT, supervisor(repository))).toEqual([]);
     }
   });
 
   it("adds nothing for a launcher the workspace itself holds", () => {
     expect(
       windowsStepReadRoots(String.raw`C:\work\repo\bin\mvn.cmd`, ROOT, supervisor(repository)),
-    ).toEqual([String.raw`C:\jdk`]);
+    ).toEqual([]);
   });
 
   it("adds nothing when the person has no Maven repository", () => {
@@ -846,6 +844,34 @@ describe("runCommand with the patched step Node.js (#4492)", () => {
     await settled();
     h.child.emit("close", 0, null);
     expect((await run).exitCode).toBe(0);
+  });
+
+  it("grants no optional JDK or Maven directory to npm test, even when re-admission would fail", async () => {
+    const homes = [String.raw`C:\jdk`, String.raw`C:\maven`];
+    const omitted = vi.fn();
+    const h = harness({
+      readRoots: homes,
+      commandRules: [{ executable: "npm" }],
+      resolveExecutable: () => String.raw`C:\tools\node\npm.cmd`,
+      admitReadRoot: (root) => (homes.includes(root) ? undefined : root),
+    });
+    const supervisor = h.deps.windowsStepSupervisor;
+    if (!supervisor) throw new Error("missing supervisor");
+    const run = runCommand(
+      { ...input(new AbortController().signal), command: "npm", args: ["test"] },
+      { ...h.deps, windowsStepSupervisor: { ...supervisor, omittedToolchainRoots: omitted } },
+    );
+    void run.catch(() => undefined);
+    await settled();
+    expect(h.acquired).toEqual([[realpathSync(h.deps.workspace.root), String.raw`C:\tools\node`]]);
+    expect(omitted).toHaveBeenCalledExactlyOnceWith(2);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]?.command).toMatch(/keiko-runtime-supervisor\.exe$/u);
+    authorizeFixtureStep(h);
+    answers(h.child).end(Buffer.concat([LAUNCHED, reaped(0)]));
+    await settled();
+    h.child.emit("close", 0, null);
+    expect(await run).toMatchObject({ exitCode: 0, attestation: { networkEnforced: true } });
   });
 
   it("starts npm through the step Node.js and the install's own npm-cli.js", async () => {
@@ -1633,18 +1659,21 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     ).toBe(String.raw`C:\real\repo`);
   });
 
-  it("admits each named home again before every step, and refuses the step when one changed", async () => {
+  it("admits Maven homes again before every Maven step, and refuses the step when one changed", async () => {
     const jdk = String.raw`C:\tools\jdk`;
     const admitted: string[] = [];
     let jdkChanged = false;
     const h = harness({
       readRoots: [jdk],
+      commandRules: [{ executable: "mvn" }],
+      resolveExecutable: () => String.raw`C:\apache\bin\mvn.cmd`,
       admitReadRoot: (directory) => {
         admitted.push(directory);
         return directory === jdk && jdkChanged ? undefined : directory;
       },
     });
-    const run = runCommand(input(new AbortController().signal), h.deps);
+    const request = { ...input(new AbortController().signal), command: "mvn", args: ["test"] };
+    const run = runCommand(request, h.deps);
     await settled();
     expect(admitted).toContain(jdk);
     expect(h.acquired.at(-1)).toContain(jdk);
@@ -1655,7 +1684,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect((await run).exitCode).toBe(0);
     jdkChanged = true;
     const launches = h.acquired.length;
-    await expect(runCommand(input(new AbortController().signal), h.deps)).rejects.toThrow(
+    await expect(runCommand(request, h.deps)).rejects.toThrow(
       /toolchain home granted to this run is no longer admitted/u,
     );
     expect(h.acquired).toHaveLength(launches);
@@ -1691,7 +1720,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
   });
 
   it.each([
-    [8, /outside Program Files/u],
+    [8, /required folder access/u],
     [20, /the step was stopped before it could start/u],
   ])("refuses a step the supervisor refused, naming the closed reason %i", async (code, words) => {
     const h = harness();
@@ -1720,7 +1749,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.released()).toBe(1);
   });
 
-  it("identifies a stopped supervisor only after a clean empty reply pipe before START", async () => {
+  it("never authorizes host execution after the supervisor started, even with clean empty EOF", async () => {
     const h = harness();
     const run = runCommand(input(new AbortController().signal), h.deps);
     h.child.emit("spawn");
@@ -1729,10 +1758,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     h.child.emit("close", 1, null);
     await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
     await expect(run).rejects.toThrow(/^isolation unavailable:/u);
-    await expect(run).rejects.toMatchObject({
-      name: "WindowsStepUnavailableError",
-      reason: "stopped-before-start",
-    });
+    await expect(run).rejects.toMatchObject({ name: "CommandDeniedError" });
     expect(h.refusals).toEqual([{ code: 0, launched: false }]);
     expect(h.released()).toBe(1);
   });
@@ -1756,7 +1782,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
 
   it.each([
     [2, /Job Object/u],
-    [8, /outside Program Files/u],
+    [8, /required folder access/u],
     [14, /AppContainer profile/u],
     [18, /signed-in desktop session/u],
   ] as const)(
@@ -1768,10 +1794,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
       answers(h.child).end(refused(code));
       await settled();
       h.child.emit("close", 1, null);
-      await expect(run).rejects.toMatchObject({
-        name: "WindowsStepUnavailableError",
-        reason: "stopped-before-start",
-      });
+      await expect(run).rejects.toMatchObject({ name: "CommandDeniedError" });
       await expect(run).rejects.toThrow(cause);
       expect(h.refusals).toEqual([{ code, launched: false }]);
       expect(h.released()).toBe(1);

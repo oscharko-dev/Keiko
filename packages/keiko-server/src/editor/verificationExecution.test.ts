@@ -31,7 +31,7 @@ import {
 } from "@oscharko-dev/keiko-verification";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import * as tools from "@oscharko-dev/keiko-tools";
-import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
+import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { WindowsStepSupervisor } from "@oscharko-dev/keiko-contracts";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -577,25 +577,14 @@ describe("planIsolationProbe (#4496)", () => {
     admitReadRoot: (directory) => directory,
   };
 
-  function targetProbeRefusal(code: number): Error {
-    if (code === 8) return new WindowsStepUnavailableError("node", "stopped-before-start", 8);
-    const reason =
-      code === 7
-        ? "a directory the step needs is missing or is a link"
-        : code === 3
-          ? "Windows could not start the protected process"
-          : "the supervisor refused the launch (99)";
-    return new tools.CommandDeniedError(
-      "Windows execution isolation refused the step: " + reason,
-      "node",
-    );
-  }
-
-  it.each([3, 7, 8, 99])(
-    "preserves the Workbench target probe refusal %i without running a step",
-    async (code) => {
+  it.each([
+    ...[2, 3, 7, 8, 14, 18, 99].map((code) => ({ code, probe: "started" as const })),
+    { code: 8, probe: "probe-mismatch" as const },
+  ])(
+    "preserves the Workbench target probe refusal $code after $probe without running a step",
+    async ({ code, probe }) => {
       const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
-      const refusal = targetProbeRefusal(code);
+      const refusal = new tools.CommandDeniedError(windowsStepRefusal(code), "node");
       const command = vi.spyOn(tools, "runCommand").mockRejectedValue(refusal);
       const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-")));
       const selected = vi.fn();
@@ -615,7 +604,7 @@ describe("planIsolationProbe (#4496)", () => {
           signal: new AbortController().signal,
           dependencyBootstrap: "auto",
           approvedScriptsDigest: scriptTableDigest(scripts),
-          windowsWorkbenchHost: () => code !== 8,
+          windowsWorkbenchHost: () => true,
           onWindowsWorkbenchHost: selected,
           isolation: {
             probe: { available: true, backend: "windows-appcontainer" },
@@ -623,21 +612,63 @@ describe("planIsolationProbe (#4496)", () => {
             durationMs: 0,
             windowsStep: {
               supervisor: STEP_SUPERVISOR,
-              probeWorkbench: () => Promise.resolve("started" as const),
+              probeWorkbench: () => Promise.resolve(probe),
             },
           },
         });
         expect(command).toHaveBeenCalledOnce();
         expect(selected).not.toHaveBeenCalled();
         expect(report.overallStatus).toBe("failed");
-        expect(report.results[0]?.status).toBe(code === 8 ? "denied" : "skipped");
-        if (code === 8) expect(report.results[0]?.detail).toBe(refusal.message);
+        expect(report.results[0]?.status).toBe("skipped");
         expect(report.dependencies).toMatchObject({
-          state: code === 8 ? "refused" : "failed",
+          state: "failed",
           detail: refusal.message,
         });
       } finally {
         command.mockRestore();
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(["probe-failed", "probe-timeout", "probe-mismatch"] as const)(
+    "keeps Windows isolation after a started supervisor probe returns %s",
+    async (outcome) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-step-")));
+      const records: ServerLogEvent[] = [];
+      const selected = vi.fn();
+      try {
+        const result = await executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          correlationId: "workbench-step",
+          activityLog: { write: (event): void => void records.push(event) },
+          windowsWorkbenchHost: () => true,
+          onWindowsWorkbenchHost: selected,
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            installed: NONE,
+            durationMs: 1,
+            windowsStep: {
+              supervisor: STEP_SUPERVISOR,
+              probeWorkbench: () => Promise.resolve(outcome),
+            },
+          },
+        });
+        expect(selected).not.toHaveBeenCalled();
+        expect(result.probe).toMatchObject({ available: true, backend: "windows-appcontainer" });
+        expect(result.networkEnforcement).toBe("enforce-or-fail-closed");
+        expect(records.find((event) => event.extra?.state === outcome)).toMatchObject({
+          op: "editor.verification.workspace",
+          correlationId: "workbench-step",
+        });
+        expect(records.some((event) => event.op === "runtime.process-guard.unavailable")).toBe(
+          false,
+        );
+      } finally {
         platform.mockRestore();
         await rm(root, { recursive: true, force: true });
       }
