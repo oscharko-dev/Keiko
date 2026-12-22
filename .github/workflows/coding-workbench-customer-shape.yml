@@ -535,7 +535,8 @@ jobs:
 
   measure-guard:
     # Whether an edit and the project's tests run while Keiko's process guard is active, with a
-    # policy that allows the runtime's programs and without any AppLocker rule.
+    # policy that allows the runtime's programs and without any AppLocker rule, there
+    # also without the toolchain folders of the image's administrator.
     name: Measure the guarded coding task (${{ matrix.machine }})
     needs: stage-customer-candidate
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'guard' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
@@ -595,7 +596,7 @@ jobs:
     name: Ask Windows under application control
     if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'host-facts' && inputs.customer_candidate == ''
     runs-on: windows-2025
-    timeout-minutes: 55
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:

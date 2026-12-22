@@ -43,13 +43,6 @@ try {
         $exit = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($exit -ne 0) { throw 'The question to Windows broke' }
-    } elseif ($Case -eq 'probe') {
-        Set-Location -LiteralPath $config.Checkout
-        $ErrorActionPreference = 'Continue'
-        & $config.Node 'scripts/testing/release-lab/host-probe.mjs' (Join-Path $output 'probe.log') | Out-Null
-        $exit = $LASTEXITCODE
-        $ErrorActionPreference = 'Stop'
-        if ($exit -ne 0) { throw 'The probe broke' }
     } elseif ($Case -eq 'browser') {
         # Whether this machine opens a browser at all, asked without Keiko: once directly and once
         # as a program does that hands the address over with a small environment.
