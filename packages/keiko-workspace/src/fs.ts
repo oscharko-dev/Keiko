@@ -71,6 +71,43 @@ export class WorkspaceDescriptorReadError extends Error {
   }
 }
 
+// LAB ONLY: names which comparison failed, never a path or a value.
+function changedAt(where: string, left: BigIntStats, right: BigIntStats): Error {
+  const fields = [
+    "dev",
+    "ino",
+    "mode",
+    "nlink",
+    "size",
+    "mtimeNs",
+    "ctimeNs",
+    "birthtimeNs",
+  ] as const;
+  const parts = fields
+    .filter((name) => left[name] !== right[name])
+    .map((name) => name.replace("Ns", ""));
+  const error = new WorkspaceDescriptorReadError("changed");
+  const code = `${where}_${parts.join("_") || "none"}`.toUpperCase().slice(0, 40);
+  return Object.assign(error, { code });
+}
+
+function changedLineage(
+  where: string,
+  left: DescriptorLineageSnapshot,
+  right: DescriptorLineageSnapshot,
+): Error {
+  for (const [index, entry] of left.entries.entries()) {
+    const other = right.entries[index];
+    if (other !== undefined && !sameDescriptorSnapshot(entry.stat, other.stat))
+      return changedAt(
+        `${where}_L${String(index)}OF${String(left.entries.length)}`,
+        entry.stat,
+        other.stat,
+      );
+  }
+  return Object.assign(new WorkspaceDescriptorReadError("changed"), { code: `${where}_OTHER` });
+}
+
 export interface WorkspaceDescriptorUtf8Read {
   readonly rawText: string;
   readonly sizeBytes: number;
@@ -528,7 +565,7 @@ function assertCanonicalDescriptorLineage(lineage: DescriptorLineageSnapshot): v
     realpathSync.native(lineage.root) !== lineage.root ||
     realpathSync.native(lineage.target) !== lineage.target
   ) {
-    throw new WorkspaceDescriptorReadError("changed");
+    throw Object.assign(new WorkspaceDescriptorReadError("changed"), { code: "REALPATH" });
   }
 }
 
@@ -540,7 +577,7 @@ function authorizeDescriptorLineage(
   const before = captureDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
   assertCanonicalDescriptorLineage(before);
   const after = captureDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
-  if (!sameDescriptorLineage(before, after)) throw new WorkspaceDescriptorReadError("changed");
+  if (!sameDescriptorLineage(before, after)) throw changedLineage("AUTH", before, after);
   return after;
 }
 
@@ -668,7 +705,7 @@ function readFileBytesFromExpectedDescriptor(
     const before = fstatSync(fd, { bigint: true });
     assertReadableDescriptor(before, hardLinkPolicy);
     if (!sameDescriptorSnapshot(pathBefore, before)) {
-      throw new WorkspaceDescriptorReadError("changed");
+      throw changedAt("OPEN", pathBefore, before);
     }
     if (requireComplete && before.size > BigInt(cap)) {
       throw new WorkspaceDescriptorReadError("too-large", Number(before.size));
@@ -684,7 +721,9 @@ function readFileBytesFromExpectedDescriptor(
       !sameDescriptorSnapshot(before, after) ||
       !sameDescriptorSnapshot(after, pathAfter)
     ) {
-      throw new WorkspaceDescriptorReadError("changed");
+      throw sameDescriptorSnapshot(before, after)
+        ? changedAt("PATH", after, pathAfter)
+        : changedAt("READ", before, after);
     }
     assertLineageAfter?.();
     return { bytes, stat: workspaceStat(after, false) };
@@ -715,7 +754,7 @@ function readFileUtf8WithinRootSameDescriptor(
     (): void => {
       const after = authorizeDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
       if (!sameDescriptorLineage(lineage, after)) {
-        throw new WorkspaceDescriptorReadError("changed");
+        throw changedLineage("AFTER", lineage, after);
       }
     },
   );
