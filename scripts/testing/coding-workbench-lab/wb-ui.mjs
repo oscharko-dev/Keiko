@@ -278,8 +278,14 @@ export async function startRun(page, workbench, { model, mode, text, jiraPod }) 
 // A diagnostic read never waits on a Workbench that is gone: Playwright's own default is no limit.
 const TEXT_TIMEOUT_MS = 5_000;
 
+/** A window that is being replaced shows nothing; a name that Playwright cannot read is a mistake here. */
+function nothingVisible(error) {
+  if (error?.message?.includes("parsing selector")) throw error;
+  return false;
+}
+
 async function clickIfVisible(locator, label) {
-  if (!(await locator.isVisible().catch(() => false))) return false;
+  if (!(await locator.isVisible().catch(nothingVisible))) return false;
   log(label, await locator.textContent());
   await locator.click();
   return true;
@@ -313,8 +319,11 @@ async function decideChangeReview(page, approve) {
   await button.click();
 }
 
-/** What the window calls the package-script trust decision; a test compares it with the product. */
-export const SCRIPT_TRUST_BUTTON = /^Trust this repository's build files$/u;
+/**
+ * What the window calls the package-script trust decision; a test compares it with the product. A
+ * text and no pattern: Playwright cannot read a pattern that contains a quotation mark.
+ */
+export const SCRIPT_TRUST_BUTTON = "Trust this repository's build files";
 
 /**
  * The operator gates of a run, answered as the approval policy says (see gateActions): the
@@ -324,7 +333,7 @@ export const SCRIPT_TRUST_BUTTON = /^Trust this repository's build files$/u;
 export async function answerGates(page, runId, snapshot, { approve, decided }) {
   for (const action of gateActions(snapshot, approve, decided)) {
     if (action.kind === "allow-package-scripts") {
-      const allow = page.getByRole("button", { name: SCRIPT_TRUST_BUTTON }).first();
+      const allow = page.getByRole("button", { name: SCRIPT_TRUST_BUTTON, exact: true }).first();
       await clickIfVisible(allow, "script trust via UI:");
     } else {
       await decidePermission(page, runId, snapshot, action.decision);

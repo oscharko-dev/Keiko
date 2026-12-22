@@ -292,6 +292,16 @@ describe("wb-run.mjs: the poll loop", () => {
   });
 });
 
+/** A text has to match exactly; Playwright refuses a pattern with a quotation mark at run time. */
+function buttonName({ name, exact }) {
+  if (typeof name === "string") {
+    expect(exact).toBe(true);
+    return name;
+  }
+  if (/['"]/u.test(name.source)) throw new Error("Error while parsing selector");
+  return name.source;
+}
+
 /**
  * A Playwright page that shows only the buttons named in `visible` (by the source of their pattern)
  * and whose change-review panel is as `review` says (`visible`, and `enabled` for its buttons).
@@ -322,14 +332,15 @@ function fakePage(visible = [], review = {}) {
         },
       };
     },
-    getByRole(role, { name }) {
+    getByRole(role, options) {
       expect(role).toBe("button");
+      const name = buttonName(options);
       return {
         first: () => ({
-          isVisible: () => Promise.resolve(visible.includes(name.source)),
-          textContent: () => Promise.resolve(`button ${name.source}`),
+          isVisible: () => Promise.resolve(visible.includes(name)),
+          textContent: () => Promise.resolve(`button ${name}`),
           click: () => {
-            clicks.push(name.source);
+            clicks.push(name);
             return Promise.resolve();
           },
         }),
@@ -348,7 +359,7 @@ describe("wb-ui.mjs: the gates of a run in the Workbench", () => {
   const gates = (approve) => ({ approve, decided: new Set() });
   const APPROVE = String.raw`^(Approve|Allow|Apply)`;
   const DENY = String.raw`^(Deny|Reject)`;
-  const ALLOW_SCRIPTS = SCRIPT_TRUST_BUTTON.source;
+  const ALLOW_SCRIPTS = SCRIPT_TRUST_BUTTON;
 
   it("knows the name that the window gives the decision about package scripts", () => {
     const texts = readFileSync(
@@ -356,7 +367,7 @@ describe("wb-ui.mjs: the gates of a run in the Workbench", () => {
       "utf8",
     );
     const [, name] = /"codingWorkbench\.trust\.allow": "([^"]+)"/u.exec(texts);
-    expect(name).toMatch(SCRIPT_TRUST_BUTTON);
+    expect(name).toBe(SCRIPT_TRUST_BUTTON);
   });
 
   it("touches nothing under ask", async () => {
