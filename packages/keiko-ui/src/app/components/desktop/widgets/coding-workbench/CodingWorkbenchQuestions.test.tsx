@@ -107,46 +107,60 @@ describe("CodingWorkbenchQuestions", () => {
   });
 
   // Review of #4923: the question took focus mid-word, so the next typed digit answered it.
-  it.each(["textarea", "input"] as const)(
-    "leaves focus and digits with a %s the person is typing in",
-    async (field) => {
-      const user = userEvent.setup();
-      const [first] = requests[0].questions;
-      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
-      const Field = field;
-      const view = (asked: boolean): ReactElement => (
-        <>
-          <Field aria-label="Task" />
-          {asked ? <CodingWorkbenchQuestionsSurface variant="inline" result={result} /> : null}
-        </>
-      );
-      const { rerender } = render(view(false));
-      const task = screen.getByRole("textbox", { name: "Task" });
-      await user.type(task, "use ");
-      rerender(view(true));
-      await user.keyboard("2 spaces");
-
-      expect(task).toHaveValue("use 2 spaces");
-      expect(result.answer).not.toHaveBeenCalled();
-    },
-  );
-
-  it("takes focus from an empty field, so a digit answers the displayed question", async () => {
-    const user = userEvent.setup();
+  describe("a question that arrives while a field has focus", () => {
     const [first] = requests[0].questions;
-    const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
-    const view = (asked: boolean): ReactElement => (
+    const workbench = (
+      result: UseCodingWorkbenchQuestionsResult,
+      asked: boolean,
+      outside?: ReactElement,
+    ): ReactElement => (
       <>
-        <textarea aria-label="Task" />
-        {asked ? <CodingWorkbenchQuestionsSurface variant="inline" result={result} /> : null}
+        {outside}
+        <section data-state="running">
+          <textarea aria-label="Task" />
+          <input aria-label="Find" />
+          {asked ? <CodingWorkbenchQuestionsSurface variant="inline" result={result} /> : null}
+        </section>
       </>
     );
-    const { rerender } = render(view(false));
-    await user.click(screen.getByRole("textbox", { name: "Task" }));
-    rerender(view(true));
-    await user.keyboard("2");
 
-    expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Stop"]]);
+    it.each(["Task", "Find"])("leaves focus and digits with text typed in %s", async (name) => {
+      const user = userEvent.setup();
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const { rerender } = render(workbench(result, false));
+      const field = screen.getByRole("textbox", { name });
+      await user.type(field, "use ");
+      rerender(workbench(result, true));
+      await user.keyboard("2 spaces");
+
+      expect(field).toHaveValue("use 2 spaces");
+      expect(result.answer).not.toHaveBeenCalled();
+    });
+
+    // Monaco's native edit context is a focused div, neither an input nor contenteditable.
+    it("leaves focus with an editor in another window", async () => {
+      const user = userEvent.setup();
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const editor = <div role="textbox" aria-label="Code" tabIndex={0} />;
+      const { rerender } = render(workbench(result, false, editor));
+      screen.getByRole("textbox", { name: "Code" }).focus();
+      rerender(workbench(result, true, editor));
+      await user.keyboard("2");
+
+      expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
+      expect(result.answer).not.toHaveBeenCalled();
+    });
+
+    it("takes focus from the empty composer, so a digit answers", async () => {
+      const user = userEvent.setup();
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const { rerender } = render(workbench(result, false));
+      await user.click(screen.getByRole("textbox", { name: "Task" }));
+      rerender(workbench(result, true));
+      await user.keyboard("2");
+
+      expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Stop"]]);
+    });
   });
 
   it("keeps Send for a question that also takes free text", async () => {
@@ -155,6 +169,7 @@ describe("CodingWorkbenchQuestions", () => {
     const result = renderQuestions(
       hookResult({ questions: [{ id: "que_1", questions: [{ ...first, custom: true }] }] }),
     );
+    expect(document.querySelector("kbd")).toBeNull();
     screen.getByRole("heading", { name: first.question }).focus();
     await user.keyboard("1");
     expect(result.answer).not.toHaveBeenCalled();
