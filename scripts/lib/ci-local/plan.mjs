@@ -38,6 +38,18 @@ export const STAND_INS = Object.freeze([
   },
 ]);
 
+/**
+ * Commands whose verdict depends on the processor, and what answers part of them elsewhere: the
+ * editor evidence records compressed sizes, which differ between x64 and arm64 for the same file.
+ */
+export const X64_ONLY_COMMANDS = Object.freeze([
+  {
+    command: "npm run check:editor-release-evidence",
+    name: "Editor release evidence without its compressed sizes",
+    run: "node scripts/check-editor-evidence-origin.mjs",
+  },
+]);
+
 /** Commands that judge the pull request's title and text, which do not exist before the push. */
 const PULL_REQUEST_TEXT_COMMANDS = ["node scripts/check-review-bot-suppression.mjs"];
 
@@ -198,31 +210,42 @@ function stepLabel(step) {
   return step.uses === undefined ? step.run.trim().split("\n")[0] : step.uses.split("@")[0];
 }
 
+/** Marks a step this machine cannot answer, with what answers part of it instead. */
+function unavailableHere(step, host) {
+  const command = step.run?.trim();
+  if (PULL_REQUEST_TEXT_COMMANDS.includes(command)) {
+    return { unavailable: "the pull request's title and text" };
+  }
+  const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
+  if (standIn === undefined || host.containerArch === "x64") return {};
+  return { unavailable: "it needs an x64 processor", standIn };
+}
+
+/** The steps of a repository action with its inputs, or why they cannot stand for it. */
+function actionSteps(step, { readAction, host }) {
+  const action = parse(readAction(step.uses.slice(2)));
+  if (action.runs.using !== "composite") return {};
+  if (action.outputs !== undefined || step.env !== undefined) {
+    return { unavailable: "outputs or variables of a repository action" };
+  }
+  const inputs = Object.entries(action.inputs ?? {});
+  const defaults = Object.fromEntries(inputs.map(([key, input]) => [key, input.default ?? ""]));
+  return {
+    uses: undefined,
+    action: step.uses,
+    with: { ...defaults, ...step.with },
+    steps: resolveSteps(action.runs.steps, { readAction, host }),
+  };
+}
+
 /** Labels every step and replaces a repository action by the steps of its `action.yml`. */
-function resolveSteps(steps, readAction) {
-  return steps.map((step) => {
-    const labelled = { ...step, label: stepLabel(step) };
-    if (PULL_REQUEST_TEXT_COMMANDS.includes(step.run?.trim())) {
-      labelled.unavailable = "the pull request's title and text";
-    }
-    if (step.uses === undefined || !step.uses.startsWith("./")) return labelled;
-    const action = parse(readAction(step.uses.slice(2)));
-    if (action.runs.using !== "composite") return labelled;
-    if (action.outputs !== undefined || step.env !== undefined) {
-      return { ...labelled, unavailable: "outputs or variables of a repository action" };
-    }
-    const defaults = Object.entries(action.inputs ?? {}).map(([key, input]) => [
-      key,
-      input.default ?? "",
-    ]);
-    return {
-      ...labelled,
-      uses: undefined,
-      action: step.uses,
-      with: { ...Object.fromEntries(defaults), ...step.with },
-      steps: resolveSteps(action.runs.steps, readAction),
-    };
-  });
+function resolveSteps(steps, environment) {
+  return steps.map((step) => ({
+    ...step,
+    label: stepLabel(step),
+    ...unavailableHere(step, environment.host),
+    ...(step.uses?.startsWith("./") ? actionSteps(step, environment) : {}),
+  }));
 }
 
 function neededJobs(definition) {
@@ -354,7 +377,7 @@ export function skippedJob(workflow, id) {
 export function planJob(workflow, id, finished, environment) {
   const definition = workflow.definition.jobs[id];
   const needs = needsContext(definition, finished);
-  const { contexts, host, readAction } = environment;
+  const { contexts, host } = environment;
   const before = ancestors(workflow, id);
   const missing = before.filter((need) => finished.get(need).unchecked);
   // Skipped ancestors further up are normal; only a job's own needs must all have succeeded.
@@ -374,7 +397,7 @@ export function planJob(workflow, id, finished, environment) {
   if (workflow.definition.defaults !== undefined) {
     return wholeJob(workflow, id, "uses the workflow setting defaults");
   }
-  const steps = resolveSteps(definition.steps, readAction);
+  const steps = resolveSteps(definition.steps, environment);
   return expandMatrix(definition.strategy, scope).map((leg) =>
     legOf(workflow, id, leg, { contexts, needs, results, steps, host }),
   );

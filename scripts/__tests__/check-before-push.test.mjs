@@ -29,8 +29,11 @@ describe("the checks read from the workflows", () => {
   });
 
   it("covers the evidence only a fresh UI build can judge, after that build", () => {
-    const { run } = plan(workflowChecks(FILES));
+    const { run } = plan(workflowChecks(FILES), true);
     expect(run).toContain("npm run check:editor-release-evidence");
+    expect(plan(workflowChecks(FILES), false).run).toContain(
+      "node scripts/check-editor-evidence-origin.mjs",
+    );
     expect(run).toContain("npm run check:update-ui-evidence");
     expect(PREPARATION.indexOf("npm run build:ui")).toBeGreaterThan(0);
     expect(run.filter((command) => PREPARATION.includes(command))).toEqual([]);

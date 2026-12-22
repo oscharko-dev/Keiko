@@ -208,6 +208,20 @@ describe("the register of local answers", () => {
     expect(step.unavailable).toContain("title and text");
   });
 
+  it("answers the editor evidence only in part where the processor changes the sizes", () => {
+    const step = (containerArch) => {
+      const host = { ...MAC, containerArch };
+      const legs = planAll(workflow("ci.yml"), { ...ENVIRONMENT, host });
+      const { steps } = legs.find(({ id }) => id === "build-scan-sbom-smoke");
+      return steps.find(({ run }) => run?.trim() === "npm run check:editor-release-evidence");
+    };
+    expect(step("x64").unavailable).toBeUndefined();
+    expect(step("arm64")).toMatchObject({
+      unavailable: "it needs an x64 processor",
+      standIn: { run: "node scripts/check-editor-evidence-origin.mjs" },
+    });
+  });
+
   it("knows every action of the Linux jobs or lists it as answered only by GitHub", () => {
     const onlyOnGitHub = new Set();
     for (const found of triggeredWorkflows(FILES, CHANGE)) {

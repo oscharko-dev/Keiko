@@ -98,6 +98,10 @@ and open files.
 modules, browser builds and timing-sensitive tests can differ. A Linux job that passes here and fails
 there for that reason is a finding about the job or the product, not noise.
 
+The editor release evidence records compressed sizes, and the same file compresses to another size on
+another processor. The evidence is measured on Linux x64. Elsewhere `check-editor-evidence-origin.mjs`
+compares the built files instead and refuses evidence that was measured on the wrong kind of machine.
+
 **Dependencies before the install step.** The shared install is visible from the start of a job that
 installs. A step that uses a dependency before `npm ci` passes here and fails on GitHub.
 

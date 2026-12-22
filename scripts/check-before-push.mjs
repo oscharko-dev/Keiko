@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
 const WORKFLOWS = ".github/workflows";
@@ -64,11 +65,19 @@ export function workflowChecks(files) {
   return [...new Set(found.map((command) => command.trim().replaceAll('"', "")))];
 }
 
+const GITHUB_MACHINE = process.platform === "linux" && process.arch === "x64";
+
+/** The command that answers a check here: another one where the processor changes the answer. */
+function commandHere(command, onGithubMachine) {
+  if (onGithubMachine) return command;
+  return X64_ONLY_COMMANDS.find((entry) => entry.command === command)?.run ?? command;
+}
+
 /** Splits the checks into those that run now and those left out, with their reason. */
-export function plan(checks) {
+export function plan(checks, onGithubMachine = GITHUB_MACHINE) {
   const leftOut = [];
   const run = [];
-  for (const command of checks) {
+  for (const command of checks.map((check) => commandHere(check, onGithubMachine))) {
     if (PREPARATION.includes(command)) continue;
     const entry = LEFT_OUT.find((candidate) => candidate.command.test(command));
     if (entry === undefined) run.push(command);
@@ -163,12 +172,12 @@ export async function main(argv) {
   if (gitText("status", "--porcelain") !== before) {
     failed.push("the checks regenerated files: review and commit them (git status)");
   }
-  console.log(
-    failed.length === 0
-      ? "\nQuick checks passed. Lint, tests and browsers were not run."
-      : `\nRED:\n${failed.map((entry) => `  ${entry}`).join("\n")}`,
-  );
-  return failed.length === 0 ? 0 : 1;
+  if (failed.length === 0) {
+    console.log("\nQuick checks passed. Lint, tests and browsers were not run.");
+    return 0;
+  }
+  console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
+  return 1;
 }
 
 if (isMainModule(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

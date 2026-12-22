@@ -168,7 +168,7 @@ class Job {
   }
 
   async runStandIn(step) {
-    const standIn = this.spec.standIns?.[step.id];
+    const standIn = step.standIn ?? this.spec.standIns?.[step.id];
     if (standIn === undefined) return;
     const label = `${standIn.name} (stands in for "${step.label}")`;
     const env = { KEIKO_NEW_CODE_BASE_REF: this.spec.contexts.github.event.pull_request.base.sha };
