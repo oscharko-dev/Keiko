@@ -1,7 +1,7 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import type { ReactElement } from "react";
+import { createRef, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
@@ -149,6 +149,34 @@ describe("CodingWorkbenchQuestions", () => {
 
       expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
       expect(result.answer).not.toHaveBeenCalled();
+    });
+
+    it("leaves focus with an editor the person moved to while the answer was sent", async () => {
+      const user = userEvent.setup();
+      let accept: (accepted: boolean) => void = () => undefined;
+      const answer = vi.fn(() => new Promise<boolean>((resolve) => (accept = resolve)));
+      const frame = createRef<HTMLHeadingElement>();
+      render(
+        <>
+          <div role="textbox" aria-label="Code" tabIndex={0} />
+          <section data-state="running">
+            <h2 ref={frame} tabIndex={-1}>
+              Activity
+            </h2>
+            <CodingWorkbenchQuestionsSurface
+              variant="inline"
+              result={hookResult({ questions: [{ id: "que_1", questions: [first] }], answer })}
+              restoreFocusRef={frame}
+            />
+          </section>
+        </>,
+      );
+      await user.click(screen.getByRole("button", { name: /Proceed/u }));
+      act(() => screen.getByRole("textbox", { name: "Code" }).focus());
+      await act(async () => accept(true));
+
+      expect(answer).toHaveBeenCalledOnce();
+      expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
     });
 
     it("takes focus from the empty composer, so a digit answers", async () => {
