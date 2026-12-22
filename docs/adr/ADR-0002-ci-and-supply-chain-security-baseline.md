@@ -114,8 +114,9 @@ Resolved action SHAs (pinned at decision time, 2026-05-28):
   `914e7df21a07ef503a81201c76d2b11c789d3fca`, binary SHA-256
   `8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8` (linux_amd64)
 
-Note: Dependabot (`dependabot.yml`, already committed) will open PRs to update these SHAs when new
-versions are released. Each such PR will trigger the `Verify pinned action SHAs` job, which confirms
+Note: since 2026-12-22 Dependabot (`dependabot.yml`) opens PRs for security updates only, and
+raises none for actions pinned to a commit SHA. New versions of these actions arrive in a monthly PR of our own ([CONTRIBUTING.md](../../CONTRIBUTING.md),
+"Dependency updates"). Each such PR will trigger the `Verify pinned action SHAs` job, which confirms
 the updated references are still full SHAs.
 
 ## Decision
@@ -182,7 +183,7 @@ This avoids introducing an unpinnable `uses:` reference.
 - Every required branch-protection status check is produced with byte-for-byte correct names; PRs can
   merge as soon as checks pass. (The count has grown since this record was written — CONTRIBUTING.md
   is authoritative for the current list.)
-- SHA-pinned actions eliminate the mutable-tag attack vector in CI. Dependabot will surface updates as
+- SHA-pinned actions eliminate the mutable-tag attack vector in CI. Updates arrive as
   reviewable PRs rather than silent in-place changes.
 - `Verify pinned action SHAs` is a self-enforcing gate: if a developer adds a new action with a mutable
   tag, the job fails immediately on their PR, before any code runs with that action.

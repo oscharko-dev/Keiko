@@ -103,6 +103,7 @@ import {
   CLIENT_EDITOR_LINE_ENDING_SOURCES,
   CLIENT_GROUNDING_MUTATION_SURFACES,
   CLIENT_VOICE_DIALOGUE_FAILURE_STAGES,
+  CLIENT_GIT_CLIENT_OPERATION_KINDS,
   CLIENT_GIT_CLIENT_OPERATION_FAILURE_OUTCOMES,
   CLIENT_SESSION_REPAIR_ROUTINE_OUTCOMES,
   isClientBindingIngestRequest,
@@ -536,14 +537,7 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: [
-        "repository-clone",
-        "repository-register",
-        "checkout-selection",
-        "status-read",
-        "branches-read",
-        "summary-read",
-      ],
+      values: CLIENT_GIT_CLIENT_OPERATION_KINDS,
     },
     // Routine outcomes never reach this failure line. Repository failures retain both the
     // lifecycle settlement and this structured diagnostic with frames and cause evidence.
@@ -1150,6 +1144,40 @@ const CLIENT_SESSION_REPAIR_FAILED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// PR #3625 review: a manual retry's attempt, minted client-side the moment Retry is clicked so its
+// settlement — `client.git-operation.settled` below, or `client.diagnostic` on a genuine failure —
+// can carry the SAME correlation id even when a newer automatic read supersedes it before it
+// settles. Without this line, a superseded retry left no trace that the operator ever retried.
+const CLIENT_GIT_OPERATION_ATTEMPTED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "client.git-operation.attempted",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "client-diagnostics-routes.logClientGitOperationAttempted",
+  fields: {
+    operation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [
+        "status-read",
+        "branches-read",
+        "summary-read",
+        "remotes-read",
+        "repository-clone",
+        "repository-register",
+      ],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "start",
+  analyzerProjection: "timeline",
+  failureClasses: ["client-git-operation"],
+  proofIds: ["client.git-operation.attempted.line"],
+  releaseImpact: "patch",
+});
+
 // PR #3625 review: a git-client operation settling as ROUTINE evidence — an add-repository result
 // discarded after it actually succeeded, or a manual retry that recovered or was superseded by a
 // newer read — reaches this lifecycle-appropriate operation instead of the failure-shaped
@@ -1168,14 +1196,7 @@ const CLIENT_GIT_OPERATION_SETTLED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: [
-        "repository-clone",
-        "repository-register",
-        "checkout-selection",
-        "status-read",
-        "branches-read",
-        "summary-read",
-      ],
+      values: CLIENT_GIT_CLIENT_OPERATION_KINDS,
     },
     outcome: {
       type: "string",
@@ -1196,67 +1217,6 @@ const CLIENT_GIT_OPERATION_SETTLED_OPERATION = defineActivityLogOperation({
   analyzerProjection: "timeline",
   failureClasses: ["client-git-operation"],
   proofIds: ["client.git-operation.settled.line"],
-  releaseImpact: "patch",
-});
-
-// PR #3625 review: a manual retry's attempt, minted client-side the moment Retry is clicked so its
-// settlement — `client.git-operation.settled` above, or `client.diagnostic` on a genuine failure —
-// can carry the SAME correlation id even when a newer automatic read supersedes it before it
-// settles. Without this line, a superseded retry left no trace that the operator ever retried.
-const CLIENT_GIT_OPERATION_ATTEMPTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "client.git-operation.attempted",
-  category: "diagnostic",
-  owner: "keiko-server",
-  emitter: "client-diagnostics-routes.logClientGitOperationAttempted",
-  fields: {
-    operation: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: [
-        "status-read",
-        "branches-read",
-        "summary-read",
-        "repository-clone",
-        "repository-register",
-      ],
-    },
-  },
-  causal: "correlation",
-  lifecycle: "start",
-  analyzerProjection: "timeline",
-  failureClasses: ["client-git-operation"],
-  proofIds: ["client.git-operation.attempted.line"],
-  releaseImpact: "patch",
-});
-
-// PR #3678 review: the chat's Knowledge Pod picker offered no usable pod. The availability counts
-// used to ride only the free-text message, which ingest reduces to a digest, so the log could not
-// tell a missing bound pod from one still indexing. One line per distinct picture, counts only.
-const CLIENT_KNOWLEDGE_CATALOG_UNAVAILABLE_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "client.knowledge-catalog.unavailable",
-  category: "diagnostic",
-  owner: "keiko-server",
-  emitter: "client-diagnostics-routes.logClientKnowledgeCatalog",
-  fields: {
-    podCount: { type: "integer", dataClass: "count", required: true },
-    readyPodCount: { type: "integer", dataClass: "count", required: true },
-    setCount: { type: "integer", dataClass: "count", required: true },
-    boundCount: { type: "integer", dataClass: "count", required: true },
-    missingCount: { type: "integer", dataClass: "count", required: true },
-    notReadyCount: { type: "integer", dataClass: "count", required: true },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
-  },
-  causal: "correlation",
-  lifecycle: "state",
-  analyzerProjection: "timeline",
-  failureClasses: ["client-knowledge-catalog"],
-  proofIds: ["client.knowledge-catalog.unavailable.line"],
   releaseImpact: "patch",
 });
 
@@ -2385,6 +2345,34 @@ function projectClientStageContext(
   if (request.voiceDialogueStage !== undefined)
     extra.voiceDialogueStage = request.voiceDialogueStage;
 }
+
+// PR #3678 review: the chat's Knowledge Pod picker offered no usable pod. The availability counts
+// used to ride only the free-text message, which ingest reduces to a digest, so the log could not
+// tell a missing bound pod from one still indexing. One line per distinct picture, counts only.
+const CLIENT_KNOWLEDGE_CATALOG_UNAVAILABLE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "client.knowledge-catalog.unavailable",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "client-diagnostics-routes.logClientKnowledgeCatalog",
+  fields: {
+    podCount: { type: "integer", dataClass: "count", required: true },
+    readyPodCount: { type: "integer", dataClass: "count", required: true },
+    setCount: { type: "integer", dataClass: "count", required: true },
+    boundCount: { type: "integer", dataClass: "count", required: true },
+    missingCount: { type: "integer", dataClass: "count", required: true },
+    notReadyCount: { type: "integer", dataClass: "count", required: true },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["client-knowledge-catalog"],
+  proofIds: ["client.knowledge-catalog.unavailable.line"],
+  releaseImpact: "patch",
+});
 
 function logClientKnowledgeCatalog(
   request: ClientDiagnosticIngestRequest,

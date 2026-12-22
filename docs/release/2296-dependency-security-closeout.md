@@ -649,6 +649,12 @@ and the Coding Workbench (ADR-0181), so it is qualified on its own rather than i
 group. It carries no security fix. No Dependabot ignore is added, so the next group proposes it
 again.
 
+### 2026-12-22 — CodeQL action security release (PR #4952)
+
+`github/codeql-action` moves to v4.39.7 (`init` and `analyze` together), the release with the fix for
+GHSA-r4rr-x8p7-qv2x that the 1.5.18 bundle left inside its cooldown. The tag resolves to the pinned
+commit `536ab0cf`.
+
 ## GitHub Actions baseline
 
 Every action is pinned to a full 40-character commit SHA with a version comment. All 12 external
@@ -669,7 +675,7 @@ guaranteed version-mismatch failure.
 | `actions/create-github-app-token`  | v3.4.0  | f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc | current     |
 | `actions/setup-dotnet`             | v6.1.0  | 0f4a354dd5547a28c70b7853dbd95d5b67886e73 | current     |
 | `actions/dependency-review-action` | v5.0.1  | bbc44d14a204704ccc493733616cd1e93a0321ec | current     |
-| `github/codeql-action`             | v4.39.6 | 819595899d1cfe1cc8699600736abce75d59edb3 | current     |
+| `github/codeql-action`             | v4.39.7 | 536ab0cf61cdc964bbc218ac93b5274e7c297b2c | current     |
 | `google/osv-scanner-action`        | v2.7.1  | 32d3cd482bdadfb38b186c0ad1b031902d55d932 | current     |
 | `zizmorcore/zizmor-action`         | v0.9.2  | 1b4550e929643b8b26a62303c6bd64814271a4f1 | current     |
 

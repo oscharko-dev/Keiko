@@ -99,6 +99,18 @@ describe("Keiko's own data folders (#4847)", () => {
     }
   });
 
+  it("does not seed a launch alias that holds runtime state even when its target can be chosen", () => {
+    const { root, install, project, state } = layout();
+    const alias = join(root, "launch");
+    symlinkSync(install, alias, "junction");
+    expect(holdsKeikoDataFolder(alias)).toBe(true);
+    expect(holdsKeikoDataFolder(alias, [join(install, "planned")])).toBe(true);
+    expect(holdsKeikoDataFolder(install, [join(alias, ".keiko")])).toBe(true);
+    expect(holdsKeikoDataFolder(alias, [project])).toBe(false);
+    expect(holdsKeikoDataFolder("relative", [state])).toBe(false);
+    expect(pathDenialCause(alias)).toBeUndefined();
+  });
+
   it("keeps a repository usable that holds a package started with its own `.keiko`", () => {
     const { root } = layout();
     const repository = join(root, "monorepo");

@@ -62,6 +62,7 @@ import {
 import { FilesRootBar } from "./FilesRootBar";
 import { SupportReportButton } from "../../SupportReportButton";
 import { correlationIdOf } from "@/lib/client-error-summary";
+import { isGitReadTimeout } from "@/lib/http";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
 import { useFilesNavigation } from "./useFilesNavigation";
@@ -224,12 +225,14 @@ function directoryReadState(
 }
 
 interface GitStatusState {
+  readonly timedOut?: boolean;
   readonly loading: boolean;
   readonly status: GitRepositoryStatusResponse | null;
   readonly error: string | null;
 }
 
 interface GitDiffState {
+  readonly retry?: { readonly gitPath: string; readonly timedOut: boolean } | undefined;
   readonly path: string;
   readonly loading: boolean;
   readonly response: GitRepositoryDiffResponse | null;
@@ -269,23 +272,62 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
     pending.current = controller;
     setDiff({ path, loading: true, response: null, error: null });
 
-    const settle = (response: GitRepositoryDiffResponse | null, error: string | null): void => {
+    const settle = (response: GitRepositoryDiffResponse | null, error: unknown): void => {
       if (pending.current !== controller) {
         reportFilesScopeDecision(correlationId, { decision: "request-superseded" });
         return;
       }
       pending.current = null;
-      setDiff({ path, loading: false, response, error });
+      // An unavailable answer carries an empty diff, which must not read as "nothing changed".
+      const failed = response?.available !== true;
+      setDiff({
+        path,
+        loading: false,
+        response: failed ? null : response,
+        error: response === null && !isGitReadTimeout(error) ? errorMessage(error, t) : null,
+        retry: failed ? { gitPath, timedOut: isGitReadTimeout(response ?? error) } : undefined,
+      });
     };
 
     void fetchGitDiff({ root, path: gitPath }, { correlationId, signal: controller.signal }).then(
       (response) => settle(response, null),
-      (error: unknown) => settle(null, errorMessage(error, t)),
+      (error: unknown) => settle(null, error),
     );
     return true;
   };
 
   return { diff, open, close };
+}
+
+// A failed diff says so and can be read again; it never passes for an empty one.
+function GitDiffFailureNotice({
+  state,
+  onRetry,
+}: {
+  readonly state: GitDiffState;
+  readonly onRetry: (gitPath: string) => void;
+}): ReactNode {
+  const t = useTranslate();
+  const tGit = useFilesWidgetTranslate();
+  const { error, retry } = state;
+  if (retry === undefined) return null;
+  return (
+    <>
+      {error === null ? null : (
+        <div className="fpv-state fpv-error" role="alert">
+          <span>{error}</span>
+        </div>
+      )}
+      <div className="fpv-state">
+        {error === null ? (
+          <output>{tGit(retry.timedOut ? "git.diff.timedOut" : "git.diff.unavailable")}</output>
+        ) : null}
+        <button type="button" className="files-retry" onClick={() => onRetry(retry.gitPath)}>
+          {t("gitDelivery.action.retry")}
+        </button>
+      </div>
+    </>
+  );
 }
 
 interface GitDirectoryAggregate {
@@ -590,8 +632,17 @@ function handleMenuNavKey(container: HTMLElement, event: ReactKeyboardEvent): vo
   if (next !== undefined) items[next]?.focus();
 }
 
-function gitStatusSummary(state: GitStatusState, t: I18nTranslate): string | null {
+function isFailedGitStatus(status: GitStatusState["status"]): boolean {
+  return status?.available === false && (status.reason === "git-error" || isGitReadTimeout(status));
+}
+
+function gitStatusSummary(
+  state: GitStatusState,
+  t: I18nTranslate,
+  tGit: FilesWidgetTranslate,
+): string | null {
   if (state.loading && state.status === null) return t("filesWidget.gitStatus.loading");
+  if (state.timedOut) return tGit("git.status.timedOut");
   if (state.error !== null) return t("filesWidget.gitStatus.unavailable");
   const status = state.status;
   if (status === null) return null;
@@ -1335,13 +1386,23 @@ export function FilesWidget({
     let cancelled = false;
     setGitStatusState((current) => ({
       loading: true,
-      status: previousRoot === gitStatusTargetRoot ? current.status : null,
+      // A refresh keeps the last answer on screen, but never a failed one: that would show
+      // "unavailable" while Keiko is reading again.
+      status:
+        previousRoot === gitStatusTargetRoot && !isFailedGitStatus(current.status)
+          ? current.status
+          : null,
       error: null,
     }));
     void readSharedGitStatus(gitStatusTargetRoot)
       .then((status) => {
         if (!cancelled) {
-          setGitStatusState({ loading: false, status, error: null });
+          setGitStatusState({
+            loading: false,
+            status,
+            error: null,
+            timedOut: isGitReadTimeout(status),
+          });
         }
       })
       .catch((error: unknown) => {
@@ -1349,6 +1410,7 @@ export function FilesWidget({
           setGitStatusState({
             loading: false,
             status: null,
+            timedOut: isGitReadTimeout(error),
             error: errorMessage(error, t),
           });
         }
@@ -1916,7 +1978,7 @@ export function FilesWidget({
       ]),
     );
   }, [currentDirectoryPath, gitChanges]);
-  const gitSummary = gitStatusSummary(gitStatusState, t);
+  const gitSummary = gitStatusSummary(gitStatusState, t, tGit);
   const gitDeliveryRoot = deliveryRoot(gitStatusState);
   const canOpenGitDelivery = deliveryAvailable(onOpenGitDelivery, gitStatusState, gitDeliveryRoot);
   const activeTreePath = visibleFilePath(selectedPath, activeFilePath);
@@ -2487,11 +2549,10 @@ export function FilesWidget({
             {t("filesWidget.diff.loading")}
           </output>
         ) : null}
-        {state.error !== null ? (
-          <div className="fpv-state fpv-error" role="alert">
-            <span>{state.error}</span>
-          </div>
-        ) : null}
+        <GitDiffFailureNotice
+          state={state}
+          onRetry={(gitPath) => openGitDiff(state.path, gitPath)}
+        />
         {state.response?.truncated === true ? (
           <div className="fpv-banner">
             {t("filesWidget.diff.truncated", {
@@ -2551,6 +2612,32 @@ export function FilesWidget({
       />
     ) : null;
 
+  const renderMutationButtons = (): ReactNode => {
+    if (!mutationsEnabled) return null;
+    return (
+      <>
+        <button
+          className="files-refresh"
+          type="button"
+          onClick={() => startNewEntry("new-file", currentDirectoryPath)}
+          title={t("filesWidget.newFile")}
+          aria-label={t("filesWidget.newFile")}
+        >
+          <FileGlyphIcon size={13} />
+        </button>
+        <button
+          className="files-refresh"
+          type="button"
+          onClick={() => startNewEntry("new-folder", currentDirectoryPath)}
+          title={t("filesWidget.newFolder")}
+          aria-label={t("filesWidget.newFolder")}
+        >
+          <FolderIcon size={13} />
+        </button>
+      </>
+    );
+  };
+
   const renderRootBar = (): ReactNode => (
     <FilesRootBar
       showNavigation={presentation === "directory"}
@@ -2566,7 +2653,18 @@ export function FilesWidget({
       onOpen={openRoot}
       onUp={goUp}
       onRoot={() => goToDirectory(null)}
-    />
+    >
+      {renderMutationButtons()}
+      <button
+        className="files-refresh"
+        type="button"
+        onClick={refreshCurrentDirectory}
+        title={t("filesWidget.refresh")}
+        aria-label={t("filesWidget.refresh")}
+      >
+        <ResetIcon size={13} />
+      </button>
+    </FilesRootBar>
   );
 
   const renderGitSummary = (): ReactNode => {
@@ -2597,6 +2695,11 @@ export function FilesWidget({
         >
           {gitSummary ?? "\u00a0"}
         </span>
+        {gitStatusState.timedOut ? (
+          <button type="button" className="files-retry" onClick={invalidateGitStatus}>
+            {t("gitDelivery.action.retry")}
+          </button>
+        ) : null}
         {canOpenGitDelivery ? (
           <button
             className="files-root-up"
@@ -2610,34 +2713,6 @@ export function FilesWidget({
           </button>
         ) : null}
       </output>
-    );
-  };
-
-  const renderMutationButtons = (): ReactNode => {
-    if (!mutationsEnabled) return null;
-    return (
-      <>
-        <button
-          className="files-refresh"
-          style={{ right: 62 }}
-          type="button"
-          onClick={() => startNewEntry("new-file", currentDirectoryPath)}
-          title={t("filesWidget.newFile")}
-          aria-label={t("filesWidget.newFile")}
-        >
-          <FileGlyphIcon size={13} />
-        </button>
-        <button
-          className="files-refresh"
-          style={{ right: 34 }}
-          type="button"
-          onClick={() => startNewEntry("new-folder", currentDirectoryPath)}
-          title={t("filesWidget.newFolder")}
-          aria-label={t("filesWidget.newFolder")}
-        >
-          <FolderIcon size={13} />
-        </button>
-      </>
     );
   };
 
@@ -2865,16 +2940,6 @@ export function FilesWidget({
           {tGit("git.decorationsIncomplete", { count: gitStatusState.status.maxChanges })}
         </output>
       ) : null}
-      <button
-        className="files-refresh"
-        type="button"
-        onClick={refreshCurrentDirectory}
-        title={t("filesWidget.refresh")}
-        aria-label={t("filesWidget.refresh")}
-      >
-        <ResetIcon size={13} />
-      </button>
-      {renderMutationButtons()}
       {(presentation !== "project" || expanded.has("")) &&
       hasUnreadableVisibleLink(currentDirectoryPath ?? "") ? (
         <span id={unreadableReasonId} className={presentationStyles.cmpScreenReaderOnly}>

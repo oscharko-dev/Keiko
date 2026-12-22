@@ -1803,12 +1803,6 @@
     },
     {
       "path": "packages/keiko-sandbox/src/runtime.ts",
-      "owner": "runNamespace",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-sandbox/src/runtime.ts",
       "owner": "sendBridgeOpen",
       "kind": "unregistered-catch",
       "count": 1
