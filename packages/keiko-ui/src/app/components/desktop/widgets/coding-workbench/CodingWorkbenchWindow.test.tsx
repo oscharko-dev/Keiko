@@ -8234,6 +8234,62 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       }
     });
 
+    it.each(["Refresh models", "Check browser session again", "Check tool calling"])(
+      "returns keyboard focus to the same Workbench draft when %s goes away",
+      async (name) => {
+        const user = userEvent.setup();
+        const checkingTools = name === "Check tool calling";
+        publishCatalog([checkingTools ? UNCONFIRMED : MODEL_A]);
+        const liveActions = actions();
+        const ready = liveState({ selectedModelId: MODEL_A.id, pairing: "paired" });
+        const failed = {
+          ...ready,
+          canStart: false,
+          pairing:
+            name === "Check browser session again" ? ("failed" as const) : ("paired" as const),
+          source:
+            name === "Refresh models"
+              ? {
+                  status: "error" as const,
+                  value: null,
+                  error: { code: "NETWORK_ERROR", message: "unavailable", retryable: true },
+                }
+              : checkingTools
+                ? unconfirmedSource()
+                : ready.source,
+        };
+        runtimeHookMock.mockReturnValue({ state: failed, actions: liveActions });
+        function workbenches(): ReactElement {
+          return (
+            <>
+              <WorkbenchSlotProvider slot={0}>
+                <CodingWorkbenchWindow selectedRoot="/repo" />
+              </WorkbenchSlotProvider>
+              <section aria-label="Target Workbench">
+                <WorkbenchSlotProvider slot={1}>
+                  <CodingWorkbenchWindow selectedRoot="/repo" />
+                </WorkbenchSlotProvider>
+              </section>
+            </>
+          );
+        }
+        const view = render(workbenches());
+        const target = within(screen.getByRole("region", { name: "Target Workbench" }));
+        const draft = target.getByRole("textbox", { name: "Task instructions" });
+        fireEvent.change(draft, { target: { value: "Keep this draft" } });
+        const action = target.getByRole("button", { name });
+        action.focus();
+        await user.keyboard("{Enter}");
+        publishCatalog([MODEL_A]);
+        runtimeHookMock.mockReturnValue({ state: ready, actions: liveActions });
+        view.rerender(workbenches());
+        expect(target.queryByRole("button", { name })).toBeNull();
+        expect(draft).toHaveFocus();
+        expect(draft).toHaveValue("Keep this draft");
+        expect(liveActions.start).not.toHaveBeenCalled();
+      },
+    );
+
     it("refreshes the failed model source after pairing without sending the draft", async () => {
       const source = {
         status: "error" as const,
@@ -10031,7 +10087,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     expect(within(dialog).getByText("Build")).toBeVisible();
     expect(
       within(dialog).getByText(
-        "You can edit files. Checks require a protected runner. Plan and shell commands are unavailable.",
+        "The agent can edit files when the selected mode allows it. Checks require a protected runner. Plan and shell commands are unavailable.",
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();

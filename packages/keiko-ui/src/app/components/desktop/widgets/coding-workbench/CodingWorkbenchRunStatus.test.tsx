@@ -845,7 +845,7 @@ it("names Windows process tracking without promising the macOS sandbox", async (
   const notice = screen.getByTestId("coding-runtime-process-guard");
   expect(screen.getAllByRole("status")).toContain(notice);
   expect(notice).toHaveTextContent(
-    "The optional Windows process supervisor is unavailable. Keiko tracks processes for cleanup. Some checks may be unavailable.",
+    "The Windows process supervisor is unavailable. Runs or checks without it use your account’s file permissions and network access. Keiko tracks processes when Windows allows it.",
   );
   expect(notice).not.toHaveTextContent(/macOS|Seatbelt/u);
   expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
@@ -862,8 +862,9 @@ it("presents the macOS sandbox fallback as a calm run-scoped status", async () =
   const notice = screen.getByTestId("coding-runtime-process-guard");
   expect(screen.getAllByRole("status")).toContain(notice);
   expect(notice).toHaveTextContent(
-    "Process protection is unavailable. The macOS sandbox confines this run. Endpoint Security cannot verify when the run's processes end.",
+    "The macOS sandbox confines this run. Keiko cannot independently verify when its processes stop. No action is needed.",
   );
+  expect(notice).not.toHaveTextContent(/Endpoint Security|Windows/u);
   expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
   rerender(
     <CodingWorkbenchRunStatus

@@ -2,7 +2,7 @@ import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 
 const EDITS_BLOCKED =
-  "Keiko hat den Lauf beendet. Wenn eine Änderung nicht vollständig rückgängig gemacht wurde, prüfe den Arbeitsbereich vor jedem neuen Versuch. Änderungen können mehrmals hintereinander abgelehnt werden, wenn keine Coding Workbench für diesen Arbeitsbereich verbunden ist, der Zugriff fehlt oder eine Richtlinie den Pfad schützt. Behebe die Ursache und starte die Aufgabe erneut.";
+  "Keiko hat diesen Lauf beendet, weil sich eine Änderung nicht sicher anwenden ließ. Wenn eine Änderung nicht vollständig rückgängig gemacht wurde, prüfe den Arbeitsbereich vor jedem neuen Versuch. Änderungen können mehrmals hintereinander abgelehnt werden, wenn keine Coding Workbench für diesen Arbeitsbereich verbunden ist, der Zugriff fehlt oder eine Richtlinie den Pfad schützt. Behebe die Ursache und starte die Aufgabe erneut.";
 
 export const DE_CODING_WORKBENCH_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
@@ -394,7 +394,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile": "Tool-Profil",
   "codingWorkbench.info.toolProfile.native": "Native OpenCode-Tools",
   "codingWorkbench.info.toolProfile.mapped":
-    "Du kannst Dateien ändern. Prüfungen brauchen eine geschützte Umgebung. Planen und Shell-Befehle sind nicht verfügbar.",
+    "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt. Prüfungen brauchen eine geschützte Umgebung. Planen und Shell-Befehle sind nicht verfügbar.",
   "codingWorkbench.info.modelReadiness": "Modellbereitschaft",
   "codingWorkbench.info.modelReadiness.verified": "Geprüft",
   "codingWorkbench.info.modelReadiness.partial": "Teilweise geprüft",
@@ -1586,9 +1586,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.readiness": "Bereitschaftsdetails",
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
   "codingWorkbench.runStatus.windowsProcessTracking":
-    "Der optionale Windows-Prozesswächter ist nicht verfügbar. Keiko erfasst die Prozesse, um sie am Ende zu beenden. Einige Prüfungen sind möglicherweise nicht verfügbar.",
+    "Der Windows-Prozesswächter ist nicht verfügbar. Ohne ihn gelten für Läufe oder Prüfungen die Datei- und Netzwerkrechte deines Kontos. Keiko erfasst Prozesse, soweit Windows es erlaubt.",
   "codingWorkbench.runStatus.processGuardUnavailable":
-    "Prozessschutz ist nicht verfügbar. Die macOS-Sandbox grenzt diesen Lauf ein. Endpoint Security kann das Prozessende für diesen Lauf nicht bestätigen.",
+    "Die macOS-Sandbox grenzt diesen Lauf ein. Keiko kann das Ende der Prozesse nicht unabhängig bestätigen. Du musst nichts tun.",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "Das Modell hat geantwortet, ohne Werkzeuge zu nutzen. Es wurden keine Dateien geändert und keine Befehle ausgeführt.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":
@@ -1911,7 +1911,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.verification.not-run":
     "Die Verifizierung ist nicht vollständig gelaufen: Ein Schritt wurde übersprungen, abgelehnt oder abgebrochen. Das ist keine fehlgeschlagene Prüfung.",
   "codingWorkbench.activity.verification.isolation-unavailable":
-    "Keiko konnte keine geschützte Umgebung starten. Für diese Prüfung kann Keiko den integrierten Schutz von macOS und Windows nutzen. Die Anwendungssteuerung von Windows kann das Hilfsprogramm blockieren. Vorhandene Änderungen bleiben erhalten. Wenn erlaubt, starte Docker oder Podman und versuche es erneut.",
+    "Keiko konnte für diese Prüfung keine geschützte Umgebung starten. Vorhandene Änderungen bleiben erhalten. Wenn erlaubt, starte Docker oder Podman und versuche es erneut oder führe die Prüfung selbst aus.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko konnte die Abhängigkeiten des Projekts nicht installieren, deshalb lief keine Prüfung. Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
   "codingWorkbench.activity.git.prepared":

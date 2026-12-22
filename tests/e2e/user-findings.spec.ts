@@ -403,7 +403,7 @@ async function renewInOpenWorkbench(
       url.searchParams.get("modelId") === CHAT_MODEL_ID
     );
   });
-  await check.click();
+  await check.press("Enter");
   expect(await (await rechecked).json()).toMatchObject({
     status: "available",
     verification: "verified",
@@ -411,6 +411,7 @@ async function renewInOpenWorkbench(
   expect(probes.count).toBe(initial + 1);
   expect(await proofTime(page.request)).toBe(after);
   await expect(check).toBeHidden();
+  await expect(draft).toBeFocused();
   await expect(draft).toHaveValue("Read the test file.");
   await expect(start).toBeEnabled();
   const submitted = page.waitForRequest(

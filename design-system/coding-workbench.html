@@ -296,23 +296,25 @@
           When the macOS process guard is unavailable, the run status shows a quiet information icon
           and the notice
           <b>
-            Process protection is unavailable. The macOS sandbox confines this run. Endpoint
-            Security cannot verify when the run's processes end.
+            The macOS sandbox confines this run. Keiko cannot independently verify when its
+            processes stop. No action is needed.
           </b>
           When Windows uses process tracking, the same icon shows
           <b>
-            The optional Windows process supervisor is unavailable. Keiko tracks processes for
-            cleanup. Some checks may be unavailable.
+            The Windows process supervisor is unavailable. Runs or checks without it use your
+            account’s file permissions and network access. Keiko tracks processes when Windows
+            allows it.
           </b>
           The notice follows the displayed run and waits while a new Start is pending. The run
           retains its own progress and Stop control.
         </p>
         <p>
           When the runtime offers Build alone, the information panel names the agent and explains
-          the available tools above Details. It states that checks require a protected runner. The
-          composer only shows an agent switch when there is a choice. On a native run the Plan
-          description explains the task and the selected permissions. The switch leaves those
-          permissions unchanged.
+          the available tools above Details. The agent can edit files when the selected mode allows
+          it. Checks require a protected runner. The composer only shows an agent switch when there
+          is a choice. On Windows, Plan lets the agent inspect the project. Build permits file
+          changes and shell commands within the selected mode. On macOS the Plan description
+          explains the task and the selected permissions. Switching agents keeps those permissions.
         </p>
         <figure class="wb-run" aria-label="Specimen of a coding run transcript">
           <div class="wb-you"><small>You</small>Durations under 10 s should show one decimal.</div>
@@ -673,15 +675,88 @@
           interactive tool details until the workspace opens.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
-          When a connected Workbench cannot read its model source or catalog, Refresh models
-          appears beside the error. It rereads availability and keeps the draft for the person to
-          start. Reconnecting the browser checks each open Workbench's run status again. A failed
+          When a connected Workbench cannot read its model source or catalog, Refresh models appears
+          beside the error. It rereads availability and keeps the draft for the person to start.
+          Reconnecting the browser checks each open Workbench's run status again. A failed
           run-status read offers Retry status check in the affected window. It reads the current run
           again without sending the task or repeating a Stop request. A recovery Retry needs a
           current run status. Check tool calling shows progress for an explicit check and keeps the
           draft. If Keiko cannot fully undo an edit, the first failure stops the run and asks the
-          person to review the workspace before continuing.
+          person to review the workspace before continuing. The message explains that Keiko could
+          not safely apply an edit. A check that could not start keeps its own status. Say that
+          edits are preserved and offer a manual check if permitted. Name an operating system only
+          when the run identifies it.
         </p>
+        <figure class="wb-run" aria-label="Browser session check and keyboard focus">
+          <figcaption>
+            <b>Browser session check failed</b>. After the automatic checks end, show one quiet
+            status and a button. In this example the check stays unavailable. Try the button with
+            Enter or Space to return to the draft.
+          </figcaption>
+          <div class="wb-wait" style="flex-wrap: wrap">
+            <output>Keiko could not check this browser session.</output>
+            <button type="button" class="c-btn c-btn--sm" id="wb-check-session">
+              Check browser session again
+            </button>
+          </div>
+          <label for="wb-check-draft">Task instructions</label>
+          <textarea id="wb-check-draft" class="c-field c-field--area">
+Review the parser tests.</textarea>
+          <div class="wb-wait" style="flex-wrap: wrap">
+            <button type="button" class="c-btn" id="wb-start-example" aria-disabled="true">
+              Start coding run
+            </button>
+            <output id="wb-start-reason" hidden>Keiko could not check this browser session.</output>
+          </div>
+        </figure>
+        <script>
+          document.getElementById("wb-check-session").addEventListener("click", () => {
+            document.getElementById("wb-check-draft").focus();
+          });
+          document.getElementById("wb-start-example").addEventListener("click", (event) => {
+            document.getElementById("wb-start-reason").hidden = false;
+            event.currentTarget.setAttribute("aria-describedby", "wb-start-reason");
+          });
+        </script>
+        <div class="wb-rules" style="margin-top: var(--space-5)">
+          <div class="card">
+            <h3>While Start is unavailable</h3>
+            <ul>
+              <li>
+                Keep Start keyboard reachable. When the person tries to send, explain the reason
+                beside the composer and connect it with <code>aria-describedby</code>. Say “still
+                checking” only for a pending read, such as “Keiko is still checking the current run
+                state.”
+              </li>
+              <li>
+                When a read fails, name the failed check and its retry action. If the browser is
+                unpaired, tell the person to open Keiko through the launcher.
+              </li>
+              <li>
+                A missing model or workspace gets a setup hint. A model gateway that cannot be
+                reached points to Settings &gt; Models.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Once the cause is known</h3>
+            <ul>
+              <li>
+                Name the workspace condition or the operation holding it. A run waiting for input
+                says “The current Coding run waits for your decision. Answer its request first.”
+              </li>
+              <li>
+                For an interrupted run, name the action that releases it. “The last Coding run was
+                interrupted. Choose ‘Acknowledge recovery’ first.”
+              </li>
+              <li>
+                Refresh models, Check browser session again and Check tool calling return focus to
+                this window’s draft before the control disappears. Keep the text and never send it
+                automatically.
+              </li>
+            </ul>
+          </div>
+        </div>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           Retry names the mode it requests and shows the previous run's retained connector choices,
           including Jira administration. Start a new task to choose other access. If Keiko cannot

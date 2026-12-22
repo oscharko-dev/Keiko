@@ -40,7 +40,7 @@ import {
   CodingTaskTranscript,
 } from "./CodingTaskSessionBar";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
-import { CodingWorkbenchToolCheck } from "./CodingWorkbenchToolCheck";
+import { CodingWorkbenchToolCheck, useReadinessFocus } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
 import {
   FreshSessionJump,
@@ -2292,10 +2292,16 @@ interface WorkbenchContentProps {
 
 function PairingRecovery(): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const returnFocus = useReadinessFocus();
   return (
     <div className={styles.cmpStreamNotice}>
       <output>{t("codingWorkbench.composer.blocked.pairingFailed")}</output>
-      <button className={styles.button} type="button" onClick={requestCodingAppSessionReinspection}>
+      <button
+        className={styles.button}
+        type="button"
+        onClickCapture={returnFocus}
+        onClick={requestCodingAppSessionReinspection}
+      >
         {t("codingWorkbench.pairing.recheck")}
       </button>
     </div>
@@ -2310,6 +2316,7 @@ function WorkbenchAlert({
   readonly columns: Pick<WorkbenchContentProps, "state" | "actions" | "retryHandoffRunStatus">;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const returnFocus = useReadinessFocus();
   if (message === null) return null;
   const { state, actions, retryHandoffRunStatus } = columns;
   const report = workbenchFailureReport(visibleAlertFailure(state));
@@ -2323,6 +2330,7 @@ function WorkbenchAlert({
           <button
             className={styles.button}
             type="button"
+            onClickCapture={retryRun ? undefined : returnFocus}
             onClick={(): void => {
               if (retryRun) void actions.refreshRun();
               else void actions.refreshSource();

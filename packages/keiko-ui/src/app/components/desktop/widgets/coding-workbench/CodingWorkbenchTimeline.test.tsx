@@ -472,8 +472,8 @@ describe("CodingWorkbenchTimeline", () => {
     );
     // #4878: a protected check can be refused at launch even with intact helper files.
     expect(noIsolation).toHaveTextContent("Keiko could not start a protected environment");
-    expect(noIsolation).toHaveTextContent("the protection built into macOS and Windows");
-    expect(noIsolation).toHaveTextContent("Windows application control can block the helper");
+    expect(noIsolation).not.toHaveTextContent(/macOS|Windows|application control/iu);
+    expect(noIsolation).toHaveTextContent("run the check yourself");
     expect(noIsolation).toHaveTextContent("Any edits are preserved");
     expect(noIsolation).toHaveTextContent("If permitted, start Docker or Podman and try again");
     expect(noIsolation).not.toHaveTextContent(/reinstall|the change is kept/iu);
@@ -1142,11 +1142,11 @@ describe("CodingWorkbenchTimeline", () => {
       expect(text("succeeded")).toContain("bestanden");
       expect(text("isolation-unavailable")).toContain("Hier nicht möglich");
       const isolated = text("isolation-unavailable");
-      expect(isolated).toContain("Keiko konnte keine geschützte Umgebung starten");
-      expect(isolated).toContain("den integrierten Schutz von macOS und Windows");
       expect(isolated).toContain(
-        "Anwendungssteuerung von Windows kann das Hilfsprogramm blockieren",
+        "Keiko konnte für diese Prüfung keine geschützte Umgebung starten",
       );
+      expect(isolated).not.toMatch(/Windows|macOS/u);
+      expect(isolated).toContain("führe die Prüfung selbst aus");
       expect(isolated).toContain("Vorhandene Änderungen bleiben erhalten");
       expect(isolated).toContain("Wenn erlaubt, starte Docker oder Podman");
       expect(isolated).not.toMatch(/neu installieren|Deine Änderung bleibt erhalten/iu);

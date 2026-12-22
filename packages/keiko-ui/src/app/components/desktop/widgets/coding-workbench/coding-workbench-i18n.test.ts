@@ -461,6 +461,33 @@ describe("Coding Workbench translations", () => {
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
   });
 
+  it("explains who can edit, why editing stopped and what to do when a check cannot run", () => {
+    const edits = "codingWorkbench.event.failure.edits-blocked";
+    expect(translateCodingWorkbench("en", edits)).toMatch(
+      /^Keiko stopped this run because it could not safely apply an edit\./u,
+    );
+    expect(translateCodingWorkbench("de", edits)).toMatch(
+      /^Keiko hat diesen Lauf beendet, weil sich eine Änderung nicht sicher anwenden ließ\./u,
+    );
+    const tools = "codingWorkbench.info.toolProfile.mapped";
+    expect(translateCodingWorkbench("en", tools)).toContain(
+      "The agent can edit files when the selected mode allows it.",
+    );
+    expect(translateCodingWorkbench("de", tools)).toContain(
+      "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt.",
+    );
+    const guard = "codingWorkbench.runStatus.processGuardUnavailable";
+    expect(translateCodingWorkbench("en", guard)).toContain("No action is needed.");
+    expect(translateCodingWorkbench("de", guard)).toContain("Du musst nichts tun.");
+    const check = "codingWorkbench.activity.verification.isolation-unavailable";
+    expect(translateCodingWorkbench("en", check)).toContain("run the check yourself");
+    expect(translateCodingWorkbench("de", check)).toContain("führe die Prüfung selbst aus");
+    for (const locale of ["en", "de"] as const) {
+      expect(translateCodingWorkbench(locale, check)).not.toMatch(/Windows|macOS/iu);
+      expect(translateCodingWorkbench(locale, guard)).not.toMatch(/Endpoint Security/iu);
+    }
+  });
+
   it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {
     const key = "codingWorkbench.event.failure.edits-blocked";
     const en = translateCodingWorkbench("en", key);

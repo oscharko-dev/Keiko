@@ -1,7 +1,7 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 
 const EDITS_BLOCKED =
-  "Keiko stopped the run. If a rollback was incomplete, review the workspace before trying again. Edits may be refused several times in a row when no Coding Workbench is connected for this workspace, access was lost or a policy protects the path. Fix the cause before you start the task again.";
+  "Keiko stopped this run because it could not safely apply an edit. If a rollback was incomplete, review the workspace before trying again. Edits may be refused several times in a row when no Coding Workbench is connected for this workspace, access was lost or a policy protects the path. Fix the cause before you start the task again.";
 
 export const EN_CODING_WORKBENCH_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
@@ -366,7 +366,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile": "Tool profile",
   "codingWorkbench.info.toolProfile.native": "OpenCode native tools",
   "codingWorkbench.info.toolProfile.mapped":
-    "You can edit files. Checks require a protected runner. Plan and shell commands are unavailable.",
+    "The agent can edit files when the selected mode allows it. Checks require a protected runner. Plan and shell commands are unavailable.",
   "codingWorkbench.info.modelReadiness": "Model readiness",
   "codingWorkbench.info.modelReadiness.verified": "Verified",
   "codingWorkbench.info.modelReadiness.partial": "Partly verified",
@@ -1536,9 +1536,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.readiness": "Readiness details",
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
   "codingWorkbench.runStatus.windowsProcessTracking":
-    "The optional Windows process supervisor is unavailable. Keiko tracks processes for cleanup. Some checks may be unavailable.",
+    "The Windows process supervisor is unavailable. Runs or checks without it use your account’s file permissions and network access. Keiko tracks processes when Windows allows it.",
   "codingWorkbench.runStatus.processGuardUnavailable":
-    "Process protection is unavailable. The macOS sandbox confines this run. Endpoint Security cannot verify when the run's processes end.",
+    "The macOS sandbox confines this run. Keiko cannot independently verify when its processes stop. No action is needed.",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "The model answered without using any tools. No files were changed and no commands were run.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":
@@ -1846,7 +1846,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.verification.not-run":
     "Verification did not run to completion: a step was skipped, denied or cancelled. That is not a failing check.",
   "codingWorkbench.activity.verification.isolation-unavailable":
-    "Keiko could not start a protected environment for this check. Keiko can use the protection built into macOS and Windows. Windows application control can block the helper. Any edits are preserved. If permitted, start Docker or Podman and try again.",
+    "Keiko could not start a protected environment for this check. Any edits are preserved. If permitted, start Docker or Podman and try again, or run the check yourself.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko could not install the project's dependencies, so no check ran. Review the project's dependency settings and resolve the installation issue before verifying again.",
   "codingWorkbench.activity.git.prepared": "Prepared here; no further decision is needed.",
