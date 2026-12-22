@@ -39,8 +39,21 @@ describe("the oldest macOS our native files start on", () => {
 
   it.each(["arm64", "x64"])("holds for the %s launcher", (nodeArchitecture) => {
     const target = { nodeArchitecture, platformTarget: `macos-${nodeArchitecture}` };
+    const args = macLauncherCompileArgs(target, "out");
 
-    expect(macLauncherCompileArgs(target, "out")).toContain(MACOS_MINIMUM_VERSION_FLAG);
+    expect(args).toContain(MACOS_MINIMUM_VERSION_FLAG);
+    expect(args).toContain("-Werror=unguarded-availability-new");
+  });
+
+  it("holds for the pull request's compile of the native sources", () => {
+    const script = readFileSync(join(scripts, "check-macos-native-quality.sh"), "utf8");
+    const flagSets = script
+      .split("\n")
+      .filter((line) => /^(?:\w+_)?(?:common|flags)=\(/u.test(line));
+
+    expect(script).toContain(`minimum="${MACOS_MINIMUM_VERSION_FLAG}"`);
+    expect(flagSets).toHaveLength(4);
+    expect(flagSets.filter((line) => !line.includes('"$minimum"'))).toEqual([]);
   });
 
   it("leaves no script that calls a macOS compiler without it", () => {

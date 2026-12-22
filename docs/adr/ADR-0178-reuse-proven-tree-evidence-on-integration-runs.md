@@ -220,7 +220,7 @@ tree and the `reused-required-checks` job served the old rule and are gone.
 
 `release.yml` runs two qualifications that a pull-request workflow already runs with the same
 committed command on the same tree: the staged customer-shape Workbench journey
-(`coding-workbench-customer-shape.yml`, check `Qualify staged Coding Workbench on macOS 15`) and
+(`coding-workbench-customer-shape.yml`, check `Qualify staged Coding Workbench on macOS 26`) and
 the macOS native boundary (`macos-native-boundary.yml`). Both need a hosted macOS arm64 runner, which
 GitHub could not assign for three 1.5.17 publish attempts. The `authorize` job asks
 `scripts/lib/release-tree-proof.mjs` whether the pull-request head that carries the tag's tree has a

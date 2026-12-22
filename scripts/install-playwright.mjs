@@ -21,9 +21,14 @@ const ATTEMPT_SECONDS = 240;
 const KILL_AFTER_SECONDS = 30;
 const TIMED_OUT = new Set([124, 137]);
 
+// `timeout` ends a run it had to kill with SIGKILL through that signal, not through an exit code.
+export function exitStatusOf({ signal, status }) {
+  return signal === "SIGKILL" ? 137 : (status ?? 1);
+}
+
 function runInherited(command, args, input) {
   const stdin = input === undefined ? "inherit" : "pipe";
-  return spawnSync(command, args, { input, stdio: [stdin, "inherit", "inherit"] }).status;
+  return exitStatusOf(spawnSync(command, args, { input, stdio: [stdin, "inherit", "inherit"] }));
 }
 
 export function mirrorsOf(text) {
@@ -38,9 +43,15 @@ function sources(context) {
   return mirrorsOf(context.read(context.mirrorFile, "utf8")).join(", ");
 }
 
-// A stopped or failed attempt may leave dpkg half done, and the runner's mirror is not asked again.
+function bounded({ attemptSeconds, killAfterSeconds }) {
+  return ["timeout", `--kill-after=${String(killAfterSeconds)}`, String(attemptSeconds)];
+}
+
+// A stopped or failed attempt may leave a child that still holds the package lock, and dpkg half
+// done. The runner's mirror is not asked again.
 function prepareRetry(context) {
-  context.run("sudo", ["timeout", String(context.attemptSeconds), "dpkg", "--configure", "-a"]);
+  context.run("sudo", ["pkill", "-KILL", "-x", "apt-get|dpkg"]);
+  context.run("sudo", [...bounded(context), "dpkg", "--configure", "-a"]);
   if (!context.exists(context.mirrorFile)) return;
   context.run("sudo", ["tee", context.mirrorFile], `${context.fallbackMirror}\n`);
 }
@@ -49,9 +60,7 @@ function attempt(context, number) {
   context.log(`install-playwright: apt attempt ${String(number)}/2 from ${sources(context)}`);
   const started = context.now();
   const status = context.run("sudo", [
-    "timeout",
-    `--kill-after=${String(context.killAfterSeconds)}`,
-    String(context.attemptSeconds),
+    ...bounded(context),
     context.node,
     context.playwright,
     "install-deps",

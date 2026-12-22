@@ -2116,7 +2116,8 @@ jobs:
       - name: Generate the updater UI evidence from the PR candidate
         id: updater-ui-evidence-capture
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
-        timeout-minutes: 10
+        # Room for both bounded apt attempts of the browser install and the capture itself.
+        timeout-minutes: 25
         run: |
           npm ci --ignore-scripts
           node scripts/install-playwright.mjs chromium

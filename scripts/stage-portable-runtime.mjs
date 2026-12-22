@@ -2213,6 +2213,8 @@ export function macLauncherCompileArgs(target, destination) {
     "-Os",
     "-Wall",
     "-Wextra",
+    // An API newer than the deployment target must stop the build, not fail on an older macOS.
+    "-Werror=unguarded-availability-new",
     MACOS_MINIMUM_VERSION_FLAG,
     "-arch",
     macCompilerArch(target),

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   executeInstallPlaywrightCli,
+  exitStatusOf,
   installPlaywright,
   mirrorsOf,
 } from "../install-playwright.mjs";
@@ -75,8 +76,36 @@ describe("installing a Playwright browser in a hosted job", () => {
       args: ["tee", "/etc/apt/apt-mirrors.txt"],
       input: "https://archive.ubuntu.com/ubuntu/\n",
     });
-    const order = run.calls.map((call) => call.args.find((arg) => /tee|dpkg|install/u.test(arg)));
-    expect(order).toEqual(["install-deps", "dpkg", "tee", "install-deps", "install"]);
+    const order = run.calls.map((call) =>
+      call.args.find((arg) => /^(?:pkill|tee|dpkg|install(?:-deps)?)$/u.test(arg)),
+    );
+    expect(order).toEqual(["install-deps", "pkill", "dpkg", "tee", "install-deps", "install"]);
+  });
+
+  it("kills what still holds the package lock and bounds the repair", () => {
+    const run = host({ statuses: [137, 0] });
+
+    installPlaywright("firefox", run.options);
+
+    expect(run.calls[1].args).toEqual(["pkill", "-KILL", "-x", "apt-get|dpkg"]);
+    expect(run.calls[2].args).toEqual([
+      "timeout",
+      "--kill-after=30",
+      "240",
+      "dpkg",
+      "--configure",
+      "-a",
+    ]);
+  });
+
+  it.each([
+    [{ status: 0, signal: null }, 0],
+    [{ status: 100, signal: null }, 100],
+    [{ status: null, signal: "SIGKILL" }, 137],
+    [{ status: null, signal: "SIGTERM" }, 1],
+    [{ status: null, signal: null }, 1],
+  ])("reads the exit status of %o", (result, status) => {
+    expect(exitStatusOf(result)).toBe(status);
   });
 
   it("is red when both sources fail, and installs no browser", () => {
@@ -135,11 +164,12 @@ describe("installing a Playwright browser in a hosted job", () => {
   });
 });
 
+function workflowText(name) {
+  return readFileSync(join(import.meta.dirname, "../../.github/workflows", name), "utf8");
+}
+
 describe("the browser jobs of the pull-request workflow", () => {
-  const workflow = readFileSync(
-    join(import.meta.dirname, "../../.github/workflows/ci.yml"),
-    "utf8",
-  );
+  const workflow = workflowText("ci.yml");
 
   it("install their browsers through this script only", () => {
     expect(workflow).not.toContain("playwright install");
@@ -150,5 +180,12 @@ describe("the browser jobs of the pull-request workflow", () => {
     const steps = workflow.match(/timeout-minutes: 15\n +run: node scripts\/install-playwright/gu);
 
     expect(steps).toHaveLength(3);
+  });
+});
+
+describe("the browser jobs on Linux outside the pull request", () => {
+  it.each(["e2e-extended.yml", "test-stability.yml"])("%s uses the script too", (name) => {
+    expect(workflowText(name)).not.toMatch(/playwright(?:\/cli\.js)? install/u);
+    expect(workflowText(name)).toContain("node scripts/install-playwright.mjs chromium");
   });
 });
