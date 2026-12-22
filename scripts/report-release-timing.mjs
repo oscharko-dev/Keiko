@@ -45,8 +45,9 @@ function requireOwnPublish(runNpm, spec, startedAt) {
   const result = runNpm(["view", name, "time", "--json", "--prefer-online"]);
   if (result?.status !== 0) throw new Error("npm did not say when the version was published");
   const publishedAt = Date.parse(JSON.parse(String(result.stdout))?.[version]);
-  if (!(publishedAt >= Date.parse(startedAt)))
-    throw new Error("the version was not published by this attempt");
+  const published = publishedAt >= Date.parse(startedAt);
+  // An unreadable time compares as false and counts as not published here.
+  if (!published) throw new Error("the version was not published by this attempt");
 }
 
 /** Returns the report line; `now` is the moment npm was seen to serve the version. */
