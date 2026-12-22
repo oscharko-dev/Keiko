@@ -4,6 +4,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CUSTOMER_SHAPE_MODEL } from "../../lib/customer-shape-litellm-twin.mjs";
+import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import {
   addCodingProject,
@@ -37,7 +38,6 @@ import {
 const FIRST_TASK_MS = 240_000;
 const CODING_TASK_MS = 360_000;
 const SETTLE_MS = 30_000;
-const TERMINAL = new Set(["succeeded", "failed", "cancelled", "recovery-required"]);
 const NO_TOOL = { next: () => undefined };
 
 /** One line per start: time, program, and `started`, or `ended` when the stand-in left on its own. */
@@ -126,12 +126,13 @@ function toldToPerson(snapshot) {
 
 async function finish(session, runId, budgetMs, { watched = session, approve = "all" } = {}) {
   const finished = await watchRun(watched, runId, approve, budgetMs);
-  if (TERMINAL.has(finished?.state)) return { state: finished.state, told: toldToPerson(finished) };
+  if (TERMINAL_STATES.includes(finished?.state))
+    return { state: finished.state, told: toldToPerson(finished) };
   // It was stopped at the end of its budget. The next phase needs a free window, so wait for that.
   let seen;
   const settled = async () => {
     seen = await observeRun(session, runId);
-    return TERMINAL.has(seen.state);
+    return TERMINAL_STATES.includes(seen.state);
   };
   await until(settled, SETTLE_MS, "the stopped run did not end").catch(() => undefined);
   return { state: "no-end", told: toldToPerson(seen) };
@@ -176,6 +177,12 @@ async function codingTask(context, session, way) {
   }
 }
 
+/** Without an answer nobody was asked, or the run ended before; that proves no refusal. */
+export function refusedApprovalDefect(answer) {
+  if (answer === undefined) return "refused-approval-not-measured";
+  return answer.status === "completed" ? "ran-after-a-refused-approval" : undefined;
+}
+
 /** In Ask for approval a person says no to the project's tests; they must not run then. */
 async function refusedApproval(context, session) {
   const repository = await prepareWay(context, session, { name: "refused-approval" });
@@ -185,8 +192,7 @@ async function refusedApproval(context, session) {
     await startWorkbench(session, repository, "Run the tests.", CUSTOMER_SHAPE_MODEL, ASK_FIRST),
   );
   const { told } = await finish(session, runId, FIRST_TASK_MS, { approve: "none" });
-  const ran = plan.answer?.status === "completed";
-  return { told, defect: ran ? "ran-after-a-refused-approval" : undefined };
+  return { told, defect: refusedApprovalDefect(plan.answer) };
 }
 
 async function search(context, session) {

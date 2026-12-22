@@ -4,6 +4,7 @@ import { searchDefect, searchPlan } from "../testing/release-lab/customer-coding
 import {
   attemptsIn,
   countByProgram,
+  refusedApprovalDefect,
   replacedVerdict,
   runtimeChains,
 } from "../testing/release-lab/customer-replaced-programs.mjs";
@@ -65,6 +66,12 @@ describe("programs that protection software replaces", () => {
     expect(replacedVerdict({ ...all, later: { ...done, state: "no-end" } })).toBe(
       "later-task-no-end",
     );
+  });
+
+  it("needs an answer to tell that a refused approval was kept", () => {
+    expect(refusedApprovalDefect(undefined)).toBe("refused-approval-not-measured");
+    expect(refusedApprovalDefect({ status: "denied" })).toBeUndefined();
+    expect(refusedApprovalDefect({ status: "completed" })).toBe("ran-after-a-refused-approval");
   });
 
   it("takes an empty search for a text that is there as a defect", () => {
