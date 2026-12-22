@@ -1598,10 +1598,17 @@ describe("parallel Coding Workbench slots", () => {
         expect(recovery).toMatchObject({ runId: RETIRED_LOCAL_RUN, state: "recovery-required" });
         if (!recovery?.runId) throw new Error("Missing retired recovery");
         const prior = requireRunOperations(first, recovery.runId);
+        const confirmation = { requestId: RETIRED_LOCAL_RUN, acknowledged: true };
+        // A Windows warning is confirmed only by a request that names the revision that showed it.
+        if (missingWindowsIdentity) {
+          await expect(
+            prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, confirmation),
+          ).resolves.toMatchObject({ ok: false, slotHold });
+        }
         await expect(
           prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
-            requestId: RETIRED_LOCAL_RUN,
-            acknowledged: true,
+            ...confirmation,
+            expectedRevision: recovery.revision,
           }),
         ).resolves.toMatchObject({ ok: true });
         expect(first.hasLiveCodingRun?.()).toBe(false);
