@@ -341,6 +341,51 @@ for (const mode of MODES) {
     await trigger.click({ trial: true });
     await draft.fill("");
   });
+  // The dock returns to its end when the browser moved it, never when a person did.
+  test(`the dock stays where a person scrolled it while its status changes ${mode.locale}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: mode.width, height: mode.height });
+    await page.addInitScript((locale) => {
+      localStorage.setItem("keiko.locale", locale);
+    }, mode.locale);
+    await installRepositoryCatalog(page);
+    await refuseLostSessionReads(page, WORKBENCH_SESSION_READS);
+    await page.route("**/api/coding-workbench/app-session/browser", (route) =>
+      route.fulfill({ json: { state: "unavailable" } }),
+    );
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: mode.connect, exact: true })).toBeVisible();
+    const pairing = await holdLostSessionInventory(page);
+    try {
+      await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
+      const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
+      const trigger = region.getByRole("combobox", { name: mode.choose });
+      await expect(
+        region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
+      ).toBeVisible();
+      await pairing.held;
+      const draft = region.getByRole("textbox", { name: mode.draft });
+      await draft.fill(Array.from({ length: 12 }, (_, line) => `Line ${String(line)}`).join("\n"));
+      await expect.poll(() => trigger.evaluate(distanceFromScrollEnd)).toBeLessThanOrEqual(1);
+      await framePainted(page);
+      // The draft's own text moves first; what is left of the wheel moves the dock.
+      await draft.hover({ position: { x: 40, y: 10 } });
+      await expect
+        .poll(async () => {
+          await page.mouse.wheel(0, -200);
+          return trigger.evaluate(distanceFromScrollEnd);
+        })
+        .toBeGreaterThan(10);
+      pairing.release();
+      await expect(region.getByTestId("coding-runtime-announcement")).toContainText(mode.attention);
+      await framePainted(page);
+      expect(await trigger.evaluate(distanceFromScrollEnd)).toBeGreaterThan(10);
+      await draft.fill("");
+    } finally {
+      pairing.release();
+    }
+  });
   // The draft lives on the server and outlives a test, so each case states its own. Twelve lines fill
   // the narrow dock, where a longer status line has no room left to grow upward.
   for (const { timing, draftLines } of [

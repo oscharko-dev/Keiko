@@ -6,13 +6,18 @@ function atEnd(region: HTMLElement): boolean {
 
 // A smooth scroll answers a key or a wheel step within this time.
 const GESTURE_MS = 500;
-const SCROLL_KEYS = new Set(["Tab", "PageUp", "PageDown", "Home", "End"]);
-const CARET_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+const CONTROLS =
+  'button, a, input, select, summary, label, [role="button"], [role="combobox"], [role="option"]';
 
-/** Whether a key can scroll the dock. An arrow does so through the draft's caret; elsewhere it is a control's. */
-function scrollsByKey(event: KeyboardEvent): boolean {
-  if (SCROLL_KEYS.has(event.key)) return true;
-  return CARET_KEYS.has(event.key) && event.target instanceof HTMLTextAreaElement;
+/**
+ * Whether a key moves the region up. An arrow moves the draft's caret out of view; on a control it
+ * opens or walks a list instead, and a key the composer used for its own list moves nothing.
+ */
+function scrollsUpByKey(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented) return false;
+  if (event.key === "PageUp" || event.key === "Home") return true;
+  const caret = event.key === "ArrowUp" || event.key === "ArrowLeft";
+  return caret && event.target instanceof HTMLTextAreaElement;
 }
 
 interface Watch {
@@ -28,7 +33,8 @@ interface Watch {
 function watchContent(region: HTMLElement): Watch {
   let frame: number | undefined;
   const observer = new MutationObserver(() => {
-    frame ??= requestAnimationFrame(() => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
       frame = undefined;
     });
   });
@@ -42,23 +48,16 @@ function watchContent(region: HTMLElement): Watch {
     explains: () => frame !== undefined,
     stop: (): void => {
       observer.disconnect();
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (frame !== undefined) return;
     },
   };
 }
 
-/** Notes a person's own means to scroll the region: wheel, touch, keys, its scrollbar, a text selection. */
-function watchGestures(region: HTMLElement): Watch {
-  let until = 0;
+/** Whether a press on the scrollbar or on text, which can become a selection, is still held. */
+function watchPress(region: HTMLElement, signal: AbortSignal): () => boolean {
   let held = false;
-  const step = (event: Event): void => {
-    until = event.timeStamp + GESTURE_MS;
-  };
-  const key = (event: KeyboardEvent): void => {
-    if (scrollsByKey(event)) step(event);
-  };
   const press = (event: Event): void => {
-    held = event.target === region || event.target instanceof HTMLTextAreaElement;
+    held = event.target instanceof Element && event.target.closest(CONTROLS) === null;
   };
   // Not every browser reports that a scrollbar was let go; the next free move of the pointer tells.
   const move = (event: PointerEvent): void => {
@@ -67,17 +66,57 @@ function watchGestures(region: HTMLElement): Watch {
   const release = (): void => {
     held = false;
   };
-  const listening = new AbortController();
-  const { signal } = listening;
-  region.addEventListener("wheel", step, { passive: true, signal });
-  region.addEventListener("touchmove", step, { passive: true, signal });
-  region.addEventListener("keydown", key, { signal });
   region.addEventListener("pointerdown", press, { signal });
   window.addEventListener("pointermove", move, { passive: true, signal });
   window.addEventListener("pointerup", release, { signal });
   window.addEventListener("pointercancel", release, { signal });
+  return () => held;
+}
+
+/**
+ * Notes a person's own means to move the region up: wheel, touch, keys, its scrollbar, a text
+ * selection. A click ends the note: whoever used a control did not scroll with that gesture.
+ */
+function watchGestures(region: HTMLElement): Watch {
+  let until = 0;
+  let finger = 0;
+  let tabbed = Number.NEGATIVE_INFINITY;
+  const step = (event: Event): void => {
+    until = event.timeStamp + GESTURE_MS;
+  };
+  const wheel = (event: WheelEvent): void => {
+    if (event.deltaY < 0) step(event);
+  };
+  // Content follows the finger: moving it down brings the dock's upper part into view.
+  const touch = (event: TouchEvent): void => {
+    const y = event.touches[0]?.clientY ?? finger;
+    if (event.type === "touchmove" && y > finger) step(event);
+    finger = y;
+  };
+  // On the window, so that the composer has had the key first and Tab may come from outside.
+  const key = (event: KeyboardEvent): void => {
+    if (event.key === "Tab") tabbed = event.timeStamp;
+    else if (event.target instanceof Node && region.contains(event.target) && scrollsUpByKey(event))
+      step(event);
+  };
+  const focus = (event: Event): void => {
+    if (event.timeStamp - tabbed <= GESTURE_MS) step(event);
+  };
+  const use = (): void => {
+    until = 0;
+    tabbed = Number.NEGATIVE_INFINITY;
+  };
+  const listening = new AbortController();
+  const { signal } = listening;
+  const held = watchPress(region, signal);
+  region.addEventListener("wheel", wheel, { passive: true, signal });
+  region.addEventListener("touchstart", touch, { passive: true, signal });
+  region.addEventListener("touchmove", touch, { passive: true, signal });
+  region.addEventListener("focusin", focus, { signal });
+  region.addEventListener("click", use, { signal });
+  window.addEventListener("keydown", key, { signal });
   return {
-    explains: (scroll) => held || scroll.timeStamp <= until,
+    explains: (scroll) => held() || scroll.timeStamp <= until,
     stop: (): void => {
       listening.abort();
     },
