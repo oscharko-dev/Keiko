@@ -360,10 +360,14 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     state("flood");
     const lane = linuxLane();
     await lane.prepare(PREPARE);
-    const running = lane.execute(jobOf([]), new Writable({ write: (_c, _e, done) => done() }));
+    const log = new Writable({ write: (_chunk, _encoding, done) => done() });
+    const running = lane.execute(jobOf([]), log);
     const [client] = [...lane.clients.keys()];
     client[name].destroy(new Error("read failed"));
     await expect(running).rejects.toThrow("read failed");
+    // The other stream still flows. Nothing of it may reach the log once the caller ends it.
+    await expect(finished(log.end())).resolves.toBeUndefined();
+    expect(client[name === "stdout" ? "stderr" : "stdout"].listenerCount("data")).toBe(0);
     await lane.dispose();
   });
 
@@ -374,8 +378,13 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     const [client] = [...lane.clients.keys()];
     client.stdout.destroy(new Error("read failed"));
     await expect(answer).rejects.toThrow("read failed");
-    client.kill("SIGKILL");
+    expect(client.killed).toBe(true);
     await lane.dispose();
+  });
+
+  it("fails the preparation when its log cannot be written", async () => {
+    mkdirSync(join(root, "prepare.log"));
+    await expect(linuxLane().prepare(PREPARE)).rejects.toThrow("EISDIR");
   });
 
   it("cleans up out of reach of a second Ctrl-C", async () => {

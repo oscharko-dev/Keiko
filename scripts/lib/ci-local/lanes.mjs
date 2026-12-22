@@ -7,6 +7,7 @@
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   constants,
   copyFileSync,
@@ -80,7 +81,8 @@ function runLogged(command, args, { log, input, started, ...options }) {
     // Output that can no longer be read would leave a log that looks complete.
     const breakOff = (error) => {
       child.kill("SIGTERM");
-      for (const stream of output) stream.resume();
+      // The caller closes the log next; what still arrives must not be written behind its end.
+      for (const stream of output) stream.unpipe(log).resume();
       reject(error);
     };
     for (const stream of output) {
@@ -109,7 +111,10 @@ async function capture(command, args, { started, ...options } = {}) {
   const chunks = [];
   child.stdout.on("data", (chunk) => chunks.push(chunk));
   const code = await new Promise((resolveExit, reject) => {
-    child.stdout.on("error", reject);
+    child.stdout.on("error", (error) => {
+      child.kill("SIGKILL");
+      reject(error);
+    });
     child.once("error", reject);
     child.once("close", resolveExit);
   });
@@ -276,6 +281,7 @@ export class LinuxLane {
   async prepare({ origin, manifests, sha }) {
     this.manifests = manifests;
     const log = createWriteStream(join(this.directory, "prepare.log"));
+    await once(log, "open");
     const recipe = readFileSync(RUNNER_FILE);
     const runner = `keiko-ci-runner:${digest(recipe)}`;
     if (!(await this.exists(runner))) {
