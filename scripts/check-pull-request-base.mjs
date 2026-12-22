@@ -8,9 +8,10 @@
 // or the pull request goes back to the base CI measured last.
 //
 // GitHub files a CI run under its commit and branch and names neither the pull request that started
-// it nor its base. ci.yml therefore writes both into its run name, and the newest CI run of this pull
-// request on this head must name the base the pull request has now. Comparing times instead would
-// trust a run that GitHub created after a base change for a push from before it.
+// it nor its base. ci.yml therefore writes both into its run name. The newest CI run of this pull request
+// on this head must name the base the pull request has now, and so must the one that started last,
+// when somebody re-ran an older one. Comparing with the time of the base change instead would trust a
+// run that GitHub created after that change for a push from before it.
 //
 // An event that starts CI itself cannot find its run yet, so the base it names must be the current
 // one. A re-run keeps its old event and is judged by the recorded runs. An unreadable answer fails
@@ -44,25 +45,32 @@ function currentBase(runGh, repository, number) {
   return ref;
 }
 
-/** The base that the newest CI run of this pull request on this head measured. */
-function measuredBase(runGh, repository, number, sha) {
+/** The CI runs of this pull request on this head, with the base each one measured. */
+function ownRuns(runGh, repository, number, sha) {
   const path = `repos/${repository}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=pull_request&per_page=${String(PAGE_SIZE)}`;
   const runs = readFound(runGh, path, "the CI runs of this head")?.workflow_runs;
   if (!Array.isArray(runs)) throw new Error("the CI run answer is not a list");
   if (runs.length >= PAGE_SIZE) throw new Error("this head has too many CI runs to judge");
-  // By the start of the latest attempt: a re-run of an older run is the last measurement.
   const own = runs
     .map((run) => ({
+      order: run?.run_number,
       started: Date.parse(String(run?.run_started_at)),
       ...RUN_NAME.exec(String(run?.display_title))?.groups,
     }))
     .filter((run) => run.number === String(number));
-  if (own.some((run) => Number.isNaN(run.started)))
-    throw new Error("a CI run carries no usable start");
-  const last = Math.max(...own.map((run) => run.started));
-  const bases = new Set(own.filter((run) => run.started === last).map((run) => run.base));
-  if (bases.size > 1) throw new Error("two CI runs with different bases started together");
-  return [...bases][0];
+  if (own.some((run) => !Number.isSafeInteger(run.order) || Number.isNaN(run.started)))
+    throw new Error("a CI run carries no usable number or start");
+  return own;
+}
+
+/**
+ * The bases that count as measured last. The newest run started every other workflow that judges the
+ * merge candidate as well; a re-run of an older one replaces the CI results alone. So both must agree.
+ */
+function measuredBases(runs) {
+  const newest = Math.max(...runs.map((run) => run.order));
+  const last = Math.max(...runs.map((run) => run.started));
+  return runs.filter((run) => run.order === newest || run.started === last).map((run) => run.base);
 }
 
 function identityOf(event, repository) {
@@ -83,12 +91,13 @@ export function staleBaseProblem({ event, repository, rerun, runGh }) {
   const current = currentBase(runGh, repository, number);
   const measured =
     CI_STARTS.has(event.action) && !rerun
-      ? event.pull_request.base?.ref
-      : measuredBase(runGh, repository, number, sha);
-  if (measured === current) return undefined;
-  return measured === undefined
+      ? [event.pull_request.base?.ref]
+      : measuredBases(ownRuns(runGh, repository, number, sha));
+  if (measured.length > 0 && measured.every((base) => base === current)) return undefined;
+  const other = measured.find((base) => base !== current);
+  return measured.length === 0
     ? `no CI run of this head names this pull request. If CI has only just started, re-run this check. ${MEASURE_AGAIN}`
-    : `CI measured this head against ${String(measured)}, and the base branch is ${current} now. ${MEASURE_AGAIN}`;
+    : `CI measured this head against ${String(other)}, and the base branch is ${current} now. ${MEASURE_AGAIN}`;
 }
 
 export function main({

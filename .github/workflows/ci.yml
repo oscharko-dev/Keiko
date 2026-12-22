@@ -15,7 +15,7 @@ on:
   pull_request:
     # Not `edited`: a title or a description changes no byte this matrix measures, and a run started
     # for one would replace the real verdict of the head (ADR-0178 D6). `workflow hygiene` checks
-    # the text, and refuses a base retarget until a push or a reopen starts this workflow again.
+    # the text, and refuses a base this workflow has not measured until a push or a reopen starts it.
     # Not `ready_for_review` either: a draft is measured like every pull request, so leaving the
     # draft state would only cancel or repeat the matrix on the same head (ADR-0159 D2).
     types: [opened, reopened, synchronize]

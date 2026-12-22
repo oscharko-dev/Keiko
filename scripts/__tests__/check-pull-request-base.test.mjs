@@ -35,6 +35,8 @@ function ciRuns(...runs) {
   return runs
     .map(([base, number = 7, title = "fix: a title"], index) => ({
       display_title: runName(number, base, title),
+      created_at: `2026-12-22T03:${String(10 + index)}:00Z`,
+      run_number: 100 + index,
       run_started_at: `2026-12-22T03:${String(10 + index)}:00Z`,
     }))
     .reverse();
@@ -122,26 +124,22 @@ describe("staleBaseProblem", () => {
     expect(problem(event("edited"), answers, true)).toBeUndefined();
   });
 
-  it("judges the run that started last, not the order of the answer", () => {
+  it("judges the newest run, not the order of the answer", () => {
     const runs = ciRuns(["release/2.0"], ["dev"]);
     expect(problem(event("edited"), { runs })).toBeUndefined();
     expect(problem(event("edited"), { runs: [...runs].reverse() })).toBeUndefined();
   });
 
-  it("counts a re-run of an older run as the last measurement", () => {
-    const [second, first] = ciRuns(["dev"], ["release/2.0"]);
-    const runs = [second, { ...first, run_started_at: "2026-12-22T04:00:00Z" }];
-    expect(problem(event("edited"), { runs })).toBeUndefined();
+  // A re-run replaces the CI results only. CodeQL and the dependency review keep the newest run's
+  // base, so neither base is measured completely until a push or a reopen.
+  it("accepts neither base once an older run for another base was re-run", () => {
+    const [newest, first] = ciRuns(["dev"], ["release/2.0"]);
+    const runs = [newest, { ...first, run_started_at: "2026-12-22T04:00:00Z" }];
+    expect(problem(event("edited"), { runs })).toContain("against release/2.0");
     expect(problem(event("edited"), { base: "release/2.0", runs })).toContain("against dev");
-  });
-
-  it("refuses to choose between two bases measured in the same second", () => {
-    const together = (...bases) =>
-      ciRuns(...bases).map((run) => ({ ...run, run_started_at: "2026-12-22T03:10:00Z" }));
-    expect(() => problem(event("edited"), { runs: together(["dev"], ["release/2.0"]) })).toThrow(
-      "started together",
-    );
-    expect(problem(event("edited"), { runs: together(["dev"], ["dev"]) })).toBeUndefined();
+    const same = ciRuns(["dev"], ["dev"]);
+    same[1].run_started_at = "2026-12-22T04:00:00Z";
+    expect(problem(event("edited"), { runs: same })).toBeUndefined();
   });
 
   it("counts no run of another pull request on the same head", () => {
@@ -155,6 +153,7 @@ describe("staleBaseProblem", () => {
     // Runs from before ci.yml had a run name carry the bare title of the pull request.
     const unnamed = ["fix: a title", "fix: PR 7 into dev: x", undefined].map((title) => ({
       display_title: title,
+      run_number: 100,
       run_started_at: started,
     }));
     for (const runs of [[], unnamed, ciRuns(["dev", 8])]) {
@@ -205,8 +204,13 @@ describe("staleBaseProblem", () => {
     ["more runs than one page", { runs: new Array(100).fill(ciRuns(["dev"])[0]) }, "too many"],
     [
       "an own run without a start",
-      { runs: [{ display_title: runName(7, "dev", "x") }] },
-      "no usable start",
+      { runs: [{ display_title: runName(7, "dev", "x"), run_number: 100 }] },
+      "no usable number or start",
+    ],
+    [
+      "an own run without a number",
+      { runs: [{ ...ciRuns(["dev"])[0], run_number: null }] },
+      "no usable number or start",
     ],
   ])("throws on %s", (_description, answers, message) => {
     expect(() => problem(event("edited"), answers)).toThrow(message);

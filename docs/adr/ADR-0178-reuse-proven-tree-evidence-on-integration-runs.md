@@ -195,8 +195,9 @@ less than a minute. An edit runs the whole job again, so its verdict never hides
 - `scripts/check-pull-request-base.mjs` refuses a base branch that CI has not measured. GitHub
   reports a new base as the same `edited` event, and a workflow trigger cannot tell them apart. It
   also does not say which pull request started a CI run, or against which base. `ci.yml` therefore
-  writes both into its `run-name`, and the CI run of this pull request on its head that started last, re-runs included, must name
-  the base the pull request has now. The check stays red, across later text edits too, until a push
+  writes both into its `run-name`, and the newest CI run of this pull request on its head must name
+  the base the pull request has now. So must the run that started last, if somebody re-ran an older one:
+  a re-run replaces the CI results alone, while CodeQL and the dependency review keep the base of the newest run. The check stays red, across later text edits too, until a push
   or a reopen starts such a run; when the base goes back to the one CI measured last, it is green
   again without one. The time of the base change is not compared: GitHub may create the run of a push after a
   base change that followed the push. An event that starts CI cannot find its run yet, so on the first attempt the
