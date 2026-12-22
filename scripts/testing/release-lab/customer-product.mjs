@@ -46,12 +46,19 @@ export async function setupProduct(root, profile, artifact, twin) {
   };
 }
 
-const FAILURE_FIELDS = [
-  ...["reason", "reasonCode", "errorKind", "outcome", "state", "stage", "code", "launchPhase"],
-  ...["verificationOutcome", "resultStatus"],
-];
-const CLOSED_WORD = /^[A-Za-z0-9_.-]{1,64}$/u;
+const CLOSED_WORD = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u;
 const FRAME = /^[A-Za-z0-9_@./:-]{1,200}$/u;
+const ENVELOPE = new Set(["op", "level", "component", "category", "msg", "event"]);
+
+function closedFields(line) {
+  return Object.entries({ ...line, ...line.extra }).filter(
+    ([name, value]) =>
+      typeof value === "string" &&
+      CLOSED_WORD.test(value) &&
+      !ENVELOPE.has(name) &&
+      !/(?:Id|Digest|Sha256)$/u.test(name),
+  );
+}
 
 /** The body-free warnings and errors of the case's own server; the job deletes its state. */
 function failureTimeline(lines) {
@@ -59,11 +66,11 @@ function failureTimeline(lines) {
     .filter(({ level }) => level === "warn" || level === "error")
     .slice(-40)
     .map((line) => {
-      const fields = FAILURE_FIELDS.map((name) => [name, line[name] ?? line.extra?.[name]]).filter(
-        ([, value]) => typeof value === "string" && CLOSED_WORD.test(value),
-      );
-      const frames = [line.frames ?? line.extra?.frames ?? []].flat().filter((f) => FRAME.test(f));
-      return JSON.stringify({ op: line.op, ...Object.fromEntries(fields), frames });
+      const list = (name) => [line[name] ?? line.extra?.[name] ?? []].flat();
+      const frames = list("frames").filter((frame) => FRAME.test(frame));
+      const causes = list("causeChain").filter((cause) => CLOSED_WORD.test(cause));
+      const fields = Object.fromEntries(closedFields(line));
+      return JSON.stringify({ op: line.op, ...fields, causes, frames });
     });
 }
 

@@ -18,6 +18,8 @@ $userName = 'KeikoCustomerLab'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
+# Under Program Files, where the script rules of a managed machine allow it.
+$worker = Join-Path $nodeRoot 'customer-applocker-worker.ps1'
 
 function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid, [string]$ProfilePath) {
     $escapedProfile = [regex]::Escape($ProfilePath)
@@ -43,11 +45,12 @@ function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid,
 }
 
 function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password) {
-    $worker = Join-Path $labRoot 'customer-applocker-worker.ps1'
     $latest = Get-WinEvent -LogName $eventLog -MaxEvents 1 -ErrorAction SilentlyContinue
     $after = if ($latest) { $latest.RecordId } else { 0 }
     $began = Get-Date
     $prefix = Join-Path $labRoot "results\$Case"
+    # A case that runs twice must not inherit its first answer.
+    Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
     Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix 12
     if (!(Test-Path "$prefix.ok")) {
@@ -120,10 +123,9 @@ function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [s
     $exe = (& $paths) + $temp + ($signed -f [guid]::NewGuid(), $Sid) -join ''
     $collections = $collection -f 'Exe', ($exe + $HelperRule)
     if ($WithScripts) {
-        # The lab's own script is allowed by its path; every script the account writes is refused.
+        # Every script the account writes is refused; the lab's own one is under Program Files.
         $temp = $template -f [guid]::NewGuid(), 'Windows Temp', $Sid, 'Deny', '%WINDIR%\Temp\*'
-        $lab = $template -f [guid]::NewGuid(), 'Sealed lab scripts', $Sid, 'Allow', "$labRoot\customer-applocker-worker.ps1"
-        $collections += $collection -f 'Script', (((& $paths) + $temp + $lab) -join '')
+        $collections += $collection -f 'Script', (((& $paths) + $temp) -join '')
     }
     return '<AppLockerPolicy Version="1">' + $collections + '</AppLockerPolicy>'
 }
@@ -217,7 +219,7 @@ function Install-LabPrerequisites([string]$Sid) {
         throw 'Expected an unsigned AppLocker canary'
     }
     # The administrator only provisions Node and the lab. Keiko is installed by the test user.
-    Copy-Item "$PSScriptRoot\customer-applocker-worker.ps1" $labRoot
+    Copy-Item "$PSScriptRoot\customer-applocker-worker.ps1" $worker
     $checkout = Join-Path $labRoot 'checkout'
     robocopy $env:GITHUB_WORKSPACE $checkout /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw 'Could not stage the lab checkout' }
@@ -263,7 +265,7 @@ try {
     if ($Cleanup) {
         $prefix = Join-Path $labRoot 'results\cleanup'
         $began = Get-Date
-        Invoke-AccountScript $userName $password ('"{0}" -LabRoot "{1}" -Case cleanup' -f (Join-Path $labRoot 'customer-applocker-worker.ps1'), $labRoot) $prefix 40
+        Invoke-AccountScript $userName $password ('"{0}" -LabRoot "{1}" -Case cleanup' -f $worker, $labRoot) $prefix 40
         # Kept before any verdict: a broken repetition must not cost the measured ones.
         if (Test-Path "$prefix.json") { Copy-Item "$prefix.json" -Destination $OutputPath }
         if (!(Test-Path "$prefix.ok")) {
@@ -290,6 +292,10 @@ try {
             if ($case -like '*-script-rules') {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
                 Invoke-CustomerCase 'language' $sid '' $password
+            }
+            if ($CustomerProfile -eq 'windows-daily-start') {
+                # Only explains a refused browser step; the case itself decides.
+                try { Invoke-CustomerCase 'browser' $sid '' $password } catch { Write-Host $_.Exception.Message }
             }
             if ($case -like '*-programs-allowed') {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid $allowedPrograms)

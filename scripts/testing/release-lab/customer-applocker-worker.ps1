@@ -35,6 +35,41 @@ try {
         if ($answers.Mode -ne 'ConstrainedLanguage') { throw 'PowerShell is not in Constrained Language Mode' }
         if ($answers.ConsoleWrite -or $answers.ConsoleRead) { throw 'The console calls were not refused' }
         if ([int]"0$($answers.ProcessList)" -le 0) { throw 'A process list from cmdlets alone did not answer' }
+    } elseif ($Case -eq 'browser') {
+        # Whether this machine opens a browser at all, asked without Keiko: once directly and once
+        # as a program does that hands the address over with a small environment.
+        $log = Join-Path $output 'browser.log'
+        $class = 'Registry::HKEY_CLASSES_ROOT\http\shell\open\command'
+        $choice = 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice'
+        "default command: $((Get-ItemProperty $class -ErrorAction SilentlyContinue).'(default)')" | Set-Content $log
+        "chosen program: $((Get-ItemProperty $choice -ErrorAction SilentlyContinue).ProgId)" | Add-Content $log
+        $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        foreach ($way in 'direct', 'small') {
+            $address = "http://127.0.0.1:9/keiko-lab-$way"
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = $powershell
+            $start.Arguments = "-NoProfile -NonInteractive -Command Start-Process -FilePath '$address'"
+            $start.UseShellExecute = $false
+            $start.RedirectStandardError = $true
+            if ($way -eq 'small') {
+                $kept = 'PATH', 'USERPROFILE', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LOCALAPPDATA', 'APPDATA'
+                foreach ($name in @($start.EnvironmentVariables.Keys)) {
+                    if ($name -notin $kept) { $start.EnvironmentVariables.Remove($name) }
+                }
+            }
+            $child = [System.Diagnostics.Process]::Start($start)
+            $errors = $child.StandardError.ReadToEnd()
+            $child.WaitForExit()
+            $found = ''
+            for ($attempt = 0; $attempt -lt 30 -and !$found; $attempt++) {
+                Start-Sleep -Seconds 1
+                $found = (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$address*" -and $_.ProcessId -ne $child.Id } | ForEach-Object { $_.Name }) -join ' '
+            }
+            "$way exit $($child.ExitCode) reached '$found' $errors" | Add-Content $log
+            # An open browser would take the next address without a process that shows it.
+            Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+        }
     } elseif ($Case -eq 'allowed') {
         # Windows applies a new policy with a delay, so a refused start is asked again.
         $helper = Join-Path $LabRoot 'allowed-helper.exe'

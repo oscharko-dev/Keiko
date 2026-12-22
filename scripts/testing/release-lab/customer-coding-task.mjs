@@ -120,6 +120,7 @@ export function codingTaskPlan() {
     results,
     next(result) {
       if (step > 0) results.push(outcomeOf(STEPS[step - 1].proves, result));
+      if (step > 0 && !results.at(-1).usable) reportRefusal(result);
       if (step === STEPS.length || (step > 0 && !results.at(-1).usable)) return undefined;
       const call = STEPS[step].call(result);
       step += 1;
@@ -139,6 +140,14 @@ function usableResult(proves, result, reason) {
   if (proves === "failing-test") return reason === "VERIFICATION_FAILED";
   if (proves.startsWith("read") && typeof result?.read?.digest !== "string") return false;
   return result?.status === "completed";
+}
+
+/** What the product told its model about a refused step; the project behind it is synthetic. */
+function reportRefusal(result) {
+  const text = JSON.stringify(result) ?? "no answer";
+  process.stderr.write(
+    `refused step: ${text.replaceAll(/[A-Z]:[^"]*/gu, "<path>").slice(0, 800)}\n`,
+  );
 }
 
 function outcomeOf(proves, result) {
