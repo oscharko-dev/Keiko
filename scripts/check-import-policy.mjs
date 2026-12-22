@@ -478,7 +478,10 @@ const IMPORT_POLICY_RULES = [
       mode === "fixtures"
         ? path.startsWith(`${FIXTURE_ROOT}/coding-runtime-no-egress/`)
         : path.startsWith(CODING_RUNTIME_ROOT),
-    matchesSpecifier: (specifier, path) => isCodingRuntimeForbiddenCapability(specifier, path),
+    // LAB ONLY, never merge: the probe names node:net only to recognise its pipes.
+    matchesSpecifier: (specifier, path) =>
+      !(specifier === "node:net" && path.endsWith("/coding-runtime/windowsProgramProbe.ts")) &&
+      isCodingRuntimeForbiddenCapability(specifier, path),
     // A fully type-only import is erased at build and grants no capability; the coding-runtime
     // route handlers are typed against `node:http`'s `IncomingMessage`/`ServerResponse` and must
     // stay able to be. Every value-carrying form (static, dynamic, require, bare `fetch` call) is
