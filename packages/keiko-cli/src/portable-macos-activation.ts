@@ -6,17 +6,23 @@ import { loadServer } from "./lazy-modules.js";
 import type { PortableLayout, PortableTarget } from "./portable-shared.js";
 
 const MAX_ACTIVATION_OUTPUT_BYTES = 1_024;
+// System Settings may leave activation pending. The launcher owns a short availability check,
+// while the operating system owns the approval request.
+const ACTIVATION_WAIT_MS = 8_000;
 
 /**
- * The launch-time containment decision for a macOS install.
+ * The launch-time activation result for the optional macOS process guard.
  *
- * - `active`: the runtime supervisor confirmed platform containment.
+ * - `active`: the activation manager reported that the extension is active.
  * - `waived-unsigned`: the install carries no release signature, so the Endpoint Security
  *   extension can never load — the platform itself, not the artifact, rules containment out.
  *   Launch proceeds without it and says so (ADR-0163 D9).
- * - `unavailable`: a release-signed install could not confirm containment. Launch refuses.
+ * - `guard-unavailable`: the manager cannot safely run here or activation did not succeed.
+ *   The Workbench checks confinement independently for each run.
+ * - `unavailable`: signature detection or activation-manager path validation failed.
  */
-export type MacosRuntimeActivation = "active" | "waived-unsigned" | "unavailable";
+export type MacosRuntimeActivation =
+  "active" | "waived-unsigned" | "guard-unavailable" | "unavailable";
 
 export type MacosRuntimeActivationFn = (
   layout: PortableLayout,
@@ -57,18 +63,13 @@ async function platformCarriesReleaseSignature(
 function activationManagerPath(
   layout: PortableLayout,
   verifyImmutableOwnership: (appRoot: string, manager: string) => boolean,
-): string {
+): string | undefined {
   const path = join(layout.installRoot, "Contents", "MacOS", "KeikoSystemExtensionManager");
   const entry = lstatSync(path);
-  if (
-    !entry.isFile() ||
-    entry.isSymbolicLink() ||
-    entry.nlink !== 1 ||
-    !verifyImmutableOwnership(layout.installRoot, path)
-  ) {
+  if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1) {
     throw new Error("macOS runtime activation manager is invalid");
   }
-  return path;
+  return verifyImmutableOwnership(layout.installRoot, path) ? path : undefined;
 }
 
 function immutableRootOwnedActivationPath(appRoot: string, manager: string): boolean {
@@ -93,7 +94,11 @@ function immutableRootOwnedActivationPath(appRoot: string, manager: string): boo
 
 function runActivationManager(path: string, cwd: string): Promise<ActivationManagerResult> {
   return new Promise((resolve) => {
-    execFile(
+    // The wait only ends the launcher's availability check. The manager owns the remaining
+    // bounded permission flow (approval, then Full Disk Access settings), so the timeout must
+    // never signal it: it is released from the launcher's event loop and left to finish on its
+    // own bounded deadline.
+    const child = execFile(
       path,
       ["--activate"],
       {
@@ -104,9 +109,17 @@ function runActivationManager(path: string, cwd: string): Promise<ActivationMana
         shell: false,
       },
       (error, stdout, stderr) => {
+        clearTimeout(timer);
         resolve({ ok: error === null, stdout, stderr });
       },
     );
+    const timer = setTimeout(() => {
+      child.unref();
+      (child.stdout as import("node:net").Socket | null)?.unref();
+      (child.stderr as import("node:net").Socket | null)?.unref();
+      resolve({ ok: false, stdout: "", stderr: "" });
+    }, ACTIVATION_WAIT_MS);
+    timer.unref();
   });
 }
 
@@ -125,10 +138,14 @@ export async function activateMacosPortableRuntime(
       layout,
       deps.verifyImmutableOwnership ?? immutableRootOwnedActivationPath,
     );
+    if (manager === undefined) return "guard-unavailable";
     const result = await (deps.runManager ?? runActivationManager)(manager, layout.installRoot);
-    const active = result.ok && result.stdout.trim() === "active" && result.stderr === "";
-    return active ? "active" : "unavailable";
+    return activationConfirmed(result) ? "active" : "guard-unavailable";
   } catch {
     return "unavailable";
   }
+}
+
+function activationConfirmed(result: ActivationManagerResult): boolean {
+  return result.ok && result.stdout.trim() === "active" && result.stderr === "";
 }

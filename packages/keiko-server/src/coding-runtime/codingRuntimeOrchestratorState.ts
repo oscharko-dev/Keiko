@@ -185,6 +185,7 @@ function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot
       : snapshot.result;
   return {
     ...(result === undefined ? {} : { result }),
+    ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
     ...(snapshot.issueBinding === undefined ? {} : { issueBinding: snapshot.issueBinding }),
     ...(snapshot.draftDelivery === undefined ? {} : { draftDelivery: snapshot.draftDelivery }),
     ...(snapshot.ciReadiness === undefined ? {} : { ciReadiness: snapshot.ciReadiness }),

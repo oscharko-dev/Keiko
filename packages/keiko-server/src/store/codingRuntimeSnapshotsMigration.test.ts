@@ -91,8 +91,7 @@ describe("V81 supervisor-refusal causes", () => {
     const db = v80Database();
     const before = db.prepare("SELECT * FROM coding_runtime_snapshots").all();
     runMigrations(db);
-    // The columns later migrations appended (v83 `verification_gap`, #4491; v85 `stop_cause`, U-31)
-    // read NULL for a row that predates them; every other value carries through unchanged.
+    // Columns from later migrations get their declared defaults. Every earlier value survives.
     expect(db.prepare("SELECT * FROM coding_runtime_snapshots").all()).toEqual(
       before.map((row) => ({
         ...row,
@@ -106,6 +105,7 @@ describe("V81 supervisor-refusal causes", () => {
         admitted_identities: null,
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
+        process_guard_unavailable: 0,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -142,8 +142,7 @@ describe("V81 supervisor-refusal causes", () => {
     });
     const before = shape();
     runMigrations(db);
-    // The columns later migrations appended (v83, #4491; v85, U-31) are the only additions the shape
-    // may show.
+    // The only permitted additions are the columns declared by later migrations.
     expect(shape()).toEqual(before);
     expect(
       db
@@ -202,7 +201,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
     }
     const before = db.prepare("SELECT * FROM coding_runtime_snapshots").all();
     runMigrations(db);
-    // v85 appended `stop_cause` (U-31): NULL on the row that predates it, every other value kept.
+    // The row keeps its original values and gets the defaults for later columns.
     expect(db.prepare("SELECT * FROM coding_runtime_snapshots").all()).toEqual(
       before.map((row) => ({
         ...row,
@@ -215,6 +214,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         admitted_identities: null,
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
+        process_guard_unavailable: 0,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -247,7 +247,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         .all();
     const before = { columns: columns(), indexes: indexes() };
     runMigrations(db);
-    // The one column v85 appended (U-31) is the only change to the v83 table.
+    // Later columns are the only additions to the v83 table.
     expect({ columns: columns(), indexes: indexes() }).toEqual({
       columns: [
         ...(before.columns as string[]),
@@ -260,6 +260,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "admitted_identities",
         "fresh_session_reason",
         "fresh_history_dispatched",
+        "process_guard_unavailable",
       ].sort(),
       indexes: before.indexes,
     });
@@ -335,6 +336,7 @@ describe("V96 run workspace binding (#4682)", () => {
         admitted_identities: null,
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
+        process_guard_unavailable: 0,
       },
       {
         ...before[1],
@@ -344,6 +346,7 @@ describe("V96 run workspace binding (#4682)", () => {
         admitted_identities: null,
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
+        process_guard_unavailable: 0,
       },
     ]);
     expect(selections()).toEqual(beforeSelections);
@@ -408,9 +411,7 @@ describe("V97 native resource run causes (#4682)", () => {
 
     runMigrations(db);
 
-    // V98 appended `start_selection`, V99 `allowed_mode`, V100 `admitted_identities` and V102
-    // `fresh_session_reason`: NULL on rows that predate them,
-    // everything else unchanged.
+    // The appended columns get their declared defaults and every existing value survives.
     expect({ runs: runs(), indexes: indexes(), journal: journal() }).toEqual({
       ...before,
       runs: before.runs.map((row) => ({
@@ -420,6 +421,7 @@ describe("V97 native resource run causes (#4682)", () => {
         admitted_identities: null,
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
+        process_guard_unavailable: 0,
       })),
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -482,7 +484,11 @@ describe("the persisted Wake fence reason", () => {
 
     runMigrations(db);
 
-    expect(db.prepare(query).get()).toEqual({ ...priorRun?.[0], fresh_history_dispatched: 0 });
+    expect(db.prepare(query).get()).toEqual({
+      ...priorRun?.[0],
+      fresh_history_dispatched: 0,
+      process_guard_unavailable: 0,
+    });
     expect(db.prepare(indexes).all()).toEqual(priorIndexes);
     expect(db.prepare(receipts).all()).toEqual(priorReceipts);
     const amended = db.prepare(
@@ -506,11 +512,14 @@ describe("V106 denied path lookup (#4774)", () => {
       allowed_mode = 'supervised-coding', admitted_identities = '[]',
       fresh_session_reason = 'wake-predecessor-fenced', fresh_history_dispatched = 1
       WHERE run_id = 'run-1'`);
-    const row = (): unknown =>
+    const row = (): Record<string, SQLOutputValue> | undefined =>
       db.prepare("SELECT * FROM coding_runtime_snapshots WHERE run_id = 'run-1'").get();
     const shape = (): unknown => [
       tableDefinition(db),
-      db.prepare("PRAGMA table_info(coding_runtime_snapshots)").all(),
+      db
+        .prepare("PRAGMA table_info(coding_runtime_snapshots)")
+        .all()
+        .filter((column) => column.name !== "process_guard_unavailable"),
       db
         .prepare(
           "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'coding_runtime_snapshots' ORDER BY name",
@@ -524,7 +533,10 @@ describe("V106 denied path lookup (#4774)", () => {
 
     runMigrations(db);
 
-    expect({ row: row(), shape: shape() }).toEqual(before);
+    expect({ row: row(), shape: shape() }).toEqual({
+      row: { ...before.row, process_guard_unavailable: 0 },
+      shape: before.shape,
+    });
     settle(db, "runtime-path-lookup-denied");
     expect(() => {
       settle(db, "runtime-path-lookup-invented");
@@ -534,8 +546,22 @@ describe("V106 denied path lookup (#4774)", () => {
   });
 });
 
-// The stored CREATE TABLE text with the one part V81 is allowed to change taken out.
-// The columns v83 and v85 appended to the table; the V81 and V82 rebuilds are judged without it.
+describe("V108 process protection status", () => {
+  it("adds a closed flag to a V107 run while preserving its dependent receipt", () => {
+    const db = databaseAtVersion(107);
+    runMigrations(db);
+    const row = db.prepare("SELECT process_guard_unavailable FROM coding_runtime_snapshots");
+    const update = db.prepare("UPDATE coding_runtime_snapshots SET process_guard_unavailable = ?");
+    expect(row.get()).toEqual({ process_guard_unavailable: 0 });
+    update.run(1);
+    expect(row.get()).toEqual({ process_guard_unavailable: 1 });
+    expect(() => update.run(2)).toThrow(/CHECK constraint/u);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
+// Exclude the closed failure list and appended columns when comparing historical table rebuilds.
 const LATER_COLUMNS = [
   "verification_gap",
   "stop_cause",
@@ -547,6 +573,7 @@ const LATER_COLUMNS = [
   "admitted_identities",
   "fresh_session_reason",
   "fresh_history_dispatched",
+  "process_guard_unavailable",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -591,6 +618,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .replace(
       /, fresh_history_dispatched INTEGER NOT NULL DEFAULT 0 CHECK \(fresh_history_dispatched = 0 OR \(fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL\)\)/u,
+      "",
+    )
+    .replace(
+      /, process_guard_unavailable INTEGER NOT NULL DEFAULT 0 CHECK \(process_guard_unavailable IN \(0, 1\)\)/u,
       "",
     );
 }
