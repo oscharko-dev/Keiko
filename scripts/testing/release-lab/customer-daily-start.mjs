@@ -159,6 +159,12 @@ function endServer(context) {
   }
 }
 
+/** What Keiko says about the protection of its stored credentials; nothing before a vault was used. */
+function reportCredentialCustody(context) {
+  const line = /^Credential custody: \w+/mu.exec(attempt(context, "status").output);
+  process.stdout.write(`${line?.[0] ?? "Credential custody: not named"}\n`);
+}
+
 export async function qualifyDailyStart(context) {
   const steps = [];
   let browserMeasured = true;
@@ -182,6 +188,7 @@ export async function qualifyDailyStart(context) {
       judge("second-browser-not-opened", await happened(again, BROWSER_BUDGET_MS));
     }
     process.stdout.write(`browser handoffs: ${handoffs(context).join(", ")}\n`);
+    reportCredentialCustody(context);
     closeBrowser();
     if (!judge("stop-refused", attempt(context, "stop").ok)) endServer(context);
     if (judge("restart-refused", attempt(context, "start").ok)) {
