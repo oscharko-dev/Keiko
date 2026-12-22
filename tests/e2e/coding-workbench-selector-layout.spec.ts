@@ -59,6 +59,20 @@ async function installRepositoryCatalog(page: Page): Promise<void> {
   );
 }
 
+// The composer's draft lives on the server and outlives a test. One that arrives between Playwright's
+// selection and its insertion is kept in front of the new text, so a test types only after the read.
+function savedDraftRead(page: Page): () => Promise<void> {
+  const read = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
+  );
+  return async (): Promise<void> => {
+    await (await read).finished();
+    await framePainted(page);
+  };
+}
+
 // The dock follows its end before the browser paints. A box read between two frames, such as right
 // after a draft was filled in, would measure a layout nobody sees.
 async function framePainted(page: Page): Promise<void> {
@@ -159,7 +173,9 @@ for (const { locale } of MODES) {
     await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/mcp`, (route) =>
       route.fulfill({ json: { session: "active" } }),
     );
+    const draftRead = savedDraftRead(page);
     await fixture.open();
+    await draftRead();
 
     const draft = fixture.workbench.getByRole("textbox", {
       name: german ? "Aufgabenanweisungen" : "Task instructions",
@@ -313,6 +329,7 @@ for (const mode of MODES) {
       route.fulfill({ json: { state: "unavailable" } }),
     );
     await page.goto("/");
+    const draftRead = savedDraftRead(page);
     await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
     const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
     await expect(
@@ -320,6 +337,7 @@ for (const mode of MODES) {
     ).toBeVisible();
     const trigger = region.getByRole("combobox", { name: mode.choose });
     const draft = region.getByRole("textbox", { name: mode.draft });
+    await draftRead();
     await draft.fill("");
     for (let line = 0; line < 12; line += 1) {
       await draft.press("End");
@@ -358,6 +376,7 @@ for (const mode of MODES) {
     await expect(page.getByRole("button", { name: mode.connect, exact: true })).toBeVisible();
     const pairing = await holdLostSessionInventory(page);
     try {
+      const draftRead = savedDraftRead(page);
       await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
       const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
       const trigger = region.getByRole("combobox", { name: mode.choose });
@@ -366,6 +385,7 @@ for (const mode of MODES) {
       ).toBeVisible();
       await pairing.held;
       const draft = region.getByRole("textbox", { name: mode.draft });
+      await draftRead();
       await draft.fill(Array.from({ length: 12 }, (_, line) => `Line ${String(line)}`).join("\n"));
       await expect.poll(() => trigger.evaluate(distanceFromScrollEnd)).toBeLessThanOrEqual(1);
       await framePainted(page);
@@ -409,6 +429,7 @@ for (const mode of MODES) {
       await expect(page.getByRole("button", { name: mode.connect, exact: true })).toBeVisible();
       const pairing = await holdLostSessionInventory(page);
       try {
+        const draftRead = savedDraftRead(page);
         await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
         const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
         const trigger = region.getByRole("combobox", { name: mode.choose });
@@ -429,6 +450,7 @@ for (const mode of MODES) {
         const text = Array.from({ length: draftLines }, (_, line) => `Line ${String(line)}`).join(
           "\n",
         );
+        await draftRead();
         await draft.fill(text);
         await expect(draft).toHaveValue(text);
         const announcement = region.getByTestId("coding-runtime-announcement");
