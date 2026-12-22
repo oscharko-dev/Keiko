@@ -214,6 +214,8 @@ export interface CodingWorkbenchRuntimeState {
   readonly promptInputs: CodingWorkbenchRuntimePromptInputs;
   readonly runtimePreference: CodingWorkbenchRuntimePreference;
   readonly selectedModelId: string | null;
+  /** The selected model whose tool check the person requested in this window. */
+  readonly checkingToolsFor: string | null;
   readonly reasoningEffort: ModelReasoningEffort | null;
   readonly profile: CodingWorkbenchResourceState<CodingWorkbenchCodexSubscriptionProfile>;
   readonly codexSetup: CodingWorkbenchResourceState<CodingWorkbenchCodexAuthSetupPlan>;
@@ -259,6 +261,7 @@ export type CodingWorkbenchRuntimeStateAction =
       readonly preference: CodingWorkbenchRuntimePreference;
     }
   | { readonly kind: "select-model"; readonly modelId: string | null }
+  | { readonly kind: "tool-check-started"; readonly modelId: string }
   | { readonly kind: "select-reasoning-effort"; readonly effort: ModelReasoningEffort | null }
   | { readonly kind: "resource-loading"; readonly resource: CodingWorkbenchResourceKey }
   | { readonly kind: "profile-set"; readonly profile: CodingWorkbenchCodexSubscriptionProfile }
@@ -347,6 +350,7 @@ export function createInitialCodingWorkbenchRuntimeState(
     promptInputs: NO_CODING_WORKBENCH_PROMPT_INPUTS,
     runtimePreference,
     selectedModelId: null,
+    checkingToolsFor: null,
     reasoningEffort: null,
     profile: emptyResource(),
     codexSetup: emptyResource(),
@@ -685,11 +689,19 @@ export function codingWorkbenchStartBlocker(
 }
 
 function projectReadiness(state: CodingWorkbenchRuntimeState): CodingWorkbenchRuntimeState {
+  // The gateway can answer "pending" before the proof settles. Passive reads may follow that
+  // check, but cannot start one or carry it over to another selection.
+  const checking =
+    state.checkingToolsFor === state.selectedModelId &&
+    (state.source.status === "loading" ||
+      state.source.value?.unavailableReason === "model-verification-pending");
   return {
     ...state,
+    checkingToolsFor: checking ? state.checkingToolsFor : null,
     canStart: codingWorkbenchStartBlocker(state) === null,
     canRetry:
       sharedBlocker(state) === null &&
+      state.run.status === "ready" &&
       isAcknowledgedRecoveryRequired(state.run.value) &&
       // A run whose start selection cannot be read has nothing to inherit (#4698 review).
       state.run.value?.retryUnavailable === undefined,
@@ -957,6 +969,10 @@ const runtimeActionHandlers = {
         confirmedSourceAdmitted: false,
       }),
     ),
+  "tool-check-started": (state, action): CodingWorkbenchRuntimeState => ({
+    ...state,
+    checkingToolsFor: action.modelId,
+  }),
   "select-reasoning-effort": (state, action): CodingWorkbenchRuntimeState => ({
     ...state,
     reasoningEffort: action.effort,

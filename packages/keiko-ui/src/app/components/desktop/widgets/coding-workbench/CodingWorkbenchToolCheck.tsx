@@ -25,14 +25,19 @@ export function CodingWorkbenchToolCheck({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const modelId = state.selectedModelId;
-  if (modelId === null || !toolCheckOffered(state)) return null;
+  const checking = state.checkingToolsFor === modelId;
+  if (modelId === null || (!checking && !toolCheckOffered(state))) return null;
   return (
     <div data-testid="coding-workbench-tool-check" className={windowStyles.cmpStreamNotice}>
-      <output>{t("codingWorkbench.source.unavailableReason.tool-calling-unverified")}</output>
+      <output>
+        {checking
+          ? t("codingWorkbench.toolCheck.pending", { model: modelId })
+          : t("codingWorkbench.source.unavailableReason.tool-calling-unverified")}
+      </output>
       <button
         className={`${windowStyles.button} ${windowStyles.buttonPrimary}`}
         type="button"
-        disabled={state.source.status === "loading"}
+        disabled={checking || state.source.status === "loading"}
         onClick={(): void => {
           reportCodingWorkbenchInteraction({ interaction: "tool-check-requested" });
           onCheck(modelId);

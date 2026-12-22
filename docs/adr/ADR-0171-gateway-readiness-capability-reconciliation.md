@@ -166,6 +166,8 @@ whose proof expired between visits. Both cases require a fresh check before Star
 The person can select a ready alternative. Other expired entries stay out of the picker.
 A saved choice under renewal waits for the existing check. Once a window adopts a model,
 selecting a different one in a peer changes the preference for future windows only.
+During an explicit check the Workbench shows progress for the selected model and keeps the
+draft. A passive source refresh alone does not announce a tool check.
 The press is recorded as `client.coding-workbench.interaction`
 `tool-check-requested` (no fields). A window left open past the proof's 24 hours judges the proof by
 its own catalog entry: although its source was read while the proof was fresh, it names the lapsed

@@ -669,7 +669,10 @@
           When a connected Workbench cannot read its model source, Refresh models appears beside the
           error. It rereads availability and keeps the draft for the person to start. A failed
           run-status read offers Retry status check in the affected window. It reads the current run
-          again without sending the task or repeating a Stop request.
+          again without sending the task or repeating a Stop request. A recovery Retry needs a
+          current run status. Check tool calling shows progress for an explicit check and keeps the
+          draft. If Keiko cannot fully undo an edit, the first failure stops the run and asks the
+          person to review the workspace before continuing.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           Retry names the mode it requests and shows the previous run's retained connector choices,

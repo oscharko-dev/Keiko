@@ -519,6 +519,42 @@ describe("Coding Workbench live state", () => {
     expect(acknowledged.canStart).toBe(true);
   });
 
+  it.each(["error", "unavailable"] as const)(
+    "withholds Retry while the acknowledged run is loading and after a read %s",
+    (status) => {
+      const recovery = snapshot({
+        state: "recovery-required",
+        recoveryAcknowledged: true,
+        pendingPermission: undefined,
+      });
+      const acknowledged = codingWorkbenchRuntimeReducer(readyState(), {
+        kind: "run-set",
+        snapshot: recovery,
+      });
+      expect(acknowledged.canRetry).toBe(true);
+      const loading = codingWorkbenchRuntimeReducer(acknowledged, {
+        kind: "resource-loading",
+        resource: "run",
+      });
+      const failed = codingWorkbenchRuntimeReducer(loading, {
+        kind: "resource-failed",
+        resource: "run",
+        status,
+        error: { code: "NETWORK_ERROR", message: "run unavailable", retryable: true },
+      });
+      for (const stale of [loading, failed]) {
+        expect(stale.run.value).toEqual(recovery);
+        expect(stale.canStart).toBe(false);
+        expect(stale.canRetry).toBe(false);
+      }
+      const restored = codingWorkbenchRuntimeReducer(failed, {
+        kind: "run-set",
+        snapshot: recovery,
+      });
+      expect(restored.canRetry).toBe(true);
+    },
+  );
+
   it("keeps independent resource errors scoped to their own recovery lane", () => {
     const state = codingWorkbenchRuntimeReducer(readyState(), {
       kind: "resource-failed",

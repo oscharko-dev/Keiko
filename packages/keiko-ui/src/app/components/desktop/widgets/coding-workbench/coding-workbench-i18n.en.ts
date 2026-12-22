@@ -1,4 +1,8 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
+
+const EDITS_BLOCKED =
+  "Keiko stopped the run. If a rollback was incomplete, review the workspace before trying again. Edits may be refused several times in a row when no Coding Workbench is connected for this workspace, access was lost or a policy protects the path. Fix the cause before you start the task again.";
+
 export const EN_CODING_WORKBENCH_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
   "codingWorkbench.progress.review": "Review now",
@@ -1033,6 +1037,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.model.setup.activate-model": "Activate a model",
   "codingWorkbench.modelActivation.settings": "Details in Settings > Models",
   "codingWorkbench.toolCheck.action": "Check tool calling",
+  "codingWorkbench.toolCheck.pending":
+    "Checking tool calling for {model}… You can keep editing your draft.",
   "codingWorkbench.modelSource.gateway": "Keiko Gateway",
   "codingWorkbench.modelSource.openaiGateway": "OpenAI through Gateway",
   "codingWorkbench.modelSource.codexSubscription": "ChatGPT/Codex subscription",
@@ -1599,8 +1605,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.model-gateway-retry-stopped": "Model gateway retry stopped",
   "codingWorkbench.event.detail": "Seq. {sequence} · Rev. {revision}",
   "codingWorkbench.event.detailFailure": "Seq. {sequence} · Rev. {revision} · Failure: {failure}",
-  "codingWorkbench.event.failure.edits-blocked":
-    "Keiko stopped the run because its edits were refused several times in a row for a reason the model cannot fix by changing the edit: for example, no Coding Workbench is connected for this workspace, access to the workspace was lost, or the path is protected by policy. Fix that condition, for example by keeping the Coding Workbench open for this workspace, then start the task again; your changes so far stay in the task workspace.",
+  "codingWorkbench.event.failure.edits-blocked": EDITS_BLOCKED,
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko stopped the run because the model's edits were refused several times in a row, for example because they no longer matched the file. Start the task again, rephrase or split it, or choose another model; your changes so far stay in the task workspace.",
   "codingWorkbench.event.failure.runtime":
@@ -1996,8 +2001,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko could not activate your approval ({code}). Press Start again. If it happens again, create an error report and pass it to your support.",
   "codingWorkbench.alert.startRefusedReplayCap":
     "Too many repeated requests were sent for this run ({code}). Wait a moment, then start the task again.",
-  "codingWorkbench.alert.startRefusedEditsBlocked":
-    "Keiko stopped the run because the agent's edits were refused several times in a row ({code}), for example because of a protected path, a rule of the selected mode, or a file it cannot edit. The run details show which. Adjust the task or the mode, then start again.",
+  "codingWorkbench.alert.startRefusedEditsBlocked": `${EDITS_BLOCKED} ({code})`,
   "codingWorkbench.alert.actionFailedSupportId": "Support id: {correlationId}.",
   "codingWorkbench.alert.authenticationRefreshFailed": "Authentication could not be refreshed.",
   "codingWorkbench.alert.authenticationSetupRefreshFailed":

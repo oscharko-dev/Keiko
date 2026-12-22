@@ -461,6 +461,33 @@ describe("Coding Workbench translations", () => {
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
   });
 
+  it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {
+    const key = "codingWorkbench.event.failure.edits-blocked";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toContain("If a rollback was incomplete, review the workspace before trying again");
+    expect(en).toContain("Edits may be refused several times in a row");
+    expect(de).toContain("Wenn eine Änderung nicht vollständig rückgängig gemacht wurde");
+    expect(de).toContain("prüfe den Arbeitsbereich vor jedem neuen Versuch");
+    expect(de).toContain("Änderungen können mehrmals hintereinander abgelehnt werden");
+  });
+
+  it.each(["en", "de"] as const)(
+    "keeps the single incomplete rollback guidance on a refused start in %s",
+    (locale) => {
+      const code = "CODING_RUNTIME_EDITS_BLOCKED";
+      const alert = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.alert.startRefusedEditsBlocked",
+        { code },
+      );
+      expect(alert).toContain(
+        translateCodingWorkbench(locale, "codingWorkbench.event.failure.edits-blocked"),
+      );
+      expect(alert).toContain(code);
+    },
+  );
+
   it("names the missing Workbench among the causes an edit block has", () => {
     expect(translateCodingWorkbench("en", "codingWorkbench.event.failure.edits-blocked")).toContain(
       "no Coding Workbench is connected for this workspace",

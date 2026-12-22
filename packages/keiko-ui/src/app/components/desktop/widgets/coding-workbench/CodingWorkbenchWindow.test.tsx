@@ -44,6 +44,7 @@ import type {
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
+  CodingWorkbenchSidecarGatewayResult,
   ModelCapability,
   WorkspaceBinding,
   WorkspaceInstance,
@@ -58,6 +59,8 @@ import {
   useCodingWorkbenchRuntimeResources,
 } from "@/lib/coding-workbench-runtime-hooks";
 import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
+import * as providerApi from "@/lib/coding-workbench-provider-api";
+import { useCodingWorkbenchRuntimeActions } from "@/lib/coding-workbench-runtime-actions";
 import * as taskWorkspaceApi from "@/lib/task-workspace-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
@@ -8063,6 +8066,99 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
 
       expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    function renderToolCheck(mutations = actions()): CodingWorkbenchRuntimeActions {
+      publishCatalog([UNCONFIRMED]);
+      let live = mutations;
+      runtimeHookMock.mockImplementation(
+        function useFixtureRuntime(): UseCodingWorkbenchRuntimeResult {
+          const [state, dispatch] = useReducer(
+            codingWorkbenchRuntimeReducer,
+            liveState({
+              pairing: "paired",
+              selectedModelId: MODEL_A.id,
+              canStart: false,
+              source: unconfirmedSource(),
+            }),
+          );
+          const stateRef = useRef(state);
+          stateRef.current = state;
+          const resources = useCodingWorkbenchRuntimeResources(stateRef, dispatch);
+          live = useCodingWorkbenchRuntimeActions({
+            stateRef,
+            dispatch,
+            resources,
+            mutations,
+            intent: useRef({ pickedModelId: null, startWait: null }),
+          });
+          return { state, actions: live };
+        },
+      );
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      return live;
+    }
+
+    it("announces an explicit tool check until it settles and preserves the draft", async () => {
+      let answer: (result: CodingWorkbenchSidecarGatewayResult) => void = () => undefined;
+      const check = new Promise<CodingWorkbenchSidecarGatewayResult>((resolve) => {
+        answer = resolve;
+      });
+      const profile = vi
+        .spyOn(providerApi, "fetchCodingWorkbenchSidecarGatewayProfile")
+        .mockReturnValueOnce(check)
+        .mockResolvedValue({ status: "unavailable", reason: "tool-calling-unverified" });
+      try {
+        const mutations = actions();
+        const live = renderToolCheck(mutations);
+        const draft = screen.getByLabelText("Task instructions");
+        fireEvent.change(draft, { target: { value: "Keep my draft" } });
+        const button = (): HTMLElement =>
+          screen.getByRole("button", { name: "Check tool calling" });
+        fireEvent.click(button());
+        const progress = screen.getByText(/Checking tool calling for model-a/u, {
+          selector: "output",
+        });
+        expect(progress).toBeVisible();
+        expect(button()).toBeDisabled();
+        expect(draft).toHaveValue("Keep my draft");
+        expect(draft).not.toHaveAttribute("readonly");
+        fireEvent.change(draft, { target: { value: "Keep my edited draft" } });
+        fireEvent.click(button());
+        act(() => live.setSelectedModel(MODEL_A.id));
+        expect(profile).toHaveBeenCalledExactlyOnceWith(expect.any(String), MODEL_A.id, true);
+        await act(async () => {
+          answer({ status: "unavailable", reason: "model-verification-pending" });
+          await check;
+        });
+        expect(progress).toBeVisible();
+        expect(button()).toBeDisabled();
+        await act(() => live.refreshSource());
+        expect(screen.queryByText(/Checking tool calling/u)).toBeNull();
+        expect(button()).toBeEnabled();
+        expect(draft).toHaveValue("Keep my edited draft");
+        expect(mutations.start).not.toHaveBeenCalled();
+      } finally {
+        profile.mockRestore();
+      }
+    });
+
+    it("never announces an explicit tool check on a passive read or for a different model", async () => {
+      const profile = vi
+        .spyOn(providerApi, "fetchCodingWorkbenchSidecarGatewayProfile")
+        .mockResolvedValue({ status: "unavailable", reason: "model-verification-pending" });
+      try {
+        const live = renderToolCheck();
+        await act(() => live.refreshSource());
+        expect(screen.queryByTestId("coding-workbench-tool-check")).toBeNull();
+        await act(async () => live.setSelectedModel(MODEL_A.id));
+        expect(screen.getByText(/Checking tool calling for model-a/u)).toBeVisible();
+        publishCatalog([MODEL_B]);
+        act(() => live.adoptModel(MODEL_B.id));
+        expect(screen.queryByTestId("coding-workbench-tool-check")).toBeNull();
+      } finally {
+        profile.mockRestore();
+      }
     });
 
     it("refreshes the failed model source after pairing without sending the draft", async () => {
