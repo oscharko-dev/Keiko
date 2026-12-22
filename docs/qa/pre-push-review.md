@@ -19,14 +19,15 @@ the source for better questions here.
      hand (baselines, registers, allowances) belong to a tests part.
 2. **Start one fresh reviewer per part, in parallel.** Each gets the common text (section 2), its role (section 3),
    base and head, its files, a place for its report, and one or two sentences with the goal of the change. Do not
-   tell them what you suspect or what others found.
+   tell them what you suspect or what others found. The reviewer of a fix (step 6) also gets the finding it answers,
+   the author's cause (step 7) and, as base, the last reviewed head.
    If no part has the documents role, one reviewer takes it for sentences elsewhere that the change makes untrue.
-   If production code or scripts change and no part has the tests role, one reviewer takes it for them.
+   If production code, scripts or workflows change and no part has the tests role, one reviewer takes it for them.
 3. **Add a second reviewer for code parts with security or data risk,** preferably on another model.
 4. **Verify** (section 4): one fresh reviewer per about 25 findings or open suspicions, at least one if either exists.
 5. **Fix before the push** what `AGENTS.md` §11 names: hard blockers, and every confirmed defect the change
-   introduces, whatever its severity, including a text or test it makes wrong. Every other finding goes into the
-   daily follow-ups. Fix the class: check the other places the verifier named.
+   introduces, whatever its severity, including a text or test it makes wrong. Every other finding the verifier did not
+   refute goes into the daily follow-ups. Fix the class: check the other places the verifier named.
 6. **Every later commit is new code.** Fixes, late test changes and conflict resolutions get the same roles in
    small parts that cover the files they change and the affected callers, never a short final look. A merge
    without conflicts needs no part; one reviewer checks the change against the merged tree, and the note says
@@ -42,8 +43,8 @@ the source for better questions here.
    really prints.
 9. **Write the review note** of `AGENTS.md` §11 and add the parts and the findings confirmed and refuted.
 
-A change so small that code, tests and documents together fit into one part needs one reviewer with every role that
-applies, in place of steps 1 and 2; steps 3 to 9 stay.
+A change of at most about 400 changed lines, code, tests and documents together, needs one reviewer with every role
+that steps 1 and 2 would assign, instead of separate parts and reviewers; everything else in steps 1 to 9 stays.
 
 ## 2. Common text for every reviewer
 

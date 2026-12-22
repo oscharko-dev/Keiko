@@ -535,7 +535,7 @@ const REOPEN_MESSAGES = {
   opened: "opened a connected browser through the running launcher.",
   // The launcher answers so while an opener runs and for ten seconds after an
   // accepted request, also a failed one.
-  busy: "the running launcher is still busy with an earlier request; if no window appears, try again in a minute.",
+  busy: "the running launcher is still busy with an earlier request; if no window appears, try again in two minutes.",
   unavailable: "browser connection unavailable; restart Keiko to open a connected browser.",
 };
 
