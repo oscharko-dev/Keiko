@@ -461,10 +461,12 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
         process.kill(pid, "SIGKILL");
         resolve();
       }),
-    listProcesses: (final = false) => reader.read(final),
+    listProcesses: (final = false): Promise<readonly UnguardedProcessEntry[] | undefined> => {
+      if (reader.replaceable) reader = new WindowsProcessTable();
+      return reader.read(final);
+    },
     releaseProcessTable: (): void => {
-      reader.stop();
-      reader = new WindowsProcessTable();
+      reader.release();
     },
   };
 }

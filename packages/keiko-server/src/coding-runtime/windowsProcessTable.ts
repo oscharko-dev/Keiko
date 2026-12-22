@@ -58,8 +58,8 @@ function parseEntry(line: string): UnguardedProcessEntry | undefined {
   const [, id, parent, createdAt] = match;
   const pid = Number(id);
   const parentPid = Number(parent);
-  if (pid > 0xffff_ffff || parentPid > 0xffff_ffff) return undefined;
-  if (createdAt === undefined || BigInt(createdAt) > 0x7fff_ffff_ffff_ffffn) return undefined;
+  if (pid > 0xffffffff || parentPid > 0xffffffff) return undefined;
+  if (createdAt === undefined || BigInt(createdAt) > 0x7fffffffffffffffn) return undefined;
   return { pid, parentPid, createdAt };
 }
 
@@ -109,8 +109,21 @@ export class WindowsProcessTable {
   private pending: Request | undefined;
   private sequence = 0;
   private stopped = false;
+  private released = false;
+
+  // The reader is a sibling of the runtime. No snapshot of the runtime's descendants
+  // can prove it exited. A signal, even a successful one, is not a close receipt.
+  public get replaceable(): boolean {
+    return this.released && this.child === undefined;
+  }
+
+  public release(): void {
+    this.stop();
+    this.released = true;
+  }
 
   public async read(final: boolean): Promise<Snapshot> {
+    this.released = false;
     if (this.stopped || this.pending !== undefined) {
       this.stop();
       return undefined;
@@ -164,6 +177,7 @@ export class WindowsProcessTable {
       if (!this.pending?.final || !this.pending.rows) fail();
     });
     child.once("close", (code) => {
+      this.child = undefined;
       this.stopped = true;
       // Only a full final reply followed by a clean child close proves absence.
       const clean = code === 0 && child.stdout.readableEnded && child.stderr.readableEnded;
@@ -199,11 +213,19 @@ export class WindowsProcessTable {
     request.resolve(performance.now() < request.deadline ? rows : undefined);
   }
 
-  public stop(): void {
+  private stop(): void {
     if (this.stopped) return;
     this.stopped = true;
     this.finish(undefined);
-    this.child?.stdin.destroy();
-    this.child?.kill("SIGKILL");
+    const child = this.child;
+    if (!child) return;
+    child.stdin.destroy();
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Unblock a writer if signalling failed. Keep the handle until process close.
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }
   }
 }
