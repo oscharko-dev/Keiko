@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 111;
+export const SCHEMA_VERSION = 112;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -3965,6 +3965,10 @@ export const MIGRATIONS: readonly Migration[] = [
       content_digest TEXT NOT NULL CHECK (length(content_digest) = 64)
     ) STRICT;
     CREATE INDEX coding_patch_cleanup_scope ON coding_patch_cleanup(scope);`,
+  },
+  {
+    version: 112,
+    sql: "ALTER TABLE coding_patch_cleanup RENAME COLUMN token TO cleanup_id;",
   },
 ];
 

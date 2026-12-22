@@ -12,7 +12,7 @@ export function createPatchCleanupStore(db: DatabaseSync): Store {
     remember(batch): void {
       withImmediateTransaction(db, () => {
         const insert = db.prepare(
-          "INSERT INTO coding_patch_cleanup (token,scope,identity_digest,content_digest) VALUES (?,?,?,?)",
+          "INSERT INTO coding_patch_cleanup (cleanup_id,scope,identity_digest,content_digest) VALUES (?,?,?,?)",
         );
         for (const item of batch)
           insert.run(item.token, item.scope, item.identityDigest, item.contentDigest);
@@ -21,7 +21,7 @@ export function createPatchCleanupStore(db: DatabaseSync): Store {
     pending(scope): readonly Receipt[] {
       const page = db
         .prepare(
-          "SELECT token, identity_digest, content_digest FROM coding_patch_cleanup WHERE scope = ? ORDER BY position LIMIT 65",
+          "SELECT cleanup_id AS token, identity_digest, content_digest FROM coding_patch_cleanup WHERE scope = ? ORDER BY position LIMIT 65",
         )
         .all(scope)
         .map(({ token, identity_digest: identityDigest, content_digest: contentDigest }) => {
@@ -39,7 +39,7 @@ export function createPatchCleanupStore(db: DatabaseSync): Store {
       page.pop();
       withImmediateTransaction(db, () => {
         const rotate = db.prepare(
-          "UPDATE coding_patch_cleanup SET position = (SELECT MAX(position) + 1 FROM coding_patch_cleanup) WHERE token = ?",
+          "UPDATE coding_patch_cleanup SET position = (SELECT MAX(position) + 1 FROM coding_patch_cleanup) WHERE cleanup_id = ?",
         );
         for (const item of page) rotate.run(item.token);
       });
@@ -47,7 +47,7 @@ export function createPatchCleanupStore(db: DatabaseSync): Store {
     },
     forget(tokens): void {
       withImmediateTransaction(db, () => {
-        const remove = db.prepare("DELETE FROM coding_patch_cleanup WHERE token = ?");
+        const remove = db.prepare("DELETE FROM coding_patch_cleanup WHERE cleanup_id = ?");
         for (const token of tokens) remove.run(token);
       });
     },

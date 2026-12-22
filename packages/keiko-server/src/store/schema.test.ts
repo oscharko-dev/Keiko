@@ -225,6 +225,7 @@ it("upgrades an existing v40 run and admits only the closed verification settlem
     fresh_session_reason: null,
     fresh_history_dispatched: 0,
     process_guard_unavailable: 0,
+    windows_process_tracking: 0,
   });
   settle("verification-not-evidenced");
   expect(
@@ -327,6 +328,7 @@ describe("v40 migration — edit refusal causes (F5, #3873)", () => {
       fresh_session_reason: null,
       fresh_history_dispatched: 0,
       process_guard_unavailable: 0,
+      windows_process_tracking: 0,
     });
     const indexes = db
       .prepare(
@@ -690,6 +692,7 @@ describe("v40 migration — terminal run causes (F9, #3873)", () => {
       fresh_session_reason: null,
       fresh_history_dispatched: 0,
       process_guard_unavailable: 0,
+      windows_process_tracking: 0,
     });
     const indexes = db
       .prepare(

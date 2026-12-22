@@ -263,6 +263,7 @@ const EXPECTED_TABLES = new Set([
   "coding_history_tasks",
   "coding_history_runs",
   "coding_history_message_bindings",
+  "coding_patch_cleanup",
   "coding_runtime_snapshots",
   "coding_runtime_ci_repair_budgets",
   "coding_runtime_description_jobs",

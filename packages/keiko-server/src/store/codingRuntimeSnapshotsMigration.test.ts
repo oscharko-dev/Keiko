@@ -709,3 +709,16 @@ function tableDefinition(db: DatabaseSync): string {
       "",
     );
 }
+
+it("preserves queued Workbench cleanup IDs when upgrading V111", () => {
+  const db = databaseAtVersion(111);
+  const cleanupId = "12345678-9123-4123-a123-000000000001";
+  const digest = "1".repeat(64);
+  db.prepare(
+    "INSERT INTO coding_patch_cleanup (token,scope,identity_digest,content_digest) VALUES (?,?,?,?)",
+  ).run(cleanupId, digest, digest, digest);
+  runMigrations(db);
+  expect(db.prepare("SELECT cleanup_id FROM coding_patch_cleanup").all()).toEqual([
+    { cleanup_id: cleanupId },
+  ]);
+});

@@ -37,6 +37,10 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  {
+    version: 112,
+    sql: "ALTER TABLE coding_patch_cleanup RENAME COLUMN cleanup_id TO token;",
+  },
   { version: 111, sql: "DROP TABLE coding_patch_cleanup;" },
   {
     version: 109,
