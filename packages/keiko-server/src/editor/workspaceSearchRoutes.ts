@@ -20,6 +20,7 @@ import {
   validateWorkspaceReplacePreviewRequest,
   validateWorkspaceSearchRequest,
   validateWorkspaceSymbolSearchRequest,
+  WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-search";
 import {
   DEFAULT_SEARCH_LIMITS,
@@ -828,7 +829,7 @@ export async function handleEditorWorkspaceReplacePreview(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const body = await readJsonObject(ctx.req, MAX_WORKSPACE_SEARCH_BODY_BYTES);
+  const body = await readJsonObject(ctx.req, WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES);
   if (isRouteResult(body)) return body;
   const request = parseWorkspaceReplacePreviewRequest(body);
   const validation = validateWorkspaceReplacePreviewRequest(request);
