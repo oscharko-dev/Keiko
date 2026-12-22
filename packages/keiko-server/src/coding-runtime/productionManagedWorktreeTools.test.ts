@@ -30,7 +30,6 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchOperatorDecision,
   CodingWorkbenchRuntimeAuthorityFacts,
-  EditorAgentAction,
   VerificationReport,
   VerificationStatus,
 } from "@oscharko-dev/keiko-contracts";
@@ -53,6 +52,7 @@ import {
   codingToolHumanDecisionPresentation,
   codingToolVerificationPresentation,
 } from "./codingToolFacade.js";
+import { createCodingRuntimeEditorMutationLeaseCoordinator } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
 import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 import { createMaterializedPatchRegistry } from "./materializedPatchRegistry.js";
 import {
@@ -1319,8 +1319,43 @@ describe("production managed worktree tools", () => {
   // nothing (ADR-0147 D3, autonomous-delivery amendment, owner decision 2026-09-10).
   function baseEditAdmissionInput(): Omit<
     ProductionManagedWorktreeToolInput,
-    "editorAgentClient" | "admitRunManifest" | "onRuntimeEvent"
+    "admitRunManifest" | "onRuntimeEvent"
   > {
+    const invocationRegistry = createCodingToolInvocationRegistry();
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry,
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    const register = vi.fn(coordinator.register);
+    // Only the editor receiving this exact action can claim and settle its registration.
+    // A refusal before claim leaves the producer to withdraw the pending review.
+    const action = vi.fn<ProductionManagedWorktreeToolInput["editorAgentClient"]["action"]>(
+      (posted) => {
+        const registration = register.mock.calls.at(-1)?.[0];
+        if (
+          registration?.actionId !== posted.actionId ||
+          registration.sessionId !== posted.sessionId ||
+          registration.idempotencyKey !== posted.idempotencyKey
+        )
+          throw new Error("Missing registered edit");
+        if (
+          !coordinator.lease.claim(registration) ||
+          !coordinator.lease.complete(registration, true)
+        )
+          throw new Error("Edit did not settle");
+        return Promise.resolve({
+          ok: true as const,
+          value: {
+            result: {
+              schemaVersion: "1" as const,
+              actionId: posted.actionId,
+              sessionId: posted.sessionId,
+              status: "queued" as const,
+            },
+          },
+        });
+      },
+    );
     return {
       authority: {
         revalidateCapabilityForMutation: () => ({
@@ -1342,15 +1377,9 @@ describe("production managed worktree tools", () => {
       secureWorkspaceTextRead: {
         readText: () => Promise.resolve({ ok: true as const, text: EDITED_TEXT }),
       },
-      // registerMutationLease requires a coordinator once a producer binding is present (it is,
-      // via liveFacts) — its absence is a silent EDIT_PREPARE_FAILED before the mocked editor
-      // action ever runs, never a signal about the edit outcome under test.
-      mutationLeaseCoordinator: {
-        register: () => true,
-        discard: () => true,
-        waitForMutation: () => Promise.resolve("succeeded"),
-      },
-      invocationRegistry: createCodingToolInvocationRegistry(),
+      mutationLeaseCoordinator: { ...coordinator, register },
+      invocationRegistry,
+      editorAgentClient: { action },
       verificationRunner: { runToReport: vi.fn() },
     };
   }
@@ -1362,27 +1391,15 @@ describe("production managed worktree tools", () => {
     "admits the run's manifest after a %s edit in autonomous-delivery (→ %d admission)",
     async (outcome, admissions) => {
       const admitRunManifest = vi.fn();
-      const action = vi.fn(() =>
-        outcome === "completed"
-          ? Promise.resolve({
-              ok: true as const,
-              value: {
-                result: {
-                  schemaVersion: "1" as const,
-                  actionId: "edit-1",
-                  sessionId: "session-1",
-                  status: "queued" as const,
-                },
-              },
-            })
-          : Promise.resolve({
-              ok: false as const,
-              error: { kind: "route" as const, code: "denied", message: "denied" },
-            }),
-      );
+      const input = baseEditAdmissionInput();
+      const action = vi.mocked(input.editorAgentClient.action);
+      if (outcome === "failed")
+        action.mockResolvedValueOnce({
+          ok: false,
+          error: { kind: "route", code: "denied", message: "denied" },
+        });
       const facade = createProductionManagedWorktreeToolFacade({
-        ...baseEditAdmissionInput(),
-        editorAgentClient: { action },
+        ...input,
         admitRunManifest,
         onRuntimeEvent: vi.fn(),
       });
@@ -1406,32 +1423,27 @@ describe("production managed worktree tools", () => {
   // the facade's own projection, as the model received it.
   it("reports each applied or refused edit of the managed facade to the run's observer", async () => {
     const outcomes: CodingToolEditOutcome[] = [];
-    const editorResult = (
-      status: "queued" | "conflict",
-    ): Awaited<ReturnType<ProductionManagedWorktreeToolInput["editorAgentClient"]["action"]>> => ({
-      ok: true as const,
-      value: {
-        result: {
-          schemaVersion: "1" as const,
-          actionId: "edit-1",
-          sessionId: "session-1",
-          status,
-          ...(status === "conflict"
-            ? { conflict: { code: "NO_ACTIVE_SESSION" as const, message: "no live session" } }
-            : {}),
+    const input = baseEditAdmissionInput();
+    const action = vi.mocked(input.editorAgentClient.action);
+    action.mockImplementationOnce((posted) =>
+      Promise.resolve({
+        ok: true as const,
+        value: {
+          result: {
+            schemaVersion: "1" as const,
+            actionId: posted.actionId,
+            sessionId: posted.sessionId,
+            status: "conflict" as const,
+            conflict: { code: "NO_ACTIVE_SESSION" as const, message: "no live session" },
+          },
         },
-      },
-    });
-    const action = vi
-      .fn()
-      .mockResolvedValueOnce(editorResult("conflict"))
-      .mockResolvedValueOnce(editorResult("queued"));
+      }),
+    );
     // The model's edit form (#3873): exact replacements bound to the digest of the governed read.
     const current = "export const value = 1;\n";
     const facade = createProductionManagedWorktreeToolFacade({
-      ...baseEditAdmissionInput(),
+      ...input,
       secureWorkspaceTextRead: { readText: () => Promise.resolve({ ok: true, text: current }) },
-      editorAgentClient: { action },
       onRuntimeEvent: vi.fn(),
       observeEditOutcome: (outcome) => void outcomes.push(outcome),
     });
@@ -1485,22 +1497,10 @@ describe("production managed worktree tools", () => {
   // would leave every edit beside a backslash-n to the engine's heuristic again.
   it("registers the diff its edit port posts in the registry the composition supplies", async () => {
     const registry = createMaterializedPatchRegistry();
-    const action = vi.fn((_action: EditorAgentAction) =>
-      Promise.resolve({
-        ok: true as const,
-        value: {
-          result: {
-            schemaVersion: "1" as const,
-            actionId: "edit-1",
-            sessionId: "session-1",
-            status: "queued" as const,
-          },
-        },
-      }),
-    );
+    const input = baseEditAdmissionInput();
+    const action = vi.mocked(input.editorAgentClient.action);
     const facade = createProductionManagedWorktreeToolFacade({
-      ...baseEditAdmissionInput(),
-      editorAgentClient: { action },
+      ...input,
       materializedPatches: registry,
       onRuntimeEvent: vi.fn(),
     });
