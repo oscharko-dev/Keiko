@@ -786,17 +786,18 @@ function verifyNativeImage(
       return { ok: false, refusal: changed };
     return { ok: true };
   } catch (error) {
-    return nativeImageFailure(options, error, missing);
+    const reason = unavailableHelperReason(error);
+    if (reason === undefined) throw error;
+    return nativeImageFailure(options, reason, error, missing);
   }
 }
 
 function nativeImageFailure(
   options: DiscoveryOptions,
+  reason: HelperUnavailable,
   error: unknown,
   missing: DevLaneOpenCodeRefusalReason,
 ): NativeCheck {
-  const reason = unavailableHelperReason(error);
-  if (reason === undefined) throw error;
   if (options.workbench !== true) {
     if (reason === "missing") return { ok: false, refusal: missing };
     throw error;
