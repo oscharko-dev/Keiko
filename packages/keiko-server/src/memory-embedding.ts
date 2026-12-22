@@ -2,12 +2,11 @@ import {
   memoryInputEmbeddingIdentity as inputIdentity,
   memoryStoredEmbeddingIdentity as rowIdentity,
 } from "./memory-embedding-identity.js";
-import { statesOneFact } from "./memory-same-fact.js";
 import { cosineSimilarity } from "@oscharko-dev/keiko-memory-retrieval";
 import { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 // Memory embeddings — the model/IO boundary for semantic memory (#204).
 //
-// Mirrors the proven Local Knowledge embedding pipeline (selectEmbeddingModelId +
+// Mirrors the proven Local Knowledge embedding pipeline (configuredEmbeddingProviders +
 // createEmbeddingAdapter + requestOpenAIEmbedding) but for governed memory records. Two public
 // surfaces:
 //   embedMemoryText(deps, text, kind)  — embed an arbitrary query/document string, returning a
@@ -54,7 +53,7 @@ import {
   memoryEffectivelyEnabled,
   type MemoryCaptureDisabledReason,
 } from "./memory-enablement.js";
-import type { CapturePolicyOptions } from "@oscharko-dev/keiko-memory-capture";
+import { statesSameFact, type CapturePolicyOptions } from "@oscharko-dev/keiko-memory-capture";
 import {
   FORGOTTEN_MEMORY_SUPPRESSION_REASON,
   memoryCapturePolicyForDeps,
@@ -65,10 +64,7 @@ import {
   memoryEmbeddingEgressRefusal,
   type MemoryEmbeddingEgressRefusal,
 } from "./memory-embedding-egress.js";
-import {
-  configuredEmbeddingProviders,
-  selectEmbeddingModelId,
-} from "./local-knowledge-handlers.js";
+import { configuredEmbeddingProviders } from "./local-knowledge-handlers.js";
 import { errorKindOf, getServerLogger, startLogTimer } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 
@@ -248,12 +244,6 @@ const MEMORY_CAPTURE_NOVELTY_GATE_OPERATION = defineActivityLogOperation({
 
 const QWEN3_MEMORY_QUERY_INSTRUCTION =
   "Given a user conversation query, retrieve the most relevant durable memories for assisting the user.";
-
-export function selectMemoryEmbeddingModelId(
-  config: GatewayConfig | undefined,
-): string | undefined {
-  return selectEmbeddingModelId(config);
-}
 
 // The model-gateway log port, named through the request that carries it (the package does not
 // export the interface itself).
@@ -1065,7 +1055,7 @@ function confirmedDuplicate(
 ): MemoryId | null {
   if (duplicateOf === null || duplicateOf === replaces) return null;
   const existing = vault.getMemory(duplicateOf);
-  return existing !== undefined && !statesOneFact(existing.body, record.body) ? null : duplicateOf;
+  return existing !== undefined && !statesSameFact(existing.body, record.body) ? null : duplicateOf;
 }
 
 // Sealed vectors of the memories the local human has refused in this scope: forget tombstones

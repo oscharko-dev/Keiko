@@ -1,0 +1,306 @@
+.mem-window {
+  container-type: inline-size;
+}
+
+.mem-window [hidden],
+.mem-detail[hidden],
+.mem-marker[hidden] {
+  display: none;
+}
+
+.mem-policy {
+  border-inline-start: var(--focus-width) solid var(--control-edge);
+  padding-inline-start: var(--space-5);
+}
+
+.mem-policy-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+  font-size: var(--text-body-sm);
+}
+
+.mem-policy-fields dt,
+.mem-origin,
+.mem-history {
+  color: var(--text-secondary);
+}
+
+.mem-policy-fields dd {
+  margin: 0;
+}
+
+.mem-learning,
+.mem-state,
+.mem-answer {
+  padding: var(--space-5);
+  background: var(--surface-secondary);
+  border: var(--stroke) solid var(--border-default);
+  border-radius: var(--radius-control);
+}
+
+.mem-state .c-btn {
+  justify-self: start;
+}
+
+.mem-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-5);
+}
+
+.mem-filters :is(select, input) {
+  inline-size: 100%;
+}
+
+.mem-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--control-height);
+  min-inline-size: var(--target-floor);
+  cursor: pointer;
+}
+
+.mem-check:has(:disabled) {
+  cursor: default;
+  color: var(--text-secondary);
+}
+
+.mem-group ol,
+.mem-log ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mem-group h4 {
+  font-size: var(--text-body-sm);
+  margin: 0;
+  margin-block-end: var(--space-2);
+  color: var(--text-secondary);
+  font-weight: var(--weight-semibold);
+}
+
+.mem-entry {
+  border-block-end: var(--stroke) solid var(--border-default);
+}
+
+.mem-entry-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.mem-row-check {
+  justify-content: center;
+}
+
+.mem-disclosure {
+  display: grid;
+  align-items: start;
+  justify-items: start;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: var(--space-3);
+  min-block-size: var(--control-height);
+  color: var(--text-primary);
+  background: transparent;
+  border: var(--stroke) solid transparent;
+  border-radius: var(--radius-control);
+  padding: var(--space-3);
+  font: inherit;
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  text-align: start;
+}
+
+.mem-disclosure:hover {
+  background: var(--control-hover);
+  border-color: var(--control-edge);
+}
+
+.mem-disclosure .ico {
+  inline-size: var(--icon-inline);
+  margin-block-start: var(--space-1);
+}
+
+.mem-disclosure[aria-expanded="true"] .ico {
+  rotate: 90deg;
+}
+
+.mem-statement {
+  font-weight: var(--weight-medium);
+}
+
+.mem-origin {
+  font-size: var(--text-body-sm);
+}
+
+.mem-detail {
+  padding: var(--space-3) var(--space-5) var(--space-5);
+}
+
+.mem-evidence {
+  padding-inline-start: var(--space-5);
+  border-inline-start: var(--focus-width) solid var(--control-edge);
+}
+
+.mem-evidence blockquote {
+  margin: 0;
+  font-size: var(--text-body);
+  color: var(--text-primary);
+}
+
+.mem-history ol {
+  list-style: disc;
+  padding-inline-start: var(--space-6);
+  padding-block-end: var(--space-3);
+}
+
+.mem-undo,
+.mem-selection {
+  padding: var(--space-3);
+  border-block: var(--stroke) solid var(--border-default);
+}
+
+.mem-log li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  padding-block: var(--space-3);
+  border-block-end: var(--stroke) solid var(--border-default);
+}
+
+.mem-log li span {
+  color: var(--text-secondary);
+}
+
+.mem-sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.mem-answer .mem-marker {
+  justify-self: start;
+  font-size: var(--text-body-sm);
+}
+
+.c-composer .mem-privacy {
+  max-inline-size: 100%;
+  border-color: var(--control-edge);
+}
+
+.c-composer .mem-privacy .cmp-name {
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.c-composer .mem-privacy[aria-pressed="true"] {
+  border-color: currentColor;
+  background: var(--control-selected);
+  text-decoration: underline;
+}
+
+#memory-edit-value {
+  inline-size: 100%;
+  min-block-size: var(--space-10);
+  resize: vertical;
+}
+
+@container (max-width: 39rem) {
+  .mem-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mem-disclosure {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .mem-origin {
+    grid-column: 2;
+  }
+}
+
+@media (pointer: coarse) {
+  .ds
+    :is(.mem-window, #conversation, #memory-edit, #memory-confirm, #memory-provenance, #models)
+    :is(button, select, input[type="search"], summary, .mem-check) {
+    min-block-size: var(--target-touch);
+    min-inline-size: var(--target-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  .c-composer .mem-privacy[aria-pressed="true"] {
+    border-width: var(--focus-width);
+  }
+}
+.book .mem-privacy.cmpModelChip {
+  height: auto;
+  min-block-size: var(--control-height);
+  padding-block: var(--space-3);
+}
+.book .mem-window .mem-entry {
+  gap: 0;
+  padding-block: var(--space-2);
+}
+.mem-group li:has([aria-expanded="true"]) {
+  background: var(--surface-secondary);
+  border-radius: var(--radius-control);
+}
+.mem-window .mem-entry-row .mem-disclosure {
+  align-items: center;
+}
+.mem-window .mem-origin {
+  justify-self: end;
+}
+.mem-policy-fields > div {
+  min-inline-size: 0;
+}
+.book .mem-window #memory-announcement:empty {
+  display: none;
+}
+.book .mem-window :is(.mem-detail, .mem-disclosure, .mem-entry-row, .mem-group) {
+  min-inline-size: 0;
+}
+.book .mem-window .mem-detail {
+  padding-inline-start: var(--space-10);
+}
+.book .mem-window .mem-check input {
+  flex: none;
+}
+.mem-window .mem-check input[type="checkbox"] {
+  inline-size: var(--icon-inline);
+  block-size: var(--icon-inline);
+  min-block-size: 0;
+}
+.mem-window .mem-row-check {
+  align-self: center;
+}
+@container (max-width: 39rem) {
+  .mem-window .mem-origin {
+    justify-self: start;
+  }
+  .book .mem-window .mem-detail {
+    padding-inline: var(--space-3);
+  }
+}
+
+/* Keep the two composer examples on the same baseline whenever they share a row. */
+#conversation .pair {
+  align-items: stretch;
+}
+#conversation .pair > .box {
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+}

@@ -9,12 +9,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { REDACTION_PLACEHOLDER, redact } from "@oscharko-dev/keiko-security";
 
-import {
-  buildSalienceMessages,
-  extractSalientMemories,
-  parseSalienceItems,
-  SALIENCE_SYSTEM_PROMPT,
-} from "./salience.js";
+import { extractSalientMemories, parseSalienceItems, SALIENCE_SYSTEM_PROMPT } from "./salience.js";
+import { planSalienceWindow } from "./salience-window.js";
 import { DECISION_STATUSES } from "./decision-structure.js";
 import type {
   CaptureContext,
@@ -846,12 +842,11 @@ describe("a team's fact and a pronoun from the previous message", () => {
   });
 });
 
-describe("buildSalienceMessages", () => {
+describe("planSalienceWindow", () => {
   it("leaves out the assistant role and known facts when there are none", () => {
-    expect(buildSalienceMessages("Hallo", "   ").map((message) => message.role)).toEqual([
-      "system",
-      "user",
-    ]);
+    const { messages } = planSalienceWindow([{ userText: "Hallo", assistantText: "   " }], []);
+    expect(messages.map((message) => message.role)).toEqual(["system", "user"]);
+    expect(messages[1]?.content).toBe("Turn 1\nUser said:\nHallo");
   });
 });
 

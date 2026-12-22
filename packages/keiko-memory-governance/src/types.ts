@@ -63,14 +63,3 @@ export interface BuildForgetOperationsOptions {
   // The reason code alone is not proof because any caller can construct it.
   readonly acknowledgedArchivedMemoryIds?: readonly MemoryId[];
 }
-
-// ─── Re-export the selector kind list at runtime ──────────────────────────────
-// Frozen at the value level so a downstream switch can iterate it without re-deriving the
-// literal set.
-export const FORGET_SELECTOR_KINDS: readonly ForgetSelectorKind[] = [
-  "by-id",
-  "by-scope",
-  "by-type",
-  "by-source-conversation",
-  "by-time-window",
-] as const;
