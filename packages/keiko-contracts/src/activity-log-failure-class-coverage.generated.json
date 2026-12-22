@@ -1617,6 +1617,12 @@
               "required": false
             },
             {
+              "name": "refusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "repeat",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -1651,6 +1657,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "unshownCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "waitMs",
@@ -1727,7 +1739,9 @@
             "causeChain": true
           },
           "proofIds": [
+            "ask-human.request.failed.store-read",
             "ask-human.request.failed.store-write",
+            "ask-human.request.failed.store-contention",
             "ask-human.request.failed.resume",
             "ask-human.request.failed.material-rejected",
             "ask-human.request.failed.channel-present",
