@@ -65,6 +65,7 @@ describe("which tests only read the repository", () => {
     'const load = createRequire(u) as NodeJS.Require;\nload("node:child_process");',
     'import { createRequire as make } from "node:module";\nmake(u)("child_process");',
     'let load;\nload = createRequire(u);\nload("node:net");',
+    'module.require("node:child_process").spawn("sh");',
   ])("not one that takes the module another way: %s", (source) => {
     expect(reads(source)).toBe(false);
   });

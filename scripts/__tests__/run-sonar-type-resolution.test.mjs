@@ -71,7 +71,7 @@ describe("the local Sonar runner's type-resolution guard", () => {
 
   it("refuses after a build that did not finish, although the first package is there", () => {
     const root = checkout({ types: true, built: true });
-    writeFileSync(join(root, "node_modules", ".keiko-local-sonar-build-pending"), "");
+    writeFileSync(join(root, ".git", "keiko-sonar-build-pending"), "");
     const result = check(root, 1);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("workspace packages are not built");

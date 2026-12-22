@@ -128,7 +128,8 @@ if [[ ! -f "${repo_root}/node_modules/@types/node/package.json" ]]; then
 fi
 # A scan builds what it needs where the dependencies are in the checkout; --check-types only looks. The
 # marker stays behind a build that failed or was stopped, so partly built packages are never scanned.
-build_pending="${repo_root}/node_modules/.keiko-local-sonar-build-pending"
+# It lives in the checkout's Git directory: `npm ci` removes node_modules.
+build_pending="$(git -C "${repo_root}" rev-parse --path-format=absolute --git-dir)/keiko-sonar-build-pending"
 built() {
   [[ -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" && ! -f "${build_pending}" ]]
 }
@@ -143,7 +144,7 @@ if ! built && [[ "${action}" != "check-types" && -z "${node_modules_volume}" ]];
 fi
 if ! built; then
   printf 'local-sonar: FAIL - workspace packages are not built (packages/keiko-contracts/dist is missing\n' >&2
-  printf '  or a build did not finish).\n' >&2
+  printf '  or a build did not finish: `npm run gates:sonar` builds again).\n' >&2
   printf '  Cross-package types would not resolve and type-dependent rules would stay silent.\n' >&2
   printf '  Run: npm run build:packages (inside the gates container when node_modules is a volume).\n' >&2
   exit 2

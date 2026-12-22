@@ -46,12 +46,18 @@ function boundNames(ts, clause) {
 const BY_NAME = /\b(?:createRequire|getBuiltinModule|importActual)\b/u;
 const MOCKS = new Set(["mock", "doMock", "unmock", "doUnmock"]);
 
+/** Whether a callee is `require`, on its own or as a member such as `module.require`. */
+function isRequire(ts, expression) {
+  if (ts.isIdentifier(expression)) return expression.text === "require";
+  return ts.isPropertyAccessExpression(expression) && expression.name.text === "require";
+}
+
 /** The module a node imports while running: `import("…")` and `require("…")`. */
 function lateImport(ts, node) {
   if (!ts.isCallExpression(node)) return undefined;
   const { expression } = node;
   const imports = expression.kind === ts.SyntaxKind.ImportKeyword;
-  const requires = ts.isIdentifier(expression) && expression.text === "require";
+  const requires = isRequire(ts, expression);
   const [first] = node.arguments;
   return (imports || requires) && first && ts.isStringLiteralLike(first) ? first.text : undefined;
 }
