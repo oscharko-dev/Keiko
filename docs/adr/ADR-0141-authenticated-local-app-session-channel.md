@@ -725,8 +725,9 @@ policy, which left Keiko impossible to open, so macOS and Windows write no page:
   right and installs or compiles nothing. Application control may refuse osascript: when it cannot
   start, exits with an error or is killed, `deliverBrowserHandoff` makes one further attempt with the
   one-shot page described for Linux, opened by `/usr/bin/open`. An opener that ran out of time gets
-  no second attempt, because it may still open its window. Only a Mac that refuses both osascript and
-  `file:` pages cannot be opened by Keiko itself. The repository's own `dev:start` and review
+  no second attempt, because it may still open its window. A Mac that refuses osascript and whose
+  browser refuses `file:` pages cannot be opened by Keiko itself; the second attempt also follows the
+  account's default application for HTML files, which may not be a browser. The repository's own `dev:start` and review
   harness have no such second attempt.
 - **Windows:** the fixed PowerShell opener reads the loopback URL from its standard input. The page
   added no protection there: a Windows Coding run is confined in an AppContainer without a network

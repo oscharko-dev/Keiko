@@ -129,6 +129,9 @@ function openExternal(url) {
     detached: true,
     stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
   });
+  child.once("error", (error) => {
+    console.error(`[dev:start] the browser opener could not start (${error.code ?? "unknown"}).`);
+  });
   if (readsStdin) {
     child.stdin.on("error", () => undefined);
     child.stdin.end(opener.stdin);

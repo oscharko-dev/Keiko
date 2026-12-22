@@ -16,6 +16,8 @@ on:
       - "package-lock.json"
       - "packages/keiko-contracts/**"
       - "packages/keiko-sandbox/**"
+      - "packages/keiko-security/src/browser-handoff-page.ts"
+      - "packages/keiko-security/src/loopback-browser-url.ts"
       - "packages/keiko-security/src/macos-url-opener*.ts"
       - "packages/keiko-server/src/coding-runtime/**"
       - "packages/keiko-tools/src/darwin-step-custody.ts"

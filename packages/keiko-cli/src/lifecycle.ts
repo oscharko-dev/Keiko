@@ -13,6 +13,7 @@ import {
   resolveWindowsUrlOpener,
   BROWSER_HANDOFF_DIRECTORY_NAME,
   BrowserOpenerError,
+  startBrowserOpener,
   browserOpenerExitFailure,
   deliverBrowserHandoff,
   resolveMacUrlOpener,
@@ -852,10 +853,12 @@ export async function defaultOpenExternal(
   const openerEnv = buildSandboxEnv(env, BROWSER_OPENER_ENVIRONMENT);
   const open = async (target: string): Promise<void> => {
     const opener = resolveExternalOpener(target, platform, env);
-    const child = spawn(
-      opener.command,
-      [...opener.args],
-      browserOpenerSpawnOptions(platform, openerEnv, opener.stdin !== undefined),
+    const child = startBrowserOpener(() =>
+      spawn(
+        opener.command,
+        [...opener.args],
+        browserOpenerSpawnOptions(platform, openerEnv, opener.stdin !== undefined),
+      ),
     );
     writeOpenerInput(child, opener.stdin);
     await waitForExternalOpener(child, opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS);

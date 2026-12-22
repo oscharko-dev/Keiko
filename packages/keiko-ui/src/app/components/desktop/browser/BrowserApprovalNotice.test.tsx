@@ -248,6 +248,10 @@ describe("browser notice authentication lifecycle", () => {
     const button = await screen.findByRole("button", { name: "Connect browser" });
     vi.useFakeTimers();
     fireEvent.click(button);
+    // The answer "opened" arrives first; the wait for the connection starts with it.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
@@ -261,6 +265,33 @@ describe("browser notice authentication lifecycle", () => {
     expect(screen.getByRole("alert").textContent).not.toMatch(/Chrome|Safari|Firefox|Edge|Arc/u);
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps waiting while a slow opener has not answered yet", async () => {
+    active = false;
+    let answer: () => void = () => undefined;
+    vi.mocked(openLauncherBrowser).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(<BrowserApprovalNotice compact />);
+    const button = await screen.findByRole("button", { name: "Connect browser" });
+    vi.useFakeTimers();
+    fireEvent.click(button);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    // A cold script host on a managed computer is slow, not failed.
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("opened the connection in a new browser");
   });
 
   it("keeps the launcher text when the opener itself failed, and names no browser", async () => {

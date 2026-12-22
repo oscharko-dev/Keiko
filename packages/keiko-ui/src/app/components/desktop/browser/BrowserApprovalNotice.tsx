@@ -25,8 +25,10 @@ function useBrowserConnection(): BrowserConnection {
   const [launchFailed, setLaunchFailed] = useState(false);
   const [launchOpened, setLaunchOpened] = useState(false);
   const inventory = useBrowserApprovalInventory(working);
+  // The request that opens the browser has its own limit; this one starts once it was answered.
+  const awaitingConnection = working && launchOpened;
   useEffect(() => {
-    if (!working) return;
+    if (!awaitingConnection) return;
     const timer = setTimeout(() => {
       reportClientDiagnostic("Native browser connection was not confirmed.", {
         errorKind: "unavailable",
@@ -35,7 +37,7 @@ function useBrowserConnection(): BrowserConnection {
       setLaunchFailed(true);
     }, 15_000);
     return (): void => clearTimeout(timer);
-  }, [working]);
+  }, [awaitingConnection]);
   useEffect(() => {
     if (inventory.result?.state === "active") {
       setWorking(false);

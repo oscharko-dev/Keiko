@@ -144,6 +144,7 @@ const BROWSER_HANDOFF_DELIVERY_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["not-started", "exit", "signal"],
     },
+    failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
   },
   causal: "none",
   lifecycle: "state",
@@ -262,15 +263,26 @@ export function writeBrowserHandoffPage(
 
 function recordDelivery(
   sink: SecurityLogSink | undefined,
-  delivery: "handoff-page" | "opener-stdin" | "handoff-page-fallback",
-  openerFailure?: "not-started" | "exit" | "signal",
+  delivery: "handoff-page" | "opener-stdin",
+): void {
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(BROWSER_HANDOFF_DELIVERY_OPERATION, { level: "info" }, { delivery }),
+  );
+}
+
+/** The macOS opener failed and the page takes over: a warning that names how and why. */
+function recordFallbackDelivery(
+  sink: SecurityLogSink | undefined,
+  openerFailure: "not-started" | "exit" | "signal",
+  failureKind: string,
 ): void {
   emitSecurityLogEvent(
     sink,
     activityLogEvent(
       BROWSER_HANDOFF_DELIVERY_OPERATION,
-      { level: "info" },
-      { delivery, ...(openerFailure === undefined ? {} : { openerFailure }) },
+      { level: "warn", errorKind: "unavailable" },
+      { delivery: "handoff-page-fallback", openerFailure, failureKind },
     ),
   );
 }
@@ -330,6 +342,19 @@ export class BrowserOpenerError extends Error {
 }
 
 /**
+ * Starts a platform opener process. Node reports only some refused starts through the child; every
+ * other one, `EPERM` from application control included, is thrown by `spawn` and `execFile` itself.
+ * Both are the same failure to a caller.
+ */
+export function startBrowserOpener<Child>(start: () => Child): Child {
+  try {
+    return start();
+  } catch (error) {
+    throw new BrowserOpenerError("not-started", { code: securityErrorKind(error) });
+  }
+}
+
+/**
  * Hands the pairing URL to the browser: `open` starts the platform opener for the target it is given
  * and rejects with a {@link BrowserOpenerError} when that opener failed. On macOS a failed opener,
  * such as an osascript that application control refuses, is followed by one attempt with the one-shot
@@ -349,7 +374,7 @@ export async function deliverBrowserHandoff(
     if (!macos || !(error instanceof BrowserOpenerError) || error.failure === "timeout")
       throw error;
     const page = writeBrowserHandoffPage(directory, url, options);
-    recordDelivery(options.securityLogSink, "handoff-page-fallback", error.failure);
+    recordFallbackDelivery(options.securityLogSink, error.failure, error.code);
     await open(page);
   }
 }

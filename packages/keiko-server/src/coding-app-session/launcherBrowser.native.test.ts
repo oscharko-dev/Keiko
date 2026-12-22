@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { BROWSER_HANDOFF_PAGE_TTL_MS, resolveWindowsUrlOpener } from "@oscharko-dev/keiko-security";
 import { nativeBrowserCommand, resolveLauncherBrowser } from "./launcherBrowser.js";
 import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "./launcherSessionPairingPort.js";
@@ -83,7 +84,10 @@ async function onMacos(
   const written: string[] = [];
   const pending = [...answers];
   vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
-    (args.at(-1) as ExecCallback)(pending.shift() ?? null);
+    const answer = pending.shift() ?? null;
+    // Node throws a start that `EPERM` refuses and reports the others through the callback.
+    if (answer?.code === "EPERM") throw answer;
+    (args.at(-1) as ExecCallback)(answer);
     return {
       stdin: { on: vi.fn(), end: (input: string): void => void written.push(input) },
     } as never;
@@ -110,7 +114,7 @@ it("bounds the OS opener and excludes provider and launcher secrets from its env
     ).toBe("opened");
     const [command, args, options] = vi.mocked(execFile).mock.calls[0] ?? [];
     expect(command).toBe("/usr/bin/osascript");
-    expect(options).toMatchObject({ shell: false, timeout: 20_000, maxBuffer: 1024 });
+    expect(options).toMatchObject({ shell: false, timeout: 20_000, maxBuffer: 1024 * 1024 });
     // ADR-0141: the pairing URL reaches the opener on its standard input, never in its arguments,
     // which any process of the same user could read; and no `file:` page is written.
     expect((args ?? []).join(" ")).not.toContain("keiko-app-session");
@@ -123,7 +127,8 @@ it("bounds the OS opener and excludes provider and launcher secrets from its env
 });
 
 it.each([
-  ["cannot start", Object.assign(new Error("PRIVATE"), { code: "EPERM" })],
+  ["is refused by application control", Object.assign(new Error("PRIVATE"), { code: "EPERM" })],
+  ["cannot start", Object.assign(new Error("PRIVATE"), { code: "EACCES" })],
   ["ends with an error", Object.assign(new Error("PRIVATE"), { code: 1 })],
   ["is killed by the system", Object.assign(new Error("PRIVATE"), { signal: "SIGKILL" })],
 ])("opens the one-shot page when macOS osascript %s", async (_name, refused) => {
@@ -143,11 +148,14 @@ it.each([
   });
 });
 
-it("does not open a second window after an opener that ran out of time", async () => {
-  await onMacos([Object.assign(new Error("PRIVATE"), { killed: true })], async () => {
+it.each([
+  ["ran out of time", { killed: true }, "browser-opener-timeout"],
+  ["printed too much", { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, "opener-output-limit"],
+])("does not open a second window after an opener that %s", async (_name, ended, failureKind) => {
+  await onMacos([Object.assign(new Error("PRIVATE"), ended)], async () => {
     await expect(
       resolveLauncherBrowser(env, stateRoot)?.open("chrome", "http://localhost:1983"),
-    ).rejects.toThrow("Browser launcher failed");
+    ).rejects.toMatchObject({ message: "Browser launcher failed", failureKind });
     expect(openerStarts()).toHaveLength(1);
   });
 });
@@ -238,4 +246,11 @@ it("removes a page a launcher left in its state once that page has had its time"
   } finally {
     rmSync(launcherState, { recursive: true, force: true });
   }
+});
+
+it("answers the macOS opener within the time a page waits for it", () => {
+  // The macOS opener may be followed by one attempt with the page, each with its own bound.
+  const mac = nativeBrowserCommand("default", "http://localhost:1983", "darwin")?.timeoutMs ?? 0;
+  expect(mac).toBeGreaterThan(0);
+  expect(2 * mac).toBeLessThan(CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS);
 });

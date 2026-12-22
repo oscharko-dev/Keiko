@@ -207,6 +207,7 @@ export { WINDOWS_URL_OPENER_TIMEOUT_MS, resolveWindowsUrlOpener } from "./window
 export {
   BROWSER_HANDOFF_DIRECTORY_NAME,
   BrowserOpenerError,
+  startBrowserOpener,
   browserOpenerExitFailure,
   browserHandoffUrl,
   deliverBrowserHandoff,

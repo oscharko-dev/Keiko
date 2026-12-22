@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
   boundedPowerShellTimeoutMs,
   WINDOWS_PROGRAM_STARTED_MARKER,
@@ -54,6 +55,8 @@ describe("resolveWindowsUrlOpener", () => {
     expect(program[2]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)");
     expect(opener.timeoutMs).toBe(boundedPowerShellTimeoutMs(5_000));
     expect(opener.timeoutMs).toBeGreaterThan(20_000);
+    // A page waits for the server's answer longer than the opener may take.
+    expect(opener.timeoutMs).toBeLessThan(CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS);
   });
 
   it("names a fixed browser executable and passes the URL read from stdin as its argument", () => {

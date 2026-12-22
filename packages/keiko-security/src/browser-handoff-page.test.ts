@@ -23,6 +23,7 @@ import {
   BROWSER_HANDOFF_PAGE_TTL_MS,
   BROWSER_HANDOFF_SWEEP_INTERVAL_MS,
   BrowserOpenerError,
+  startBrowserOpener,
   browserOpenerExitFailure,
   browserHandoffUrl,
   deliverBrowserHandoff,
@@ -153,11 +154,37 @@ describe("deliverBrowserHandoff", () => {
       expect(deliveryProof(events[1])).toMatchObject({
         delivery: "handoff-page-fallback",
         openerFailure: failure,
+        failureKind: `browser-opener-${failure}`,
       });
+      expect(events[1]).toMatchObject({ level: "warn", errorKind: "unavailable" });
       expect(JSON.stringify(events)).not.toContain("keiko-pairing");
       expect(JSON.stringify(events)).not.toContain(root);
     },
   );
+
+  // Node throws a start refused with EPERM instead of reporting it through the child.
+  it("treats a start the system refuses by throwing like one it reports", async () => {
+    const refused = Object.assign(new Error("PRIVATE"), { code: "EPERM" });
+    const start = (): never =>
+      startBrowserOpener(() => {
+        throw refused;
+      });
+    let thrown: unknown;
+    try {
+      start();
+    } catch (error) {
+      thrown = error;
+    }
+    const { targets, events, error } = await deliver("darwin", [thrown as Error]);
+    expect(error).toBeUndefined();
+    expect(targets).toHaveLength(2);
+    expect(deliveryProof(events[1])).toMatchObject({
+      openerFailure: "not-started",
+      failureKind: "EPERM",
+    });
+    expect(JSON.stringify(events)).not.toContain("PRIVATE");
+    expect(startBrowserOpener(() => "child")).toBe("child");
+  });
 
   it("fails with the second opener's error when the page cannot be opened either", async () => {
     const second = new BrowserOpenerError("exit");

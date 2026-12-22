@@ -29,12 +29,16 @@ function completedOpener(): EventEmitter {
   return child;
 }
 
-// An opener the system does not let start, as Node reports it.
-function refusedOpener(): EventEmitter {
+// Node throws every refused start from `spawn` itself, except the few it reports through the child.
+function thrownRefusal(): never {
+  throw Object.assign(new Error("spawn EPERM PRIVATE"), { code: "EPERM" });
+}
+
+function reportedRefusal(): EventEmitter {
   const stdin = Object.assign(new EventEmitter(), { end: (): void => undefined });
   const child = Object.assign(new EventEmitter(), { unref: (): void => undefined, stdin });
   queueMicrotask(() => {
-    child.emit("error", Object.assign(new Error("spawn refused"), { code: "EPERM" }));
+    child.emit("error", Object.assign(new Error("spawn refused"), { code: "EACCES" }));
   });
   return child;
 }
@@ -87,12 +91,13 @@ it("starts the detached macOS opener and hands it the URL on standard input", as
   expect(args.join(" ")).not.toContain("127.0.0.1:1983");
 });
 
-it("opens the one-shot page when application control refuses the macOS opener", async () => {
+it.each([
+  ["throws", thrownRefusal],
+  ["is reported by the child", reportedRefusal],
+])("opens the one-shot page when the macOS opener's refused start %s", async (_how, refused) => {
   const directory = join(mkdtempSync(join(tmpdir(), "keiko-mac-opener-")), "browser-handoff");
   const pairing = "http://127.0.0.1:1983/#keiko-app-session=synthetic";
-  spawnMock
-    .mockImplementationOnce(() => refusedOpener())
-    .mockImplementationOnce(() => completedOpener());
+  spawnMock.mockImplementationOnce(refused).mockImplementationOnce(() => completedOpener());
   try {
     await defaultOpenExternal(pairing, "darwin", process.env, directory);
     const commands = spawnMock.mock.calls.map((call) => String(call[0]));

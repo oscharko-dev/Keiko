@@ -2541,11 +2541,14 @@ URL from its standard input (macOS, Windows), `handoff-page` where a one-shot ow
 in Keiko's state is written (Linux). `handoff-page-fallback` follows an `opener-stdin` line when the
 macOS opener did not work, for example because application control refuses osascript;
 `openerFailure` says whether it was `not-started`, ended with an error (`exit`) or was killed
-(`signal`). The line records the decision before the opener starts, never the URL, the page or its
-directory; whether the browser then opened is the outcome of `cli.lifecycle.browser-handoff` or of
-the server's Connect browser request. A failed opener's `failureKind` there is the system error code
-of a failed start, or `browser-opener-exit`, `browser-opener-signal` or `browser-opener-timeout`; the
-last includes the Windows program that reached its own time limit.
+(`signal`), and `failureKind` names the reason. The line records the decision before the opener
+starts, never the URL, the page or its directory; whether the browser then opened is the outcome of
+`cli.lifecycle.browser-handoff` or of `coding-app-session.browser-open`, the server's Connect
+browser request, whose correlation id the delivery line shares. Every `failureKind` here is the
+system error code of a failed start (`EPERM` when application control refuses it),
+`browser-opener-exit`, `browser-opener-signal` or `browser-opener-timeout`; the last includes the
+Windows program that reached its own time limit. `opener-output-limit` is an opener the server ended
+because it printed without end.
 
 ## Operator capability
 
