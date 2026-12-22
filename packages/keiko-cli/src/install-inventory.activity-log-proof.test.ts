@@ -4,7 +4,7 @@
 // `writeDoctorInventoryActivityLog`, the production caller `keiko doctor` uses after it has printed
 // its report. The proof id `counts-only` names the contract: the line carries counts per kind and
 // status and closed reason codes, never an install's location or version, or a PATH entry.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import {
+  entryFor,
   INSTALL_INVENTORY_REASONS,
   INSTALL_INVENTORY_SKIP_REASONS,
   type InstallInventory,
@@ -36,45 +37,48 @@ function stateRoot(): string {
   return root;
 }
 
+// The entries come from the inventory's own entry builder, so their words are the ones doctor prints.
+const NEWEST = { newest: "9.8.7", newestRelease: "9.8.7" };
+
 const INVENTORY: InstallInventory = {
   schemaVersion: 1,
-  newestVersion: "9.8.7",
-  newestReleaseVersion: "9.8.7",
+  newestVersion: NEWEST.newest,
+  newestReleaseVersion: NEWEST.newestRelease,
   entries: [
-    {
-      kind: "running-entry",
-      sources: ["running-entry", "path-shim"],
-      label: "Running Keiko, also the first Keiko on PATH",
-      recommendation: undefined,
-      version: "9.8.7",
-      location: "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@oscharko-dev\\keiko",
-      status: "current",
-      reason: "newest-found",
-      pathRole: "winner",
-    },
-    {
-      kind: "path-shim",
-      sources: ["path-shim"],
-      label: "Keiko on PATH, hidden by an earlier PATH folder",
-      recommendation: "Update it, or remove it if you no longer use it.",
-      version: "1.6.0",
-      location: "C:\\Users\\dev\\keiko-old\\node_modules\\@oscharko-dev\\keiko",
-      status: "stale",
-      reason: "older-than-newest",
-      pathRole: "shadowed",
-    },
-    {
-      kind: "launcher-record",
-      sources: ["launcher-record"],
-      label: "Launcher shortcut",
-      recommendation: "Run `keiko repair --dry-run` to see what needs repair.",
-      version: undefined,
-      location:
-        "C:\\Users\\dev\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Keiko.bat",
-      status: "repair-required",
-      reason: "launcher-target-modified",
-      pathRole: undefined,
-    },
+    entryFor(
+      {
+        kind: "running-entry",
+        version: "9.8.7",
+        location: "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@oscharko-dev\\keiko",
+        identity: "running",
+        finding: undefined,
+        pathRole: "winner",
+      },
+      NEWEST,
+      ["running-entry", "path-shim"],
+    ),
+    entryFor(
+      {
+        kind: "path-shim",
+        version: "1.6.0",
+        location: "C:\\Users\\dev\\keiko-old\\node_modules\\@oscharko-dev\\keiko",
+        identity: "old",
+        finding: undefined,
+        pathRole: "shadowed",
+      },
+      NEWEST,
+    ),
+    entryFor(
+      {
+        kind: "launcher-record",
+        version: undefined,
+        location:
+          "C:\\Users\\dev\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Keiko.bat",
+        identity: undefined,
+        finding: "launcher-target-modified",
+      },
+      NEWEST,
+    ),
   ],
   skipped: [
     { source: "path", reason: "path-entry-missing", location: "C:\\Users\\dev\\bin" },
@@ -143,6 +147,7 @@ describe("install inventory activity log proof", () => {
       loadSink: () => Promise.reject(new Error("must not load")),
     });
     expect(outcome).toBe("no-state-dir");
+    expect(existsSync(join(root, ".keiko"))).toBe(false);
   });
 
   it("reports a sink that cannot be loaded on stderr, with its closed kind, instead of throwing", async () => {

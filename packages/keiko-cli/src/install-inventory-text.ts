@@ -13,14 +13,19 @@ import type {
 
 export const CURRENT_MEANING = "newest version found on this computer";
 
-// C0 and C1 control characters and the bidirectional overrides can rewrite or fake terminal lines.
+// C0 and C1 control characters, the line and paragraph separators and the bidirectional marks,
+// embeddings, overrides and isolates can rewrite or fake terminal lines.
+const UNSAFE_RANGES: readonly (readonly [number, number])[] = [
+  [0x00, 0x1f],
+  [0x7f, 0x9f],
+  [0x06_1c, 0x06_1c],
+  [0x20_0e, 0x20_0f],
+  [0x20_28, 0x20_2e],
+  [0x20_66, 0x20_69],
+];
+
 function isUnsafeForTerminal(codePoint: number): boolean {
-  return (
-    codePoint < 0x20 ||
-    (codePoint >= 0x7f && codePoint <= 0x9f) ||
-    (codePoint >= 0x20_2a && codePoint <= 0x20_2e) ||
-    (codePoint >= 0x20_66 && codePoint <= 0x20_69)
-  );
+  return UNSAFE_RANGES.some(([first, last]) => codePoint >= first && codePoint <= last);
 }
 
 /** `value` with every character that could steer the terminal replaced by `?`. */
@@ -54,6 +59,8 @@ const RECOMMENDATIONS: Readonly<Record<InstallInventoryReason, string | undefine
     "Keiko could not check this portable install. Run `keiko repair --dry-run` to check it.",
   "portable-registration-unreadable":
     "Keiko could not read the portable registration safely. Run `keiko repair --dry-run` to check it.",
+  "launcher-state-unreadable":
+    "Keiko could not read the launcher records. Run `keiko repair --dry-run` to check them.",
   "package-name-mismatch":
     "This `keiko` belongs to a different program, not to Keiko. Remove it from PATH if Keiko should start instead.",
   "node-engine-mismatch":
@@ -82,6 +89,10 @@ const STALE_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
   "path-shim": GLOBAL_UPDATE,
 };
 
+// A `keiko` on PATH from another project's `node_modules/.bin` belongs to that project.
+const OTHER_PROJECT_UPDATE =
+  "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.";
+
 // Only a `keiko` on PATH can be taken off PATH; any other place simply holds another program.
 const OTHER_PROGRAM_IN_FOLDER = "This folder holds a different program, not Keiko.";
 
@@ -101,8 +112,10 @@ export function installEntryLabel(
 export function installRecommendation(
   kind: InstallInventoryKind,
   reason: InstallInventoryReason,
+  inProjectBin = false,
 ): string | undefined {
   if (reason === "older-than-newest") {
+    if (kind === "path-shim" && inProjectBin) return OTHER_PROJECT_UPDATE;
     return STALE_RECOMMENDATIONS[kind] ?? RECOMMENDATIONS["older-than-newest"];
   }
   if (reason === "package-name-mismatch" && kind !== "path-shim") return OTHER_PROGRAM_IN_FOLDER;
@@ -142,5 +155,5 @@ export function installFolderRecommendation(
 ): string | undefined {
   if (layout === "unrecognized") return "Choose the folder that holds the Keiko install.";
   if (reason === "older-than-newest" && layout === "global-package") return GLOBAL_UPDATE;
-  return installRecommendation(kind, reason);
+  return installRecommendation(kind, reason, layout === "project");
 }

@@ -982,10 +982,11 @@ Windows one.
 `cli.doctor.inventory` records one `keiko doctor` run's install inventory (#3618) under its own
 correlation: the number of installs per kind (running entry, project build, project package, PATH
 shim, portable registration, launcher record) and per status (`current`, `stale`, `unsupported`,
-`ambiguous`, `repair-required`), the shadowed PATH installs, the skipped sources, the distinct
-reason and skip-reason codes, and the places that could not be read as a count, closed read steps
-(`readFailureSteps`) and closed error kinds (`readFailureKinds`). Never an install's location or
-version, a PATH entry, an error message or a user name; the terminal shows the locations. The line
+`ambiguous`, `repair-required`), the shadowed PATH installs, the number of places not checked
+(`skippedCount`), the distinct reason and skip-reason codes, and the places that could not be
+read as a count, closed read steps (`readFailureSteps`) and closed error kinds
+(`readFailureKinds`). Never an install's location or version, a PATH entry, an error message or a
+user name; the terminal shows the locations. The line
 is written only when the runtime state folder already exists, so doctor never creates `.keiko`,
 and only after the report is printed and the exit code fixed: a log helper that cannot be loaded
 neither hides the report nor changes the exit code, and doctor says so on stderr with the closed

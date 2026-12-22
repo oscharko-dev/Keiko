@@ -179,7 +179,10 @@ function shimCandidate(
       pathRole,
     };
   }
-  return packageCandidate({ kind: "path-shim", root, context, pathRole });
+  const candidate = packageCandidate({ kind: "path-shim", root, context, pathRole });
+  return isNodeModulesBin(folder, context.platform)
+    ? { ...candidate, inProjectBin: true }
+    : candidate;
 }
 
 /** Whether `folder` holds a `keiko` the shell would start; all its shims together are one install. */

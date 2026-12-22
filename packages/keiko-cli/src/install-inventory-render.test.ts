@@ -102,6 +102,16 @@ describe("text for people", () => {
     );
   });
 
+  it("sends a stale keiko from a project's node_modules/.bin to that project, not to npm -g", () => {
+    expect(installRecommendation("path-shim", "older-than-newest", true)).toBe(
+      "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.",
+    );
+    expect(installRecommendation("path-shim", "older-than-newest")).toContain("--prefix");
+    expect(installRecommendation("project-package", "older-than-newest", true)).toBe(
+      "Update it in this project: `npm install @oscharko-dev/keiko@latest`.",
+    );
+  });
+
   it("tells another program on PATH from another program in a folder", () => {
     expect(installRecommendation("path-shim", "package-name-mismatch")).toContain(
       "Remove it from PATH",
@@ -120,13 +130,24 @@ describe("text for people", () => {
       `current, the ${CURRENT_MEANING}`,
     );
     const stale = entry({ version: "1.6.0", status: "stale", reason: "older-than-newest" });
-    expect(statusText(stale, found)).toBe(`stale, older than 1.7.2, the ${CURRENT_MEANING}`);
+    expect(statusText(stale, found)).toBe(
+      "stale, older than 1.7.2, the newest release found on this computer",
+    );
+    const olderPrerelease = entry({
+      version: "1.8.0-rc.0",
+      status: "stale",
+      reason: "older-than-newest",
+    });
+    expect(statusText(olderPrerelease, found)).toBe(
+      `stale, older than 1.8.0-rc.1, the ${CURRENT_MEANING}`,
+    );
   });
 
   it("replaces every character that could steer the terminal", () => {
     expect(printableText("a\u001b[2J\u001b]0;x\u0007\nb\u009bc\u202ed\u2066e\u007f")).toBe(
       "a?[2J?]0;x??b?c?d?e?",
     );
+    expect(printableText("a\u2028b\u2029c\u061cd\u200ee\u200ff\u202ag")).toBe("a?b?c?d?e?f?g");
     expect(printableText("C:\\Users\\dev\\Kéiko 日本")).toBe("C:\\Users\\dev\\Kéiko 日本");
     const text = renderInstallInventory(
       inventory(

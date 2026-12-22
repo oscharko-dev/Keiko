@@ -63,19 +63,28 @@ function newest(found: NewestFound): NewestVersions {
   return { newest: found.newestVersion, newestRelease: found.newestReleaseVersion };
 }
 
-function currentText(entry: InstallInventoryEntry, found: NewestFound): string {
-  const releaseBesidePrerelease =
+function comparedWithRelease(entry: InstallInventoryEntry, found: NewestFound): boolean {
+  return (
     entry.version !== undefined &&
-    referenceVersionFor(entry.version, newest(found)) !== found.newestVersion;
-  return releaseBesidePrerelease
+    referenceVersionFor(entry.version, newest(found)) !== found.newestVersion
+  );
+}
+
+function currentText(entry: InstallInventoryEntry, found: NewestFound): string {
+  return comparedWithRelease(entry, found)
     ? "current, the newest release found on this computer (a newer prerelease is installed too)"
     : `current, the ${CURRENT_MEANING}`;
 }
 
 function staleText(entry: InstallInventoryEntry, found: NewestFound): string {
-  const reference =
-    entry.version === undefined ? undefined : referenceVersionFor(entry.version, newest(found));
-  return `stale, older than ${printableText(reference ?? "another install")}, the ${CURRENT_MEANING}`;
+  if (entry.version === undefined)
+    return `stale, older than another install, the ${CURRENT_MEANING}`;
+  const reference = printableText(
+    referenceVersionFor(entry.version, newest(found)) ?? "another install",
+  );
+  return comparedWithRelease(entry, found)
+    ? `stale, older than ${reference}, the newest release found on this computer`
+    : `stale, older than ${reference}, the ${CURRENT_MEANING}`;
 }
 
 export function statusText(entry: InstallInventoryEntry, found: NewestFound): string {
@@ -161,7 +170,7 @@ function readFailureLines(inventory: InstallInventory): string[] {
   const places = readFailures.length === 1 ? "1 place" : `${String(readFailures.length)} places`;
   return [
     "",
-    `Could not read ${places} (${causes.join(", ")}). An install this affects is marked above; a place that belongs to no install changes nothing.`,
+    `Could not read ${places} (${causes.join(", ")}). Where this affects an install, that install is marked above; otherwise the list is not affected.`,
   ];
 }
 

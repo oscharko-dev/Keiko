@@ -8,7 +8,9 @@
 // A path given here is a location to look at, never update or repair authority: the later tasks
 // attest it themselves.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { isProductVersion } from "@oscharko-dev/keiko-contracts/runtime/version";
 import {
   entryFor,
   newestComparableVersions,
@@ -35,7 +37,15 @@ import {
   type InstallFolderLayout,
 } from "./install-inventory-text.js";
 import { hasBuiltKeikoLayout } from "./install-layout.js";
-import { PACKAGE_NAME, layoutFor, targetForHost } from "./portable-shared.js";
+import {
+  PACKAGE_NAME,
+  layoutFor,
+  parseWindowsGenerationBinding,
+  targetForHost,
+  type PortableLayout,
+  type PortableTarget,
+  type WindowsGenerationBinding,
+} from "./portable-shared.js";
 
 interface ClassifiedFolder {
   readonly layout: InstallFolderLayout;
@@ -74,6 +84,55 @@ function classified(
   return candidate === undefined ? undefined : { layout, candidate };
 }
 
+const MAX_SETUP_MANIFEST_BYTES = 1 << 20;
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The app folder a parsed portable setup manifest names, or undefined when it names none. Schema 1
+ * keeps the app in `<root>/app`; a Windows generation install (schema 2) keeps it under
+ * `.portable/generations/<sha>`, as `layoutForSetupManifest` lays it out. A malformed generation
+ * binding throws a `SyntaxError`: it is malformed input, like a manifest that is not JSON.
+ */
+export function setupManifestAppRoot(
+  manifest: unknown,
+  target: PortableTarget,
+  layout: Pick<PortableLayout, "installRoot" | "appRoot">,
+): string | undefined {
+  if (!isRecord(manifest)) return undefined;
+  if (manifest.schemaVersion === 1) return layout.appRoot;
+  if (manifest.schemaVersion !== 2 || target !== "windows-x64") return undefined;
+  let generation: WindowsGenerationBinding;
+  try {
+    generation = parseWindowsGenerationBinding(manifest.windowsGeneration);
+  } catch (error) {
+    throw new SyntaxError("portable setup manifest Windows generation binding is malformed", {
+      cause: error,
+    });
+  }
+  return join(layout.installRoot, ...generation.resourceRoot.split("/"), "app");
+}
+
+// The portable app folder, from the setup manifest read with a size bound. A manifest that cannot be
+// read or names no app folder leaves the version unknown, which the inventory shows as ambiguous.
+function portableAppRoot(
+  target: PortableTarget,
+  layout: PortableLayout,
+  context: InstallInventoryScope,
+): string | undefined {
+  const file = layout.setupManifestPath;
+  try {
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size > MAX_SETUP_MANIFEST_BYTES) return undefined;
+    return setupManifestAppRoot(JSON.parse(readFileSync(file, "utf8")), target, layout);
+  } catch (error) {
+    context.readFailureLog.record("portable-setup-manifest", error, file);
+    return undefined;
+  }
+}
+
 function portableFolder(
   folder: string,
   context: InstallInventoryScope,
@@ -82,13 +141,17 @@ function portableFolder(
   if (target === undefined) return undefined;
   const layout = layoutFor(target, folder);
   if (!existsSync(layout.setupManifestPath)) return undefined;
-  const manifest = readPackageManifest(layout.appRoot, context.platform, context.readFailureLog);
+  const appRoot = portableAppRoot(target, layout, context);
+  const manifest =
+    appRoot === undefined
+      ? undefined
+      : readPackageManifest(appRoot, context.platform, context.readFailureLog);
   return classified("portable", {
     kind: "portable-registration",
-    version: manifest.kind === "readable" ? manifest.version : undefined,
+    version: manifest?.kind === "readable" ? manifest.version : undefined,
     location: layout.installRoot,
-    identity: canonicalIdentity(layout.installRoot, context),
-    finding: manifest.kind === "damaged" ? "package-json-damaged" : undefined,
+    identity: canonicalIdentity(appRoot ?? layout.installRoot, context),
+    finding: manifest?.kind === "damaged" ? "package-json-damaged" : undefined,
   });
 }
 
@@ -158,8 +221,10 @@ export type InstallFolderClassification = InstallInventoryEntry & {
 
 /**
  * Classifies the Keiko install in `folder`. Freshness is judged against `referenceVersion`
- * (by default the running Keiko's version) and the folder's own version: an install is `stale`
- * only when its readable version is strictly lower than the reference.
+ * (by default the running Keiko's version) and the folder's own version, by the inventory's rule: a
+ * release is compared with releases only, so a release is `stale` only when the reference is a
+ * newer release, and a prerelease is `stale` when the reference is any newer version. A reference
+ * that is not a product version leaves freshness unknown (`version-unreadable`).
  */
 export function classifyInstallFolder(
   folder: string,
@@ -181,7 +246,10 @@ export function classifyInstallFolder(
     identity: undefined,
     finding: undefined,
   };
-  const entry = entryFor(candidate, newestComparableVersions([candidate, reference]));
+  const newest = isProductVersion(referenceVersion)
+    ? newestComparableVersions([candidate, reference])
+    : { newest: undefined, newestRelease: undefined };
+  const entry = entryFor(candidate, newest);
   return {
     ...entry,
     label: installFolderLabel(layout),

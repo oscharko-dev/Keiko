@@ -240,6 +240,9 @@ describe("doctor", () => {
     it("prints the whole report and keeps exit code 0 when the log cannot be loaded", async () => {
       const root = stateRoot();
       const c = makeCapturedIo();
+      const remediation =
+        process.platform === "win32" ? "Windows remediation:" : "macOS/Linux remediation:";
+      let printedBeforeLog = "";
       const code = await runDoctorCli(
         [],
         c.io,
@@ -250,15 +253,18 @@ describe("doctor", () => {
           activityLog: {
             cwd: root,
             env: {},
-            loadSink: () => Promise.reject(new Error("server module damaged")),
+            loadSink: () => {
+              // The whole report is out before the log helper is even loaded.
+              printedBeforeLog = c.out();
+              return Promise.reject(new Error("server module damaged"));
+            },
           },
         },
       );
       expect(code).toBe(0);
-      expect(c.out()).toContain("Installs on this computer:");
-      expect(c.out()).toContain(
-        process.platform === "win32" ? "Windows remediation:" : "macOS/Linux remediation:",
-      );
+      expect(printedBeforeLog).toContain("Installs on this computer:");
+      expect(printedBeforeLog).toContain(remediation);
+      expect(c.out()).toBe(printedBeforeLog);
       expect(c.err()).toBe(
         "keiko doctor: the Activity Log could not be written (read-failed); the report above is complete.\n",
       );

@@ -261,34 +261,44 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// How many records the launcher state file holds, before `loadState` drops any. `loadState` warns
-// about a file it cannot read or parse and about a record outside the approved folder, but it drops
-// a file of another shape and a malformed record silently. Comparing both counts makes that damage
-// visible too. Returns undefined when there is no file.
+type RawLauncherRecords = number | "damaged" | "unreadable" | undefined;
+
+// A file that is not JSON is damage; a file Keiko may not or cannot read (EACCES, EIO) leaves the
+// records unknown, as an unreadable portable registration does.
+function launcherReadOutcome(error: unknown): "damaged" | "unreadable" {
+  return error instanceof SyntaxError ? "damaged" : "unreadable";
+}
+
+// How many records the launcher state file holds, before `loadState` drops any; undefined when
+// there is no file.
 function rawLauncherRecordCount(
-  stateDir: string,
+  stateFile: string,
   context: InstallInventoryScope,
-): number | "damaged" | undefined {
-  const file = pathApiFor(context.platform).join(stateDir, LAUNCHER_STATE_FILE);
+): RawLauncherRecords {
   try {
-    const stat = lstatSync(file, { throwIfNoEntry: false });
+    const stat = lstatSync(stateFile, { throwIfNoEntry: false });
     if (stat === undefined) return undefined;
     if (!stat.isFile() || stat.size > MAX_STATE_FILE_BYTES) return "damaged";
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
     if (!isRecord(parsed) || parsed.version !== LAUNCHER_STATE_VERSION) return "damaged";
     return Array.isArray(parsed.entries) ? parsed.entries.length : "damaged";
   } catch (error) {
-    context.readFailureLog.record("launcher-state", error, file);
-    return "damaged";
+    context.readFailureLog.record("launcher-state", error, stateFile);
+    return launcherReadOutcome(error);
   }
 }
 
 interface LoadedLauncherState {
   readonly entries: readonly LauncherStateEntry[];
   readonly warnings: number;
+  readonly unreadable: boolean;
 }
 
-function loadLauncherState(stateDir: string, context: InstallInventoryScope): LoadedLauncherState {
+function loadLauncherState(
+  stateDir: string,
+  stateFile: string,
+  context: InstallInventoryScope,
+): LoadedLauncherState {
   let warnings = 0;
   try {
     const { entries } = loadState(stateDir, {
@@ -298,22 +308,32 @@ function loadLauncherState(stateDir: string, context: InstallInventoryScope): Lo
         warnings += 1;
       },
     });
-    return { entries, warnings };
+    return { entries, warnings, unreadable: false };
   } catch (error) {
     // `loadState` is best-effort by contract; should it still throw, the records are unreadable.
-    context.readFailureLog.record("launcher-state", error, stateDir);
-    return { entries: [], warnings: warnings + 1 };
+    context.readFailureLog.record("launcher-state", error, stateFile);
+    return {
+      entries: [],
+      warnings: warnings + 1,
+      unreadable: launcherReadOutcome(error) === "unreadable",
+    };
   }
 }
 
-function launcherStateDamaged(
-  stateDir: string,
+// The reader warns about a file it cannot read or parse and about a record outside the approved
+// folder, but it drops a file of another shape and a malformed record silently. The raw count is
+// always taken, so a read failure is recorded, and comparing both counts makes silent damage visible.
+function launcherStateFinding(
+  stateFile: string,
   loaded: LoadedLauncherState,
   context: InstallInventoryScope,
-): boolean {
-  if (loaded.warnings > 0) return true;
-  const rawCount = rawLauncherRecordCount(stateDir, context);
-  return rawCount !== undefined && rawCount !== loaded.entries.length;
+): "launcher-state-damaged" | "launcher-state-unreadable" | undefined {
+  const rawCount = rawLauncherRecordCount(stateFile, context);
+  if (rawCount === "unreadable" || loaded.unreadable) return "launcher-state-unreadable";
+  if (loaded.warnings > 0 || rawCount === "damaged") return "launcher-state-damaged";
+  return rawCount !== undefined && rawCount !== loaded.entries.length
+    ? "launcher-state-damaged"
+    : undefined;
 }
 
 // An intact launcher record starts one of the installs listed elsewhere, so only records that
@@ -323,17 +343,19 @@ export function collectLauncherCandidates(context: InstallInventoryScope): Insta
   if (stateDir === undefined) {
     return skippedSource("launcher-records", "state-dir-absent", stateDirLocation(context));
   }
-  const loaded = loadLauncherState(stateDir, context);
+  const stateFile = pathApiFor(context.platform).join(stateDir, LAUNCHER_STATE_FILE);
+  const loaded = loadLauncherState(stateDir, stateFile, context);
   const candidates = loaded.entries
     .map((entry) => launcherCandidate(entry, context.readFailureLog))
     .filter((candidate): candidate is InstallCandidate => candidate !== undefined);
-  if (launcherStateDamaged(stateDir, loaded, context)) {
+  const finding = launcherStateFinding(stateFile, loaded, context);
+  if (finding !== undefined) {
     candidates.unshift({
       kind: "launcher-record",
       version: undefined,
       location: stateDir,
       identity: undefined,
-      finding: "launcher-state-damaged",
+      finding,
     });
   }
   return { candidates, skipped: [] };

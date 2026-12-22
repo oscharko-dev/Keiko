@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { arch, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { classifyInstallFolder } from "./install-inventory-classifier.js";
+import { classifyInstallFolder, setupManifestAppRoot } from "./install-inventory-classifier.js";
 import {
   defaultInstallInventoryContext,
   type InstallInventoryContext,
@@ -10,6 +10,16 @@ import {
 import { layoutFor, targetForHost } from "./portable-shared.js";
 
 const tempRoots: string[] = [];
+const LEGACY_SETUP_MANIFEST = JSON.stringify({ schemaVersion: 1 });
+const TREE_SHA = "a".repeat(64);
+const GENERATION = {
+  schemaVersion: 1,
+  treeHashSchema: "KHT1",
+  treeSha256: TREE_SHA,
+  resourceRoot: `.portable/generations/${TREE_SHA}`,
+  launcherPath: "Keiko.exe",
+  launcherSha256: "b".repeat(64),
+};
 
 function makeRoot(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-inventory-classifier-")));
@@ -92,6 +102,21 @@ describe("classifyInstallFolder", () => {
       kind: "path-shim",
       status: "current",
     });
+    expect(classifyInstallFolder(bin, context(root), "1.8.0")).toMatchObject({
+      layout: "project",
+      status: "stale",
+      recommendation:
+        "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.",
+    });
+  });
+
+  it("leaves freshness unknown for a reference that is not a product version", () => {
+    const root = writePackage(join(makeRoot(), "pkg"), "1.7.2");
+    expect(classifyInstallFolder(root, context(root), "latest")).toMatchObject({
+      version: "1.7.2",
+      status: "ambiguous",
+      reason: "version-unreadable",
+    });
   });
 
   it("does not call a release stale because the running Keiko is a release candidate", () => {
@@ -162,7 +187,7 @@ describe("classifyInstallFolder", () => {
       if (target === undefined) return;
       const layout = layoutFor(target, join(root, "Keiko"));
       mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
-      writeFileSync(layout.setupManifestPath, "{}", "utf8");
+      writeFileSync(layout.setupManifestPath, LEGACY_SETUP_MANIFEST, "utf8");
       writePackage(layout.appRoot, "1.7.2", false);
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         kind: "portable-registration",
@@ -182,7 +207,7 @@ describe("classifyInstallFolder", () => {
       if (target === undefined) return;
       const layout = layoutFor(target, join(root, "Keiko"));
       mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
-      writeFileSync(layout.setupManifestPath, "{}", "utf8");
+      writeFileSync(layout.setupManifestPath, LEGACY_SETUP_MANIFEST, "utf8");
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         layout: "portable",
         version: undefined,
@@ -215,4 +240,94 @@ describe("classifyInstallFolder", () => {
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "other", version: "1.0.0" }));
     expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
   });
+});
+
+describe("setupManifestAppRoot", () => {
+  const layout = { installRoot: join("root", "Keiko"), appRoot: join("root", "Keiko", "app") };
+
+  it("keeps a schema 1 app in the root's app folder", () => {
+    expect(setupManifestAppRoot({ schemaVersion: 1 }, "windows-x64", layout)).toBe(layout.appRoot);
+    expect(setupManifestAppRoot({ schemaVersion: 1 }, "linux-x64", layout)).toBe(layout.appRoot);
+  });
+
+  it("finds a Windows generation app under its resource root", () => {
+    expect(
+      setupManifestAppRoot(
+        { schemaVersion: 2, windowsGeneration: GENERATION },
+        "windows-x64",
+        layout,
+      ),
+    ).toBe(join(layout.installRoot, ".portable", "generations", TREE_SHA, "app"));
+  });
+
+  it("names no app folder for another shape, schema or target", () => {
+    expect(setupManifestAppRoot([], "windows-x64", layout)).toBeUndefined();
+    expect(setupManifestAppRoot(null, "windows-x64", layout)).toBeUndefined();
+    expect(setupManifestAppRoot({}, "windows-x64", layout)).toBeUndefined();
+    expect(setupManifestAppRoot({ schemaVersion: 3 }, "windows-x64", layout)).toBeUndefined();
+    expect(
+      setupManifestAppRoot(
+        { schemaVersion: 2, windowsGeneration: GENERATION },
+        "linux-x64",
+        layout,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("refuses a generation binding that leaves the generations folder", () => {
+    const escaping = { ...GENERATION, resourceRoot: "../../elsewhere" };
+    expect(() =>
+      setupManifestAppRoot(
+        { schemaVersion: 2, windowsGeneration: escaping },
+        "windows-x64",
+        layout,
+      ),
+    ).toThrow(SyntaxError);
+  });
+});
+
+describe("classifyInstallFolder on a Windows generation portable", () => {
+  function generationRoot(manifest: unknown): { root: string; installRoot: string } {
+    const root = makeRoot();
+    const installRoot = join(root, "Keiko");
+    const setupManifestPath = layoutFor("windows-x64", installRoot).setupManifestPath;
+    mkdirSync(dirname(setupManifestPath), { recursive: true });
+    writeFileSync(setupManifestPath, JSON.stringify(manifest), "utf8");
+    return { root, installRoot };
+  }
+
+  it.skipIf(targetForHost(process.platform, arch()) !== "windows-x64")(
+    "reads the version of the generation app, not of a leftover root app",
+    () => {
+      const { root, installRoot } = generationRoot({
+        schemaVersion: 2,
+        windowsGeneration: GENERATION,
+      });
+      writePackage(join(installRoot, ".portable", "generations", TREE_SHA, "app"), "1.7.2", false);
+      writePackage(join(installRoot, "app"), "1.6.0", false);
+      expect(classifyInstallFolder(installRoot, context(root))).toMatchObject({
+        layout: "portable",
+        version: "1.7.2",
+        status: "current",
+      });
+    },
+  );
+
+  it.skipIf(targetForHost(process.platform, arch()) !== "windows-x64")(
+    "leaves the version unknown for a malformed setup manifest and records the read",
+    () => {
+      const { root, installRoot } = generationRoot({ schemaVersion: 2, windowsGeneration: {} });
+      writePackage(join(installRoot, "app"), "1.6.0", false);
+      const result = classifyInstallFolder(installRoot, context(root));
+      expect(result).toMatchObject({
+        layout: "portable",
+        version: undefined,
+        status: "ambiguous",
+        reason: "version-unreadable",
+      });
+      expect(result.readFailures).toEqual([
+        { step: "portable-setup-manifest", errorKind: "validation-failed" },
+      ]);
+    },
+  );
 });

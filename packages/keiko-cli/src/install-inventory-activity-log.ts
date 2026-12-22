@@ -1,7 +1,7 @@
 // The one Activity Log line `keiko doctor` leaves (#3618): counts per kind and status, the number of
-// skipped sources, shadowed PATH installs and unreadable places, and the distinct reason codes, read
-// steps and closed error kinds. Never an install's
-// location or version, a user name or a PATH entry: the terminal shows those, the log does not.
+// places not checked, shadowed PATH installs and unreadable places, and the distinct reason codes,
+// read steps and closed error kinds. Never an install's location or version, a user name or a PATH
+// entry: the terminal shows those, the log does not.
 //
 // The line goes through the CLI's own log helper (`cliActivityLogSink`) and only when the runtime
 // state folder already exists, so a `keiko doctor` run never creates `.keiko`. The caller prints its
@@ -63,6 +63,7 @@ export const DOCTOR_INVENTORY_OPERATION = defineActivityLogOperation({
         "layout-unrecognized",
         "portable-attestation-unavailable",
         "portable-registration-unreadable",
+        "launcher-state-unreadable",
         "package-name-mismatch",
         "node-engine-mismatch",
         "platform-mismatch",
@@ -75,7 +76,7 @@ export const DOCTOR_INVENTORY_OPERATION = defineActivityLogOperation({
         "launcher-target-missing",
         "launcher-target-modified",
       ],
-      maxItems: 17,
+      maxItems: 18,
     },
     skipReasons: {
       type: "string-array",
@@ -102,10 +103,11 @@ export const DOCTOR_INVENTORY_OPERATION = defineActivityLogOperation({
         "folder-stat",
         "portable-attestation",
         "portable-registration",
+        "portable-setup-manifest",
         "launcher-shortcut",
         "launcher-state",
       ],
-      maxItems: 7,
+      maxItems: 8,
     },
     readFailureKinds: {
       type: "string-array",
@@ -193,8 +195,9 @@ export interface DoctorInventoryLogDeps {
   readonly loadStateDirResolver?: (() => Promise<StateDirResolver>) | undefined;
   // Where a log that cannot be written is reported: the doctor's stderr.
   readonly notice: (text: string) => void;
-  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  readonly cwd?: string | undefined;
+  // The doctor's own environment and working folder, the ones its inventory was collected with.
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cwd: string;
   readonly correlationId?: string | undefined;
 }
 
@@ -217,7 +220,7 @@ export async function writeDoctorInventoryActivityLog(
   try {
     // The same resolver the process logger uses, so this check and the writer agree on the folder.
     const resolveStateDir = await (deps.loadStateDirResolver ?? defaultStateDirResolver)();
-    const stateDir = resolveStateDir(deps.env ?? process.env, deps.cwd ?? process.cwd());
+    const stateDir = resolveStateDir(deps.env, deps.cwd);
     if (!existsSync(stateDir)) return "no-state-dir";
     const sink = await deps.loadSink();
     sink.write(doctorInventoryActivityLogEvent(inventory, deps.correlationId ?? randomUUID()));

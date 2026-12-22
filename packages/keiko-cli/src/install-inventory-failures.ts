@@ -14,6 +14,7 @@ export const INSTALL_READ_FAILURE_STEPS = [
   "folder-stat",
   "portable-attestation",
   "portable-registration",
+  "portable-setup-manifest",
   "launcher-shortcut",
   "launcher-state",
 ] as const;

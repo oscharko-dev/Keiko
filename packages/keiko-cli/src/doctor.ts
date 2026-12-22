@@ -210,7 +210,7 @@ export async function runDoctorCli(
   await writeDoctorInventoryActivityLog(inventory, {
     loadSink: cliActivityLogSink,
     env,
-    ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }),
+    cwd: context.cwd,
     notice: (text): void => {
       io.err(text);
     },

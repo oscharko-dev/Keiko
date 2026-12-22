@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { arch, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import {
   type InstallInventory,
   type InstallInventoryContext,
 } from "./install-inventory.js";
+import { MAX_PACKAGE_MANIFEST_BYTES } from "./install-inventory-package.js";
 import { hashContent, saveState } from "./launcher-state.js";
 import { launcherFor, type Platform } from "./launcher-platforms.js";
 import { targetForHost, type PortableTarget } from "./portable-shared.js";
@@ -336,10 +337,20 @@ describe("project and running entry", () => {
     expect(collect(context(cwd)).entries[0]).toMatchObject({ reason: "install-incomplete" });
   });
 
-  it("reports an oversized package.json as damaged without reading it", () => {
-    const cwd = makeRoot();
-    writePackage(projectPackageRoot(cwd), { manifest: " ".repeat((1 << 20) + 1) });
-    expect(collect(context(cwd)).entries[0]).toMatchObject({ reason: "package-json-damaged" });
+  it("reads a package.json of exactly the size bound and calls a larger one damaged by its size alone", () => {
+    const valid = JSON.stringify({ name: "@oscharko-dev/keiko", version: "1.7.2" });
+    const padded = (size: number): string => valid + " ".repeat(size - valid.length);
+    const atBound = makeRoot();
+    writePackage(projectPackageRoot(atBound), { manifest: padded(MAX_PACKAGE_MANIFEST_BYTES) });
+    expect(collect(context(atBound)).entries[0]).toMatchObject({ status: "current" });
+    // The same valid manifest, one byte larger: only the bound can call it damaged.
+    const overBound = makeRoot();
+    writePackage(projectPackageRoot(overBound), {
+      manifest: padded(MAX_PACKAGE_MANIFEST_BYTES + 1),
+    });
+    const inventory = collect(context(overBound));
+    expect(inventory.entries[0]).toMatchObject({ reason: "package-json-damaged" });
+    expect(inventory.readFailures).toEqual([]);
   });
 });
 
@@ -528,10 +539,38 @@ describe("launcher records", () => {
     const stateDir = join(cwd, ".keiko");
     mkdirSync(stateDir, { recursive: true });
     writeFileSync(join(stateDir, "launcher-state.json"), "{ not json", "utf8");
-    expect(collect(context(cwd)).entries).toEqual([
+    const inventory = collect(context(cwd));
+    expect(inventory.entries).toEqual([
       expect.objectContaining({ kind: "launcher-record", reason: "launcher-state-damaged" }),
     ]);
+    expect(inventory.readFailures).toEqual([
+      { step: "launcher-state", errorKind: "validation-failed" },
+    ]);
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports launcher state it may not read as unreadable and counts the read failure",
+    () => {
+      const cwd = makeRoot();
+      const stateDir = join(cwd, ".keiko");
+      mkdirSync(stateDir, { recursive: true });
+      const file = join(stateDir, "launcher-state.json");
+      writeFileSync(file, '{"version":1,"entries":[]}', "utf8");
+      chmodSync(file, 0o000);
+      try {
+        const inventory = collect(context(cwd));
+        expect(inventory.entries).toEqual([
+          expect.objectContaining({ kind: "launcher-record", reason: "launcher-state-unreadable" }),
+        ]);
+        expect(inventory.readFailures).toContainEqual({
+          step: "launcher-state",
+          errorKind: "permission-denied",
+        });
+      } finally {
+        chmodSync(file, 0o600);
+      }
+    },
+  );
 });
 
 describe("launcher state that the reader drops without a warning", () => {

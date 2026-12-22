@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   defaultInstallInventoryContext,
+  inventoryFrom,
   type InstallInventoryContext,
   type InstallInventoryScope,
 } from "./install-inventory.js";
@@ -240,6 +241,34 @@ describe("POSIX global install linked into its package", () => {
 });
 
 describe("collectPathCandidates", () => {
+  it("tells a stale keiko from another project's node_modules/.bin to update it in that project", () => {
+    const root = makeRoot();
+    const global = writeGlobalInstall(join(root, "global"), "1.7.2");
+    const otherProject = join(root, "other-project");
+    const bin = join(otherProject, "node_modules", ".bin");
+    writeShims(bin, process.platform === "win32" ? ["keiko.cmd"] : ["keiko"]);
+    const packageRoot = join(otherProject, "node_modules", "@oscharko-dev", "keiko");
+    mkdirSync(join(packageRoot, "dist", "cli"), { recursive: true });
+    mkdirSync(join(packageRoot, "dist", "ui", "static"), { recursive: true });
+    writeFileSync(
+      join(packageRoot, "package.json"),
+      JSON.stringify({ name: "@oscharko-dev/keiko", version: "1.6.0" }),
+      "utf8",
+    );
+    writeFileSync(join(packageRoot, "dist", "cli", "index.js"), "", "utf8");
+    writeFileSync(join(packageRoot, "dist", "ui", "static", "index.html"), "", "utf8");
+    const result = collectPathCandidates(contextWithPath(root, [global, bin].join(delimiter)));
+    expect(result.candidates.map((candidate) => candidate.inProjectBin)).toEqual([undefined, true]);
+    const [newest, stale] = inventoryFrom([result]).entries;
+    expect(newest?.recommendation).toBeUndefined();
+    expect(stale).toMatchObject({
+      kind: "path-shim",
+      status: "stale",
+      recommendation:
+        "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.",
+    });
+  });
+
   it("counts one install per folder and reports a later folder as shadowed", () => {
     const root = makeRoot();
     const first = writeGlobalInstall(join(root, "new"), "1.7.2");

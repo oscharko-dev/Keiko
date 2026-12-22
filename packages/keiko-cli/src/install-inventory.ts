@@ -64,6 +64,7 @@ export const INSTALL_INVENTORY_REASON_STATUS = {
   "layout-unrecognized": "ambiguous",
   "portable-attestation-unavailable": "ambiguous",
   "portable-registration-unreadable": "ambiguous",
+  "launcher-state-unreadable": "ambiguous",
   "package-name-mismatch": "unsupported",
   "node-engine-mismatch": "unsupported",
   "platform-mismatch": "unsupported",
@@ -152,6 +153,9 @@ export interface InstallCandidate {
   readonly identity: string | undefined;
   readonly finding: InstallFindingReason | undefined;
   readonly pathRole?: PathRole | undefined;
+  // A `keiko` on PATH from a project's `node_modules/.bin`: it is updated in that project, not with
+  // npm's global prefix.
+  readonly inProjectBin?: boolean | undefined;
 }
 
 export interface InstallSourceResult {
@@ -290,7 +294,7 @@ export function entryFor(
     location: candidate.location,
     status: INSTALL_INVENTORY_REASON_STATUS[reason],
     reason,
-    recommendation: installRecommendation(candidate.kind, reason),
+    recommendation: installRecommendation(candidate.kind, reason, candidate.inProjectBin === true),
     pathRole: candidate.pathRole,
   };
 }
