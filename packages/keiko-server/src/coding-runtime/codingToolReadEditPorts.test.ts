@@ -630,6 +630,47 @@ describe("production Coding Workbench scoped streaming discovery", () => {
   });
 });
 
+function producerPorts(context: typeof admittedBinding): {
+  readonly ports: ReturnType<typeof createCodingToolReadEditPorts>;
+  readonly readText: Mock;
+  readonly action: Mock;
+} {
+  const readText = vi.fn(() => Promise.resolve({ ok: true as const, text: "file" }));
+  const action = vi.fn(() =>
+    Promise.resolve({
+      ok: true as const,
+      value: {
+        result: {
+          schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+          actionId: "edit-1",
+          sessionId: "session-2332",
+          status: "queued" as const,
+        },
+      },
+    }),
+  );
+  const { runId, envelopeDigest, ...workspace } = context;
+  const ports = createCodingToolReadEditPorts({
+    secureWorkspaceTextRead: { readText },
+    editorAgentClient: { action },
+    resolveRepositoryReadContext: () => context,
+    resolveEditorActionContext: () => ({
+      ...workspace,
+      sessionId: "session-2332",
+      authorityRef: { runId, envelopeDigest },
+      origin: "agent",
+    }),
+    enforceProducerBinding: true,
+    requiresEditorReview: () => true,
+    mutationLeaseCoordinator: {
+      register: vi.fn((): boolean => true),
+      discard: vi.fn((): boolean => true),
+      waitForMutation: () => Promise.resolve("succeeded"),
+    },
+  });
+  return { ports, readText, action };
+}
+
 function changeset(): EditorAgentChangeset {
   return {
     patch: "--- a/src/a.ts\n+++ b/src/a.ts\n@@\n-old\n+new\n",
@@ -1612,39 +1653,55 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     },
   );
 
-  it("carries the admitted immutable binding to the read producer and denies a cross-wired workspace", async () => {
-    const readText = vi.fn(() => Promise.resolve({ ok: true as const, text: "SECRET" }));
-    const ports = createCodingToolReadEditPorts({
-      secureWorkspaceTextRead: { readText },
-      editorAgentClient: { action: vi.fn() },
-      resolveEditorActionContext: () => ({
-        sessionId: "session-2332",
-        authorityRef: { runId: "run-editor-b", envelopeDigest: "b".repeat(64) },
-        origin: "agent",
-      }),
-      // Issue #2332: the read producer must receive the same trusted binding as its admission.
-      resolveRepositoryReadContext: () => ({
-        runId: "run-reader-b",
-        envelopeDigest: "b".repeat(64),
-        workspaceId: "workspace-reader-b",
-        workspaceRootDigest: "b".repeat(64),
-        expiresAt: "2026-07-12T12:00:00.000Z",
-      }),
-    } as never);
-
-    await expect(
-      ports.repositoryRead.execute(
-        {
-          action: "read",
-          actionId: "read-1",
-          idempotencyKey: "read-key",
-          relativePath: "src/a.ts",
-        },
-        undefined,
-        { check: (): true => true, binding: admittedBinding },
-      ),
-    ).resolves.toEqual({ status: "failed" });
-    expect(readText).not.toHaveBeenCalled();
+  it.each([
+    "matched",
+    "runId",
+    "envelopeDigest",
+    "workspaceId",
+    "workspaceRootDigest",
+    "expiresAt",
+    "expired",
+  ] as const)("checks the producer binding on both reads and edits (%s)", async (field) => {
+    const binding =
+      field === "expired"
+        ? { ...admittedBinding, expiresAt: new Date(0).toISOString() }
+        : liveDiscoveryBinding();
+    const context = { ...binding };
+    if (field === "runId") context.runId = "other-run";
+    if (field === "envelopeDigest") context.envelopeDigest = "b".repeat(64);
+    if (field === "workspaceId")
+      context.workspaceId = projectRuntimeAuthorityValue(
+        "workspace",
+        privateWorkspaceId("other-project"),
+      );
+    if (field === "workspaceRootDigest")
+      context.workspaceRootDigest = editorAgentWorkspaceRootDigest("other-root");
+    if (field === "expiresAt")
+      context.expiresAt = new Date(Date.parse(binding.expiresAt) + 60_000).toISOString();
+    const { ports, readText, action } = producerPorts(context);
+    const guard = { check: (): true => true, binding };
+    const read = await ports.repositoryRead.execute(
+      { action: "read", actionId: "read-1", idempotencyKey: "read-key", relativePath: "src/a.ts" },
+      undefined,
+      guard,
+    );
+    const edit = await ports.editorChangeset.execute(
+      { action: "edit", actionId: "edit-1", idempotencyKey: "edit-key", changeset: changeset() },
+      undefined,
+      guard,
+    );
+    const match = field === "matched";
+    expect(read.status).toBe(match ? "completed" : "failed");
+    const calls = match ? 1 : 0;
+    expect(readText).toHaveBeenCalledTimes(calls);
+    expect(action).toHaveBeenCalledTimes(calls);
+    if (match) expect(edit.status).toBe("completed");
+    else
+      expect(edit).toEqual({
+        status: "failed",
+        reasonCode: "EDIT_PREPARE_FAILED",
+        prepareCause: "editor-context-unavailable",
+      });
   });
 
   it("sends a validated changeset through the existing editor action client with server-attached identity", async () => {
@@ -2373,35 +2430,6 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       status: "failed",
       reasonCode: "EDIT_PREPARE_FAILED",
       prepareCause: "guard-denied",
-    });
-    expect(editorAction).not.toHaveBeenCalled();
-  });
-
-  it("carries the admitted immutable binding to the editor producer and denies a cross-wired editor context", async () => {
-    const editorAction = vi.fn(() => Promise.resolve({ ok: true, value: { status: "queued" } }));
-    const ports = createCodingToolReadEditPorts({
-      secureWorkspaceTextRead: { readText: vi.fn() },
-      editorAgentClient: { action: editorAction },
-      resolveEditorActionContext: () => ({
-        sessionId: "session-cross-wired",
-        authorityRef: { runId: "run-editor-b", envelopeDigest: "b".repeat(64) },
-        origin: "agent",
-        workspaceId: "workspace-editor-b",
-        workspaceRootDigest: "b".repeat(64),
-        expiresAt: "2026-07-12T12:00:00.000Z",
-      }),
-    } as never);
-
-    await expect(
-      ports.editorChangeset.execute(
-        { action: "edit", actionId: "edit-1", idempotencyKey: "edit-key", changeset: changeset() },
-        undefined,
-        { check: (): true => true, binding: admittedBinding },
-      ),
-    ).resolves.toEqual({
-      status: "failed",
-      reasonCode: "EDIT_PREPARE_FAILED",
-      prepareCause: "editor-context-unavailable",
     });
     expect(editorAction).not.toHaveBeenCalled();
   });
