@@ -180,7 +180,12 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
   useRemovedRepository(latest, controller, ignoredRun, scopeTasks);
-  const { switchTo, syncScope, forgetDraftOwner, draftHeld } = useTaskSwitch(latest, controller);
+  const slotTask = useRef<string | undefined>(undefined);
+  const { switchTo, syncScope, forgetDraftOwner, draftHeld } = useTaskSwitch(
+    latest,
+    controller,
+    slotTask,
+  );
   const newTask = useNewTask(
     latest,
     ignoredRun,
@@ -200,8 +205,10 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   );
   const scoped = detail !== null && taskScopeMatches(detail, input, false) ? detail : null;
   const fork = useTaskFork(input, scoped, setForkTarget);
+  const view = sessionView(input, scoped, controller, ignoredRun.current, resolvedRun);
+  slotTask.current = slotDraftOwner(input.snapshot, ignoredRun.current, view.handoff);
   return {
-    ...sessionView(input, scoped, controller, ignoredRun.current, resolvedRun),
+    ...view,
     pending: sessionPending(input, controller),
     draftHeld,
     ...(draftHeld ? { handoff: "task" as const } : {}),
@@ -213,6 +220,19 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
     ...fork,
     ...startPoint(scoped, input.active, fork.fork),
   };
+}
+
+/**
+ * The task of the slot's run, while a draft may still belong to it. A run left through New task, or
+ * one the window resolved to nothing it shows, owns no draft: what is typed then is a new task.
+ */
+function slotDraftOwner(
+  snapshot: CodingWorkbenchRuntimeSnapshot | null,
+  ignoredRun: string | undefined,
+  handoff: CodingTaskHandoff,
+): string | undefined {
+  if (handoff === "fresh" || snapshot?.runId === ignoredRun) return undefined;
+  return snapshot?.conversationId;
 }
 
 function sessionPending(input: SessionInput, controller: TaskLoader): boolean {
@@ -1016,7 +1036,11 @@ interface TaskSwitch {
 }
 
 /** Clear a carried draft only after a different task was read and its workspace accepted. */
-function useTaskSwitch(latest: { current: SessionInput }, controller: TaskLoader): TaskSwitch {
+function useTaskSwitch(
+  latest: { current: SessionInput },
+  controller: TaskLoader,
+  slotTask: { readonly current: string | undefined },
+): TaskSwitch {
   const shown = useRef<CodingHistoryDetail | null>(null);
   const left = useRef<CodingHistoryDetail | null>(null);
   // The pending read hides the old transcript immediately. Its draft still belongs to the old
@@ -1041,8 +1065,9 @@ function useTaskSwitch(latest: { current: SessionInput }, controller: TaskLoader
   const switchTo = useCallback<LoadTask>(
     (id, activate, followed) => {
       const current = latest.current;
-      const owner =
-        current.heldDraftTaskId ?? shown.current?.task.id ?? current.snapshot?.conversationId;
+      // A task already left behind took its draft with it; what was typed since is not its own.
+      const displayed = shown.current === left.current ? undefined : shown.current?.task.id;
+      const owner = current.heldDraftTaskId ?? displayed ?? slotTask.current;
       if (draftOwner.current === undefined && owner !== undefined && owner !== id) {
         draftOwner.current = owner;
         current.onDraftHeld?.(owner);
@@ -1053,7 +1078,7 @@ function useTaskSwitch(latest: { current: SessionInput }, controller: TaskLoader
         forgetDraftOwner();
       });
     },
-    [forgetDraftOwner, latest, load],
+    [forgetDraftOwner, latest, load, slotTask],
   );
   const syncScope = useCallback((): void => {
     if (draftOwner.current !== undefined || latest.current.waitingForDraft === true) return;
