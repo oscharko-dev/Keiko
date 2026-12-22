@@ -134,11 +134,11 @@ export function refusedWithoutHelper({ status, json }, lines) {
     ["CODING_RUNTIME_RUNTIME_UNAVAILABLE", "CODING_RUNTIME_UNAVAILABLE"].includes(
       json.error?.code,
     ) &&
-    // The answer alone also covers a shutdown or a refused reservation; the server names the file.
+    // The answer alone also covers a shutdown or a refused reservation; the server names the cause.
     lines.some(
       (line) =>
         line.op === "coding-runtime.dev-lane.refused" &&
-        (line.reason ?? line.extra?.reason) === "secure-read-helper-missing",
+        (line.reason ?? line.extra?.reason) === "payload-missing",
     )
   );
 }
@@ -222,6 +222,26 @@ export function endedAtRefusedSupervisor(lines, runId) {
   );
 }
 
+function assertUnguardedRun(context, runId) {
+  // A missing helper is no refusal by Windows, so that case fixes no reason.
+  const reason = context.condition === "helper-missing" ? {} : { reason: "spawn-refused" };
+  if (!runLine(context, runId, "runtime.process-guard.unavailable", reason)) {
+    throw new Error("the successful Windows run did not report process guard unavailable");
+  }
+  if (runLine(context, runId, "runtime.confinement.spawned", {})) {
+    throw new Error("the Windows fallback reported contradictory sandbox evidence");
+  }
+  assertWindowsIsolation(context, runId);
+}
+
+function assertGuardedRun(context, runId) {
+  if (
+    !runLine(context, runId, "runtime.confinement.spawned", {}) ||
+    runLine(context, runId, "runtime.process-guard.unavailable", {})
+  )
+    throw new Error("a run with allowed programs did not use its process guard");
+}
+
 /** The second run in the same window does real work; the first only proves that a run can start. */
 async function qualifyWindowsBoundary(context, session, first) {
   const task =
@@ -229,7 +249,8 @@ async function qualifyWindowsBoundary(context, session, first) {
   context.stop();
   const boundary = windowsBoundaryVerdict(context, first);
   if (task === undefined) return boundary;
-  assertWindowsIsolation(context, task.runId);
+  if (boundary === "process-guard-active") assertGuardedRun(context, task.runId);
+  else assertWindowsIsolation(context, task.runId);
   return task.verdict === "task-completed" ? boundary : task.verdict;
 }
 
@@ -262,15 +283,11 @@ function windowsBoundaryVerdict(context, finished) {
   const runId = finished?.runId;
   if (finished?.state === "succeeded") {
     assertNpmRuntimeAdmission(activityLogLines(context.stateDir), "windows-x64", runId);
-    // A missing helper is no refusal by Windows, so that case fixes no reason.
-    const reason = context.condition === "helper-missing" ? {} : { reason: "spawn-refused" };
-    if (!runLine(context, runId, "runtime.process-guard.unavailable", reason)) {
-      throw new Error("the successful Windows run did not report process guard unavailable");
+    if (context.condition === "programs-allowed") {
+      assertGuardedRun(context, runId);
+      return "process-guard-active";
     }
-    if (runLine(context, runId, "runtime.confinement.spawned", {})) {
-      throw new Error("the Windows fallback reported contradictory sandbox evidence");
-    }
-    assertWindowsIsolation(context, runId);
+    assertUnguardedRun(context, runId);
     return "process-guard-unavailable";
   }
   // The controlling Windows job also requires the OS denial for this exact supervisor name.

@@ -15,12 +15,16 @@ export const PROFILES = Object.freeze({
     negative: { version: "1.7.2", verdict: "supervisor-blocked" },
     positive: "process-guard-unavailable",
     platform: "win32",
-    // The same journey on two further machines: one whose policy also covers scripts, which puts
-    // PowerShell into Constrained Language Mode, and one whose protection software removed the
-    // helper from the installation.
+    // The same journey on further machines: one with an installed Docker that does not run, one
+    // whose protection software removed the helper from the installation, one whose policy also
+    // covers scripts, which puts PowerShell into Constrained Language Mode, and one whose policy
+    // allows the programs of the runtime package. The last one is guarded on every release, so it
+    // also proves that the lab's coding task can be finished.
     conditions: {
-      "script-rules": { negative: "supervisor-blocked" },
+      "container-stopped": { negative: "supervisor-blocked" },
       "helper-missing": { negative: "runtime-unavailable" },
+      "script-rules": { negative: "supervisor-blocked" },
+      "programs-allowed": { negative: "process-guard-active", positive: "process-guard-active" },
     },
   },
   "macos-seatbelt": { reference: "1.7.2", positive: "seatbelt", platform: "darwin" },
@@ -51,10 +55,11 @@ export function profileCases(profile, stagedVersion) {
     const staged = { version: stagedVersion, verdict: positive };
     return [
       { file: "staged", ...staged },
-      ...Object.keys(conditions).map((condition) => ({
+      ...Object.entries(conditions).map(([condition, { positive: verdict = positive }]) => ({
         file: `staged-${condition}`,
         condition,
         ...staged,
+        verdict,
       })),
     ];
   }

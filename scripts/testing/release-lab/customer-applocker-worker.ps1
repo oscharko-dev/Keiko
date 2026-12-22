@@ -11,7 +11,7 @@ try {
         throw 'The lab needs the desktop and the profile of a person'
     }
     if ((Test-Path '\\.\pipe\docker_engine') -or (Get-Service docker -ErrorAction SilentlyContinue).Status -eq 'Running') {
-        throw 'A customer machine has no container runtime'
+        throw 'No case has a running container engine'
     }
     if ($Case -eq 'language') {
         # What a program gets that asks PowerShell for something while scripts are controlled. The
@@ -35,6 +35,16 @@ try {
         if ($answers.Mode -ne 'ConstrainedLanguage') { throw 'PowerShell is not in Constrained Language Mode' }
         if ($answers.ConsoleWrite -or $answers.ConsoleRead) { throw 'The console calls were not refused' }
         if ([int]"0$($answers.ProcessList)" -le 0) { throw 'A process list from cmdlets alone did not answer' }
+    } elseif ($Case -eq 'allowed') {
+        # Windows applies a new policy with a delay, so a refused start is asked again.
+        $helper = Join-Path $LabRoot 'allowed-helper.exe'
+        $answer = ''
+        for ($attempt = 0; $attempt -lt 90; $attempt++) {
+            try { $answer = "$(& $helper --probe-stdio-owner)" } catch { $answer = '' }
+            if ($answer) { break }
+            Start-Sleep -Seconds 2
+        }
+        if (!$answer) { throw 'AppLocker still refuses the program its policy allows' }
     } elseif ($Case -eq 'canary') {
         # The same system image runs in a policy-allowed location and is refused from the profile.
         & $config.Canary
@@ -60,6 +70,11 @@ try {
     } else {
         $env:PATH = (Split-Path $config.Node) + ';' + $config.GitDirectory + ';' +
             (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
+        if ($Case -like '*-container-stopped') { $env:PATH += ';' + $config.ContainerClient }
+        $client = Get-Command docker.exe -ErrorAction SilentlyContinue
+        if ([bool]$client -ne ($Case -like '*-container-stopped')) {
+            throw 'The Docker client does not match the case'
+        }
         $env:GITHUB_SHA = $config.Commit
         $env:GITHUB_RUN_ID = $config.RunId
         $env:GITHUB_RUN_ATTEMPT = $config.Attempt

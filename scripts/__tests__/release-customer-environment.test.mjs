@@ -57,8 +57,8 @@ describe("customer environment verdict", () => {
     expect(profileCases(windowsProfile)).toEqual([
       { file: "negative", version: "1.7.2", verdict: "supervisor-blocked" },
       {
-        file: "negative-script-rules",
-        condition: "script-rules",
+        file: "negative-container-stopped",
+        condition: "container-stopped",
         version: "1.7.2",
         verdict: "supervisor-blocked",
       },
@@ -68,6 +68,18 @@ describe("customer environment verdict", () => {
         version: "1.7.2",
         verdict: "runtime-unavailable",
       },
+      {
+        file: "negative-script-rules",
+        condition: "script-rules",
+        version: "1.7.2",
+        verdict: "supervisor-blocked",
+      },
+      {
+        file: "negative-programs-allowed",
+        condition: "programs-allowed",
+        version: "1.7.2",
+        verdict: "process-guard-active",
+      },
     ]);
     expect(profileCases("macos-seatbelt")).toEqual([
       { file: "reference", version: "1.7.2", verdict: "seatbelt" },
@@ -75,11 +87,16 @@ describe("customer environment verdict", () => {
     const staged = profileCases(windowsProfile, "2.0.0");
     expect(staged.map(({ file }) => file)).toEqual([
       "staged",
-      "staged-script-rules",
+      "staged-container-stopped",
       "staged-helper-missing",
+      "staged-script-rules",
+      "staged-programs-allowed",
     ]);
-    for (const row of staged) {
-      expect(row).toMatchObject({ version: "2.0.0", verdict: "process-guard-unavailable" });
+    for (const { file, version, verdict } of staged) {
+      expect(version).toBe("2.0.0");
+      expect(verdict).toBe(
+        file === "staged-programs-allowed" ? "process-guard-active" : "process-guard-unavailable",
+      );
     }
     expect(profileCases("workbench-memory")[0]).toEqual({
       file: "negative",
@@ -256,13 +273,13 @@ describe("missing Windows helper control", () => {
   const refusal = { status: 503, json: { error: { code: "CODING_RUNTIME_UNAVAILABLE" } } };
   const line = {
     op: "coding-runtime.dev-lane.refused",
-    extra: { reason: "secure-read-helper-missing" },
+    extra: { reason: "payload-missing" },
   };
 
-  it("accepts only the refusal that names the missing file", () => {
+  it("accepts only the refusal that names the incomplete runtime", () => {
     expect(refusedWithoutHelper(refusal, [line])).toBe(true);
     expect(refusedWithoutHelper(refusal, [])).toBe(false);
-    expect(refusedWithoutHelper(refusal, [{ ...line, extra: { reason: "payload-missing" } }])).toBe(
+    expect(refusedWithoutHelper(refusal, [{ ...line, extra: { reason: "digest-mismatch" } }])).toBe(
       false,
     );
     expect(refusedWithoutHelper({ status: 202, json: {} }, [line])).toBe(false);

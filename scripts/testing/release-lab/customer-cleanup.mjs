@@ -16,6 +16,7 @@ import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import {
   observeRun,
+  pairCustomerProduct,
   prepareWorkbench,
   requestSimpleRun,
   RUNS,
@@ -51,7 +52,13 @@ class CleanupLab {
     this.name = name;
     this.table = [];
     this.tableAt = 0;
-    this.pid = Number(readFileSync(join(context.stateDir, "ui.pid"), "utf8").split(/\r?\n/u)[0]);
+    this.readPid();
+  }
+
+  readPid() {
+    const file = join(this.context.stateDir, "ui.pid");
+    this.pid = Number(readFileSync(file, "utf8").split(/\r?\n/u)[0]);
+    this.tableAt = 0;
   }
 
   /** A reading without the server itself is a failed query, never an empty machine. */
@@ -143,7 +150,24 @@ class CleanupLab {
     const [ended, next, stop] = await Promise.all([gone, this.accepted(runId, at), answer]);
     if (stop !== undefined && stop.status >= 300) throw new Error(`Stop answered ${stop.status}`);
     if (next.probe !== undefined) await this.settle(next.probe);
-    return { killed, ...ended, ...next, probe: undefined };
+    const restart =
+      next.probe === undefined
+        ? { afterRestart: await this.restart().catch(() => "restart-failed") }
+        : {};
+    return { killed, ...ended, ...next, ...restart, probe: undefined };
+  }
+
+  /** What a person tries when the window stays closed; also lets the next repetition begin. */
+  async restart() {
+    this.context.stop();
+    this.context.start();
+    this.readPid();
+    this.session = await pairCustomerProduct(this.context);
+    await until(() => this.tableAt > 0, 30_000, "the restarted server was not observed");
+    const next = await requestSimpleRun(this.session, this.context.repository);
+    if (next.status >= 300) return next.json.error?.code ?? String(next.status);
+    await this.settle(snapshotOf(next).runId);
+    return "accepted";
   }
 
   /** A person can send again once the run has ended; an unproven end first has to be confirmed. */
@@ -151,6 +175,8 @@ class CleanupLab {
     let state;
     let failureCode;
     let unproven = false;
+    let acknowledged;
+    let refusal;
     let probe;
     this.context.twin.delayAcceptedStreamingBy(0);
     const acceptsMessageMs = await elapsedUntil(at, async () => {
@@ -160,14 +186,15 @@ class CleanupLab {
       }
       if (state === "recovery-required" && !unproven) {
         unproven = true;
-        await this.acknowledge(runId);
+        acknowledged = (await this.acknowledge(runId)).status;
       }
       const next = await requestSimpleRun(this.session, this.context.repository);
+      refusal = next.json.error?.code;
       if (next.status >= 300) return undefined;
       probe = snapshotOf(next).runId;
       return Date.now();
     });
-    return { state, failureCode, unproven, acceptsMessageMs, probe };
+    return { state, failureCode, unproven, acknowledged, refusal, acceptsMessageMs, probe };
   }
 
   acknowledge(runId) {
@@ -206,6 +233,9 @@ const PROOF_OPS = new Set([
   "runtime.confinement.tree-reaped",
   "runtime.process-guard.unavailable",
   "runtime.process-guard.unguarded-reap",
+  "coding-runtime.run.recovery-pending",
+  "coding-runtime.run.recovery-acknowledged",
+  "coding-runtime.operation.refused",
 ]);
 
 /** What the product itself recorded about the run's processes: operation names and closed words. */
@@ -230,7 +260,7 @@ async function repeat(lab, repetitions, record) {
       record(await lab.repetition());
     } catch (error) {
       record({ runId: lab.runId, error: error.message.slice(0, 200) });
-      await lab.release();
+      await lab.release().catch(() => undefined); // The next repetition reports a held window.
     }
   }
 }

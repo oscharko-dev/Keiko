@@ -102,6 +102,10 @@ jobs:
             GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
             node scripts/testing/release-lab/customer-environment.mjs "$CUSTOMER_PROFILE" /Users/keikoqa/customer-receipts "${args[@]}"
           cp -R /Users/keikoqa/customer-receipts "$RUNNER_TEMP/customer-receipts"
+      - name: Restore stock Windows sandbox prerequisites
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Enforce AppLocker and qualify the installed Windows Workbench
         if: matrix.profile == 'windows-application-control'
         shell: powershell
@@ -112,10 +116,6 @@ jobs:
             $params.Sha256 = $env:STAGED_SHA256
           }
           ./scripts/testing/release-lab/customer-applocker.ps1 @params
-      - name: Restore stock Windows sandbox prerequisites
-        if: matrix.profile == 'workbench-memory'
-        shell: pwsh
-        run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Run installed Pod turns or the small-machine Workbench profile
         if: matrix.profile == 'pod-turns' || matrix.profile == 'workbench-memory'
         shell: pwsh

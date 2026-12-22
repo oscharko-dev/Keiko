@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256,
-    # A measurement instead of the gate's cases: how long the cleanup of a run takes. Only it may
-    # allow the supervisor, by the hash of exactly that file.
+    # A measurement instead of the gate's cases: how long the cleanup of a run takes. It may allow
+    # the supervisor, by the hash of exactly that file.
     [ValidateSet('finished', 'stopped', 'killed')][string]$Cleanup,
     [ValidateSet('blocked', 'allowed')][string]$Helper = 'blocked',
     [string]$Version = '1.7.2', [int]$Repetitions = 10
@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
-if ($Helper -eq 'allowed' -and !$Cleanup) { throw 'The gate never allows the supervisor' }
+if ($Helper -eq 'allowed' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
@@ -47,7 +47,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     $began = Get-Date
     $prefix = Join-Path $labRoot "results\$Case"
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix 20
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix 12
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -68,8 +68,8 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     throw "Windows did not attest a matching AppLocker block for case $Case"
 }
 
-function Get-HelperHashRule([string]$Account) {
-    # The runtime package the tested release selects holds the file; the rule allows only its hash.
+function Get-RuntimeHashRules([string]$Account, [switch]$AllPrograms) {
+    # The runtime package the tested release selects holds the files; a rule allows only a hash.
     $download = New-Item -ItemType Directory -Path (Join-Path $labRoot 'helper')
     $package = '@oscharko-dev/keiko-coding-runtime-win32-x64'
     Push-Location $download.FullName
@@ -89,11 +89,16 @@ function Get-HelperHashRule([string]$Account) {
         if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the Windows runtime package' }
         $file = @(Get-ChildItem -Recurse -Filter 'keiko-runtime-supervisor.exe')
         if ($file.Count -ne 1) { throw 'Expected one process supervisor in the runtime package' }
-        $rules = [xml](Get-AppLockerFileInformation -Path $file[0].FullName |
+        # The worker asks this copy whether Windows already applies the rule.
+        Copy-Item $file[0].FullName (Join-Path $labRoot 'allowed-helper.exe')
+        if ($AllPrograms) { $file = @(Get-ChildItem -Recurse -Filter '*.exe') }
+        $rules = [xml](Get-AppLockerFileInformation -Path $file.FullName |
             New-AppLockerPolicy -RuleType Hash -User $Account -Xml)
-        $rule = @($rules.AppLockerPolicy.RuleCollection.FileHashRule)
-        if ($rule.Count -ne 1) { throw 'Expected one hash rule for the process supervisor' }
-        return $rule[0].OuterXml
+        $rule = @($rules.AppLockerPolicy.RuleCollection.FileHashRule | Where-Object { $_ })
+        $hashes = @($rule | ForEach-Object { $_.Conditions.FileHashCondition.FileHash })
+        Write-Host "programs the policy allows by hash: $($hashes.Count)"
+        if ($hashes.Count -ne @($file | Get-FileHash | Select-Object -ExpandProperty Hash -Unique).Count) { throw 'Expected one hash for each allowed program' }
+        return ($rule | ForEach-Object { $_.OuterXml }) -join ''
     } finally { Pop-Location }
 }
 
@@ -136,7 +141,8 @@ function Wait-EffectivePolicy([string[]]$Types) {
         $enforced = @($effective.AppLockerPolicy.RuleCollection | Where-Object {
             $_.Type -in $Types -and $_.EnforcementMode -eq 'Enabled' -and $_.ChildNodes.Count -gt 0
         })
-        if ($enforced.Count -eq $Types.Count) { return }
+        $rules = @($effective.AppLockerPolicy.RuleCollection | Where-Object { $_.ChildNodes.Count -gt 0 })
+        if ($enforced.Count -eq $Types.Count -and $rules.Count -eq $Types.Count) { return }
         Start-Sleep -Seconds 1
     }
     # Rule types and modes only; the policy text names accounts.
@@ -179,6 +185,15 @@ function Disable-Containers {
     }
 }
 
+function Move-ContainerClient {
+    # Without a client on the PATH a program finds no Docker. One case gets the client back.
+    $folder = New-Item -ItemType Directory -Path (Join-Path $nodeRoot 'container-client')
+    $clients = @(Get-Command docker.exe -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source } | Select-Object -Unique)
+    if ($clients.Count -eq 0) { throw 'Expected the Docker client of the hosted image' }
+    Copy-Item -LiteralPath $clients[0] -Destination (Join-Path $folder.FullName 'docker.exe')
+    foreach ($client in $clients) { Remove-Item -LiteralPath $client -Force }
+}
+
 function Install-LabPrerequisites([string]$Sid) {
     Disable-Containers
     $node = (Get-Command node.exe).Source
@@ -190,6 +205,7 @@ function Install-LabPrerequisites([string]$Sid) {
     & icacls.exe $labRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' ("*" + $Sid + ":(OI)(CI)(RX)") | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not seal the lab checkout and staged archive directory' }
     Copy-Item (Split-Path $node) $nodeRoot -Recurse
+    Move-ContainerClient
     $canary = Join-Path $nodeRoot 'keiko-customer-lab-denial.exe'
     Add-Type -TypeDefinition 'public static class ReleaseLabCanary { public static int Main() { return 0; } }' -OutputAssembly $canary -OutputType ConsoleApplication -Language CSharp
     if ((Get-AuthenticodeSignature -FilePath $canary).Status -ne 'NotSigned') {
@@ -210,6 +226,7 @@ function Install-LabPrerequisites([string]$Sid) {
         UserSid = $Sid; Canary = $canary; Node = (Join-Path $nodeRoot 'node.exe'); Checkout = $checkout
         GitDirectory = (Split-Path $git); Commit = $env:GITHUB_SHA; RunId = $env:GITHUB_RUN_ID
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
+        ContainerClient = (Join-Path $nodeRoot 'container-client')
         Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
@@ -226,14 +243,16 @@ try {
     }
     $sid = (New-StandardAccount $userName $password).SID.Value
     Install-LabPrerequisites $sid
-    $helperRule = if ($Helper -eq 'allowed') { Get-HelperHashRule "$env:COMPUTERNAME\$userName" }
+    $account = "$env:COMPUTERNAME\$userName"
+    $allowedPrograms = if ($Helper -eq 'allowed') { Get-RuntimeHashRules $account }
+        elseif (!$Cleanup) { Get-RuntimeHashRules $account -AllPrograms }
     $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $appIdentity = Get-Service AppIDSvc
     if ($appIdentity.StartType -eq 'Disabled') {
         throw 'Application Identity service is disabled on this hosted image'
     }
     $policyApplied = $true
-    Use-LabPolicy (New-LabPolicy $sid $runnerSid $helperRule)
+    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup) { $allowedPrograms }))
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     if ($Cleanup) {
@@ -255,15 +274,27 @@ try {
     }
     # The controls of this profile in customer-receipts.mjs; its test compares both lists.
     $lane = if ($Archive) { 'staged' } else { 'negative' }
-    foreach ($condition in @('', '-helper-missing', '-script-rules')) {
-        if ($condition -eq '-script-rules') {
-            Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
-            Invoke-CustomerCase 'language' $sid '' $password
+    $failed = @()
+    foreach ($condition in @('', '-container-stopped', '-helper-missing', '-script-rules', '-programs-allowed')) {
+        # Every machine state gets its own answer, so one failure hides no other.
+        try {
+            if ($condition -eq '-script-rules') {
+                Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
+                Invoke-CustomerCase 'language' $sid '' $password
+            }
+            if ($condition -eq '-programs-allowed') {
+                Use-LabPolicy (New-LabPolicy $sid $runnerSid $allowedPrograms)
+                Invoke-CustomerCase 'allowed' $sid '' $password
+            }
+            # A helper that is missing or allowed cannot be refused.
+            $image = if ($condition -in '-helper-missing', '-programs-allowed') { '' } else { 'keiko-runtime-supervisor.exe' }
+            Invoke-CustomerCase "$lane$condition" $sid $image $password
+        } catch {
+            Write-Host $_.Exception.Message
+            $failed += "$lane$condition"
         }
-        # A helper that is not there cannot be refused, so that case expects no event.
-        $image = if ($condition -eq '-helper-missing') { '' } else { 'keiko-runtime-supervisor.exe' }
-        Invoke-CustomerCase "$lane$condition" $sid $image $password
     }
+    if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
 } finally {
     try {
         # Also after a failed case, so the receipts of the others survive.
