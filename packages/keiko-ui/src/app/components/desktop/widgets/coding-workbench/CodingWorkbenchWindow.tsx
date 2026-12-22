@@ -258,7 +258,7 @@ import { CodingWorkbenchTrustAffordance } from "./CodingWorkbenchTrustAffordance
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
 import {
   activeRunState,
-  canRefreshModelsFromAlert,
+  alertRefreshTarget,
   changesetDeliveryAlert,
   cx,
   generatingRunState,
@@ -2248,29 +2248,35 @@ function PairingRecovery(): ReactNode {
 
 function WorkbenchAlert({
   message,
-  state,
-  refresh,
+  columns,
 }: {
   readonly message: string | null;
-  readonly state: CodingWorkbenchRuntimeState;
-  readonly refresh: CodingWorkbenchRuntimeActions["refreshSource"];
+  readonly columns: Pick<WorkbenchContentProps, "state" | "actions" | "retryHandoffRunStatus">;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (message === null) return null;
+  const { state, actions, retryHandoffRunStatus } = columns;
   const report = workbenchFailureReport(visibleAlertFailure(state));
+  const target = alertRefreshTarget(state);
+  const retryRun = target === "run" && retryHandoffRunStatus === undefined;
   return (
     <p className={styles.alert} role="alert">
       <span aria-hidden="true">!</span> {message}
-      {canRefreshModelsFromAlert(state) ? (
+      {retryRun || target === "source" ? (
         <span className={styles.inlineActions}>
           <button
             className={styles.button}
             type="button"
             onClick={(): void => {
-              void refresh();
+              if (retryRun) void actions.refreshRun();
+              else void actions.refreshSource();
             }}
           >
-            {t("codingWorkbench.alert.refreshModels")}
+            {t(
+              retryRun
+                ? "codingWorkbench.composer.taskSeedStatusRetry"
+                : "codingWorkbench.alert.refreshModels",
+            )}
           </button>
           {report}
         </span>
@@ -2662,7 +2668,7 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
           <WorkbenchHeader columns={columns} />
           <div className={styles.body}>
             {state.pairing === "failed" && <PairingRecovery />}
-            <WorkbenchAlert message={alert} state={state} refresh={columns.actions.refreshSource} />
+            <WorkbenchAlert message={alert} columns={columns} />
             <CodingWorkbenchSetupHint
               setup={columns.setup}
               readiness={columns.modelReadiness}

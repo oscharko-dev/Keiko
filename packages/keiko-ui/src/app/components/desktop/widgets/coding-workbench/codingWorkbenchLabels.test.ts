@@ -23,7 +23,7 @@ import type { SetupCondition } from "@/lib/setup-condition";
 import { translateCodingWorkbench, type CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import {
   activeRunState,
-  canRefreshModelsFromAlert,
+  alertRefreshTarget,
   changesetDeliveryAlert,
   eventDetail,
   eventOffersErrorReport,
@@ -1127,14 +1127,23 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       pairing: "paired" as const,
       source,
     };
-    expect(canRefreshModelsFromAlert(state)).toBe(true);
-    expect(canRefreshModelsFromAlert({ ...state, pairing: "unpaired" })).toBe(false);
-    expect(canRefreshModelsFromAlert({ ...state, pairing: "failed" })).toBe(false);
-    expect(canRefreshModelsFromAlert({ ...state, runtimePreference: "codex-subscription" })).toBe(
-      false,
-    );
-    expect(canRefreshModelsFromAlert({ ...state, mutation: failure.mutation })).toBe(false);
-    expect(canRefreshModelsFromAlert({ ...state, profile: source })).toBe(false);
+    expect(alertRefreshTarget(state)).toBe("source");
+    expect(alertRefreshTarget({ ...state, pairing: "unpaired" })).toBeUndefined();
+    expect(alertRefreshTarget({ ...state, pairing: "failed" })).toBeUndefined();
+    expect(
+      alertRefreshTarget({ ...state, runtimePreference: "codex-subscription" }),
+    ).toBeUndefined();
+    expect(alertRefreshTarget({ ...state, mutation: failure.mutation })).toBeUndefined();
+    expect(alertRefreshTarget({ ...state, profile: source })).toBeUndefined();
+    const run = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      pairing: "paired" as const,
+      run: source,
+    };
+    expect(alertRefreshTarget(run)).toBe("run");
+    expect(alertRefreshTarget({ ...run, source })).toBe("source");
+    expect(alertRefreshTarget({ ...run, pairing: "unpaired" })).toBeUndefined();
+    expect(alertRefreshTarget({ ...run, mutation: failure.mutation })).toBeUndefined();
   });
 
   it("selects the visible mutation before a concurrent resource failure for reporting", () => {
