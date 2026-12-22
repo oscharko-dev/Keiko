@@ -9,7 +9,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { qualifiedWindowsRuntime } from "../test-support/qualified-windows-runtime.js";
+import type { QualifiedPortableOpenCodeRuntime } from "../coding-runtime/productionPortableCodingRuntime.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as tools from "@oscharko-dev/keiko-tools";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
@@ -57,13 +59,8 @@ function temporary(prefix: string): string {
 }
 
 /** A released Windows runtime whose supervisor bytes match (or miss) its pin. */
-function releasedRuntime(helperPath: string, sha256: string): ResolvedPortableOpenCodeRuntime {
-  return {
-    target: "windows-x64",
-    platformAssurance: "release-qualified",
-    nativeHelperPath: helperPath,
-    nativeHelperSha256: sha256,
-  } as unknown as ResolvedPortableOpenCodeRuntime;
+function releasedRuntime(helperPath: string, sha256: string): QualifiedPortableOpenCodeRuntime {
+  return qualifiedWindowsRuntime(dirname(helperPath), helperPath, sha256);
 }
 
 function persistedOutcomes(stateRoot: string): readonly Record<string, unknown>[] {

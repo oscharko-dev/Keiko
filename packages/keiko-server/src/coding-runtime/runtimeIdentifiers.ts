@@ -1,6 +1,8 @@
 // Only the owning adapter turns a wire or storage value into an identifier.
 // A value already identified as a different field cannot enter that adapter.
-declare const form: unique symbol;
+// Source fixtures and installed declaration files must agree on each phantom field.
+// A module-local unique symbol creates two incompatible copies of the same form.
+declare const form: "__keikoRuntimeIdentifierForm";
 type Identity<K extends string> = string & { readonly [form]: K };
 type Input<K extends string> = string & { readonly [form]?: K };
 export type PrivateWorkspaceId = Identity<"private-workspace">;
