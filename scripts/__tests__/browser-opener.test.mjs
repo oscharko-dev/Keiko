@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -137,6 +137,21 @@ describe("openPairedUrl", () => {
       [`the browser opener ${reason}; trying a one-time local page.`],
     ]);
     log.mockRestore();
+  });
+
+  it("still names the refused opener when no page can be written", async () => {
+    writeFileSync(directory, "a file where the folder belongs");
+    const open = vi.fn(async () => {
+      throw Object.assign(new Error("the browser opener could not start (EPERM)"), {
+        failure: "not-started",
+      });
+    });
+    await expect(
+      openPairedUrl(URL_WITH_PAIRING, { directory, security, platform: "darwin", open }),
+    ).rejects.toThrow(
+      "the browser opener could not start (EPERM), and no one-time page could be written",
+    );
+    expect(open).toHaveBeenCalledOnce();
   });
 
   it.each([

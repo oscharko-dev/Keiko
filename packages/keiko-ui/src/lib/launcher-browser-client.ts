@@ -4,7 +4,8 @@ import { bffFetchJson } from "./http";
 
 /**
  * A content-free request. Launcher proof travels only through the native browser opener. `busy` is no
- * failure of this request: the server is still answering an earlier one, or answered it seconds ago.
+ * failure of this request: the server is still opening a window for an earlier one, or received that
+ * only seconds ago.
  */
 export async function openLauncherBrowser(): Promise<"opened" | "busy"> {
   const result = await bffFetchJson<unknown>(
