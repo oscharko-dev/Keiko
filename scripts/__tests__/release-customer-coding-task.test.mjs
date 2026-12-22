@@ -14,6 +14,7 @@ import {
   codingTaskVerdict,
   heldEditDefect,
   heldEditPlan,
+  heldFileVerdict,
 } from "../testing/release-lab/customer-coding-task.mjs";
 import { letGoAfterFirstTouch } from "../testing/release-lab/customer-workbench.mjs";
 
@@ -272,13 +273,57 @@ describe("customer coding task", () => {
       }
     });
 
-    it("lets go only after a working file of Keiko appeared, and says when none did", async () => {
+    it("lets go only after a working file of Keiko appeared or an answer came first", async () => {
       const hold = { release: vi.fn(async () => true) };
-      await expect(letGoAfterFirstTouch(root, hold, 0, 0)).resolves.toBe(false);
+      await expect(letGoAfterFirstTouch(root, hold, 0, () => true)).resolves.toBe(false);
       expect(hold.release).not.toHaveBeenCalled();
       writeFileSync(join(root, "src", ".sum.js.keiko-write.7.0.tmp"), "new");
-      await expect(letGoAfterFirstTouch(root, hold, 0, 0)).resolves.toBe(true);
+      await expect(letGoAfterFirstTouch(root, hold, 0, () => false)).resolves.toBe(true);
       expect(hold.release).toHaveBeenCalledOnce();
+    });
+
+    const done = { usable: true, untouched: false };
+    const no = { usable: false, untouched: true, reason: "EDIT_FILE_BUSY" };
+    it.each([
+      ["a finished edit", { held: true, outcome: done }, { outcome: done }, false, undefined],
+      ["a clean refusal", { held: true, outcome: no }, { outcome: done }, true, undefined],
+      [
+        "a holder that left early",
+        { held: false, outcome: no },
+        { outcome: done },
+        true,
+        "not-measured",
+      ],
+      [
+        "a refusal without another try",
+        { held: false, outcome: no },
+        { outcome: done },
+        false,
+        "refused",
+      ],
+      [
+        "an edit nobody held up",
+        { held: false, outcome: done },
+        { outcome: done },
+        false,
+        "not-measured",
+      ],
+      [
+        "a refused later edit",
+        { held: true, outcome: no },
+        { outcome: no },
+        true,
+        "later-edit-refused",
+      ],
+      [
+        "a later run without an edit",
+        { held: true, outcome: no },
+        {},
+        true,
+        "later-edit-not-measured",
+      ],
+    ])("judges %s", (_name, first, later, staysHeld, verdict) => {
+      expect(heldFileVerdict(first, later, staysHeld)).toBe(verdict);
     });
 
     it("measures nothing without the digest of a read", () => {

@@ -26,8 +26,8 @@ import {
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
-  heldEditDefect,
   heldEditPlan,
+  heldFileVerdict,
   reportMavenWithoutKeiko,
   singleCheckPlan,
   SOURCE,
@@ -314,59 +314,73 @@ async function editHeldFiles(context, session) {
 
 /**
  * Lets go a moment after Keiko's first working file appears beside the held one. Counted from the
- * request instead, a slow start would have freed the file before Keiko ever touched it.
+ * request instead, a slow start would have freed the file before Keiko ever touched it. An answer
+ * that came first ends the wait, and the file was then held all the time.
  */
-export async function letGoAfterFirstTouch(root, hold, releaseAfterMs, limitMs = 20_000) {
-  const end = Date.now() + limitMs;
+export async function letGoAfterFirstTouch(root, hold, releaseAfterMs, answered) {
   while (workingFiles(root).length === 0) {
-    if (Date.now() > end) return false;
-    await sleep(10);
+    if (answered()) return false;
+    await sleep(5);
   }
   await sleep(releaseAfterMs);
   return hold.release();
 }
 
 async function runHeldEdit(context, session, repository, beforeEdit) {
-  const plan = heldEditPlan(repository, beforeEdit);
+  const plan = heldEditPlan(repository, () => beforeEdit?.(() => plan.outcome !== undefined));
   context.twin.planToolSequence(plan);
   const started = admitted(await startWorkbench(session, repository, "Change the sum."));
   const watched = onlyExpectedApprovals(session, plan);
   const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
-  return { run: finished?.state, ...plan.outcome, outcome: plan.outcome };
+  return { run: finished?.state, outcome: plan.outcome };
 }
 
-async function editHeldFile(context, session, { holder, sharing, releaseAfterMs }) {
-  const say = (facts) => process.stdout.write(`${JSON.stringify({ holder, ...facts })}\n`);
-  let hold;
+/** A person tries again once the other program is done. */
+async function editAgain(context, session, repository) {
+  try {
+    return await runHeldEdit(context, session, repository);
+  } catch (error) {
+    return { run: error.name };
+  }
+}
+
+async function editWhileHeld(context, session, repository, { sharing, releaseAfterMs }) {
+  const hold = await holdOpen(join(repository, SOURCE), sharing);
+  try {
+    let letGo = Promise.resolve(releaseAfterMs === undefined);
+    const beforeEdit = (answered) => {
+      letGo = letGoAfterFirstTouch(repository, hold, releaseAfterMs, answered);
+    };
+    const first = await runHeldEdit(
+      context,
+      session,
+      repository,
+      releaseAfterMs === undefined ? undefined : beforeEdit,
+    );
+    const asPlanned = await letGo;
+    return { ...first, held: asPlanned && (await hold.release()) };
+  } finally {
+    await hold.release();
+  }
+}
+
+async function editHeldFile(context, session, held) {
+  const { holder, releaseAfterMs } = held;
   try {
     const folder = join(dirname(context.repository), `held-${holder}`);
     createRepository(folder, `https://code.example.invalid/team/held-${holder}.git`);
     addCodingProject(folder);
     const repository = realpathSync(folder);
     await selectRepository(session, repository);
-    hold = await holdOpen(join(repository, SOURCE), sharing);
-    const staysHeld = releaseAfterMs === undefined;
-    let touched;
-    const letGo = () => (touched = letGoAfterFirstTouch(repository, hold, releaseAfterMs));
-    const { outcome, ...facts } = await runHeldEdit(
-      context,
-      session,
-      repository,
-      staysHeld ? undefined : letGo,
-    );
-    const measured = staysHeld ? await hold.release() : await touched;
-    say({ ...facts, heldUntilRelease: measured === true, leftBehind: workingFiles(repository) });
-    // A person tries again once the other program is done.
-    const { outcome: _later, ...later } = await runHeldEdit(context, session, repository);
-    say({ later: later.run, usable: later.usable, reason: later.reason, disk: later.disk });
-    if (measured !== true) return "not-measured";
-    return heldEditDefect(outcome, staysHeld) ?? (later.usable ? undefined : "later-edit-refused");
+    const first = await editWhileHeld(context, session, repository, held);
+    const leftBehind = workingFiles(repository);
+    const later = await editAgain(context, session, repository);
+    process.stdout.write(`${JSON.stringify({ holder, first, leftBehind, later })}\n`);
+    return heldFileVerdict(first, later, releaseAfterMs === undefined);
   } catch (error) {
     const reason = withoutPaths(`${error.name} ${error.code ?? ""} ${error.message}`).slice(0, 200);
     process.stdout.write(`file held by ${holder}: ${reason}\n`);
     return "not-measured";
-  } finally {
-    await hold?.release();
   }
 }
 

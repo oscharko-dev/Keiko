@@ -30,7 +30,7 @@ edit bound to an outdated file and one to a protected file have to be refused.
 Where every shipped program is allowed, a file is also edited while another program holds it open:
 sharing everything, refusing to let it be deleted, and letting go after one second. The last edit has
 to succeed. The other two may be refused, but then the file is unchanged, nothing is left beside it
-and the answer claims no damage.
+and the answer claims no damage. Afterwards the same file has to accept the next edit.
 Script rules count only after PowerShell itself reported Constrained Language Mode to the test
 account.
 

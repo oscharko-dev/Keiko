@@ -514,6 +514,19 @@ export function heldEditDefect(outcome, staysHeld) {
   return outcome.reason === "EDIT_ROLLBACK_INCOMPLETE" ? "wrong-reason" : undefined;
 }
 
+/**
+ * The edit of a held file and the next one after it. `held` says that the other program had the file
+ * open as planned; an edit refused before the planned moment was refused without another try.
+ */
+export function heldFileVerdict(first, later, staysHeld) {
+  if (staysHeld && !first.held) return "not-measured";
+  const defect = heldEditDefect(first.outcome, staysHeld);
+  if (defect !== undefined) return defect;
+  if (!first.held) return "not-measured";
+  if (later.outcome === undefined) return "later-edit-not-measured";
+  return later.outcome.usable ? undefined : "later-edit-refused";
+}
+
 /** The Maven call of a step, started by the same account without Keiko: it tells lab from product. */
 export function reportMavenWithoutKeiko(root) {
   // Its own repository folder, as Keiko names one too: the account's own stays untouched.
