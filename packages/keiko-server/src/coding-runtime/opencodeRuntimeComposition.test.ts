@@ -4021,9 +4021,14 @@ describe("private OpenCode run control", () => {
       });
     }
 
-    it.each([false, true])(
-      "counts mapped MCP settlements once alongside facade reads (mutation journal %s)",
-      async (journal) => {
+    it.each([
+      [false, "ToolError"],
+      [true, "ToolError"],
+      [false, "permission.rejected"],
+      [true, "permission.rejected"],
+    ] as const)(
+      "counts mapped MCP settlements once alongside facade reads (mutation journal %s, %s)",
+      async (journal, errorType) => {
         const effort = createCodingRuntimeRunEffortRegistry();
         effort.beginRun(FIXTURE_RUN_ID);
         const statuses: string[] = [];
@@ -4114,14 +4119,19 @@ describe("private OpenCode run control", () => {
             { outcome: "authority-refused", authorityReason: "authority-budget-exceeded" },
           ]);
           expect(statuses).toHaveLength(2);
-          const denied = [...mixed, part("call_exhausted", "docs_search", "error")];
+          const denied = [...mixed, part("call_exhausted", "docs_search", "error", errorType)];
           await producer.refresh(denied);
           await producer.refresh(denied);
           expect(statuses).toEqual(["completed", "completed", "denied"]);
-          if (journal)
+          if (journal && errorType === "ToolError")
             expect(observeCompletion).toHaveBeenCalledWith(
               { runId: FIXTURE_RUN_ID, messageId: "msg_assistant", callId: "call_exhausted" },
               false,
+            );
+          if (errorType === "permission.rejected")
+            expect(observeCompletion).not.toHaveBeenCalledWith(
+              expect.objectContaining({ callId: "call_exhausted" }),
+              expect.anything(),
             );
           expect(effort.read(FIXTURE_RUN_ID)).toMatchObject({
             toolInvocationCount: 3,
@@ -7031,6 +7041,7 @@ const producerHistory = {
     callId: string,
     name: string,
     status: "running" | "completed" | "error",
+    errorType: "ToolError" | "permission.rejected" = "ToolError",
   ): Record<string, unknown> => ({
     type: "tool",
     id: callId,
@@ -7042,9 +7053,7 @@ const producerHistory = {
       status,
       input: { filePath: "PRIVATE_PATH" },
       ...(status === "completed" ? { content: [{ type: "text", text: "PRIVATE_OUTPUT" }] } : {}),
-      ...(status === "error"
-        ? { error: { type: "ToolError", message: "PRIVATE_TOOL_ERROR" } }
-        : {}),
+      ...(status === "error" ? { error: { type: errorType, message: "PRIVATE_TOOL_ERROR" } } : {}),
     },
   }),
   // The history endpoint lists newest first.
@@ -7566,6 +7575,43 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     const { settled } = await runHistory("direct");
     expect(settled).toEqual([]);
   });
+
+  it.each([
+    ["direct", "question", ["denied"]],
+    ["native", "edit", ["denied"]],
+    ["direct", "keiko_workspace_read", []],
+  ] as const)(
+    "handles a committed permission rejection for %s %s",
+    async (profile, tool, expected) => {
+      const statuses: string[] = [];
+      const producer = toolHistoryProducer();
+      const edit = vi.fn();
+      const fixture = await startBridgeFixture(
+        {
+          execute: vi.fn(() => Promise.resolve(completed)),
+          nativeSettlement: createCodingToolNativeSettlementFacet(
+            (_action, status) => {
+              statuses.push(status);
+            },
+            { observeEditOutcome: edit },
+          ),
+        },
+        undefined,
+        { ...producer.control, readToolProfile: () => profile },
+      );
+      try {
+        await producer.refresh([part("call_refused", tool, "running")]);
+        expect(statuses).toEqual([]);
+        const denied = [part("call_refused", tool, "error", "permission.rejected")];
+        await producer.refresh(denied);
+        await producer.refresh(denied);
+        expect(statuses).toEqual(expected);
+        expect(edit).not.toHaveBeenCalled();
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
 
   it("counts a direct original question only once when its turn settles", async () => {
     const statuses: string[] = [];

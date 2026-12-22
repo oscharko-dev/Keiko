@@ -3420,16 +3420,20 @@ function nativeToolSettlementObserver(
   if (settlement === undefined && input.mcpMutations === undefined) return undefined;
   return (signal): void => {
     if (signal.kind !== "tool" || signal.messageId === undefined) return;
-    if (signal.state !== "succeeded" && signal.state !== "failed") return;
-    if (signal.state === "succeeded" && NATIVE_FILE_WRITE_TOOLS.has(signal.tool ?? "")) {
-      const key = openCodeNativeCallKey(signal.messageId, signal.callId);
-      recordOpenCodeEditSettled(run, key, input.activityLog);
+    const owner = historyOwnsCall(input.toolProfile, run, signal.tool) ? settlement : undefined;
+    const call = { messageId: signal.messageId, callId: signal.callId };
+    if (signal.state === "denied") {
+      // The producer can refuse a call before Keiko receives a policy request.
+      // Settle its identity as denied without reporting an execution or a write.
+      owner?.refused(call);
+      owner?.settled({ ...call, tool: signal.tool, state: "failed" });
+      return;
     }
+    if (signal.state !== "succeeded" && signal.state !== "failed") return;
+    observeNativeFileWrite(input, run, signal);
     observeNativeMcpCompletion(input, run, signal);
-    if (!historyOwnsCall(input.toolProfile, run, signal.tool)) return;
-    settlement?.settled({
-      messageId: signal.messageId,
-      callId: signal.callId,
+    owner?.settled({
+      ...call,
       tool: signal.tool,
       state: signal.state,
       ...planNoteSettlement(run, signal.messageId, signal.callId),
@@ -3437,6 +3441,17 @@ function nativeToolSettlementObserver(
       ...nativeExitEvidence(signal),
     });
   };
+}
+
+function observeNativeFileWrite(
+  input: OpenCodeRuntimeCompositionInput,
+  run: PreparedRun,
+  signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>,
+): void {
+  if (signal.state !== "succeeded" || signal.messageId === undefined) return;
+  if (!NATIVE_FILE_WRITE_TOOLS.has(signal.tool ?? "")) return;
+  const key = openCodeNativeCallKey(signal.messageId, signal.callId);
+  recordOpenCodeEditSettled(run, key, input.activityLog);
 }
 
 /** Only the existing committed producer-history signal can confirm a consumed mutation. */

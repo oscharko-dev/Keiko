@@ -777,9 +777,11 @@ completion count without saying whether the provider reported it or it was estim
 bytes, and the roll-up never presents an estimate as a provider count.
 
 On the direct profile, OpenCode itself handles questions and the managed MCP aliases offered
-to that run. Their committed successful and failed calls enter the same tool accounting by
+to that run. Their committed successful, failed and denied calls enter the same tool accounting by
 message and call identity as native completions. A repeated history read adds no call. A
-permission request alone adds no completion. Generated Keiko tools still report through the
+permission request alone adds no completion. A committed permission rejection counts as a
+denied call even if no local policy request preceded it. It reports no mutation or successful
+execution. Generated Keiko tools still report through the
 facade exactly once. Counting a call neither approves it nor reserves a second budget slot.
 
 The runtime adapter port accepts only the opaque authority reference, immutable execution binding,
