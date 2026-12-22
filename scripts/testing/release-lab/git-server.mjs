@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { URL } from "node:url";
+import { withoutPaths } from "./customer-coding-task.mjs";
 
 const LOGIN = "lab-person";
 const HEADER_END = "\r\n\r\n";
@@ -51,11 +52,19 @@ function writeBackendHead(response, head) {
 }
 
 /** Hands one request to Git's backend and its answer back. */
-async function answerWithGit(request, response, folder) {
+async function answerWithGit(request, response, folder, facts) {
   const backend = spawn("git", ["http-backend"], {
     env: backendEnvironment(request, folder),
-    stdio: ["pipe", "pipe", "ignore"],
+    stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
+  });
+  facts.running += 1;
+  backend.once("close", () => (facts.running -= 1));
+  // A caller that goes away must not leave the backend waiting for the rest of its request.
+  response.on("close", () => backend.kill());
+  // Without this a fault of the server would read as a push that Keiko could not do.
+  backend.stderr.setEncoding("utf8").on("data", (text) => {
+    process.stderr.write(`git server: ${withoutPaths(text).slice(0, 300)}\n`);
   });
   // The backend may answer and leave before it read the whole request.
   backend.stdin.on("error", () => undefined);
@@ -84,7 +93,7 @@ async function answerWithGit(request, response, folder) {
 export async function startGitServer(folder) {
   const password = randomBytes(24).toString("hex");
   const expected = `Basic ${Buffer.from(`${LOGIN}:${password}`).toString("base64")}`;
-  const facts = { withoutLogin: 0, pushes: 0 };
+  const facts = { withoutLogin: 0, pushes: 0, running: 0 };
   const server = createServer((request, response) => {
     if (request.headers.authorization !== expected) {
       facts.withoutLogin += 1;
@@ -92,7 +101,7 @@ export async function startGitServer(folder) {
       return;
     }
     if (request.method === "POST" && request.url.endsWith("/git-receive-pack")) facts.pushes += 1;
-    answerWithGit(request, response, folder).catch(() => {
+    answerWithGit(request, response, folder, facts).catch(() => {
       if (!response.headersSent) response.writeHead(500);
       response.end();
     });

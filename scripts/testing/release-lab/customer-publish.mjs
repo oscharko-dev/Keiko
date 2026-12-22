@@ -66,7 +66,7 @@ const DELIVERY = Object.freeze([
 /** Keiko answers a Git step in one of three records; only the push calls its state a phase. */
 function gitRecord({ git, verifiedCommit, draftDelivery } = {}) {
   const { proposalId, reason, phase, status } =
-    git ?? verifiedCommit ?? draftDelivery?.record ?? {};
+    git ?? verifiedCommit ?? draftDelivery?.record ?? draftDelivery ?? {};
   return { proposalId, reason: closedCode(reason), state: closedCode(phase ?? status) };
 }
 
@@ -184,7 +184,10 @@ export async function qualifyPublish(context) {
     if (holdsLogin(activityLogLines(context.stateDir), server.login)) return "login-in-log";
     return defects[0] ?? PASSED;
   } finally {
-    signOut?.();
-    await server.close();
+    try {
+      signOut?.();
+    } finally {
+      await server.close();
+    }
   }
 }

@@ -1,10 +1,13 @@
+import { Buffer } from "node:buffer";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { URL } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   holdsLogin,
   publishDefect,
@@ -17,7 +20,7 @@ const REPAIRED_SOURCE = "export function sum(a, b) {\n  return a + b;\n}\n";
 let folder;
 
 beforeEach(() => {
-  folder = mkdtempSync(join(tmpdir(), "keiko-publish-"));
+  folder = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-publish-")));
 });
 afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
@@ -49,17 +52,17 @@ describe("the end of a coding task", () => {
     return plan;
   }
 
-  const request = (call) => JSON.stringify(call);
+  const named = (call) => JSON.stringify(call);
 
   it("stages, tests, commits and pushes with the proposals that Keiko named", () => {
     const plan = finishedCoding();
-    expect(request(plan.next({}))).toContain("keiko_git_stage");
-    expect(request(plan.next(stage("ready")))).toContain("stage-1");
-    expect(request(plan.next(stage("succeeded")))).toContain("keiko_verification");
-    expect(request(plan.next({ status: "completed" }))).toContain("keiko_git_commit");
-    expect(request(plan.next(commit("approval-required")))).toContain("commit-1");
-    expect(request(plan.next(commit("succeeded")))).toContain("keiko_git_push");
-    expect(request(plan.next(record("push-proposed", "approval-required")))).toContain("push-1");
+    expect(named(plan.next({}))).toContain("keiko_git_stage");
+    expect(named(plan.next(stage("ready")))).toContain("stage-1");
+    expect(named(plan.next(stage("succeeded")))).toContain("keiko_verification");
+    expect(named(plan.next({ status: "completed" }))).toContain("keiko_git_commit");
+    expect(named(plan.next(commit("approval-required")))).toContain("commit-1");
+    expect(named(plan.next(commit("succeeded")))).toContain("keiko_git_push");
+    expect(named(plan.next(record("push-proposed", "approval-required")))).toContain("push-1");
     expect(plan.next(record("pushed", "completed"))).toBeUndefined();
     const ended = { coding: "task-completed", results: plan.results, state: "succeeded" };
     expect(publishDefect(ended)).toBeUndefined();
@@ -111,6 +114,19 @@ describe("the end of a coding task", () => {
     expect(silent.results[0]).toMatchObject({ state: "unreadable", usable: false });
   });
 
+  it("names why Keiko offers no push at all", () => {
+    const plan = finishedCoding();
+    plan.next({});
+    for (const answer of [stage("ready"), stage("succeeded"), { status: "completed" }])
+      plan.next(answer);
+    for (const answer of [commit("approval-required"), commit("succeeded")]) plan.next(answer);
+    const refused = { status: "unavailable", reason: "git-unavailable" };
+    expect(plan.next({ status: "completed", draftDelivery: refused })).toBeUndefined();
+    expect(plan.results.at(-1)).toMatchObject({
+      ...{ proves: "propose-push", state: "unavailable", reason: "git-unavailable" },
+    });
+  });
+
   it("delivers nothing when the coding task did not reach its end", () => {
     const plan = publishPlan(folder);
     plan.coding.next = () => undefined;
@@ -158,6 +174,28 @@ describe("the Git server that asks for a login", () => {
     const identity = ["-c", "user.name=Lab", "-c", "user.email=lab@example.invalid"];
     run([...identity, "commit", "--quiet", "--no-gpg-sign", "-m", message], root);
   }
+
+  it("lets go of a push that its caller gave up", async () => {
+    const server = await startGitServer(join(folder, "server"));
+    const { url } = server.share(createProject(), "project");
+    const { host, pathname } = new URL(url);
+    const { username, password } = new URL(server.login.address);
+    const login = Buffer.from(`${username}:${password}`).toString("base64");
+    const pushing = request(`http://${host}${pathname}/git-receive-pack`, {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${login}`,
+        "content-type": "application/x-git-receive-pack-request",
+        "content-length": "1000",
+      },
+    });
+    pushing.on("error", () => undefined);
+    pushing.write("0000");
+    await vi.waitFor(() => expect(server.facts.running).toBe(1));
+    pushing.destroy();
+    await vi.waitFor(() => expect(server.facts.running).toBe(0));
+    await server.close();
+  });
 
   it("takes a push only with the login and says what arrived", async () => {
     const root = createProject();
