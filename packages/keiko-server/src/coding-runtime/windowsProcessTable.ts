@@ -1,9 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import {
-  resolveWindowsPowerShellExecutable,
-  resolveWindowsSystemDirectory,
-} from "@oscharko-dev/keiko-security";
-import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { HelperNotCreated } from "./nativeChildCreation.js";
 
 export interface UnguardedProcessEntry {
   readonly pid: number;
@@ -22,7 +18,7 @@ const BOOT_QUERY =
   "try { $boot = (Get-WmiObject -Class Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime } " +
   "catch { $boot = $null }";
 
-function processQuery(withBoot: boolean): string {
+export function processQuery(withBoot: boolean): string {
   const commands = [
     "$ErrorActionPreference = 'Stop'",
     "$global:keikoSnapshotSequence = 1 + $global:keikoSnapshotSequence",
@@ -46,39 +42,6 @@ function processQuery(withBoot: boolean): string {
     "$lines = $rows = $row = $tag = $null",
   ].join("; ");
   return "$input | ForEach-Object { if ($_ -ne 'snapshot') { exit 6 }; " + commands + " }";
-}
-
-function startReader(withBoot: boolean): ChildProcessWithoutNullStreams {
-  const root = resolveWindowsSystemDirectory();
-  // Resolver and path validation errors are never policy denials from process creation.
-  const executable = resolveWindowsPowerShellExecutable();
-  let child: ChildProcessWithoutNullStreams;
-  try {
-    child = spawn(
-      executable,
-      [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-OutputFormat",
-        "Text",
-        "-Command",
-        processQuery(withBoot),
-      ],
-      {
-        cwd: root,
-        env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
-        windowsHide: true,
-        shell: false,
-        stdio: "pipe",
-      },
-    );
-  } catch (error) {
-    if (error instanceof Error) throw new HelperNotCreated(Promise.resolve(error));
-    throw error;
-  }
-  requireCreatedChild(child);
-  return child;
 }
 
 // A process that obtained a pid still owes a clean close. Only an explicit OS refusal
@@ -207,7 +170,10 @@ export class WindowsProcessTable {
   private denied = false;
   private boot: string | undefined;
 
-  public constructor(private readonly includeBootTime = false) {}
+  public constructor(
+    private readonly startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams,
+    private readonly includeBootTime: boolean,
+  ) {}
 
   public get bootTime(): string | undefined {
     return this.boot;
@@ -266,7 +232,7 @@ export class WindowsProcessTable {
   }
 
   private launch(): ChildProcessWithoutNullStreams {
-    const child = startReader(this.includeBootTime);
+    const child = this.startReader(this.includeBootTime);
     const fail = (): void => {
       this.stop();
     };

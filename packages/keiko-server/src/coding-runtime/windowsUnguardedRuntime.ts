@@ -1,5 +1,5 @@
 import type { HelperUnavailable } from "./windowsHelperAvailability.js";
-import { requireCreatedChild } from "./nativeChildCreation.js";
+import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 // #4931 (ADR-0043 D21): corporate application control (AppLocker, WDAC, third-party allowlisting)
 // blocks the unsigned per-run copy of `keiko-runtime-supervisor.exe`. Keiko must still work there,
 // so a Windows Coding run whose supervisor cannot start runs its runtime as a plain child process.
@@ -9,12 +9,13 @@ import { requireCreatedChild } from "./nativeChildCreation.js";
 // observed descendants matched by process id and creation time. The run's
 // evidence names the missing guard; the probe below is the one place that decides it.
 
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
+  resolveWindowsPowerShellExecutable,
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
 } from "@oscharko-dev/keiko-security";
@@ -23,7 +24,11 @@ import {
   RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
 } from "./codingRuntimeActivityOperations.js";
 import type { RuntimeProcessTree, RuntimeTreeSignal } from "./runtimeProcessSupervisor.js";
-import { WindowsProcessTable, type UnguardedProcessEntry } from "./windowsProcessTable.js";
+import {
+  processQuery,
+  WindowsProcessTable,
+  type UnguardedProcessEntry,
+} from "./windowsProcessTable.js";
 
 export { parseProcessTable, type UnguardedProcessEntry } from "./windowsProcessTable.js";
 
@@ -609,9 +614,42 @@ function knownParents(
   return parents;
 }
 
+function startProcessTableReader(withBoot: boolean): ChildProcessWithoutNullStreams {
+  const root = resolveWindowsSystemDirectory();
+  // Resolver and path validation errors are never policy denials from process creation.
+  const executable = resolveWindowsPowerShellExecutable();
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = spawn(
+      executable,
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-OutputFormat",
+        "Text",
+        "-Command",
+        processQuery(withBoot),
+      ],
+      {
+        cwd: root,
+        env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
+        windowsHide: true,
+        shell: false,
+        stdio: "pipe",
+      },
+    );
+  } catch (error) {
+    if (error instanceof Error) throw new HelperNotCreated(Promise.resolve(error));
+    throw error;
+  }
+  requireCreatedChild(child);
+  return child;
+}
+
 /** Production host: Node child processes, `taskkill`, and the CIM process table. */
 export function windowsUnguardedProcessHost(includeBootTime = false): UnguardedProcessHost {
-  let reader = new WindowsProcessTable(includeBootTime);
+  let reader = new WindowsProcessTable(startProcessTableReader, includeBootTime);
   let policyOnly: boolean | undefined;
   return {
     startProcess: (executable, args, options): UnguardedChildProcess =>
@@ -631,7 +669,8 @@ export function windowsUnguardedProcessHost(includeBootTime = false): UnguardedP
         resolve();
       }),
     listProcesses: async (final = false): Promise<readonly UnguardedProcessEntry[] | undefined> => {
-      if (reader.replaceable) reader = new WindowsProcessTable(includeBootTime);
+      if (reader.replaceable)
+        reader = new WindowsProcessTable(startProcessTableReader, includeBootTime);
       const current = reader;
       try {
         return await current.read(final);
