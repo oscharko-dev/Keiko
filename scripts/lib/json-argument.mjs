@@ -45,21 +45,32 @@ export function permittedDirectoryPath(directory, roots = permittedRoots()) {
 
 /**
  * The canonical path of a file or folder that may still have to be created, when it lies strictly
- * inside one of `roots` (canonical paths), or undefined. The part that exists decides where it is; a
- * link that leads nowhere throws, because writing would follow it.
+ * inside one of `roots` (canonical paths), or undefined. The part that exists decides where it is, and
+ * nothing is inspected before that; a link that leads nowhere throws, because writing would follow it.
  */
 export function permittedNewPath(path, roots = permittedRoots()) {
+  const { existing, missing } = deepestExisting(resolve(path));
+  const candidate = insidePermittedRoot(join(existing, ...missing), roots);
+  if (candidate === undefined || missing.length === 0) return candidate;
+  // `realpathSync` reports a link that leads nowhere like a name that does not exist. Only the first
+  // missing part can be one: everything after it lies in a folder that is not there.
+  const first = missing.slice(1).reduce((part) => dirname(part), candidate);
+  if (lstatSync(first, { throwIfNoEntry: false }) === undefined) return candidate;
+  throw new Error(`ENOENT: the link leads nowhere, '${first}'`);
+}
+
+/** The canonical path of the deepest part of `path` that exists, and the names missing below it. */
+function deepestExisting(path) {
   const missing = [];
-  let existing = resolve(path);
-  // A drive that does not exist is its own parent; reading its path then says what is missing.
-  while (
-    dirname(existing) !== existing &&
-    lstatSync(existing, { throwIfNoEntry: false }) === undefined
-  ) {
-    missing.unshift(basename(existing));
-    existing = dirname(existing);
+  for (let part = path; ; part = dirname(part)) {
+    try {
+      return { existing: realpathSync(part), missing };
+    } catch (error) {
+      // A drive that does not exist is its own parent.
+      if (error.code !== "ENOENT" || dirname(part) === part) throw error;
+      missing.unshift(basename(part));
+    }
   }
-  return insidePermittedRoot(join(realpathSync(existing), ...missing), roots);
 }
 
 function insidePermittedRoot(candidate, roots) {

@@ -2298,13 +2298,20 @@ describe("the workflow", () => {
       ref: "${{ github.event.repository.default_branch }}",
       "persist-credentials": false,
     });
-    expect(JSON.stringify(source.jobs)).not.toContain("workflow_run");
+    expect(source.jobs.measure.if).toBe(
+      "github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request')",
+    );
+    expect(JSON.stringify(steps)).not.toContain("workflow_run");
     expect(step("Measure and update the notice board")["timeout-minutes"]).toBeLessThan(
       source.jobs.measure["timeout-minutes"],
     );
     expect(source.on.schedule).toHaveLength(1);
     expect(source.on).toHaveProperty("workflow_dispatch");
-    expect(source.concurrency).toEqual({ group: "process-control", "cancel-in-progress": false });
+    expect(source).not.toHaveProperty("concurrency");
+    expect(source.jobs.measure.concurrency).toEqual({
+      group: "process-control",
+      "cancel-in-progress": false,
+    });
     expect(permissions).toEqual({
       actions: "read",
       checks: "read",
