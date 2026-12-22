@@ -1,0 +1,87 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+
+import { releaseTiming } from "../report-release-timing.mjs";
+
+const SHA = "9ae60f8885abd8d4442faa538caa60768dff475a";
+const REPOSITORY = "oscharko-dev/Keiko";
+const env = {
+  GITHUB_REF_NAME: "v1.7.2",
+  GITHUB_REPOSITORY: REPOSITORY,
+  GITHUB_RUN_ID: "50815635362",
+  GITHUB_SHA: SHA,
+  PORTABLE_ASSETS_RUN_ID: "50807082260",
+};
+const now = "2026-12-21T14:36:00Z";
+
+// The recorded times of the 1.7.2 release.
+function answers() {
+  return {
+    [`repos/${REPOSITORY}/commits/${SHA}`]: {
+      commit: {
+        committer: { date: "2026-12-21T13:03:56Z" },
+        author: { date: "2026-12-20T00:00:00Z" },
+      },
+    },
+    [`repos/${REPOSITORY}/actions/runs/50807082260`]: {
+      created_at: "2026-12-21T13:05:44Z",
+      updated_at: "2026-12-21T13:38:48Z",
+    },
+    [`repos/${REPOSITORY}/actions/runs/50815635362`]: { created_at: "2026-12-21T13:53:03Z" },
+  };
+}
+
+function gh(table) {
+  return (args) => {
+    const path = args.find((arg) => arg.startsWith("repos/"));
+    return table[path] === undefined
+      ? { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }
+      : { status: 0, stdout: JSON.stringify(table[path]), stderr: "" };
+  };
+}
+
+describe("report-release-timing", () => {
+  it("names the minutes from merge to npm and of every phase", () => {
+    expect(releaseTiming({ env, now, runGh: gh(answers()) }).line).toBe(
+      "Release timing of v1.7.2: 92 min from merge to npm (merge to tag build 2, tag build 33, " +
+        "tag build to publish 14, publish until npm serves it 43).",
+    );
+  });
+
+  it.each([
+    ["a missing build id", { PORTABLE_ASSETS_RUN_ID: "" }, now, /stable tag build is missing/u],
+    ["a malformed commit", { GITHUB_SHA: "dev" }, now, /release commit is missing or malformed/u],
+    ["a clock before the publish", {}, "2026-12-21T13:00:00Z", /no usable start and end/u],
+    ["an unreadable clock", {}, "later", /no usable start and end/u],
+  ])("reports no number for %s", (_label, change, end, message) => {
+    expect(() =>
+      releaseTiming({ env: { ...env, ...change }, now: end, runGh: gh(answers()) }),
+    ).toThrow(message);
+  });
+
+  it("reports no number for a run without times or a failed read", () => {
+    const table = answers();
+    table[`repos/${REPOSITORY}/actions/runs/50807082260`] = {};
+    expect(() => releaseTiming({ env, now, runGh: gh(table) })).toThrow(/no usable start and end/u);
+    delete table[`repos/${REPOSITORY}/actions/runs/50807082260`];
+    expect(() => releaseTiming({ env, now, runGh: gh(table) })).toThrow(/stable tag build/u);
+  });
+
+  it("runs last in the publish job, after npm serves the version, and cannot fail the release", () => {
+    const workflow = parse(
+      readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8"),
+    );
+    const job = Object.values(workflow.jobs).find((entry) => entry.name === "Publish to npm");
+    expect(job.steps.at(-2).run).toContain("npm run release:publish");
+    expect(job.steps.at(-1)).toMatchObject({
+      "continue-on-error": true,
+      run: "node scripts/report-release-timing.mjs",
+      "timeout-minutes": 2,
+    });
+    // Reads only, with the job's token; the build id is the job-level one authorize named.
+    expect(job.steps.at(-1).env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
+    expect(job.env.PORTABLE_ASSETS_RUN_ID).toBe("${{ needs.authorize.outputs.run-id }}");
+  });
+});
