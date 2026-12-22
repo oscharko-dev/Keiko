@@ -66,7 +66,7 @@ describe("mergedNpmConfig", () => {
     (layer) => {
       const source = ("registry=" + NEXUS + "\n#").padEnd(262144, "x");
       const atLimit = mergedNpmConfig({ ...FILES, [layer]: source });
-      expect(atLimit.length).toBe(source.length);
+      expect(atLimit).toHaveLength(source.length);
       expect(resolveNpmPackageSource(atLimit, {})).toMatchObject({ registryUrl: NEXUS });
       const overLimit = mergedNpmConfig({ ...FILES, [layer]: source + "x" });
       expect(resolveNpmPackageSource(overLimit, {})).toMatchObject({ status: "refused" });
