@@ -22,7 +22,7 @@ import {
  * from the given environment; any other `${...}` form is refused.
  */
 const NPM_ENV = /^([A-Za-z_]\w*)$/u;
-const NPMRC_MAX_CHARS = 256 * 1024;
+export const NPMRC_MAX_CHARS = 256 * 1024;
 const SCOPE_REGISTRY = /^(@[a-z0-9][\w.-]*):registry$/iu;
 const AUTH_KEY = /^(\/\/.+\/):(_authToken|_auth|username|_password)$/u;
 
@@ -39,7 +39,7 @@ function unquoted(value: string): string {
 /** The `key=value` pairs of an ini-style config; the last occurrence of a key wins. */
 function npmrcEntries(npmrc: string): ReadonlyMap<string, string> {
   const entries = new Map<string, string>();
-  for (const line of npmrc.slice(0, NPMRC_MAX_CHARS).split(/\r?\n/u)) {
+  for (const line of npmrc.split(/\r?\n/u)) {
     const text = line.trim();
     if (text === "" || text.startsWith(";") || text.startsWith("#")) continue;
     const separator = text.indexOf("=");
@@ -89,6 +89,7 @@ function authForRegistry(
 
 /** Whether the selected registry's nearest auth entry needs the host process environment. */
 export function npmCredentialUsesEnvironment(npmrc: string, registryUrl: string): boolean {
+  if (npmrc.length > NPMRC_MAX_CHARS) return true;
   const url = new URL(registryUrl);
   const auth = authForRegistry(authByPrefix(npmrcEntries(npmrc), url.protocol), url);
   return auth !== undefined && Object.values(auth).some(isInterpolated);
@@ -207,6 +208,9 @@ export function resolveNpmRegistries(
   ownOrigin?: string,
 ): RepositoryResolution {
   const tally = new RefusalTally();
+  if (npmrc.length > NPMRC_MAX_CHARS) {
+    return { repositories: [], refusals: { "document-refused": 1 } };
+  }
   const entries = npmrcEntries(npmrc);
   const allowedEnv = repositoryResolutionEnvironment(env);
   const repositories: ResolvedRepository[] = [];

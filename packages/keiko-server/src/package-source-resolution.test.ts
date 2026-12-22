@@ -101,30 +101,84 @@ describe("updateCommandEnvironment (#4877)", () => {
     });
   });
 
-  it.each([{ NPM_CONFIG_GLOBALCONFIG: "cfg/admin/npmrc" }, { NPM_CONFIG_PREFIX: "cfg/tools" }])(
-    "pins the Windows configuration used for preflight across a drive change (%j)",
-    (settings) => {
-      const env = { NPM_CONFIG_USERCONFIG: "cfg/user/npmrc", ...settings };
-      const user = String.raw`D:\Keiko Home\cfg\user\npmrc`;
-      const global =
-        "NPM_CONFIG_PREFIX" in settings
-          ? String.raw`D:\Keiko Home\cfg\tools\etc\npmrc`
-          : String.raw`D:\Keiko Home\cfg\admin\npmrc`;
-      const options = {
-        realHome: String.raw`C:\Users\Alice`,
+  it.each([
+    { NPM_CONFIG_GLOBALCONFIG: "D:/Keiko Home/cfg/admin/npmrc" },
+    { NPM_CONFIG_PREFIX: "D:/Keiko Home/cfg/tools" },
+  ])("pins the Windows configuration used for preflight across a drive change (%j)", (settings) => {
+    const env = { NPM_CONFIG_USERCONFIG: "D:/Keiko Home/cfg/user/npmrc", ...settings };
+    const user = String.raw`D:\Keiko Home\cfg\user\npmrc`;
+    const global =
+      "NPM_CONFIG_PREFIX" in settings
+        ? String.raw`D:\Keiko Home\cfg\tools\etc\npmrc`
+        : String.raw`D:\Keiko Home\cfg\admin\npmrc`;
+    const options = {
+      realHome: String.raw`C:\Users\Alice`,
+      platform: "win32",
+      execPath: String.raw`C:\Node\node.exe`,
+      read: reader({ [global]: `registry=${NEXUS}` }),
+    } as const;
+    const pinned = updateCommandEnvironment(env, undefined, options);
+    const privateCwd = String.raw`C:\Temp\keiko-update`;
+    expect(win32.resolve(privateCwd, pinned.npm_config_userconfig ?? "")).toBe(user);
+    expect(win32.resolve(privateCwd, pinned.npm_config_globalconfig ?? "")).toBe(global);
+    expect(updateNpmPackageSource(env, options)).toMatchObject({
+      status: "configured",
+      registryUrl: NEXUS,
+    });
+  });
+
+  it.each([
+    { NPM_CONFIG_GLOBALCONFIG: "cfg/admin/npmrc" },
+    { NPM_CONFIG_PREFIX: "cfg/tools" },
+    { NPM_CONFIG_USERCONFIG: "./.npmrc" },
+    { NPM_CONFIG_USERCONFIG: "../workspace/.npmrc" },
+  ])("rejects a project-relative npm source on both platforms (%j)", (env) => {
+    for (const options of [
+      LOCATION,
+      {
+        realHome: "C:/Users/Alice",
         platform: "win32",
-        execPath: String.raw`C:\Node\node.exe`,
-        cwd: String.raw`D:\Keiko Home`,
-        read: reader({ [global]: `registry=${NEXUS}` }),
-      } as const;
-      const pinned = updateCommandEnvironment(env, undefined, options);
-      const privateCwd = String.raw`C:\Temp\keiko-update`;
-      expect(win32.resolve(privateCwd, pinned.npm_config_userconfig ?? "")).toBe(user);
-      expect(win32.resolve(privateCwd, pinned.npm_config_globalconfig ?? "")).toBe(global);
-      expect(updateNpmPackageSource(env, options)).toMatchObject({
-        status: "configured",
-        registryUrl: NEXUS,
+        execPath: "C:/Node/node.exe",
+        read: reader({}),
+      },
+    ] as const) {
+      expect(updateNpmPackageSource(env, options).status).toBe("refused");
+      expect(verifierDependencyRegistry(env, undefined, options)).toBe("unusable");
+      expect(() => updateCommandEnvironment(env, undefined, options)).toThrow();
+    }
+  });
+
+  it.each(["/cfg/user", "\\cfg\\user"])("rejects a drive-implicit Windows source %s", (path) => {
+    const env = { NPM_CONFIG_USERCONFIG: path };
+    const options = {
+      ...LOCATION,
+      platform: "win32",
+      realHome: "C:/Users/p",
+      execPath: "C:/Node/node.exe",
+    } as const;
+    expect(updateNpmPackageSource(env, options).status).toBe("refused");
+    expect(() => updateCommandEnvironment(env, undefined, options)).toThrow();
+  });
+
+  it.each(["registry", "auth", "blank"])(
+    "rejects incomplete merged npm input before selecting %s",
+    (kind) => {
+      const global = kind === "blank" ? "# empty" : "registry=https://old.example.test/";
+      const user =
+        kind === "registry" ? "registry=" + NEXUS : "//old.example.test/:_authToken=" + TOKEN;
+      const options = {
+        ...LOCATION,
+        read: reader({
+          "/opt/node/etc/npmrc": global + "\n#" + "x".repeat(256 * 1024 - global.length - 4),
+          "/home/p/.npmrc": user,
+        }),
+      };
+      expect(updateNpmPackageSource({}, options)).toEqual({
+        status: "refused",
+        refusals: { "document-refused": 1 },
       });
+      expect(verifierDependencyRegistry({}, undefined, options)).toBe("unusable");
+      expect(() => updateCommandEnvironment({}, undefined, options)).toThrow();
     },
   );
 
@@ -142,7 +196,6 @@ describe("updateCommandEnvironment (#4877)", () => {
       realHome: String.raw`C:\Users\Alice`,
       platform: "win32",
       execPath: String.raw`C:\Node\node.exe`,
-      cwd: String.raw`C:\Keiko`,
       read: reader({}),
     } as const;
     expect(updateNpmPackageSource(env, options).status).toBe("refused");

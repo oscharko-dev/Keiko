@@ -8,6 +8,16 @@ const NO_ENV = {};
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
 
 describe("resolveNpmRegistries", () => {
+  it("never relays the leading registry from a truncated document", () => {
+    const prefix = "registry=https://old.example.test/\n#";
+    const text = prefix.padEnd(256 * 1024, "x");
+    expect(resolveNpmRegistries(text, NO_ENV).repositories).toHaveLength(1);
+    expect(resolveNpmRegistries(text + "\nregistry=https://new.example.test/", NO_ENV)).toEqual({
+      repositories: [],
+      refusals: { "document-refused": 1 },
+    });
+  });
+
   it("resolves the registry and the bearer token scoped to its path", () => {
     const resolved = resolveNpmRegistries(
       [

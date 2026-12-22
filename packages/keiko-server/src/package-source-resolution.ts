@@ -44,29 +44,21 @@ export type DependencyRegistryResolution =
 export interface UpdatePackageSourceOptions {
   /** The person's real home; the process owner's when absent. */
   readonly realHome?: string | undefined;
-  /** The server's working directory before npm switches to its private folder. */
-  readonly cwd?: string | undefined;
   readonly platform?: NodeJS.Platform | undefined;
   readonly execPath?: string | undefined;
   readonly read?: PackageSourceFileReader | undefined;
 }
 
-// npm resolves path settings against its own cwd and home and expands environment references.
-// Resolve them once on the host. A drive-relative path depends on Windows' per-drive directory,
-// and an environment substitution could mean something else in the isolated child.
-function absoluteNpmConfigPath(
-  path: string,
-  location: PackageSourceLocation,
-  cwd: string,
-): string | undefined {
+// The launch directory can be a checkout. Only a fixed host path or an explicit home
+// reference can name operator configuration, including on Windows after a drive change.
+function absoluteNpmConfigPath(path: string, location: PackageSourceLocation): string | undefined {
   const windows = location.platform === "win32";
-  if (windows && /^[a-z]:(?![\\/])/iu.test(path)) return undefined;
   const paths = windows ? win32 : posix;
   const fromHome = path.startsWith("~/") || (windows && path.startsWith("~\\"));
-  const absolute = fromHome
-    ? paths.resolve(location.realHome, `.${path.slice(1)}`)
-    : paths.resolve(cwd, path);
-  if (absolute.includes("${") || absolute.includes("\0")) return undefined;
+  const absolute = fromHome ? paths.join(location.realHome, path.slice(2)) : paths.normalize(path);
+  if (!paths.isAbsolute(absolute) || absolute.includes("\0") || absolute.includes("${"))
+    return undefined;
+  if (windows && paths.parse(absolute).root.length < 3) return undefined;
   return absolute;
 }
 
@@ -80,9 +72,8 @@ function packageSourceLocation(
     platform: options.platform ?? process.platform,
     execPath: options.execPath ?? process.execPath,
   };
-  const cwd = options.cwd ?? process.cwd();
-  const user = absoluteNpmConfigPath(npmUserConfigPath(location), location, cwd);
-  const global = absoluteNpmConfigPath(npmGlobalConfigPath(location), location, cwd);
+  const user = absoluteNpmConfigPath(npmUserConfigPath(location), location);
+  const global = absoluteNpmConfigPath(npmGlobalConfigPath(location), location);
   if (user === undefined || global === undefined) return undefined;
   return { ...location, env: { npm_config_userconfig: user, npm_config_globalconfig: global } };
 }

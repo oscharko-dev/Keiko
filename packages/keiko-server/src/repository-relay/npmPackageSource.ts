@@ -1,4 +1,4 @@
-import { resolveNpmRegistries } from "./npmRepositoryCredentials.js";
+import { NPMRC_MAX_CHARS, resolveNpmRegistries } from "./npmRepositoryCredentials.js";
 import type { NpmConfigFiles, PackageSourceEnv } from "./packageSourceFiles.js";
 import type { RepositoryCredential, RepositoryRefusalCounts } from "./repositoryRelayTargets.js";
 
@@ -81,6 +81,9 @@ export function resolveNpmPackageSource(
 ): NpmPackageSource {
   // `null` asks for the default registry only: the registry any unscoped package comes from.
   const scope = options.scope === null ? "" : (options.scope ?? KEIKO_PACKAGE_SCOPE).toLowerCase();
+  // Check before looking for a declaration. A tail can also override the default registry's auth.
+  if (text.length > NPMRC_MAX_CHARS)
+    return { status: "refused", refusals: { "document-refused": 1 } };
   const declared = declaredKey(text, scope);
   if (declared === undefined) return { status: "default", registryUrl: PUBLIC_NPM_REGISTRY };
   const resolution = resolveNpmRegistries(text, env, options.ownOrigin);

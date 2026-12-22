@@ -121,6 +121,8 @@ describe("native OpenCode context interface", () => {
     expect(guidance).toContain(
       "When npm install in your shell cannot fetch a project's missing npm dependencies, call keiko_verification",
     );
+    expect(guidance).toContain("from the configured default npm registry");
+    expect(guidance).not.toContain("from the public npm registry");
     expect(guidance).toContain("into a folder without node_modules");
     expect(guidance).toContain("without running install scripts");
     expect(guidance).toContain("report that blocker with its reason");
