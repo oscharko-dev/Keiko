@@ -356,6 +356,18 @@ describe("Workbench turn summary", () => {
       expect(checksOf(tools, [verification(latestAt, 2, true)])).toEqual([timedOut]);
     });
 
+    // Second review: a timeout names no outcome, but its report still counted the failed step.
+    it("keeps the failure its own report counted", () => {
+      const tools = [call("second", endedAt)];
+      const report = verification(latestAt, 2, false);
+      if (report.kind !== "runtime-event" || report.verificationSummary === undefined)
+        throw new Error("Missing check report.");
+      const verificationSummary = { ...report.verificationSummary, deniedCount: 0 };
+      expect(checksOf(tools, [{ ...report, verificationSummary }])).toMatchObject([
+        { key: "check-2", failed: 1, unchecked: 0 },
+      ]);
+    });
+
     it("gives way to a pass that came after it", () => {
       const tools = [call("second", latestAt), call("first", endedAt, "passed")];
       expect(checksOf(tools)).toMatchObject([{ key: "tool-first", passed: 1, unchecked: 0 }]);

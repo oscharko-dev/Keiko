@@ -60,7 +60,7 @@ export const X64_ONLY_COMMANDS = Object.freeze([
 ]);
 
 /** Commands that judge the pull request's title and text, which do not exist before the push. */
-const PULL_REQUEST_TEXT_COMMANDS = ["node scripts/check-review-bot-suppression.mjs"];
+const PULL_REQUEST_TEXT_COMMANDS = new Set(["node scripts/check-review-bot-suppression.mjs"]);
 
 /** The dependency install the prepared image performs once (see `installScript` in lanes.mjs). */
 export const INSTALL_COMMAND = "npm ci --ignore-scripts";
@@ -104,8 +104,8 @@ function filterMatches(patterns, value) {
 
 function triggerMatches(trigger, change) {
   const { types = DEFAULT_TYPES, branches, paths } = trigger;
-  const known = ["types", "branches", "paths"];
-  const unknown = Object.keys(trigger).filter((key) => !known.includes(key));
+  const known = new Set(["types", "branches", "paths"]);
+  const unknown = Object.keys(trigger).filter((key) => !known.has(key));
   if (unknown.length > 0) throw new Error(`Unsupported pull_request filter ${unknown.join(", ")}`);
   if (![types].flat().includes(change.action)) return false;
   if (branches !== undefined && !filterMatches([branches].flat(), change.baseRef)) return false;
@@ -239,7 +239,7 @@ function unavailableHere(step, host) {
   const unknown = unknownSetting(step, STEP_SETTINGS);
   if (unknown !== undefined) return { unavailable: `the step setting ${unknown}` };
   const command = step.run?.trim();
-  if (PULL_REQUEST_TEXT_COMMANDS.includes(command)) {
+  if (PULL_REQUEST_TEXT_COMMANDS.has(command)) {
     return { unavailable: "the pull request's title and text" };
   }
   const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);

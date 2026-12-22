@@ -203,13 +203,12 @@ export class LocalRun {
   }
 
   async run() {
-    for (;;) {
-      this.enqueue();
-      this.monitor.sample();
-      this.fill();
-      if (this.running.size === 0) return this.jobs;
-      const ended = await this.nextEnd();
-      if (ended !== undefined) this.running.delete(ended);
-    }
+    this.enqueue();
+    this.monitor.sample();
+    this.fill();
+    if (this.running.size === 0) return this.jobs;
+    const ended = await this.nextEnd();
+    if (ended !== undefined) this.running.delete(ended);
+    return this.run();
   }
 }

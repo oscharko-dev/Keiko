@@ -92,13 +92,13 @@ function checkout(inputs, job) {
   return OK;
 }
 
-const MANIFESTS = ["package.json", "package-lock.json", ".npmrc"];
+const MANIFESTS = new Set(["package.json", "package-lock.json", ".npmrc"]);
 
 /** The rows of `git ls-tree -r` that decide what an install writes. Equal rows, equal install. */
 export function manifestRows(tree) {
   return tree
     .split("\n")
-    .filter((row) => MANIFESTS.includes(row.split("\t").at(-1).split("/").at(-1)))
+    .filter((row) => MANIFESTS.has(row.split("\t").at(-1).split("/").at(-1)))
     .join("\n");
 }
 

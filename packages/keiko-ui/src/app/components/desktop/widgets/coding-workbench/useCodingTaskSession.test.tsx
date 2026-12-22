@@ -962,6 +962,35 @@ describe("coding task selection", () => {
     expect(onLeftRun).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
+  // Second review: before the first status read nobody knows whose run was left.
+  it.each([
+    ["another task's run stays left", "chat-one", 0],
+    ["the picked task's own run is left no more", "chat-two", 1],
+  ])("decides with the first status read: %s", async (_name, owner, calls) => {
+    const onLeftRun = vi.fn();
+    const two = { ...detail, task: { ...detail.task, id: "chat-two" } };
+    read.mockImplementation((id: string) => Promise.resolve(id === "chat-two" ? two : detail));
+    const { result, rerender } = renderHook(
+      ({ run }: { readonly run: CodingWorkbenchRuntimeSnapshot | null }) =>
+        useCodingTaskSession({
+          snapshot: run,
+          active: false,
+          root: "/repo",
+          workspace: activeWorkspace(),
+          leftRun: "run-one",
+          onLeftRun,
+          selection: "chat-two",
+        }),
+      { initialProps: { run: null as CodingWorkbenchRuntimeSnapshot | null } },
+    );
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-two"));
+    expect(onLeftRun).not.toHaveBeenCalled();
+    rerender({ run: { ...snapshot(owner), runId: "run-one" } });
+    await act(async () => Promise.resolve());
+    expect(onLeftRun).toHaveBeenCalledTimes(calls);
+    expect(result.current.conversationId).toBe("chat-two");
+  });
+
   // #4271: the runtime status is the process's latest run, whatever task the window shows. A new
   // window opened from Coding History reads it only after the pick, and that settled run of
   // another task replaced the opened one ("opening loads the wrong session").

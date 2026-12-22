@@ -164,6 +164,8 @@ function mergesQuery(repo, start, end) {
   return `/search/issues?q=${encodeURIComponent(query)}&sort=created&order=asc`;
 }
 
+const nothingRead = () => ({ found: new Map(), total: 0 });
+
 /** A reader bound to one repository; every list is checked before anything is counted. */
 export function githubReader(repo, token, options = {}) {
   const { fetch = globalThis.fetch } = options;
@@ -187,7 +189,7 @@ export function githubReader(repo, token, options = {}) {
   const one = (path, kind) =>
     ask(`/repos/${repo}/${path}`, ({ body }) => requireRecord(body, kind, path));
   /** Every record of a list, once, up to the page on which `until` holds. */
-  async function list(path, kind, until = () => false, read = { found: new Map(), total: 0 }) {
+  async function list(path, kind, until = () => false, read = nothingRead()) {
     const separator = path.includes("?") ? "&" : "?";
     const accept = (answer) =>
       takePage(read, answer, { kind, path, until, mayShift: kind === "match" });
@@ -203,7 +205,7 @@ export function githubReader(repo, token, options = {}) {
   const pages = (path, kind, until) => list(`/repos/${repo}/${path}`, kind, until);
   /** What the search named and how many it counted: a new entry can move another off its page. */
   async function mergesBetween(start, end) {
-    const read = { found: new Map(), total: 0 };
+    const read = nothingRead();
     return {
       merges: await list(mergesQuery(repo, start, end), "match", undefined, read),
       total: read.total,

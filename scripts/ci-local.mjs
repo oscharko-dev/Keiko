@@ -24,6 +24,7 @@ import {
   sealOrigin,
 } from "./lib/ci-local/candidate.mjs";
 import { LinuxLane, MacLane } from "./lib/ci-local/lanes.mjs";
+import { inOrder } from "./lib/ci-local/in-order.mjs";
 import { releaseLock, takeLock } from "./lib/ci-local/lock.mjs";
 import { ancestors, NOT_SELECTED, triggeredWorkflows } from "./lib/ci-local/plan.mjs";
 import { exitCode, isPartial, renderReport, summarize } from "./lib/ci-local/report.mjs";
@@ -272,10 +273,10 @@ async function measure(candidate, options, context, directory) {
     if (abandoned.length === 0) releaseLock(lock);
   }, print);
   try {
-    while (abandoned.length > 0) {
-      await removeLeftovers(abandoned[0], context, options.directory);
+    await inOrder(abandoned, async (leftover) => {
+      await removeLeftovers(leftover, context, options.directory);
       abandoned.shift();
-    }
+    });
     print(`Preparing the image and the dependencies. Log: ${join(directory, "prepare.log")}`);
     await prepareLinux(candidate, lanes.linux);
     const jobs = await run.run();

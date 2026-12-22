@@ -65,9 +65,7 @@ function isTruthy(value) {
   return !(value === false || value === 0 || value === "" || value === null || value === undefined);
 }
 
-function looseEquals(left, right) {
-  const a = left ?? null;
-  const b = right ?? null;
+function looseEquals(a = null, b = null) {
   if (typeof a === "string" && typeof b === "string") return a.toLowerCase() === b.toLowerCase();
   if (typeof a === typeof b) return a === b;
   return toNumber(a) === toNumber(b);

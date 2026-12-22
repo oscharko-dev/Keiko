@@ -218,7 +218,7 @@ describe("the plan for ci.yml", () => {
     const planned = new Set(legs.map(({ key }) => key.split("/")[1]));
     const absent = Object.keys(workflow("ci.yml").definition.jobs).filter((id) => !planned.has(id));
     // Their own `if` excludes these on a pull request that is measured in full.
-    expect(absent).toEqual(["hotfix-lane", "reused-required-checks", "sbom-provenance"]);
+    expect(absent).toEqual(["hotfix-lane", "sbom-provenance"]);
   });
 
   it("lifts Docker's restrictions only for the jobs that prepare the sandbox", () => {
@@ -250,8 +250,8 @@ describe("the register of local answers", () => {
   });
 
   it("does not answer the check of a title and text that do not exist yet", () => {
-    const leg = planAll(workflow("ci.yml")).find(({ id }) => id === "verified-tree");
-    const step = leg.steps.find(({ run }) => run?.includes("check-review-bot-suppression"));
+    const steps = planAll(workflow("workflow-hygiene.yml")).flatMap((leg) => leg.steps ?? []);
+    const step = steps.find(({ run }) => run?.includes("check-review-bot-suppression"));
     expect(step.unavailable).toContain("title and text");
   });
 

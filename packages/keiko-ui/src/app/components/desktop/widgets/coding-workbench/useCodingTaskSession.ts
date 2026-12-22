@@ -1306,15 +1306,25 @@ function runLeftBy(
   return snapshot?.conversationId === selection ? undefined : snapshot?.runId;
 }
 
-/** The host remembers the run the person left; opening its task again means it is left no more. */
+/**
+ * The host remembers the run the person left; opening its task again means it is left no more. Before
+ * the first status read nobody knows whose run that is: the read decides it (see `followsRun`).
+ */
 function returnToRun(
   ignoredRun: { current: string | undefined },
-  leftRun: string | undefined,
-  host: SessionInput,
+  awaitingRun: { current: AwaitedRun },
+  pick: { readonly taskId: string; readonly leftRun: string | undefined },
+  host: { readonly current: SessionInput },
 ): void {
+  const { taskId, leftRun } = pick;
   const returned = leftRun === undefined && ignoredRun.current !== undefined;
+  const forgetLeftRun = (): void => {
+    if (returned) host.current.onLeftRun?.(undefined);
+  };
   ignoredRun.current = leftRun;
-  if (returned) host.onLeftRun?.(undefined);
+  const statusRead = host.current.snapshot !== null;
+  awaitingRun.current = statusRead ? undefined : { taskId, onOwnRun: forgetLeftRun };
+  if (statusRead) forgetLeftRun();
 }
 
 function useSessionSelection(
@@ -1326,7 +1336,6 @@ function useSessionSelection(
 ): string | undefined {
   const [resolvedRun, setResolvedRun] = useState<string | undefined>(undefined);
   const { selection, snapshot, active, waitingForDraft } = input;
-  const statusRead = snapshot !== null;
   const leftRun = runLeftBy(selection, snapshot);
   const host = useRef(input);
   host.current = input;
@@ -1343,15 +1352,13 @@ function useSessionSelection(
     host.current.onSelectionHandled?.();
     if (selection.startsWith("new:")) void newTask();
     else {
-      returnToRun(ignoredRun, leftRun, host.current);
-      awaitingRun.current = statusRead ? undefined : { taskId: selection };
+      returnToRun(ignoredRun, awaitingRun, { taskId: selection, leftRun }, host);
       void switchTo(selection, true);
     }
   }, [
     selection,
     active,
     waitingForDraft,
-    statusRead,
     leftRun,
     switchTo,
     newTask,
@@ -1514,9 +1521,10 @@ function useRemountedSelection(): { current: string | undefined } {
 
 /**
  * Set while the window waits for its first status read (#4271): `taskId` is the task picked from
- * Coding History, absent for New task. Undefined once the window follows every run.
+ * Coding History, absent for New task; `onOwnRun` runs when the read names that task's own run.
+ * Undefined once the window follows every run.
  */
-type AwaitedRun = { readonly taskId?: string } | undefined;
+type AwaitedRun = { readonly taskId?: string; readonly onOwnRun?: () => void } | undefined;
 
 /**
  * Whether the window follows the runtime's run (#4271). The runtime status names the process's
@@ -1535,6 +1543,7 @@ function followsRun(
   const awaited = awaitingRun.current;
   if (awaited === undefined) return true;
   awaitingRun.current = undefined;
+  if (awaited.taskId === run.conversationId) awaited.onOwnRun?.();
   if (active || awaited.taskId === run.conversationId) return true;
   ignoredRun.current = run.runId;
   reportCodingWorkbenchInteraction({ interaction: "history-run-held" }, newClientCorrelationId());

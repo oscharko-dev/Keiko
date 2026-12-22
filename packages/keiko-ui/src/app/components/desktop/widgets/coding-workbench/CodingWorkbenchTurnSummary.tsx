@@ -107,15 +107,14 @@ type CheckReport = SummaryEvent & { readonly verificationSummary: Verification }
 
 /**
  * Whether a call can be the source of a report. Commands of the native shell report checks as well,
- * without a verification call: such a pass must not claim a later call that never ran its check.
+ * without a verification call: such a pass must not claim a later call that never ran its check. A
+ * call that timed out names no outcome, but its report counts the failure: that one it may claim.
  */
 function mayReport(call: CodingSafeActivityTool, report: CheckReport): boolean {
-  const outcome = call.presentation?.verificationOutcome;
-  if (outcome === "passed") return true;
+  if (call.presentation?.verificationOutcome === "passed") return true;
   const { failed, unrun } = verificationCounts(report.verificationSummary);
   const { passedCount, skippedCount } = report.verificationSummary;
-  const allPassed = passedCount > 0 && failed + unrun + skippedCount === 0;
-  return !allPassed && (outcome !== undefined || failed === 0);
+  return passedCount === 0 || failed + unrun + skippedCount > 0;
 }
 
 /**
@@ -408,6 +407,11 @@ function DraftButton({
   );
 }
 
+const RECALLED_TEXT = {
+  passed: "codingWorkbench.turnSummary.checkPassed",
+  failed: "codingWorkbench.turnSummary.checkFailed",
+} as const;
+
 function TurnCheck({
   check,
   drafts,
@@ -432,7 +436,7 @@ function TurnCheck({
           : t(`codingWorkbench.verification.verifier.${verifierId}`)}
       </span>
       {check.recalled === true
-        ? t(`codingWorkbench.turnSummary.${failed > 0 ? "checkFailed" : "checkPassed"}`)
+        ? t(failed > 0 ? RECALLED_TEXT.failed : RECALLED_TEXT.passed)
         : t("codingWorkbench.turnSummary.checks", { passed, failed, unchecked })}
       {unchecked === 0 ? null : <CheckFollowUp check={check} drafts={drafts} />}
     </li>

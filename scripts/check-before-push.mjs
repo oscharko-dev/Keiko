@@ -243,11 +243,12 @@ async function runAll(commands, context, parallel) {
   const failed = [];
   const queue = [...commands];
   const worker = async () => {
-    for (let command = queue.shift(); command !== undefined; command = queue.shift()) {
-      const result = await execute(command, context);
-      report(result);
-      if (result.code !== 0) failed.push(command);
-    }
+    const command = queue.shift();
+    if (command === undefined) return;
+    const result = await execute(command, context);
+    report(result);
+    if (result.code !== 0) failed.push(command);
+    await worker();
   };
   await Promise.all(Array.from({ length: parallel }, worker));
   return failed;
@@ -388,8 +389,8 @@ async function judge(planned, { base, evidence, git, cwd }) {
   failed.push(...(await runReadingTests(tests, context)));
   if (later.length + slow.length > 0) {
     summarizeFirstStage(failed, [...later, ...slow], started);
-    failed.push(...(await runAll(later, context, 1)));
-    failed.push(...(await runAll(slow, context, parallel)));
+    const failedLater = await runAll(later, context, 1);
+    failed.push(...failedLater, ...(await runAll(slow, context, parallel)));
   }
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);

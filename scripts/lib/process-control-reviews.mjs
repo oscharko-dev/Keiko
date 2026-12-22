@@ -121,9 +121,9 @@ export async function readReviews(reader, { login, since, cleanMerges }, pulls, 
       own.map(({ id }) => verdicts.get(id)),
     );
   };
-  let rows = [];
-  while (merged.length > 0 && !isDecided(rows, cleanMerges)) {
-    rows = [...(await Promise.all(merged.splice(-SHOWN).map(row))), ...rows];
-  }
-  return rows;
+  const readBack = async (rows) => {
+    if (merged.length === 0 || isDecided(rows, cleanMerges)) return rows;
+    return readBack([...(await Promise.all(merged.splice(-SHOWN).map(row))), ...rows]);
+  };
+  return readBack([]);
 }

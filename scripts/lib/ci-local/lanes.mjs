@@ -27,13 +27,20 @@ import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "../host-executable.mjs";
 import { UnavailableHereError } from "./expressions.mjs";
+import { inOrder } from "./in-order.mjs";
 import { nodeRelease } from "./node-release.mjs";
 import { INSTALL_COMMAND } from "./plan.mjs";
 
 const LIBRARY = dirname(fileURLToPath(import.meta.url));
 const GATES = resolve(LIBRARY, "..", "..", "..", "docker", "gates");
 const RUNNER_FILE = join(GATES, "ci-runner.Dockerfile");
-const AGENT_FILES = ["job-agent.mjs", "actions.mjs", "expressions.mjs", "usage.mjs"];
+const AGENT_FILES = [
+  "job-agent.mjs",
+  "actions.mjs",
+  "expressions.mjs",
+  "in-order.mjs",
+  "usage.mjs",
+];
 const HOME = "/home/runner";
 const SHARED = `${HOME}/shared`;
 const ORIGIN = `${SHARED}/origin.git`;
@@ -272,9 +279,9 @@ export class LinuxLane {
     this.prepared = await this.exists(dependencies);
     await this.withContainer(runner, log, async (name) => {
       const files = [[origin, ORIGIN], ...AGENT_FILES.map((file) => [join(LIBRARY, file), SHARED])];
-      for (const [source, target] of files) {
-        await this.run(["cp", source, `${name}:${target}`], log);
-      }
+      await inOrder(files, ([source, target]) =>
+        this.run(["cp", source, `${name}:${target}`], log),
+      );
       await this.run(["exec", name, "sudo", "chown", "-R", "runner:", SHARED], log);
       if (!this.prepared) this.prepared = await this.install(name, dependencies, sha, log);
     });
@@ -285,15 +292,13 @@ export class LinuxLane {
 
   /** Every changed manifest makes a new image of several gigabytes; only the newest ones stay. */
   async removeOldImages() {
-    for (const name of ["keiko-ci-deps", "keiko-ci-runner"]) {
+    await inOrder(["keiko-ci-deps", "keiko-ci-runner"], async (name) => {
       const list = ["image", "ls", "--filter", `reference=${name}`, "--format"];
       const { text } = await this.capture([...list, "{{.Repository}}:{{.Tag}}"]);
       const old = text.split("\n").filter((image) => image !== this.image);
       // Docker lists the newest first and refuses to remove an image a container still uses.
-      for (const image of old.slice(KEPT_IMAGES)) {
-        await this.capture(["image", "rm", image]);
-      }
-    }
+      await inOrder(old.slice(KEPT_IMAGES), (image) => this.capture(["image", "rm", image]));
+    });
   }
 
   async install(name, image, sha, log) {
@@ -370,13 +375,17 @@ export class LinuxLane {
     await Promise.all(running.map(([, ended]) => ended));
     clearTimeout(force);
     // The daemon can still finish a start whose client was ended. A volume that is in use says so.
-    for (let attempt = 1; attempt <= DISPOSE_ATTEMPTS; attempt += 1) {
-      if (await this.removeOwn()) return;
-      await delay(this.retryMs);
-    }
+    if (await this.removeOwnWithin(DISPOSE_ATTEMPTS)) return;
     throw new Error(
       `could not remove the containers or volumes of ${this.label}. The next run tries again.`,
     );
+  }
+
+  async removeOwnWithin(attempts) {
+    if (attempts === 0) return false;
+    if (await this.removeOwn()) return true;
+    await delay(this.retryMs);
+    return this.removeOwnWithin(attempts - 1);
   }
 
   async removeOwn() {

@@ -58,7 +58,7 @@ export function availableMemory(platform = process.platform, run = execFileSync)
     const report = run("/usr/bin/vm_stat", [], { encoding: "utf8" });
     const pageSize = Number(/page size of (\d+) bytes/u.exec(report)?.[1]);
     const pages = ["free", "inactive", "speculative", "purgeable"].map((kind) =>
-      Number(new RegExp(`Pages ${kind}: +(\\d+)`, "u").exec(report)?.[1]),
+      Number(new RegExp(String.raw`Pages ${kind}: +(\d+)`, "u").exec(report)?.[1]),
     );
     return pageSize * pages.reduce((sum, count) => sum + count, 0);
   }

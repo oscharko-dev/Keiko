@@ -71,7 +71,13 @@ export function shadowLines({ record, runs, pull, at }) {
   const answers = answersByJob(runs);
   return [...new Set([...answers.keys(), ...local.keys()])]
     .map((name) => ({
-      ...{ schema: 1, at, pr: pull, head, base, tree, job: name },
+      schema: 1,
+      at,
+      pr: pull,
+      head,
+      base,
+      tree,
+      job: name,
       local: localResult(local.get(name)),
       localSeconds: Math.round((local.get(name)?.elapsed ?? 0) / 1000),
       ...githubSide(answers.get(name)),

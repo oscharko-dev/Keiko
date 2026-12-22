@@ -492,7 +492,9 @@ function areMacosRunnersFree(repository, request) {
       `repos/${repository}/actions/runs?event=pull_request&status=${status}&per_page=${RUN_PAGE_SIZE}`,
     );
     if (!isRecord(page) || !Array.isArray(page.workflow_runs)) return false;
-    if (!(page.total_count <= page.workflow_runs.length)) return false;
+    // A list without a count is not known to be complete.
+    if (!Number.isSafeInteger(page.total_count)) return false;
+    if (page.total_count > page.workflow_runs.length) return false;
     return !page.workflow_runs.some((run) => MACOS_PULL_REQUEST_WORKFLOWS.has(run?.path));
   });
 }

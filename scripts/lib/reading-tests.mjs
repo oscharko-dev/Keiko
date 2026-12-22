@@ -189,5 +189,6 @@ export function readingTests(cwd) {
   const marked = packageSources(cwd)
     .flatMap((folder) => testFiles(cwd, folder))
     .filter((file) => MARKED.test(read(file)));
-  return { reading: reading.toSorted(), others: others.toSorted(), marked: marked.toSorted() };
+  const sorted = (files) => files.toSorted((a, b) => a.localeCompare(b, "en"));
+  return { reading: sorted(reading), others: sorted(others), marked: sorted(marked) };
 }

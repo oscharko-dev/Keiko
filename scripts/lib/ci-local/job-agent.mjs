@@ -12,6 +12,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 
 import { localAction, matchesPreparedTree, showPreparedTree } from "./actions.mjs";
+import { inOrder } from "./in-order.mjs";
 import { measureUsage } from "./usage.mjs";
 import {
   evaluateCondition,
@@ -57,7 +58,7 @@ export function parseCommandFile(content) {
 
 /** GitHub's hashFiles(): the hash over the hashes of every matching file, or "" for no match. */
 export function hashFiles(workspace, ...patterns) {
-  const files = globSync(patterns, { cwd: workspace }).toSorted();
+  const files = globSync(patterns, { cwd: workspace }).toSorted((a, b) => a.localeCompare(b, "en"));
   if (files.length === 0) return "";
   const total = createHash("sha256");
   for (const file of files) {
@@ -152,12 +153,10 @@ class Job {
     if (this.unanswerable !== undefined) return this.unanswerable;
     const text = JSON.stringify(step).replaceAll(/\['([\w-]+)'\]/gu, ".$1");
     // A part that is not spelled out, as in toJSON(steps), reads the answers of all steps.
-    const read = [...text.matchAll(/\bsteps(?:\.([\w-]+)|(?=\s*[),[}]|\.\*))/gu)].map(
-      ([, id]) => id,
+    const read = new Set(
+      [...text.matchAll(/\bsteps(?:\.([\w-]+)|(?=\s*[),[}]|\.\*))/gu)].map(([, id]) => id),
     );
-    const source = [...this.uncheckedIds].find(
-      (id) => read.includes(id) || read.includes(undefined),
-    );
+    const source = [...this.uncheckedIds].find((id) => read.has(id) || read.has(undefined));
     return source === undefined ? undefined : `the answer of the unchecked step ${source}`;
   }
 
@@ -240,7 +239,7 @@ class Job {
     this.inAction = true;
     // Inside the action only its own steps decide success(), whatever happened before it.
     this.failed = false;
-    for (const inner of step.steps) await this.runStep(inner, { inputs });
+    await inOrder(step.steps, (inner) => this.runStep(inner, { inputs }));
     const ok = !this.failed;
     this.failed = failedBefore;
     this.inAction = nested;
@@ -387,7 +386,7 @@ class Job {
     writeFileSync(join(paths.temp, "event.json"), JSON.stringify(contexts.github.event));
     this.unanswerable = this.readJobEnvironment();
     try {
-      for (const step of job.steps) await this.runStep(step, {});
+      await inOrder(job.steps, (step) => this.runStep(step, {}));
     } finally {
       // Also when a step cannot be carried out: what earlier steps left running would outlive the job.
       for (const group of this.groups) killGroup(group);
