@@ -113,9 +113,19 @@ async function currentBoard(reader, issue) {
   return readBoard(comments, await maintainersAmong(reader, answerAuthors(comments)));
 }
 
-async function measure(reader, plan, { now, proofs }) {
+/** Only shown, so a failure here must not cost the measurement. */
+async function shownReviews(reader, plan, { pulls, comments }, warn = console.error) {
+  try {
+    return await readReviews(reader, plan.reviewer, pulls, comments);
+  } catch (error) {
+    warn(`report-process-control: the reviewer's findings could not be read — ${error.message}`);
+    return null;
+  }
+}
+
+async function measure(reader, plan, { now, proofs, warn }) {
   const data = await readProcess(reader, plan, windowStart(plan, now), now);
-  const reviews = await readReviews(reader, plan.reviewer, data.pulls, data.comments);
+  const reviews = await shownReviews(reader, plan, data, warn);
   // Last, because reading the process takes minutes and an answer may arrive meanwhile.
   const board = await currentBoard(reader, plan.noticeBoardIssue);
   const judged = evaluate(plan, data, { now, answers: answeredAlarms(board), proofs });
@@ -163,6 +173,7 @@ export async function main(
   {
     env = process.env,
     log = console.log,
+    warn,
     fetch = globalThis.fetch,
     now = new Date(),
     clock = () => new Date(),
@@ -174,7 +185,7 @@ export async function main(
   const chosen = validatePlan(plan ?? committedPlan());
   const proofs = readProofs(argv);
   const reader = githubReader(repo, token, { fetch });
-  const { board, evaluation, open } = await measure(reader, chosen, { now, proofs });
+  const { board, evaluation, open } = await measure(reader, chosen, { now, proofs, warn });
   const write = publish ? githubWriter(repo, token, fetch) : null;
   const body = await updateBoard(
     write,

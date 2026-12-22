@@ -23,7 +23,14 @@ const comment = (number, login, extra = {}) => ({
 const answer = (finding, body, login = "maintainer") =>
   comment(1, login, { in_reply_to_id: finding.id, body });
 
-/** The endpoints one table needs; `reviews` maps a pull request to the commits the reviewer saw. */
+const saw = (sha, { state = "APPROVED", body = "", login = REVIEWER } = {}) => ({
+  user: { login },
+  commit_id: sha,
+  state,
+  body,
+});
+
+/** The endpoints one table needs; `reviews` maps a pull request to its reviews. */
 function reader(reviews = {}) {
   const asked = [];
   return {
@@ -35,14 +42,18 @@ function reader(reviews = {}) {
       return { changed_files: 7 };
     },
     pages: async (path) => {
-      const seen = reviews[/^pulls\/(\d+)\/reviews$/u.exec(path)[1]] ?? [];
-      return [
-        ...seen.map((commit) => ({ user: { login: REVIEWER }, commit_id: commit })),
-        { user: { login: "maintainer" }, commit_id: "head-1" },
-      ];
+      asked.push(path);
+      return reviews[/^pulls\/(\d+)\/reviews$/u.exec(path)[1]] ?? [];
     },
   };
 }
+const rowsOf = (comments, reviews, pulls = [pull(1)]) =>
+  readReviews(reader(reviews), plan, pulls, comments);
+const allSeen = (count) =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [index + 1, [saw(`head-${String(index + 1)}`)]]),
+  );
+const merges = (count) => Array.from({ length: count }, (_, index) => pull(index + 1));
 
 describe("the findings of the automated reviewer", () => {
   it("counts valid, refuted and open findings of each merge", async () => {
@@ -51,46 +62,110 @@ describe("the findings of the automated reviewer", () => {
       ...findings,
       comment(2, REVIEWER),
       comment(1, "maintainer"),
+      comment(1, "ghost", { user: null }),
       answer(findings[0], "Fixed in abc.\r\n\r\nVerdict: valid\r\n\r\n---\r\n_Generated_"),
       answer(findings[1], "Verdict: refuted, the caller checks it"),
-      answer(findings[2], "This Verdict: valid is no line of its own"),
+      answer(findings[2], "Still looking"),
     ];
-    const rows = await readReviews(
-      reader({ 1: ["old", "head-1"] }),
-      plan,
-      [pull(1), pull(2)],
-      comments,
-    );
-    expect(rows).toEqual([
+    expect(await rowsOf(comments, { 1: [saw("head-1")] }, [pull(1), pull(2)])).toEqual([
       { at: hour(1), label: "#1", files: 7, valid: 1, refuted: 1, open: 2, reviewed: true },
       { at: hour(2), label: "#2", files: 7, valid: 0, refuted: 0, open: 1, reviewed: false },
     ]);
   });
 
+  it.each([
+    ["the bare line", "Verdict: valid", "valid"],
+    ["other letters", "VERDICT: Valid", "valid"],
+    ["a reason", "Verdict: valid, fixed in abc", "valid"],
+    ["the last of two lines", "Verdict: valid\n\nVerdict: refuted, I misread it", "refuted"],
+    ["a line after an example", "```text\nVerdict: valid\n```\nVerdict: refuted, dead", "refuted"],
+    ["a refutation without a reason", "Verdict: refuted", "open"],
+    ["an empty reason", "Verdict: refuted, ", "open"],
+    ["the template", "Verdict: valid|refuted", "open"],
+    ["doubt", "Verdict: valid? not sure", "open"],
+    ["another word", "Verdict: validated", "open"],
+    ["the middle of a line", "This Verdict: valid is no line of its own", "open"],
+    ["a quote", "> Verdict: valid", "open"],
+    ["a fenced example", "```text\nVerdict: valid\n```", "open"],
+    ["an open fence", "~~~\nVerdict: valid", "open"],
+    ["indented code", "    Verdict: valid", "open"],
+    ["no text", null, "open"],
+  ])("reads %s", async (_, body, expected) => {
+    const finding = comment(1, REVIEWER);
+    const [row] = await rowsOf([finding, answer(finding, body)]);
+    expect(row).toMatchObject({ valid: 0, refuted: 0, open: 0, [expected]: 1 });
+  });
+
   it("takes the newest verdict, and only from a person who may write to the repository", async () => {
-    const [changed, forged, own] = Array.from({ length: 3 }, () => comment(1, REVIEWER));
+    const [changed, forged, own, gone] = Array.from({ length: 4 }, () => comment(1, REVIEWER));
     const comments = [
       changed,
       forged,
       own,
-      answer(changed, "Verdict: refuted, no caller", "maintainer"),
+      gone,
+      answer(changed, "Verdict: refuted, no caller"),
       answer(changed, "Verdict: valid"),
       answer(forged, "Verdict: refuted, trust me", "stranger"),
       answer(own, "Verdict: refuted, says the reviewer itself", REVIEWER),
+      comment(1, "ghost", { user: null, in_reply_to_id: gone.id, body: "Verdict: valid" }),
     ];
     // GitHub does not promise an order.
-    const asking = reader();
-    const [row] = await readReviews(asking, plan, [pull(1)], comments.reverse());
-    expect(row).toMatchObject({ valid: 1, refuted: 0, open: 2 });
-    expect(asking.asked).not.toContain(`collaborators/${encodeURIComponent(REVIEWER)}/permission`);
+    const [row] = await rowsOf(comments.reverse());
+    expect(row).toMatchObject({ valid: 1, refuted: 0, open: 3 });
   });
 
-  it("starts with the verdict line and reads the newest twenty merges", async () => {
-    const pulls = [pull(99, 0), ...Array.from({ length: 25 }, (_, index) => pull(index + 1))];
-    const rows = await readReviews(reader(), plan, pulls, []);
+  it("asks for rights only where a verdict answers a finding of a shown merge", async () => {
+    const [finding, human, elsewhere] = [
+      comment(1, REVIEWER),
+      comment(1, "maintainer"),
+      comment(77, REVIEWER),
+    ];
+    const asking = reader();
+    await readReviews(
+      asking,
+      plan,
+      [pull(1)],
+      [
+        finding,
+        human,
+        elsewhere,
+        answer(finding, "Verdict: valid"),
+        answer(finding, "No verdict here", "talker"),
+        answer(human, "Verdict: valid", "stranger-1"),
+        answer(elsewhere, "Verdict: valid", "stranger-2"),
+      ],
+    );
+    expect(asking.asked.filter((path) => path.startsWith("collaborators/"))).toEqual([
+      "collaborators/maintainer/permission",
+    ]);
+  });
+
+  it.each([
+    ["approved it", [saw("head-1")], true],
+    ["had its approval dismissed", [saw("head-1", { state: "DISMISSED" })], true],
+    ["commented on it", [saw("head-1", { state: "COMMENTED", body: "1 finding" })], true],
+    ["only answered in a thread", [saw("head-1", { state: "COMMENTED" })], false],
+    ["saw only an older commit", [saw("old")], false],
+    ["left it to a person", [saw("head-1", { login: "maintainer" })], false],
+  ])("knows whether the reviewer saw the merged commit: it %s", async (_, reviews, seen) => {
+    expect(await rowsOf([], { 1: reviews })).toMatchObject([{ reviewed: seen }]);
+  });
+
+  it("starts with the verdict line and reads twenty merges when they decide the row", async () => {
+    const rows = await rowsOf([], allSeen(25), [pull(99, 0), ...merges(25)]);
     expect(rows.map(({ label }) => label)).toEqual(
       Array.from({ length: 20 }, (_, index) => `#${String(index + 6)}`),
     );
+    expect(await rowsOf([], {}, [pull(99, 0), pull(1)])).toHaveLength(1);
+  });
+
+  it("follows the row past merges the reviewer did not see, up to sixty", async () => {
+    // Of the newest twenty none was seen, of the twenty before them fifteen.
+    const rows = await rowsOf([], allSeen(40), merges(65));
+    expect([rows.length, cleanStreak(rows)]).toEqual([40, 15]);
+    expect(await rowsOf([], {}, merges(65))).toHaveLength(60);
+    // The newest finding ends the row, so nothing older is asked about.
+    expect(await rowsOf([comment(60, REVIEWER)], {}, merges(65))).toHaveLength(20);
   });
 });
 

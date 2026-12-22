@@ -4,26 +4,46 @@
 
 import { maintainersAmong } from "./process-control-sources.mjs";
 
-/** The newest merges asked about; two requests each. */
-const SHOWN = 20;
-const VERDICT = /^Verdict:[ \t]*(valid|refuted)\b/imu;
+/** The merges of one table; two requests each. */
+export const SHOWN = 20;
+/** How far back the row of clean merges is followed when the table alone does not decide it. */
+const FOLLOWED = 3 * SHOWN;
+const VERDICT = /^ {0,3}Verdict:[ \t]*(?:(valid)(?:,.*)?|(refuted),[ \t]*\S.*)$/gimu;
+/** A quoted or fenced example is no verdict; an open fence reaches to the end. */
+const FENCED = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|(?![\s\S]))/gmu;
 
 const isBy = (login) => (entry) => entry.user?.login === login;
 const numberOf = (comment) => Number(comment.pull_request_url.split("/").at(-1));
 
-/** The verdict lines of people, by the finding they answer. The newest one of a finding counts. */
-function verdictLines(comments) {
-  return comments
-    .filter(({ in_reply_to_id: finding, user }) => finding !== undefined && user?.type !== "Bot")
+/** The last verdict line of one answer. */
+function verdictOf(body) {
+  const line = [...(body ?? "").replace(FENCED, "").matchAll(VERDICT)].at(-1);
+  return (line?.[1] ?? line?.[2])?.toLowerCase();
+}
+
+/** The newest verdict of each finding. Only an answer to one of them costs a question about rights. */
+async function readVerdicts(reader, comments, findings) {
+  const known = new Set(findings.map(({ id }) => id));
+  const lines = comments
+    .filter(({ in_reply_to_id: finding, user }) => known.has(finding) && user?.type === "User")
     .map(({ in_reply_to_id: finding, user, body, created_at: at }) => ({
       finding,
-      login: user?.login,
+      login: user.login,
       at,
-      verdict: VERDICT.exec(body)?.[1].toLowerCase(),
+      verdict: verdictOf(body),
     }))
-    .filter(({ login, verdict }) => login !== undefined && verdict !== undefined)
+    .filter(({ verdict }) => verdict !== undefined)
     .sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  const writers = await maintainersAmong(reader, [...new Set(lines.map(({ login }) => login))]);
+  return new Map(
+    lines
+      .filter(({ login }) => writers.has(login))
+      .map(({ finding, verdict }) => [finding, verdict]),
+  );
 }
+
+/** Whether this review looked at the commit. A mere answer in a thread is an empty COMMENTED review. */
+const looked = (review) => review.state !== "COMMENTED" || Boolean(review.body);
 
 async function readRow(reader, reviewer, pull, findings) {
   const path = `pulls/${String(pull.number)}`;
@@ -40,44 +60,53 @@ async function readRow(reader, reviewer, pull, findings) {
     refuted: count("refuted"),
     open: count(undefined),
     // Without a look at what was merged, no finding says nothing.
-    reviewed: reviews.filter(isBy(reviewer)).some(({ commit_id: head }) => head === pull.head.sha),
+    reviewed: reviews
+      .filter(isBy(reviewer))
+      .some((review) => review.commit_id === pull.head.sha && looked(review)),
   };
 }
 
-/** One row per pull request merged since the verdict line exists, oldest first. */
-export async function readReviews(reader, { login, since }, pulls, comments) {
-  const lines = verdictLines(comments);
-  const writers = await maintainersAmong(reader, [...new Set(lines.map((line) => line.login))]);
-  const verdicts = new Map(
-    lines
-      .filter((line) => writers.has(line.login))
-      .map(({ finding, verdict }) => [finding, verdict]),
-  );
-  const findings = comments
-    .filter(({ in_reply_to_id: finding }) => finding === undefined)
-    .filter(isBy(login));
-  const shown = pulls
-    .filter(({ merged_at: at }) => Date.parse(at) > Date.parse(since))
-    .slice(-SHOWN);
-  return Promise.all(
-    shown.map((pull) => {
-      const own = findings.filter((comment) => numberOf(comment) === pull.number);
-      return readRow(
-        reader,
-        login,
-        pull,
-        own.map(({ id }) => verdicts.get(id)),
-      );
-    }),
-  );
-}
+/** The merges, oldest first, that say something: the reviewer saw them or found something in them. */
+const telling = (rows) => rows.filter(({ reviewed, valid, open }) => reviewed || valid + open > 0);
 
 /**
  * How many merges in a row, up to the newest, the reviewer saw without a valid finding. A finding
  * without a verdict ends the row like a valid one. A merge it did not see neither counts nor ends it.
  */
 export function cleanStreak(rows) {
-  const seen = rows.filter(({ reviewed, valid, open }) => reviewed || valid + open > 0);
-  const last = seen.findLastIndex(({ valid, open }) => valid + open > 0);
-  return seen.length - 1 - last;
+  const seen = telling(rows);
+  return seen.length - 1 - seen.findLastIndex(({ valid, open }) => valid + open > 0);
+}
+
+/** Older merges cannot change the answer: the row is long enough, or a finding ended it. */
+const isDecided = (rows, cleanMerges) => {
+  const streak = cleanStreak(rows);
+  return streak >= cleanMerges || streak < telling(rows).length;
+};
+
+/** One row per pull request merged since the verdict line exists, oldest first. */
+export async function readReviews(reader, { login, since, cleanMerges }, pulls, comments) {
+  const merged = pulls
+    .filter(({ merged_at: at }) => Date.parse(at) > Date.parse(since))
+    .slice(-FOLLOWED);
+  const numbers = new Set(merged.map(({ number }) => number));
+  const findings = comments
+    .filter(({ in_reply_to_id: finding }) => finding === undefined)
+    .filter(isBy(login))
+    .filter((comment) => numbers.has(numberOf(comment)));
+  const verdicts = await readVerdicts(reader, comments, findings);
+  const row = (pull) => {
+    const own = findings.filter((comment) => numberOf(comment) === pull.number);
+    return readRow(
+      reader,
+      login,
+      pull,
+      own.map(({ id }) => verdicts.get(id)),
+    );
+  };
+  let rows = [];
+  while (merged.length > 0 && !isDecided(rows, cleanMerges)) {
+    rows = [...(await Promise.all(merged.splice(-SHOWN).map(row))), ...rows];
+  }
+  return rows;
 }

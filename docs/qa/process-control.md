@@ -62,13 +62,20 @@ Verdict: valid
 Verdict: refuted, the caller already checks this
 ```
 
-`valid` means that the finding was right, whether it is repaired now or later. The board shows both
-counts next to the number of changed files, because a larger change draws more findings. Zero says
-something only when the reviewer saw the merged commit: of the 13 merges from 2026-12-20 04:18Z to
-2026-12-22 04:48Z it never looked at four. Such a merge does not count, and a finding without a verdict
-counts like a valid one. Ten merges in a row without a valid finding are the condition for switching the
-reviewer off; the decision stays with the owner. The starting point, read by hand from the answers of
-those 13 merges: 71 findings, 69 valid, 1 refuted, 1 unclear.
+`valid` means that the finding was right, whether it is repaired now or later. Only an answer of a person
+who may write to the repository counts, and a refutation needs its reason. The board shows both counts for
+the newest twenty merges next to the number of changed files, because a larger change draws more
+findings.
+
+Zero says something only when the reviewer saw the merged commit. A merge that it did not see and in
+which it found nothing is left out, and a finding without a verdict counts like a valid one. Ten merges in
+a row without a valid finding are the condition for switching the reviewer off; the decision stays with
+the owner. The row is followed through at most sixty merges. If the findings cannot be read, the board
+says so and the measurement goes on.
+
+The starting point, read by hand from the answers of the 13 merges from 2026-12-20 04:18Z to 2026-12-22
+04:48Z: 71 inline findings, 70 valid (one of them older than its pull request) and 1 refuted. The reviewer
+found something in nine of the 13, saw the merged commit of five, and never looked at four.
 
 Not measured, on purpose: findings of the local review before a push leave no trace on GitHub. A nightly run that is red again is
 no new alarm either: the board shows its last verdict, and only the full control stops anything.
@@ -167,7 +174,8 @@ A control that stops working must not look like a calm process:
   or the checkout may be broken.
 - **GitHub refuses the requests.** All workflows of the repository share 1,000 requests an hour. One
   measurement takes about 50 at the start of a phase, 230 for 20 days, 450 for 45 and 570 for the full
-  window of sixty. The board shows the number of the last one. A merge therefore starts only one
+  window of sixty. The table of the automated reviewer adds two for each merge it reads, 40 as a rule and at
+  most 120. The board shows the number of the last one. A merge therefore starts only one
   measurement. Two merges within the same hour can still exceed the limit once the window is full. That
   run ends red, so it permits nothing; if GitHub refuses the alarm as well, the board is simply not
   updated. The next measurement judges both merges.

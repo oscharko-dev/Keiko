@@ -68,8 +68,11 @@ export function validatePlan(plan) {
   plan.characteristics.forEach(validateCharacteristic);
   validateFlow(plan.flow);
   requirePlan(
-    isText(plan.reviewer?.login) && isTime(plan.reviewer.since) && plan.reviewer.cleanMerges > 0,
-    "reviewer needs login, since and cleanMerges",
+    isText(plan.reviewer?.login) &&
+      isTime(plan.reviewer.since) &&
+      Number.isSafeInteger(plan.reviewer.cleanMerges) &&
+      plan.reviewer.cleanMerges > 0,
+    "reviewer needs login, since and a whole number of cleanMerges",
   );
   requirePlan(
     typeof plan.flowLimitsSettled === "boolean",

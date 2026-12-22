@@ -2,7 +2,7 @@
 // comments carry one alarm each. An alarm that is still open is updated, never repeated, and it is
 // handled only by a maintainer's comment that names the cause and the countermeasure.
 
-import { cleanStreak } from "./process-control-reviews.mjs";
+import { cleanStreak, SHOWN } from "./process-control-reviews.mjs";
 import {
   CONTROL_KEY,
   DISAGREEMENT_KEY,
@@ -249,16 +249,20 @@ function openRows(open, comments, issue) {
 }
 
 function reviewRows({ reviews, reviewer }) {
+  if (reviews === null) return ["Could not be read this time. No chart or alarm depends on it."];
   if (reviews.length === 0) return ["No merge yet since the verdicts are written down."];
+  const streak = Math.min(cleanStreak(reviews), reviewer.cleanMerges);
   return [
-    `Merges in a row that the reviewer saw without a valid finding: ${String(cleanStreak(reviews))} of ${String(reviewer.cleanMerges)}.`,
+    `Merges in a row that the reviewer saw without a valid finding: ${String(streak)} of ${String(reviewer.cleanMerges)}.`,
     "",
     "| Pull request | Changed files | Valid | Refuted | No verdict | Saw the merged commit |",
     "| --- | --- | --- | --- | --- | --- |",
-    ...reviews.map(
-      ({ label, files, valid, refuted, open, reviewed }) =>
-        `| ${label} | ${String(files)} | ${String(valid)} | ${String(refuted)} | ${String(open)} | ${reviewed ? "yes" : "no"} |`,
-    ),
+    ...reviews
+      .slice(-SHOWN)
+      .map(
+        ({ label, files, valid, refuted, open, reviewed }) =>
+          `| ${label} | ${String(files)} | ${String(valid)} | ${String(refuted)} | ${String(open)} | ${reviewed ? "yes" : "no"} |`,
+      ),
   ];
 }
 

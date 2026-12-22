@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { URL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { answeredAlarms, isOpen, readBoard } from "../lib/process-control-board.mjs";
@@ -148,11 +148,17 @@ const ROUTES = [
   [/\/actions\/runs$/u, (world, url) => runList(inWindow(url, world.devRuns))],
   [/\/pulls\/comments$/u, (world) => world.reviewComments],
   [/\/pulls$/u, (world) => [...world.pulls].reverse()],
-  [/\/pulls\/\d+$/u, () => ({ changed_files: 7 })],
+  [
+    /\/pulls\/\d+$/u,
+    (world) => {
+      if (world.pullsRefused) throw new Error("GitHub refused the pull request");
+      return { changed_files: 7 };
+    },
+  ],
   [
     /\/pulls\/(\d+)\/reviews$/u,
     (_, __, [, number]) => [
-      { user: { login: committed.reviewer.login }, commit_id: `head-${number}` },
+      { user: { login: committed.reviewer.login }, commit_id: `head-${number}`, state: "APPROVED" },
     ],
   ],
   [
@@ -214,6 +220,7 @@ async function measure(world, argv = ["--publish"], chosen = plan, env = {}) {
   const code = await main([...argv, "--json"], {
     env: { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r", GITHUB_ACTIONS: "true", ...env },
     log: (line) => lines.push(line),
+    warn: world.warn,
     fetch: github(world),
     now: new Date(world.now),
     clock: () => new Date(world.wroteAt ?? world.now),
@@ -1330,6 +1337,26 @@ describe("the notice board", () => {
     expect(world.issueBody).toContain("No merge yet since the verdicts are written down.");
   });
 
+  it("measures without the automated reviewer when its findings cannot be read", async () => {
+    const warn = vi.fn();
+    const world = Object.assign(calm(), { pullsRefused: true, warn });
+    expect(await measure(world)).toMatchObject({ code: 0, open: [], reviews: null });
+    expect(world.issueBody).toContain("Could not be read this time.");
+    expect(world.issueBody).toContain("## Scheduled quality runs");
+    expect(warn.mock.calls.flat().join()).toContain("GitHub refused the pull request");
+  });
+
+  it("shows at most the newest twenty merges and never more than the row asked for", async () => {
+    const world = calm(40);
+    await measure(world, ["--publish"], {
+      ...plan,
+      reviewer: { ...plan.reviewer, since: hour(0), cleanMerges: 30 },
+    });
+    expect(world.issueBody).toContain("without a valid finding: 30 of 30.");
+    expect(world.issueBody).toContain("| #21 | 7 |");
+    expect(world.issueBody).not.toContain("| #20 | 7 |");
+  });
+
   it("ignores an alarm marker that the control did not write", () => {
     const forged = {
       id: 1,
@@ -1448,6 +1475,9 @@ describe("the committed plan", () => {
     ["an unmonitored full control", { fullControl: "other.yml" }],
     ["a monitor with an empty job", { monitors: [{ ...committed.monitors[0], job: " " }] }],
     ["a reviewer without a start", { reviewer: { ...committed.reviewer, since: "" } }],
+    ["a reviewer without a name", { reviewer: { ...committed.reviewer, login: " " } }],
+    ["no clean merges", { reviewer: { ...committed.reviewer, cleanMerges: 0 } }],
+    ["half a clean merge", { reviewer: { ...committed.reviewer, cleanMerges: 1.5 } }],
     ["no word on the flow limits", { flowLimitsSettled: undefined }],
     ["a monitor without a limit", { monitors: [{ workflow: "a.yml", maxHours: 0 }] }],
     ["a gate change without the way back", { gateChanges: [{ at: hour(1), change: "x" }] }],
