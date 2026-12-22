@@ -18,6 +18,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -718,6 +719,31 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
     expectUnchanged(f.other);
   });
 
+  it("keeps the original cause when the review folder is lost before approval", async () => {
+    const f = await setup("git", "governed-assist");
+    const { review } = f;
+    if (!review) throw new Error("Missing browser review channel");
+    const answer = f.edit(forms.replace[0]);
+    const ask = await review.nextAction();
+    const moved = f.root + "-moved";
+    renameSync(f.root, moved);
+    expect((await review.decide(ask, true)).status).toBe(200);
+    const result = await answer;
+    expectUnchanged(moved);
+    expect(existsSync(f.root)).toBe(false);
+    expect(result.status).toBe("failed");
+    expect(codingToolEditPresentation(result)).toMatchObject({
+      refusalReason: "EDIT_WORKSPACE_UNAVAILABLE",
+      failureOrigin: "keiko-refused",
+    });
+    expect(result).toHaveProperty("guidance", expect.stringMatching(/folder/i));
+    expect(f.log.events.find((event) => event.op === "coding-runtime.edit.refused")).toMatchObject({
+      correlationId: RUN,
+      extra: { reasonCode: "EDIT_WORKSPACE_UNAVAILABLE", executionPath: "browser" },
+    });
+    expect(await f.idle()).toBe("idle-succeeded");
+    expectUnchanged(f.other);
+  });
   it("keeps the original cause when the review folder is lost before queueing", async () => {
     const f = await setup("git", "governed-assist");
     f.refuseReviewAccess();

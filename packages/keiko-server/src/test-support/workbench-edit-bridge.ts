@@ -1,7 +1,11 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect } from "vitest";
-import type { EditorAgentAction, EditorAgentSessionSnapshot } from "@oscharko-dev/keiko-contracts";
+import type {
+  EditorAgentAction,
+  EditorAgentActionResult,
+  EditorAgentSessionSnapshot,
+} from "@oscharko-dev/keiko-contracts";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import {
   EDITOR_AGENT_SCHEMA_VERSION,
@@ -85,16 +89,28 @@ export async function connectWorkbenchReview(
           kind: "result",
           bridgeDecisionCapability: editor.capability,
           ...(accept ? {} : { reviewDecision: "rejected" }),
-          result: {
-            schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-            actionId: pending.actionId,
-            sessionId: pending.sessionId,
-            status: accept ? "succeeded" : "failed",
-          },
+          result: reviewReply(pending, accept),
         }),
       }),
   };
 }
+function reviewReply(pending: EditorAgentAction, accept: boolean): EditorAgentActionResult {
+  return {
+    schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+    actionId: pending.actionId,
+    sessionId: pending.sessionId,
+    ...(pending.rootBinding === undefined
+      ? {}
+      : {
+          rootAttribution: {
+            rootRef: pending.rootBinding.rootRef,
+            rootIdentityDigest: pending.rootBinding.rootIdentityDigest,
+          },
+        }),
+    status: accept ? "succeeded" : "failed",
+  };
+}
+
 function postSnapshot(
   origin: string,
   session: EditorAgentSessionSnapshot,

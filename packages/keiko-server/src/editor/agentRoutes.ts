@@ -4130,9 +4130,25 @@ function boundaryConflictCode(reason: EditorAgentRootBoundaryReason): EditorAgen
 }
 
 function boundaryConflictMessage(reason: EditorAgentRootBoundaryReason): string {
-  return reason === "root-binding-invalid" || reason === "root-binding-required"
+  return reason !== "workspace-boundary-escape"
     ? "The editor action must be authorized and decomposed for one workspace root."
     : "The editor action target is outside its bound workspace root.";
+}
+
+function actionRootConflict(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  reason: EditorAgentRootBoundaryReason,
+): RootBoundAction {
+  const result = conflict(action, boundaryConflictCode(reason), boundaryConflictMessage(reason));
+  return {
+    ok: false,
+    decision: rootBoundaryDecision(action, snapshot, reason),
+    result:
+      reason === "root-binding-invalid"
+        ? withEditCause(result, "EDIT_WORKSPACE_UNAVAILABLE")
+        : result,
+  };
 }
 
 function bindActionRoot(
@@ -4141,38 +4157,14 @@ function bindActionRoot(
   deps: EditorAgentEitherRouteDeps | undefined,
 ): RootBoundAction {
   const resolution = resolveEditorAgentActionRoot(snapshot, action.rootBinding, deps?.store);
-  if (!resolution.ok) {
-    return {
-      ok: false,
-      decision: rootBoundaryDecision(action, snapshot, resolution.reason),
-      result: conflict(
-        action,
-        resolution.reason === "decompose-per-root" ? "DECOMPOSE_PER_ROOT" : "POLICY_DENIED",
-        "The editor action must be authorized and decomposed for one workspace root.",
-      ),
-    };
-  }
+  if (!resolution.ok) return actionRootConflict(action, snapshot, resolution.reason);
   const pathReason = editorAgentRootContainmentReason(
     resolution.root,
     actionRootPaths(action, snapshot),
     deps,
     actionCorrelationId(action),
   );
-  if (pathReason !== null) {
-    const result = conflict(
-      action,
-      boundaryConflictCode(pathReason),
-      boundaryConflictMessage(pathReason),
-    );
-    return {
-      ok: false,
-      decision: rootBoundaryDecision(action, snapshot, pathReason),
-      result:
-        pathReason === "root-binding-invalid"
-          ? withEditCause(result, "EDIT_WORKSPACE_UNAVAILABLE")
-          : result,
-    };
-  }
+  if (pathReason !== null) return actionRootConflict(action, snapshot, pathReason);
   const binding = resolution.root.binding;
   return {
     ok: true,

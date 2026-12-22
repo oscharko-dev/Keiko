@@ -696,7 +696,15 @@ describe("editor agent root boundary", () => {
     );
     expect(rejected).toMatchObject({
       status: 403,
-      body: { result: { status: "conflict", conflict: { code: "DECOMPOSE_PER_ROOT" } } },
+      body: {
+        result: {
+          status: "conflict",
+          conflict: {
+            code: "DECOMPOSE_PER_ROOT",
+            message: "The editor action must be authorized and decomposed for one workspace root.",
+          },
+        },
+      },
     });
     expect(JSON.stringify(rejected.body)).not.toContain(rootA);
     expect(JSON.stringify(rejected.body)).not.toContain(rootB);
