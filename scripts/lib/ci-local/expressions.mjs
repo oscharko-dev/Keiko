@@ -39,7 +39,7 @@ function toNumber(value) {
   return Number(value);
 }
 
-export function isTruthy(value) {
+function isTruthy(value) {
   return !(value === false || value === 0 || value === "" || value === null || value === undefined);
 }
 

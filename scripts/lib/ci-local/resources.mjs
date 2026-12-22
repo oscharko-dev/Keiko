@@ -10,7 +10,7 @@ import { cpus, freemem, totalmem } from "node:os";
  * the measurement: V8 derives its heap limit from it, and below 15 GB that limit drops from 8 GB to
  * 2 GB, which breaks checks that pass on GitHub.
  */
-export const RUNNER_CPUS = 4;
+const RUNNER_CPUS = 4;
 export const RUNNER_MEMORY_BYTES = 16 * 1024 ** 3;
 export const LEAST_MACHINE_BYTES = 15 * 1024 ** 3;
 const CEILING = 0.9;

@@ -155,9 +155,9 @@ npm run gates:sonar      # every pull request with code: the real SonarJS analyz
 ```
 
 `npm run gates:sonar` is mandatory because the `ci` plugin step lacks many analyzer rules
-([`docs/qa/local-sonar.md`](docs/qa/local-sonar.md)). `npm run gates:local` runs common failure
-classes in CI's Linux userland ([`docs/qa/local-gates.md`](docs/qa/local-gates.md)). There is no
-aggregate pre-PR wrapper (ADR-0145).
+([`docs/qa/local-sonar.md`](docs/qa/local-sonar.md)). `npm run ci:local` runs the pull
+request's own workflow jobs on your machine before a push and names what only GitHub can check
+([`docs/qa/local-ci.md`](docs/qa/local-ci.md)).
 
 When a required CI gate goes red, reproduce that exact failure locally before pushing a fix: rerun
 only that gate, also when it is a heavy one. Report

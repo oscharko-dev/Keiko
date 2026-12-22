@@ -14,7 +14,6 @@ const manifest = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf
 const targetSource = readFileSync(resolve(repoRoot, GROUNDED_WORKSPACE_PATTERN_TEST), "utf8");
 const lineTest = "packages/keiko-server/src/grounded-symbol-line.public-handler.test.ts";
 const lineSource = readFileSync(resolve(repoRoot, lineTest), "utf8");
-const localGateSource = readFileSync(resolve(repoRoot, "docker/gates/run-gates.sh"), "utf8");
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -27,17 +26,11 @@ describe("grounded workspace-pattern performance command", () => {
     );
   });
 
-  it("wires the focused pin exactly once into the local fast container suite", () => {
-    const invocationLine =
-      'step "grounded workspace-pattern performance" node ' +
-      "scripts/check-grounded-workspace-pattern-performance.mjs";
-    const wiringLines = localGateSource.split("\n").filter((line) => line === invocationLine);
-    const invocationIndex = localGateSource.indexOf(`\n${invocationLine}\n`);
-    const nonFastSuiteBoundary = localGateSource.indexOf('if [[ "$suite" != "fast" ]]');
-
-    expect(wiringLines).toEqual([invocationLine]);
-    expect(invocationIndex).toBeGreaterThan(0);
-    expect(invocationIndex).toBeLessThan(nonFastSuiteBoundary);
+  it("offers the focused pin in the controlled Linux container", () => {
+    expect(manifest.scripts?.["gates:local:performance"]).toBe(
+      "docker compose -f docker/gates/docker-compose.yml run --rm gates " +
+        "npm run check:grounded-workspace-pattern-performance",
+    );
   });
 
   it("uses Node directly and opts only the focused spec into wall-clock enforcement", () => {

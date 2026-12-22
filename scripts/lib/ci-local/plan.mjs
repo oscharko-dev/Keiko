@@ -178,7 +178,7 @@ function stepLabel(step) {
 }
 
 /** Labels every step and replaces a repository action by the steps of its `action.yml`. */
-export function resolveSteps(steps, readAction) {
+function resolveSteps(steps, readAction) {
   return steps.map((step) => {
     const labelled = { ...step, label: stepLabel(step) };
     if (step.uses === undefined || !step.uses.startsWith("./")) return labelled;
@@ -202,7 +202,7 @@ function needsContext(definition, finished) {
 }
 
 /** The scope a job's own `if`, matrix and name are evaluated in. */
-export function jobScope(contexts, needs, extra = {}) {
+function jobScope(contexts, needs, extra = {}) {
   const results = Object.values(needs).map(({ result }) => result);
   return expressionScope(
     { ...contexts, github: withoutToken(contexts.github), needs, ...extra },

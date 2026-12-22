@@ -31,7 +31,7 @@ const AGENT_FILES = ["job-agent.mjs", "actions.mjs", "expressions.mjs"];
 const HOME = "/home/runner";
 const SHARED = `${HOME}/shared`;
 const ORIGIN = `${SHARED}/origin.git`;
-export const LINUX_PATHS = Object.freeze({
+const LINUX_PATHS = Object.freeze({
   workspace: `${HOME}/work/Keiko/Keiko`,
   temp: `${HOME}/work/_temp`,
   artifacts: `${HOME}/artifacts`,
@@ -45,7 +45,7 @@ const CACHE_VOLUME = "keiko-ci-cache";
 const SANDBOX_OPTIONS = ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"];
 
 /** Runs a command to its end, writes its output to `log`, and resolves with its exit code. */
-export function runLogged(command, args, { log, input, started, ...options }) {
+function runLogged(command, args, { log, input, started, ...options }) {
   const child = spawn(command, args, {
     ...options,
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
@@ -82,7 +82,7 @@ function digest(...parts) {
 }
 
 /** `RUNNER_*` and `GITHUB_*` variables a step may read, for one operating system. */
-export function runnerEnvironment(github, job, paths, machine) {
+function runnerEnvironment(github, job, paths, machine) {
   const upper = (key) => `GITHUB_${key.toUpperCase()}`;
   const plain = Object.entries(github).filter(([, value]) => typeof value === "string");
   return {
@@ -100,7 +100,7 @@ export function runnerEnvironment(github, job, paths, machine) {
 }
 
 /** The JSON a job agent receives on standard input. */
-export function agentSpec(job, contexts, paths, machine, tools) {
+function agentSpec(job, contexts, paths, machine, tools) {
   const { definition, needs, matrix, declared, standIns, env, timeoutMinutes } = job;
   const runner = { os: machine.os, arch: machine.arch, temp: paths.temp };
   return {
