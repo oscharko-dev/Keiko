@@ -1851,7 +1851,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.released()).toBe(1);
   });
 
-  it.each(["UNKNOWN", "EPERM", "EACCES", "ENOENT", "EBUSY"])(
+  it.each(["UNKNOWN", "EPERM", "EACCES", "ENOENT", "EBUSY", "EFTYPE", "FUTURE_OS_ERROR"])(
     "marks only a failed supervisor creation (%s) unavailable to the caller",
     async (code) => {
       for (const channel of ["throw", "event"]) {
@@ -1952,28 +1952,31 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.released()).toBe(1);
   });
 
-  it.each(["UNKNOWN", "EMFILE"])("settles a pid-less step with no pipes and %s", async (code) => {
-    const h = harness();
-    const failure = Object.assign(new Error("spawn failed"), { code });
-    let observed = false;
-    const run = runCommand(input(new AbortController().signal), {
-      ...h.deps,
-      spawn: (...args) => {
-        const child = h.deps.spawn(...args);
-        Reflect.deleteProperty(child, "pid");
-        Reflect.deleteProperty(child, "stdio");
-        queueMicrotask(() => {
-          observed = child.listenerCount("error") > 0;
-          if (observed) child.emit("error", failure);
-        });
-        return child;
-      },
-    });
-    if (code === "UNKNOWN") await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
-    else await expect(run).rejects.toBe(failure);
-    expect(observed).toBe(true);
-    expect(h.released()).toBe(1);
-  });
+  it.each(["UNKNOWN", "EFTYPE", "EMFILE"])(
+    "settles a pid-less step with no pipes and %s",
+    async (code) => {
+      const h = harness();
+      const failure = Object.assign(new Error("spawn failed"), { code });
+      let observed = false;
+      const run = runCommand(input(new AbortController().signal), {
+        ...h.deps,
+        spawn: (...args) => {
+          const child = h.deps.spawn(...args);
+          Reflect.deleteProperty(child, "pid");
+          Reflect.deleteProperty(child, "stdio");
+          queueMicrotask(() => {
+            observed = child.listenerCount("error") > 0;
+            if (observed) child.emit("error", failure);
+          });
+          return child;
+        },
+      });
+      if (code !== "EMFILE") await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+      else await expect(run).rejects.toBe(failure);
+      expect(observed).toBe(true);
+      expect(h.released()).toBe(1);
+    },
+  );
 
   it("releases the supervisor copy when the spawn itself fails", async () => {
     const h = harness();

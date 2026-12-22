@@ -1464,7 +1464,10 @@ every helper change and its loopback exemption each need an administrator.
 The Workbench verifies the sidecar, approval and declared native pins before deciding whether
 Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
 leaves no executable binding for that image. If the private copy cannot be created or started
-for the same reasons, the Workbench uses the same governed plain-child path. Missing metadata,
+for the same reasons, the Workbench uses the same governed plain-child path. This includes
+a prerequisite volume or owner inspection that never reached its first statement. The runtime
+and Workbench checks share this rule. Neither may execute the unverified copy. A refusal,
+a malformed answer or a timeout after the program started still stops preparation. Missing metadata,
 a linked or changed executable and unrelated I/O errors remain refusals. A complete copy at
 the same approved version takes precedence. Publication and gateway-service discovery keep
 their independent requirements.
@@ -1510,17 +1513,21 @@ every snapshot can consume the shutdown budget before the final query runs. Each
 the same server-owned token to a fixed Windows PowerShell 5.1 program through the private
 `$input` pipeline. No workspace,
 model or user data enters the command. The host increments its sequence, obtains a fresh table
-with `Get-WmiObject` and emits one plain text frame with `Write-Output`. The query makes no
-.NET method calls. Keiko validates the WMI calendar and UTC offset and converts each creation
+with `Microsoft.PowerShell.Management\Get-WmiObject` and emits one plain text frame.
+The program disables module auto-loading before it imports the management module by its
+fixed path below `$PSHOME`. It uses ordinary pipeline output without .NET method calls.
+Keiko validates the WMI calendar and UTC offset and converts each creation
 time to decimal FILETIME ticks, preserving microsecond precision. It checks sequence, count
 and process identities and requires a complete final response and a clean reader exit.
 A failed reader belongs to the server, outside the runtime's descendant tree. No replacement
 or positive cleanup receipt is possible until the reader closes. A refused launch without a
 process ID creates no such obligation.
 
-When Windows denies every process list, the server can observe only the plain child's exit.
-A refusal requires `EACCES` or `EPERM` before process creation or an explicit `AccessDenied`
-from the WMI query. The latter requires a matching sequence, drained pipes and the reader's
+When Windows cannot provide any process list, the server can observe only the plain child's exit.
+The reader must be absent, fail at creation without receiving a process ID, or report an
+explicit `AccessDenied` from the WMI query. An error code alone cannot establish that a process
+was created or identify a policy decision. A WMI denial requires a matching sequence,
+drained pipes and the reader's
 designated exit code within the original deadline. When the first reader is conclusively refused,
 the same plain run keeps that decision through Stop. It never respawns a refused reader on a
 poll or spends the shutdown budget asking the same question. A new run checks again.

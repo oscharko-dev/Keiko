@@ -7,6 +7,10 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts";
+import {
+  windowsCreationUnavailable,
+  windowsHostResourcesExhausted,
+} from "./windows-process-creation.js";
 import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
 import {
   kernel32PInvokePrelude,
@@ -174,11 +178,28 @@ export function windowsLocalVolumeVerdict(error: unknown): WindowsLocalVolumeVer
 class WindowsLocalVolumeQueryNotRunError extends Error {
   public override readonly name = "WindowsLocalVolumeQueryNotRunError";
   public readonly code = "query-not-run";
-  public constructor(cause: unknown) {
+  public constructor(
+    cause: unknown,
+    public readonly started: boolean,
+  ) {
     super("Windows managed root could not be verified as a local volume: the check did not run", {
       cause,
     });
   }
+}
+
+/** An optional caller may give up the operation that required this proof.
+ * This never establishes volume locality. A query that started must answer. */
+export function windowsLocalVolumeProgramDidNotStart(error: unknown): boolean {
+  if (!(error instanceof WindowsLocalVolumeError)) return false;
+  if (error.phase === "host-start") return true;
+  if (error.phase !== "verify") return false;
+  const { cause } = error;
+  return (
+    cause instanceof WindowsLocalVolumeQueryNotRunError &&
+    !cause.started &&
+    !windowsHostResourcesExhausted(cause.cause)
+  );
 }
 
 function learnedNothing(error: unknown): boolean {
@@ -219,9 +240,15 @@ function refusalMessage(error: unknown): string {
 function reportLocalVolumeRefusal(
   sink: SecurityLogSink | undefined,
   detected: WindowsLocalVolumePhase,
-  error: unknown,
+  failure: unknown,
 ): never {
-  // The host never reached the program: nothing about the volume was learned.
+  // A thrown creation error and a returned failure before the marker both
+  // leave locality unknown. Resource exhaustion still excludes a second launch.
+  const error =
+    detected === "verify" &&
+    (windowsHostResourcesExhausted(failure) || windowsCreationUnavailable(failure, "spawn-call"))
+      ? new WindowsLocalVolumeQueryNotRunError(failure, false)
+      : failure;
   const phase = error instanceof WindowsProgramHostStartError ? "host-start" : detected;
   const verdict = refusalVerdict(phase, error);
   emitSecurityLogEvent(
@@ -256,7 +283,7 @@ function localVolumeProgram(
 
 function assertVerifiedLocalVolume(result: BoundedPowerShellResult): void {
   if (!result.started || result.error !== undefined || result.status === null) {
-    throw new WindowsLocalVolumeQueryNotRunError(result.error);
+    throw new WindowsLocalVolumeQueryNotRunError(result.error, result.started);
   }
   if (commandFailed(result)) throw new Error(NOT_LOCAL_MESSAGE);
 }

@@ -28,7 +28,10 @@ The Workbench keeps its modes, approvals and audit trail.
    remedies.
 3. For an admitted run, look for `runtime.process-guard.unavailable` and the run ID.
    `missing`, `policy-refused` and `spawn-refused` identify the point at which the supervisor
-   became unavailable. The secure text reader is a separate component. Its contained descriptor
+   became unavailable. A failed preparation can mean that Windows PowerShell never reached
+   the private copy check. Check the volume and owner inspection events for the same run.
+   A missing process ID tells Keiko that the program did not start. Only the system's event
+   logs can confirm an application control decision. The secure text reader is a separate component. Its contained descriptor
    reads record `coding-runtime.workspace-read` without any file name or content.
 
 4. If Start still fails, check `runtime.confinement.failed` for the same run ID.

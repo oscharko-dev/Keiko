@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { SecurityLogEvent } from "./log-port.js";
+import { nullSecurityLogSink, type SecurityLogEvent } from "./log-port.js";
 import {
   assertWindowsLocalVolume,
   assertWindowsLocalVolumeForPassiveRead,
   forgetRememberedWindowsLocalVolumesForTest,
   WindowsLocalVolumeError,
   windowsLocalVolumeVerdict,
+  windowsLocalVolumeProgramDidNotStart,
   WINDOWS_LOCAL_VOLUME_MAX_OUTPUT_BYTES,
   WINDOWS_LOCAL_VOLUME_TIMEOUT_MS,
   type WindowsLocalVolumeRunner,
@@ -397,6 +398,65 @@ describe("the verdict of a refusal", () => {
       expect(error).toMatchObject({ verdict, phase });
     }
   });
+
+  it.each([
+    ["host ended before the query", "", 1, true],
+    ["query refused", STARTED, 1, false],
+    ["invalid response", STARTED + "invalid", 0, false],
+    ["expired query", STARTED, WATCHDOG_STATUS, false],
+    ["interrupted query", STARTED, null, false],
+  ] as const)(
+    "separates unavailable preparation from a failed check (%s)",
+    (_name, stdout, status, expected) => {
+      try {
+        assertWindowsLocalVolume("C:\\workbench", {
+          platform: "win32",
+          runner: runner({ status, stdout }),
+          resolvePowerShell: () => POWERSHELL,
+          securityLogSink: nullSecurityLogSink(),
+        });
+      } catch (error) {
+        expect(windowsLocalVolumeProgramDidNotStart(error)).toBe(expected);
+        return;
+      }
+      throw new Error("expected refusal");
+    },
+  );
+
+  it.each(["throw", "return"])(
+    "reports a resource failure as an unavailable query (%s)",
+    (channel) => {
+      const failure = Object.assign(new Error("private-application-details"), {
+        code: "ENOMEM",
+        errno: -4058,
+        syscall: "spawn powershell.exe",
+      });
+      const { message, events } = refusal((securityLogSink) => {
+        assertWindowsLocalVolume("C:\\workbench", {
+          platform: "win32",
+          resolvePowerShell: () => POWERSHELL,
+          runner: () => {
+            if (channel === "throw") throw failure;
+            return { status: null, stdout: "", stderr: "", error: failure };
+          },
+          securityLogSink,
+        });
+      });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          op: "security.windows-local-volume.refused",
+          errorKind: "unavailable",
+          extra: expect.objectContaining({
+            phase: "verify",
+            verdict: "unverifiable",
+            failureKind: "query-not-run",
+          }) as unknown,
+        }),
+      );
+      expect(message).toContain("the check did not run");
+      expect(JSON.stringify(events)).not.toContain("private-application-details");
+    },
+  );
 
   // A process that never ran the query learned nothing about the volume: telling a person to
   // "install on a local drive" for it would be wrong.

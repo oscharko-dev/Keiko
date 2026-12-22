@@ -219,6 +219,10 @@ export {
   secureWindowsVaultDirectory,
 } from "./windows-vault-custody.js";
 export type { WindowsVaultCustodyOutcome } from "./windows-vault-custody.js";
+export {
+  windowsCreationUnavailable,
+  windowsHostResourcesExhausted,
+} from "./windows-process-creation.js";
 export { setWindowsProgramObserver } from "./windows-powershell-program.js";
 export type { WindowsProgramObserver } from "./windows-powershell-program.js";
 export type { WindowsBrowserApp, WindowsUrlOpener } from "./windows-url-opener.js";

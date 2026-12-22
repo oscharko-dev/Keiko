@@ -16,6 +16,7 @@ import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
+  windowsCreationUnavailable,
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
@@ -52,8 +53,7 @@ const FORCE_OBSERVATION_MS = 1_000;
 
 /** Runs the verified helper copy once in its harmless probe mode: can Windows start it at all? */
 export const probeWindowsHelperLaunch: HelperLaunchProbe = async (helperPath, signal) => {
-  // A refusal to create the process is application control; anything else may be transient (a
-  // slow scan, a busy host), so it is asked once more before the run goes without the guard.
+  // A non-start does not identify a policy. Only a created probe can give a transient answer.
   signal.throwIfAborted();
   const first = await probeHelperOnce(helperPath, signal);
   if (first === "started" || first === "spawn-refused") return first;
@@ -68,37 +68,37 @@ function probeHelperOnce(
   const deadline = AbortSignal.timeout(HELPER_PROBE_TIMEOUT_MS);
   const systemRoot = resolveWindowsSystemDirectory();
   return new Promise<HelperLaunchProbeOutcome>((resolve, reject) => {
-    execFile(
-      helperPath,
-      ["--probe-stdio-owner"],
-      {
-        cwd: dirname(helperPath),
-        windowsHide: true,
-        shell: false,
-        signal: AbortSignal.any([signal, deadline]),
-        maxBuffer: 1024,
-        encoding: "utf8",
-        env: { SYSTEMROOT: systemRoot },
-      },
-      (error, stdout) => {
-        if (
-          error !== null &&
-          typeof error.code === "string" &&
-          !deadline.aborted &&
-          !isCreationRefusal(error.code)
-        ) {
-          reject(error instanceof Error ? error : new Error("helper-probe-failed"));
-          return;
-        }
-        resolve(helperProbeOutcome(error, stdout, deadline.aborted));
-      },
-    );
-  }).catch((error: unknown) => {
-    // Node may throw from process creation before installing the callback. Only OS refusals
-    // belong to the probe. An invalid option or a failed trust check must still fail closed.
-    if (!(error instanceof Error) || !("code" in error) || !isCreationRefusal(error.code))
-      throw error;
-    return helperProbeOutcome(error, "", deadline.aborted);
+    let created = false;
+    try {
+      const child = execFile(
+        helperPath,
+        ["--probe-stdio-owner"],
+        {
+          cwd: dirname(helperPath),
+          windowsHide: true,
+          shell: false,
+          signal: AbortSignal.any([signal, deadline]),
+          maxBuffer: 1024,
+          encoding: "utf8",
+          env: { SYSTEMROOT: systemRoot },
+        },
+        (error, stdout) => {
+          if (
+            typeof error?.code === "string" &&
+            !deadline.aborted &&
+            (created || !windowsCreationUnavailable(error, "no-pid"))
+          ) {
+            reject(error instanceof Error ? error : new Error("helper-probe-failed"));
+            return;
+          }
+          resolve(helperProbeOutcome(error, stdout, deadline.aborted));
+        },
+      );
+      created = child.pid !== undefined;
+    } catch (error) {
+      if (!windowsCreationUnavailable(error, "no-pid")) throw error;
+      resolve(helperProbeOutcome(error, "", deadline.aborted));
+    }
   });
 }
 
@@ -619,19 +619,12 @@ function startProcessTableReader(withBoot: boolean): ChildProcessWithoutNullStre
   const root = resolveWindowsSystemDirectory();
   // Resolver and path validation errors are never policy denials from process creation.
   const executable = resolveWindowsPowerShellExecutable();
+  const query = processQuery(withBoot);
   let child: ChildProcessWithoutNullStreams;
   try {
     child = spawn(
       executable,
-      [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-OutputFormat",
-        "Text",
-        "-Command",
-        processQuery(withBoot),
-      ],
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", query],
       {
         cwd: root,
         env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
@@ -641,14 +634,15 @@ function startProcessTableReader(withBoot: boolean): ChildProcessWithoutNullStre
       },
     );
   } catch (error) {
-    if (error instanceof Error) throw new HelperNotCreated(Promise.resolve(error));
+    if (error instanceof Error && !(error instanceof TypeError || error instanceof RangeError))
+      throw new HelperNotCreated(Promise.resolve(error));
     throw error;
   }
   requireCreatedChild(child);
   return child;
 }
 
-/** Production host: Node child processes, `taskkill`, and the CIM process table. */
+/** Production host: Node child processes, `taskkill`, and the WMI process table. */
 export function windowsUnguardedProcessHost(
   includeBootTime = false,
   context?: RuntimeCleanupContext,

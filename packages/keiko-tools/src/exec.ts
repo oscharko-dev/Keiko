@@ -18,6 +18,7 @@ import {
   redact,
   redactCredentialShapes,
   environmentVariableValue,
+  windowsCreationUnavailable,
   WindowsSystemBinaryMissingError,
   WindowsSystemDirectoryError,
 } from "@oscharko-dev/keiko-security";
@@ -2445,8 +2446,6 @@ function missingWindowsStepReply(
   );
 }
 
-const WINDOWS_STEP_CREATION_REFUSALS = new Set(["UNKNOWN", "EPERM", "EACCES", "ENOENT", "EBUSY"]);
-
 // Creation may throw or report an error before "spawn". Neither ran the verification command.
 // Code zero is reserved for the host refusal, before the supervisor could issue a protocol code.
 function commandSpawnError(
@@ -2455,16 +2454,9 @@ function commandSpawnError(
   error: Error,
   pidlessEvent = false,
 ): Error {
-  if (state.windowsStep === undefined || !("code" in error)) return error;
-  if (typeof error.code !== "string" || !WINDOWS_STEP_CREATION_REFUSALS.has(error.code))
-    return error;
-  // A monitoring adapter can fail after creating the child. Require a spawn syscall on a
-  // synchronous throw. A PID-less child error already establishes the failed creation.
-  const syscall = "syscall" in error ? error.syscall : undefined;
   if (
-    syscall === undefined
-      ? !pidlessEvent
-      : typeof syscall !== "string" || !/^spawn(?: |$)/u.test(syscall)
+    state.windowsStep === undefined ||
+    !windowsCreationUnavailable(error, pidlessEvent ? "no-pid" : "spawn-call")
   )
     return error;
   state.windowsStep.refused(0, false);

@@ -30,6 +30,15 @@ import {
   type NativeRuntimeHelperProcess,
 } from "./nativeRuntimeProcessBackend.js";
 import { deferred } from "../_support.js";
+import {
+  preparationResults,
+  withHelperPreparationFailure,
+} from "../test-support/windows-helper-preparation.js";
+import {
+  WindowsSystemBinaryMissingError,
+  WindowsSystemDirectoryError,
+} from "@oscharko-dev/keiko-security";
+import { WindowsProcessTable } from "./windowsProcessTable.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 import {
   reconcileInterruptedWindowsRoot,
@@ -349,6 +358,41 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(JSON.stringify(setup.activityLog.events)).not.toContain(setup.paths.workspace);
   });
 
+  it.each(preparationResults)(
+    "starts the admitted plain runtime only if private copy preparation could not run (%s)",
+    async (verdict, canRun) => {
+      const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+      const probe = vi.fn(() => Promise.resolve("started" as const));
+      const setup = windowsSetup(probe, os.host);
+      const beforeSpawn = vi.fn();
+      const launch = setup.supervisor.spawnOwnedTreeAsync?.bind(setup.supervisor);
+      if (!launch) throw new Error("missing async launch");
+      const result = await withHelperPreparationFailure(verdict, () =>
+        launch(setup.request, { ...admission, beforeSpawn }),
+      );
+      expect(probe).not.toHaveBeenCalled();
+      expect(setup.spawnHelper).not.toHaveBeenCalled();
+      expect(JSON.stringify(setup.activityLog.events)).not.toContain("private-custody-details");
+      if (canRun) {
+        if (!result.ok) throw new Error("expected an admitted plain runtime");
+        expect(result.processGuardUnavailable).toBe(true);
+        expect(beforeSpawn).toHaveBeenCalledOnce();
+        expect(os.spawned).toHaveLength(1);
+        expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain(
+          "policy-refused",
+        );
+        expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
+      } else {
+        expect(result.ok).toBe(false);
+        expect(beforeSpawn).not.toHaveBeenCalled();
+        expect(os.spawned).toHaveLength(0);
+        expect(setup.activityLog.events).toContainEqual(
+          expect.objectContaining({ op: "runtime.confinement.failed" }),
+        );
+      }
+    },
+  );
+
   it("handles removal between discovery and the private copy, never a changed digest", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
     const setup = windowsSetup("started", os.host);
@@ -403,12 +447,22 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(os.spawned).toHaveLength(1);
   });
 
-  it.each(["throw", "event"])(
-    "rechecks admission when Windows refuses the actual helper after a successful probe via %s",
-    async (channel) => {
+  it.each([
+    ["throw", "UNKNOWN"],
+    ["event", "UNKNOWN"],
+    ["throw", "EFTYPE"],
+    ["event", "EFTYPE"],
+    ["throw", "FUTURE_OS_ERROR"],
+  ] as const)(
+    "rechecks admission when Windows refuses the actual helper after a successful probe via %s (%s)",
+    async (channel, code) => {
       const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
       const setup = windowsSetup("started", os.host, true);
-      const error = Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" });
+      const error = Object.assign(new Error("spawn"), {
+        code,
+        errno: -4094,
+        syscall: "spawn helper.exe",
+      });
       const child = new EventEmitter();
       // Observe the event independently so the red test cannot crash the test runner.
       child.on("error", vi.fn());
@@ -1432,6 +1486,8 @@ describe("loss of the Windows supervisor after launch", () => {
 describe("the helper launch probe", () => {
   it.each([
     ["EACCES", 1, "spawn-refused"],
+    ["EFTYPE", 1, "spawn-refused"],
+    ["FUTURE_OS_ERROR", 1, "spawn-refused"],
     ["EBUSY", 1, "spawn-refused"],
     ["ENOENT", 1, "spawn-refused"],
     [1, 2, "probe-failed"],
@@ -1440,13 +1496,37 @@ describe("the helper launch probe", () => {
     async (code, count, outcome) => {
       execute.mockImplementation(
         (_file, _args, _options, callback: (error: Error, stdout: string) => void) => {
-          callback(Object.assign(new Error("launch failed"), { code }), "");
+          queueMicrotask(() => {
+            callback(
+              Object.assign(new Error("launch failed"), {
+                code,
+                errno: -4094,
+                syscall: "spawn helper.exe",
+              }),
+              "",
+            );
+          });
+          return { pid: typeof code === "number" ? 123 : undefined };
         },
       );
       await expect(probeWindowsHelperLaunch("helper", admission.signal)).resolves.toBe(outcome);
       expect(execute).toHaveBeenCalledTimes(count);
     },
   );
+
+  it("does not mistake a probe transport error after creation for a refused start", async () => {
+    const failure = Object.assign(new Error("post-launch"), { code: "UNKNOWN" });
+    execute.mockImplementation(
+      (_path, _args, _options, callback: (error: Error, stdout: string) => void) => {
+        queueMicrotask(() => {
+          callback(failure, "");
+        });
+        return { pid: 123 };
+      },
+    );
+    await expect(probeWindowsHelperLaunch("helper", admission.signal)).rejects.toBe(failure);
+    expect(execute).toHaveBeenCalledOnce();
+  });
 
   it.each(["ENOMEM", "EMFILE", "EAGAIN", "ENFILE"])(
     "propagates callback resource failure %s",
@@ -1457,6 +1537,7 @@ describe("the helper launch probe", () => {
           queueMicrotask(() => {
             callback(failure, "");
           });
+          return { pid: undefined };
         },
       );
       await expect(probeWindowsHelperLaunch("helper", admission.signal)).rejects.toBe(failure);
@@ -1468,6 +1549,8 @@ describe("the helper launch probe", () => {
     ["UNKNOWN", "unknown"],
     ["EACCES", "access-denied"],
     ["ENOENT", "missing"],
+    ["ENOMEM", "resources-exhausted"],
+    ["EAGAIN", "resources-exhausted"],
     ["private-creation-error", "other"],
   ] as const)(
     "separates a refused OpenCode start from the missing helper (%s)",
@@ -1692,6 +1775,21 @@ function readerProgram(): string {
   return String(args.at(-1));
 }
 
+function expectConstrainedReader(query: string): void {
+  expect(query).toMatch(/^\s*\$(?:global:)?PSModuleAutoLoadingPreference\s*=\s*["']None["']/iu);
+  expect(query).toMatch(
+    /Import-Module\b[^;]*\$PSHOME\\Modules\\Microsoft\.PowerShell\.Management/iu,
+  );
+  expect(query).not.toMatch(/(?:^|[^\\])(?:Get-WmiObject|Write-Output)\b/iu);
+  expect(query).toContain(
+    "Microsoft.PowerShell.Management\\Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate",
+  );
+  expect(query).toContain("$input | ForEach-Object");
+  expect(query).not.toMatch(
+    /Console|Convert|::|\[|\.\w+\s*\(|Invoke-Expression|Read-Host|PSModulePath/iu,
+  );
+}
+
 class ProcessTableChild extends EventEmitter {
   public readonly pid = process.pid + 1;
   public readonly stdin = new PassThrough();
@@ -1853,6 +1951,19 @@ describe("the production Windows process table", () => {
     if (originalSpawn !== undefined) createProcess.mockImplementation(originalSpawn);
   });
 
+  it("distinguishes a missing reader program from an invalid system root", async () => {
+    const missing = new WindowsProcessTable(() => {
+      throw new WindowsSystemBinaryMissingError();
+    }, false);
+    await expect(missing.read(true)).resolves.toBeUndefined();
+    expect(missing.policyRefused).toBe(true);
+    const invalid = new WindowsProcessTable(() => {
+      throw new WindowsSystemDirectoryError("invalid");
+    }, false);
+    await expect(invalid.read(true)).rejects.toBeInstanceOf(WindowsSystemDirectoryError);
+    expect(invalid.policyRefused).toBe(false);
+  });
+
   it.runIf(process.platform === "win32").each(["installed", "constrained"])(
     "runs the production process reader under the %s Windows PowerShell language mode",
     async (mode) => {
@@ -1911,8 +2022,10 @@ describe("the production Windows process table", () => {
     );
     expect(onRootIdentity).toHaveBeenNthCalledWith(1, { pid });
     const query = readerProgram();
-    expect(query).toContain("Get-WmiObject -Class Win32_OperatingSystem -Property LastBootUpTime");
-    expect(query).not.toMatch(/Console|::|\[|\.\w+\s*\(|Invoke-Expression|Read-Host/iu);
+    expectConstrainedReader(query);
+    expect(query).toContain(
+      "Microsoft.PowerShell.Management\\Get-WmiObject -Class Win32_OperatingSystem -Property LastBootUpTime",
+    );
     await vi.waitFor(() => {
       expect(onRootIdentity).toHaveBeenCalledTimes(2);
     });
@@ -1984,11 +2097,7 @@ describe("the production Windows process table", () => {
     expect(execute).not.toHaveBeenCalled();
     const query = readerProgram();
     expect(query).toMatch(/^[^\r\n]+$/u);
-    expect(query).toContain(
-      "Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate",
-    );
-    expect(query).toContain("Write-Output");
-    expect(query).not.toMatch(/Console|::|\[|\.\w+\s*\(|Invoke-Expression|Read-Host/iu);
+    expectConstrainedReader(query);
     expect(reader.requests).toEqual(Array<string>(4).fill("snapshot\n"));
     expect(events).toEqual([
       "query",
@@ -2282,12 +2391,12 @@ describe("the production Windows process table", () => {
     await expect(windowsUnguardedProcessHost().listProcesses(true)).resolves.toBeUndefined();
   });
 
-  it.each(["EACCES", "EPERM"])(
-    "reports only the confirmed plain root exit when policy refuses every reader with %s",
+  it.each(["EACCES", "EPERM", "UNKNOWN", "EFTYPE", "ENOENT", "EIO", "EBUSY", "UNLISTED"])(
+    "reports only the confirmed plain root exit when no reader was created (%s)",
     async (code) => {
       const failure = Object.assign(new Error("PRIVATE_reader_path"), { code });
       createProcess.mockImplementation(() => {
-        if (code === "EPERM") throw failure;
+        if (code === "EPERM" || code === "EFTYPE") throw failure;
         const child = new EventEmitter();
         queueMicrotask(() => child.emit("error", failure));
         return child;
@@ -2325,12 +2434,15 @@ describe("the production Windows process table", () => {
     },
   );
 
-  it.each(["ENOENT", "EIO", "UNKNOWN", "EBUSY"])(
-    "never downgrades an earlier reader error %s to a policy-only root exit",
+  it.each(["ENOENT", "EIO", "EBUSY", "UNKNOWN", "EFTYPE"])(
+    "never downgrades a reader error %s after PID allocation to a root exit",
     async (code) => {
       createProcess
         .mockImplementationOnce(() => {
-          throw Object.assign(new Error("first"), { code });
+          const reader = new ProcessTableChild(() => {
+            reader.emit("error", Object.assign(new Error("first"), { code }));
+          });
+          return reader;
         })
         .mockImplementation(() => {
           throw Object.assign(new Error("denied"), { code: "EPERM" });
@@ -2396,7 +2508,7 @@ describe("the production Windows process table", () => {
   });
 
   it.each(["throw", "deferred"] as const)(
-    "fails closed on reader creation failure (%s)",
+    "accepts UNKNOWN only before reader creation, with a root exit and no tree proof (%s)",
     async (kind) => {
       const failure = Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" });
       const child = new EventEmitter();
@@ -2420,11 +2532,13 @@ describe("the production Windows process table", () => {
         os.child().emit("exit", 1);
       });
       expect(await tree.reconcile()).toBe(false);
+      expect(tree.rootExitWithoutTable).toBe(true);
       expect(os.child().stopRoot).toHaveBeenCalledOnce();
-      expect(createProcess).toHaveBeenCalledTimes(2);
+      expect(createProcess).toHaveBeenCalledOnce();
       expect(log.events.at(-1)).toMatchObject({
         op: "runtime.process-guard.unguarded-reap",
         correlationId: "run-4931",
+        extra: { outcome: "root-only", killedDescendantCount: 0 },
       });
       expect(JSON.stringify(log.events)).not.toContain("UNKNOWN");
     },

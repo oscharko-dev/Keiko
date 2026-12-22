@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "20550298d899b9c7b3ad1f6f08b3d1bf2270bd91adf02b41174fe5da309fef46",
+    "catalogDigest": "ce5c5c1054c6293d43be7e85032c5386a7fb50b53191b7f65dacd02b7a017338",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -54277,7 +54277,7 @@
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:388",
           "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:464",
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:962",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:968",
           "packages/keiko-server/src/coding-runtime/darwinRuntimeResourceMonitor.ts:136",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:600",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:672"
@@ -54322,7 +54322,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:653",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:680"
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:688"
         ]
       },
       {
@@ -54619,7 +54619,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:203",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1017",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1023",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:648"
         ]
       },
@@ -54656,7 +54656,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:243",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:326"
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:334"
         ]
       },
       {
@@ -58777,8 +58777,8 @@
         "failureClasses": ["windows-local-volume"],
         "proofIds": ["security.windows-local-volume.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:32",
-        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:229"]
+        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:36",
+        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:256"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58817,8 +58817,8 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.windows-owner-private.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:47",
-        "emitterSites": ["packages/keiko-security/src/windows-owner-private.ts:290"]
+        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:52",
+        "emitterSites": ["packages/keiko-security/src/windows-owner-private.ts:302"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -146224,13 +146224,13 @@
     {
       "op": "security.windows-local-volume.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-local-volume.ts:35",
+      "site": "packages/keiko-security/src/windows-local-volume.ts:39",
       "package": "keiko-security"
     },
     {
       "op": "security.windows-owner-private.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-owner-private.ts:50",
+      "site": "packages/keiko-security/src/windows-owner-private.ts:55",
       "package": "keiko-security"
     },
     {
@@ -146400,27 +146400,27 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1189",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1195",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1430",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1436",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:574",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:582",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:986",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:992",
       "package": "keiko-server"
     },
     {

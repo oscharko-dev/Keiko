@@ -1,3 +1,7 @@
+import { WindowsSystemBinaryMissingError } from "@oscharko-dev/keiko-security";
+import { windowsLocalVolumeProgramDidNotStart } from "@oscharko-dev/keiko-security/windows-local-volume";
+import { windowsOwnerInspectionDidNotStart } from "@oscharko-dev/keiko-security/windows-owner-private";
+
 /** A loader can report absence only after verifying the distribution and the declared pin.
  * A digest mismatch, malformed file or failed protocol never counts as a missing helper. */
 export type HelperUnavailable = "missing" | "policy-refused";
@@ -13,6 +17,18 @@ export function unavailableHelperReason(error: unknown): HelperUnavailable | und
   if (error.code === "EPERM" || error.code === "EACCES" || error.code === "EBUSY")
     return "policy-refused";
   return undefined;
+}
+
+/** Only preparing an optional, pinned helper may use this result. An absent
+ * prerequisite never grants permission to use an unverified copy. */
+export function unavailableHelperPreparation(error: unknown): HelperUnavailable | undefined {
+  if (
+    error instanceof WindowsSystemBinaryMissingError ||
+    windowsLocalVolumeProgramDidNotStart(error) ||
+    windowsOwnerInspectionDidNotStart(error)
+  )
+    return "policy-refused";
+  return unavailableHelperReason(error);
 }
 
 /** Missing fields alone are ambiguous. Only an explicit, verified discovery outcome can

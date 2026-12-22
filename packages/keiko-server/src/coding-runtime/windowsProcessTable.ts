@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { WindowsSystemBinaryMissingError } from "@oscharko-dev/keiko-security";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 import {
   reportRuntimeCleanupFailure,
@@ -18,39 +19,45 @@ const QUERY_MS = 30_000;
 
 // Windows PowerShell 5.1 streams plain requests through $input. Only the fixed
 // program is executable. WMI returns DMTF timestamps without any method calls.
-const BOOT_QUERY =
-  "try { $boot = (Get-WmiObject -Class Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime } " +
-  "catch { $boot = $null }";
-
 export function processQuery(withBoot: boolean): string {
-  const commands = [
+  const wmi = "Microsoft.PowerShell.Management\\Get-WmiObject -Class ";
+  const setup = [
+    "$PSModuleAutoLoadingPreference = 'None'",
     "$ErrorActionPreference = 'Stop'",
+    'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop',
+  ].join("; ");
+  const commands = [
     "$global:keikoSnapshotSequence = 1 + $global:keikoSnapshotSequence",
+    "$prefix = ''",
     ...(withBoot
       ? [
-          "$prefix = ''",
           "if ($global:keikoSnapshotSequence -eq 1) { " +
-            BOOT_QUERY +
-            '; $prefix = "boot $boot|" }',
+            "try { $boot = (" +
+            wmi +
+            "Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime } " +
+            'catch { $boot = $null }; $prefix = "boot $boot|"; $boot = $null }',
         ]
       : []),
-    "try { $rows = @(Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate) } catch { " +
+    "try { $rows = @(" +
+      wmi +
+      "Win32_Process -Property ProcessId,ParentProcessId,CreationDate) } catch { " +
       "if ($_.FullyQualifiedErrorId -eq 'GetWMIManagementException,Microsoft.PowerShell.Commands.GetWmiObjectCommand' -and $_.Exception.ErrorCode -eq 'AccessDenied') " +
-      '{ Write-Output "denied $global:keikoSnapshotSequence"; exit 5 }; throw }',
+      '{ "denied $global:keikoSnapshotSequence"; exit 5 }; throw }',
     '$tag = "$global:keikoSnapshotSequence $($rows.Count)"',
     '$lines = foreach ($row in $rows) { "$($row.ProcessId) $($row.ParentProcessId) $($row.CreationDate)" }',
-    withBoot
-      ? 'Write-Output ($prefix + "snapshot $tag|" + ($lines -join "|") + "|done $tag")'
-      : 'Write-Output ("snapshot $tag|" + ($lines -join "|") + "|done $tag")',
-    ...(withBoot ? ["$boot = $null"] : []),
+    '($prefix + "snapshot $tag|" + ($lines -join "|") + "|done $tag")',
     "$lines = $rows = $row = $tag = $null",
   ].join("; ");
-  return "$input | ForEach-Object { if ($_ -ne 'snapshot') { exit 6 }; " + commands + " }";
+  return (
+    setup + "; $input | ForEach-Object { if ($_ -ne 'snapshot') { exit 6 }; " + commands + " }"
+  );
 }
 
-// A process that obtained a pid still owes a clean close. Only an explicit OS refusal
-// before creation qualifies. Bound Node's deferred error by the original query deadline.
+// A reader that obtained a PID still owes a clean close. Windows can use the
+// same error code for unrelated causes. Only the creation boundary knows
+// whether a child existed. Bound deferred errors by the original deadline.
 async function deniedBeforeCreation(error: unknown, deadline: number): Promise<boolean> {
+  if (error instanceof WindowsSystemBinaryMissingError) return performance.now() < deadline;
   if (!(error instanceof HelperNotCreated)) return false;
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<undefined>((resolve) => {
@@ -60,12 +67,7 @@ async function deniedBeforeCreation(error: unknown, deadline: number): Promise<b
   });
   try {
     const failure = await Promise.race([error.creationError, expired]);
-    return (
-      failure !== undefined &&
-      performance.now() < deadline &&
-      "code" in failure &&
-      (failure.code === "EACCES" || failure.code === "EPERM")
-    );
+    return failure !== undefined && performance.now() < deadline;
   } finally {
     clearTimeout(timer);
   }

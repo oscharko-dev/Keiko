@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   inheritWindowsParentDacl,
   inspectWindowsOwnerPrivateFiles,
+  windowsOwnerInspectionDidNotStart,
   protectWindowsOwnerPrivateFile,
   windowsOwnerPrivateVerdict,
   type WindowsOwnerPrivateFacts,
@@ -77,6 +78,33 @@ function ownerOnlyDescriptor(): string {
 const FILE = String.raw`C:\Users\dev\AppData\Local\Keiko\mcp-servers.json`;
 
 describe("inspecting files through the fixed PowerShell program", () => {
+  it.each([
+    ["no start marker", "", 1, true],
+    ["host timeout", "", 0, true],
+    ["refused after start", WINDOWS_PROGRAM_STARTED_MARKER + "\n", 1, false],
+    ["invalid response", WINDOWS_PROGRAM_STARTED_MARKER + "\nmalformed", 0, false],
+    ["work timeout", WINDOWS_PROGRAM_STARTED_MARKER + "\n", -1, false],
+  ] as const)(
+    "identifies an unavailable inspection only before its start (%s)",
+    (name, stdout, status, expected) => {
+      const error =
+        name === "host timeout"
+          ? Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })
+          : undefined;
+      try {
+        inspectWindowsOwnerPrivateFiles([FILE], {
+          securityLogSink: nullSecurityLogSink(),
+          runner: () => ({ status, stdout, stderr: "", error }),
+          resolvePowerShell: () => POWERSHELL,
+        });
+      } catch (failure) {
+        expect(windowsOwnerInspectionDidNotStart(failure)).toBe(expected);
+        return;
+      }
+      throw new Error("expected refusal");
+    },
+  );
+
   it("sends paths only as Base64 input lines and parses facts per file in order", () => {
     const { run, calls } = runner(
       `P|${USER}|${USER}\nF|0|32|7|1|1|2|${ownerOnlyDescriptor()}\nE|1\n`,

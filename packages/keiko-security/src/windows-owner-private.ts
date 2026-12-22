@@ -11,6 +11,10 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  windowsCreationUnavailable,
+  windowsHostResourcesExhausted,
+} from "./windows-process-creation.js";
 import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
 import {
   evaluateWindowsDirectorySecurityDescriptor,
@@ -27,6 +31,7 @@ import {
 import type { WindowsLocalVolumeRunner } from "./windows-local-volume.js";
 import {
   commandOutputText,
+  WindowsProgramHostStartError,
   kernel32PInvokePrelude,
   runBoundedPowerShellProgram,
   runBoundedPowerShellProgramAsync,
@@ -264,16 +269,23 @@ function ownerPrivateProgram(
   };
 }
 
+class OwnerInspectionNotStarted extends Error {}
+
+/** A missing program cannot supply ownership facts. Keep explicit denials,
+ * invalid responses and timeouts after the start marker distinct. */
+export function windowsOwnerInspectionDidNotStart(error: unknown): boolean {
+  return (
+    error instanceof OwnerInspectionNotStarted || error instanceof WindowsProgramHostStartError
+  );
+}
+
 function inspectProgramResult(
   result: BoundedPowerShellResult,
   count: number,
 ): WindowsOwnerPrivateInspection {
-  const failed = [
-    !result.started,
-    result.error !== undefined,
-    result.status !== 0,
-    result.stderr !== "",
-  ];
+  if (!result.started && !windowsHostResourcesExhausted(result.error))
+    throw new OwnerInspectionNotStarted("windows-owner-private-unavailable");
+  const failed = [result.error !== undefined, result.status !== 0, result.stderr !== ""];
   if (failed.some(Boolean)) throw new Error("windows-owner-private-unavailable");
   return parseInspection(result.stdout, count);
 }
@@ -293,6 +305,8 @@ function reportPrivateRefusal(
       { failureKind: securityErrorKind(error), phase },
     ),
   );
+  if (phase === "inspect" && windowsCreationUnavailable(error, "spawn-call"))
+    throw new OwnerInspectionNotStarted("windows-owner-private-unavailable", { cause: error });
   throw error;
 }
 

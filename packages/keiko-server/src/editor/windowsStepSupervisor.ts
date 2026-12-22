@@ -25,7 +25,7 @@ import {
   type SupervisorRuntimeDiscovery,
 } from "../coding-runtime/runtimeLaneDiscovery.js";
 import {
-  unavailableHelperReason,
+  unavailableHelperPreparation,
   unavailableWindowsSupervisor,
   type HelperUnavailable,
 } from "../coding-runtime/windowsHelperAvailability.js";
@@ -556,7 +556,7 @@ function verifiedCopyRefusal(
   error: unknown,
   correlationId: string | undefined,
 ): CommandDeniedError {
-  const unavailable = unavailableHelperReason(error);
+  const unavailable = unavailableHelperPreparation(error);
   emitServerDiagnostic(
     undefined,
     serverDiagnosticFromError({
@@ -857,7 +857,7 @@ function workbenchStepProbe(
       });
     } catch (error) {
       signal.throwIfAborted();
-      const reason = unavailableHelperReason(error);
+      const reason = unavailableHelperPreparation(error);
       if (reason === undefined) throw error;
       return reason;
     }

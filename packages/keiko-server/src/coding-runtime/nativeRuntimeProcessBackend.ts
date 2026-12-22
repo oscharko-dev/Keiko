@@ -1,4 +1,12 @@
-import { unavailableHelperReason, type HelperUnavailable } from "./windowsHelperAvailability.js";
+import {
+  windowsCreationUnavailable,
+  windowsHostResourcesExhausted,
+} from "@oscharko-dev/keiko-security";
+import {
+  unavailableHelperReason,
+  unavailableHelperPreparation,
+  type HelperUnavailable,
+} from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -270,7 +278,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     } catch (error) {
       if (!(error instanceof HelperNotCreated)) throw error;
       const failure = await error.creationError;
-      if (!("code" in failure) || !isCreationRefusal(failure.code)) throw failure;
+      if (!windowsCreationUnavailable(failure, "no-pid")) throw failure;
       return this.unguardedFallback(request, "spawn-refused", admission);
     }
   }
@@ -847,7 +855,7 @@ async function prepareWindowsSupervisor(
     return { copy };
   } catch (error) {
     signal.throwIfAborted();
-    const unavailable = unavailableHelperReason(error);
+    const unavailable = unavailableHelperPreparation(error);
     if (!unavailable || !supportsWindowsRelayConfinement(options) || !options.gatewayConfinement)
       throw error;
     return { unavailable };
@@ -926,15 +934,13 @@ function resolvedWindowsFilesystemGrants(
 function windowsRuntimeSpawnReason(
   error: unknown,
 ): "missing" | "access-denied" | "resources-exhausted" | "unknown" | "other" {
+  if (windowsHostResourcesExhausted(error)) return "resources-exhausted";
   switch (error instanceof Error && "code" in error ? error.code : undefined) {
     case "ENOENT":
       return "missing";
     case "EPERM":
     case "EACCES":
       return "access-denied";
-    case "ENFILE":
-    case "EMFILE":
-      return "resources-exhausted";
     case "UNKNOWN":
       return "unknown";
     default:
@@ -1552,7 +1558,7 @@ function createHelperChild(
     requireCreatedChild(child);
     return child;
   } catch (error) {
-    if (error instanceof Error && "code" in error && isCreationRefusal(error.code))
+    if (windowsCreationUnavailable(error, "no-pid"))
       throw new HelperNotCreated(Promise.resolve(error));
     throw error;
   }
