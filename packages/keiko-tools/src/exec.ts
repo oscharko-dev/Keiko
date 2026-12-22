@@ -1550,7 +1550,25 @@ function releaseSpawnTarget(deps: RunCommandDeps, cwd: string, target: SpawnPlan
 
 interface RepositoryGit {
   readonly path?: IsolatedRunPlan["executionGit"];
-  readonly admission: NonNullable<DescendantSweep["gitAdmission"]>;
+  readonly onSwept: DescendantSweepEvidence | undefined;
+}
+
+// Attach only the closed decision to the step's existing end proof. The host error and the
+// candidate path stay out of the evidence callback, including on a failed lookup.
+function recordGitAdmission(
+  onSwept: DescendantSweepEvidence | undefined,
+  gitAdmission: NonNullable<DescendantSweep["gitAdmission"]>,
+  path?: IsolatedRunPlan["executionGit"],
+): RepositoryGit {
+  return {
+    path,
+    onSwept:
+      onSwept === undefined
+        ? undefined
+        : (sweep, durationMs): void => {
+            onSwept({ ...sweep, gitAdmission }, durationMs);
+          },
+  };
 }
 
 // Never resolve Git from a caller's search path. Unlike the native runtime, a verification
@@ -1574,34 +1592,41 @@ function seatbeltRepositoryGit(
 }
 
 function localGitDirectory(deps: RunCommandDeps, cwd: string): RepositoryGit {
+  const onSwept = deps.onDescendantsSwept;
   try {
     const metadata = workspaceFsOf(deps).stat(join(cwd, ".git"));
-    if (!metadata.isDirectory || metadata.isSymbolicLink) return { admission: "no-checkout" };
+    if (!metadata.isDirectory || metadata.isSymbolicLink)
+      return recordGitAdmission(onSwept, "no-checkout");
   } catch (error) {
     const absent = error instanceof Error && "code" in error && error.code === "ENOENT";
-    return { admission: absent ? "no-checkout" : "lookup-failed" };
+    return recordGitAdmission(onSwept, absent ? "no-checkout" : "lookup-failed");
   }
-  return verifiedAppleGit();
-}
-
-function verifiedAppleGit(): RepositoryGit {
-  const first = checkAppleGit("/Library/Developer/CommandLineTools/usr/bin/git", "attested");
+  const first = checkAppleGit(
+    onSwept,
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "attested",
+  );
   return first.path === undefined
-    ? checkAppleGit("/Applications/Xcode.app/Contents/Developer/usr/bin/git", "fallback-attested")
+    ? checkAppleGit(
+        onSwept,
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+        "fallback-attested",
+      )
     : first;
 }
 
 function checkAppleGit(
+  onSwept: DescendantSweepEvidence | undefined,
   candidate: NonNullable<IsolatedRunPlan["executionGit"]>,
   admission: "attested" | "fallback-attested",
 ): RepositoryGit {
   try {
     return attestDarwinGitExecutable(candidate).path === candidate
-      ? { path: candidate, admission }
-      : { admission: "attestation-failed" };
+      ? recordGitAdmission(onSwept, admission, candidate)
+      : recordGitAdmission(onSwept, "attestation-failed");
   } catch {
     // Missing and untrusted candidates are equivalent for admission. Never log the host error.
-    return { admission: "attestation-failed" };
+    return recordGitAdmission(onSwept, "attestation-failed");
   }
 }
 
@@ -2823,17 +2848,11 @@ function startConfinedStep(
     startWindowsStep(child, state.windowsStep, frames, deadline);
   }
   if (!confinedDarwinTarget(target) || child.pid === undefined) return;
-  const gitAdmission = target.repositoryGit?.admission;
-  const onSwept = deps.onDescendantsSwept;
   state.darwinCustody = takeDarwinStepCustody(
     child,
     child.pid,
     deps.darwinStepDescendants,
-    gitAdmission === undefined || onSwept === undefined
-      ? onSwept
-      : (sweep, durationMs): void => {
-          onSwept({ ...sweep, gitAdmission }, durationMs);
-        },
+    target.repositoryGit?.onSwept ?? deps.onDescendantsSwept,
   );
 }
 
