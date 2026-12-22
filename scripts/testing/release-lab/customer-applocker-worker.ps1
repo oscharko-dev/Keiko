@@ -158,6 +158,7 @@ try {
         if ($exit -ne 0) { throw 'The selected customer case failed' }
     }
     Set-Content -LiteralPath (Join-Path $output "${Case}.ok") -Value 'passed'
+    exit 0
 } catch {
     Set-Content -LiteralPath (Join-Path $output "${Case}.error") -Value "worker-failed: $($_.Exception.Message)"
     exit 1

@@ -285,9 +285,9 @@ try {
         if ($refused -ne ($Helper -eq 'blocked')) { throw 'AppLocker did not treat the supervisor as this case names it' }
         # And every single repetition has to have run with or without the helper, as its label says.
         $rows = @((Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json).rows)
-        $unguarded = @($rows | Where-Object { @($_.recorded) -contains 'runtime.process-guard.unavailable' })
-        $expected = if ($Helper -eq 'allowed') { 0 } else { $rows.Count }
-        if ($unguarded.Count -ne $expected) { throw "$($unguarded.Count) of $($rows.Count) repetitions ran without the helper" }
+        $proof = if ($Helper -eq 'allowed') { 'runtime.confinement.spawned' } else { 'runtime.process-guard.unavailable' }
+        $proven = @($rows | Where-Object { @($_.recorded) -match "^$proof" -and ($Helper -ne 'allowed' -or @($_.recorded) -notcontains 'runtime.process-guard.unavailable') })
+        if ($proven.Count -ne $rows.Count) { throw "only $($proven.Count) of $($rows.Count) repetitions ran with the helper $Helper" }
         return
     }
     # The cases of each profile in customer-receipts.mjs; its test compares both lists.
@@ -304,9 +304,6 @@ try {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
                 Invoke-CustomerCase 'language' $sid '' $password
             }
-            if ($CustomerProfile -eq 'windows-daily-start') {
-                try { Invoke-CustomerCase 'facts' $sid '' $password } catch { Write-Host $_.Exception.Message }
-            }
             if ($case -like '*-programs-allowed') {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid $allowedPrograms)
                 Invoke-CustomerCase 'allowed' $sid '' $password
@@ -322,6 +319,10 @@ try {
                 # first browser window, which is what the case has to see.
                 try { Invoke-CustomerCase 'browser' $sid '' $password } catch { Write-Host $_.Exception.Message }
             }
+        }
+        if ($CustomerProfile -eq 'windows-daily-start') {
+            # Under the case's own rules, and after it, so that it prepares no module for the product.
+            try { Invoke-CustomerCase 'facts' $sid '' $password } catch { Write-Host $_.Exception.Message }
         }
     }
     if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
