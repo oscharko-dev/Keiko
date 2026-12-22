@@ -1498,6 +1498,7 @@ describe("production coding runtime resolver", () => {
       const port: Required<ProductionRuntimeTurnPort> = {
         submitTurn: () => Promise.resolve(true),
         selectableAgents: ["build"],
+        customAgents: true,
         admitPromptInputs: member,
         deliverPrompt: member,
         listCommands: member,

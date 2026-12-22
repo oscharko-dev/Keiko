@@ -1,3 +1,4 @@
+import type { ProjectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   EDIT_PREPARE_CAUSES,
   EDIT_READ_REASONS,
@@ -25,11 +26,9 @@ import type { CodingToolInvocationRegistry } from "./codingToolInvocationRegistr
 
 export { EDIT_PREPARE_CAUSES, EDIT_READ_REASONS };
 
-export interface CodingToolProducerBinding {
+export interface CodingToolProducerBinding extends ProjectedWorkspace {
   readonly runId: string;
   readonly envelopeDigest: string;
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
   readonly expiresAt: string;
 }
 

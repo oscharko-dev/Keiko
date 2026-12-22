@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { Script } from "node:vm";
 import { createHash, webcrypto } from "node:crypto";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
@@ -2200,7 +2201,7 @@ function trustedContext(workspaceRoot: string): CodingRuntimeTrustedContext {
     taskId: "task-windows",
     projectId: "project-windows",
     projectDigest: "c".repeat(64),
-    workspaceId: "workspace-windows",
+    workspaceId: privateWorkspaceId("workspace-windows"),
     workspaceRoot,
     branchRef: "codex/windows-runtime",
     branchHeadDigest: "d".repeat(64),

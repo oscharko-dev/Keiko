@@ -1,3 +1,4 @@
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { runtimeEditSession } from "./runtimeEditIdentity.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import { ACTIVITY_LOG_DIAGNOSTIC_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields";
@@ -899,15 +900,13 @@ function createReadEditPorts(input: ProductionManagedWorktreeToolInput): CodingT
       authorityRef: input.authorityRef,
       origin: "agent",
       workspaceRoot: input.workspaceRoot,
-      workspaceId: input.liveFacts().binding.workspaceId,
-      workspaceRootDigest: input.liveFacts().binding.workspaceRootDigest,
+      ...projectedWorkspace(input.liveFacts().binding),
       expiresAt: input.authorityExpiresAt,
     }),
     resolveRepositoryReadContext: () => ({
       runId: input.authorityRef.runId,
       envelopeDigest: input.authorityRef.envelopeDigest,
-      workspaceId: input.liveFacts().binding.workspaceId,
-      workspaceRootDigest: input.liveFacts().binding.workspaceRootDigest,
+      ...projectedWorkspace(input.liveFacts().binding),
       expiresAt: input.authorityExpiresAt,
     }),
     resolveWorkspaceRoot: () => input.workspaceRoot,

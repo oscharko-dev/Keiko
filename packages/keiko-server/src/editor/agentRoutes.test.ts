@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "../coding-runtime/runtimeIdentifiers.js";
 import { createCodingRuntimeEditorMutationLeaseCoordinator } from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
 import type { EditIdentity } from "../coding-runtime/runtimeEditIdentity.js";
 import { runtimeEditIdentity, runtimeEditSession } from "../coding-runtime/runtimeEditIdentity.js";
@@ -4598,7 +4599,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     const diagnostics: ServerDiagnosticRecord[] = [];
     const projected = projectRuntimeAuthorityValue(
       "workspace",
-      fault === "foreign" ? "local:private-wb-2" : workspaceId,
+      privateWorkspaceId(fault === "foreign" ? "local:private-wb-2" : workspaceId),
     );
     const leaseRequest = runtimeEditIdentity(action, {
       ...authorityRef,

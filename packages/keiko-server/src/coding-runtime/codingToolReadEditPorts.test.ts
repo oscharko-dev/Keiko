@@ -1,3 +1,5 @@
+import { editorAgentWorkspaceRootDigest } from "../editor/agentAuthorityRegistry.js";
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -61,26 +63,26 @@ const SENTINEL = "RAW_PATH_CONTENT_PATCH_CAPABILITY_SENTINEL";
 const admittedBinding = {
   runId: "run-authority-a",
   envelopeDigest: DIGEST,
-  workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-authority-a"),
-  workspaceRootDigest: DIGEST,
+  workspaceId: projectRuntimeAuthorityValue(
+    "workspace",
+    privateWorkspaceId("workspace-authority-a"),
+  ),
+  workspaceRootDigest: editorAgentWorkspaceRootDigest("workspace-root"),
   expiresAt: "2026-07-12T12:00:00.000Z",
 };
 
 // A producer binding whose authority is still live at the moment the test runs, so the discovery
 // preflight admits it and the failure diagnostic is filed under this run id rather than the
 // no-binding fallback. Derived from the clock, never a fixed future date that silently expires.
-function liveDiscoveryBinding(): {
-  readonly runId: string;
-  readonly envelopeDigest: string;
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
-  readonly expiresAt: string;
-} {
+function liveDiscoveryBinding(): typeof admittedBinding {
   return {
     runId: "run-discovery-live",
     envelopeDigest: DIGEST,
-    workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-discovery-live"),
-    workspaceRootDigest: DIGEST,
+    workspaceId: projectRuntimeAuthorityValue(
+      "workspace",
+      privateWorkspaceId("workspace-discovery-live"),
+    ),
+    workspaceRootDigest: editorAgentWorkspaceRootDigest("workspace-root"),
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
   };
 }
@@ -698,7 +700,13 @@ async function observedWorkspaceReadFailure(kind: WorkspaceReadFailureFixture): 
     resolveRepositoryReadContext: () => {
       contextReads += 1;
       return kind === "postflight" && contextReads > 1
-        ? { ...binding, workspaceId: "other-workspace" }
+        ? {
+            ...binding,
+            workspaceId: projectRuntimeAuthorityValue(
+              "workspace",
+              privateWorkspaceId("other-workspace"),
+            ),
+          }
         : binding;
     },
     diagnostics: { record: (record): void => void diagnostics.push(record) },
@@ -3259,7 +3267,7 @@ describe("governed native text snapshot current authority", () => {
         allowed = false;
       },
       replace: (): void => {
-        current = { ...binding, workspaceRootDigest: "d".repeat(64) };
+        current = { ...binding, workspaceRootDigest: editorAgentWorkspaceRootDigest("other-root") };
       },
     };
   }

@@ -1,3 +1,7 @@
+import type { CodingToolProducerBinding as RunBinding } from "./codingToolFacadePorts.js";
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
+import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
+import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import { runNativeWorkspaceWrite } from "./nativeWriteGate.js";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
@@ -57,7 +61,10 @@ const CEILING = "autonomous-delivery" as const;
 const MODE = "supervised-coding" as const;
 const RUN_ID = "run-4673";
 const SESSION_ID = workbenchEditSessionId(RUN_ID);
-const WORKSPACE_ID = projectRuntimeAuthorityValue("workspace", "workspace-4673");
+const WORKSPACE_ID = projectRuntimeAuthorityValue(
+  "workspace",
+  privateWorkspaceId("workspace-4673"),
+);
 const BEFORE = "export const value = 1;\n";
 const AFTER = "export const value = 2;\n";
 
@@ -167,9 +174,17 @@ async function listenComposedBff(
   root: string,
   lease: UiHandlerDeps["runtimeMutationLease"],
   accessible: () => boolean,
+  localId?: () => string,
 ): Promise<string> {
   const store = createInMemoryUiStore();
   store.createProject(root, "fixture");
+  function bound(): BoundWorkspaceView {
+    const workspaceId = localId?.();
+    return {
+      instance: { workspaceId, executionLocation: "local", repositoryRoot: root },
+      binding: { workspaceId, activeRoot: root },
+    } as BoundWorkspaceView;
+  }
   const handlerDeps = {
     autonomousDeliveryDeploymentCeiling: CEILING,
     env: {},
@@ -177,15 +192,28 @@ async function listenComposedBff(
     registry: createRunRegistry(),
     store,
     runtimeMutationLease: lease,
-    // A native run edits its managed task worktree (ADR-0124).
+    codingRuntimeSnapshotStore: {
+      get: (runId: string) =>
+        runId === RUN_ID ? { runId, ...runtimeWorkspaceBindingFacts(bound()) } : undefined,
+    },
+    workspaceLifecycle: {
+      getBoundWorkspace: (id: string, runId: string) =>
+        id === localId?.() && runId === RUN_ID ? bound() : undefined,
+    },
     workspaceRootAccessResolver: (requested: string) =>
       requested === root && accessible()
-        ? grantedWorkspaceRootAccess({
-            kind: "managed-task",
-            canonicalRoot: root,
-            fs: nodeWorkspaceFs,
-            repositoryRoot: root,
-          })
+        ? localId
+          ? grantedWorkspaceRootAccess({
+              kind: "ordinary",
+              canonicalRoot: root,
+              fs: nodeWorkspaceFs,
+            })
+          : grantedWorkspaceRootAccess({
+              kind: "managed-task",
+              canonicalRoot: root,
+              fs: nodeWorkspaceFs,
+              repositoryRoot: root,
+            })
         : { decision: "denied" },
     codingAppSessionChannel: pairedBrowser.channel,
   } as unknown as UiHandlerDeps;
@@ -267,14 +295,6 @@ const request: Extract<CodingToolActionRequest, { action: "edit" }> = {
   },
 };
 
-interface RunBinding {
-  readonly runId: string;
-  readonly envelopeDigest: string;
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
-  readonly expiresAt: string;
-}
-
 function runBinding(root: string, authorityRef: EditorAgentGovernedAuthorityReference): RunBinding {
   return {
     runId: RUN_ID,
@@ -319,7 +339,7 @@ function nativeEditPorts(
 }
 
 describe("native review-required edit through the composed BFF", () => {
-  it.each(["apply", "busy", "missing"] as const)(
+  it.each(["apply", "busy", "missing", "local", "rebound"] as const)(
     "waits for the review and preserves the %s decision at commit",
     async (scenario) => {
       activityLog.clear();
@@ -330,7 +350,14 @@ describe("native review-required edit through the composed BFF", () => {
       });
       try {
         let accessible = true;
-        const origin = await listenComposedBff(root, coordinator.lease, () => accessible);
+        let selected = "workspace-4673";
+        const local = scenario === "local" || scenario === "rebound";
+        const origin = await listenComposedBff(
+          root,
+          coordinator.lease,
+          () => accessible,
+          local ? (): string => selected : undefined,
+        );
         const editor = await pairedEditor(origin, root);
         const authorityRef = registerAuthority(root);
         const binding = runBinding(root, authorityRef);
@@ -357,6 +384,8 @@ describe("native review-required edit through the composed BFF", () => {
         expect(settled).toBe(false);
 
         accessible = scenario !== "missing";
+        // Same checkout and run, but both ledger and lifecycle now select a different project.
+        if (scenario === "rebound") selected = "workspace-4674";
         const decide = (): Promise<Response> =>
           pairedBrowser.fetch(`${origin}/api/editor/agent/actions`, {
             method: "POST",
@@ -376,7 +405,7 @@ describe("native review-required edit through the composed BFF", () => {
         const decision =
           scenario === "busy" ? await runNativeWorkspaceWrite(root, decide) : await decide();
         expect(decision.status).toBe(200);
-        if (scenario !== "apply") {
+        if (scenario !== "apply" && scenario !== "local") {
           const reasonCode = scenario === "busy" ? "EDIT_WRITE_BUSY" : "EDIT_WORKSPACE_UNAVAILABLE";
           await expect(edit).resolves.toMatchObject({ status: "failed", reasonCode });
           expect(await coordinator.waitForIdle(new AbortController().signal)).toBe(

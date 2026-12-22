@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { createHash } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
@@ -199,7 +200,7 @@ function context(): CodingRuntimeTrustedContext {
     taskId: "task-2252",
     projectId: "project-1",
     projectDigest: DIGEST,
-    workspaceId: "workspace-1",
+    workspaceId: privateWorkspaceId("workspace-1"),
     workspaceRoot: ROOT,
     branchRef: "issue-2252",
     branchHeadDigest: DIGEST,

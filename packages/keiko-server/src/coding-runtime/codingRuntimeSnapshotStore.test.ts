@@ -1,3 +1,4 @@
+import { privateWorkspaceId, type PrivateWorkspaceId } from "./runtimeIdentifiers.js";
 import { describe, expect, it } from "vitest";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type {
@@ -1570,7 +1571,10 @@ describe("run ledger", () => {
     const slots = [0, 1, 2, 4, 15];
     for (const slot of slots) {
       ledger.create(
-        { ...snapshot(`run-${String(slot)}`), workspaceId: `ws-${String(slot)}` },
+        {
+          ...snapshot(`run-${String(slot)}`),
+          workspaceId: privateWorkspaceId(`ws-${String(slot)}`),
+        },
         undefined,
         slot,
       );
@@ -1603,7 +1607,9 @@ describe("run ledger", () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);
     const ledger = createCodingRuntimeRunStore(db);
-    ledger.forWorkbench(2).create({ ...snapshot(), workspaceId: "workspace-accepted" });
+    ledger
+      .forWorkbench(2)
+      .create({ ...snapshot(), workspaceId: privateWorkspaceId("workspace-accepted") });
     ledger.transition("run-1", { state: "running", revision: 1, updatedAt: at });
 
     const reopened = createCodingRuntimeRunStore(db);
@@ -1621,7 +1627,9 @@ describe("run ledger", () => {
     const ledger = createCodingRuntimeRunStore(db);
 
     for (const workspaceId of ["", "/fixture/workspace", "a".repeat(129)]) {
-      expect(() => ledger.create({ ...snapshot(), workspaceId })).toThrow(/workspaceId/u);
+      expect(() =>
+        ledger.create({ ...snapshot(), workspaceId: workspaceId as PrivateWorkspaceId }),
+      ).toThrow(/workspaceId/u);
     }
     expect(ledger.listAll()).toEqual([]);
   });

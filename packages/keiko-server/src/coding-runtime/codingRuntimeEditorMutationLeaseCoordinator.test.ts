@@ -1,3 +1,5 @@
+import { privateWorkspaceId, editSessionId } from "./runtimeIdentifiers.js";
+import type { CodingToolProducerBinding } from "./codingToolFacadePorts.js";
 import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
 import type { RegisteredEditIdentity } from "./runtimeEditIdentity.js";
 import { editorAgentWorkspaceRootDigest } from "../editor/agentAuthorityRegistry.js";
@@ -69,7 +71,7 @@ function registration(
   const id = runtimeEditIdentity(edit, {
     runId,
     envelopeDigest: ENVELOPE_DIGEST,
-    workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-1"),
+    workspaceId: projectRuntimeAuthorityValue("workspace", privateWorkspaceId("workspace-1")),
     workspaceRootDigest: editorAgentWorkspaceRootDigest(snapshot().workspaceRoot),
   });
   return { ...id, requiresReview: true, mutationGuard };
@@ -88,6 +90,22 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     expectTypeOf<PrivateWorkspaceId>().not.toExtend<RegisteredEditIdentity["workspaceId"]>();
     expectTypeOf<RegisteredEditIdentity["workspaceId"]>().not.toExtend<PrivateWorkspaceId>();
     expectTypeOf<string>().not.toExtend<RegisteredEditIdentity["workspaceId"]>();
+    expectTypeOf<string>().not.toExtend<PrivateWorkspaceId>();
+    expectTypeOf<PrivateWorkspaceId>().not.toExtend<CodingToolProducerBinding["workspaceId"]>();
+    expectTypeOf<CodingToolProducerBinding["workspaceId"]>().toEqualTypeOf<
+      RegisteredEditIdentity["workspaceId"]
+    >();
+    expectTypeOf<CodingToolProducerBinding["workspaceId"]>().not.toExtend<PrivateWorkspaceId>();
+    expectTypeOf<RegisteredEditIdentity["runId"]>().not.toExtend<
+      RegisteredEditIdentity["sessionId"]
+    >();
+    expectTypeOf<RegisteredEditIdentity["sessionId"]>().not.toExtend<
+      RegisteredEditIdentity["runId"]
+    >();
+    expectTypeOf<string>().not.toExtend<RegisteredEditIdentity["workspaceRootDigest"]>();
+    expectTypeOf<RegisteredEditIdentity["workspaceRootDigest"]>().not.toExtend<
+      Parameters<typeof editorAgentWorkspaceRootDigest>[0]
+    >();
   });
 
   it("rechecks the exact claimed lease through the broker before every effect", () => {
@@ -270,7 +288,7 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     const controller = new AbortController();
     await expect(
       coordinator.waitForMutation(
-        request({ workspaceRootDigest: "d".repeat(64) }),
+        request({ workspaceRootDigest: editorAgentWorkspaceRootDigest("/foreign-1") }),
         controller.signal,
       ),
     ).resolves.toBe("failed");
@@ -298,11 +316,16 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     };
 
     expect(coordinator.register(contentFreeRegistration)).toBe(true);
-    expect(coordinator.lease.matches({ ...request(), sessionId: "foreign-session" })).toBe(false);
+    expect(
+      coordinator.lease.matches({ ...request(), sessionId: editSessionId("foreign-session") }),
+    ).toBe(false);
     expect(
       coordinator.register({
         ...registration(),
-        workspaceId: projectRuntimeAuthorityValue("workspace", "other-workspace"),
+        workspaceId: projectRuntimeAuthorityValue(
+          "workspace",
+          privateWorkspaceId("other-workspace"),
+        ),
       }),
     ).toBe(false);
     expect(coordinator.lease.matches(request())).toBe(true);
@@ -319,9 +342,11 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
         request({ authorityRef: { runId: RUN_ID, envelopeDigest: ROOT_DIGEST } }),
       ),
     ).toBe(false);
-    expect(coordinator.lease.matches(request({ workspaceRootDigest: ENVELOPE_DIGEST }))).toBe(
-      false,
-    );
+    expect(
+      coordinator.lease.matches(
+        request({ workspaceRootDigest: editorAgentWorkspaceRootDigest("/foreign-2") }),
+      ),
+    ).toBe(false);
 
     const idle = coordinator.waitForIdle(new AbortController().signal);
     expect(coordinator.lease.claim(request())).toBe(true);

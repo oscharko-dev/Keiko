@@ -1,3 +1,11 @@
+import type {
+  PrivateWorkspaceId,
+  ProjectedWorkspaceId,
+  ProjectedWorkspace,
+  WorkspaceRootPath,
+} from "./runtimeIdentifiers.js";
+export type { PrivateWorkspaceId, ProjectedWorkspaceId } from "./runtimeIdentifiers.js";
+export { isProjectedWorkspaceId } from "./runtimeIdentifiers.js";
 import { createHash } from "node:crypto";
 import { editorAgentWorkspaceRootDigest } from "../editor/agentAuthorityRegistry.js";
 
@@ -12,15 +20,6 @@ const PREFIX: Readonly<Record<RuntimeAuthorityProjectionDomain, string>> = {
   branch: "branch",
   profile: "profile",
 };
-
-declare const workspaceForm: unique symbol;
-/** Only the private form can select a workspace from the server ledger. */
-export type PrivateWorkspaceId = string & { readonly [workspaceForm]?: "private" };
-export type ProjectedWorkspaceId = string & { readonly [workspaceForm]: "authority" };
-
-export function isProjectedWorkspaceId(value: string): value is ProjectedWorkspaceId {
-  return /^workspace-(?:0|[1-9][0-9]{0,77})$/u.test(value);
-}
 
 /** Produces the only evidence-safe representation of a server-private authority value. */
 export function projectRuntimeAuthorityValue(
@@ -46,8 +45,8 @@ export function projectRuntimeWorkspace({
   workspaceRoot,
 }: {
   readonly workspaceId: PrivateWorkspaceId;
-  readonly workspaceRoot: string;
-}): { readonly workspaceId: ProjectedWorkspaceId; readonly workspaceRootDigest: string } {
+  readonly workspaceRoot: WorkspaceRootPath;
+}): ProjectedWorkspace {
   return {
     workspaceId: projectRuntimeAuthorityValue("workspace", workspaceId),
     workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),

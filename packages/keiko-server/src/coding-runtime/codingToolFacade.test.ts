@@ -1,3 +1,5 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
+import { projectRuntimeWorkspace } from "./runtimeAuthorityProjection.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
 import {
@@ -3621,8 +3623,10 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
         binding: {
           runId: "run-1",
           envelopeDigest: "e".repeat(64),
-          workspaceId: "workspace-1",
-          workspaceRootDigest: "f".repeat(64),
+          ...projectRuntimeWorkspace({
+            workspaceId: privateWorkspaceId("workspace-1"),
+            workspaceRoot: "fixture-root",
+          }),
           expiresAt: "2030-01-01T00:00:00.000Z",
         },
       }));
@@ -3770,9 +3774,11 @@ it("observes a claimed edit once while real in-flight duplicates and replay neve
     ok: true,
     binding: {
       runId: "run-1",
-      workspaceId: "workspace",
       envelopeDigest: "a".repeat(64),
-      workspaceRootDigest: "b".repeat(64),
+      ...projectRuntimeWorkspace({
+        workspaceId: privateWorkspaceId("workspace"),
+        workspaceRoot: "fixture-root",
+      }),
       expiresAt: "2030-01-01T00:00:00.000Z",
     },
     mutationGuard: { check: () => true },
@@ -3917,8 +3923,10 @@ describe("a governed handler that throws", () => {
       binding: {
         runId: "run-1",
         envelopeDigest: "e".repeat(64),
-        workspaceId: "workspace-1",
-        workspaceRootDigest: "f".repeat(64),
+        ...projectRuntimeWorkspace({
+          workspaceId: privateWorkspaceId("workspace-1"),
+          workspaceRoot: "fixture-root",
+        }),
         expiresAt: "2030-01-01T00:00:00.000Z",
       },
     }));

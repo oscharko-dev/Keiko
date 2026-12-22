@@ -1,3 +1,11 @@
+import {
+  editSessionId,
+  editRunId,
+  type EditSessionId,
+  type EditRunId,
+  type WorkspaceRootDigest,
+  type WorkspaceRootPath,
+} from "./runtimeIdentifiers.js";
 import type {
   EditorAgentAction,
   EditorAgentGovernedAuthorityReference,
@@ -17,10 +25,11 @@ interface EditActionKey {
 }
 
 export interface EditIdentity extends EditActionKey {
+  readonly sessionId: EditSessionId;
   readonly authorityRef: EditorAgentGovernedAuthorityReference;
-  readonly runId: string;
+  readonly runId: EditRunId;
   readonly envelopeDigest: string;
-  readonly workspaceRootDigest: string;
+  readonly workspaceRootDigest: WorkspaceRootDigest;
   readonly workspaceId?: ProjectedWorkspaceId | undefined;
 }
 
@@ -28,31 +37,34 @@ export interface RegisteredEditIdentity extends EditIdentity {
   readonly workspaceId: ProjectedWorkspaceId;
 }
 
-export function runtimeEditSession(runId: string): string {
-  return "runtime-" + runId;
+export function runtimeEditSession(runId: Parameters<typeof editRunId>[0]): EditSessionId {
+  return editSessionId("runtime-" + runId);
 }
 
+/** Bind even a browser decision to the exact projection in the original registration. */
 export function matchesEditWorkspace(
   id: PrivateWorkspaceId,
-  projected: ProjectedWorkspaceId | undefined,
+  request: EditIdentity,
+  lease: { readonly matches: (identity: RegisteredEditIdentity) => boolean } | undefined,
 ): boolean {
-  // A browser decision does not supply a workspace. Only its original registration can do that.
-  return projected === undefined || projected === projectRuntimeAuthorityValue("workspace", id);
+  const workspaceId = projectRuntimeAuthorityValue("workspace", id);
+  if (request.workspaceId !== undefined && request.workspaceId !== workspaceId) return false;
+  return lease?.matches({ ...request, workspaceId }) === true;
 }
 
 function editKey(
   action: EditActionKey,
   authorityRef: EditorAgentGovernedAuthorityReference,
-  workspaceRootDigest: string,
+  workspaceRootDigest: WorkspaceRootDigest,
 ): EditIdentity {
   const { actionId, idempotencyKey, sessionId } = action;
   const { runId, envelopeDigest } = authorityRef;
   return {
     actionId,
     idempotencyKey,
-    sessionId,
+    sessionId: editSessionId(sessionId),
     authorityRef: { runId, envelopeDigest },
-    runId,
+    runId: editRunId(runId),
     envelopeDigest,
     workspaceRootDigest,
   };
@@ -63,7 +75,7 @@ export function runtimeEditIdentity(
   action: EditActionKey,
   binding: EditorAgentGovernedAuthorityReference & {
     readonly workspaceId: ProjectedWorkspaceId;
-    readonly workspaceRootDigest: string;
+    readonly workspaceRootDigest: WorkspaceRootDigest;
   },
 ): RegisteredEditIdentity {
   const { workspaceId, workspaceRootDigest } = binding;
@@ -76,7 +88,7 @@ export function runtimeEditIdentity(
 export function reviewedEditIdentity(
   action: EditActionKey,
   authorityRef: EditorAgentGovernedAuthorityReference,
-  root: string,
+  root: WorkspaceRootPath,
 ): EditIdentity {
   return editKey(action, authorityRef, editorAgentWorkspaceRootDigest(root));
 }
@@ -106,7 +118,7 @@ export function matchesEditIdentity(
 export function matchesServerEdit(
   action: EditorAgentAction,
   request: EditIdentity,
-  root: string,
+  root: WorkspaceRootPath,
 ): boolean {
   if (
     !action.authorityRef ||

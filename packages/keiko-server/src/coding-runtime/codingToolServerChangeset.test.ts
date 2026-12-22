@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { runNativeWorkspaceWrite } from "./nativeWriteGate.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { DatabaseSync } from "node:sqlite";
@@ -180,7 +181,10 @@ function portFixture(options: FixtureOptions = {}): PortFixture {
   const binding = {
     runId: RUN_ID,
     envelopeDigest: ENVELOPE_DIGEST,
-    workspaceId: projectRuntimeAuthorityValue("workspace", "ws_0123456789abcdef01234567"),
+    workspaceId: projectRuntimeAuthorityValue(
+      "workspace",
+      privateWorkspaceId("ws_0123456789abcdef01234567"),
+    ),
     workspaceRootDigest: editorAgentWorkspaceRootDigest(fixture.root),
     expiresAt: "2099-01-01T00:00:00.000Z",
   };
@@ -1373,9 +1377,12 @@ function rewriteIdentity(
   const overrides = {
     authority: { authorityRef: { ...leaseRequest.authorityRef, runId: "another-run" } },
     workspace: {
-      workspaceId: projectRuntimeAuthorityValue("workspace", "ws_ffffffffffffffffffffffff"),
+      workspaceId: projectRuntimeAuthorityValue(
+        "workspace",
+        privateWorkspaceId("ws_ffffffffffffffffffffffff"),
+      ),
     },
-    root: { workspaceRootDigest: "c".repeat(64) },
+    root: { workspaceRootDigest: editorAgentWorkspaceRootDigest("other-root") },
     action: { actionId: "another-action" },
     idempotency: { idempotencyKey: "another-key" },
   };

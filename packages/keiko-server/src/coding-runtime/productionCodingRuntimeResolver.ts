@@ -1,3 +1,4 @@
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   checkoutReservation,
   type ProductionCheckoutMutationGuard,
@@ -2568,8 +2569,7 @@ export function createProductionAcceptedInitializationAuthority(
   const binding = Object.freeze({
     runId: projection.runId,
     envelopeDigest: projection.envelopeDigest,
-    workspaceId: first.envelope.binding.workspaceId,
-    workspaceRootDigest: first.envelope.binding.workspaceRootDigest,
+    ...projectedWorkspace(first.envelope.binding),
     expiresAt: first.envelope.authority.expiresAt,
   });
   const deadlineAtMs = Math.min(

@@ -1,3 +1,7 @@
+import type {
+  WorkspaceRootPath,
+  WorkspaceRootDigest,
+} from "../coding-runtime/runtimeIdentifiers.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type {
@@ -115,8 +119,10 @@ type RuntimeRecordResolution =
   | { readonly ok: true; readonly record: AuthorityRecord }
   | { readonly ok: false; readonly reason: CodingWorkbenchRuntimeFailureCode };
 
-export function editorAgentWorkspaceRootDigest(workspaceRoot: string): string {
-  return createHash("sha256").update(workspaceRoot, "utf8").digest("hex");
+export function editorAgentWorkspaceRootDigest(
+  workspaceRoot: WorkspaceRootPath,
+): WorkspaceRootDigest {
+  return createHash("sha256").update(workspaceRoot, "utf8").digest("hex") as WorkspaceRootDigest;
 }
 
 export function editorAgentAuthorityEnvelopeDigest(

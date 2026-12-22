@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "../coding-runtime/runtimeIdentifiers.js";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { editorAgentWorkspaceRootDigest } from "../editor/agentAuthorityRegistry.js";
 import { runtimeEditIdentity } from "../coding-runtime/runtimeEditIdentity.js";
@@ -17,7 +18,7 @@ import { createCanonicalCatalogFacadeBridge } from "./catalogToolFacadeBridge.js
 const binding = {
   runId: "run-queued-edit",
   envelopeDigest: "a".repeat(64),
-  workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-1"),
+  workspaceId: projectRuntimeAuthorityValue("workspace", privateWorkspaceId("workspace-1")),
   workspaceRootDigest: editorAgentWorkspaceRootDigest("/workspace"),
   expiresAt: "2099-01-01T00:00:00.000Z",
 };

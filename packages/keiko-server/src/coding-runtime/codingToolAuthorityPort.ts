@@ -1,3 +1,4 @@
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import type { ToolAuthorityAvailability } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import { createHash } from "node:crypto";
@@ -584,8 +585,7 @@ function producerBinding(
   return {
     runId: context.runId,
     envelopeDigest: context.envelopeDigest,
-    workspaceId: context.liveFacts.binding.workspaceId,
-    workspaceRootDigest: context.liveFacts.binding.workspaceRootDigest,
+    ...projectedWorkspace(context.liveFacts.binding),
     expiresAt: context.authorityExpiresAt,
   };
 }

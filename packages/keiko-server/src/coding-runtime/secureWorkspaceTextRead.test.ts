@@ -1,3 +1,5 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
+import { projectRuntimeWorkspace } from "./runtimeAuthorityProjection.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -928,8 +930,10 @@ describe("pinned rich secure text read", () => {
     const binding = {
       runId: "run-rich-decoder-refusal",
       envelopeDigest: "a".repeat(64),
-      workspaceId: "workspace-rich-decoder-refusal",
-      workspaceRootDigest: "b".repeat(64),
+      ...projectRuntimeWorkspace({
+        workspaceId: privateWorkspaceId("workspace-rich-decoder-refusal"),
+        workspaceRoot: "fixture-root",
+      }),
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     };
     const events: ServerLogEvent[] = [];
@@ -1096,8 +1100,10 @@ describe.skipIf(!RUN_NATIVE_HELPER)(
         const binding = {
           runId: "run-bom-snapshot",
           envelopeDigest: "a".repeat(64),
-          workspaceId: "workspace-bom-snapshot",
-          workspaceRootDigest: "b".repeat(64),
+          ...projectRuntimeWorkspace({
+            workspaceId: privateWorkspaceId("workspace-bom-snapshot"),
+            workspaceRoot: "fixture-root",
+          }),
           expiresAt: new Date(Date.now() + 60_000).toISOString(),
         };
         const events: ServerLogEvent[] = [];

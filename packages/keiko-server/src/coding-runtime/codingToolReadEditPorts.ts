@@ -1,3 +1,9 @@
+import {
+  isWorkspaceRootDigest,
+  type ProjectedWorkspaceId,
+  type WorkspaceRootDigest,
+  type WorkspaceRootPath,
+} from "./runtimeIdentifiers.js";
 import { editCause } from "../editor/runtimeChangesetDenialEvidence.js";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { runtimeEditIdentity } from "./runtimeEditIdentity.js";
@@ -249,9 +255,9 @@ interface EditorActionContext {
   readonly sessionId: string;
   readonly authorityRef: EditorAgentGovernedAuthorityReference;
   readonly origin: "agent";
-  readonly workspaceRoot?: string | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly workspaceRootDigest?: string | undefined;
+  readonly workspaceRoot?: WorkspaceRootPath | undefined;
+  readonly workspaceId?: ProjectedWorkspaceId | undefined;
+  readonly workspaceRootDigest?: WorkspaceRootDigest | undefined;
   readonly expiresAt?: string | undefined;
 }
 
@@ -2260,7 +2266,7 @@ function registerMutationLease(
   if (binding === undefined) return undefined;
   const coordinator = deps.mutationLeaseCoordinator;
   if (!coordinator || !isProjectedWorkspaceId(binding.workspaceId)) return undefined;
-  const request = runtimeEditIdentity(action, { ...binding, workspaceId: binding.workspaceId });
+  const request = runtimeEditIdentity(action, binding);
   const registered = coordinator.register({
     ...request,
     requiresReview,
@@ -2335,7 +2341,7 @@ function editorContextMatches(
 
 function bindingMatches(
   left: RuntimeProducerBinding,
-  right: { readonly [K in keyof RuntimeProducerBinding]?: string | undefined },
+  right: { readonly [K in keyof RuntimeProducerBinding]?: RuntimeProducerBinding[K] | undefined },
 ): boolean {
   return (
     left.runId === right.runId &&
@@ -2392,8 +2398,8 @@ function isRuntimeProducerBinding(value: unknown): value is RuntimeProducerBindi
   return (
     nonEmpty(record.runId) &&
     digest(record.envelopeDigest) &&
-    nonEmpty(record.workspaceId) &&
-    digest(record.workspaceRootDigest) &&
+    isProjectedWorkspaceId(record.workspaceId) &&
+    isWorkspaceRootDigest(record.workspaceRootDigest) &&
     typeof record.expiresAt === "string" &&
     Number.isFinite(Date.parse(record.expiresAt))
   );

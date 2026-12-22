@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
 import type { VerificationCommandPreview } from "../editor/verificationRunner.js";
@@ -179,7 +180,7 @@ const FACTS: CodingWorkbenchRuntimeAuthorityFacts = {
     taskId: "task-1",
     projectId: "project-1",
     projectDigest: DIGEST,
-    workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-1"),
+    workspaceId: projectRuntimeAuthorityValue("workspace", privateWorkspaceId("workspace-1")),
     workspaceRootDigest: DIGEST,
     branchRef: "issue-2376",
     branchHeadDigest: DIGEST,

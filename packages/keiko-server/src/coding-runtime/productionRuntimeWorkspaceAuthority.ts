@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import {
   isVerifiedCommitResult,
   type VerifiedCommitResult,
@@ -229,7 +230,7 @@ function contextFromActive(
     taskId: instance.taskId,
     projectId: instance.repositoryId,
     projectDigest: digest(instance.repositoryRoot),
-    workspaceId: instance.workspaceId,
+    workspaceId: privateWorkspaceId(instance.workspaceId),
     workspaceRoot: request.workspaceRoot,
     ...(isFolderWorkspace(instance) ? { workspaceKind: "folder" as const } : {}),
     branchRef: branch,

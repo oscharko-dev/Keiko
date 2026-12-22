@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
 import { decimalFileTime } from "./windowsProcessTable.js";
 // Durable, content-free lifecycle ledger for coding runtimes (issue #2256).
@@ -1144,7 +1145,7 @@ function admissionFromRow(
   const selection = startSelectionFromRow(row.start_selection);
   const identities = admittedIdentitiesFromRow(row.admitted_identities);
   return {
-    ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
+    ...(row.workspace_id === null ? {} : { workspaceId: privateWorkspaceId(row.workspace_id) }),
     ...selection,
     ...(row.allowed_mode === null ? {} : { allowedMode: row.allowed_mode }),
     ...admittedIdentitiesFields(identities),

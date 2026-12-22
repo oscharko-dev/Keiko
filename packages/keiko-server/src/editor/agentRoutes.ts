@@ -2208,9 +2208,10 @@ function boundRuntimeChangesetWorkspace(
   const lifecycle = deps.workspaceLifecycle;
   if (snapshot?.runId !== runId || snapshot.workspaceId === undefined || !lifecycle)
     return undefined;
-  // A direct runtime lease carries the projected identity. The browser review
-  // lease omits it. Only the original run snapshot may select a private key.
-  if (!matchesEditWorkspace(snapshot.workspaceId, request.workspaceId)) return undefined;
+  // Only the run snapshot can select a private key. Its projection must still match
+  // the original lease, including when a browser supplies only a review decision.
+  if (!matchesEditWorkspace(snapshot.workspaceId, request, deps.runtimeMutationLease))
+    return undefined;
   const workspace = boundSnapshotWorkspace(snapshot, lifecycle);
   return workspace?.instance.workspaceId === snapshot.workspaceId ? workspace : undefined;
 }

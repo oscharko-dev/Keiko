@@ -1,3 +1,4 @@
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,8 +171,7 @@ function discoveryPort(
     resolveRepositoryReadContext: () => ({
       runId: runtimeContext().runId,
       envelopeDigest: runtimeContext().envelopeDigest,
-      workspaceId: liveFacts.binding.workspaceId,
-      workspaceRootDigest: liveFacts.binding.workspaceRootDigest,
+      ...projectedWorkspace(liveFacts.binding),
       expiresAt: runtimeContext().authorityExpiresAt,
     }),
   }).repositoryDiscover;
@@ -2056,8 +2056,7 @@ describe("CodingToolAuthorityPort", () => {
       const binding = {
         runId: context.runId,
         envelopeDigest: context.envelopeDigest,
-        workspaceId: liveFacts.binding.workspaceId,
-        workspaceRootDigest: liveFacts.binding.workspaceRootDigest,
+        ...projectedWorkspace(liveFacts.binding),
         expiresAt: context.authorityExpiresAt,
       };
       const usages: CodingWorkbenchRuntimeDelegationUsage[] = [];
