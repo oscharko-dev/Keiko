@@ -328,7 +328,7 @@ describe("dev quality workflows", () => {
 
   it("runs full mutation on a daily or explicit bounded lane, never on the PR critical path", () => {
     expect(mutation).not.toContain("pull_request:");
-    expect(mutation).toContain('cron: "17 2 * * *"');
+    expect(mutation).toContain('cron: "37 15 * * *"');
     expect(mutation).toContain("workflow_dispatch:");
     expect(mutation).toContain("name: Full mutation regression");
     expect(mutation).toContain("timeout-minutes: 180");
