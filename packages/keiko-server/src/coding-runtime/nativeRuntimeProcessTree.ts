@@ -1,4 +1,5 @@
 import { Readable, Writable } from "node:stream";
+import { AbortDeadlineRaceError, raceAbortDeadline } from "../abort-race.js";
 
 import {
   MAX_PACKET_BYTES,
@@ -32,6 +33,8 @@ const CONTROL_DRAIN_GRACE_MS = 2_000;
 /** The operating system of the supervisor that answers on the control pipe. */
 export type NativeRuntimeSupervisorPlatform = "win32" | "darwin" | "linux";
 export type MacosProcessGuardUnavailable = "helper-start-failed" | "monitor-unavailable";
+export type WindowsLaunchVerdict =
+  "identified" | "probe-silent-exit" | "probe-mismatch" | "probe-timeout" | "cancelled";
 
 type RefusalWords = Readonly<Record<number, string>>;
 
@@ -148,6 +151,7 @@ export type NativeJobObservation = boolean | "root-only";
 
 /** What the supervisor of a tree reports about it, as it reports it. */
 export interface NativeRuntimeTreeObserver {
+  readonly expectedWindowsLaunchBytes?: number;
   readonly observeJob?: (deadlineAtMs: number) => Promise<NativeJobObservation>;
   readonly reconcileJob?: (remainingMs: number) => Promise<NativeJobCheckResult>;
   readonly launched?: () => void;
@@ -158,6 +162,7 @@ export interface NativeRuntimeTreeObserver {
 }
 
 // A confined Windows launch response carries the sweeps' four counts; every other launch is empty.
+const WINDOWS_LAUNCH_REPLY_PREFIX = Buffer.from([75, 82, 83, 49, 1, 0]);
 const LAUNCH_SWEEP_BYTES = 16;
 const REAP_PROOF_BYTES = 8;
 const RESOURCE_REAP_PROOF_BYTES = 12;
@@ -206,6 +211,15 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       this.resolveMacosLaunch = resolve;
     },
   );
+  private windowsUnconfirmed = false;
+  private firstWindowsReply: (
+    verdict: "identified" | "probe-silent-exit" | "probe-mismatch",
+  ) => void = () => undefined;
+  private readonly windowsReply = new Promise<
+    "identified" | "probe-silent-exit" | "probe-mismatch"
+  >((resolve) => {
+    this.firstWindowsReply = resolve;
+  });
   private terminalCode: number | null = null;
   private readonly exitCallbacks = new Set<(code: number | null) => void>();
   private readonly proofWaiters = new Set<(proved: boolean) => void>();
@@ -290,8 +304,45 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     });
   }
 
+  public async awaitWindowsLaunch(
+    deadlineAtMs: number,
+    signal: AbortSignal,
+  ): Promise<WindowsLaunchVerdict> {
+    try {
+      return await raceAbortDeadline(() => this.windowsReply, {
+        signal,
+        deadlineAtMs,
+        nowMs: () => performance.now(),
+      });
+    } catch (error) {
+      if (signal.aborted) return "cancelled";
+      if (!(error instanceof AbortDeadlineRaceError)) throw error;
+      return this.responseBytes.length === 0 ? "probe-timeout" : "probe-mismatch";
+    }
+  }
+
+  public windowsStartupUnconfirmed(): boolean {
+    return this.windowsUnconfirmed;
+  }
+
+  public async closeUnconfirmedWindowsStart(): Promise<boolean> {
+    this.windowsUnconfirmed = true;
+    // EOF gives the verified protocol a chance to end its own job. No signal is sent to the
+    // process handle or its descendants while the process has no bound launch receipt.
+    if (!this.child.controlInput.destroyed) this.child.controlInput.end();
+    if (!this.child.stdin.destroyed) this.child.stdin.end();
+    return (await this.waitForNativeProof(CONTROL_DRAIN_GRACE_MS)) && this.launched;
+  }
+
   public sendControl(kind: 2 | 3): void {
-    if (this.writerFailed || this.ended || this.refusal !== undefined || this.pendingReap) return;
+    if (
+      this.windowsUnconfirmed ||
+      this.writerFailed ||
+      this.ended ||
+      this.refusal !== undefined ||
+      this.pendingReap
+    )
+      return;
     this.lastWriteAt = performance.now();
     writeControlPacket(this.child.controlInput, kind, this.closeWriter);
   }
@@ -417,7 +468,19 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       return;
     }
     this.responseBytes = Buffer.concat([this.responseBytes, chunk]);
+    if (this.hasForeignWindowsStartupPrefix()) {
+      this.failControl();
+      return;
+    }
     this.parseResponses();
+  }
+
+  private hasForeignWindowsStartupPrefix(): boolean {
+    if (this.observer.expectedWindowsLaunchBytes === undefined || this.launched) return false;
+    const length = Math.min(this.responseBytes.length, WINDOWS_LAUNCH_REPLY_PREFIX.length);
+    return !this.responseBytes
+      .subarray(0, length)
+      .equals(WINDOWS_LAUNCH_REPLY_PREFIX.subarray(0, length));
   }
 
   private parseResponses(): void {
@@ -439,6 +502,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     const kind = packet.readUInt16LE(6);
     if (kind === 1 && !this.launched && this.acceptLaunchPacket(packet)) {
       this.launched = true;
+      this.firstWindowsReply("identified");
       this.resolveMacosLaunch(undefined);
       this.observer.launched?.();
       return true;
@@ -446,10 +510,19 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     if (kind === 2 && this.acceptReapPacket(packet.subarray(RESPONSE_HEADER_BYTES))) return true;
     if (kind === 3 && packet.length === RESPONSE_HEADER_BYTES + 2) {
       this.recordRefusal(packet);
-      if (this.responseBytes.length === 0) return true;
+      if (this.responseBytes.length === 0) {
+        this.completeWindowsRefusal();
+        return true;
+      }
     }
     this.failControl();
     return false;
+  }
+
+  private completeWindowsRefusal(): void {
+    this.firstWindowsReply(
+      this.refusal === UNKNOWN_REFUSAL.win32 ? "probe-mismatch" : "identified",
+    );
   }
 
   private acceptReapPacket(payload: Buffer): boolean {
@@ -492,6 +565,8 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   // A launch response is the bare header or, on a confined Windows launch, the header and the
   // sweeps' four counts. Any other length is malformed and ends the tree.
   private acceptLaunchPacket(packet: Buffer): boolean {
+    const expected = this.observer.expectedWindowsLaunchBytes;
+    if (expected !== undefined && packet.length !== RESPONSE_HEADER_BYTES + expected) return false;
     if (packet.length === RESPONSE_HEADER_BYTES) return true;
     if (this.supervisor !== "win32" || packet.length !== RESPONSE_HEADER_BYTES + LAUNCH_SWEEP_BYTES)
       return false;
@@ -526,6 +601,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   private failControl(): void {
+    this.firstWindowsReply("probe-mismatch");
     this.controlFailed = true;
     this.finish(null);
   }
@@ -568,6 +644,9 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       if (this.refusal !== undefined) this.confirmRefusal(this.refusal);
       else this.confirmReap();
     }
+    this.firstWindowsReply(
+      this.responseBytes.length === 0 ? "probe-silent-exit" : "probe-mismatch",
+    );
     this.resolveMacosLaunch(undefined);
     this.resolveProofWaiters(this.proved);
   }

@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
+import { lstatSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { proveWorkspacePathAbsent } from "./secureWorkspaceTextReadAbsence.js";
 import { requireCreatedChild } from "./nativeChildCreation.js";
@@ -11,6 +12,12 @@ import {
   type SecureWorkspaceReadProcessSpawn,
   type SecureWorkspaceTextReadProcessFactory,
 } from "./secureWorkspaceTextReadProcess.js";
+import { encodeSecureWorkspaceReadResponse } from "./secureWorkspaceTextReadProtocol.js";
+import {
+  probeWindowsProgram,
+  type WindowsLaunchProbeOutcome,
+  type WindowsProbeSource,
+} from "./windowsProgramProbe.js";
 import type { PortableSecureWorkspaceReadBinding } from "./secureWorkspaceTextReadPortable.js";
 
 interface NodeSpawnOptions {
@@ -45,6 +52,7 @@ export interface NodeSecureWorkspaceReadProcessFactoryOptions {
   readonly binding: PortableSecureWorkspaceReadBinding;
   readonly safeCwd: string;
   readonly spawn?: SecureWorkspaceReadNodeSpawn | undefined;
+  readonly probeSpawn?: typeof spawnNodeChild;
 }
 
 // Use only the server-bound executable. The portable root contains runtime/,
@@ -75,6 +83,12 @@ export function createNodeSecureWorkspaceReadProcessFactory(
 ): SecureWorkspaceTextReadProcessFactory {
   const spawn = nodeProcessSpawn(options.spawn ?? spawnNodeChild);
   return Object.freeze({
+    ...(options.spawn === undefined || options.probeSpawn !== undefined
+      ? {
+          probeWindowsStart: (artifact: SecureWorkspaceTextReadArtifact, signal: AbortSignal) =>
+            probeReader(options, artifact, signal),
+        }
+      : {}),
     missing: (artifact: SecureWorkspaceTextReadArtifact, signal: AbortSignal | undefined) =>
       missingReader(options.binding, artifact, signal),
     create: (artifact: SecureWorkspaceTextReadArtifact) => {
@@ -93,6 +107,51 @@ export function createNodeSecureWorkspaceReadProcessFactory(
       });
     },
   });
+}
+
+const EMPTY_REQUEST_REPLY = Buffer.from(
+  encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+);
+
+function readerProbeSource(binding: PortableSecureWorkspaceReadBinding): WindowsProbeSource {
+  const stat = lstatSync(binding.executable, { bigint: true });
+  if (!stat.isFile() || stat.nlink !== 1n || stat.size !== BigInt(binding.helperSizeBytes))
+    throw new Error("secure-workspace-read-probe-binding-changed");
+  const { artifact } = binding;
+  return {
+    path: binding.executable,
+    identity: [
+      artifact.sha256,
+      artifact.sourceCommit,
+      stat.dev,
+      stat.ino,
+      stat.size,
+      stat.ctimeNs,
+    ].join(":"),
+  };
+}
+
+async function probeReader(
+  options: NodeSecureWorkspaceReadProcessFactoryOptions,
+  artifact: SecureWorkspaceTextReadArtifact,
+  signal: AbortSignal,
+): Promise<WindowsLaunchProbeOutcome> {
+  const { binding, safeCwd } = options;
+  if (artifact.target !== "win32-x64" || !sameArtifact(binding.artifact, artifact))
+    return "probe-failed";
+  const source = readerProbeSource(binding);
+  const spawn = options.probeSpawn ?? spawnNodeChild;
+  const verdict = await probeWindowsProgram(
+    {
+      spawn: () => spawn(binding.executable, [], nodeOptions(safeCwd)),
+      expected: [EMPTY_REQUEST_REPLY],
+      closeInput: true,
+      isRefusalCode: (code) => code === "UNKNOWN" || code === "EACCES" || code === "EPERM",
+    },
+    signal,
+    source,
+  );
+  return source.identity === readerProbeSource(binding).identity ? verdict : "probe-failed";
 }
 
 function spawnNodeChild(
@@ -147,7 +206,7 @@ function adaptNodeChild(child: SecureWorkspaceReadNodeChild): SecureWorkspaceRea
   // A helper that dies before reading its request surfaces EPIPE on the stdin stream. Without a
   // listener that asynchronous stream error is an uncaught exception in the server process; the
   // close path settles the read. An input write error alone proves neither failure nor success.
-  // Only a reaped silent exit with clean reply streams can count as a lost reader.
+  // An interrupted request does not change the reader availability decision.
   child.stdin.on("error", () => undefined);
   return Object.freeze({
     stdin: { end: (data: Uint8Array) => child.stdin.end(data) },

@@ -507,6 +507,14 @@ is asynchronous. No retry follows a pending cleanup, incomplete restoration or a
 rename. Each attempt rechecks the original live claim, root, buffers and file contents.
 A Stop interrupts the wait. No approval or authority deadline is extended.
 
+Windows recovery flushes the private reservation before creating a second name. The same
+SQLite transaction claim serializes recovery and publication across Keiko processes. At startup,
+before a later read or write of the target, and after the runtime is reaped, cleanup attempts only
+the recorded temporary name with its proved identity. The run-end pass is scheduled for its own
+workspace without holding the Stop response. It leaves locked or unproved names for a later
+attempt and reports only counts and failure categories in the Activity Log. If a later read or
+edit cannot proceed, its authenticated Workbench presentation names the pending temporary file.
+
 An incomplete rollback requires review after the first occurrence. The editor sends the same
 typed outcome through a reviewed mutation lease as on a direct write. The run invalidates its
 check evidence and stops with `edits-blocked`. A subsequent success cannot reset this condition.

@@ -2196,6 +2196,28 @@ describe("CodingToolFacade", () => {
     },
   );
 
+  it("names a pending Windows cleanup file only in authenticated Workbench presentation", async () => {
+    const ports = facade();
+    const name = ".keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp";
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_WRITE_NOT_APPLIED",
+        affectedRelativePath: name,
+      }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(result).toHaveProperty("guidance", expect.stringContaining("temporary file"));
+    expect(codingToolEditPresentation(result)).toMatchObject({
+      refusalReason: "EDIT_WRITE_NOT_APPLIED",
+      affectedRelativePath: name,
+    });
+    expect(JSON.stringify(result)).not.toContain(name);
+  });
+
   it("keeps a legacy mutation failure out of new edit answers", async () => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() =>

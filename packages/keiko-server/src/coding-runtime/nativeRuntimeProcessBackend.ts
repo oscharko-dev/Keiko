@@ -1,4 +1,5 @@
 import {
+  WINDOWS_PROGRAM_START_MS,
   windowsCreationUnavailable,
   windowsHostResourcesExhausted,
 } from "@oscharko-dev/keiko-security";
@@ -87,6 +88,7 @@ import {
   type NativeJobCheckResult,
   type NativeJobObservation,
   type NativeRuntimeHelperProcess,
+  type WindowsLaunchVerdict,
   type MacosProcessGuardUnavailable,
 } from "./nativeRuntimeProcessTree.js";
 import {
@@ -279,8 +281,10 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     prepared: PreparedNativeHelper,
     admission: RuntimeSpawnAdmission,
   ): Promise<RuntimeProcessTree> {
+    const deadlineAtMs = performance.now() + WINDOWS_PROGRAM_START_MS;
+    let tree: RuntimeProcessTree;
     try {
-      return this.spawnConfined(request, sandbox, prepared);
+      tree = this.spawnConfined(request, sandbox, prepared);
     } catch (error) {
       if (!(error instanceof HelperNotCreated)) throw error;
       const failure = await error.creationError;
@@ -288,6 +292,34 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       if (prepared.copy !== undefined) rememberWindowsHelperCreationRefusal(prepared.copy.source);
       return this.unguardedFallback(request, "spawn-refused", admission);
     }
+    // Existing injected protocol fixtures drive the tree directly. The real Node spawn
+    // path must identify the actual helper, independently of the harmless probe.
+    if (this.options.spawnHelper !== spawnNativeHelper) return tree;
+    return this.confirmProbedWindowsTree(
+      request,
+      prepared,
+      admission,
+      nativeTree(tree),
+      deadlineAtMs,
+    );
+  }
+
+  private async confirmProbedWindowsTree(
+    request: RuntimeSupervisorLaunchRequest,
+    prepared: PreparedNativeHelper,
+    admission: RuntimeSpawnAdmission,
+    native: NativeRuntimeTree,
+    deadlineAtMs: number,
+  ): Promise<RuntimeProcessTree> {
+    const verdict = await native.awaitWindowsLaunch(deadlineAtMs, admission.signal);
+    if (verdict === "identified") return native;
+    const reaped = await native.closeUnconfirmedWindowsStart();
+    if (verdict === "cancelled" || admission.signal.aborted) return native;
+    recordWindowsStartupRefusal(this.options.activityLog, request.runId, verdict);
+    if (!reaped) return native;
+    if (prepared.copy !== undefined)
+      rememberWindowsHelperCreationRefusal(prepared.copy.source, verdict);
+    return this.unguardedFallback(request, verdict, admission);
   }
 
   // #4931 (ADR-0043 D21): application control that blocks the supervisor copy must not block the
@@ -549,14 +581,14 @@ function spawnWindowsGateway(
     prepared,
   );
   const { recoveryHandle, runId } = request;
-  const observation = new WindowsJobObservation(
-    child,
-    options.unguardedProcessHost ?? windowsUnguardedProcessHost(false, { runId }),
-    { runId },
-  );
+  const host = options.unguardedProcessHost ?? windowsUnguardedProcessHost(false, { runId });
+  const observation = new WindowsJobObservation(child, host, { runId });
   const tree = new NativeRuntimeTree(recoveryHandle, child, "win32", {
+    ...(options.spawnHelper === spawnNativeHelper ? { expectedWindowsLaunchBytes: 16 } : {}),
     launched: (): void => {
       observation.launched();
+      if (options.spawnHelper === spawnNativeHelper)
+        recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, grants);
     },
     observeJob: (deadlineAtMs): Promise<NativeJobObservation> =>
       checkObservedJob(options, runId, observation, deadlineAtMs),
@@ -571,8 +603,31 @@ function spawnWindowsGateway(
     },
   });
   child.controlInput.write(packet);
-  recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
+  if (options.spawnHelper !== spawnNativeHelper)
+    recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
   return tree;
+}
+
+function recordWindowsStartupRefusal(
+  sink: ServerLogSink,
+  runId: string,
+  reason: Exclude<WindowsLaunchVerdict, "identified" | "cancelled">,
+): void {
+  try {
+    sink.write(
+      activityLogEvent(
+        RUNTIME_CONFINEMENT_FAILED_OPERATION,
+        { level: "warn", errorKind: "unavailable", correlationId: runId },
+        { launchPhase: "supervisor-start-proof", windowsStartupReason: reason },
+      ),
+    );
+  } catch (error) {
+    reportServerLogFailure(error, {
+      op: RUNTIME_CONFINEMENT_FAILED_OPERATION.op,
+      correlationId: runId,
+      loss: "event-dropped",
+    });
+  }
 }
 
 function observeControlFailure(

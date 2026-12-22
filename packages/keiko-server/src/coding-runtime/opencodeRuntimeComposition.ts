@@ -144,6 +144,7 @@ import type {
 } from "./codingToolFacadePorts.js";
 import {
   codingToolEditPresentation,
+  codingToolReadCleanupPresentation,
   codingToolGitPresentation,
   codingToolGitProposalPresentation,
   codingToolHumanDecisionPresentation,
@@ -643,6 +644,7 @@ export type McpOAuthIssuerPort = (
 ) => Promise<McpOAuthIssuerValidation>;
 
 export interface OpenCodeRuntimeCompositionInput {
+  readonly scheduleWorkspacePatchCleanup?: ((root: string, runId: string) => void) | undefined;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   /**
    * The user's real home that a native run's sanitized build settings (`~/.m2/settings.xml`,
@@ -2578,16 +2580,26 @@ async function disposeRun(
     if (!currentDisposal(runs, run, signal)) return false;
     await run.runtimeAdapter?.close();
     if (!currentDisposal(runs, run, signal)) return false;
-    releaseNativeToolWrites(run);
-    keepMcpCredentials(input, run);
-    retainOnDispose(input, run, settlement);
-    rmSync(run.runRoot, { recursive: true, force: true });
-    runs.delete(runId);
+    finalizeComposedRun(input, runs, run, settlement);
     return true;
   } catch (error) {
     recordCompositionDisposalFailure(input.diagnostics, runId, "run-dispose", error);
     return false;
   }
+}
+
+function finalizeComposedRun(
+  input: OpenCodeRuntimeCompositionInput,
+  runs: Map<string, PreparedRun>,
+  run: PreparedRun,
+  settlement?: OpenCodeLifecycleSettlement,
+): void {
+  releaseNativeToolWrites(run);
+  keepMcpCredentials(input, run);
+  retainOnDispose(input, run, settlement);
+  rmSync(run.runRoot, { recursive: true, force: true });
+  runs.delete(run.runId);
+  input.scheduleWorkspacePatchCleanup?.(run.workspaceRoot, run.runId);
 }
 
 // The reaped runtime's MCP credentials are kept and removed before its database is retained.
@@ -7190,6 +7202,7 @@ function bridgeServicePresentation(
       ? {}
       : {
           ...governedToolPresentation(service.request, result),
+          ...codingToolReadCleanupPresentation(result),
           ...codingToolHumanDecisionPresentation(result),
         };
   return Object.freeze({

@@ -1,3 +1,4 @@
+import { WORKSPACE_READ_CLEANUP_PENDING } from "./codingToolGovernedDelegate.js";
 import {
   isWorkspaceRootDigest,
   type ProjectedWorkspaceId,
@@ -739,7 +740,11 @@ async function executeRead(
   mutationGuard: CodingToolMutationGuard,
 ): Promise<
   | { readonly status: "completed"; readonly read: CodingToolReadResult }
-  | { readonly status: "failed"; readonly reasonCode?: string }
+  | {
+      readonly status: "failed";
+      readonly reasonCode?: string;
+      readonly affectedRelativePath?: string;
+    }
 > {
   const read = await governedWorkspaceRead(
     deps,
@@ -748,7 +753,15 @@ async function executeRead(
     mutationGuard,
     "tool-result",
   );
-  if (!read.ok) return readRefusal(read.reason);
+  if (!read.ok) {
+    return read.pendingCleanup === undefined
+      ? readRefusal(read.reason)
+      : {
+          status: "failed",
+          reasonCode: WORKSPACE_READ_CLEANUP_PENDING,
+          affectedRelativePath: read.pendingCleanup,
+        };
+  }
   return completedRead(deps, read.binding, request, read.text);
 }
 

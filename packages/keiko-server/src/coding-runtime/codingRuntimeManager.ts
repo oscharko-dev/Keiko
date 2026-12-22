@@ -1473,6 +1473,8 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
     const active = createActiveRuntime(request, launched.tree, this.deps, lifecycleAdapter);
     this.active = active;
+    if (launched.tree.windowsStartupUnconfirmed?.() === true)
+      return this.failCodexStart(request, active, "start-timeout");
     const startupPaths =
       launched.sandboxAttestation.platform === "win32" ? windowsStartupPaths(launch) : undefined;
     this.attachRuntime(active, startupPaths);

@@ -1,4 +1,9 @@
-import { raceAbort } from "../abort-race.js";
+import {
+  probeWindowsProgram,
+  rememberWindowsProgramRefusal,
+  type WindowsLaunchProbeOutcome,
+  type WindowsProbeSource,
+} from "./windowsProgramProbe.js";
 import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
 import type { HelperUnavailable } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
@@ -17,11 +22,6 @@ import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
-  detachUnconfirmedWindowsProgram,
-  waitForWindowsProgramStart,
-  WINDOWS_PROGRAM_START_MS,
-  windowsHostResourcesExhausted,
-  windowsCreationUnavailable,
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
@@ -42,17 +42,9 @@ export { parseProcessTable, type UnguardedProcessEntry } from "./windowsProcessT
 export const PROCESS_GUARD_UNAVAILABLE = "process-guard-unavailable";
 export type RuntimeTreeIsolation = typeof PROCESS_GUARD_UNAVAILABLE;
 
-export type HelperLaunchProbeOutcome =
-  | "started"
-  | "spawn-refused"
-  | "probe-failed"
-  | "probe-timeout"
-  | "probe-mismatch"
-  | "probe-silent-exit";
-export interface HelperProbeSource {
-  readonly path: string;
-  readonly identity: string;
-}
+export type HelperLaunchProbeOutcome = WindowsLaunchProbeOutcome;
+export type HelperProbeSource = WindowsProbeSource;
+export { rememberWindowsProgramRefusal as rememberWindowsHelperCreationRefusal };
 
 export type HelperLaunchProbe = (
   helperPath: string,
@@ -69,39 +61,12 @@ const ROOT_EXIT_GRACE_MS = 5_000;
 // Bound only the extra observation on escalation, within the existing force window.
 const FORCE_OBSERVATION_MS = 1_000;
 
-// Key only installed files, never temporary copies or workspace input. An old copy can finish
-// preparation after a newer version has already been checked, so retain both verdicts.
-const helperProbes = new Map<string, Promise<HelperLaunchProbeOutcome>>();
-
-function helperProbeKey(source: HelperProbeSource): string {
-  return JSON.stringify([source.path, source.identity]);
-}
-
-export function rememberWindowsHelperCreationRefusal(source: HelperProbeSource): void {
-  helperProbes.set(helperProbeKey(source), Promise.resolve("spawn-refused"));
-}
-
-export const probeWindowsHelperLaunch: HelperLaunchProbe = async (helperPath, signal, source) => {
-  signal.throwIfAborted();
-  if (source === undefined) return probeHelperOnce(helperPath, signal).catch(unwrapProbeFailure);
-  const key = helperProbeKey(source);
-  const cached = helperProbes.get(key);
-  if (cached !== undefined) return raceAbort(cached, signal).catch(unwrapProbeFailure);
-  // A shared probe has a bounded lifetime of its own. Stopping either caller must not cancel
-  // the other or erase an attempt that already opened a process.
-  const outcome = probeHelperOnce(helperPath, new AbortController().signal);
-  helperProbes.set(key, outcome);
-  void outcome.catch((error: unknown) => {
-    // Only positively identified resource pressure before process creation admits another probe.
-    if (error instanceof ProbeResourceUnavailable && helperProbes.get(key) === outcome)
-      helperProbes.delete(key);
-  });
-  return raceAbort(outcome, signal).catch(unwrapProbeFailure);
-};
-
-function unwrapProbeFailure(error: unknown): never {
-  throw error instanceof ProbeResourceUnavailable ? error.cause : error;
-}
+export const probeWindowsHelperLaunch: HelperLaunchProbe = (path, signal, source) =>
+  probeWindowsProgram(
+    { spawn: () => spawnProbe(path), expected: HELPER_PROBE_REPLIES },
+    signal,
+    source,
+  );
 
 function spawnProbe(helperPath: string): ChildProcessWithoutNullStreams {
   const child = spawn(helperPath, ["--probe-stdio-owner"], {
@@ -113,53 +78,6 @@ function spawnProbe(helperPath: string): ChildProcessWithoutNullStreams {
   });
   requireCreatedChild(child);
   return child;
-}
-
-class ProbeResourceUnavailable extends Error {
-  public constructor(cause: unknown) {
-    super("windows-program-probe-resource-unavailable", { cause });
-  }
-}
-
-async function probeHelperOnce(
-  helperPath: string,
-  signal: AbortSignal,
-): Promise<HelperLaunchProbeOutcome> {
-  const deadlineAt = performance.now() + WINDOWS_PROGRAM_START_MS;
-  let child: ChildProcessWithoutNullStreams;
-  try {
-    child = spawnProbe(helperPath);
-  } catch (error) {
-    const cause = error instanceof HelperNotCreated ? await error.creationError : error;
-    if (windowsCreationUnavailable(cause, "no-pid")) return "spawn-refused";
-    if (windowsHostResourcesExhausted(cause)) throw new ProbeResourceUnavailable(cause);
-    throw cause;
-  }
-  const transport = new AbortController();
-  const fail = (error: Error): void => {
-    transport.abort(error);
-  };
-  child.on("error", fail);
-  child.stdin.on("error", fail);
-  child.stderr.on("error", fail);
-  child.stderr.resume();
-  try {
-    const started = await waitForWindowsProgramStart({
-      output: child.stdout,
-      expected: HELPER_PROBE_REPLIES,
-      deadlineAt,
-      signal: AbortSignal.any([signal, transport.signal]),
-    });
-    const outcomes = {
-      ready: "started",
-      "silent-exit": "probe-silent-exit",
-      "silent-timeout": "probe-timeout",
-      unrecognized: "probe-mismatch",
-    } as const;
-    return outcomes[started];
-  } finally {
-    detachUnconfirmedWindowsProgram(child);
-  }
 }
 
 export function isCreationRefusal(

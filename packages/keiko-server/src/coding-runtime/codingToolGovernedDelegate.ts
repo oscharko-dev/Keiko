@@ -1,4 +1,5 @@
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { isWriterStagingName } from "../gitPorcelainStatus.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
@@ -221,6 +222,17 @@ function governedOutcome(
   return { outcome: "completed" };
 }
 
+export const WORKSPACE_READ_CLEANUP_PENDING = "workspace-read-cleanup-pending";
+
+// These exact names are denied to file tools. Only their basename can label a pending cleanup.
+export function patchCleanupPresentationName(name: unknown): string | undefined {
+  return isCodingSafeActivityPresentationPath(name) &&
+    !/[\\/]/u.test(name) &&
+    isWriterStagingName(name)
+    ? name
+    : undefined;
+}
+
 function governedFailureOutcome(
   action: CodingToolActionRequest["action"],
   result: Extract<GovernedCodingToolResult, { readonly status: "failed" }>,
@@ -237,9 +249,14 @@ function governedFailureOutcome(
       };
     if (verification !== undefined) return verification;
   }
-  return action === "edit"
-    ? editFailureOutcome(result)
-    : { outcome: "failed", reasonCode: result.reasonCode };
+  if (action === "edit") return editFailureOutcome(result);
+  const failure = { outcome: "failed", reasonCode: result.reasonCode };
+  return action === "read" && result.reasonCode === WORKSPACE_READ_CLEANUP_PENDING
+    ? {
+        ...failure,
+        affectedRelativePath: patchCleanupPresentationName(result.affectedRelativePath),
+      }
+    : failure;
 }
 
 // The one detail a failed verification carries to the facade, in the order the model needs it: a
@@ -287,9 +304,16 @@ function sharingCause(value: Record<string, unknown>): EditRefusalCause | undefi
     : undefined;
 }
 
+function writeRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  const sharing = sharingCause(value);
+  if (sharing !== undefined || value.reasonCode !== "EDIT_WRITE_NOT_APPLIED") return sharing;
+  const name = patchCleanupPresentationName(value.affectedRelativePath);
+  return name === undefined ? undefined : { affectedRelativePath: name };
+}
+
 /** Both the governed delegate and the facade's staged edit port use the same presentation checks. */
 export function editRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
-  if (value.reasonCode !== "EDIT_PREPARE_FAILED") return sharingCause(value);
+  if (value.reasonCode !== "EDIT_PREPARE_FAILED") return writeRefusalCause(value);
   const prepareCause = EDIT_PREPARE_CAUSES.find((word) => word === value.prepareCause);
   if (prepareCause === undefined) return undefined;
   const readReason = EDIT_READ_REASONS.find((word) => word === value.readReason);

@@ -360,17 +360,23 @@ arguments, and a server-owned safe working directory. An invalid binding or fail
 verification keeps the read closed.
 
 For Coding Workbench only on Windows and macOS, a known missing or policy-refused reader selects
-the workspace package's contained descriptor for text. A creation refusal for a verified reader
-takes the same path only after a second verification.
+the workspace package's contained descriptor for text. On macOS, a creation refusal for a verified
+reader takes the same path after a second verification.
 
-On Windows x64, the Workbench also handles a reader that disappears after discovery. The bound
-executable must be absent under intact directories. A creation error alone does not prove this.
-A reaped abnormal exit without any output or error on the reply streams also permits
-contained text after another integrity check. The request pipe may already have closed
-if the reader exited before reading its input. It
-does not identify the cause of the exit. A reader reply, partial output, invalid protocol,
-failed verification, cancellation or timeout never selects this path. A present reader without
-snapshot support still cannot supply a snapshot.
+On Windows x64, discovery of a missing executable requires the bound file to be absent under
+intact directories. A creation error alone does not prove this. For a present, verified reader,
+a probe closes stdin without sending a frame and expects the fixed empty-request reply. An explicit
+creation refusal, a missing reply or an unrecognized first reply is remembered for that file identity
+and version in this Keiko process. The Workbench uses contained text on that verdict after checking
+the installation again. Resource pressure, an interrupted request, an invalid reply to a file
+request, a verification failure, cancellation or a read deadline cannot select contained text.
+
+The Windows contained read requires the canonical local spelling, a bounded regular file with one
+link, matching descriptor metadata, and the same parent lineage and canonical name after the read.
+The lexical check excludes device, alternate stream and UNC paths. The native canonical name also
+exposes drive mappings that resolve to UNC paths. Node opens by pathname, leaving a gap between the
+checks and the opening for a concurrent filesystem change. Content is released only after the
+descriptor and later path checks agree. The native reader can enforce the boundary while opening.
 
 A Windows verification step can use its attested supervisor without the reader. The npm step
 checks the native layout and attests the supervisor and any selected step Node.js. It never

@@ -121,3 +121,12 @@ export class StepNodePinMismatchError extends VerificationRunnerError {
     this.outcome = outcome;
   }
 }
+
+export class StepNodeStartUnavailableError extends VerificationRunnerError {
+  public constructor() {
+    super(
+      "VERIFICATION_RUNNER_UNAVAILABLE",
+      "Keiko could not confirm the Windows Node.js used for isolated project checks. The check did not start. If Windows blocked Keiko, ask your administrator to allow it, then retry.",
+    );
+  }
+}

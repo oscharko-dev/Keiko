@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeFileServerLogSinks, createActivityLogSink } from "../observability/index.js";
 import type { ResolvedPortableOpenCodeRuntime } from "../coding-runtime/productionOpenCodeBackend.js";
 import { NPM_LANE_RUNTIME_APPROVALS } from "../coding-runtime/npmLaneRuntimeApprovals.js";
@@ -436,6 +436,20 @@ describe("privateStepNode: the run executes its own copy, proven against the pin
     expect(node.stepNode?.executable).toBe(join("/private/run-1", "node.exe"));
     expect(node.stepNode?.directory).toBe("/private/run-1");
     await node.dispose();
+    expect(port.removed).toEqual(["/private/run-1"]);
+  });
+
+  it("disposes an attested copy that never identifies itself before granting it to a step", async () => {
+    const files = new Map([[installed.executable, GOOD]]);
+    const probeStart = vi.fn(() => Promise.resolve("probe-timeout" as const));
+    const port = ports(files, { probeStart });
+    const signal = new AbortController().signal;
+    expect(await privateStepNode(installed, port, signal)).toMatchObject({
+      outcome: "start-unavailable",
+      startReason: "probe-timeout",
+      stepNode: undefined,
+    });
+    expect(probeStart).toHaveBeenCalledOnce();
     expect(port.removed).toEqual(["/private/run-1"]);
   });
 

@@ -88,6 +88,8 @@ export interface RuntimeProcessTree {
   /** Present only for duplex runtimes such as the Codex app-server transport. */
   readonly stdin?: Writable | undefined;
   onTreeExit(callback: (code: number | null) => void): void;
+  /** Retain the tree for recovery until its first Windows supervisor has been accounted for. */
+  windowsStartupUnconfirmed?(): boolean;
   /** After control drain, distinguish the runtime outcome from its supervisor's exit. */
   runtimeExitCode?(observed: number | null): number | null;
   /** A closed reason the backend gave for ending the tree before it ran, when it gave one. */

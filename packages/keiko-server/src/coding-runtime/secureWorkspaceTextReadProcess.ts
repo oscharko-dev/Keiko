@@ -1,4 +1,5 @@
 import { isAbsolute, win32 } from "node:path";
+import type { WindowsLaunchProbeOutcome } from "./windowsProgramProbe.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 import { isCreationRefusal } from "./windowsUnguardedRuntime.js";
 import {
@@ -22,6 +23,11 @@ export interface SecureWorkspaceTextReadProcess {
  * cwd, environment, root or path field; production wiring owns those outside consumers.
  */
 export interface SecureWorkspaceTextReadProcessFactory {
+  /** Secret-free identification of the verified Windows reader before any file request. */
+  probeWindowsStart?(
+    artifact: import("./secureWorkspaceTextReadArtifact.js").SecureWorkspaceTextReadArtifact,
+    signal: AbortSignal,
+  ): Promise<WindowsLaunchProbeOutcome>;
   /** Positive proof of a missing executable, independent of byte and signature verification. */
   missing?(
     artifact: import("./secureWorkspaceTextReadArtifact.js").SecureWorkspaceTextReadArtifact,

@@ -663,6 +663,7 @@ function readFileBytesFromExpectedDescriptor(
 ): DescriptorByteRead {
   const cap = boundedReadCap(maxBytes);
   const fd = openNoFollow(absolutePath);
+  let bytes: Buffer | undefined;
   try {
     const before = fstatSync(fd, { bigint: true });
     assertReadableDescriptor(before, hardLinkPolicy);
@@ -673,7 +674,7 @@ function readFileBytesFromExpectedDescriptor(
       throw new WorkspaceDescriptorReadError("too-large", Number(before.size));
     }
     const expectedBytes = descriptorReadLength(before.size, cap);
-    const bytes = readDescriptorBytes(fd, expectedBytes);
+    bytes = readDescriptorBytes(fd, expectedBytes);
     const after = fstatSync(fd, { bigint: true });
     const pathAfter = lstatSync(absolutePath, { bigint: true, throwIfNoEntry: true });
     assertReadableDescriptor(after, hardLinkPolicy);
@@ -687,6 +688,9 @@ function readFileBytesFromExpectedDescriptor(
     }
     assertLineageAfter?.();
     return { bytes, stat: workspaceStat(after, false) };
+  } catch (error) {
+    bytes?.fill(0);
+    throw error;
   } finally {
     closeSync(fd);
   }
@@ -709,7 +713,7 @@ function readFileUtf8WithinRootSameDescriptor(
     hardLinkPolicy,
     target.stat,
     (): void => {
-      const after = captureDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
+      const after = authorizeDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
       if (!sameDescriptorLineage(lineage, after)) {
         throw new WorkspaceDescriptorReadError("changed");
       }
