@@ -2149,6 +2149,11 @@ function commitFailure(error: unknown, write?: RuntimeWrite): CommitFailure {
   if (write?.rollback === "incomplete")
     return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
   if (error instanceof CommandCancelledError && write) return interruptedWrite(write);
+  if (write?.rollback === "not-written")
+    return [
+      "EDIT_WRITE_NOT_APPLIED",
+      "Keiko changed no files. Check folder access and whether another app has a file open.",
+    ];
   if (error instanceof PatchApplyError) return patchApplyFailure(error, write);
   if (error instanceof PatchValidationError)
     return ["EDIT_VALIDATION_FAILED", "The selected changeset no longer passes patch validation."];
@@ -2157,11 +2162,6 @@ function commitFailure(error: unknown, write?: RuntimeWrite): CommitFailure {
 
 function patchApplyFailure(error: PatchApplyError, write?: RuntimeWrite): CommitFailure {
   if (error.rollbackIncomplete) return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
-  if (write?.rollback === "not-written")
-    return [
-      "EDIT_WRITE_NOT_APPLIED",
-      "Keiko changed no files. Check folder access and whether another app has a file open.",
-    ];
   if (!write || write.rollback === "restored")
     return ["EDIT_WRITE_ROLLED_BACK", WRITE_ROLLED_BACK_MESSAGE];
   return ["EDIT_COMMIT_FAILED", "The changeset could not be applied atomically."];

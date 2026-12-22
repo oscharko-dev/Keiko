@@ -2198,6 +2198,27 @@ describe("CodingToolFacade", () => {
     },
   );
 
+  it("counts a proven sharing lock separately without forwarding its path", async () => {
+    const ports = facade();
+    const outcomes: CodingToolEditOutcome[] = [];
+    const windowsSharingPath = "src/PRIVATE_path.ts";
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_WRITE_NOT_APPLIED",
+        windowsSharingPath,
+      }),
+    );
+    const result = await createCodingToolFacade(ports, {
+      observeEditOutcome: (outcome) => void outcomes.push(outcome),
+    }).execute({ body: requestBody({ action: "edit", changeset }), capability });
+    expect(outcomes).toEqual([
+      { kind: "refused", reasonCode: "EDIT_WRITE_NOT_APPLIED", confirmedSharingLock: true },
+    ]);
+    expect(codingToolEditPresentation(result).affectedRelativePath).toBe(windowsSharingPath);
+    expect(JSON.stringify(result)).not.toContain(windowsSharingPath);
+  });
+
   it("names a pending Windows cleanup file only in authenticated Workbench presentation", async () => {
     const ports = facade();
     const name = ".keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp";

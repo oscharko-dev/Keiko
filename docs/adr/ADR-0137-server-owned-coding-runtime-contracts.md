@@ -496,10 +496,12 @@ both bounds at once is named by the unrepairable one: three refusals the environ
 more than fifteen of any kind.
 
 A write refusal with verified unchanged or fully restored files
-(`EDIT_WRITE_NOT_APPLIED` or `EDIT_WRITE_ROLLED_BACK`) remains visible to the person
-and model. It neither consumes nor clears a refusal streak. A pending cleanup is reported
-separately. The lease preserves the previous mutation outcome, so a refused write alone
-does not fail the turn or erase a previous failure. A later edit requires its own admission.
+(`EDIT_WRITE_NOT_APPLIED` or `EDIT_WRITE_ROLLED_BACK`) remains visible to the person and model.
+A confirmed sharing lock neither consumes nor clears a refusal streak. Other filesystem failures
+count toward the ordinary refusal bound. A fault while preparing a Windows publication records
+that no changes were applied and retains the original diagnostic. A pending cleanup is reported
+separately. The lease preserves the previous mutation outcome and a later edit requires its own
+admission.
 
 For a Windows sharing refusal proved by a same-name probe, Keiko may retry the same edit
 for up to two seconds from the first attempt. Only the wait between synchronous attempts
