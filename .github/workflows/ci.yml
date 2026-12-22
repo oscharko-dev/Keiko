@@ -682,6 +682,52 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
+  # #4931: the Sonar findings of this pull request within minutes. The SonarCloud analysis in
+  # `coverage-sonar` needs the coverage shards, so its findings arrive after about 50 minutes; a run
+  # red only at that step was the most expensive kind of red. This job runs the local SonarJS
+  # analyzer over the changed files and reports findings on new lines. It is a signal and is not part
+  # of the required `ci` result: SonarCloud decides. It does not run the taint, GitHub Actions or
+  # PowerShell rules SonarCloud adds (docs/qa/local-sonar.md).
+  sonar-early:
+    name: Sonar early signal
+    needs: [change-scope, verified-tree]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Restore the npm download cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
+      - run: npm ci --ignore-scripts
+      # The analyzer resolves workspace imports through the built type declarations.
+      - run: npm run build:packages
+      - name: Report Sonar findings on new lines
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          sudo sysctl -w vm.max_map_count=262144
+          ./docker/gates/run-sonar.sh --base "$BASE_SHA" --new-lines 2>&1 | tee "$RUNNER_TEMP/local-sonar.log"
+          status=${PIPESTATUS[0]}
+          if grep -q '^local-sonar: ' "$RUNNER_TEMP/local-sonar.log"; then
+            exit "$status"
+          fi
+          echo "::warning title=Sonar early signal::Not measured, the analyzer did not finish. SonarCloud still decides."
+
   # A change to the SonarJS rule engine (its packages, the quality profile or the gate itself) can
   # turn untouched code into findings, so such a pull request is checked over every source file
   # (#4667). Behind the lint in Core quality it outlasted the bound of that job, so it runs
