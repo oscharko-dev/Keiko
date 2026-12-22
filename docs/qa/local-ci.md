@@ -80,7 +80,8 @@ by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
   measures, so the answer is no.
 - **`X64_ONLY_COMMANDS`**: checks whose verdict depends on the processor, with a command that answers part
   of them elsewhere.
-- **`PULL_REQUEST_TEXT_COMMANDS`**: checks of the pull request's title and text, which do not exist yet.
+- **`PULL_REQUEST_ONLY_COMMANDS`**: checks of what exists only on GitHub once the pull request does: its
+  title and text, and the CI runs recorded for it.
 - **`STAND_INS`**: a repository command that answers part of a step only GitHub can run. Today that is
   the new-code coverage condition in place of the SonarCloud analysis.
 
