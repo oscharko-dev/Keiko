@@ -1,0 +1,280 @@
+// The install inventory behind `keiko doctor` (#3618): which Keiko runs, and which other Keiko
+// installs this computer has in the few places Keiko can know about without searching.
+//
+// Read-only and bounded. The producers in install-inventory-sources.ts and
+// install-inventory-path.ts read only fixed files at fixed places: the running entry, the current
+// project, the folders on PATH, and the portable registration and launcher records in the runtime
+// state folder. Nothing here lists a directory, walks a disk, or writes a file.
+//
+// "current" means "the newest version found on this computer". Keiko makes no network request
+// here and does not claim to know the latest published version. A healthy install must never be
+// called stale, so `stale` needs two readable product versions and a strictly lower one; every
+// unclear case is `ambiguous`.
+
+import { arch, homedir } from "node:os";
+import {
+  compareProductVersions,
+  isProductVersion,
+} from "@oscharko-dev/keiko-contracts/runtime/version";
+import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
+import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
+import { collectPathCandidates } from "./install-inventory-path.js";
+import {
+  collectLauncherCandidates,
+  collectPortableCandidates,
+  collectProjectCandidates,
+  collectRunningCandidate,
+} from "./install-inventory-sources.js";
+
+export const INSTALL_INVENTORY_SCHEMA_VERSION = 1 as const;
+
+export const INSTALL_INVENTORY_KINDS = [
+  "running-entry",
+  "project-build",
+  "project-package",
+  "path-shim",
+  "portable-registration",
+  "launcher-record",
+] as const;
+export type InstallInventoryKind = (typeof INSTALL_INVENTORY_KINDS)[number];
+
+export const INSTALL_INVENTORY_STATUSES = [
+  "current",
+  "stale",
+  "unsupported",
+  "ambiguous",
+  "repair-required",
+] as const;
+export type InstallInventoryStatus = (typeof INSTALL_INVENTORY_STATUSES)[number];
+
+// Every reason code belongs to exactly one status. The table is the one source for both.
+export const INSTALL_INVENTORY_REASON_STATUS = {
+  "newest-found": "current",
+  "older-than-newest": "stale",
+  "version-unreadable": "ambiguous",
+  "layout-unrecognized": "ambiguous",
+  "portable-attestation-unavailable": "ambiguous",
+  "portable-registration-unreadable": "ambiguous",
+  "package-name-mismatch": "unsupported",
+  "node-engine-mismatch": "unsupported",
+  "platform-mismatch": "unsupported",
+  "package-json-damaged": "repair-required",
+  "install-incomplete": "repair-required",
+  "portable-registration-damaged": "repair-required",
+  "portable-setup-failed": "repair-required",
+  "portable-root-unattested": "repair-required",
+  "launcher-state-damaged": "repair-required",
+  "launcher-target-missing": "repair-required",
+  "launcher-target-modified": "repair-required",
+} as const satisfies Readonly<Record<string, InstallInventoryStatus>>;
+export type InstallInventoryReason = keyof typeof INSTALL_INVENTORY_REASON_STATUS;
+export const INSTALL_INVENTORY_REASONS = Object.keys(
+  INSTALL_INVENTORY_REASON_STATUS,
+) as readonly InstallInventoryReason[];
+
+// A finding fixes the status before any version comparison: damage, a clear mismatch, or an
+// install whose version cannot be compared.
+export type InstallFindingReason = Exclude<
+  InstallInventoryReason,
+  "newest-found" | "older-than-newest"
+>;
+
+export const INSTALL_INVENTORY_SKIP_SOURCES = [
+  "running-entry",
+  "path",
+  "portable-registration",
+  "launcher-records",
+] as const;
+export type InstallInventorySkipSource = (typeof INSTALL_INVENTORY_SKIP_SOURCES)[number];
+
+export const INSTALL_INVENTORY_SKIP_REASONS = [
+  "running-entry-unavailable",
+  "state-dir-absent",
+  "path-unset",
+  "path-entry-missing",
+  "path-entry-relative",
+  "path-entry-unexpanded",
+  "path-entries-truncated",
+] as const;
+export type InstallInventorySkipReason = (typeof INSTALL_INVENTORY_SKIP_REASONS)[number];
+
+export type PathRole = "winner" | "shadowed";
+
+export interface InstallInventoryEntry {
+  readonly kind: InstallInventoryKind;
+  // Every source that found this install, the entry's own kind first.
+  readonly sources: readonly InstallInventoryKind[];
+  readonly version: string | undefined;
+  // Absolute location. Only the terminal shows it, with the home folder shortened to `~`.
+  readonly location: string | undefined;
+  readonly status: InstallInventoryStatus;
+  readonly reason: InstallInventoryReason;
+  readonly pathRole: PathRole | undefined;
+}
+
+export interface InstallInventorySkip {
+  readonly source: InstallInventorySkipSource;
+  readonly reason: InstallInventorySkipReason;
+  readonly location: string | undefined;
+}
+
+export interface InstallInventory {
+  readonly schemaVersion: typeof INSTALL_INVENTORY_SCHEMA_VERSION;
+  readonly newestVersion: string | undefined;
+  readonly entries: readonly InstallInventoryEntry[];
+  readonly skipped: readonly InstallInventorySkip[];
+}
+
+// What a producer reports before the inventory compares versions.
+export interface InstallCandidate {
+  readonly kind: InstallInventoryKind;
+  readonly version: string | undefined;
+  readonly location: string | undefined;
+  // The canonical package root (case-folded where the filesystem folds case); two candidates with
+  // the same identity are one install found twice.
+  readonly identity: string | undefined;
+  readonly finding: InstallFindingReason | undefined;
+  readonly pathRole?: PathRole | undefined;
+}
+
+export interface InstallSourceResult {
+  readonly candidates: readonly InstallCandidate[];
+  readonly skipped: readonly InstallInventorySkip[];
+}
+
+export interface InstallInventoryContext {
+  readonly cwd: string;
+  readonly env: EnvSource;
+  readonly argv: readonly string[];
+  readonly platform: NodeJS.Platform;
+  readonly arch: string;
+  readonly home: string;
+  readonly nodeVersion: string;
+  readonly runningVersion: string;
+}
+
+export function defaultInstallInventoryContext(
+  overrides: Partial<InstallInventoryContext> = {},
+): InstallInventoryContext {
+  return {
+    cwd: overrides.cwd ?? process.cwd(),
+    env: overrides.env ?? process.env,
+    argv: overrides.argv ?? process.argv,
+    platform: overrides.platform ?? process.platform,
+    arch: overrides.arch ?? arch(),
+    home: overrides.home ?? homedir(),
+    nodeVersion: overrides.nodeVersion ?? process.version,
+    runningVersion: overrides.runningVersion ?? KEIKO_PRODUCT_VERSION,
+  };
+}
+
+function mergeCandidates(
+  first: InstallCandidate,
+  sources: InstallInventoryKind[],
+  next: InstallCandidate,
+): InstallCandidate {
+  if (!sources.includes(next.kind)) sources.push(next.kind);
+  return {
+    ...first,
+    version: first.version ?? next.version,
+    finding: first.finding ?? next.finding,
+    pathRole: first.pathRole ?? next.pathRole,
+  };
+}
+
+interface MergedCandidate {
+  readonly candidate: InstallCandidate;
+  readonly sources: readonly InstallInventoryKind[];
+}
+
+// One install found through several sources (the running entry that is also the PATH winner, a
+// project package reached through `node_modules/.bin`) is shown once, under its first source.
+export function mergeByIdentity(
+  candidates: readonly InstallCandidate[],
+): readonly MergedCandidate[] {
+  const merged: { candidate: InstallCandidate; sources: InstallInventoryKind[] }[] = [];
+  for (const candidate of candidates) {
+    const existing =
+      candidate.identity === undefined
+        ? undefined
+        : merged.find((item) => item.candidate.identity === candidate.identity);
+    if (existing === undefined) {
+      merged.push({ candidate, sources: [candidate.kind] });
+      continue;
+    }
+    existing.candidate = mergeCandidates(existing.candidate, existing.sources, candidate);
+  }
+  return merged;
+}
+
+function comparableVersion(candidate: InstallCandidate): string | undefined {
+  if (candidate.finding !== undefined) return undefined;
+  return candidate.version !== undefined && isProductVersion(candidate.version)
+    ? candidate.version
+    : undefined;
+}
+
+// The newest readable version among installs without a finding. A damaged or mismatched install
+// never makes a healthy one stale.
+export function newestComparableVersion(
+  candidates: readonly InstallCandidate[],
+): string | undefined {
+  let newest: string | undefined;
+  for (const candidate of candidates) {
+    const version = comparableVersion(candidate);
+    if (version === undefined) continue;
+    if (newest === undefined || compareProductVersions(version, newest) > 0) newest = version;
+  }
+  return newest;
+}
+
+export function reasonFor(
+  candidate: InstallCandidate,
+  newest: string | undefined,
+): InstallInventoryReason {
+  if (candidate.finding !== undefined) return candidate.finding;
+  const version = comparableVersion(candidate);
+  if (version === undefined || newest === undefined) return "version-unreadable";
+  return compareProductVersions(version, newest) < 0 ? "older-than-newest" : "newest-found";
+}
+
+export function entryFor(
+  candidate: InstallCandidate,
+  newestVersion: string | undefined,
+  sources: readonly InstallInventoryKind[] = [candidate.kind],
+): InstallInventoryEntry {
+  const reason = reasonFor(candidate, newestVersion);
+  return {
+    kind: candidate.kind,
+    sources,
+    version: candidate.version,
+    location: candidate.location,
+    status: INSTALL_INVENTORY_REASON_STATUS[reason],
+    reason,
+    pathRole: candidate.pathRole,
+  };
+}
+
+export function inventoryFrom(results: readonly InstallSourceResult[]): InstallInventory {
+  const merged = mergeByIdentity(results.flatMap((result) => result.candidates));
+  const newestVersion = newestComparableVersion(merged.map((item) => item.candidate));
+  const entries = merged.map(({ candidate, sources }) =>
+    entryFor(candidate, newestVersion, sources),
+  );
+  return {
+    schemaVersion: INSTALL_INVENTORY_SCHEMA_VERSION,
+    newestVersion,
+    entries,
+    skipped: results.flatMap((result) => result.skipped),
+  };
+}
+
+export function collectInstallInventory(context: InstallInventoryContext): InstallInventory {
+  return inventoryFrom([
+    collectRunningCandidate(context),
+    collectProjectCandidates(context),
+    collectPathCandidates(context),
+    collectPortableCandidates(context),
+    collectLauncherCandidates(context),
+  ]);
+}

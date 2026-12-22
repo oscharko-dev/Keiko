@@ -1,0 +1,176 @@
+// The PATH producer of the install inventory (#3618).
+//
+// PATH is read as the shell reads it, without searching anything else: each listed folder is
+// checked for the few names a Keiko shim can have, and the package behind a shim is looked for
+// only where npm puts it. Windows needs care: `keiko`, `keiko.cmd` and `keiko.ps1` in one folder
+// are one install, folders differ only in case or a trailing separator, entries can be quoted,
+// missing, relative or carry an unexpanded `%VAR%`. The first folder with a hit wins; every later
+// one is reported as shadowed. Shim contents are never read.
+
+import { existsSync } from "node:fs";
+import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
+import type {
+  InstallCandidate,
+  InstallInventoryContext,
+  InstallInventorySkip,
+  InstallSourceResult,
+  PathRole,
+} from "./install-inventory.js";
+import {
+  canonicalIdentity,
+  foldsCase,
+  isExistingDirectory,
+  packageCandidate,
+  packageRootOfCliEntry,
+  pathApiFor,
+  realPathOrSelf,
+} from "./install-inventory-package.js";
+
+// Far above any real PATH; a longer one is reported as truncated rather than read in full.
+export const MAX_PATH_ENTRIES = 256;
+
+const WINDOWS_SHIM_NAMES = ["keiko", "keiko.cmd", "keiko.ps1", "keiko.exe", "keiko.bat"] as const;
+const POSIX_SHIM_NAMES = ["keiko"] as const;
+const UNEXPANDED_WINDOWS_VARIABLE = /%[^%\\/]+%/u;
+
+export interface PathFolder {
+  readonly folder: string;
+  // The comparison key: case-folded where the file system folds case.
+  readonly key: string;
+}
+
+export interface ParsedPathValue {
+  readonly folders: readonly PathFolder[];
+  readonly skipped: readonly InstallInventorySkip[];
+}
+
+export function shimNamesFor(platform: NodeJS.Platform): readonly string[] {
+  return platform === "win32" ? WINDOWS_SHIM_NAMES : POSIX_SHIM_NAMES;
+}
+
+function pathSkip(
+  reason: InstallInventorySkip["reason"],
+  location: string | undefined,
+): InstallInventorySkip {
+  return { source: "path", reason, location };
+}
+
+function withoutTrailingSeparator(folder: string, platform: NodeJS.Platform): string {
+  const api = pathApiFor(platform);
+  const rootLength = api.parse(folder).root.length;
+  let end = folder.length;
+  while (end > rootLength && (folder[end - 1] === api.sep || folder[end - 1] === "/")) end -= 1;
+  return folder.slice(0, end);
+}
+
+// cmd.exe removes every double quote from a PATH entry; a POSIX shell keeps them as characters.
+function unquoted(entry: string, platform: NodeJS.Platform): string {
+  return platform === "win32" ? entry.replaceAll('"', "") : entry;
+}
+
+type EntryVerdict = PathFolder | InstallInventorySkip | undefined;
+
+function classifyEntry(raw: string, platform: NodeJS.Platform): EntryVerdict {
+  const entry = unquoted(raw, platform).trim();
+  if (entry.length === 0) return undefined;
+  if (platform === "win32" && UNEXPANDED_WINDOWS_VARIABLE.test(entry)) {
+    return pathSkip("path-entry-unexpanded", entry);
+  }
+  const api = pathApiFor(platform);
+  if (!api.isAbsolute(entry)) return pathSkip("path-entry-relative", entry);
+  const folder = withoutTrailingSeparator(api.normalize(entry), platform);
+  return { folder, key: foldsCase(platform) ? folder.toLowerCase() : folder };
+}
+
+function isSkip(verdict: PathFolder | InstallInventorySkip): verdict is InstallInventorySkip {
+  return "reason" in verdict;
+}
+
+// Pure: the folders PATH lists, in order and without duplicates, plus what was not usable.
+export function parsePathValue(
+  value: string | undefined,
+  platform: NodeJS.Platform,
+): ParsedPathValue {
+  if (value === undefined || value.trim().length === 0) {
+    return { folders: [], skipped: [pathSkip("path-unset", undefined)] };
+  }
+  const entries = value.split(platform === "win32" ? ";" : ":");
+  const folders: PathFolder[] = [];
+  const skipped: InstallInventorySkip[] = [];
+  const seen = new Set<string>();
+  for (const raw of entries.slice(0, MAX_PATH_ENTRIES)) {
+    const verdict = classifyEntry(raw, platform);
+    if (verdict === undefined) continue;
+    if (isSkip(verdict)) {
+      skipped.push(verdict);
+    } else if (!seen.has(verdict.key)) {
+      seen.add(verdict.key);
+      folders.push(verdict);
+    }
+  }
+  if (entries.length > MAX_PATH_ENTRIES)
+    skipped.push(pathSkip("path-entries-truncated", undefined));
+  return { folders, skipped };
+}
+
+function isNodeModulesBin(folder: string, platform: NodeJS.Platform): boolean {
+  const api = pathApiFor(platform);
+  const name = (path: string): string =>
+    foldsCase(platform) ? api.basename(path).toLowerCase() : api.basename(path);
+  return name(folder) === ".bin" && name(api.dirname(folder)) === "node_modules";
+}
+
+// Where npm puts the package a shim in `folder` starts. Only these fixed places are looked at.
+export function packageRootForShimFolder(folder: string, platform: NodeJS.Platform): string {
+  const api = pathApiFor(platform);
+  if (isNodeModulesBin(folder, platform)) {
+    return api.join(api.dirname(folder), "@oscharko-dev", "keiko");
+  }
+  if (platform === "win32") return api.join(folder, "node_modules", "@oscharko-dev", "keiko");
+  // A POSIX global install links `<prefix>/bin/keiko` to the package's own entry.
+  const linked = packageRootOfCliEntry(realPathOrSelf(api.join(folder, "keiko")), platform);
+  return linked ?? api.join(api.dirname(folder), "lib", "node_modules", "@oscharko-dev", "keiko");
+}
+
+function shimCandidate(
+  folder: string,
+  context: InstallInventoryContext,
+  pathRole: PathRole,
+): InstallCandidate {
+  const root = packageRootForShimFolder(folder, context.platform);
+  if (!existsSync(root)) {
+    return {
+      kind: "path-shim",
+      version: undefined,
+      location: folder,
+      identity: canonicalIdentity(folder, context.platform),
+      finding: "layout-unrecognized",
+      pathRole,
+    };
+  }
+  return packageCandidate({ kind: "path-shim", root, context, pathRole });
+}
+
+function hasShim(folder: string, platform: NodeJS.Platform): boolean {
+  const api = pathApiFor(platform);
+  return shimNamesFor(platform).some((name) => existsSync(api.join(folder, name)));
+}
+
+export function collectPathCandidates(context: InstallInventoryContext): InstallSourceResult {
+  const parsed = parsePathValue(
+    environmentVariableValue(context.env, "PATH", context.platform),
+    context.platform,
+  );
+  const candidates: InstallCandidate[] = [];
+  const skipped: InstallInventorySkip[] = [...parsed.skipped];
+  for (const { folder } of parsed.folders) {
+    if (!isExistingDirectory(folder)) {
+      skipped.push(pathSkip("path-entry-missing", folder));
+      continue;
+    }
+    if (!hasShim(folder, context.platform)) continue;
+    const pathRole: PathRole = candidates.length === 0 ? "winner" : "shadowed";
+    candidates.push(shimCandidate(folder, context, pathRole));
+  }
+  return { candidates, skipped };
+}

@@ -1,0 +1,450 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { arch, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  INSTALL_INVENTORY_REASONS,
+  INSTALL_INVENTORY_REASON_STATUS,
+  collectInstallInventory,
+  defaultInstallInventoryContext,
+  inventoryFrom,
+  type InstallCandidate,
+  type InstallInventory,
+  type InstallInventoryContext,
+} from "./install-inventory.js";
+import { hashContent, saveState } from "./launcher-state.js";
+import { launcherFor, type Platform } from "./launcher-platforms.js";
+import { targetForHost, type PortableTarget } from "./portable-shared.js";
+
+type AttestationMode = "attested" | "unattested" | "throws";
+
+const attestation = vi.hoisted((): { mode: AttestationMode; root: string } => ({
+  mode: "attested",
+  root: "",
+}));
+
+vi.mock("./portable-install.js", () => ({
+  attestedPortableInstallRecord: (): unknown => {
+    if (attestation.mode === "throws") throw new Error("shortcut reader unavailable");
+    return attestation.mode === "attested"
+      ? { managedRoot: attestation.root, layout: {}, manifest: {} }
+      : { managedRoot: undefined, layout: undefined, manifest: undefined };
+  },
+}));
+
+const tempRoots: string[] = [];
+const hostTarget = targetForHost(process.platform, arch()) ?? "linux-x64";
+const otherTarget: PortableTarget = hostTarget === "linux-x64" ? "windows-x64" : "linux-x64";
+
+function makeRoot(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-inventory-")));
+  tempRoots.push(root);
+  return root;
+}
+
+interface PackageFixture {
+  readonly name?: string;
+  readonly version?: string;
+  readonly engines?: Readonly<Record<string, string>>;
+  readonly built?: boolean;
+  readonly manifest?: string;
+}
+
+function writePackage(root: string, fixture: PackageFixture = {}): string {
+  mkdirSync(root, { recursive: true });
+  const manifest =
+    fixture.manifest ??
+    JSON.stringify({
+      name: fixture.name ?? "@oscharko-dev/keiko",
+      version: fixture.version ?? "1.7.2",
+      ...(fixture.engines === undefined ? {} : { engines: fixture.engines }),
+    });
+  writeFileSync(join(root, "package.json"), manifest, "utf8");
+  if (fixture.built !== false) {
+    mkdirSync(join(root, "dist", "cli"), { recursive: true });
+    mkdirSync(join(root, "dist", "ui", "static"), { recursive: true });
+    writeFileSync(join(root, "dist", "cli", "index.js"), "", "utf8");
+    writeFileSync(join(root, "dist", "ui", "static", "index.html"), "", "utf8");
+  }
+  return root;
+}
+
+function projectPackageRoot(cwd: string): string {
+  return join(cwd, "node_modules", "@oscharko-dev", "keiko");
+}
+
+function context(
+  cwd: string,
+  overrides: Partial<InstallInventoryContext> = {},
+): InstallInventoryContext {
+  return defaultInstallInventoryContext({
+    cwd,
+    env: { PATH: "" },
+    argv: [process.execPath],
+    home: cwd,
+    nodeVersion: "v26.13.1",
+    runningVersion: "1.7.2",
+    ...overrides,
+  });
+}
+
+function collect(ctx: InstallInventoryContext): InstallInventory {
+  return collectInstallInventory(ctx);
+}
+
+function candidate(overrides: Partial<InstallCandidate>): InstallCandidate {
+  return {
+    kind: "path-shim",
+    version: undefined,
+    location: undefined,
+    identity: undefined,
+    finding: undefined,
+    ...overrides,
+  };
+}
+
+function writeRegistration(
+  stateDir: string,
+  record: Readonly<Record<string, unknown>> | string,
+): void {
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(
+    join(stateDir, "portable-install-state.json"),
+    typeof record === "string" ? record : JSON.stringify(record),
+    "utf8",
+  );
+}
+
+function managedRecord(
+  target: PortableTarget,
+  version = "1.7.2",
+): Readonly<Record<string, unknown>> {
+  return {
+    schemaVersion: 1,
+    status: "managed",
+    updateEligible: true,
+    platformTarget: target,
+    packageVersion: version,
+    stable: true,
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  };
+}
+
+beforeEach(() => {
+  attestation.mode = "attested";
+  attestation.root = "";
+});
+
+afterEach(() => {
+  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe("inventory status rules", () => {
+  it("calls the newest readable version current and an older one stale", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", version: "1.7.2", identity: "a" }),
+          candidate({ version: "1.6.0", identity: "b", pathRole: "shadowed" }),
+          candidate({ kind: "project-package", version: "1.7.2-rc.1", identity: "c" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.newestVersion).toBe("1.7.2");
+    expect(inventory.entries.map((entry) => [entry.status, entry.reason])).toEqual([
+      ["current", "newest-found"],
+      ["stale", "older-than-newest"],
+      ["stale", "older-than-newest"],
+    ]);
+  });
+
+  it("calls a single old install current, never stale", () => {
+    const inventory = inventoryFrom([
+      { candidates: [candidate({ version: "0.9.0", identity: "a" })], skipped: [] },
+    ]);
+    expect(inventory.entries[0]).toMatchObject({ status: "current", reason: "newest-found" });
+  });
+
+  it("never lets a damaged or unreadable install make a healthy one stale", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ version: "1.6.0", identity: "a" }),
+          candidate({ version: "9.0.0", identity: "b", finding: "package-json-damaged" }),
+          candidate({ version: "latest", identity: "c" }),
+          candidate({ version: undefined, identity: "d" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries.map((entry) => entry.reason)).toEqual([
+      "newest-found",
+      "package-json-damaged",
+      "version-unreadable",
+      "version-unreadable",
+    ]);
+  });
+
+  it("shows one install found through two sources once, under its first source", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [candidate({ kind: "running-entry", version: "1.7.2", identity: "x" })],
+        skipped: [],
+      },
+      {
+        candidates: [candidate({ kind: "path-shim", identity: "x", pathRole: "winner" })],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries).toHaveLength(1);
+    expect(inventory.entries[0]).toMatchObject({
+      kind: "running-entry",
+      sources: ["running-entry", "path-shim"],
+      pathRole: "winner",
+      status: "current",
+    });
+  });
+
+  it("maps every reason code to exactly one status", () => {
+    for (const reason of INSTALL_INVENTORY_REASONS) {
+      expect(INSTALL_INVENTORY_REASON_STATUS[reason]).toBeDefined();
+    }
+  });
+});
+
+describe("project and running entry", () => {
+  it("finds a built checkout and merges the running entry into it", () => {
+    const cwd = makeRoot();
+    writePackage(cwd, { version: "1.7.2" });
+    const inventory = collect(
+      context(cwd, { argv: [process.execPath, join(cwd, "dist", "cli", "index.js")] }),
+    );
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({
+        kind: "running-entry",
+        sources: ["running-entry", "project-build"],
+        location: cwd,
+        status: "current",
+      }),
+    ]);
+  });
+
+  it("finds a project package and calls an older running global install stale", () => {
+    const cwd = makeRoot();
+    writePackage(projectPackageRoot(cwd), { version: "1.8.0" });
+    const globalRoot = writePackage(join(makeRoot(), "global", "keiko"), { version: "1.7.2" });
+    const inventory = collect(
+      context(cwd, { argv: [process.execPath, join(globalRoot, "dist", "cli", "index.js")] }),
+    );
+    expect(inventory.entries.map((entry) => [entry.kind, entry.version, entry.status])).toEqual([
+      ["running-entry", "1.7.2", "stale"],
+      ["project-package", "1.8.0", "current"],
+    ]);
+  });
+
+  it("ignores an unbuilt checkout and a project without Keiko", () => {
+    const cwd = makeRoot();
+    writePackage(cwd, { built: false });
+    expect(collect(context(cwd)).entries).toEqual([]);
+    const other = makeRoot();
+    writePackage(other, { name: "some-app" });
+    expect(collect(context(other)).entries).toEqual([]);
+  });
+
+  it("reports a running entry it cannot place as skipped", () => {
+    const cwd = makeRoot();
+    for (const argv of [[process.execPath], [process.execPath, "relative/keiko.js"]]) {
+      expect(collect(context(cwd, { argv })).skipped).toContainEqual({
+        source: "running-entry",
+        reason: "running-entry-unavailable",
+        location: undefined,
+      });
+    }
+  });
+
+  it("keeps an entry outside an npm layout as its own location", () => {
+    const cwd = makeRoot();
+    const entry = join(cwd, "tools", "keiko.js");
+    const inventory = collect(context(cwd, { argv: [process.execPath, entry] }));
+    expect(inventory.entries[0]).toMatchObject({ kind: "running-entry", location: entry });
+  });
+
+  it.each([
+    ["damaged package.json", { manifest: "{ not json" }, "package-json-damaged"],
+    ["package.json that is not an object", { manifest: "[]" }, "package-json-damaged"],
+    ["another package's name", { name: "keiko-other" }, "package-name-mismatch"],
+    ["missing built files", { built: false }, "install-incomplete"],
+    [
+      "an engines range that rules out this Node.js",
+      { engines: { node: ">=99" } },
+      "node-engine-mismatch",
+    ],
+  ] as const)("reports a project package with %s", (_label, fixture, reason) => {
+    const cwd = makeRoot();
+    writePackage(projectPackageRoot(cwd), fixture);
+    expect(collect(context(cwd)).entries[0]).toMatchObject({ kind: "project-package", reason });
+  });
+
+  it("does not call a manifest without a name another program", () => {
+    const cwd = makeRoot();
+    writePackage(projectPackageRoot(cwd), { manifest: '{"version":"1.7.2"}' });
+    expect(collect(context(cwd)).entries[0]).toMatchObject({ status: "current" });
+  });
+
+  it("reports a project package folder without package.json as incomplete", () => {
+    const cwd = makeRoot();
+    mkdirSync(projectPackageRoot(cwd), { recursive: true });
+    expect(collect(context(cwd)).entries[0]).toMatchObject({ reason: "install-incomplete" });
+  });
+
+  it("reports an oversized package.json as damaged without reading it", () => {
+    const cwd = makeRoot();
+    writePackage(projectPackageRoot(cwd), { manifest: " ".repeat((1 << 20) + 1) });
+    expect(collect(context(cwd)).entries[0]).toMatchObject({ reason: "package-json-damaged" });
+  });
+});
+
+describe("portable registration", () => {
+  function stateDirOf(cwd: string): string {
+    return join(cwd, ".keiko");
+  }
+
+  it("skips both state sources when the state folder does not exist, without creating it", () => {
+    const cwd = makeRoot();
+    const inventory = collect(context(cwd));
+    expect(inventory.skipped).toEqual(
+      expect.arrayContaining([
+        { source: "portable-registration", reason: "state-dir-absent", location: stateDirOf(cwd) },
+        { source: "launcher-records", reason: "state-dir-absent", location: stateDirOf(cwd) },
+      ]),
+    );
+  });
+
+  it("reads the state folder named by KEIKO_STATE_DIR", () => {
+    const cwd = makeRoot();
+    const stateDir = join(makeRoot(), "state");
+    attestation.root = join(cwd, "Keiko");
+    writeRegistration(stateDir, managedRecord(hostTarget));
+    const inventory = collect(context(cwd, { env: { PATH: "", KEIKO_STATE_DIR: stateDir } }));
+    expect(inventory.entries[0]).toMatchObject({
+      kind: "portable-registration",
+      status: "current",
+    });
+  });
+
+  it("shows an attested portable install with its version and root", () => {
+    const cwd = makeRoot();
+    attestation.root = join(cwd, "Programs", "Keiko");
+    writeRegistration(stateDirOf(cwd), managedRecord(hostTarget, "1.7.2"));
+    expect(collect(context(cwd)).entries).toEqual([
+      expect.objectContaining({
+        kind: "portable-registration",
+        version: "1.7.2",
+        location: attestation.root,
+        status: "current",
+      }),
+    ]);
+  });
+
+  it.each([
+    ["a damaged registration", "{ truncated", undefined, "portable-registration-damaged"],
+    [
+      "an unknown registration schema",
+      { schemaVersion: 9, status: "managed" },
+      undefined,
+      "portable-registration-damaged",
+    ],
+    [
+      "a failed setup",
+      {
+        schemaVersion: 1,
+        status: "setup-failed",
+        updateEligible: false,
+        platformTarget: hostTarget,
+        packageVersion: "1.7.2",
+        stable: true,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+      undefined,
+      "portable-setup-failed",
+    ],
+    ["another platform", managedRecord(otherTarget), undefined, "platform-mismatch"],
+    [
+      "a root that cannot be attested",
+      managedRecord(hostTarget),
+      "unattested",
+      "portable-root-unattested",
+    ],
+    [
+      "an attestation that cannot run",
+      managedRecord(hostTarget),
+      "throws",
+      "portable-attestation-unavailable",
+    ],
+  ] as const)("reports %s", (_label, record, mode, reason) => {
+    const cwd = makeRoot();
+    if (mode !== undefined) attestation.mode = mode;
+    writeRegistration(stateDirOf(cwd), record);
+    const entry = collect(context(cwd)).entries[0];
+    expect(entry).toMatchObject({ kind: "portable-registration", reason });
+    expect(entry?.status).toBe(INSTALL_INVENTORY_REASON_STATUS[reason]);
+  });
+
+  it("reports a registration path that is a folder as unreadable, not as a crash", () => {
+    const cwd = makeRoot();
+    mkdirSync(join(stateDirOf(cwd), "portable-install-state.json"), { recursive: true });
+    expect(collect(context(cwd)).entries[0]).toMatchObject({
+      reason: "portable-registration-unreadable",
+      status: "ambiguous",
+    });
+  });
+});
+
+describe("launcher records", () => {
+  const platform = process.platform as Platform;
+
+  function writeLauncher(home: string, content: string | undefined): string {
+    const dir = launcherFor(platform).installDirFor(home);
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, launcherFor(platform).safeFileName());
+    if (content !== undefined) writeFileSync(path, content, "utf8");
+    return path;
+  }
+
+  function recordLauncher(stateDir: string, path: string, content: string): void {
+    saveState(stateDir, {
+      version: 1,
+      entries: [{ path, platform, contentSha256: hashContent(content), createdAt: "2026-12-01" }],
+    });
+  }
+
+  it("lists nothing for an intact shortcut", () => {
+    const cwd = makeRoot();
+    const path = writeLauncher(cwd, "launch keiko\n");
+    recordLauncher(join(cwd, ".keiko"), path, "launch keiko\n");
+    expect(collect(context(cwd)).entries).toEqual([]);
+  });
+
+  it.each([
+    ["missing", undefined, "launcher-target-missing"],
+    ["changed", "edited by hand\n", "launcher-target-modified"],
+  ] as const)("reports a %s shortcut", (_label, content, reason) => {
+    const cwd = makeRoot();
+    const path = writeLauncher(cwd, content);
+    recordLauncher(join(cwd, ".keiko"), path, "launch keiko\n");
+    expect(collect(context(cwd)).entries).toEqual([
+      expect.objectContaining({ kind: "launcher-record", reason, location: path }),
+    ]);
+  });
+
+  it("reports damaged launcher state without crashing", () => {
+    const cwd = makeRoot();
+    const stateDir = join(cwd, ".keiko");
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "launcher-state.json"), "{ not json", "utf8");
+    expect(collect(context(cwd)).entries).toEqual([
+      expect.objectContaining({ kind: "launcher-record", reason: "launcher-state-damaged" }),
+    ]);
+  });
+});

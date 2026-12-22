@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { collectDoctorReport, emitDoctorWarning, runDoctorCli } from "./doctor.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
@@ -162,6 +162,32 @@ describe("doctor", () => {
     });
     expect(c.err()).toContain("stale launch path detected");
     expect(c.err()).toContain("local build");
+  });
+
+  it("lists the installs it found, with the home folder shortened", () => {
+    const root = makeRoot();
+    writeInstalledPackage(root);
+    const c = makeCapturedIo();
+    const code = runDoctorCli(
+      [],
+      c.io,
+      { PATH: "" },
+      {
+        cwd: root,
+        argv: [process.execPath],
+        inventory: { home: root, nodeVersion: "v26.13.1" },
+      },
+    );
+    expect(code).toBe(0);
+    const out = c.out();
+    expect(out).toContain("Installs on this computer:");
+    expect(out).toContain("Keiko installed in this project");
+    expect(out).toContain("status: current, the newest version found on this computer");
+    expect(out).toContain(`location: ~${sep}${join("node_modules", "@oscharko-dev", "keiko")}`);
+    const inventorySection = out.slice(out.indexOf("Installs on this computer:"));
+    expect(inventorySection).not.toContain(root);
+    // The existing report and diagnosis stay first.
+    expect(out.indexOf("Diagnosis:")).toBeLessThan(out.indexOf("Installs on this computer:"));
   });
 
   it("prints remediation guidance", () => {

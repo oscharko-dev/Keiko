@@ -5,6 +5,12 @@ import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { KEIKO_PRODUCT_VERSION as SDK_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import type { CliIo } from "./runner.js";
 import {
+  collectInstallInventory,
+  defaultInstallInventoryContext,
+  type InstallInventoryContext,
+} from "./install-inventory.js";
+import { renderInstallInventory } from "./install-inventory-render.js";
+import {
   hasBuiltKeikoLayout,
   localPackageRoot,
   resolvePreferredInstallLayout,
@@ -32,6 +38,8 @@ interface DoctorReport {
 export interface DoctorCliDeps {
   readonly cwd?: string | undefined;
   readonly argv?: readonly string[] | undefined;
+  // Test seam for the install inventory (home folder, platform, versions); defaults to this process.
+  readonly inventory?: Partial<InstallInventoryContext> | undefined;
 }
 
 function readVersion(packageJsonPath: string): string | undefined {
@@ -151,10 +159,19 @@ export function emitDoctorWarning(io: CliIo, deps: DoctorCliDeps = {}): void {
   io.err(`keiko warning: stale launch path detected.\n${report.warning}\n`);
 }
 
+function inventoryContext(env: EnvSource, deps: DoctorCliDeps): InstallInventoryContext {
+  return defaultInstallInventoryContext({
+    env,
+    ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }),
+    ...(deps.argv === undefined ? {} : { argv: deps.argv }),
+    ...deps.inventory,
+  });
+}
+
 export function runDoctorCli(
   _args: readonly string[],
   io: CliIo,
-  _env: EnvSource,
+  env: EnvSource,
   deps: DoctorCliDeps = {},
 ): number {
   const report = collectDoctorReport(deps);
@@ -170,6 +187,8 @@ export function runDoctorCli(
   } else {
     io.out("\nDiagnosis:\nNo stale-launch mismatch detected.\n\n");
   }
+  const context = inventoryContext(env, deps);
+  io.out(`${renderInstallInventory(collectInstallInventory(context), context)}\n`);
   io.out(`${process.platform === "win32" ? windowsRemediation() : posixRemediation()}\n`);
   return 0;
 }
