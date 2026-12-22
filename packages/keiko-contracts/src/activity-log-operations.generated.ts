@@ -7695,6 +7695,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "status-read",
           "branches-read",
           "summary-read",
+          "remotes-read",
         ],
       },
       gitClientOperationOutcome: {
@@ -8119,6 +8120,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "status-read",
           "branches-read",
           "summary-read",
+          "remotes-read",
           "repository-clone",
           "repository-register",
         ],
@@ -8160,6 +8162,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "status-read",
           "branches-read",
           "summary-read",
+          "remotes-read",
         ],
       },
       outcome: {
@@ -9538,6 +9541,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
         values: ["opened", "busy", "unavailable", "failed"],
+      },
+      failureKind: {
+        type: "string",
+        dataClass: "error-kind",
+        required: false,
+        maxLength: 64,
       },
     },
     causal: "correlation",
@@ -55257,7 +55266,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     op: "security.browser-handoff.delivery",
     category: "security",
     owner: "keiko-security",
-    emitter: "browser-handoff-page.browserHandoffUrl",
+    emitter: "browser-handoff-page.recordDelivery",
     fields: {
       completeness: {
         type: "string",
@@ -55273,7 +55282,19 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["handoff-page", "opener-stdin"],
+        values: ["handoff-page", "opener-stdin", "handoff-page-fallback"],
+      },
+      openerFailure: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["not-started", "exit", "signal"],
+      },
+      failureKind: {
+        type: "string",
+        dataClass: "error-kind",
+        required: false,
+        maxLength: 64,
       },
     },
     causal: "none",

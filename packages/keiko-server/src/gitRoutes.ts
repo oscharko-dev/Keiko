@@ -211,11 +211,11 @@ function genericUnavailable(
   };
 }
 
+// Every unavailable read keeps the process classification, including a deadline
+// spent before Git could start. The typed return keeps new process reasons from
+// silently reaching the client before the read contract can validate them.
 export function classifyFailure(result: GitProcessResult): GitRepositoryStatusResponse["reason"] {
-  const reason = classifyGitFailure(result);
-  // "timeout" is not part of the wire vocabulary; report it as the generic git error while the
-  // precise classification stays available to server-side diagnostics via classifyGitFailure.
-  return reason === "timeout" ? "git-error" : reason;
+  return classifyGitFailure(result);
 }
 
 /**
@@ -225,8 +225,7 @@ export function classifyFailure(result: GitProcessResult): GitRepositoryStatusRe
  * `correlationId` is REQUIRED rather than optional-with-a-default: a handler that forgot to thread
  * it would otherwise log a whole request's git failures under `UNKNOWN_CORRELATION_ID` and break
  * the join an operator reconstructs the defect with — silently, and only visibly in production.
- * `RouteContext.correlationId` is itself optional (test fixtures omit it), so `undefined` is
- * accepted and falls back at the emitting site; what cannot happen is a call site not passing it.
+ * The emitter handles `undefined` when test fixtures omit `RouteContext.correlationId`.
  */
 // eslint-disable-next-line complexity
 export function optionsWithDefaults(
@@ -235,12 +234,13 @@ export function optionsWithDefaults(
 ): NormalizedGitRouteOptions {
   const runner = options?.runner ?? defaultGitProcessRunner;
   const readDeadlineMs = options?.readDeadlineMs;
+  const observed = observedGitRunner(
+    readDeadlineMs === undefined ? runner : deadlineBoundGitRunner(runner, readDeadlineMs),
+    options?.activityLog ?? processServerLogSink(),
+    correlationId,
+  );
   return {
-    runner: observedGitRunner(
-      readDeadlineMs === undefined ? runner : deadlineBoundGitRunner(runner, readDeadlineMs),
-      options?.activityLog ?? processServerLogSink(),
-      correlationId,
-    ),
+    runner: readDeadlineMs === undefined ? observed : completeGitReadRunner(observed),
     runnerIdentity: runner,
     maxStatusBytes: options?.maxStatusBytes ?? DEFAULT_STATUS_MAX_BYTES,
     maxDiffBytes: options?.maxDiffBytes ?? DEFAULT_DIFF_MAX_BYTES,
@@ -875,9 +875,9 @@ function unavailableBranchList(repo: GitRepositoryStatusResponse): GitBranchList
 // GitRepositoryStatusResponse/GitBranchListResponse) carry no "unavailable" state fields at all —
 // they are pure success shapes. Membership failures are projected before these handlers run. If an
 // admitted repository subsequently fails Git's unsafe-ownership check, the correct representation
-// is a schema-valid zero-value response rather than a GitRepositoryStatusResponse. Operational
-// failures such as a missing Git binary or timeout remain correlated 500s so the UI cannot mistake
-// an incomplete read for a clean result.
+// is a schema-valid zero-value response rather than a GitRepositoryStatusResponse. A timeout is
+// always a correlated error, and so is any other operational failure of the diff or blame run
+// itself, so the UI cannot mistake an incomplete read for a clean result.
 function unavailableStructuredDiff(scope: GitEditorDiffScope): GitEditorDiffResponse {
   return {
     schemaVersion: GIT_EDITOR_SCHEMA_VERSION,
@@ -940,10 +940,11 @@ function branchListFailure(
 // Workbench would show no branch for a fresh `git init` (#4491). Asked only when the list has no
 // current entry, and then only of a repository that is provably unborn (`rev-parse --verify
 // --quiet HEAD` exits 1): a truncated list or a detached HEAD is never read as an unborn branch.
+// A read the deadline cut is returned as such: it must not pass for a repository without branches.
 async function readUnbornBranch(
   repo: RepositoryContext,
   options: NormalizedGitRouteOptions,
-): Promise<string | undefined> {
+): Promise<string | GitProcessResult | undefined> {
   const run = (args: readonly string[]): ReturnType<GitProcessRunner> =>
     options.runner([...GIT_BASE_ARGS, "-C", repo.repositoryRoot, ...args], {
       cwd: repo.repositoryRoot,
@@ -951,8 +952,11 @@ async function readUnbornBranch(
       timeoutMs: options.timeoutMs,
       ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
     });
-  if ((await run(["rev-parse", "--verify", "--quiet", "HEAD"])).exitCode !== 1) return undefined;
+  const head = await run(["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (gitReadTimedOut(head)) return head;
+  if (head.exitCode !== 1) return undefined;
   const symbolic = await run(["symbolic-ref", "--quiet", "HEAD"]);
+  if (gitReadTimedOut(symbolic)) return symbolic;
   const reference = symbolic.exitCode === 0 ? symbolic.stdout.trim() : "";
   if (!reference.startsWith("refs/heads/")) return undefined;
   const name = reference.slice("refs/heads/".length);
@@ -1000,6 +1004,9 @@ export async function readGitBranches(
     const unbornBranch = branches.some((entry) => entry.current)
       ? undefined
       : await readUnbornBranch(repo, options);
+    if (typeof unbornBranch === "object") {
+      return { status: 200, body: redacted(deps, branchListFailure(repo, unbornBranch)) };
+    }
     return {
       status: 200,
       body: redacted(deps, {
@@ -1721,7 +1728,6 @@ export async function readGitDiff(
         return { status: 200, body: redacted(deps, body) };
       }
       await assertOptionalContainedGitPath(repo, path);
-
       const bounds = ctx.exactDiffPath === true ? { exactPath: true as const } : undefined;
       const runs =
         scope === "all"
@@ -1732,10 +1738,11 @@ export async function readGitDiff(
           : [await runDiff(repo, options, scope === "staged", path, bounds)];
       const cancelledAfterRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
       if (cancelledAfterRead !== undefined) return cancelledAfterRead;
+      if (runs.some(gitReadTimedOut)) return gitReadTimeout(ctx);
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
-        const reason = classifyFailure(failed);
-        if (reason === "unsafe-repository" || reason === "git-missing") {
+        const reason = unavailableDiffReason(failed);
+        if (reason !== undefined) {
           const body: GitRepositoryDiffResponse = {
             schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
             root: repo.root,
@@ -1943,6 +1950,40 @@ function structuredDiffBody(
   };
 }
 
+// The deadline can fire while Git is closing. Keep the actual exit code in the
+// Activity Log, then reject incomplete output before any HTTP read parses it.
+function completeGitReadRunner(observed: GitProcessRunner): GitProcessRunner {
+  return async (args, options): Promise<GitProcessResult> => {
+    const result = await observed(args, options);
+    if (result.exitCode !== 0 || !gitReadTimedOut(result)) return result;
+    return { ...result, exitCode: null, stdout: "" };
+  };
+}
+
+function gitReadTimedOut(result: GitProcessResult): boolean {
+  return result.timedOut === true && classifyGitFailure(result) === "timeout";
+}
+
+// Only these process failures have a repository-level unavailable diff response.
+function unavailableDiffReason(
+  result: GitProcessResult,
+): "unsafe-repository" | "git-missing" | undefined {
+  const reason = classifyFailure(result);
+  return reason === "unsafe-repository" || reason === "git-missing" ? reason : undefined;
+}
+
+// Diff and blame cannot represent a failed process as a partial or empty success.
+function gitReadTimeout(ctx: Pick<RouteContext, "correlationId">): RouteResult {
+  return {
+    status: 504,
+    body: errorBody(
+      "GIT_READ_TIMEOUT",
+      "The Git read timed out.",
+      ctx.correlationId ?? randomUUID(),
+    ),
+  };
+}
+
 export async function handleGitStructuredDiff(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -1960,6 +2001,7 @@ export async function handleGitStructuredDiff(
       );
       const repo = await repository;
       if ("available" in repo) {
+        if (repo.reason === "timeout") return gitReadTimeout(ctx);
         return {
           status: 200,
           body: redacted(deps, unavailableStructuredDiff(scope)),
@@ -1969,6 +2011,7 @@ export async function handleGitStructuredDiff(
       const result = await runDiff(repo, options, scope === "staged", path, {
         maxBytes: GIT_EDITOR_DIFF_MAX_BYTES,
       });
+      if (gitReadTimedOut(result)) return gitReadTimeout(ctx);
       if (result.exitCode !== 0) {
         if (isUnavailableReadFailure(result)) {
           return {
@@ -2071,10 +2114,12 @@ export async function readGitBlame(
     const request = parseBlameRequest(ctx);
     const repo = await ctx.resolve(options);
     if ("available" in repo) {
+      if (repo.reason === "timeout") return gitReadTimeout(ctx);
       return { status: 200, body: redacted(deps, unavailableBlame(request)) };
     }
     await assertContainedGitPath(repo, request.path);
     const result = await runBlame(repo, options, request);
+    if (gitReadTimedOut(result)) return gitReadTimeout(ctx);
     if (result.exitCode !== 0) {
       if (isUnavailableReadFailure(result)) {
         return { status: 200, body: redacted(deps, unavailableBlame(request)) };

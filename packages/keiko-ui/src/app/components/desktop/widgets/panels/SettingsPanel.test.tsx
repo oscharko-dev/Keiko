@@ -1560,6 +1560,27 @@ describe("SettingsPanel workspace wallpaper controls", () => {
     expect(window.localStorage.getItem("keiko.voice.dialog.persona")).toBe("female");
   });
 
+  it("names the assistant voices in the interface language", async () => {
+    await loadLocaleMessages("de");
+    window.localStorage.setItem("keiko.locale", "de");
+    primeFetches([
+      voiceCapability("keiko-tts", {
+        supportsSpeechOutput: true,
+        supportsRealtimeVoice: true,
+        supportedVoicePersonas: ["male", "female"],
+      }),
+    ]);
+    render(
+      <I18nProvider>
+        <SettingsPanel />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Allgemein" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Stimme" }));
+    expect(screen.getByRole("option", { name: "Weibliche Stimme" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Männliche Stimme" })).toBeInTheDocument();
+  });
+
   it("defaults the liquid wallpaper off and enables opacity only after opt-in", async () => {
     primeFetches([]);
     render(<SettingsPanel />);

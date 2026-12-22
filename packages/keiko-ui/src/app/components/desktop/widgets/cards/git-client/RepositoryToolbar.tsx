@@ -12,6 +12,7 @@ import { Icons } from "../../../Icons";
 import KeikoSelect, { type KeikoSelectProps } from "../../../KeikoSelect";
 import { unreadableLocation } from "../../../windows/listedRegistration";
 import { BranchSelector } from "./BranchSelector";
+import type { BranchReadFailure } from "./git-client-ui";
 import { SyncControl, type GitSyncView } from "./SyncControl";
 import type { SyncOutcomeView } from "./sync-outcome";
 import {
@@ -38,7 +39,7 @@ export interface RepositoryToolbarProps {
   readonly repositorySelectionLocked?: boolean | undefined;
   readonly branches: readonly GitBranchListEntry[];
   readonly branchesLoading: boolean;
-  readonly branchesError: string | null;
+  readonly branchesError: BranchReadFailure | null;
   readonly status: GitRepositoryStatusResponse | null;
   readonly branchBusy: boolean;
   readonly syncView: GitSyncView;
@@ -288,7 +289,7 @@ interface ConnectedToolbarCellsProps {
   readonly repositorySelectionLocked: boolean;
   readonly branches: readonly GitBranchListEntry[];
   readonly branchesLoading: boolean;
-  readonly branchesError: string | null;
+  readonly branchesError: BranchReadFailure | null;
   readonly status: GitRepositoryStatusResponse | null;
   readonly branchBusy: boolean;
   readonly branchValue: string;
@@ -426,7 +427,7 @@ function BranchCell({
 }: {
   readonly branches: readonly GitBranchListEntry[];
   readonly branchesLoading: boolean;
-  readonly branchesError: string | null;
+  readonly branchesError: BranchReadFailure | null;
   readonly status: GitRepositoryStatusResponse | null;
   readonly branchBusy: boolean;
   readonly branchValue: string;

@@ -27,9 +27,8 @@ const MAX_PAGES = 10;
  * as the plan's section 1: 37 of 71 decided runs failed, and a successful verdict took a median of
  * 82 minutes (the hand measurement's 71 came from a smaller sample and is superseded). The target
  * state of section 2 is stricter; these only stop the gates from getting worse unseen. Heads run
- * more than once are reported but hold no ceiling: since ADR-0178 D6 a title or body edit runs a
- * second, evidence-reusing run on the same head on purpose, and run metadata cannot tell it from
- * a second full matrix.
+ * more than once are reported but hold no ceiling: run metadata cannot tell a reopened pull request
+ * from a second full matrix.
  */
 export const CEILINGS = Object.freeze({
   /** Failed share of decided (failed or successful) pull-request runs. */

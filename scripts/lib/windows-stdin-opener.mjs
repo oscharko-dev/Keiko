@@ -4,12 +4,14 @@
 //
 // `cmd /c start` percent-expands its argument and would corrupt a pairing fragment (#2478), and an
 // argument list is readable by every process of the user: the fixed program reads the URL from
-// standard input instead.
+// standard input instead. It calls no method of a .NET type such as `[Console]`, because PowerShell
+// refuses those where application control enforces script rules.
 import { Buffer } from "node:buffer";
 
 const PROGRAM = [
-  "$keikoUrl = [Console]::In.ReadLine()",
-  "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+  "$keikoUrl = ''",
+  "foreach ($line in $input) { $keikoUrl = $line; break }",
+  "if ($keikoUrl -eq '') { exit 3 }",
   "Start-Process -FilePath $keikoUrl",
 ].join("\n");
 
@@ -17,7 +19,7 @@ const PROGRAM = [
 const LOOPBACK_URL =
   /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/#][\w.~:/?#[\]@!$&()*+,;=%-]*)?$/u;
 
-/** The arguments of PowerShell that opens `url`, and the line it reads from standard input. */
+/** PowerShell's arguments to open `url`, its standard input, and after what time to end it. */
 export function windowsStdinOpener(url) {
   if (!LOOPBACK_URL.test(url)) throw new TypeError("windows-url-opener-url-invalid");
   return {
@@ -28,5 +30,6 @@ export function windowsStdinOpener(url) {
       Buffer.from(PROGRAM, "utf16le").toString("base64"),
     ],
     stdin: `${url}\n`,
+    timeoutMs: 65_000,
   };
 }

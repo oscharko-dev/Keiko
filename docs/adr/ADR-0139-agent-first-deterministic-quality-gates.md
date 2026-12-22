@@ -154,8 +154,9 @@ CI admits `pull_request` events only while the event's pull request is `open`. M
 after closure or merge have no live merge candidate: GitHub may check out the signed squash
 commit on `dev` while retaining the old PR base/head. Every CI candidate job, including the
 aggregate, rejects that lifecycle before checkout. The strict merge-candidate verifier is unchanged.
-Open title/body edits and base retargets still run fresh required checks, as do open/synchronize/
-reopen/ready events, merge groups, protected pushes and manual dispatch. The e2e wiring inventory
+Open/synchronize/reopen/ready events, merge groups, protected pushes and manual dispatch run fresh
+required checks. Since #4931 an edit of an open pull request runs `workflow hygiene` only, which
+judges the title, the description and the base branch (ADR-0178 D6). The e2e wiring inventory
 models a live PR explicitly; unknown conditions continue to fail closed (#4042).
 
 ### D5 — Static guards prefer precision to suppression

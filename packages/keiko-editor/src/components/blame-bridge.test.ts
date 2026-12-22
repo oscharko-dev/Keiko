@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   registerEditorBlame,
+  type EditorBlameHost,
   type MonacoBlameEditor,
   type MonacoBlameModel,
 } from "./blame-bridge.js";
@@ -129,6 +130,44 @@ async function flush(): Promise<void> {
 }
 
 describe("registerEditorBlame", () => {
+  it("invalidates a pending blame retry on toggle, model swap and disposal", async () => {
+    const view = fixture();
+    const resolve = vi.fn<EditorBlameHost["resolve"]>().mockResolvedValue(RESPONSE);
+    const bridge = registerEditorBlame({
+      editor: view.editor,
+      resolve,
+      degraded: false,
+      glyphMarginTargetType: 7,
+      dirty: () => false,
+      describe: () => "line",
+      formatAge: () => "today",
+      labels: {
+        toggle: "Toggle",
+        openCommit: "Open",
+        dirtyNotice: "Dirty",
+        truncated: "Truncated",
+      },
+      onCommit: vi.fn(),
+    });
+    bridge.toggle();
+    await flush();
+    const aborted = (index: number): boolean | undefined => resolve.mock.calls[index]?.[0]?.aborted;
+    expect(aborted(0)).toBe(false);
+    resolve.mock.calls[0]?.[1]?.();
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(aborted(0)).toBe(true);
+    bridge.toggle();
+    expect(aborted(1)).toBe(true);
+    bridge.toggle();
+    view.swapModel();
+    expect(aborted(2)).toBe(true);
+    bridge.toggle();
+    bridge.dispose();
+    expect(aborted(3)).toBe(true);
+    for (const [, retry] of resolve.mock.calls.slice()) retry?.();
+    expect(resolve).toHaveBeenCalledTimes(4);
+  });
+
   it("fetches only on toggle, renders bounded metadata, and clears separate ids", async () => {
     const view = fixture();
     const resolve = vi.fn().mockResolvedValue(RESPONSE);

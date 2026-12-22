@@ -1335,28 +1335,34 @@ describe("POST /api/diagnostics/client", () => {
 
   // The attempt line is sent the moment Retry is clicked, minting its own correlation id — before
   // any settlement exists (PR #3625 review).
-  it("persists a manual retry attempt as client.git-operation.attempted", async () => {
-    const sink = captureServerLog();
-    const body = JSON.stringify({
-      kind: "git-retry-attempt",
-      operation: "summary-read",
-      correlationId: "ui_git-retry-0003",
-    });
+  it.each(["status-read", "branches-read", "summary-read", "remotes-read"])(
+    "persists a manual %s retry attempt as client.git-operation.attempted",
+    async (operation) => {
+      const sink = captureServerLog();
+      const body = JSON.stringify({
+        kind: "git-retry-attempt",
+        operation,
+        correlationId: "ui_git-retry-0003",
+      });
 
-    expect(await handleClientDiagnosticIngest(context(body))).toEqual({ status: 204, body: null });
-    const event = gitOperationEvent(sink, "client.git-operation.attempted");
-    expect(event.level).toBe("info");
-    const record = expectActivityLogProof(
-      "client.git-operation.attempted.line",
-      formatActivityLogProofLine(event),
-    );
-    expect(record).toMatchObject({
-      correlationId: "ui_git-retry-0003",
-      operation: "summary-read",
-      completeness: "complete",
-      loss: "none",
-    });
-  });
+      expect(await handleClientDiagnosticIngest(context(body))).toEqual({
+        status: 204,
+        body: null,
+      });
+      const event = gitOperationEvent(sink, "client.git-operation.attempted");
+      expect(event.level).toBe("info");
+      const record = expectActivityLogProof(
+        "client.git-operation.attempted.line",
+        formatActivityLogProofLine(event),
+      );
+      expect(record).toMatchObject({
+        correlationId: "ui_git-retry-0003",
+        operation,
+        completeness: "complete",
+        loss: "none",
+      });
+    },
+  );
 
   // A resolved (HTTP 200) unavailable response's closed reason travels only alongside retry-failed,
   // and only reaches `client.diagnostic` — never the routine `client.git-operation.settled` above

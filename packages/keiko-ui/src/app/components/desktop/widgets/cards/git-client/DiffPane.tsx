@@ -1,5 +1,7 @@
 "use client";
 
+import { isGitReadTimeout } from "@/lib/http";
+import { GitReadTimeout } from "./git-client-ui";
 import { formatMediumDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
@@ -32,6 +34,7 @@ import {
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 
 interface DiffState {
+  readonly timedOut?: boolean;
   readonly loading: boolean;
   readonly response: GitEditorDiffResponse | null;
   readonly error: string | null;
@@ -96,6 +99,7 @@ export function DiffPane({
 }: DiffPaneProps): ReactNode {
   const t = useTranslate();
   const [state, setState] = useState<DiffState>(EMPTY_DIFF);
+  const [retry, setRetry] = useState(0);
   const handledRevealRef = useRef(0);
   // A re-pair without a page load reads the diff again (F65).
   const redemptions = useCodingAppSessionRedemptions();
@@ -133,7 +137,11 @@ export function DiffPane({
         },
         (err: unknown) => {
           if (cancelled) return;
-          setState({ loading: false, response: null, error: formatGitError(err) });
+          setState(
+            isGitReadTimeout(err)
+              ? { ...EMPTY_DIFF, timedOut: true }
+              : { ...EMPTY_DIFF, error: formatGitError(err) },
+          );
         },
       );
     return () => {
@@ -145,6 +153,7 @@ export function DiffPane({
     redemptions,
     repositoryRoot,
     revealRequestId,
+    retry,
     revision,
     scope,
     selectedChangePath,
@@ -190,6 +199,7 @@ export function DiffPane({
           selectedChangePath={selectedChangePath}
           selectedCommit={selectedCommit}
           state={state}
+          onRetry={() => setRetry((value) => value + 1)}
         />
       </section>
     </div>
@@ -245,7 +255,9 @@ function DiffBody({
   selectedChangePath,
   selectedCommit,
   state,
+  onRetry,
 }: {
+  readonly onRetry: () => void;
   readonly selectedChangePath: string | null;
   readonly selectedCommit: GitHistoryEntry | null;
   readonly state: DiffState;
@@ -260,6 +272,7 @@ function DiffBody({
       </div>
     );
   }
+  if (state.timedOut === true) return <GitReadTimeout onRetry={onRetry} />;
   if (state.error !== null) {
     return (
       <p className="rv-empty" role="alert" style={{ padding: 14 }}>

@@ -1167,6 +1167,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.draft.loading": "Loading the draft so you can review every issue before approving…",
   "chat.jira.draft.unavailable":
     "This draft is no longer available, so it cannot be approved. Ask Keiko to prepare it again.",
+  "chat.jira.draft.loadFailed":
+    "The draft could not be loaded, so it cannot be approved yet. Load it again.",
   "chat.jira.fact.issue": "Issue",
   "chat.jira.field.summary": "Summary",
   "chat.jira.field.description": "Description",
@@ -3272,6 +3274,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.scopeAddMissing": "This GitHub Pod no longer exists.",
   "githubResults.scopeAddDisconnected":
     "Verify this GitHub Pod's connection in Knowledge Pods before requesting the repository again.",
+  "githubResults.scopeAddUnconfirmed":
+    "Keiko could not confirm whether the repository was added. Select Add again to check.",
   "githubResults.scopeAddFailed":
     "The repository could not be added. Check the GitHub Pod and its connection, then try the request again.",
   "chat.connectors.jiraAdministration": "Administer the Jira instance",
@@ -4076,6 +4080,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The requested commit is not available in bounded history.",
   "gitClientWindow.history.loadFailed": "Could not load commit history.",
   "gitClientWindow.status.loadFailed": "Could not load the repository status.",
+  "gitClientWindow.remotes.loadFailed": "Could not load the Git remotes.",
   "gitClientWindow.branch.loadFailed": "Could not load branches.",
   "gitClientWindow.sync.summaryUnavailable": "Could not read the sync state.",
   "gitClientWindow.history.loadMoreFailed": "Could not load more commits.",
@@ -6188,6 +6193,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Register Confluence and Jira connectors, sync scopes, and review governed write actions.",
   "atlassianConnectors.section.connectors": "Connectors",
   "atlassianConnectors.loading": "Loading connectors…",
+  "atlassianConnectors.loadFailed": "Connectors could not be loaded.",
   "atlassianConnectors.retry": "Retry",
   "atlassianConnectors.empty":
     "No connectors yet. Add one to sync Confluence spaces or Jira projects.",
@@ -7045,7 +7051,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "searchResults.ui.workspaceSearchResults": "Workspace search results",
   "voiceDialog.ui.stopVoiceDialogue": "Stop voice dialogue",
   "voiceDialog.ui.leaveVoiceDialogue": "Leave voice dialogue",
-  "voiceDialog.ui.interruptTheAssistant": "Interrupt the assistant",
   "chatWindow.ui.whenMutedKeikoCannotHear":
     "When muted, Keiko cannot hear your microphone until you unmute.",
   "workflowHandoff.ui.workflowResultActions": "Workflow result actions",
@@ -7070,6 +7075,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "relationshipPanel.ui.focusModeOn": "Focus mode: on",
   "relationshipPanel.ui.focusModeOff": "Focus mode: off",
   "voiceDialog.ui.voiceProfile": "Voice profile: {profile}",
+  "voiceDialog.ui.voiceProfileTitle": "Voice profile",
+  "voiceDialog.ui.mode": "Voice dialogue mode",
+  "voiceDialog.ui.speak": "Speak",
+  "voiceDialog.ui.startSpeaking": "Start speaking",
+  "voiceDialog.ui.stopSpeakingAndSend": "Stop speaking and send",
   "workflowHandoff.ui.run": "Workflow run {label} - {status}",
   "governedDelivery.ui.confirmHighRisk": "I confirm this high-risk merge",
   "governedDelivery.ui.createPr": "Create Pull Request",
@@ -7093,7 +7103,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.run": "Run sync: {state}",
   "gitClientWindow.sync.syncing": "syncing",
   "projectPanel.ui.projects": "Projects",
-  "voiceDialog.ui.interrupt": "Interrupt",
   "voiceDialog.ui.stop": "Stop",
   "workflowHandoff.ui.evidence": "Evidence",
   "relationshipDialog.ui.cancel": "Cancel",
