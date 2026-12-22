@@ -435,8 +435,8 @@ describe("the ci aggregate of a run that lacked a runner", () => {
   });
 
   it("never re-runs a head the pull request has left, because that would cancel the newer run", () => {
-    for (const headIsCurrent of [false, undefined]) {
-      expect(classifyRun({ ...ciRunnerNotAcquired, headIsCurrent })).toMatchObject({
+    for (const isCurrent of [false, undefined]) {
+      expect(classifyRun({ ...ciRunnerNotAcquired, isCurrent })).toMatchObject({
         classification: CLASSIFICATION.superseded,
         decision: "no-action",
       });
@@ -444,45 +444,108 @@ describe("the ci aggregate of a run that lacked a runner", () => {
   });
 });
 
-describe("the head of an observed pull-request run", () => {
+describe("a run that a newer one replaced", () => {
   const head = "a".repeat(40);
+  const pull = { state: "open", head: { sha: head } };
+  const own = { ...ciRunnerNotAcquired.run, head_sha: head, head_branch: "fix/a&b", run_number: 7 };
+  own.head_repository = { full_name: "o/r" };
 
-  function collect(pulls, run = {}) {
+  // Answers the REST reads of the production collector; an unexpected path fails the test.
+  function observe({ run = {}, pulls = [pull], runs, jobs = ciRunnerNotAcquired.jobs } = {}) {
+    const observed = { ...own, ...run };
     const request = vi.fn((path) => {
+      if (path.includes("/annotations?")) {
+        const id = /check-runs\/(\d+)\//u.exec(path)[1];
+        return ciRunnerNotAcquired.annotations[id] ?? [];
+      }
+      if (path.includes("/jobs?")) return { total_count: jobs.length, jobs };
       if (path.endsWith("/pulls?per_page=100")) return pulls;
-      if (path.includes("/jobs?")) return { total_count: 0, jobs: [] };
-      return { id: 1, run_attempt: 1, event: "pull_request", head_sha: head, ...run };
+      if (path.includes("/actions/workflows/")) return { workflow_runs: runs ?? [observed] };
+      expect(path).toBe(`repos/o/r/actions/runs/${String(own.id)}`);
+      return observed;
     });
-    return { observation: collectObservation(1, { repository: "o/r", request }), request };
+    const decision = classifyRun(collectObservation(own.id, { repository: "o/r", request }));
+    return { decision, paths: request.mock.calls.map(([path]) => path) };
   }
 
-  it("is current only while an open pull request has it", () => {
-    expect(collect([{ state: "open", head: { sha: head } }]).observation.headIsCurrent).toBe(true);
+  it("re-runs the newest run of an open pull request", () => {
+    const { decision, paths } = observe();
+    expect(decision.classification).toBe(CLASSIFICATION.infra);
+    expect(paths).toContain(
+      "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=fix%2Fa%26b&per_page=100",
+    );
+  });
+
+  it("leaves a run alone whose head is no longer the head of an open pull request", () => {
     for (const pulls of [
       [],
-      [{ state: "closed", head: { sha: head } }],
-      [{ state: "open", head: { sha: "b".repeat(40) } }],
+      [{ ...pull, state: "closed" }],
+      [{ ...pull, head: { sha: "b".repeat(40) } }],
       [{ state: "open" }, null],
       { message: "unexpected" },
     ]) {
-      expect(collect(pulls).observation.headIsCurrent).toBe(false);
+      expect(observe({ pulls }).decision.classification).toBe(CLASSIFICATION.superseded);
+    }
+    const hostile = observe({ run: { head_sha: "../../x" } });
+    expect(hostile.decision.classification).toBe(CLASSIFICATION.superseded);
+    expect(hostile.paths.some((path) => path.includes("/pulls"))).toBe(false);
+  });
+
+  // A title or body edit starts a newer run on the SAME head. The re-run would cancel it and answer
+  // for the old title and body.
+  it.each(["queued", "in_progress", "completed"])(
+    "never cancels or outlives a newer %s run of the same head",
+    (status) => {
+      const edited = { ...own, id: own.id + 1, run_number: 8, status };
+      const { decision } = observe({ runs: [edited, own] });
+      expect(decision).toMatchObject({
+        classification: CLASSIFICATION.superseded,
+        decision: "no-action",
+      });
+    },
+  );
+
+  it("ignores a same-named branch of another repository and fails closed without its own run", () => {
+    const fork = { ...own, id: 1, run_number: 9, head_repository: { full_name: "fork/r" } };
+    expect(observe({ runs: [fork, own] }).decision.classification).toBe(CLASSIFICATION.infra);
+    for (const runs of [[], [fork]]) {
+      expect(observe({ runs }).decision.classification).toBe(CLASSIFICATION.superseded);
     }
   });
 
-  it("is never looked up for another event or through an unvalidated sha", () => {
-    const push = collect([], { event: "push" });
-    expect(push.observation.headIsCurrent).toBeUndefined();
-    const hostile = collect([], { head_sha: "../../x" });
-    expect(hostile.observation.headIsCurrent).toBe(false);
-    for (const { request } of [push, hostile]) {
-      expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/pulls"));
+  it("does not repeat a tag build after the tag was moved, and looks no pull request up for it", () => {
+    const run = {
+      path: ".github/workflows/portable-assets.yml",
+      event: "push",
+      head_branch: "v1.7.2",
+    };
+    const moved = { ...own, ...run, id: own.id + 1, run_number: 8 };
+    const jobs = ciRunnerNotAcquired.jobs.filter(({ name }) => name !== "ci");
+    const current = observe({ run, jobs });
+    expect(current.decision.classification).toBe(CLASSIFICATION.infra);
+    expect(current.paths.some((path) => path.includes("/pulls"))).toBe(false);
+    expect(observe({ run, jobs, runs: [moved, { ...own, ...run }] }).decision.classification).toBe(
+      CLASSIFICATION.superseded,
+    );
+  });
+
+  it("asks only for a run whose jobs qualify", () => {
+    for (const { decision, paths } of [
+      observe({ jobs: genuineRun.jobs }),
+      observe({ run: { path: ".github/workflows/osv-scanner.yml" } }),
+    ]) {
+      expect(decision.decision).toBe("no-action");
+      expect(paths.some((path) => /\/pulls|\/workflows\//u.test(path))).toBe(false);
     }
   });
 });
 
 describe("the stable tag build", () => {
   const path = ".github/workflows/portable-assets.yml";
-  const tagBuild = withRun(infraRun, { path, event: "push", head_branch: "v1.7.2" });
+  const tagBuild = {
+    ...withRun(infraRun, { path, event: "push", head_branch: "v1.7.2" }),
+    isCurrent: true,
+  };
 
   it("is re-run, a dev rehearsal and a dispatch are not", () => {
     expect(classifyRun(tagBuild).decision).toBe("rerun");
@@ -692,7 +755,7 @@ describe("observer bounds", () => {
       mixedRun,
       observedInfraRun,
       withRun(infraRun, { run_attempt: 3 }),
-      { ...ciRunnerNotAcquired, headIsCurrent: false },
+      { ...ciRunnerNotAcquired, isCurrent: false },
       withRun(infraRun, { path: OBSERVER_WORKFLOW_PATH }),
     ]) {
       const { acted, rerun } = observe(enforce, observation);

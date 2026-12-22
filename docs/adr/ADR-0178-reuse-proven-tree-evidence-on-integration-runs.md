@@ -64,7 +64,7 @@ jobs whose verdict that evidence carries do not run: `semantic-duplication`, `co
 `cross-platform-smoke`, `portable-secure-read`, `firefox-smoke`, `webkit-smoke`, and `ui`.
 
 `repository-lint` left `core-quality` on 2026-12-22 (#4931): the whole-repository lint took 19 to 27
-of that job's 33 to 47 minutes and depends on nothing in it. It is the same required proof in a job of
+of that job's 34 to 47 minutes and depends on nothing in it. It is the same required proof in a job of
 its own, and an admitted hotfix skips it as it skipped the step.
 
 With Node 26 as the sole baseline (owner decision, 2026-11-15), the duplicate

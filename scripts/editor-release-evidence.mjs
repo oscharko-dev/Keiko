@@ -403,7 +403,8 @@ export function staleEvidenceAdvice(platform) {
   return platform === "linux"
     ? `${regenerate} and commit the result.`
     : `This host is ${platform}, and CI compares the Linux build: confirm the mismatch on Linux ` +
-        `before you change the evidence. ${regenerate} there and commit the result.`;
+        `before you change the evidence. ${regenerate} there and commit the result, or take the ` +
+        "`editor-bundle-evidence-<attempt>` artifact that CI uploads on a mismatch.";
 }
 
 function assertCommittedEvidenceFresh(repoRoot, record) {

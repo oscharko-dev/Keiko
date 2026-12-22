@@ -89,8 +89,8 @@ jobs:
       # would silently degrade to doing nothing - so this read is what makes the gate able to see.
       checks: read
       contents: read
-      # Whether the pull request still has the head this run measured. Re-running an older head would
-      # enter the pull request's concurrency group and cancel the newer run.
+      # Whether an open pull request still has the head this run measured. Re-running a replaced run
+      # would enter the pull request's concurrency group and cancel the newer run.
       pull-requests: read
     steps:
       - name: Check out the default branch

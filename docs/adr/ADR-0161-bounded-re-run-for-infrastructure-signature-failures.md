@@ -63,8 +63,8 @@ vacuously infrastructure weather.
 **Amendment (#4931, 2026-12-22): an aggregate is not a measurement.** The required `ci` job of
 `ci.yml` runs under `always()`, executes one step and fails because a job it needs failed. Counted as
 a failed job that executed a step, it made every CI run `genuine`, so the observer never re-ran one:
-runs `50833744448` and `50886421679` (2026-12-21) failed in nothing but a macOS job without a runner
-and this aggregate. `AGGREGATE_JOB_NAMES` names it by workflow path and exact job name. Its failure
+run `50833744448` and the second attempt of run `50886421679` (2026-12-21) failed in nothing but a
+macOS job without a runner and this aggregate. `AGGREGATE_JOB_NAMES` names it by workflow path and exact job name. Its failure
 is left out of the decision and never makes a run eligible: at least one other job must have failed,
 and all of those must classify `infra`. The re-run executes the aggregate again over the new results.
 
@@ -72,11 +72,11 @@ and all of those must classify `infra`. The re-run executes the aggregate again 
 run that is still completed, so an observer that fires late, after a person re-ran the run, does
 nothing, and the third attempt's own completion classifies `already-attempted`. The bound was one
 re-run until #4931: GitHub left the same macOS job without a runner on two attempts in a row (run
-`50886421679`, 2026-12-21). Each re-run still needs D1 and D2 on the attempt that just ended, so a job
+`50886421679`, 2026-12-21; its first attempt also had real failures, and a person started the second).
+A person's re-run counts as an attempt, so one automatic re-run was often already used up. Each re-run still needs D1 and D2 on the attempt that just ended, so a job
 that executed a step is never repeated by the higher bound. A persistent outage therefore
 still ends red and human-visible, which is exactly ADR-0139 D6's persistent-outage semantics one
-layer out, and matches the repository's existing "one explicit rerun, then report it as an incident"
-rule now generalized in [`docs/qa/review-standards.md`](../qa/review-standards.md).
+layer out.
 
 **D4 — Eligibility is keyed on workflow file path; observation is keyed on display name.** Two lists
 do two different jobs. `RERUN_ELIGIBLE_WORKFLOW_PATHS` in the classifier decides what may be
@@ -98,7 +98,7 @@ ADR-0156 already gives: a measurement is not retried until it passes.
 signatures gain `runner-not-acquired`, GitHub's wording when it cancels a queued job because no hosted
 runner was ever assigned (observed on macOS arm64 during the 1.5.17 release); such a job also executes
 zero steps, so it falls inside the structural set D1 requires. Second, `classifyRunJobs` exposes the
-same job classification and attempt bound to a caller that owns its own action scope.
+same job classification and the then common bound of one re-run to a caller that owns its own action scope.
 `release-advance.yml` uses it to re-run a failed first `release.yml` publish attempt once
 (ADR-0177 D9). `release.yml` stays outside `RERUN_ELIGIBLE_WORKFLOW_PATHS`: this observer never acts
 on it, and the release decision keeps its own owner-request and exactly-once rules.
@@ -109,12 +109,24 @@ three judge one committed tree. The first two are pull-request lanes of their ow
 arm64 job GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
 `portable-assets.yml` only the push of a stable tag (`vX.Y.Z`) qualifies; a dev rehearsal or a
 dispatch classifies `excluded-lane`. That build is re-run whole, never by its failed jobs, because its
-npm root and its portable bundle must come from one attempt. A release publish keeps the bound of one
+npm root and its portable bundle must come from one attempt. That repeats the targets that had passed,
+the accepted price of the one-attempt rule. The tag build of 1.5.19 (run `50351243111`, 2026-12-18) lost
+its arm64 staging job to a missing runner; a person re-ran only the failed job, the
+assembly of that second attempt failed, and the whole build had to run again. No native-boundary run without a runner has been seen;
+that lane is included because its shape is the same. A release publish keeps the bound of one
 re-run in `classifyRunJobs`.
 
-A pull-request run is re-run only while an open pull request still has the head it measured; otherwise
-it classifies `superseded`. The re-run of an older head would enter the pull request's concurrency
-group and cancel the run of the newer head. GitHub accepts a re-run only after the whole run has
+A pull-request run is re-run only while an open pull request has the head it measured **and** no later
+run of the same workflow exists for that branch; otherwise it classifies `superseded`. A re-run keeps
+the event payload of its run: it would enter the pull request's concurrency group, cancel the newer
+run and answer for an old head, base, title or body. A title or body edit starts such a newer run on
+the same head. The same rule leaves a tag build alone after its tag was moved. The question is asked
+last, right before the re-run. A push in the moment between the answer and the re-run can still be
+overtaken; GitHub offers no conditional re-run, and the next push or a manual re-run repairs it.
+
+Only the `ci` aggregate is left out of the judgement. `Coverage and SonarCloud` and `ui` can also fail
+because a job they need got no runner, but they measure the tree themselves, so such a run stays
+`genuine` and waits for a person. GitHub accepts a re-run only after the whole run has
 completed, so a job without a runner still waits for the slowest job beside it.
 
 **D5 — Every decision is a redacted record, and dry-run is the default.** The observer writes counts,
@@ -129,7 +141,7 @@ annotations the classifier reads require, since they live on the Checks API and 
 reach them; `contents: read` is the checkout. Omitting the Checks grant would not fail loudly — every
 job would classify `genuine` for want of a signature it could not see, and the lane would quietly do
 nothing. That is the fail-closed direction, and it is still a defect. `pull-requests: read` (#4931)
-answers whether the pull request still has the measured head; without it the lookup fails and the
+answers whether an open pull request still has the measured head; without it the lookup fails and the
 observer ends red instead of re-running.
 `workflow_run` executes the default branch's definition, and the checkout pins `ref` to
 `github.event.repository.default_branch` explicitly rather than relying on that default — checking
@@ -161,8 +173,7 @@ carries a machine-written record of why it was or was not acted on, for every ob
 including the ones that are never eligible.
 
 **Since #4931 the eligible set matches.** The paragraph above describes the first months. The sample
-of 2026-12-20 to 2026-12-22 holds CI, customer-shape and native-boundary runs that failed only for want
-of a macOS runner, and [`docs/qa/infra-failure-retry.md`](../qa/infra-failure-retry.md) records them.
+of 2026-12-21 and 2026-12-22 holds CI and customer-shape runs that failed only for want of a macOS runner, and [`docs/qa/infra-failure-retry.md`](../qa/infra-failure-retry.md) records them.
 
 The costs are real and bounded: one short job per observed failed run (eight observed workflows, five
 minutes of timeout, no cache, no artifacts), one new elevated permission that exists nowhere else in

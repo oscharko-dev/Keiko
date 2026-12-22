@@ -58,7 +58,7 @@ Structural findings **(M, from the tree)**:
 
 1. **No gate depends on luck.** Every memory-heavy step has a measured budget that leaves at least a
    quarter of the runner free, and a check that fails with a named reason before the runner dies.
-2. **A red check means a defect in the change.** Infrastructure loss is re-run once automatically;
+2. **A red check means a defect in the change.** Infrastructure loss is re-run automatically within a bound (ADR-0161);
    non-deterministic tests are found by a dedicated lane and repaired, never retried silently.
 3. **No work is done twice.** An unchanged head commit is never measured again; a broken install
    costs one job, not twenty-five.

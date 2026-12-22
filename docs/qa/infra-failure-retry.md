@@ -45,7 +45,7 @@ which defaults to `dry-run`; pick `enforce` only when the intent is to actually 
 | `genuine`           | no action | Another failed job executed a step, no failed job at all, or any malformed/unknown shape                    |
 | `excluded-lane`     | no action | The workflow file path is not on `RERUN_ELIGIBLE_WORKFLOW_PATHS`, or a portable build that is no stable tag |
 | `already-attempted` | no action | The run is on its third attempt, or somebody re-ran it before the observer looked                           |
-| `superseded`        | no action | A pull-request run whose head is no longer the head of an open pull request                                 |
+| `superseded`        | no action | A run of a closed or updated pull request, or one with a newer run for the same branch or tag               |
 | `self-event`        | no action | The observer's own run                                                                                      |
 
 ## Observation window, 2026-07-20 → 2026-07-25
@@ -124,28 +124,34 @@ breakdown from observer completion counts. A future claim about those verdicts m
 body-free, per-run decision export produced by the workflow itself. Until then, this window records
 the complete observer envelope only and does not authorize widening the eligible allowlist.
 
-## Missing macOS runners, 2026-12-20 → 2026-12-22 (#4931)
+## Missing macOS runners, 2026-12-21 → 2026-12-22 (#4931)
 
-A sample of 85 runs from these nights. GitHub ended these jobs without a runner and without one
-executed step:
+The jobs of 85 run attempts of `ci.yml`, `coding-workbench-customer-shape.yml`,
+`macos-native-boundary.yml`, `portable-assets.yml` and `release.yml`, created between 2026-12-21 13:22
+and 2026-12-22 03:22 UTC. A job counts as "without a runner" when it executed no step and carries the
+`runner-not-acquired` annotation; the second number also holds every job that got a runner. Jobs that a
+person or a newer run cancelled before they started are left out.
 
-| Job                                       | Runner label   | Without a runner |
-| ----------------------------------------- | -------------- | ---------------: |
-| Cross-platform smoke                      | `macos-latest` |          6 of 17 |
-| Coding Workbench customer shape           | `macos-15`     |          2 of 16 |
-| Portable secure-read smoke, arm64         | `macos-15`     |          2 of 18 |
-| Secure-read harness of a tag build, arm64 | `macos-15`     |           1 of 3 |
+| Job                                           | Runner label   | Without a runner |
+| --------------------------------------------- | -------------- | ---------------: |
+| Cross-platform smoke                          | `macos-latest` |          5 of 16 |
+| Coding Workbench customer shape               | `macos-15`     |          2 of 17 |
+| Portable secure-read smoke, arm64             | `macos-15`     |          1 of 17 |
+| Secure-read harness, arm64 (a dispatched run) | `macos-15`     |           1 of 3 |
+| macOS native boundary                         | `macos-15`     |          0 of 11 |
 
-No affected CI run was re-run automatically, although each qualified under D1:
+No affected run was re-run automatically:
 
-| Run           | Lane                                  | What happened                                                                          |
-| ------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
-| `50833744448` | `ci.yml`                              | One macOS job without a runner and the `ci` aggregate; a person re-ran it              |
-| `50886421679` | `ci.yml`                              | The same shape on two attempts in a row                                                |
-| `50950697644` | `coding-workbench-customer-shape.yml` | The lane was not observed; the run waited 28 minutes for a person (02:32 to 03:00 UTC) |
+| Run           | Lane                                  | What happened                                                                                           |
+| ------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `50833744448` | `ci.yml`                              | One macOS job without a runner and the `ci` aggregate; a person re-ran it                               |
+| `50886421679` | `ci.yml`                              | The macOS job got no runner twice. Attempt 1 also had real failures; only attempt 2 qualifies           |
+| `50950697644` | `coding-workbench-customer-shape.yml` | The lane was not observed; the run waited 28 minutes for a person (02:32 to 03:00 UTC)                  |
+| `50351243111` | `portable-assets.yml`, tag `v1.5.19`  | 2026-12-18, outside the sample: arm64 staging got no runner; the whole build ran again 24 minutes later |
 
 This evidence carries the amendments of ADR-0161 of 2026-12-22: the aggregate is no measurement, the
-bound is two re-runs, and the customer-shape, native-boundary and stable tag builds are eligible. The
+bound is two re-runs, and the customer-shape and stable tag builds are eligible. The native-boundary
+lane had no such run; it is eligible because its single `macos-15` job has the same shape. The
 committed fixture `ci-runner-not-acquired.json` is the first of these runs.
 
 GitHub refuses to re-run a job while its run is still in progress. A job without a runner therefore

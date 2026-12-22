@@ -2,7 +2,7 @@
   "provenance": {
     "source": "GitHub REST, repository run 50833744448, first attempt",
     "observed": "2026-12-21",
-    "note": "GitHub never assigned a runner to one macOS job, and the ci aggregate failed because of it. The classifier called this shape genuine until #4931. Reduced to the two failed jobs and one successful job, whose steps are reduced to one; headIsCurrent is true because the pull request was open with this head."
+    "note": "GitHub never assigned a runner to one macOS job, and the ci aggregate failed because of it. The classifier called this shape genuine until #4931. Reduced to the two failed jobs and one successful job, whose steps are reduced to one; isCurrent is true because the pull request was open with this head and had no newer run."
   },
   "run": {
     "id": 50833744448,
@@ -12,7 +12,7 @@
     "status": "completed",
     "conclusion": "failure"
   },
-  "headIsCurrent": true,
+  "isCurrent": true,
   "jobsTotal": 3,
   "jobs": [
     {

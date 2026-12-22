@@ -26,7 +26,7 @@
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
@@ -79,13 +79,14 @@ export const RERUN_ELIGIBLE_WORKFLOW_PATHS = new Set([
 
 // Jobs that measure nothing and only join the results of the jobs they need. Such a job executes its
 // one step and fails BECAUSE a needed job failed, so counting it as a genuine red kept every CI run
-// from ever qualifying (#4931: runs 50833744448 and 50886421679 failed in nothing but a macOS job
-// without a runner and this aggregate). It never makes a run eligible by itself: at least one other
+// from ever qualifying (#4931: run 50833744448 and the second attempt of run 50886421679 failed in
+// nothing but a macOS job without a runner and this aggregate). It never makes a run eligible by itself: at least one other
 // job must have failed, and all of those must carry the signature. The re-run executes it again.
 const AGGREGATE_JOB_NAMES = new Map([[".github/workflows/ci.yml", new Set(["ci"])]]);
 
 // The bound per run: the original attempt and at most two more. GitHub can leave the same macOS job
-// without a runner twice in a row (run 50886421679, 2026-12-21). A third shortage stays red.
+// without a runner twice in a row (run 50886421679, 2026-12-21), and a person's re-run counts as an
+// attempt too. A third shortage stays red.
 const MAX_RUN_ATTEMPTS = 3;
 
 // The tag of a stable release build, the only portable build that is re-run.
@@ -118,6 +119,7 @@ const REPOSITORY_SLUG = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/u;
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const RUN_ID = /^[1-9]\d{0,18}$/u;
 const CHECK_RUN_URL = /\/check-runs\/(\d+)$/u;
+const RUN_PAGE_SIZE = 100;
 const GH_API_MAX_BUFFER = 32 * 1024 * 1024;
 
 const EMPTY_DECISION = Object.freeze({
@@ -272,9 +274,18 @@ function classifyJobs(run, observation) {
 }
 
 /**
+ * A run that a later one can replace: a pull-request run, and the build of a tag that was moved. A
+ * re-run keeps the event payload of its run. For a pull request it would enter the concurrency group,
+ * cancel the newer run and report a verdict on an old head, base, title or body.
+ */
+function isReplaceable(run) {
+  return run.event === "pull_request" || STABLE_TAG.test(String(run.head_branch));
+}
+
+/**
  * The single classification entry point. Evaluation order is fixed so the reported classification is
  * deterministic when several rejections apply: malformed, then self-event, then excluded lane, then
- * a run that used its attempts, then the jobs themselves, and last a head nobody waits for any more.
+ * a run that used its attempts, then the jobs themselves, and last a run that a newer one replaced.
  */
 export function classifyRun(observation) {
   const run = normalizedRun(observation);
@@ -282,10 +293,9 @@ export function classifyRun(observation) {
   const rejection = laneRejection(run, observation);
   if (rejection !== undefined) return decisionFor(rejection.classification, rejection.reason, run);
   const decision = classifyJobs(run, observation);
-  // The re-run would enter the pull request's concurrency group and cancel the newer head's run.
-  const stale = observation.run.event === "pull_request" && observation.headIsCurrent !== true;
-  if (decision.classification !== INFRA || !stale) return decision;
-  return decisionFor(SUPERSEDED, "the pull request no longer has this head", decision);
+  const replaced = isReplaceable(observation.run) && observation.isCurrent !== true;
+  if (decision.classification !== INFRA || !replaced) return decision;
+  return decisionFor(SUPERSEDED, "not the newest run of an open pull request or tag", decision);
 }
 
 /**
@@ -345,15 +355,47 @@ function checkRunIdOf(job) {
   return String(job.id);
 }
 
-/** Whether an open pull request still has the head this run measured; `undefined` for other events. */
-function headIsCurrent(run, repository, request) {
-  if (!isRecord(run) || run.event !== "pull_request") return undefined;
+function hasOpenPullRequest(run, repository, request) {
   const head = String(run.head_sha);
   if (!COMMIT_SHA.test(head)) return false;
   const pulls = request(`repos/${repository}/commits/${head}/pulls?per_page=100`);
   return (
     Array.isArray(pulls) && pulls.some((pull) => pull?.state === "open" && pull.head?.sha === head)
   );
+}
+
+/** Whether no later run of the same workflow exists for the same event, branch or tag and repository. */
+function isNewestRun(run, repository, request) {
+  const query = `event=${encodeURIComponent(run.event)}&branch=${encodeURIComponent(run.head_branch)}`;
+  const file = basename(run.path);
+  const page = request(
+    `repos/${repository}/actions/workflows/${file}/runs?${query}&per_page=${RUN_PAGE_SIZE}`,
+  );
+  const runs = isRecord(page) && Array.isArray(page.workflow_runs) ? page.workflow_runs : [];
+  const siblings = runs.filter(
+    (other) => other?.head_repository?.full_name === run.head_repository?.full_name,
+  );
+  return (
+    siblings.some((other) => other.id === run.id) &&
+    siblings.every((other) => other.run_number <= run.run_number)
+  );
+}
+
+function isCurrent(run, repository, request) {
+  if (run.event === "pull_request" && !hasOpenPullRequest(run, repository, request)) return false;
+  return isNewestRun(run, repository, request);
+}
+
+function failedJobAnnotations(jobs, repository, request) {
+  const annotations = {};
+  for (const job of jobs.filter(isFailedJob)) {
+    if (!isRecord(job) || !Number.isSafeInteger(job.id)) continue;
+    const checkRunId = checkRunIdOf(job);
+    if (checkRunId === undefined) continue;
+    const path = `repos/${repository}/check-runs/${checkRunId}/annotations?per_page=100`;
+    annotations[String(job.id)] = request(path);
+  }
+  return annotations;
 }
 
 export function collectObservation(runId, io = {}) {
@@ -363,21 +405,15 @@ export function collectObservation(runId, io = {}) {
   const run = request(`repos/${repository}/actions/runs/${id}`);
   const page = request(`repos/${repository}/actions/runs/${id}/jobs?per_page=100`);
   const jobs = isRecord(page) && Array.isArray(page.jobs) ? page.jobs : [];
-  const annotations = {};
-  for (const job of jobs.filter(isFailedJob)) {
-    if (!isRecord(job) || !Number.isSafeInteger(job.id)) continue;
-    const checkRunId = checkRunIdOf(job);
-    if (checkRunId === undefined) continue;
-    const path = `repos/${repository}/check-runs/${checkRunId}/annotations?per_page=100`;
-    annotations[String(job.id)] = request(path);
-  }
-  return {
+  const observation = {
     run,
     jobs,
     jobsTotal: isRecord(page) ? page.total_count : undefined,
-    annotations,
-    headIsCurrent: headIsCurrent(run, repository, request),
+    annotations: failedJobAnnotations(jobs, repository, request),
   };
+  // Looked up last and only when the jobs qualify, so the answer is as fresh as it can be.
+  if (classifyRun(observation).classification !== SUPERSEDED) return observation;
+  return { ...observation, isCurrent: isCurrent(run, repository, request) };
 }
 
 /**
