@@ -2505,8 +2505,8 @@ describe("CodingWorkbenchWindow", () => {
     expect(authority).toHaveTextContent(label);
     expect(authority.getAttribute("title")).toContain(
       {
-        "governed-assist": "every command asks",
-        "supervised-coding": "vetted project commands",
+        "governed-assist": "asks before file edits and project checks",
+        "supervised-coding": "vetted project checks",
         "autonomous-delivery": "without asking",
       }[mode],
     );
@@ -10531,7 +10531,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     expect(within(dialog).getByText("Build")).toBeVisible();
     expect(
       within(dialog).getByText(
-        "The agent can edit files when the selected mode allows it. Checks require a protected runner. Plan and shell commands are unavailable.",
+        "The agent can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
@@ -10545,13 +10545,13 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
       "en",
       "Open Coding Workbench information",
       "Plan",
-      "Plan reads the project. In Build, the agent can edit files and request shell commands within the selected mode. Checks may run under your account.",
+      "Plan reads the project. In Build, the agent can edit files and request project checks within the selected mode. Checks may run with your account’s file and network access.",
     ],
     [
       "de",
       "Informationen zur Coding Workbench öffnen",
       "Planen",
-      "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Shell-Befehle anfordern. Prüfungen können unter deinem Konto laufen.",
+      "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Projektprüfungen anfordern. Prüfungen können mit den Datei- und Netzwerkrechten deines Kontos laufen.",
     ],
   ] as const)(
     "explains mapped Plan and Build capabilities in %s",
@@ -10572,6 +10572,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
         const panel = screen.getByRole("dialog");
         expect(within(panel).getByText(text)).toBeVisible();
         expect(panel).not.toHaveTextContent(/unavailable|nicht verfügbar/u);
+        expect(panel).not.toHaveTextContent(/shell/iu);
       } finally {
         window.localStorage.removeItem(I18N_STORAGE_KEY);
         resetLoadedMessageCatalogs();

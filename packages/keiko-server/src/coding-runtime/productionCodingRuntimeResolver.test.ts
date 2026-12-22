@@ -8,6 +8,7 @@ import {
 import { privateJiraCustodyFixture } from "../../../../tests/support/jira-private-custody-fixture.js";
 import { createJiraPrivatePorts } from "../atlassian/httpPrivateIdentity.js";
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local resolver fixtures are contextually typed. */
+import * as agents from "./opencodeAgents.js";
 import * as processLog from "../process-log-sink.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { formatActivityLogProofLine } from "../../../../tests/support/activity-log-proof.js";
@@ -1031,7 +1032,12 @@ describe("production coding runtime resolver", () => {
       expect(agentHost(profile).host.taskHasShellTool).toBe(shell);
     });
 
+    it("sends a Windows repair back to governed checks even with a stale shell capability", () => {
+      expect(agentHost("direct", undefined, "windows-x64", true).host.taskHasShellTool).toBe(false);
+    });
+
     it("reports shell capability only for an explicitly bound Windows mapped backend", () => {
+      vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
       expect(agentHost("direct", undefined, "windows-x64", true).host.taskHasShellTool).toBe(true);
       expect(agentHost("direct", undefined, "windows-x64").host.taskHasShellTool).toBe(false);
       expect(agentHost("direct", undefined, undefined, true).host.taskHasShellTool).toBe(false);

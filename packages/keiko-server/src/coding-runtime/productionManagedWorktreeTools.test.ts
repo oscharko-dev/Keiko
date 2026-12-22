@@ -6,6 +6,8 @@ import type { VerificationCommandPreview } from "../editor/verificationRunner.js
 import { verificationPlanDigest } from "./verificationApprovalPreview.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import * as sandbox from "@oscharko-dev/keiko-sandbox";
+import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import {
   mkdtempSync,
@@ -22,7 +24,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Script } from "node:vm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as agents from "./opencodeAgents.js";
 
 import type {
   CodeTaskGrantId,
@@ -675,6 +678,13 @@ describe("production managed worktree tools", () => {
     );
     expect(settle).toHaveBeenCalledOnce();
   });
+  function enableWindowsShellForTest(): void {
+    const offer = vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
+    onTestFinished(() => {
+      offer.mockRestore();
+    });
+  }
+
   // PR #4064 review (6390703192): the verifier's container backend on macOS installed Linux
   // bindings into the tree the native runtime's shell uses. A native run's verification names the
   // host platform, so the bootstrap refuses an install for another one. The Windows mapped
@@ -688,6 +698,7 @@ describe("production managed worktree tools", () => {
   ] as const)(
     "hands a %s run's host platform to the verifier's bootstrap with mapped shell %s",
     async (profile, windowsMappedShell, host) => {
+      if (windowsMappedShell) enableWindowsShellForTest();
       const inputs: VerificationRunInput[] = [];
       const notify = vi.fn();
       const facade = verificationFacade({
@@ -2457,6 +2468,31 @@ describe("production managed worktree tools", () => {
     }
   });
 
+  it("reports a blocked Windows check without sending the model to an unavailable shell", async () => {
+    const { report, spawn } = await noBackendReport();
+    const verificationBlocked = vi.fn();
+    const facade = verificationFacade({
+      runToReport: () => Promise.resolve(report),
+      records: [],
+      verificationBlocked,
+      toolProfile: "direct",
+      windowsMappedShell: true,
+    });
+    const result = await executeVerification(facade, "verification-windows-no-shell");
+    expect(result).toMatchObject({
+      status: "failed",
+      reasonCode: "VERIFICATION_ISOLATION_UNAVAILABLE",
+    });
+    expect(JSON.stringify(result)).not.toMatch(/shell/iu);
+    expect(verificationBlocked).toHaveBeenCalledWith(
+      "VERIFICATION_NOT_RUN",
+      expect.any(String) as unknown,
+      "blocks-repair",
+    );
+    expect(verificationBlocked).toHaveBeenLastCalledWith("VERIFICATION_ISOLATION_UNAVAILABLE");
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   // A run whose model has a shell of its own keeps the way it always had on
   // such a host: the repository's check in that shell counts as the verification. Naming the host
   // condition a blocker for that run told the model to stop and settled the run as not verified,
@@ -2468,6 +2504,7 @@ describe("production managed worktree tools", () => {
   ] as const)(
     "leaves a %s run its own shell when the host cannot isolate the verifier",
     async (toolProfile, windowsMappedShell) => {
+      if (windowsMappedShell) enableWindowsShellForTest();
       const { report, spawn } = await noBackendReport();
       const verificationBlocked = vi.fn();
       const log: ServerLogEvent[] = [];
@@ -3343,6 +3380,103 @@ describe("production managed worktree tools", () => {
       loss: "none",
     });
   });
+
+  function windowsProjectCheckPort(copy: string, spawn: SpawnFn): VerificationExecutePort {
+    return async (args) => {
+      const report = await runVerification(args.plan, {
+        workspace: args.workspace,
+        signal: args.signal,
+        stepWorkspace: () => ({ ...args.workspace, root: copy, selectedRoot: copy }),
+        approvedScriptsDigest: args.approvedScriptsDigest,
+        windowsWorkbenchHost: args.windowsWorkbenchHost,
+        platform: "win32",
+        processEnv: { SystemRoot: process.env.SystemRoot ?? String.raw`C:\Windows` },
+        resolveExecutable: (command) => `C:\\tools\\${command}.exe`,
+        networkEnforcement: "inherit",
+        enforcedNetworkAvailable: false,
+        sandboxAvailability: {
+          bubblewrap: false,
+          unshare: false,
+          seatbelt: false,
+          docker: false,
+          podman: false,
+        },
+        monitor: {
+          canEnforceProcessTreeMemory: () => true,
+          watch: (): (() => void) => (): void => undefined,
+        },
+        spawn,
+      });
+      return { report, probe: { available: false, backend: "none" } };
+    };
+  }
+
+  it.each([
+    ["test", ["test"]],
+    ["lint", ["run", "lint"]],
+  ] as const)(
+    "runs the approved Windows npm %s check without restoring a stale shell",
+    async (verifierId, args) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-project-check-")));
+      const workspaceRoot = join(root, "project");
+      const copy = join(root, "step");
+      const store = createInMemoryUiStore();
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      try {
+        const scripts = { test: "node --test", lint: "node lint.js" };
+        for (const dir of [workspaceRoot, copy]) {
+          mkdirSync(dir);
+          writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture", scripts }));
+        }
+        store.createProject(workspaceRoot, "fixture");
+        const spawn = vi.fn<SpawnFn>(() => {
+          const child = Object.assign(new EventEmitter(), {
+            stdout: new EventEmitter(),
+            stderr: new EventEmitter(),
+            pid: 4242,
+            kill: () => true,
+          });
+          queueMicrotask(() => child.emit("close", 0, null));
+          return child as unknown as ReturnType<SpawnFn>;
+        });
+        const execute = vi.fn(windowsProjectCheckPort(copy, spawn));
+        const manager = createVerificationRunnerManager({
+          store,
+          evidenceStore: createInMemoryEvidenceStore(),
+          isWorkspaceTrustedForPackageScripts: () => true,
+          execute,
+        });
+        const facade = verificationFacade({
+          workspaceRoot,
+          records: [],
+          toolProfile: "direct",
+          windowsMappedShell: true,
+          runToReport: async (input, signal) => (await manager.runToReport(input, signal)).report,
+          scriptTrustFor: manager.scriptTrustFor,
+        });
+        const result = await facade.execute({
+          capability: "opaque-capability",
+          body: JSON.stringify({
+            action: "verification",
+            verifierId,
+            actionId: "project-check",
+            idempotencyKey: "project-check-key",
+          }),
+        });
+        expect(result).toMatchObject({ status: "completed" });
+        expect(spawn).toHaveBeenCalledExactlyOnceWith(
+          String.raw`C:\tools\npm.exe`,
+          args,
+          expect.objectContaining({ cwd: copy, shell: false }),
+        );
+        expect(execute.mock.calls[0]?.[0].sharedHostPlatform).toBeUndefined();
+      } finally {
+        platform.mockRestore();
+        store.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("runs targeted-test against the exact bounded target and logs only its digest", async () => {
     const workspaceRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-targeted-tool-")));

@@ -6,7 +6,7 @@ import {
   gatewayMappedMcpServerEligibility,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { OPENCODE_MCP_READINESS_MAX_MS } from "./opencodeNativeMcpReadiness.js";
-import { isWindowsMappedWorkbench } from "./opencodeAgents.js";
+import { isWindowsMappedWorkbench, windowsWorkbenchShellEnabled } from "./opencodeAgents.js";
 import type { OpenCodeMcpRelayInput } from "./opencodeNativeMcpRelay.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
 import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
@@ -343,6 +343,17 @@ export interface ProductionOpenCodeBackendInput {
     | undefined;
 }
 
+function windowsShellBindingAvailable(
+  input: ProductionOpenCodeBackendInput,
+  toolProfile: OpenCodeToolProfile,
+): boolean {
+  return (
+    windowsWorkbenchShellEnabled() &&
+    isWindowsMappedWorkbench(toolProfile, input.portable.target) &&
+    input.gatewayReadiness.bindWindowsShell !== undefined
+  );
+}
+
 /**
  * Concrete OpenCode process backend for the production coding-runtime resolver. It turns one
  * minted run into a supervised managed OpenCode composition: verified portable artifact, owned
@@ -367,9 +378,7 @@ export function createProductionOpenCodeBackend(
   const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
   if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
   const configuredMcpSelection = configuredMcpSelectionFor(input, toolProfile);
-  const windowsMappedShell =
-    isWindowsMappedWorkbench(toolProfile, input.portable.target) &&
-    input.gatewayReadiness.bindWindowsShell !== undefined;
+  const windowsMappedShell = windowsShellBindingAvailable(input, toolProfile);
   const backend = { ...input, configuredMcpSelection, windowsMappedShell };
   return Object.freeze({
     toolProfile,

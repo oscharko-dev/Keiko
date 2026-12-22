@@ -1028,7 +1028,7 @@ nothing runs unconfined. The run settles through the existing not-verified outco
 `coding-runtime.run.settled` records the closed `verificationBlockedReason`. A continuation for a run
 whose tool profile has no shell tool never tells the model to use a shell. A
 dedicated failure code for this outcome would need a snapshot-store migration and is not taken.
-A run with a native or Windows shell is instead told
+A native macOS run with a shell is told
 `VERIFICATION_NOT_RUN` with the step reason and to run the check in that shell, where its result
 counts. For it a governed check whose every unrun step is `isolation-unavailable` or
 `native-shell-required` is no evidence either way and no blocker: it enters the ledger with the
@@ -2955,16 +2955,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   runtime port. At the application level the runtime routes still verify run-bound credentials at
   their own ingress, and the human BFF routes and voice upgrades require a paired browser session
   in every operating mode ([ADR-0141](ADR-0141-authenticated-local-app-session-channel.md)), so the
-  authority boundary does not rest on either check alone. The child inherits the launcher's allowlisted
+  authority boundary does not rest on either check alone. The macOS child inherits the launcher's allowlisted
   environment (`PATH`, locale, `TZ`, `TERM`, `SHELL`) with the attested Git directory first, so the
   agent's shell finds the project's toolchains the way it does standalone.
-  On Windows the direct profile can bind the public `shell` action to this run alone. This
-  requires the policy plugin and the gateway's run binding. It allows the system command
-  interpreter, absolute tool search paths, locale and selected build homes through the launch
-  environment. Shell requests follow the same mode, live authority and approval checks as on
-  macOS. Entering Plan disables the Windows shell and workspace writes until Build is selected.
-  The runtime's process and network controls also apply to its children. The history projection
-  accepts shell results only for an admitted shell and records exit evidence on that run.
+  On Windows the direct profile offers no general shell in 1.7.3. The server withholds the
+  gateway binding, shell permission and shell toolchain in every mode, with or without the
+  supervisor. Plan stays read-only. Build uses `keiko_verification` for project checks with
+  the existing authority and script-trust checks. Selected Knowledge Pods remain available.
+  The model receives no instruction to use a shell or claim a shell result as verification.
+  Before offering a Windows shell, qualify a fixed interpreter, its command and path syntax,
+  delivery restrictions, the workspace boundary and the effect of writes on check evidence.
   On macOS an operator's explicit OpenSSL and FIPS configuration is kept as a
   standalone shell keeps it (#3901 AC4): `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE` and
   `OPENSSL_MODULES` are inherited, `NODE_OPTIONS` only when it consists of Node's OpenSSL and FIPS

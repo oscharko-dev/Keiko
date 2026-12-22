@@ -132,9 +132,9 @@ describe("Coding Workbench translations", () => {
       expect(text).toMatch(/merge/iu);
     }
     expect(en).toContain("draft pull request");
-    expect(en).toContain("Merge remains separately approval-gated");
-    expect(de).toContain("Draft-Pull-Request");
-    expect(de).toContain("Merge bleibt separat genehmigungspflichtig");
+    expect(en).toContain("Merge requires separate approval");
+    expect(de).toContain("Pull-Request-Entwurf");
+    expect(de).toContain("Für einen Merge ist eine separate Genehmigung erforderlich");
     expect(translateCodingWorkbench("en", "codingWorkbench.controls.help")).toContain(
       "server-confirmed mode",
     );
@@ -819,39 +819,38 @@ describe("Coding Workbench native profile copy", () => {
     }
   });
 
-  // The three modes as the native OpenCode profile enforces them: what asks, what runs, where the
-  // internet is, and what no mode ever allows (Keiko delivers through Git, never the agent's shell;
-  // nothing outside the workspace; no secret files).
-  it("describes each mode for the native profile in both catalogs", () => {
+  it("describes agent authority and distinguishes Windows project checks in both languages", () => {
     const modes = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
-    for (const mode of modes) {
-      for (const locale of ["en", "de"] as const) {
+    for (const locale of ["en", "de"] as const) {
+      for (const mode of modes) {
         const text = translateCodingWorkbench(locale, `codingWorkbench.mode.${mode}.description`);
         expect(text).toContain(".env");
-        expect(text).toMatch(locale === "en" ? /Keiko/u : /Keiko/u);
         expect(text).toMatch(
-          locale === "en" ? /never by the agent's shell/u : /nie die Shell des Agenten/u,
+          locale === "en" ? /agent’s direct file access/u : /direkten Dateizugriff des Agenten/u,
         );
-        expect(text).toMatch(
-          locale === "en" ? /outside the workspace/u : /außerhalb des Arbeitsbereichs/u,
+        expect(text).toContain("Keiko");
+        expect(text).not.toMatch(
+          /shell|no internet access|internet only here|never accessible|Internetzugriff gibt es nicht|Internet nur hier|nie zugänglich/iu,
         );
       }
-    }
-    expect(translateCodingWorkbench("en", "codingWorkbench.mode.governed-assist.short")).toBe(
-      "Reads freely; asks before every file change and command",
-    );
-    expect(translateCodingWorkbench("en", "codingWorkbench.mode.supervised-coding.short")).toBe(
-      "Routine edits and vetted project commands run; other commands ask",
-    );
-    expect(translateCodingWorkbench("en", "codingWorkbench.mode.autonomous-delivery.short")).toBe(
-      "Works without asking within the task's authority; internet only here",
-    );
-    for (const mode of ["governed-assist", "supervised-coding"] as const) {
-      expect(translateCodingWorkbench("en", `codingWorkbench.mode.${mode}.description`)).toContain(
-        "no internet access",
+      const full = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.mode.autonomous-delivery.description",
       );
-      expect(translateCodingWorkbench("de", `codingWorkbench.mode.${mode}.description`)).toContain(
-        "Internetzugriff gibt es nicht",
+      expect(full).toContain(
+        locale === "en"
+          ? "Merge requires separate approval"
+          : "Für einen Merge ist eine separate Genehmigung erforderlich",
+      );
+      const profile = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.info.toolProfile.mappedPlan",
+      );
+      expect(profile).not.toMatch(/shell/iu);
+      expect(profile).toContain(
+        locale === "en"
+          ? "account’s file and network access"
+          : "Datei- und Netzwerkrechten deines Kontos",
       );
     }
   });

@@ -22,6 +22,7 @@ import {
   REQUIRED_OPAQUE_ID_FIELD,
 } from "./activity-log-field-shapes.js";
 import { gatewaySpendRejectionReason } from "./gateway-spend-budget.js";
+import { windowsWorkbenchShellEnabled } from "./coding-runtime/opencodeAgents.js";
 import { CodingRuntimeLaunchRejectedError } from "./coding-runtime/launchFailure.js";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { runtimeMaxDurationMs } from "./coding-runtime/productionRuntimeWorkspaceAuthority.js";
@@ -1466,15 +1467,16 @@ function gatewayRunBindings(
   const routes = continuationRouteBinding(holder);
   const mcp = mappedMcpBinding(profile, isChallengeArmed);
   const shell = new Set<string>();
+  const bindWindowsShell = (runId: string): void => {
+    if (profile !== "direct" || runId.trim().length === 0 || shell.has(runId))
+      throw new TypeError("Invalid Windows shell run binding.");
+    shell.add(runId);
+  };
   return {
     methods: {
       ...routes.methods,
       ...mcp.methods,
-      bindWindowsShell: (runId): void => {
-        if (profile !== "direct" || runId.trim().length === 0 || shell.has(runId))
-          throw new TypeError("Invalid Windows shell run binding.");
-        shell.add(runId);
-      },
+      ...(windowsWorkbenchShellEnabled() ? { bindWindowsShell } : {}),
       windowsShellBound: (runId): boolean => shell.has(runId),
       windowsShellRequired: (runId): boolean => shell.has(runId) && isChallengeArmed(runId),
     },

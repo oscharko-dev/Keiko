@@ -1554,7 +1554,11 @@ describe("CodingToolFacade", () => {
   it.each(["direct", "code-mode", undefined] as const)(
     "offers only available verification recovery without a native shell (%s)",
     async (toolProfile) => {
-      for (const reasonCode of ["VERIFICATION_NOT_RUN", "NO_RUNNABLE_STEPS"]) {
+      for (const reasonCode of [
+        "VERIFICATION_NOT_RUN",
+        "NO_RUNNABLE_STEPS",
+        "VERIFICATION_RESOURCE_EXCEEDED",
+      ]) {
         const ports = facade();
         ports.delegate.execute = vi.fn(() =>
           Promise.resolve({
@@ -1573,10 +1577,24 @@ describe("CodingToolFacade", () => {
           "guidance",
           expect.stringContaining("Do not retry") as unknown,
         );
-        expect(JSON.stringify(result)).not.toMatch(/your (?:own )?shell|npm test|python3|pytest/iu);
+        expect(JSON.stringify(result)).not.toMatch(
+          /your (?:own )?shell|shell of your own|npm test|python3|pytest/iu,
+        );
       }
     },
   );
+
+  it("keeps a native run's shell advice after a resource limit", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({ outcome: "failed", reasonCode: "VERIFICATION_RESOURCE_EXCEEDED" }),
+    );
+    const result = await createCodingToolFacade(ports, { toolProfile: "native" }).execute({
+      body: requestBody({ action: "verification", verifierId: "test" }),
+      capability,
+    });
+    expect(result).toHaveProperty("guidance", expect.stringContaining("shell of your own"));
+  });
 
   // AC3 lab T19 (#3907): in a repository without package.json the guidance read "add the script"
   // as an order, and the model added an npm project the task forbade. It now points to the

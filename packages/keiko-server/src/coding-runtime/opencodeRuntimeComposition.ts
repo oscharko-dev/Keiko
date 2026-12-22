@@ -199,6 +199,7 @@ import {
   isAgentAdmitted,
   openCodeSelectableAgents,
   isWindowsMappedWorkbench,
+  windowsWorkbenchShellEnabled,
   mappedPlanAllows,
 } from "./opencodeAgents.js";
 import {
@@ -2888,7 +2889,8 @@ function runLaunchProfile(
 function windowsShellBinding(
   input: OpenCodeRuntimeCompositionInput,
 ): ((runId: string) => void) | undefined {
-  return isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target)
+  return windowsWorkbenchShellEnabled() &&
+    isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target)
     ? input.gatewayReadiness.bindWindowsShell
     : undefined;
 }
