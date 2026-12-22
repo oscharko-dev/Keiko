@@ -593,6 +593,7 @@ export interface ProductionManagedWorktreeToolInput {
   // `scriptTrustFor` is the runner's own package-script decision as a pure query, and is optional
   // for the same reason `requestOperatorDecision` is: a composition that supplies neither cannot
   // wait for an operator and keeps the immediate refusal it always had. Both are needed to wait.
+  readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   readonly verificationRunner: Pick<VerificationRunnerManager, "runToReport"> &
     Partial<Pick<VerificationRunnerManager, "scriptTrustFor" | "previewCommands">>;
   /**
@@ -2745,6 +2746,7 @@ function verificationRunInput(
     codingRunId: input.authorityRef.runId,
     beforeEffect,
     windowsWorkbenchHost: true,
+    onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
     ...(request.targetPath === undefined ? {} : { targetPath: request.targetPath }),
     ...(request.packageDir === undefined ? {} : { packageDir: request.packageDir }),
     ...(correlationId === undefined ? {} : { correlationId }),

@@ -438,6 +438,7 @@ export interface VerificationRunInput {
   readonly codingRunId?: string | undefined;
   readonly beforeEffect?: (() => boolean) | undefined;
   readonly windowsWorkbenchHost?: boolean | undefined;
+  readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   // Server-owned: the native coding runtime's platform when it shares the workspace's dependencies.
   readonly sharedHostPlatform?: ExecuteVerificationArgs["sharedHostPlatform"];
   // Workspace-relative folder of the nested package to verify (a monorepo member whose package.json
@@ -980,6 +981,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       const { execution, failureOutput } = await this.executeAgentPlan(plan, resolved, entry, {
         sharedHostPlatform: input.sharedHostPlatform,
         windowsWorkbenchHost: this.hostGuard(input, resolved, plan),
+        onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
         isolation,
       });
       const { report } = execution;
@@ -1078,6 +1080,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     host: {
       readonly sharedHostPlatform: VerificationRunInput["sharedHostPlatform"];
       readonly windowsWorkbenchHost: ExecuteVerificationArgs["windowsWorkbenchHost"];
+      readonly onWindowsWorkbenchHost: ExecuteVerificationArgs["onWindowsWorkbenchHost"];
       readonly isolation: TimedNetworkIsolationProbe | undefined;
     },
   ): Promise<AgentExecution> {
@@ -1086,6 +1089,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     const execution = await this.executePort({
       ...this.buildExecuteArgs(plan, resolved, entry),
       windowsWorkbenchHost: host.windowsWorkbenchHost,
+      onWindowsWorkbenchHost: host.onWindowsWorkbenchHost,
       ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
       ...(isolation === undefined ? {} : { isolation }),
       onStepOutput: (output): void => {

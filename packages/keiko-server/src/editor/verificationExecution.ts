@@ -509,6 +509,7 @@ export interface ExecuteVerificationArgs {
   readonly isolation?: TimedNetworkIsolationProbe | undefined;
   // Server-bound Workbench authority. Absence preserves strict verification for all other callers.
   readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   // Hermetic test seam: the file and pin ports of the private step Node.js copy.
   readonly stepNodeCopy?: StepNodeCopyPorts | undefined;
 }
@@ -793,6 +794,14 @@ async function stepForRun(
   );
 }
 
+function canProbeWorkbench(args: ExecuteVerificationArgs, probe: NetworkIsolationProbe): boolean {
+  return (
+    args.windowsWorkbenchHost !== undefined &&
+    currentPlatform() === "win32" &&
+    (!probe.available || probe.backend === "windows-appcontainer")
+  );
+}
+
 // The editor and workflows never receive Workbench admission. Preserve a served
 // backend and distinguish verified absence from a missing or invalid attestation.
 async function workbenchHostNeeded(
@@ -801,14 +810,14 @@ async function workbenchHostNeeded(
   log: ServerLogSink,
 ): Promise<boolean> {
   const probe = timed.windowsStep?.probeWorkbench;
-  if (!args.windowsWorkbenchHost || !probe || currentPlatform() !== "win32") return false;
-  if (timed.probe.available && timed.probe.backend !== "windows-appcontainer") return false;
+  if (!probe || !canProbeWorkbench(args, timed.probe)) return false;
   args.signal.throwIfAborted();
   const outcome = await probe(args.signal);
   args.signal.throwIfAborted();
   if (outcome === undefined || outcome === "started") return false;
   recordProcessGuardUnavailable(log, args.correlationId ?? UNKNOWN_CORRELATION_ID, outcome);
   workspaceAdmission(args, "windows-workbench-host");
+  args.onWindowsWorkbenchHost?.();
   return true;
 }
 

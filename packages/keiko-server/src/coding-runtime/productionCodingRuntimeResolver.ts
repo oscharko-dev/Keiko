@@ -297,6 +297,7 @@ export interface ProductionCodingRuntimeResolverInput {
   readonly editorAgentClient: ProductionManagedWorktreeToolInput["editorAgentClient"];
   readonly serverRuntimeChangeset?: ProductionManagedWorktreeToolInput["serverRuntimeChangeset"];
   readonly verificationRunner: ProductionManagedWorktreeToolInput["verificationRunner"];
+  readonly onWindowsWorkbenchHost?: ((runId: string) => void) | undefined;
   readonly commandRunner?: ProductionManagedWorktreeToolInput["commandRunner"];
   readonly confirmationConsumer?: CodingRuntimeStartConfirmationConsumer | undefined;
   readonly authorityRegistry?: EditorAgentAuthorityRegistry | undefined;
@@ -2137,10 +2138,13 @@ function managedVerificationOptions(
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
 ): Pick<
   import("./productionManagedWorktreeTools.js").ProductionManagedWorktreeToolInput,
-  "verificationRunner" | "requestOperatorDecision"
+  "verificationRunner" | "requestOperatorDecision" | "onWindowsWorkbenchHost"
 > {
   return {
     verificationRunner: input.verificationRunner,
+    onWindowsWorkbenchHost: (): void => {
+      input.onWindowsWorkbenchHost?.(minted.authorityRef.runId);
+    },
     requestOperatorDecision: operatorDecisionRequester(
       () => runtimeNow(input),
       input.diagnostics,

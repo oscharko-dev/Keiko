@@ -8558,6 +8558,9 @@ function qualifiedRuntimeResolver(
     serverRuntimeChangeset: runtimeChangesetApplyPort(input, resolveWorkspaceRootAccess),
     commandRunner: input.commandRunner,
     verificationRunner: input.verificationRunner,
+    onWindowsWorkbenchHost: (runId): void => {
+      args.bundle.codingRuntimeSnapshotStore?.recordProcessGuardUnavailable?.(runId, true);
+    },
     // ADR-0147 D3, autonomous-delivery amendment: the same server-owned trust service the runners
     // decide on, so a run's own manifest edits are admitted and revoked through one record.
     workspaceScriptTrust: args.bundle.workspaceScriptTrust,

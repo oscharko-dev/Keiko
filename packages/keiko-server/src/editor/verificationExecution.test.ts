@@ -1045,6 +1045,7 @@ describe("Windows Workbench step availability", () => {
       const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-workbench-")));
       const records: ServerLogEvent[] = [];
       const probeWorkbench = vi.fn(() => Promise.resolve(outcome));
+      const notify = vi.fn();
       const guard = vi.fn(() => true);
       try {
         const result = await executeVerificationEnforced({
@@ -1054,6 +1055,7 @@ describe("Windows Workbench step availability", () => {
           correlationId: "workbench-step",
           activityLog: { write: (event): void => void records.push(event) },
           windowsWorkbenchHost: workbench ? guard : undefined,
+          onWindowsWorkbenchHost: notify,
           isolation: {
             probe: { available, backend },
             durationMs: 1,
@@ -1070,6 +1072,7 @@ describe("Windows Workbench step availability", () => {
         expect(result.networkEnforcement).toBe(host ? "inherit" : "enforce-or-fail-closed");
         const selected = records.find((line) => line.extra?.state === "windows-workbench-host");
         expect(Boolean(selected)).toBe(host);
+        expect(notify).toHaveBeenCalledTimes(host ? 1 : 0);
         if (host) {
           expect(selected).toMatchObject({ correlationId: "workbench-step" });
           expect(result.probe).toMatchObject({ available: false, backend: "none" });

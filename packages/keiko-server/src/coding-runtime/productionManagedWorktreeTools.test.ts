@@ -679,11 +679,14 @@ describe("production managed worktree tools", () => {
     "hands a %s run's host platform to the verifier's bootstrap",
     async (profile, host) => {
       const inputs: VerificationRunInput[] = [];
+      const notify = vi.fn();
       const facade = verificationFacade({
         records: [],
+        onWindowsWorkbenchHost: notify,
         ...(profile === undefined ? {} : { toolProfile: profile }),
         runToReport: (input) => {
           expect(input.beforeEffect?.()).toBe(true);
+          input.onWindowsWorkbenchHost?.();
           inputs.push(input);
           return Promise.resolve(verificationReport("passed"));
         },
@@ -698,6 +701,7 @@ describe("production managed worktree tools", () => {
         }),
       });
       expect(inputs).toHaveLength(1);
+      expect(notify).toHaveBeenCalledOnce();
       expect(inputs[0]?.sharedHostPlatform).toEqual(host);
       expect(inputs[0]?.windowsWorkbenchHost).toBe(true);
       expect(inputs[0]?.beforeEffect?.()).toBe(false);
@@ -5918,6 +5922,7 @@ function verificationFacadeMode(options: {
 }
 
 function verificationFacade(options: {
+  readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   readonly verificationBlocked?: ProductionManagedWorktreeToolInput["verificationBlocked"];
   readonly verificationAdmitted?: ProductionManagedWorktreeToolInput["verificationAdmitted"];
   readonly verificationRevision?: (() => number | undefined) | undefined;
@@ -5945,6 +5950,7 @@ function verificationFacade(options: {
 }): ReturnType<typeof createProductionManagedWorktreeToolFacade> {
   return createProductionManagedWorktreeToolFacade({
     toolProfile: options.toolProfile,
+    onWindowsWorkbenchHost: options.onWindowsWorkbenchHost,
     ...folderKindOption(options.workspaceKind),
     verificationRevision: options.verificationRevision,
     verificationBlocked: options.verificationBlocked,
