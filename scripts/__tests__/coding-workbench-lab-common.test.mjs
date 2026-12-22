@@ -537,6 +537,25 @@ describe("a repository path that does not exist yet", () => {
 });
 
 describe("a JSON request with an explicit whole-request deadline", () => {
+  it("never reuses a connection the server may be closing", async () => {
+    const connections = new Set();
+    const server = createServer((request, response) => {
+      connections.add(request.socket);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end("{}");
+    });
+    await new Promise((settle) => server.listen(0, "127.0.0.1", settle));
+    try {
+      const url = `http://127.0.0.1:${String(server.address().port)}`;
+      for (let poll = 0; poll < 3; poll += 1) {
+        await callJson(url, {}, "GET", "/poll", undefined, { timeoutMs: 5_000 });
+      }
+      expect(connections.size).toBe(3);
+    } finally {
+      await new Promise((settle) => server.close(settle));
+    }
+  });
+
   it("goes through the logged gateway transport and returns the loopback server's answer", async () => {
     const server = createServer((request, response) => {
       response.writeHead(200, {

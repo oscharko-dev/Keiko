@@ -431,6 +431,9 @@ async function timedJsonResponse(baseUrl, path, init, timeoutMs, deadline) {
   const remaining = deadline === undefined ? timeoutMs : labRequestTimeRemaining(deadline);
   return gatewayFetch(`${labBaseUrl(baseUrl, {})}${path}`, {
     ...init,
+    // The server closes a quiet connection after five seconds. A poll that a busy machine delays
+    // until then would meet that close and fail the run, so no request reuses a connection.
+    headers: { ...init.headers, connection: "close" },
     timeoutMs: Math.min(timeoutMs, remaining),
     log: nullModelGatewayLogSink,
     logContext: { correlationId: undefined },
