@@ -1,19 +1,16 @@
-import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
+import {
+  matchesEditIdentity,
+  type EditIdentity,
+  type RegisteredEditIdentity,
+} from "./runtimeEditIdentity.js";
+import { isProjectedWorkspaceId } from "./runtimeAuthorityProjection.js";
 
 import type { CodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 
 const MAX_LIVE_LEASES = 64;
 const MAX_ACTIVE_LEASE_PORTS = 64;
 
-export interface CodingRuntimeEditorMutationLeaseRequest {
-  readonly authorityRef: EditorAgentGovernedAuthorityReference;
-  readonly runId?: string | undefined;
-  readonly envelopeDigest?: string | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly workspaceRootDigest: string;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
-}
+export type CodingRuntimeEditorMutationLeaseRequest = EditIdentity;
 
 export interface CodingRuntimeEditorMutationLeasePort {
   readonly matches: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
@@ -41,12 +38,7 @@ export interface CodingRuntimeEditorMutationLeaseBroker extends CodingRuntimeEdi
   readonly dispose: () => void;
 }
 
-export interface CodingRuntimeEditorMutationLeaseRegistration {
-  readonly authorityRef: EditorAgentGovernedAuthorityReference;
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
+export interface CodingRuntimeEditorMutationLeaseRegistration extends RegisteredEditIdentity {
   readonly requiresReview: boolean;
   readonly mutationGuard: () => boolean;
 }
@@ -297,7 +289,10 @@ function registerRecord(
   }
   records.set(key, {
     key,
-    authorityRef: registration.authorityRef,
+    authorityRef: { ...registration.authorityRef },
+    runId: registration.runId,
+    envelopeDigest: registration.envelopeDigest,
+    sessionId: registration.sessionId,
     workspaceId: registration.workspaceId,
     workspaceRootDigest: registration.workspaceRootDigest,
     actionId: registration.actionId,
@@ -536,28 +531,10 @@ function findRecord(
 ): LeaseRecord | undefined {
   if (disposed) return undefined;
   const record = records.get(recordKey(request));
-  return record !== undefined && exactMatch(record, request) ? record : undefined;
+  return record !== undefined && matchesEditIdentity(record, request) ? record : undefined;
 }
 
-function exactMatch(
-  record: LeaseRecord,
-  request: CodingRuntimeEditorMutationLeaseRequest,
-): boolean {
-  return (
-    (request.runId === undefined || record.authorityRef.runId === request.runId) &&
-    (request.envelopeDigest === undefined ||
-      record.authorityRef.envelopeDigest === request.envelopeDigest) &&
-    record.authorityRef.envelopeDigest === request.authorityRef.envelopeDigest &&
-    record.workspaceRootDigest === request.workspaceRootDigest &&
-    (request.workspaceId === undefined || record.workspaceId === request.workspaceId)
-  );
-}
-
-function recordKey(request: {
-  readonly authorityRef: EditorAgentGovernedAuthorityReference;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
-}): string {
+function recordKey(request: EditIdentity): string {
   return `${request.authorityRef.runId}\u0000${request.actionId}\u0000${request.idempotencyKey}`;
 }
 
@@ -565,7 +542,9 @@ function validRegistration(registration: CodingRuntimeEditorMutationLeaseRegistr
   return (
     registration.authorityRef.runId.length > 0 &&
     /^[a-f0-9]{64}$/u.test(registration.authorityRef.envelopeDigest) &&
-    registration.workspaceId.length > 0 &&
+    matchesEditIdentity(registration, registration) &&
+    registration.sessionId.length > 0 &&
+    isProjectedWorkspaceId(registration.workspaceId) &&
     /^[a-f0-9]{64}$/u.test(registration.workspaceRootDigest) &&
     registration.actionId.length > 0 &&
     registration.idempotencyKey.length > 0

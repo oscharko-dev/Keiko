@@ -1,3 +1,5 @@
+import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
+import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 // A review-required native edit through the composed BFF (ADR-0141 D2, ADR-0124 D6): the native
 // edit port reaches the real Editor action route over loopback with the in-memory internal dispatch
@@ -52,9 +54,9 @@ import { secureWorkspaceTextDigest } from "./secureWorkspaceTextRead.js";
 const pairedBrowser = createPairedBrowserFixture();
 const CEILING = "autonomous-delivery" as const;
 const MODE = "supervised-coding" as const;
-const SESSION_ID = "session-native-review";
 const RUN_ID = "run-4673";
-const WORKSPACE_ID = "workspace-4673";
+const SESSION_ID = workbenchEditSessionId(RUN_ID);
+const WORKSPACE_ID = projectRuntimeAuthorityValue("workspace", "workspace-4673");
 const BEFORE = "export const value = 1;\n";
 const AFTER = "export const value = 2;\n";
 

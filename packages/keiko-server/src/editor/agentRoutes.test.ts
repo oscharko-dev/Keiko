@@ -1,3 +1,6 @@
+import { createCodingRuntimeEditorMutationLeaseCoordinator } from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
+import type { EditIdentity } from "../coding-runtime/runtimeEditIdentity.js";
+import { runtimeEditIdentity, runtimeEditSession } from "../coding-runtime/runtimeEditIdentity.js";
 import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
 import { runNativeWorkspaceWrite } from "../coding-runtime/nativeWriteGate.js";
 import {
@@ -4549,7 +4552,8 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     kind: string,
     fault: string,
     authorityRef: { runId: string },
-  ): Omit<LocalEditFixture, "diagnostics" | "apply"> & {
+  ): Omit<LocalEditFixture, "diagnostics" | "apply" | "lease"> & {
+    readonly drift: () => void;
     readonly get: NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>["get"];
   } {
     const getActive = vi.fn(() => undefined);
@@ -4571,26 +4575,13 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       if (fault === "binding") return { ...durable, bindingDigest: HASH };
       return durable;
     });
-    const lease = {
-      matches: vi.fn(() => true),
-      requiresReview: vi.fn(() => false),
-      allowsEffect: vi.fn((): boolean => true),
-      claim: vi.fn(() => {
-        if (fault === "claim")
-          throw new Error(workspaceRoot, { cause: new TypeError("private cause") });
-        if (fault === "drift")
-          Object.assign(bound.binding, { activeRoot: join(workspaceRoot, "other") });
-        return true;
-      }),
-      complete: vi.fn(() => true),
-      reject: vi.fn(() => true),
-      discard: vi.fn(() => true),
-    } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
     return {
       getActive,
       getBoundWorkspace,
       workspaceId,
-      lease,
+      drift: (): void => {
+        Object.assign(bound.binding, { activeRoot: join(workspaceRoot, "other") });
+      },
       get: get as unknown as NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>["get"],
     };
   }
@@ -4598,8 +4589,8 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
   function boundLocalEdit(kind: string, fault: string): LocalEditFixture {
     const { action: proposed } = arrangeTwoFiles();
     const authorityRef = { runId: "runtime-run-4682", envelopeDigest: HASH };
-    const action = { ...proposed, authorityRef };
-    const { getActive, getBoundWorkspace, workspaceId, lease, get } = localEditBinding(
+    const action = { ...proposed, authorityRef, sessionId: runtimeEditSession(authorityRef.runId) };
+    const { getActive, getBoundWorkspace, workspaceId, drift, get } = localEditBinding(
       kind,
       fault,
       authorityRef,
@@ -4609,6 +4600,28 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       "workspace",
       fault === "foreign" ? "local:private-wb-2" : workspaceId,
     );
+    const leaseRequest = runtimeEditIdentity(action, {
+      ...authorityRef,
+      workspaceId: projected,
+      workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
+    });
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: { revokeRun: vi.fn() },
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    expect(
+      coordinator.register({ ...leaseRequest, requiresReview: false, mutationGuard: () => true }),
+    ).toBe(true);
+    const lease = {
+      ...coordinator.lease,
+      claim: vi.fn((request: EditIdentity): boolean => {
+        if (fault === "claim")
+          throw new Error(workspaceRoot, { cause: new TypeError("private cause") });
+        const claimed = coordinator.lease.claim(request);
+        if (fault === "drift") drift();
+        return claimed;
+      }),
+    };
     return {
       getActive,
       getBoundWorkspace,
@@ -4619,15 +4632,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
         applyRuntimeChangeset(
           {
             action,
-            leaseRequest: {
-              authorityRef,
-              runId: authorityRef.runId,
-              envelopeDigest: authorityRef.envelopeDigest,
-              workspaceId: projected,
-              workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
-              actionId: action.actionId,
-              idempotencyKey: action.idempotencyKey,
-            },
+            leaseRequest,
             workspaceRoot,
             signal: new AbortController().signal,
           },

@@ -1,3 +1,4 @@
+import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,7 +61,7 @@ const SENTINEL = "RAW_PATH_CONTENT_PATCH_CAPABILITY_SENTINEL";
 const admittedBinding = {
   runId: "run-authority-a",
   envelopeDigest: DIGEST,
-  workspaceId: "workspace-authority-a",
+  workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-authority-a"),
   workspaceRootDigest: DIGEST,
   expiresAt: "2026-07-12T12:00:00.000Z",
 };
@@ -78,7 +79,7 @@ function liveDiscoveryBinding(): {
   return {
     runId: "run-discovery-live",
     envelopeDigest: DIGEST,
-    workspaceId: "workspace-discovery-live",
+    workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-discovery-live"),
     workspaceRootDigest: DIGEST,
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
   };
@@ -2117,7 +2118,12 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
         .mockResolvedValueOnce({ ok: true, value: { sessions: [] } })
         .mockResolvedValueOnce({
           ok: true,
-          value: { sessions: [editorSession("browser-session", "/managed/repo")] },
+          value: {
+            sessions: [
+              editorSession("coding-workbench-edit-run-2", "/managed/repo"),
+              editorSession("coding-workbench-edit-run-1", "/managed/repo"),
+            ],
+          },
         });
       const action = vi.fn(() =>
         Promise.resolve({
@@ -2126,7 +2132,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
             result: {
               schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
               actionId: "edit-1",
-              sessionId: "browser-session",
+              sessionId: "coding-workbench-edit-run-1",
               status: "queued" as const,
             },
           },
@@ -2153,7 +2159,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       await expect(outcome).resolves.toEqual({ status: "completed" });
       expect(listSessions).toHaveBeenCalledTimes(2);
       expect(action).toHaveBeenCalledWith(
-        expect.objectContaining({ sessionId: "browser-session" }),
+        expect.objectContaining({ sessionId: "coding-workbench-edit-run-1" }),
         expect.any(AbortSignal),
       );
     } finally {
@@ -2161,45 +2167,56 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     }
   });
 
-  it("fails closed after the bounded session window when only another workspace is live", async () => {
-    vi.useFakeTimers();
-    try {
-      const listSessions = vi.fn(() =>
-        Promise.resolve({
-          ok: true as const,
-          value: { sessions: [editorSession("foreign-session", "/other/repo")] },
-        }),
-      );
-      const action = vi.fn();
-      const ports = createCodingToolReadEditPorts({
-        secureWorkspaceTextRead: { readText: vi.fn() },
-        editorAgentClient: { action, listSessions },
-        resolveEditorActionContext: () => ({
-          sessionId: "runtime-run-1",
-          authorityRef: { runId: "run-1", envelopeDigest: DIGEST },
-          origin: "agent",
-          workspaceRoot: "/managed/repo",
-        }),
-      });
+  it.each([
+    ["workspace", "coding-workbench-edit-run-1", "/other/repo"],
+    ["run", "coding-workbench-edit-run-2", "/managed/repo"],
+  ] as const)(
+    "fails closed after the bounded session window when only another %s is live",
+    async (_kind, session, root) => {
+      vi.useFakeTimers();
+      try {
+        const listSessions = vi.fn(() =>
+          Promise.resolve({
+            ok: true as const,
+            value: { sessions: [editorSession(session, root)] },
+          }),
+        );
+        const action = vi.fn();
+        const ports = createCodingToolReadEditPorts({
+          secureWorkspaceTextRead: { readText: vi.fn() },
+          editorAgentClient: { action, listSessions },
+          resolveEditorActionContext: () => ({
+            sessionId: "runtime-run-1",
+            authorityRef: { runId: "run-1", envelopeDigest: DIGEST },
+            origin: "agent",
+            workspaceRoot: "/managed/repo",
+          }),
+        });
 
-      const outcome = ports.editorChangeset.execute(
-        { action: "edit", actionId: "edit-1", idempotencyKey: "edit-key", changeset: changeset() },
-        undefined,
-        { check: (): true => true },
-      );
-      await vi.advanceTimersByTimeAsync(11_750);
+        const outcome = ports.editorChangeset.execute(
+          {
+            action: "edit",
+            actionId: "edit-1",
+            idempotencyKey: "edit-key",
+            changeset: changeset(),
+          },
+          undefined,
+          { check: (): true => true },
+        );
+        await vi.advanceTimersByTimeAsync(11_750);
 
-      await expect(outcome).resolves.toEqual({
-        status: "failed",
-        reasonCode: "NO_ACTIVE_SESSION",
-        message: NO_ACTIVE_SESSION_MESSAGE,
-      });
-      expect(listSessions).toHaveBeenCalledTimes(7);
-      expect(action).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        await expect(outcome).resolves.toEqual({
+          status: "failed",
+          reasonCode: "NO_ACTIVE_SESSION",
+          message: NO_ACTIVE_SESSION_MESSAGE,
+        });
+        expect(listSessions).toHaveBeenCalledTimes(7);
+        expect(action).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   // Epic #3384 cascade: the model used to see the bare "NO_ACTIVE_SESSION" code with no
   // explanation and asked the operator "how would you like to proceed?" instead of being told to

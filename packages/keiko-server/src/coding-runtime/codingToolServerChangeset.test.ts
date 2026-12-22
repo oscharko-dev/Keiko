@@ -1,4 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { DatabaseSync } from "node:sqlite";
+import { runMigrations } from "../store/schema.js";
+import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
+import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
+import { runtimeEditSession } from "./runtimeEditIdentity.js";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -18,15 +24,36 @@ import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { WorkspaceRootAccessOutcome } from "../task-workspace/workspace-root-access.js";
 import {
   grantedWorkspaceRootAccess,
+  createOrdinaryWorkspaceRootAccess,
   resolveLifecycleManagedWorkspaceRootAccess,
+  workspaceRootAccessOrUndefined,
 } from "../task-workspace/workspace-root-access.js";
 import { deriveManagedWorktreePath } from "../task-workspace/naming.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
 import { assertManagedRootOwned } from "../task-workspace/managed-root.js";
-import { editorAgentWorkspaceRootDigest } from "../editor/agentAuthorityRegistry.js";
+import {
+  EditorAgentAuthorityRegistry,
+  editorAgentWorkspaceRootDigest,
+} from "../editor/agentAuthorityRegistry.js";
 import { editorAgentRegistry } from "../editor/agentSessionRegistry.js";
 import * as editorRoutes from "../editor/agentRoutes.js";
-import { createCodingRuntimeEditorMutationLeaseCoordinator } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
+import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import { buildBinding } from "../task-workspace/binding.js";
+import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
+import { createMaterializedPatchRegistry } from "./materializedPatchRegistry.js";
+import { createProductionManagedWorktreeToolFacade } from "./productionManagedWorktreeTools.js";
+import {
+  productionRuntimeAuthorityFacts,
+  resolveProductionRuntimeContext,
+  type ProductionWorkspaceAuthorityInput,
+} from "./productionRuntimeWorkspaceAuthority.js";
+import { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import type { CodingToolResult } from "./codingToolIpc.js";
+import type { CodingToolReplacementEdit } from "./codingToolReplacementEdits.js";
+import {
+  createCodingRuntimeEditorMutationLeaseBroker,
+  createCodingRuntimeEditorMutationLeaseCoordinator,
+} from "./codingRuntimeEditorMutationLeaseCoordinator.js";
 import {
   createCodingToolReadEditPorts,
   type CodingToolReadEditPortDeps,
@@ -85,6 +112,8 @@ function managedInstance(root: string, repositoryRoot: string): WorkspaceInstanc
 }
 
 function managedFixture(): {
+  readonly instance: WorkspaceInstance;
+  readonly managedRoot: string;
   readonly root: string;
   readonly resolveAccess: (root: string) => WorkspaceRootAccessOutcome;
 } {
@@ -111,6 +140,8 @@ function managedFixture(): {
   writeFileSync(join(root, "component.tsx"), "before\n");
   return {
     root,
+    managedRoot,
+    instance,
     resolveAccess: (requestedRoot): WorkspaceRootAccessOutcome => {
       const access = resolveLifecycleManagedWorkspaceRootAccess(
         { managedRoot, store: { getById: (): WorkspaceInstance => instance } },
@@ -147,7 +178,7 @@ function portFixture(options: FixtureOptions = {}): PortFixture {
   const binding = {
     runId: RUN_ID,
     envelopeDigest: ENVELOPE_DIGEST,
-    workspaceId: "ws_0123456789abcdef01234567",
+    workspaceId: projectRuntimeAuthorityValue("workspace", "ws_0123456789abcdef01234567"),
     workspaceRootDigest: editorAgentWorkspaceRootDigest(fixture.root),
     expiresAt: "2099-01-01T00:00:00.000Z",
   };
@@ -239,7 +270,7 @@ function createFixturePorts({
     resolveEditorActionContext: (): ReturnType<
       CodingToolReadEditPortDeps["resolveEditorActionContext"]
     > => ({
-      sessionId: "runtime-server-changeset",
+      sessionId: runtimeEditSession(RUN_ID),
       authorityRef: { runId: RUN_ID, envelopeDigest: ENVELOPE_DIGEST },
       origin: "agent" as const,
       workspaceRoot: fixture.root,
@@ -401,6 +432,17 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
       expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
     },
   );
+
+  it("does not commit a valid lease presented by another edit session", async () => {
+    const fixture = portFixture({
+      rewriteInput: (input) => ({
+        ...input,
+        action: { ...input.action, sessionId: "runtime-other" },
+      }),
+    });
+    expect(await runEdit(fixture)).toMatchObject({ status: "failed" });
+    expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
+  });
 
   it("rechecks live authority before claiming the write", async () => {
     let live = true;
@@ -895,6 +937,389 @@ describe("files with and without a UTF-8 byte order mark from the read to the wr
   });
 });
 
+type EditCheckout = ReturnType<typeof managedFixture>;
+
+function localFixture(): EditCheckout {
+  const { instance, managedRoot } = managedFixture();
+  const root = instance.repositoryRoot;
+  writeFileSync(join(root, "component.tsx"), "before\n");
+  const taskBranch = execFileSync("git", ["-C", root, "branch", "--show-current"], {
+    encoding: "utf8",
+  }).trim();
+  return {
+    root,
+    managedRoot,
+    instance: { ...instance, executionLocation: "local", managedWorktreePath: root, taskBranch },
+    resolveAccess: (requestedRoot): WorkspaceRootAccessOutcome =>
+      requestedRoot === root
+        ? grantedWorkspaceRootAccess(createOrdinaryWorkspaceRootAccess(root))
+        : { decision: "denied" },
+  };
+}
+
+function mintEditRun(
+  checkout: EditCheckout,
+  runId: string,
+): {
+  readonly authority: CodingRuntimeAuthorityService;
+  readonly trusted: ReturnType<typeof resolveProductionRuntimeContext>;
+  readonly minted: Extract<
+    ReturnType<CodingRuntimeAuthorityService["mintStartForRun"]>,
+    { ok: true }
+  >;
+  readonly input: ProductionWorkspaceAuthorityInput;
+} {
+  const { root, managedRoot, instance } = checkout;
+  const lastVerifiedHead = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  const active = { instance: { ...instance, lastVerifiedHead }, binding: buildBinding(instance) };
+  const input: ProductionWorkspaceAuthorityInput = {
+    workspaceLifecycle: {
+      getBoundWorkspace: (id, owner) =>
+        id === instance.workspaceId && owner === runId ? active : undefined,
+    },
+    managedTaskWorkspaceRoot: managedRoot,
+    readWorkspaceHead: () => lastVerifiedHead,
+    deploymentCeiling: "autonomous-delivery",
+  };
+  const intent = {
+    schemaVersion: "1",
+    requestId: "request-" + runId,
+    command: "start",
+    taskIntent: "Change the selected project and run its test",
+    requestedMode: "autonomous-delivery",
+    modelSource: "keiko-model-gateway",
+  } as const;
+  const trusted = resolveProductionRuntimeContext(input, {
+    runId,
+    requestId: intent.requestId,
+    taskIntent: intent.taskIntent,
+    requestedMode: intent.requestedMode,
+    workspaceId: instance.workspaceId,
+    workspaceRoot: root,
+    serverPrincipal: "test-operator",
+  });
+  const activityLog = createBufferedServerLogSink();
+  const authority = new CodingRuntimeAuthorityService(
+    new EditorAgentAuthorityRegistry(),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    activityLog,
+  );
+  const now = new Date().toISOString();
+  const approval = authority.confirmStart(intent, trusted.taskId, trusted.operatorId, now);
+  const minted = authority.mintStartForRun(runId, intent, trusted, approval, now);
+  if (!minted.ok)
+    throw new Error(minted.reason + " " + String(activityLog.events.at(-1)?.extra?.reason));
+  expect(authority.transition(runId, "ready", now)).toBe(true);
+  expect(authority.transition(runId, "running", now)).toBe(true);
+  return { authority, trusted, minted, input };
+}
+
+interface EditSession {
+  readonly root: string;
+  readonly events: ServerLogEvent[];
+  readonly apply: Mock<RuntimeChangesetApplyPort>;
+  readonly call: (request: Record<string, unknown>) => Promise<CodingToolResult>;
+}
+
+function editSession(checkout: EditCheckout, foreign?: "run" | EditCheckout): EditSession {
+  const { root } = checkout;
+  const { authority, trusted, minted, input } = mintEditRun(checkout, "run-4931");
+  const registry = createCodingToolInvocationRegistry();
+  const broker = createCodingRuntimeEditorMutationLeaseBroker();
+  const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+    invocationRegistry: registry,
+    cancelPendingByAuthorityRun: (id) => editorAgentRegistry.cancelPendingByAuthorityRun(id),
+  });
+  disposers.push(coordinator.dispose, broker.dispose, () => {
+    registry.dispose();
+  });
+  expect(broker.attach(coordinator.lease)).toBeTypeOf("function");
+  const materializedPatches = createMaterializedPatchRegistry();
+  const apply = editRoute(checkout, broker, materializedPatches, foreign, { input, minted });
+  const events: ServerLogEvent[] = [];
+  const facade = createProductionManagedWorktreeToolFacade({
+    authority,
+    authorityRef: minted.authorityRef,
+    workspaceRoot: root,
+    resolveWorkspaceRootAccess: () => workspaceRootAccessOrUndefined(checkout.resolveAccess(root)),
+    authorityExpiresAt: trusted.expiresAt,
+    effectiveMode: "autonomous-delivery",
+    deploymentCeiling: input.deploymentCeiling,
+    liveFacts: () => productionRuntimeAuthorityFacts(input, trusted),
+    secureWorkspaceTextRead: diskTextRead(root),
+    editorAgentClient: { action: vi.fn() },
+    mutationLeaseCoordinator: coordinator,
+    serverRuntimeChangeset: apply,
+    materializedPatches,
+    invocationRegistry: registry,
+    activityLog: { write: (event): void => void events.push(event) },
+    verificationRunner: { runToReport: vi.fn() },
+    onRuntimeEvent: vi.fn(),
+  });
+  let sequence = 0;
+  return {
+    root,
+    events,
+    apply,
+    call: (request): Promise<CodingToolResult> => {
+      const actionId = "tool-" + String(++sequence);
+      return facade.execute({
+        capability: minted.toolFacadeCapability,
+        body: JSON.stringify({ ...request, actionId, idempotencyKey: actionId }),
+      });
+    },
+  };
+}
+
+// A different valid caller or root may be presented at dispatch. Never alter the registered lease.
+function editLedger(
+  { input, minted }: Pick<ReturnType<typeof mintEditRun>, "input" | "minted">,
+  instance: WorkspaceInstance,
+): ReturnType<typeof createCodingRuntimeSnapshotStore> {
+  const { runId, envelopeDigest } = minted.authorityRef;
+  const active = input.workspaceLifecycle.getBoundWorkspace?.(instance.workspaceId, runId);
+  if (!active) throw new Error("Missing admitted fixture workspace");
+  const db = new DatabaseSync(":memory:");
+  disposers.push(() => {
+    db.close();
+  });
+  runMigrations(db);
+  const ledger = createCodingRuntimeSnapshotStore(db);
+  const now = new Date().toISOString();
+  ledger.create({
+    schemaVersion: "1",
+    runId,
+    state: "starting",
+    revision: 0,
+    requestedMode: "autonomous-delivery",
+    runtimeSource: "keiko-sidecar",
+    modelSource: "keiko-model-gateway",
+    createdAt: now,
+    updatedAt: now,
+    taskDigest: ENVELOPE_DIGEST,
+    operatorDigest: ENVELOPE_DIGEST,
+    authorityDigest: envelopeDigest,
+    provenanceDigest: ENVELOPE_DIGEST,
+    patchByteCount: 0,
+    modelRequestCount: 0,
+    ...runtimeWorkspaceBindingFacts(active),
+  });
+  return ledger;
+}
+
+function editRoute(
+  checkout: EditCheckout,
+  broker: ReturnType<typeof createCodingRuntimeEditorMutationLeaseBroker>,
+  materializedPatches: ReturnType<typeof createMaterializedPatchRegistry>,
+  foreign: "run" | EditCheckout | undefined,
+  admission: Pick<ReturnType<typeof mintEditRun>, "input" | "minted">,
+): Mock<RuntimeChangesetApplyPort> {
+  const other = foreign === "run" ? mintEditRun(checkout, "run-4932").minted : undefined;
+  const project = foreign === "run" ? undefined : foreign;
+  const store = createInMemoryUiStore();
+  store.createProject(checkout.instance.repositoryRoot);
+  if (project) store.createProject(project.instance.repositoryRoot);
+  const route = editorRoutes.createRuntimeChangesetApplyPort({
+    runtimeMutationLease: broker,
+    workspaceLifecycle: admission.input.workspaceLifecycle,
+    codingRuntimeSnapshotStore: editLedger(admission, checkout.instance),
+    materializedPatches,
+    workspaceRootAccessResolver: (root) =>
+      project?.root === root ? project.resolveAccess(root) : checkout.resolveAccess(root),
+    store,
+  });
+  return vi.fn<RuntimeChangesetApplyPort>((input) => {
+    if (other !== undefined) {
+      return route({ ...input, action: { ...input.action, authorityRef: other.authorityRef } });
+    }
+    return route(project === undefined ? input : { ...input, workspaceRoot: project.root });
+  });
+}
+
+async function projectFile(
+  session: EditSession,
+  file: string,
+): Promise<ReturnType<typeof emptyFile>> {
+  const result = await session.call({ action: "read", relativePath: file });
+  expect(result).toMatchObject({ status: "completed", read: { text: disk(session, file) } });
+  if (result.status !== "completed" || !("read" in result)) throw new Error("Missing file read");
+  return { file, expectedContentHash: result.read.digest };
+}
+
+function disk(session: EditSession, file: string): string {
+  return readFileSync(join(session.root, file), "utf8");
+}
+
+function replace(file: string, oldString: string, newString: string): CodingToolReplacementEdit {
+  return { file, oldString, newString, replaceAll: false };
+}
+
+function emptyFile(file: string): { file: string; expectedContentHash: string } {
+  return { file, expectedContentHash: secureWorkspaceTextDigest("") };
+}
+
+async function change(
+  session: EditSession,
+  files: readonly ReturnType<typeof emptyFile>[],
+  edits: readonly ReturnType<typeof replace>[],
+  extra: { deletions?: string[]; renames?: { from: string; to: string }[] } = {},
+): Promise<CodingToolResult> {
+  const selectedFiles = files.map(({ file }) => file);
+  const changeset = { files, selectedFiles, edits, renames: [], deletions: [], ...extra };
+  return session.call({ action: "edit", changeset });
+}
+
+function runProjectTest(root: string, expected: 0 | 1): void {
+  const child = spawnSync(process.execPath, ["--test", "--test-reporter=tap", "project.test.cjs"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  expect(child.error).toBeUndefined();
+  expect(child.signal).toBeNull();
+  expect(child.status).toBe(expected);
+  expect(child.stdout).toContain(
+    expected === 0 ? "ok 1 - correct value" : "not ok 1 - correct value",
+  );
+  expect(child.stdout).toContain("# fail " + String(expected));
+}
+
+describe.each([
+  ["managed", managedFixture],
+  ["local", localFixture],
+] as const)(
+  "Workbench tool calls through a production lease to the %s checkout",
+  (_kind, fixture) => {
+    const name = "component.tsx";
+
+    function start(): EditSession {
+      return editSession(fixture());
+    }
+
+    it("replaces text without touching adjacent lines", async () => {
+      const s = start();
+      writeFileSync(join(s.root, name), "before\nkeep\n");
+      const file = await projectFile(s, name);
+      expect(await change(s, [file], [replace(name, "before", "after")])).toMatchObject({
+        status: "completed",
+      });
+      expect(disk(s, name)).toBe("after\nkeep\n");
+    });
+
+    it("replaces the whole file", async () => {
+      const s = start();
+      const file = await projectFile(s, name);
+      const edit = replace(name, "before\n", "a different\nwhole file\n");
+      expect(await change(s, [file], [edit])).toMatchObject({ status: "completed" });
+      expect(disk(s, name)).toBe(edit.newString);
+    });
+
+    it("creates a file", async () => {
+      const s = start();
+      const file = "new.ts";
+      expect(await change(s, [emptyFile(file)], [replace(file, "", "created\n")])).toMatchObject({
+        status: "completed",
+      });
+      expect(disk(s, file)).toBe("created\n");
+    });
+
+    it("deletes the file", async () => {
+      const s = start();
+      const file = await projectFile(s, name);
+      expect(await change(s, [file], [], { deletions: [name] })).toMatchObject({
+        status: "completed",
+      });
+      expect(existsSync(join(s.root, name))).toBe(false);
+    });
+
+    it("renames the file", async () => {
+      const s = start();
+      const to = "moved.tsx";
+      const files = [await projectFile(s, name), emptyFile(to)];
+      expect(await change(s, files, [], { renames: [{ from: name, to }] })).toMatchObject({
+        status: "completed",
+      });
+      expect(existsSync(join(s.root, name))).toBe(false);
+      expect(disk(s, to)).toBe("before\n");
+    });
+
+    it("edits two files with one tool call and one committed mutation", async () => {
+      const s = start();
+      const files = [await projectFile(s, name), emptyFile("second.ts")];
+      const edits = [replace(name, "before", "after"), replace("second.ts", "", "created\n")];
+      expect(await change(s, files, edits)).toMatchObject({ status: "completed" });
+      expect(s.apply).toHaveBeenCalledOnce();
+      expect(disk(s, name)).toBe("after\n");
+      expect(disk(s, "second.ts")).toBe("created\n");
+      expect(
+        s.events.filter((e) => e.op === "coding-runtime.editor-mutation.settled"),
+      ).toMatchObject([{ extra: { state: "succeeded", actionKind: "edit" } }]);
+    });
+
+    it("reads, edits, fails a real project test, repairs against fresh bytes and passes", async () => {
+      const s = start();
+      const file = "value.cjs";
+      writeFileSync(join(s.root, file), "module.exports = 40 + 2;\n");
+      writeFileSync(
+        join(s.root, "project.test.cjs"),
+        "require('node:test')('correct value', () => " +
+          "require('node:assert/strict').equal(require('./value.cjs'), 42));\n",
+      );
+      const original = await projectFile(s, file);
+      expect(await change(s, [original], [replace(file, "40 + 2", "40 + 1")])).toMatchObject({
+        status: "completed",
+      });
+      runProjectTest(s.root, 1);
+      const broken = await projectFile(s, file);
+      expect(broken.expectedContentHash).not.toBe(original.expectedContentHash);
+      expect(await change(s, [broken], [replace(file, "40 + 1", "41 + 1")])).toMatchObject({
+        status: "completed",
+      });
+      runProjectTest(s.root, 0);
+      expect(disk(s, file)).toBe("module.exports = 41 + 1;\n");
+      expect(s.apply).toHaveBeenCalledTimes(2);
+    });
+
+    it("refuses an edit presented by a different minted run on the same checkout", async () => {
+      const s = editSession(fixture(), "run");
+      const file = await projectFile(s, name);
+      expect(await change(s, [file], [replace(name, "before", "after")])).toMatchObject({
+        status: "failed",
+      });
+      expect(s.apply).toHaveBeenCalledOnce();
+      expect(disk(s, name)).toBe("before\n");
+    });
+
+    it("refuses a different valid project even when the target bytes match", async () => {
+      const other = fixture();
+      const s = editSession(fixture(), other);
+      const file = await projectFile(s, name);
+      expect(await change(s, [file], [replace(name, "before", "after")])).toMatchObject({
+        status: "failed",
+      });
+      expect(s.apply).toHaveBeenCalledOnce();
+      expect(disk(s, name)).toBe("before\n");
+      expect(readFileSync(join(other.root, name), "utf8")).toBe("before\n");
+    });
+
+    it("refuses to write outside the checkout at tool admission", async () => {
+      const s = start();
+      const outside = "../outside.ts";
+      writeFileSync(join(s.root, outside), "before\n");
+      const file = { file: outside, expectedContentHash: secureWorkspaceTextDigest("before\n") };
+      expect(await change(s, [file], [replace(outside, "before", "after")])).toMatchObject({
+        status: "invalid",
+      });
+      expect(s.apply).not.toHaveBeenCalled();
+      expect(disk(s, outside)).toBe("before\n");
+    });
+  },
+);
+
 function rewriteIdentity(
   input: RuntimeChangesetApplyInput,
   field: "authority" | "workspace" | "root" | "action" | "idempotency",
@@ -902,7 +1327,9 @@ function rewriteIdentity(
   const leaseRequest = input.leaseRequest;
   const overrides = {
     authority: { authorityRef: { ...leaseRequest.authorityRef, runId: "another-run" } },
-    workspace: { workspaceId: "ws_ffffffffffffffffffffffff" },
+    workspace: {
+      workspaceId: projectRuntimeAuthorityValue("workspace", "ws_ffffffffffffffffffffffff"),
+    },
     root: { workspaceRootDigest: "c".repeat(64) },
     action: { actionId: "another-action" },
     idempotency: { idempotencyKey: "another-key" },

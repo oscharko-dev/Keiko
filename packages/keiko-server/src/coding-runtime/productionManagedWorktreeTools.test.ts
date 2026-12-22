@@ -1,3 +1,4 @@
+import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
 import type { VerificationCommandPreview } from "../editor/verificationRunner.js";
 import { verificationPlanDigest } from "./verificationApprovalPreview.js";
@@ -178,7 +179,7 @@ const FACTS: CodingWorkbenchRuntimeAuthorityFacts = {
     taskId: "task-1",
     projectId: "project-1",
     projectDigest: DIGEST,
-    workspaceId: "workspace-1",
+    workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-1"),
     workspaceRootDigest: DIGEST,
     branchRef: "issue-2376",
     branchHeadDigest: DIGEST,
@@ -5300,7 +5301,7 @@ describe("native check scope through history, settlement and the run ledger", ()
     ["npx vitest run --coverage", "npx vitest run"],
     ["cd one && npm test", "cd two && CI=1 npm test"],
     ["npm test", "CI=1 npm test", "packages/other"],
-  ])("keeps %s visible after a different scope passes (%s)", (failed, passed, folder) => {
+  ])("keeps %s visible after a different scope passes (%s)", (failed, passed, folder?: string) => {
     const { ledger, runId, start } = nativeCheckSequence();
     start(failed, "packages/web")(1);
     const failure = ledger.failedCheckTarget(runId);

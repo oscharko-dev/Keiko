@@ -1,3 +1,4 @@
+import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
 import { CODING_SESSION_READ_FAILURE_CODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { randomBytes } from "node:crypto";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -80,7 +81,10 @@ import {
   type RuntimeReapReceipt,
   type RuntimeRootExitReceipt,
 } from "./runtimeProcessSupervisor.js";
-import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import {
+  projectRuntimeAuthorityValue,
+  projectRuntimeWorkspace,
+} from "./runtimeAuthorityProjection.js";
 import {
   CodingRunPauseGate,
   type CodingRunPauseCall,
@@ -614,7 +618,7 @@ export interface CodingRuntimeTrustedContext {
   readonly taskId: string;
   readonly projectId: string;
   readonly projectDigest: string;
-  readonly workspaceId: string;
+  readonly workspaceId: PrivateWorkspaceId;
   readonly workspaceRoot: string;
   /**
    * `"folder"` for an ordinary directory bound without a repository (owner decision 2026-10-30):
@@ -2071,8 +2075,7 @@ function buildRuntimeAuthority(
   nonce: string,
   approvalDigest: string,
 ): CodingWorkbenchRuntimeAuthorityEnvelope {
-  const rootDigest = sha256Hex(context.workspaceRoot);
-  const identity = projectedIdentity(context, rootDigest);
+  const identity = projectedIdentity(context);
   const branch = projectedBranch(context.branch);
   const modelProfile = {
     ...context.modelProfile,
@@ -2112,17 +2115,14 @@ function buildRuntimeAuthority(
   };
 }
 
-function projectedIdentity(
-  context: CodingRuntimeTrustedContext,
-  rootDigest: string,
-): {
+function projectedIdentity(context: CodingRuntimeTrustedContext): {
   readonly localUser: string;
   readonly taskId: string;
   readonly workspace: CodingWorkbenchAuthorityEnvelope["workspace"];
   readonly binding: CodingWorkbenchRuntimeExecutionBinding;
 } {
   const taskId = projectRuntimeAuthorityValue("task", context.taskId);
-  const workspaceId = projectRuntimeAuthorityValue("workspace", context.workspaceId);
+  const { workspaceId, workspaceRootDigest: rootDigest } = projectRuntimeWorkspace(context);
   return {
     localUser: projectRuntimeAuthorityValue("operator", context.operatorId),
     taskId,

@@ -1,3 +1,4 @@
+import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
 import { decimalFileTime } from "./windowsProcessTable.js";
 // Durable, content-free lifecycle ledger for coding runtimes (issue #2256).
 // This port intentionally has no event/token append operation: hot-path observations stay in memory.
@@ -152,7 +153,7 @@ export interface CodingRuntimeSnapshot {
   readonly predecessorRunId?: string | undefined;
   readonly taskDigest: string;
   /** The run's workspace identity, also the public snapshot's `workspaceId`. Legacy rows may retain only its digest if the workspace was removed. */
-  readonly workspaceId?: string;
+  readonly workspaceId?: PrivateWorkspaceId;
   readonly workspaceDigest: string;
   readonly operatorDigest: string;
   readonly authorityDigest: string;

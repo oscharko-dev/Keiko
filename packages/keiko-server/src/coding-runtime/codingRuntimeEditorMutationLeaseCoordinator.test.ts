@@ -1,10 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
+import type { RegisteredEditIdentity } from "./runtimeEditIdentity.js";
+import { editorAgentWorkspaceRootDigest } from "../editor/agentAuthorityRegistry.js";
+import {
+  runtimeEditIdentity,
+  reviewedEditIdentity,
+  type EditIdentity,
+} from "./runtimeEditIdentity.js";
+import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import type { EditorAgentAction, EditorAgentSessionSnapshot } from "@oscharko-dev/keiko-contracts";
 import { EDITOR_AGENT_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 
 import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 import {
+  type CodingRuntimeEditorMutationLeaseRegistration,
   createCodingRuntimeEditorMutationLeaseBroker,
   createCodingRuntimeEditorMutationLeaseCoordinator,
 } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
@@ -51,42 +61,35 @@ function action(runId = RUN_ID, sessionId = "session-1"): EditorAgentAction {
   };
 }
 
-function registration(mutationGuard: () => boolean = (): boolean => true): {
-  readonly authorityRef: { readonly runId: string; readonly envelopeDigest: string };
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
-  readonly requiresReview: boolean;
-  readonly mutationGuard: () => boolean;
-} {
-  return {
-    authorityRef: { runId: RUN_ID, envelopeDigest: ENVELOPE_DIGEST },
-    workspaceId: "workspace-1",
-    workspaceRootDigest: ROOT_DIGEST,
-    actionId: "edit-1",
-    idempotencyKey: "edit-key-1",
-    requiresReview: true,
-    mutationGuard,
-  };
+function registration(
+  mutationGuard: () => boolean = () => true,
+  runId = RUN_ID,
+): CodingRuntimeEditorMutationLeaseRegistration {
+  const edit = action(runId);
+  const id = runtimeEditIdentity(edit, {
+    runId,
+    envelopeDigest: ENVELOPE_DIGEST,
+    workspaceId: projectRuntimeAuthorityValue("workspace", "workspace-1"),
+    workspaceRootDigest: editorAgentWorkspaceRootDigest(snapshot().workspaceRoot),
+  });
+  return { ...id, requiresReview: true, mutationGuard };
 }
 
-function request(overrides: Partial<ReturnType<typeof registration>> = {}): {
-  readonly authorityRef: { readonly runId: string; readonly envelopeDigest: string };
-  readonly workspaceRootDigest: string;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
-} {
+function request(overrides: Partial<EditIdentity> = {}): EditIdentity {
+  const authorityRef = overrides.authorityRef ?? registration().authorityRef;
   return {
-    authorityRef: { runId: RUN_ID, envelopeDigest: ENVELOPE_DIGEST },
-    workspaceRootDigest: ROOT_DIGEST,
-    actionId: "edit-1",
-    idempotencyKey: "edit-key-1",
+    ...reviewedEditIdentity(action(authorityRef.runId), authorityRef, snapshot().workspaceRoot),
     ...overrides,
   };
 }
 
 describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () => {
+  it("keeps private workspace keys out of a projected edit identity", () => {
+    expectTypeOf<PrivateWorkspaceId>().not.toExtend<RegisteredEditIdentity["workspaceId"]>();
+    expectTypeOf<RegisteredEditIdentity["workspaceId"]>().not.toExtend<PrivateWorkspaceId>();
+    expectTypeOf<string>().not.toExtend<RegisteredEditIdentity["workspaceId"]>();
+  });
+
   it("rechecks the exact claimed lease through the broker before every effect", () => {
     const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
       invocationRegistry: createCodingToolInvocationRegistry(),
@@ -295,7 +298,13 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     };
 
     expect(coordinator.register(contentFreeRegistration)).toBe(true);
-    expect(coordinator.register({ ...registration(), workspaceId: "other-workspace" })).toBe(false);
+    expect(coordinator.lease.matches({ ...request(), sessionId: "foreign-session" })).toBe(false);
+    expect(
+      coordinator.register({
+        ...registration(),
+        workspaceId: projectRuntimeAuthorityValue("workspace", "other-workspace"),
+      }),
+    ).toBe(false);
     expect(coordinator.lease.matches(request())).toBe(true);
     expect(coordinator.lease.requiresReview(request())).toBe(true);
     expect(coordinator.lease.matches(request({ actionId: "other-action" }))).toBe(false);
@@ -463,10 +472,7 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
       invocationRegistry: createCodingToolInvocationRegistry(),
       cancelPendingByAuthorityRun: (): number => 0,
     });
-    const replacement = {
-      ...registration(),
-      authorityRef: { runId: "replacement-run", envelopeDigest: ENVELOPE_DIGEST },
-    };
+    const replacement = registration(undefined, "replacement-run");
 
     expect(oldLease.matches(request())).toBe(false);
     expect(oldLease.claim(request())).toBe(false);

@@ -350,6 +350,14 @@ agent session. An absent or `true` review requirement continues to require the a
 channel; neither a model hint nor browser disconnection grants approval. Existing activity-log
 settled/refused operations record the body-free execution path (`server` or `browser`).
 
+The runtime projects the workspace key and hashes the canonical root once per authority
+binding. The lease carries those values with the run, envelope, action, idempotency key and
+session. Only the saved private workspace key may select a checkout. For a Local edit the
+server reopens it for that run and verifies both digests before each transaction. The internal
+server transaction uses the run's private edit session. A browser decision requires the exact
+Workbench review session for the run and its selected root, even when another Workbench has
+the same checkout open. Native OpenCode sessions have their own run and parent checks.
+
 The ordinary Editor remains a human-operated editor and its safety-only publications never make
 it discoverable or executable by agents. Pane-scoped sessions retained by active browser consumers
 remain the browser ownership boundary from ADR-0061. Discovery returns only

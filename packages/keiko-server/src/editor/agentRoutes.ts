@@ -153,7 +153,6 @@ import {
 // How this route ends a runtime mutation: applied, failed, or rejected in its review.
 import {
   editorAgentAuthorityRegistry,
-  editorAgentWorkspaceRootDigest,
   type EditorAgentAuthorityResolution,
 } from "./agentAuthorityRegistry.js";
 import { recordBufferSafetyState } from "./bufferSafetyEvidence.js";
@@ -188,7 +187,11 @@ import {
 import { strictRedactor } from "../content-redactor.js";
 import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import { boundSnapshotWorkspace } from "../coding-runtime/codingRuntimeWorkspaceBinding.js";
-import { projectRuntimeAuthorityValue } from "../coding-runtime/runtimeAuthorityProjection.js";
+import {
+  matchesServerEdit,
+  matchesEditWorkspace,
+  reviewedEditIdentity,
+} from "../coding-runtime/runtimeEditIdentity.js";
 
 type EditorAgentRouteDeps = Pick<
   UiHandlerDeps,
@@ -197,10 +200,13 @@ type EditorAgentRouteDeps = Pick<
   | "diagnostics"
   | "materializedPatches"
   | "runtimeMutationLease"
-  | "workspaceLifecycle"
   | "workspaceRootAccessResolver"
   | "workspaceScriptTrust"
-> & { readonly store?: UiHandlerDeps["store"] | undefined };
+> & {
+  readonly store?: UiHandlerDeps["store"] | undefined;
+  readonly workspaceLifecycle?:
+    Pick<NonNullable<UiHandlerDeps["workspaceLifecycle"]>, "getBoundWorkspace"> | undefined;
+};
 
 type EditorAgentActionRouteDeps = UiHandlerDeps;
 
@@ -2194,11 +2200,7 @@ function boundRuntimeChangesetWorkspace(
     return undefined;
   // A direct runtime lease carries the projected identity. The browser review
   // lease omits it. Only the original run snapshot may select a private key.
-  if (
-    request.workspaceId !== undefined &&
-    request.workspaceId !== projectRuntimeAuthorityValue("workspace", snapshot.workspaceId)
-  )
-    return undefined;
+  if (!matchesEditWorkspace(snapshot.workspaceId, request.workspaceId)) return undefined;
   const workspace = boundSnapshotWorkspace(snapshot, lifecycle);
   return workspace?.instance.workspaceId === snapshot.workspaceId ? workspace : undefined;
 }
@@ -2283,17 +2285,11 @@ function runtimeMutationRequest(
   snapshot: EditorAgentSessionSnapshot | undefined,
 ): RuntimeMutationClassification {
   const authorityRef = action.authorityRef;
-  if (authorityRef === undefined || snapshot === undefined) return { kind: "denied" };
+  if (authorityRef === undefined || snapshot?.sessionId !== action.sessionId)
+    return { kind: "denied" };
   return {
     kind: "runtime",
-    request: {
-      authorityRef,
-      runId: authorityRef.runId,
-      envelopeDigest: authorityRef.envelopeDigest,
-      workspaceRootDigest: editorAgentWorkspaceRootDigest(snapshot.workspaceRoot),
-      actionId: action.actionId,
-      idempotencyKey: action.idempotencyKey,
-    },
+    request: reviewedEditIdentity(action, authorityRef, snapshot.workspaceRoot),
   };
 }
 
@@ -2578,21 +2574,7 @@ function validRuntimeChangesetIdentity({
   return (
     action.type === "applyChangeset" &&
     isEditorAgentAction(action) &&
-    action.authorityRef !== undefined &&
-    action.authorityRef.runId === leaseRequest.runId &&
-    action.authorityRef.envelopeDigest === leaseRequest.envelopeDigest &&
-    runtimeLeaseReferenceMatches(leaseRequest) &&
-    leaseRequest.workspaceId !== undefined &&
-    leaseRequest.workspaceRootDigest === editorAgentWorkspaceRootDigest(workspaceRoot) &&
-    action.actionId === leaseRequest.actionId &&
-    action.idempotencyKey === leaseRequest.idempotencyKey
-  );
-}
-
-function runtimeLeaseReferenceMatches(request: CodingRuntimeEditorMutationLeaseRequest): boolean {
-  return (
-    request.authorityRef.runId === request.runId &&
-    request.authorityRef.envelopeDigest === request.envelopeDigest
+    matchesServerEdit(action, leaseRequest, workspaceRoot)
   );
 }
 

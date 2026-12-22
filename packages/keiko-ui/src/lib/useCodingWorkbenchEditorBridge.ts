@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES,
+  workbenchEditSessionId,
   EDITOR_AGENT_SCHEMA_VERSION,
 } from "@oscharko-dev/keiko-contracts/editor-agent";
 import {
@@ -335,7 +336,7 @@ export function useCodingWorkbenchEditorBridge(
   // from this hook's side of that boundary.
   const [suspended, setSuspended] = useState(false);
 
-  const sessionId = runId === undefined ? "" : `coding-workbench-edit-${runId}`;
+  const sessionId = runId === undefined ? "" : workbenchEditSessionId(runId);
   // Decoupled from `suspended` on purpose: `forceReconnect` below toggles `suspended` to force a
   // full unsubscribe/resubscribe, and the reconnect-on-newly-observed-run effect must not treat
   // that internal toggle as a fresh "run observed" transition (it would otherwise retrigger

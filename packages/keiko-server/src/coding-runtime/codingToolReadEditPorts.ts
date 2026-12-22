@@ -1,3 +1,6 @@
+import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
+import { runtimeEditIdentity } from "./runtimeEditIdentity.js";
+import { isProjectedWorkspaceId } from "./runtimeAuthorityProjection.js";
 import { ROLLBACK_INCOMPLETE_MESSAGE } from "../editor/changesetWriteFailure.js";
 import { createHash } from "node:crypto";
 import type {
@@ -46,6 +49,7 @@ import {
   EDIT_PREPARE_ERROR_KINDS,
   EDIT_READ_REASONS,
   type CodingToolMutationGuard,
+  type CodingToolProducerBinding as RuntimeProducerBinding,
   type EditPrepareCause,
   type MaterializedPatchCharge,
 } from "./codingToolFacadePorts.js";
@@ -248,14 +252,6 @@ interface EditorActionContext {
   readonly workspaceId?: string | undefined;
   readonly workspaceRootDigest?: string | undefined;
   readonly expiresAt?: string | undefined;
-}
-
-interface RuntimeProducerBinding {
-  readonly runId: string;
-  readonly envelopeDigest: string;
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
-  readonly expiresAt: string;
 }
 
 /**
@@ -2085,9 +2081,10 @@ async function bindLiveEditorSession(
     const listed = await client.listSessions(signal);
     if (!listed.ok) return undefined;
     const session = listed.value.sessions.find(
-      (candidate) => candidate.workspaceRoot === workspaceRoot,
+      (candidate) =>
+        candidate.workspaceRoot === workspaceRoot && candidate.sessionId === action.sessionId,
     );
-    if (session !== undefined) return { ...action, sessionId: session.sessionId };
+    if (session !== undefined) return action;
     const delay = EDITOR_SESSION_RETRY_DELAYS_MS[attempt];
     if (delay === undefined || !(await waitForEditorSession(delay, signal))) return undefined;
   }
@@ -2133,16 +2130,9 @@ function prepareEdit(
   const context = resolveEditorContext(deps);
   if (context === undefined || !editorContextMatches(context, binding))
     return { refused: "editor-context-unavailable" };
-  const action = changesetAction(request, changeset, context);
   const requiresReview = resolveReviewRequirement(deps);
-  const leaseRequest = registerMutationLease(
-    deps,
-    action,
-    context,
-    binding,
-    mutationGuard,
-    requiresReview,
-  );
+  const action = changesetAction(request, changeset, editTarget(deps, context, requiresReview));
+  const leaseRequest = registerMutationLease(deps, action, binding, mutationGuard, requiresReview);
   if (binding !== undefined && leaseRequest === undefined) return { refused: "lease-unavailable" };
   return {
     requiresReview,
@@ -2213,21 +2203,16 @@ function discardMutationLease(
 function registerMutationLease(
   deps: CodingToolReadEditPortDeps,
   action: EditorAgentAction,
-  context: EditorActionContext,
   binding: RuntimeProducerBinding | undefined,
   mutationGuard: CodingToolMutationGuard,
   requiresReview: boolean,
 ): CodingRuntimeEditorMutationLeaseRequest | undefined {
   if (binding === undefined) return undefined;
   const coordinator = deps.mutationLeaseCoordinator;
-  if (coordinator === undefined || context.workspaceId === undefined) return undefined;
-  const request = leaseRequest(action, binding);
+  if (!coordinator || !isProjectedWorkspaceId(binding.workspaceId)) return undefined;
+  const request = runtimeEditIdentity(action, { ...binding, workspaceId: binding.workspaceId });
   const registered = coordinator.register({
-    authorityRef: action.authorityRef ?? context.authorityRef,
-    workspaceId: context.workspaceId,
-    workspaceRootDigest: binding.workspaceRootDigest,
-    actionId: action.actionId,
-    idempotencyKey: action.idempotencyKey,
+    ...request,
     requiresReview,
     mutationGuard: (): boolean => checkGuard(mutationGuard),
   });
@@ -2242,22 +2227,14 @@ function resolveReviewRequirement(deps: CodingToolReadEditPortDeps): boolean {
   }
 }
 
-function leaseRequest(
-  action: EditorAgentAction,
-  binding: RuntimeProducerBinding,
-): CodingRuntimeEditorMutationLeaseRequest {
-  return {
-    authorityRef: action.authorityRef ?? {
-      runId: binding.runId,
-      envelopeDigest: binding.envelopeDigest,
-    },
-    runId: binding.runId,
-    envelopeDigest: binding.envelopeDigest,
-    workspaceId: binding.workspaceId,
-    workspaceRootDigest: binding.workspaceRootDigest,
-    actionId: action.actionId,
-    idempotencyKey: action.idempotencyKey,
-  };
+function editTarget(
+  deps: CodingToolReadEditPortDeps,
+  context: EditorActionContext,
+  requiresReview: boolean,
+): EditorActionContext {
+  if (!requiresReview && deps.serverRuntimeChangeset !== undefined) return context;
+  if (!deps.editorAgentClient.listSessions) return context;
+  return { ...context, sessionId: workbenchEditSessionId(context.authorityRef.runId) };
 }
 
 function changesetAction(
@@ -2303,17 +2280,13 @@ function editorContextMatches(
   binding: RuntimeProducerBinding | undefined,
 ): boolean {
   if (binding === undefined) return true;
-  return (
-    context.authorityRef.runId === binding.runId &&
-    context.authorityRef.envelopeDigest === binding.envelopeDigest &&
-    context.workspaceId === binding.workspaceId &&
-    context.workspaceRootDigest === binding.workspaceRootDigest &&
-    context.expiresAt === binding.expiresAt &&
-    !expired(binding.expiresAt)
-  );
+  return bindingMatches(binding, { ...context, ...context.authorityRef });
 }
 
-function bindingMatches(left: RuntimeProducerBinding, right: RuntimeProducerBinding): boolean {
+function bindingMatches(
+  left: RuntimeProducerBinding,
+  right: { readonly [K in keyof RuntimeProducerBinding]?: string | undefined },
+): boolean {
   return (
     left.runId === right.runId &&
     left.envelopeDigest === right.envelopeDigest &&

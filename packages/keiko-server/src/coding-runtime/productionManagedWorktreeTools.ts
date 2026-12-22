@@ -1,3 +1,4 @@
+import { runtimeEditSession } from "./runtimeEditIdentity.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import { ACTIVITY_LOG_DIAGNOSTIC_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
@@ -894,7 +895,7 @@ function createReadEditPorts(input: ProductionManagedWorktreeToolInput): CodingT
       ? {}
       : { serverRuntimeChangeset: input.serverRuntimeChangeset }),
     resolveEditorActionContext: () => ({
-      sessionId: `runtime-${input.authorityRef.runId}`,
+      sessionId: runtimeEditSession(input.authorityRef.runId),
       authorityRef: input.authorityRef,
       origin: "agent",
       workspaceRoot: input.workspaceRoot,

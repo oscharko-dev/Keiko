@@ -41,7 +41,10 @@ import {
   codingRuntimeNetworkPolicyForMode,
   type CodingRuntimeTrustedContext,
 } from "./runtimeAuthorityService.js";
-import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import {
+  projectRuntimeAuthorityValue,
+  projectRuntimeWorkspace,
+} from "./runtimeAuthorityProjection.js";
 import {
   CodingRuntimeLaunchResolutionError,
   type CodingRuntimeLaunchResolutionFailureReason,
@@ -366,8 +369,7 @@ export function productionRuntimeAuthorityFacts(
       taskId: projectRuntimeAuthorityValue("task", context.taskId),
       projectId: projectRuntimeAuthorityValue("project", context.projectId),
       projectDigest: context.projectDigest,
-      workspaceId: projectRuntimeAuthorityValue("workspace", context.workspaceId),
-      workspaceRootDigest: digest(context.workspaceRoot),
+      ...projectRuntimeWorkspace(context),
       branchRef: projectRuntimeAuthorityValue("branch", context.branchRef),
       branchHeadDigest: context.branchHeadDigest,
     },
