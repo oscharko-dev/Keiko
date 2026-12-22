@@ -5,6 +5,7 @@ Assert-DisposableWindowsRunner
 $home0 = Join-Path $env:ProgramFiles 'KeikoLabProbe'
 $results = Join-Path $env:ProgramData 'KeikoLabProbe'
 New-Item -ItemType Directory -Path $home0, $results | Out-Null
+$ProgressPreference = 'SilentlyContinue'
 $zip = Join-Path $env:RUNNER_TEMP 'candidate.zip'
 Invoke-WebRequest -UseBasicParsing -OutFile $zip -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } `
     "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17541716387/zip"
