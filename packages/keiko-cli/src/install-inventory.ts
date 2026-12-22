@@ -153,10 +153,14 @@ export interface InstallCandidate {
   readonly identity: string | undefined;
   readonly finding: InstallFindingReason | undefined;
   readonly pathRole?: PathRole | undefined;
-  // A `keiko` on PATH from a project's `node_modules/.bin`: it is updated in that project, not with
-  // npm's global prefix.
-  readonly inProjectBin?: boolean | undefined;
+  // How the install behind a `keiko` on PATH was made, where its next step differs from a global npm
+  // install's: from a project's `node_modules/.bin` or a portable root.
+  readonly installedAs?: InstalledAs | undefined;
 }
+
+// A `keiko` on PATH from a project's `node_modules/.bin` is updated in that project; a portable root
+// has no npm folder and is updated or restored with the portable package.
+export type InstalledAs = "project-bin" | "portable-root";
 
 export interface InstallSourceResult {
   readonly candidates: readonly InstallCandidate[];
@@ -289,12 +293,12 @@ export function entryFor(
   return {
     kind: candidate.kind,
     sources,
-    label: installEntryLabel(candidate.kind, candidate.pathRole),
+    label: installEntryLabel(candidate.kind, candidate.pathRole, candidate.installedAs),
     version: candidate.version,
     location: candidate.location,
     status: INSTALL_INVENTORY_REASON_STATUS[reason],
     reason,
-    recommendation: installRecommendation(candidate.kind, reason, candidate.inProjectBin === true),
+    recommendation: installRecommendation(candidate.kind, reason, candidate.installedAs),
     pathRole: candidate.pathRole,
   };
 }

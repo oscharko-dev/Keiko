@@ -19,6 +19,7 @@ import {
   readPackageManifest,
   type PackageManifest,
 } from "./install-inventory-package.js";
+import { hasBuiltKeikoLayout } from "./install-layout.js";
 import {
   PACKAGE_NAME,
   layoutFor,
@@ -78,17 +79,20 @@ function portableAppRoot(
   }
 }
 
-function portableFinding(manifest: PackageManifest | undefined): InstallFindingReason | undefined {
-  if (manifest?.kind === "damaged") return "package-json-damaged";
+interface PortableApp {
+  readonly root: string;
+  readonly manifest: PackageManifest;
+}
+
+// The same completeness rules as an npm package root: the portable app is the packed npm package.
+// The engine check is left out, because a portable install brings its own Node.js.
+function portableFinding(app: PortableApp): InstallFindingReason | undefined {
+  const { manifest } = app;
+  if (manifest.kind === "absent") return "install-incomplete";
+  if (manifest.kind === "damaged") return "package-json-damaged";
   // The app folder of another program is not Keiko, whatever version it names.
-  if (
-    manifest?.kind === "readable" &&
-    manifest.name !== undefined &&
-    manifest.name !== PACKAGE_NAME
-  ) {
-    return "package-name-mismatch";
-  }
-  return undefined;
+  if (manifest.name !== undefined && manifest.name !== PACKAGE_NAME) return "package-name-mismatch";
+  return hasBuiltKeikoLayout(app.root) ? undefined : "install-incomplete";
 }
 
 export interface PortableRootOptions {
@@ -107,17 +111,21 @@ export function portableRootCandidate(
   const layout = layoutFor(target, folder);
   if (!existsSync(layout.setupManifestPath)) return undefined;
   const appRoot = portableAppRoot(target, layout, scope);
-  const manifest =
+  const app: PortableApp | undefined =
     appRoot === undefined
       ? undefined
-      : readPackageManifest(appRoot, scope.platform, scope.readFailureLog);
+      : {
+          root: appRoot,
+          manifest: readPackageManifest(appRoot, scope.platform, scope.readFailureLog),
+        };
   return {
     kind: options.kind,
-    version: manifest?.kind === "readable" ? manifest.version : undefined,
+    version: app?.manifest.kind === "readable" ? app.manifest.version : undefined,
     location: layout.installRoot,
     // The app folder, as for a registered portable install, so one install found twice is one entry.
-    identity: canonicalIdentity(appRoot ?? layout.installRoot, scope),
-    finding: portableFinding(manifest),
+    identity: canonicalIdentity(app?.root ?? layout.installRoot, scope),
+    finding: app === undefined ? undefined : portableFinding(app),
+    installedAs: "portable-root",
     pathRole: options.pathRole,
   };
 }

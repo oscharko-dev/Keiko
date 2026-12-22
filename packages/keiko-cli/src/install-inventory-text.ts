@@ -6,6 +6,7 @@
 // computer.
 
 import type {
+  InstalledAs,
   InstallInventoryKind,
   InstallInventoryReason,
   PathRole,
@@ -93,14 +94,33 @@ const STALE_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
 const OTHER_PROJECT_UPDATE =
   "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.";
 
+// A portable root has no npm folder: it is updated or restored with the portable package.
+const PORTABLE_RESTORE = "Run the portable setup again to restore this portable Keiko.";
+const PORTABLE_UPDATE = "Update this portable Keiko with the newest portable package";
+
+function portableRecommendation(
+  kind: InstallInventoryKind,
+  reason: InstallInventoryReason,
+): string | undefined {
+  if (reason === "package-json-damaged" || reason === "install-incomplete") return PORTABLE_RESTORE;
+  if (reason !== "older-than-newest") return undefined;
+  return kind === "path-shim"
+    ? `${PORTABLE_UPDATE}, or take its folder off PATH if you no longer use it.`
+    : `${PORTABLE_UPDATE}, or remove it if you no longer use it.`;
+}
+
 // Only a `keiko` on PATH can be taken off PATH; any other place simply holds another program.
 const OTHER_PROGRAM_IN_FOLDER = "This folder holds a different program, not Keiko.";
 
 export function installEntryLabel(
   kind: InstallInventoryKind,
   pathRole: PathRole | undefined,
+  installedAs?: InstalledAs,
 ): string {
-  const label = KIND_LABELS[kind];
+  const label =
+    kind === "path-shim" && installedAs === "portable-root"
+      ? "Portable Keiko on PATH"
+      : KIND_LABELS[kind];
   if (pathRole === "shadowed") return `${label}, hidden by an earlier PATH folder`;
   if (pathRole === "winner" && kind !== "path-shim") {
     return `${label}, also the first Keiko on PATH`;
@@ -112,10 +132,13 @@ export function installEntryLabel(
 export function installRecommendation(
   kind: InstallInventoryKind,
   reason: InstallInventoryReason,
-  inProjectBin = false,
+  installedAs?: InstalledAs,
 ): string | undefined {
+  const portable =
+    installedAs === "portable-root" ? portableRecommendation(kind, reason) : undefined;
+  if (portable !== undefined) return portable;
   if (reason === "older-than-newest") {
-    if (kind === "path-shim" && inProjectBin) return OTHER_PROJECT_UPDATE;
+    if (kind === "path-shim" && installedAs === "project-bin") return OTHER_PROJECT_UPDATE;
     return STALE_RECOMMENDATIONS[kind] ?? RECOMMENDATIONS["older-than-newest"];
   }
   if (reason === "package-name-mismatch" && kind !== "path-shim") return OTHER_PROGRAM_IN_FOLDER;
@@ -147,6 +170,11 @@ export function installFolderLabel(layout: InstallFolderLayout): string {
   return FOLDER_LABELS[layout];
 }
 
+const FOLDER_INSTALLED_AS: Partial<Record<InstallFolderLayout, InstalledAs>> = {
+  project: "project-bin",
+  portable: "portable-root",
+};
+
 /** The next step for a chosen folder: the inventory's, unless the layout asks for other words. */
 export function installFolderRecommendation(
   layout: InstallFolderLayout,
@@ -155,5 +183,5 @@ export function installFolderRecommendation(
 ): string | undefined {
   if (layout === "unrecognized") return "Choose the folder that holds the Keiko install.";
   if (reason === "older-than-newest" && layout === "global-package") return GLOBAL_UPDATE;
-  return installRecommendation(kind, reason, layout === "project");
+  return installRecommendation(kind, reason, FOLDER_INSTALLED_AS[layout]);
 }

@@ -142,10 +142,10 @@ function classifyFolder(folder: string, context: InstallInventoryScope): Classif
       candidate: packageCandidate({ kind: "project-package", root: folder, context }),
     };
   }
-  // The setup manifest is the most specific signal, so a portable root, whose launcher `Keiko.exe`
-  // looks like a shim on Windows, is recognised first. A Windows npm global prefix keeps its package
-  // in `node_modules` beside the shims, so a folder with shims is a shim folder before it is a
-  // project.
+  // The setup manifest is a more specific signal than a shim name, so a portable root, whose
+  // launcher `Keiko.exe` looks like a shim on Windows, is recognised before a shim folder. A Windows
+  // npm global prefix keeps its package in `node_modules` beside the shims, so a folder with shims
+  // is a shim folder before it is a project.
   return (
     checkoutFolder(folder, context) ??
     portableFolder(folder, context) ??

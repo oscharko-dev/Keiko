@@ -1,11 +1,12 @@
 // The PATH producer of the install inventory (#3618).
 //
 // PATH is read as the shell reads it, without searching anything else: each listed folder is
-// checked for the few names a Keiko shim can have, and the package behind a shim is looked for
-// only where npm puts it. Windows needs care: `keiko`, `keiko.cmd` and `keiko.ps1` in one folder
-// are one install, folders differ only in case or a trailing separator, entries can be quoted,
-// missing, relative or carry an unexpanded `%VAR%`. The first folder with a hit wins; every later
-// one is reported as shadowed. Shim contents are never read.
+// checked for the few names a Keiko shim can have (regular files only), and the install behind a
+// shim is looked for only where npm puts the package or, for a portable root on PATH, in that root.
+// Windows needs care: `keiko`, `keiko.cmd` and `keiko.ps1` in one folder are one install, folders
+// differ only in case or a trailing separator, entries can be quoted, missing, relative or carry an
+// unexpanded `%VAR%`. The first folder with a hit wins; every later one is reported as shadowed.
+// Shim contents are never read.
 
 import { existsSync, statSync } from "node:fs";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
@@ -185,7 +186,7 @@ function shimCandidate(
   }
   const candidate = packageCandidate({ kind: "path-shim", root, context, pathRole });
   return isNodeModulesBin(folder, context.platform)
-    ? { ...candidate, inProjectBin: true }
+    ? { ...candidate, installedAs: "project-bin" }
     : candidate;
 }
 

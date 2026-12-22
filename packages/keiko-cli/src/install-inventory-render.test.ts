@@ -104,13 +104,34 @@ describe("text for people", () => {
   });
 
   it("sends a stale keiko from a project's node_modules/.bin to that project, not to npm -g", () => {
-    expect(installRecommendation("path-shim", "older-than-newest", true)).toBe(
+    expect(installRecommendation("path-shim", "older-than-newest", "project-bin")).toBe(
       "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.",
     );
     expect(installRecommendation("path-shim", "older-than-newest")).toContain("--prefix");
-    expect(installRecommendation("project-package", "older-than-newest", true)).toBe(
+    expect(installRecommendation("project-package", "older-than-newest", "project-bin")).toBe(
       "Update it in this project: `npm install @oscharko-dev/keiko@latest`.",
     );
+  });
+
+  it("gives a portable root portable steps, never npm", () => {
+    expect(installRecommendation("path-shim", "older-than-newest", "portable-root")).toBe(
+      "Update this portable Keiko with the newest portable package, or take its folder off PATH if you no longer use it.",
+    );
+    expect(
+      installRecommendation("portable-registration", "older-than-newest", "portable-root"),
+    ).toBe(
+      "Update this portable Keiko with the newest portable package, or remove it if you no longer use it.",
+    );
+    for (const reason of ["package-json-damaged", "install-incomplete"] as const) {
+      expect(installRecommendation("path-shim", reason, "portable-root")).toBe(
+        "Run the portable setup again to restore this portable Keiko.",
+      );
+    }
+    // Where a portable root has no own step, the inventory's step applies.
+    expect(installRecommendation("path-shim", "package-name-mismatch", "portable-root")).toBe(
+      installRecommendation("path-shim", "package-name-mismatch"),
+    );
+    expect(installRecommendation("path-shim", "newest-found", "portable-root")).toBeUndefined();
   });
 
   it("tells another program on PATH from another program in a folder", () => {
@@ -193,6 +214,12 @@ describe("text for people", () => {
       "Keiko on PATH, hidden by an earlier PATH folder",
     );
     expect(installEntryLabel("path-shim", "winner")).toBe("Keiko on PATH, the first one found");
+    expect(installEntryLabel("path-shim", "winner", "portable-root")).toBe(
+      "Portable Keiko on PATH, the first one found",
+    );
+    expect(installEntryLabel("running-entry", "winner", "portable-root")).toBe(
+      "Running Keiko, also the first Keiko on PATH",
+    );
     expect(installEntryLabel("running-entry", "winner")).toBe(
       "Running Keiko, also the first Keiko on PATH",
     );

@@ -69,6 +69,9 @@ when the runtime state folder already exists.
    `npm uninstall -g` acts on the active npm folder, which is usually the newer install. A stale
    project install, also one whose `node_modules/.bin` is on `PATH`, is updated with
    `npm install @oscharko-dev/keiko@latest` in that project.
+   A portable Keiko has no npm folder: update it with the newest portable package, or run the
+   portable setup again when it needs repair. A portable folder on `PATH` is shown as
+   **Portable Keiko on PATH**.
 3. For an `ambiguous` install, follow its next step. For a record Keiko cannot read (status
    **ambiguous, Keiko cannot read this record**) that is the repair check. For a `keiko` on `PATH`,
    check by hand which program it starts, for example with `where.exe keiko` on Windows or

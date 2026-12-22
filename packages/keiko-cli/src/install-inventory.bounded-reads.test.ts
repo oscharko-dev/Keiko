@@ -1,7 +1,8 @@
 // Proves the install inventory reads only the places #3618 names: the running entry, the current
-// project, the folders on PATH with their fixed shim names and npm layouts, and the runtime state
-// folder. Every file-system call that names a path is recorded; the test fails on any path outside
-// those places (or their ancestors, which the path guards look up), and on any directory listing.
+// project, the folders on PATH with their fixed shim names, npm layouts and portable roots, and the
+// runtime state folder. Every file-system call that names a path is recorded; the test fails on any
+// path outside those places (or their ancestors, which the path guards look up), and on any
+// directory listing.
 //
 // Not covered here, on purpose: `attestedPortableInstallRecord` is mocked. It is the check
 // `keiko repair` runs for a registered portable root, it reads only inside that root (and its

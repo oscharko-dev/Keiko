@@ -11,6 +11,7 @@ import { arch, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  collectInstallInventory,
   defaultInstallInventoryContext,
   inventoryFrom,
   type InstallInventoryContext,
@@ -26,7 +27,8 @@ import {
   regularFileProbe,
   splitWindowsPath,
 } from "./install-inventory-path.js";
-import { layoutFor, targetForHost } from "./portable-shared.js";
+import { layoutFor, targetForHost, type PortableLayout } from "./portable-shared.js";
+import { canonicalIdentity } from "./install-inventory-package.js";
 
 const tempRoots: string[] = [];
 const delimiter = process.platform === "win32" ? ";" : ":";
@@ -62,6 +64,24 @@ function writeGlobalInstall(prefix: string, version: string): string {
   writeFileSync(join(packageRoot, "dist", "cli", "index.js"), "", "utf8");
   writeFileSync(join(packageRoot, "dist", "ui", "static", "index.html"), "", "utf8");
   return shimDir;
+}
+
+// A Windows portable root as the setup writes it: setup manifest, launcher and the packed app.
+function writePortableRoot(installRoot: string, version: string): PortableLayout {
+  const layout = layoutFor("windows-x64", installRoot);
+  mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
+  writeFileSync(layout.setupManifestPath, JSON.stringify({ schemaVersion: 1 }), "utf8");
+  writeFileSync(layout.primaryLauncherPath, "launcher", "utf8");
+  mkdirSync(join(layout.appRoot, "dist", "cli"), { recursive: true });
+  mkdirSync(join(layout.appRoot, "dist", "ui", "static"), { recursive: true });
+  writeFileSync(
+    join(layout.appRoot, "package.json"),
+    JSON.stringify({ name: "@oscharko-dev/keiko", version }),
+    "utf8",
+  );
+  writeFileSync(join(layout.appRoot, "dist", "cli", "index.js"), "", "utf8");
+  writeFileSync(join(layout.appRoot, "dist", "ui", "static", "index.html"), "", "utf8");
+  return layout;
 }
 
 function scopeOf(context: InstallInventoryContext): InstallInventoryScope {
@@ -298,32 +318,72 @@ describe("collectPathCandidates", () => {
     ]);
   });
 
-  it.skipIf(targetForHost(process.platform, arch()) !== "windows-x64")(
+  const onWindowsX64 = targetForHost(process.platform, arch()) === "windows-x64";
+
+  it.skipIf(!onWindowsX64)(
     "reads a portable root on PATH, whose Keiko.exe is its launcher, as that portable install",
     () => {
       const root = makeRoot();
-      const layout = layoutFor("windows-x64", join(root, "Keiko"));
-      mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
-      writeFileSync(layout.setupManifestPath, JSON.stringify({ schemaVersion: 1 }), "utf8");
-      writeFileSync(layout.primaryLauncherPath, "launcher", "utf8");
-      mkdirSync(layout.appRoot, { recursive: true });
-      writeFileSync(
-        join(layout.appRoot, "package.json"),
-        JSON.stringify({ name: "@oscharko-dev/keiko", version: "1.7.2" }),
-        "utf8",
-      );
-      const result = collectPathCandidates(contextWithPath(root, layout.installRoot));
+      const layout = writePortableRoot(join(root, "Keiko"), "1.7.2");
+      const scope = contextWithPath(root, layout.installRoot);
+      const result = collectPathCandidates(scope);
       expect(result.candidates).toEqual([
         expect.objectContaining({
           kind: "path-shim",
           version: "1.7.2",
           finding: undefined,
           location: layout.installRoot,
+          // The app folder, as for the registered portable install and the running portable Keiko.
+          identity: canonicalIdentity(layout.appRoot, scope),
+          installedAs: "portable-root",
           pathRole: "winner",
         }),
       ]);
     },
   );
+
+  it.skipIf(!onWindowsX64)(
+    "names a stale portable root on PATH as portable and never gives it npm advice",
+    () => {
+      const root = makeRoot();
+      const global = writeGlobalInstall(join(root, "global"), "1.7.2");
+      const layout = writePortableRoot(join(root, "Keiko"), "1.6.0");
+      const result = collectPathCandidates(
+        contextWithPath(root, [global, layout.installRoot].join(delimiter)),
+      );
+      const stale = inventoryFrom([result]).entries[1];
+      expect(stale).toMatchObject({
+        label: "Portable Keiko on PATH, hidden by an earlier PATH folder",
+        status: "stale",
+        recommendation:
+          "Update this portable Keiko with the newest portable package, or take its folder off PATH if you no longer use it.",
+      });
+      expect(stale?.recommendation).not.toContain("npm");
+    },
+  );
+
+  it.skipIf(!onWindowsX64)("shows the running portable Keiko that is also on PATH once", () => {
+    const root = makeRoot();
+    const layout = writePortableRoot(join(root, "Keiko"), "1.7.2");
+    const inventory = collectInstallInventory(
+      defaultInstallInventoryContext({
+        cwd: root,
+        env: { PATH: layout.installRoot },
+        argv: [process.execPath, join(layout.appRoot, "dist", "cli", "index.js")],
+        home: root,
+        nodeVersion: "v26.13.1",
+        runningVersion: "1.7.2",
+      }),
+    );
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({
+        kind: "running-entry",
+        sources: ["running-entry", "path-shim"],
+        label: "Running Keiko, also the first Keiko on PATH",
+        status: "current",
+      }),
+    ]);
+  });
 
   it("tells a stale keiko from another project's node_modules/.bin to update it in that project", () => {
     const root = makeRoot();
@@ -342,7 +402,10 @@ describe("collectPathCandidates", () => {
     writeFileSync(join(packageRoot, "dist", "cli", "index.js"), "", "utf8");
     writeFileSync(join(packageRoot, "dist", "ui", "static", "index.html"), "", "utf8");
     const result = collectPathCandidates(contextWithPath(root, [global, bin].join(delimiter)));
-    expect(result.candidates.map((candidate) => candidate.inProjectBin)).toEqual([undefined, true]);
+    expect(result.candidates.map((candidate) => candidate.installedAs)).toEqual([
+      undefined,
+      "project-bin",
+    ]);
     const [newest, stale] = inventoryFrom([result]).entries;
     expect(newest?.recommendation).toBeUndefined();
     expect(stale).toMatchObject({

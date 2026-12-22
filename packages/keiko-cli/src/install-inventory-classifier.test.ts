@@ -200,7 +200,7 @@ describe("classifyInstallFolder", () => {
     () => {
       const root = makeRoot();
       const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
-      writePackage(layout.appRoot, "1.7.2", false);
+      writePackage(layout.appRoot, "1.7.2");
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         kind: "portable-registration",
         layout: "portable",
@@ -212,22 +212,49 @@ describe("classifyInstallFolder", () => {
   );
 
   it.skipIf(hostTarget === undefined)(
-    "reports a portable root with a damaged or missing app manifest",
+    "reports a half-installed or damaged portable root as needing the portable setup, never npm",
     () => {
       const root = makeRoot();
       const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
+      const restore = "Run the portable setup again to restore this portable Keiko.";
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         layout: "portable",
         version: undefined,
-        reason: "version-unreadable",
+        status: "repair-required",
+        reason: "install-incomplete",
+        recommendation: restore,
       });
-      mkdirSync(layout.appRoot, { recursive: true });
+      writePackage(layout.appRoot, "1.7.2", false);
+      expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
+        version: "1.7.2",
+        reason: "install-incomplete",
+        recommendation: restore,
+      });
       writeFileSync(join(layout.appRoot, "package.json"), "{ broken", "utf8");
       const damaged = classifyInstallFolder(layout.installRoot, context(root));
-      expect(damaged).toMatchObject({ layout: "portable", reason: "package-json-damaged" });
+      expect(damaged).toMatchObject({
+        layout: "portable",
+        reason: "package-json-damaged",
+        recommendation: restore,
+      });
       expect(damaged.readFailures).toEqual([
         { step: "package-manifest", errorKind: "validation-failed" },
       ]);
+    },
+  );
+
+  it.skipIf(hostTarget === undefined)(
+    "tells a stale portable root to take the newest portable package",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
+      writePackage(layout.appRoot, "1.7.2");
+      expect(classifyInstallFolder(layout.installRoot, context(root), "1.8.0")).toMatchObject({
+        layout: "portable",
+        status: "stale",
+        recommendation:
+          "Update this portable Keiko with the newest portable package, or remove it if you no longer use it.",
+      });
     },
   );
 
@@ -255,7 +282,7 @@ describe("classifyInstallFolder", () => {
     () => {
       const root = makeRoot();
       const layout = writePortableRoot(root, "{ broken");
-      writePackage(layout.appRoot, "1.7.2", false);
+      writePackage(layout.appRoot, "1.7.2");
       const result = classifyInstallFolder(layout.installRoot, context(root));
       expect(result).toMatchObject({ layout: "portable", reason: "version-unreadable" });
       expect(result.readFailures).toEqual([
@@ -273,7 +300,7 @@ describe("classifyInstallFolder", () => {
         root,
         valid + " ".repeat(MAX_SETUP_MANIFEST_BYTES + 1 - valid.length),
       );
-      writePackage(layout.appRoot, "1.7.2", false);
+      writePackage(layout.appRoot, "1.7.2");
       const oversized = classifyInstallFolder(layout.installRoot, context(root));
       expect(oversized).toMatchObject({ layout: "portable", reason: "version-unreadable" });
       expect(oversized.readFailures).toEqual([]);
@@ -381,8 +408,8 @@ describe("classifyInstallFolder on a Windows generation portable", () => {
         schemaVersion: 2,
         windowsGeneration: GENERATION,
       });
-      writePackage(join(installRoot, ".portable", "generations", TREE_SHA, "app"), "1.7.2", false);
-      writePackage(join(installRoot, "app"), "1.6.0", false);
+      writePackage(join(installRoot, ".portable", "generations", TREE_SHA, "app"), "1.7.2");
+      writePackage(join(installRoot, "app"), "1.6.0");
       expect(classifyInstallFolder(installRoot, context(root))).toMatchObject({
         layout: "portable",
         version: "1.7.2",
@@ -395,7 +422,7 @@ describe("classifyInstallFolder on a Windows generation portable", () => {
     "leaves the version unknown for a malformed setup manifest and records the read",
     () => {
       const { root, installRoot } = generationRoot({ schemaVersion: 2, windowsGeneration: {} });
-      writePackage(join(installRoot, "app"), "1.6.0", false);
+      writePackage(join(installRoot, "app"), "1.6.0");
       const result = classifyInstallFolder(installRoot, context(root));
       expect(result).toMatchObject({
         layout: "portable",
