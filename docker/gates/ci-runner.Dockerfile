@@ -7,7 +7,9 @@
 # that skips itself without its tool passes here unanswered, which is why PowerShell is installed. The
 # reverse is worse: a tool GitHub's image lacks hides a missing install step, so none is added here
 # that the hosted image does not have.
-FROM ubuntu:26.04
+# By digest, so that a rebuild on another machine starts from the same system. The digest is the multi-arch
+# index of the official image; take a newer one on purpose, with `docker buildx imagetools inspect ubuntu:26.04`.
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 ARG NODE_VERSION=26.13.1
 # The PowerShell release of GitHub's ubuntu-26.04 image, pinned by the digests of its release assets.
