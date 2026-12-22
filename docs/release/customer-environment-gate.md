@@ -76,10 +76,10 @@ Five values of `customer_profile` measure instead of qualifying a release and ar
 - `guard` runs the coding task on Windows while Keiko's own process guard is active: once under a
   policy that allows the runtime's programs, and three times without any AppLocker rule: with the
   image's own toolchain folders, without JAVA_HOME, MAVEN_HOME and M2_HOME, and with a Java below
-  Program Files. A difference between the first two comes from the policy, one between the others
+  Program Files. For the coding task a difference between the first two comes from the policy, one between the others
   from a toolchain folder that an administrator installed. The job also prints what one test step
-  answers for npm, for Maven and for the project's own `gradlew.bat` and `mvnw.cmd`, each in a folder
-  with a space in its name. Maven lies below Program Files under the policy, elsewhere at a path
+  answers for npm, for Maven and for the project's own `gradlew.bat` and `mvnw.cmd`, npm and the two
+  wrappers in a folder with a space in its name. Maven lies below Program Files under the policy, elsewhere at a path
   without a space. After a refused edit the project
   is still tested once; before its first edit it has no test, so this shows only that the runner
   starts. For published releases the job is green when the known refusal occurs again.

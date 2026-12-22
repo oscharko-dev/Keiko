@@ -257,7 +257,12 @@ function Install-LabPrerequisites([string]$Sid) {
             if ($LASTEXITCODE -ne 0) { throw 'Could not open the Maven folder to sandboxed programs' }
         }
     }
-    if ($ManagedJava) { Copy-Item $env:JAVA_HOME $javaRoot -Recurse }
+    # Assigned on its own: Windows PowerShell can turn an empty $(if) into an object, not into nothing.
+    $javaHome = ''
+    if ($ManagedJava) {
+        Copy-Item $env:JAVA_HOME $javaRoot -Recurse
+        $javaHome = $javaRoot
+    }
     $canary = Join-Path $nodeRoot 'keiko-customer-lab-denial.exe'
     Add-Type -TypeDefinition 'public static class ReleaseLabCanary { public static int Main() { return 0; } }' -OutputAssembly $canary -OutputType ConsoleApplication -Language CSharp
     if ((Get-AuthenticodeSignature -FilePath $canary).Status -ne 'NotSigned') {
@@ -280,7 +285,7 @@ function Install-LabPrerequisites([string]$Sid) {
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
-        WithoutToolHomes = [bool]$WithoutToolHomes; JavaHome = $(if ($ManagedJava) { $javaRoot }); MavenBin = (Join-Path $mavenRoot 'bin')
+        WithoutToolHomes = [bool]$WithoutToolHomes; JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }

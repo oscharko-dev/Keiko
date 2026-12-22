@@ -328,12 +328,19 @@ export async function letGoAfterFirstTouch(root, hold, releaseAfterMs, answered)
 }
 
 async function runHeldEdit(context, session, repository, beforeEdit) {
-  const plan = heldEditPlan(repository, () => beforeEdit?.(() => plan.outcome !== undefined));
+  let over = false;
+  const answered = () => over || plan.outcome !== undefined;
+  const plan = heldEditPlan(repository, () => beforeEdit?.(answered));
   context.twin.planToolSequence(plan);
-  const started = admitted(await startWorkbench(session, repository, "Change the sum."));
-  const watched = onlyExpectedApprovals(session, plan);
-  const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
-  return { run: finished?.state, outcome: plan.outcome };
+  try {
+    const started = admitted(await startWorkbench(session, repository, "Change the sum."));
+    const watched = onlyExpectedApprovals(session, plan);
+    const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
+    return { run: finished?.state, outcome: plan.outcome };
+  } finally {
+    // A run that ended without an answer must not leave the wait for Keiko's first touch behind.
+    over = true;
+  }
 }
 
 /** A person tries again once the other program is done. */
@@ -409,9 +416,11 @@ async function reportSingleChecks(context, session) {
 
 async function reportSingleCheck(context, session, label, addProject, wrapper) {
   try {
-    // The folder keeps the space of its label, as below a person's folder with two names.
-    const repository = join(dirname(context.repository), label);
     const name = label.replace(" ", "-");
+    // The folder keeps the space of its label, as below a person's folder with two names. Maven's
+    // keeps none: there the machines differ in the launcher's path, and only that may decide.
+    const folder = addProject === addMavenProject ? name : label;
+    const repository = join(dirname(context.repository), folder);
     createRepository(repository, `https://code.example.invalid/team/${name}.git`);
     addProject(repository);
     await selectRepository(session, repository);
