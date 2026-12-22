@@ -26,10 +26,20 @@
 
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { win32 as win32Path } from "node:path";
-import {
-  windowsHostResourcesExhausted,
-  type WindowsHostResourceCode,
-} from "./windows-process-creation.js";
+
+export type WindowsHostResourceCode = "ENOMEM" | "EMFILE" | "EAGAIN" | "ENFILE";
+
+/** Host exhaustion must stop work even if the operating system never returned a PID. */
+export function windowsHostResourcesExhausted(
+  error: unknown,
+): error is Error & { readonly code: WindowsHostResourceCode } {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    ["ENOMEM", "EMFILE", "EAGAIN", "ENFILE"].includes(error.code)
+  );
+}
 
 /** Thrown when `SystemRoot`/`WINDIR` — or a requested binary name — fails canonical validation. */
 export class WindowsSystemDirectoryError extends Error {
