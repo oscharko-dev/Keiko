@@ -415,7 +415,9 @@ if [[ "${report_scope}" == "${changed_scope}" && "${changed_count}" != "0" ]]; t
 process.stdin.on("data", (d) => (s += d)).on("end", () => {
   for (const path of JSON.parse(s)) process.stdout.write(`${path}\0`);
 });')
-  if [[ ${#shell_files[@]} -gt 0 ]]; then
+  # Not with --new-lines: shellcheck judges whole files by its own rules, not SonarCloud's new code,
+  # and its exit would end the run before the analyzer's verdict.
+  if ((!new_lines)) && [[ ${#shell_files[@]} -gt 0 ]]; then
     say "Checking changed shell scripts (SonarQube Community has no shell analyzer)"
     if ! command -v shellcheck >/dev/null 2>&1; then
       printf '\033[33m! shellcheck is not installed — %s changed shell script(s) unchecked\033[0m\n' "${#shell_files[@]}"

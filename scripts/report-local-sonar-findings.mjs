@@ -12,6 +12,7 @@
 // dropped.
 
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
@@ -89,7 +90,8 @@ export function parseAddedLines(diff) {
     else if (line.startsWith("@@ ")) header = false;
     if (header && line.startsWith("+++ ")) {
       ranges = [];
-      added.set(line.slice("+++ b/".length), ranges);
+      // Git ends a header whose path holds a space with a tab.
+      added.set(line.slice("+++ b/".length).replace(/\t$/u, ""), ranges);
       continue;
     }
     const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/u.exec(line);
@@ -101,16 +103,28 @@ export function parseAddedLines(diff) {
   return added;
 }
 
+function textRanges(issue) {
+  const line = issue.line === undefined ? undefined : { startLine: issue.line };
+  const primary = { component: issue.component, textRange: issue.textRange ?? line };
+  const secondary = (issue.flows ?? []).flatMap((flow) => flow.locations ?? []);
+  return [primary, ...secondary].map((location) => ({
+    path: componentPath(location.component ?? issue.component),
+    range: location.textRange,
+  }));
+}
+
 /**
- * Whether an issue sits on new code, as SonarCloud's new-code period decides it. A finding without a
- * line belongs to the whole file and counts: it is listed, never dropped.
+ * Whether an issue sits on new code: one of its locations touches an added line. Everything that
+ * cannot be placed counts, so it is listed and never dropped: a finding without a line, and a file
+ * the diff does not show (not yet tracked by git).
  */
 function onAddedLine(issue, added) {
-  const first = issue.textRange?.startLine ?? issue.line;
-  if (typeof first !== "number") return true;
-  const last = issue.textRange?.endLine ?? first;
-  const ranges = added.get(componentPath(issue.component)) ?? [];
-  return ranges.some(([start, end]) => first <= end && last >= start);
+  return textRanges(issue).some(({ path, range }) => {
+    const ranges = added.get(path);
+    if (ranges === undefined || typeof range?.startLine !== "number") return true;
+    const last = range.endLine ?? range.startLine;
+    return ranges.some(([start, end]) => range.startLine <= end && last >= start);
+  });
 }
 
 function scopedIssues(payload, { scope, changed, added }) {
@@ -227,12 +241,14 @@ function addedLines(io) {
   return (io.readAdded ?? addedSince)(since);
 }
 
+const escapeData = (value) => value.replaceAll("%", "%25");
+const escapeProperty = (value) => escapeData(value).replaceAll(":", "%3A").replaceAll(",", "%2C");
+
 /** A pull request shows these at the line, while the other jobs are still running. */
 export function annotations(findings) {
-  const escape = (value) => value.replaceAll("%", "%25").replaceAll(",", "%2C");
   return findings.map(
     (finding) =>
-      `::error file=${escape(finding.path)},line=${String(finding.line)}::${finding.rule.replaceAll("%", "%25")} ${finding.message.replaceAll("%", "%25")}`,
+      `::error file=${escapeProperty(finding.path)},line=${String(finding.line)}::${escapeData(finding.rule)} ${escapeData(finding.message)}`,
   );
 }
 
@@ -245,8 +261,16 @@ function changedScope(io) {
 
 function print(io, findings, report) {
   const log = io.log ?? writeOut;
+  if ((io.githubActions ?? process.env.GITHUB_ACTIONS) !== "true") {
+    log(report);
+    return;
+  }
+  // The report quotes the analyzer. A runner reads a line beginning with `::` as a command, so
+  // command processing is off while it is printed, under a token no finding can know.
+  const token = randomUUID();
+  log(`::stop-commands::${token}`);
   log(report);
-  if ((io.githubActions ?? process.env.GITHUB_ACTIONS) !== "true") return;
+  log(`::${token}::`);
   for (const line of annotations(findings)) log(line);
 }
 
