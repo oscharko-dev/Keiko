@@ -54,7 +54,8 @@ function nodeScripts(root, entry) {
   return scriptPaths(entry)
     .filter((path) => existsSync(join(root, path)))
     .map((path) => {
-      const source = readFileSync(join(root, path), "utf8").replaceAll(/^\s*(?:\/\/|\*).*$/gmu, "");
+      const lines = readFileSync(join(root, path), "utf8").split("\n");
+      const source = lines.filter((line) => !/^(?:\/\/|\*)/u.test(line.trimStart())).join("\n");
       return { id: path, text: source, folder: ".", file: path };
     });
 }
