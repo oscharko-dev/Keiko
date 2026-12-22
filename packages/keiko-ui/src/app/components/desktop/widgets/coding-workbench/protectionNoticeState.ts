@@ -54,7 +54,7 @@ async function look(): Promise<void> {
   } catch (error) {
     lost ||= carried;
     reportClientDiagnostic(
-      `[keiko] coding workbench protection notice ${lost ? "close" : "read"} failed`,
+      `[keiko] coding workbench protection notice ${unsaved && lost ? "close" : "read"} failed`,
       {
         kind: "other",
         errorKind: "unavailable",

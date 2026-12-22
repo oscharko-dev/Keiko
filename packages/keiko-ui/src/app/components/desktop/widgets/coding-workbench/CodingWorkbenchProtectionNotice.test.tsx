@@ -22,6 +22,8 @@ const keiko = {
   closed: false,
   start: 1,
   failing: false,
+  /** Keiko goes down while the next close arrives and is started again at once. */
+  restarting: false,
   requests: [] as string[],
   hold: undefined as Promise<void> | undefined,
   restart(): void {
@@ -36,6 +38,11 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   if (path !== PATH) throw new TypeError(`unexpected request ${path}`);
   keiko.requests.push(method);
   if (keiko.failing) throw new TypeError("offline");
+  if (method === "PUT" && keiko.restarting) {
+    keiko.restarting = false;
+    keiko.restart();
+    throw new TypeError("offline");
+  }
   // The answer is what the server knew when the request arrived, however late it is delivered.
   if (method === "PUT") keiko.closed = (JSON.parse(String(init?.body)) as { closed: true }).closed;
   const body = JSON.stringify({ closed: keiko.closed, start: `start-${String(keiko.start)}` });
@@ -78,7 +85,14 @@ async function settled(): Promise<void> {
 
 beforeEach(() => {
   freshPage();
-  Object.assign(keiko, { closed: false, start: 1, failing: false, requests: [], hold: undefined });
+  Object.assign(keiko, {
+    closed: false,
+    start: 1,
+    failing: false,
+    restarting: false,
+    requests: [],
+    hold: undefined,
+  });
   vi.stubGlobal("fetch", vi.fn(serve));
 });
 afterEach(() => {
@@ -242,6 +256,42 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     await waitFor(() => expect(keiko.closed).toBe(true));
     await settled();
     expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("drops a close that got lost while an older look was on its way", async () => {
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    let deliver = (): void => undefined;
+    keiko.hold = new Promise((resolve) => (deliver = resolve));
+    fireEvent.focus(window);
+    fireEvent.click(closeButton());
+    keiko.restarting = true;
+    keiko.hold = undefined;
+    deliver();
+    await waitFor(() =>
+      expect(reportClientDiagnostic).toHaveBeenCalledWith(
+        expect.stringContaining("close failed"),
+        expect.anything(),
+      ),
+    );
+    expect(await screen.findByTestId(NOTICE)).toBeVisible();
+    expect(keiko.requests.filter((method) => method === "PUT")).toHaveLength(1);
+  });
+
+  it("names a failed read as a read once the close was saved", async () => {
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(keiko.closed).toBe(true));
+    await settled();
+    keiko.failing = true;
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(reportClientDiagnostic).toHaveBeenCalledWith(
+        expect.stringContaining("read failed"),
+        expect.anything(),
+      ),
+    );
   });
 
   it("does not guess which start a lost close belongs to", async () => {
