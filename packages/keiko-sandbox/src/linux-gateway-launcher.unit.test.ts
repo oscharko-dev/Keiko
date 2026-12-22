@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { fstatSync, readlinkSync } from "node:fs";
+import { fstatSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { createConnection, createServer, type Server, Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +27,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
-  return { ...actual, fstatSync: fstatSyncMock };
+  return { ...actual, fstatSync: fstatSyncMock, readlinkSync: (): string => "pid:[2]" };
 });
 
 interface FakeChild {
@@ -349,11 +349,11 @@ describe("Linux gateway launcher in-process orchestration", () => {
     expect(spawnMock).not.toHaveBeenCalled();
   });
 
-  it.skipIf(process.platform !== "linux").each([
+  it.each([
     ["another namespace", "pid:[1]", "ESRCH"],
     ["another namespace", "pid:[1]", "EPERM"],
-    ["its own namespace", undefined, undefined],
-    ["an unknown namespace", "", undefined],
+    ["its own namespace", "pid:[2]", undefined],
+    ["an unknown namespace", undefined, undefined],
   ] as const)(
     "ends what the target left behind only when the host runs in %s",
     async (_name, host, code) => {
@@ -367,10 +367,7 @@ describe("Linux gateway launcher in-process orchestration", () => {
       const kill = vi.spyOn(process, "kill").mockImplementation(() => {
         throw Object.assign(new Error(code), { code });
       });
-      vi.stubEnv(
-        "KEIKO_LINUX_GATEWAY_HOST_PID_NAMESPACE",
-        host === "" ? undefined : (host ?? readlinkSync("/proc/self/ns/pid")),
-      );
+      vi.stubEnv("KEIKO_LINUX_GATEWAY_HOST_PID_NAMESPACE", host);
       try {
         const run = runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port));
         if (code === "EPERM") await expect(run).rejects.toThrow("EPERM");

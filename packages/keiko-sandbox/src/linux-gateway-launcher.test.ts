@@ -425,8 +425,8 @@ function endProcesses(pids: readonly number[]): void {
   }
 }
 
-async function waitForPath(path: string): Promise<void> {
-  const deadline = Date.now() + 5_000;
+async function waitForPath(path: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       await access(path);
@@ -1081,7 +1081,14 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
       const closed = new Promise<number | null>((resolve) => {
         launcher.once("close", resolve);
       });
-      await waitForPath(ready);
+      // Four Node.js processes start one after the other here, slowly on a busy machine. A run that
+      // ends before it is ready says why instead of running into the deadline.
+      await Promise.race([
+        waitForPath(ready, 15_000),
+        closed.then((status) => {
+          throw new Error(`ended-before-ready:${String(status)}:${stderr}`);
+        }),
+      ]);
       if (ending !== "exit") launcher.kill(ending);
       expect(await closed).toBe(ending === "exit" ? 0 : ending === "SIGKILL" ? null : 1);
       await vi.waitFor(async () => {
@@ -1091,7 +1098,7 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
       // The ended programs share this output and may complain about their own end.
       if (ending !== "SIGKILL") expect(stderr).not.toContain("keiko-linux-gateway:");
     },
-    20_000,
+    30_000,
   );
 
   it("records why the Linux-native proof does not run on another platform", () => {

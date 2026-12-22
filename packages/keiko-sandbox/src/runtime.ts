@@ -794,12 +794,8 @@ function closeNamespaceChannel(child: ChildProcess): void {
   child.disconnect();
 }
 
-function pidNamespace(): string | undefined {
-  try {
-    return readlinkSync("/proc/self/ns/pid");
-  } catch {
-    return undefined;
-  }
+function pidNamespace(): string {
+  return readlinkSync("/proc/self/ns/pid");
 }
 
 // Ends what the target left behind; Bubblewrap's reaper would otherwise wait for it. -1 reaches only
@@ -807,8 +803,7 @@ function pidNamespace(): string | undefined {
 // proven to be another namespace than the host launcher's.
 function endNamespaceProcesses(): void {
   const host = process.env[LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV];
-  const own = pidNamespace();
-  if (host === undefined || own === undefined || host === own) return;
+  if (host === undefined || host === pidNamespace()) return;
   try {
     process.kill(-1, "SIGKILL");
   } catch (error: unknown) {
@@ -961,12 +956,9 @@ function nestedLauncherStdio(preserveDiagnosticFd: boolean): StdioOptions {
 }
 
 function nestedLauncherEnvironment(preserveDiagnosticFd: boolean): NodeJS.ProcessEnv {
-  const hostPidNamespace = pidNamespace();
   const environment = {
     ...targetEnvironment(),
-    ...(hostPidNamespace === undefined
-      ? {}
-      : { [LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV]: hostPidNamespace }),
+    [LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV]: pidNamespace(),
     ...(serviceForwardingEnabled() ? { [LINUX_GATEWAY_SERVICE_ENV]: "1" } : {}),
   };
   return preserveDiagnosticFd
