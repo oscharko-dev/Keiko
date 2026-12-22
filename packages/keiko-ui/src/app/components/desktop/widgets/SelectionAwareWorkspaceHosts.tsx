@@ -2123,8 +2123,11 @@ function useFilesSelection(
   const replaced = !ownsFilesSelection(cfg, root);
   const activeFilePath = str(cfg, "activeFilePath");
   const initialDirectoryPath = str(cfg, "activeDirectoryPath");
+  // Without a root there is nothing the selection could have been replaced by.
   const discarded =
-    replaced && (activeFilePath !== undefined || initialDirectoryPath !== undefined);
+    root !== undefined &&
+    replaced &&
+    (activeFilePath !== undefined || initialDirectoryPath !== undefined);
   useEffect(() => {
     if (active && discarded)
       reportFilesScopeDecision(newClientCorrelationId(), { decision: "root-replaced" });
@@ -2151,7 +2154,12 @@ export function FilesWindowSessionHost({
   const managedAccess = managedTaskWorkspaceAccess(ctx, root, workspace);
   const manifest = workspace.manifest;
   const hasMultipleRoots = manifest !== null && manifest.roots.length > 1;
-  const selection = useFilesSelection(cfg, root, managedAccess === null && !hasMultipleRoots);
+  const selection = useFilesSelection(
+    cfg,
+    root,
+    // Until the manifest is read, a selection in another root of the project looks replaced.
+    managedAccess === null && !workspace.loading && !hasMultipleRoots,
+  );
   if (managedAccess !== null) {
     return (
       <ManagedTaskWorkspaceUnavailable

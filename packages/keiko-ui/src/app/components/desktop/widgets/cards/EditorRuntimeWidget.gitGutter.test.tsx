@@ -221,6 +221,27 @@ describe("EditorRuntimeWidget Git gutter", () => {
     expect(surface.props?.revealRequest?.id).toBe("outline:3");
   });
 
+  it("keeps the latest jump of a file after another file was shown", async () => {
+    const view = await renderEditor();
+    const props = { windowId: "git-gutter", root: "/repo", file: "src/app.ts" };
+    const line = { revealLineStart: 5, revealLineEnd: 5, revealRequestId: "search:1" };
+    const outline = {
+      id: "outline:2",
+      file: props.file,
+      range: { start: { line: 2, column: 0 }, end: { line: 2, column: 1 } },
+    };
+    view.rerender(<EditorRuntimeWidget {...props} {...line} />);
+    expect(surface.props?.revealRequest?.id).toBe("search:1");
+    const jumped = <EditorRuntimeWidget {...props} {...line} outlineRevealRequest={outline} />;
+    view.rerender(jumped);
+    expect(surface.props?.revealRequest?.id).toBe("outline:2");
+
+    view.rerender(<EditorRuntimeWidget {...props} file="src/other.ts" />);
+    await waitFor(() => expect(surface.props?.revealRequest).toBeUndefined());
+    view.rerender(jumped);
+    await waitFor(() => expect(surface.props?.revealRequest?.id).toBe("outline:2"));
+  });
+
   it("rechecks a timed-out repository status without requesting blame", async () => {
     vi.mocked(fetchGitStatus).mockResolvedValueOnce({
       ...cleanGitStatus("/repo"),

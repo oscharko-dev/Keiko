@@ -46,6 +46,7 @@ vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
 const addRoot = vi.hoisted(() => vi.fn());
 const disposeRoot = vi.hoisted(() => vi.fn());
 const manifestRef = vi.hoisted(() => ({ current: null as WorkspaceManifest | null }));
+const manifestLoadingRef = vi.hoisted(() => ({ current: false }));
 const manifestAccessRef = vi.hoisted(
   () =>
     ({
@@ -78,7 +79,7 @@ vi.mock("../hooks/useWorkspaceManifest", () => ({
   useWorkspaceManifest: (): WorkspaceManifestView => ({
     manifest: manifestRef.current,
     pathReadAuthority: manifestAccessRef.current,
-    loading: false,
+    loading: manifestLoadingRef.current,
     issue: null,
     mutating: false,
     refresh: refreshManifest,
@@ -384,6 +385,7 @@ afterEach(() => {
   editorProps.length = 0;
   editorHandlers.length = 0;
   manifestRef.current = null;
+  manifestLoadingRef.current = false;
   manifestAccessRef.current = "available";
   chatSessionState.openNewChat = defaultOpenNewChat;
   chatSessionState.activeChat = undefined;
@@ -628,6 +630,38 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
     expect(reportFilesScopeDecisionMock).toHaveBeenCalledWith(expect.any(String), {
       decision: "root-replaced",
     });
+  });
+
+  it("reports no replaced selection while there is nothing to compare it with", async () => {
+    const cfg = { resolvedRoot: "/repo", activeDirectoryPath: "docs" };
+    const rootless = render(filesHost(cfg, context()));
+    await screen.findByRole("button", { name: "go up" });
+    rootless.unmount();
+
+    manifestLoadingRef.current = true;
+    render(
+      filesHost(
+        { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" },
+        context(),
+      ),
+    );
+    await screen.findByTestId("files-without-root-bar");
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
+  });
+
+  it("does not claim another root's selection for the window's own root in a multi-root project", async () => {
+    const other = root("root-b", "/repo-b");
+    manifestRef.current = {
+      ...manifestOf("workspace-a", [REPO_A, other]),
+      focusedRootRef: other.rootRef,
+    };
+    const ctx = context();
+    render(filesHost({ root: "/repo-a" }, ctx, "/repo-a"));
+    await waitFor(() =>
+      expect(ctx.updateCfg).toHaveBeenLastCalledWith(
+        expect.objectContaining({ resolvedRoot: "/repo-b", selectionRoot: undefined }),
+      ),
+    );
   });
 
   it("renders the paired-session note instead of the raw denials while unpaired", () => {

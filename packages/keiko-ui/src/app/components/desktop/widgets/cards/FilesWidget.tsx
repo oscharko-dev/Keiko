@@ -232,7 +232,7 @@ interface GitStatusState {
 }
 
 interface GitDiffState {
-  readonly retryPath?: string | undefined;
+  readonly retry?: { readonly gitPath: string; readonly timedOut: boolean } | undefined;
   readonly path: string;
   readonly loading: boolean;
   readonly response: GitRepositoryDiffResponse | null;
@@ -278,13 +278,14 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
         return;
       }
       pending.current = null;
-      const timedOut = isGitReadTimeout(response ?? error);
+      // An unavailable answer carries an empty diff, which must not read as "nothing changed".
+      const failed = response?.available !== true;
       setDiff({
         path,
         loading: false,
-        response: timedOut ? null : response,
-        error: timedOut || response !== null ? null : errorMessage(error, t),
-        retryPath: timedOut ? gitPath : undefined,
+        response: failed ? null : response,
+        error: response === null && !isGitReadTimeout(error) ? errorMessage(error, t) : null,
+        retry: failed ? { gitPath, timedOut: isGitReadTimeout(response ?? error) } : undefined,
       });
     };
 
@@ -2502,7 +2503,7 @@ export function FilesWidget({
 
   const renderGitDiffView = (state: GitDiffState): ReactNode => {
     const diff = state.response?.diff ?? "";
-    const retryPath = state.retryPath;
+    const retry = state.retry;
     return (
       <ViewerDialog
         title={pathTail(state.path)}
@@ -2523,13 +2524,15 @@ export function FilesWidget({
             <span>{state.error}</span>
           </div>
         ) : null}
-        {retryPath === undefined ? null : (
+        {retry === undefined ? null : (
           <div className="fpv-state">
-            <output>{tGit("git.diff.timedOut")}</output>
+            {state.error === null ? (
+              <output>{tGit(retry.timedOut ? "git.diff.timedOut" : "git.diff.unavailable")}</output>
+            ) : null}
             <button
               type="button"
               className="files-retry"
-              onClick={() => openGitDiff(state.path, retryPath)}
+              onClick={() => openGitDiff(state.path, retry.gitPath)}
             >
               {t("gitDelivery.action.retry")}
             </button>

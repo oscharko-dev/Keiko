@@ -1650,31 +1650,33 @@ function editorLoadErrorMessage(
 
 type SurfaceReveal = EditorSurfaceProps["revealRequest"];
 
+interface RevealSelection {
+  readonly ids: readonly (string | undefined)[];
+  readonly selected: string | undefined;
+}
+
 // The sources retain their last requests across renders. Only a new request can take
 // the cursor from a more recent jump, regardless of which control issued that jump.
+// Each file keeps its own record, so returning to it cannot make an old request look new.
 function useLatestSurfaceReveal(
   target: string | null,
   file: string | undefined,
   line: SurfaceReveal,
   ...jumps: readonly (EditorOutlineRevealRequest | undefined)[]
 ): SurfaceReveal {
-  // Retain a slot per source so switching files cannot make an old jump look new.
   const requests = [line, ...jumps.map((jump) => (jump?.file === file ? jump : undefined))];
   const ids = requests.map((request) => request?.id);
-  const [last, setLast] = useState(() => ({
-    target,
-    ids,
-    selected: requests.find((request) => request !== undefined)?.id,
-  }));
-  const changedTarget = last.target !== target;
-  if (!changedTarget && ids.every((id, index) => id === last.ids[index])) {
-    return requests.find((request) => request?.id === last.selected);
-  }
-  const fresh = requests.find(
-    (request, index) => request !== undefined && (changedTarget || request.id !== last.ids[index]),
+  const [seen, setSeen] = useState<ReadonlyMap<string | null, RevealSelection>>(() => new Map());
+  const last = seen.get(target);
+  const selected = requests.find(
+    (request) => request !== undefined && request.id === last?.selected,
   );
-  const current = fresh ?? requests.find((request) => request?.id === last.selected);
-  setLast({ target, ids, selected: current?.id });
+  if (last !== undefined && ids.every((id, index) => id === last.ids[index])) return selected;
+  const fresh = requests.find(
+    (request, index) => request !== undefined && request.id !== last?.ids[index],
+  );
+  const current = fresh ?? selected;
+  setSeen(new Map(seen).set(target, { ids, selected: current?.id }));
   return current;
 }
 
