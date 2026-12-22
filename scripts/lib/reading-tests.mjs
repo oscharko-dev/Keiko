@@ -41,43 +41,29 @@ function boundNames(ts, clause) {
   return [...whole, ...values.map((element) => element.name.text)];
 }
 
-// `vi.mock` names a module too, and starts nothing.
-const LOADERS = new Set(["require", "importActual", "importOriginal", "getBuiltinModule"]);
+// Ways to load a module under a name of the file's own choosing. A file that has one of them and names
+// a process or socket module anywhere is left out: which call loads it is not followed.
+const BY_NAME = /\b(?:createRequire|getBuiltinModule|importActual)\b/u;
+const MOCKS = new Set(["mock", "doMock", "unmock", "doUnmock"]);
 
-const CREATE = "createRequire";
-
-/** Whether an expression is `createRequire(…)` or `module.createRequire(…)`. */
-function createsRequire(ts, expression) {
-  if (expression === undefined || !ts.isCallExpression(expression)) return false;
-  const callee = expression.expression;
-  if (ts.isPropertyAccessExpression(callee)) return callee.name.text === CREATE;
-  return ts.isIdentifier(callee) && callee.text === CREATE;
-}
-
-function loads(ts, expression, loaders) {
-  if (expression.kind === ts.SyntaxKind.ImportKeyword) return true;
-  if (ts.isIdentifier(expression)) return loaders.has(expression.text);
-  if (ts.isPropertyAccessExpression(expression)) return LOADERS.has(expression.name.text);
-  return createsRequire(ts, expression);
-}
-
-/** The names that load a module: the known ones and every `createRequire` result of the file. */
-function loaderNames(ts, file) {
-  const names = new Set(LOADERS);
-  const visit = (node) => {
-    const declares = ts.isVariableDeclaration(node) && ts.isIdentifier(node.name);
-    if (declares && createsRequire(ts, node.initializer)) names.add(node.name.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
-  return names;
-}
-
-/** The module a node imports while running, `require` and its relatives included. */
-function lateImport(ts, node, loaders) {
-  if (!ts.isCallExpression(node) || !loads(ts, node.expression, loaders)) return undefined;
+/** The module a node imports while running: `import("…")` and `require("…")`. */
+function lateImport(ts, node) {
+  if (!ts.isCallExpression(node)) return undefined;
+  const { expression } = node;
+  const imports = expression.kind === ts.SyntaxKind.ImportKeyword;
+  const requires = ts.isIdentifier(expression) && expression.text === "require";
   const [first] = node.arguments;
-  return first && ts.isStringLiteralLike(first) ? first.text : undefined;
+  return (imports || requires) && first && ts.isStringLiteralLike(first) ? first.text : undefined;
+}
+
+/** Whether a string names a process or socket module where it could be loaded, not mocked or typed. */
+function namesAModule(ts, node) {
+  if (!ts.isStringLiteralLike(node)) return false;
+  if (!SOCKETS.test(node.text) && !PROCESSES.test(node.text)) return false;
+  const { parent } = node;
+  if (ts.isImportDeclaration(parent) || ts.isLiteralTypeNode(parent)) return false;
+  const mocked = ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression);
+  return !mocked || !MOCKS.has(parent.expression.name.text);
 }
 
 /** The module handed on as a whole: `export … from` and `import x = require(…)`. */
@@ -128,11 +114,12 @@ function noteStatic(ts, node, found) {
 /** What a parsed file imports: whether it opens sockets, and the names bound from `child_process`. */
 function importsOf(ts, file) {
   const found = { sockets: false, late: false, names: new Set(), processes: false };
-  const loaders = loaderNames(ts, file);
+  const byName = BY_NAME.test(file.text);
   const visit = (node) => {
-    const late = lateImport(ts, node, loaders) ?? passedOn(ts, node);
+    const late = lateImport(ts, node) ?? passedOn(ts, node);
     if (late !== undefined && SOCKETS.test(late)) found.sockets = true;
     if (late !== undefined && PROCESSES.test(late)) found.late = true;
+    if (byName && namesAModule(ts, node)) found.late = true;
     noteStatic(ts, node, found);
     ts.forEachChild(node, visit);
   };

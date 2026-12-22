@@ -1,3 +1,4 @@
+// quick-check: guard
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,6 +62,9 @@ describe("which tests only read the repository", () => {
     'process.getBuiltinModule("node:child_process").spawn("sh");',
     'const load = createRequire(import.meta.url);\nload("node:child_process").spawn("sh");',
     'module.createRequire(import.meta.url)("node:child_process").spawn("sh");',
+    'const load = createRequire(u) as NodeJS.Require;\nload("node:child_process");',
+    'import { createRequire as make } from "node:module";\nmake(u)("child_process");',
+    'let load;\nload = createRequire(u);\nload("node:net");',
   ])("not one that takes the module another way: %s", (source) => {
     expect(reads(source)).toBe(false);
   });
