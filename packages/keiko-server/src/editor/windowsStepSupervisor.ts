@@ -46,7 +46,10 @@ import {
   type ResolvedPortableOpenCodeRuntime,
 } from "../coding-runtime/productionOpenCodeBackend.js";
 import { NATIVE_HOME_DENIED_LOCATIONS } from "@oscharko-dev/keiko-sandbox";
-import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
+import {
+  STEP_SUPERVISOR_WAITING,
+  WindowsStepUnavailableError,
+} from "@oscharko-dev/keiko-tools/internal/exec";
 import { CommandDeniedError } from "@oscharko-dev/keiko-security";
 import { isCredentialNamedSegment } from "@oscharko-dev/keiko-workspace";
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "@oscharko-dev/keiko-verification";
@@ -621,6 +624,12 @@ function verifiedCopyRefusal(
           : "Windows could not prepare the step supervisor copy.",
     }),
   );
+  // Not a refusal: another attempt can get the answer, so this never selects a run without it.
+  if (unavailable === "probe-waiting")
+    return new CommandDeniedError(
+      ISOLATION_UNAVAILABLE_DENIAL_PREFIX + STEP_SUPERVISOR_WAITING,
+      "keiko-runtime-supervisor.exe",
+    );
   if (unavailable !== undefined)
     return new WindowsStepUnavailableError("keiko-runtime-supervisor.exe", unavailable);
   return new CommandDeniedError(

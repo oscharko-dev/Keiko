@@ -396,6 +396,8 @@ function useRuntimeRefresh(
   dispatch: RuntimeDispatch,
 ): () => Promise<void> {
   const workbenchSlot = useWorkbenchSlot();
+  // The server has to hear once that the Workbench was opened: a read that failed did not tell it.
+  const openedRef = useRef(false);
   return useCallback(async (): Promise<void> => {
     const sequence = (sequenceRef.current += 1);
     const mode = stateRef.current.requestedMode;
@@ -404,8 +406,9 @@ function useRuntimeRefresh(
       const readiness = await getCodingWorkbenchRuntimeReadiness(
         mode,
         workbenchSlot,
-        sequence === 1,
+        !openedRef.current,
       );
+      openedRef.current = true;
       if (sequenceRef.current === sequence) dispatch({ kind: "runtime-set", readiness });
     } catch (error) {
       if (sequenceRef.current !== sequence) return;

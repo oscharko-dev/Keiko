@@ -225,6 +225,28 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
       "Malformed rich helper frames become the closed protocol-invalid result and transient bytes are wiped. The governed read owner persists the failed coding-runtime.workspace-read line with its purpose and path hash, never response content.",
     "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:SecureWorkspaceTextReadPortImpl.nativeRun":
       "The private one-shot process failure becomes the existing closed processRunFailure result. The guarded native primitive owner in codingToolReadEditPorts records that actual refusal on coding-runtime.workspace-read; the new path has no model-facing or native-host ingress.",
+    "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:SecureWorkspaceTextReadPortImpl.nativeContainedRead":
+      "A contained read that throws becomes the closed descriptorFailure result (too-large, unstable or denied). recordContainedRead writes the refusal on the coding-runtime.workspace-read line in the same call, and the governed read owner returns the closed reason; nothing is read past the refusal (#4931).",
+    "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:SecureWorkspaceTextReadPortImpl.readWithHelper":
+      "A helper process failure is passed unchanged to readAfterLoss: a proven non-start selects the contained read, which recordContainedRead writes with its closed cause, and every other error becomes the closed processRunFailure result that the governed read owner persists on coding-runtime.workspace-read (#4931).",
+    "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:readerStartRefusal":
+      "A start check that failed proves no application control, so the read stays closed as probe-failed. windowsProgramProbe records the failure itself with its closed error code on the coding-runtime.windows-program-probe line (#4931).",
+    "packages/keiko-server/src/editor/windowsStepNode.ts:stepNodeStartReason":
+      "A start check that failed becomes the closed start reason probe-failed, which the step-node copy line persists; windowsProgramProbe records the failure itself with its closed error code. It never selects a run without the protection (#4931).",
+    "packages/keiko-server/src/store/patchCleanup.ts:windowsJournal":
+      "The publication error leaves the transaction as a value, so that the cleanup receipt commits, and is thrown unchanged right after it. Nothing is discarded (#4931).",
+    "packages/keiko-tools/src/patch.ts:confirmedVacancy":
+      "A predicate about one path: only ENOENT proves that nothing was written there. Every other error answers no, which reports the edit as incomplete instead of not written; the original write error is what the caller throws (#4931).",
+    "packages/keiko-tools/src/patch.ts:commit":
+      "A restoration that throws makes the closed outcome incomplete. PatchApplyError carries it as rollbackIncomplete with the original error as its cause, and the onRollback port tells the caller, whose failure path records the edit as EDIT_ROLLBACK_INCOMPLETE (#4931).",
+    "packages/keiko-tools/src/patch.ts:cleanupWarning":
+      "The edit is already durable. The failure goes to the onCleanup port with its error; if that observer throws as well, the result says so (cleanup.reportFailed) instead of turning a completed edit into a failed one (#4931).",
+    "packages/keiko-tools/src/patch.ts:preservePublicationFailure":
+      "The write or its rollback failed first and is rethrown unchanged. The later cleanup failure goes to the onCleanup port with its error; a throwing observer cannot replace the first failure (#4931).",
+    "packages/keiko-tools/src/patch.ts:publishWindowsPatch":
+      "Every path keeps the caught error: it goes to the onCleanup port of an already published edit, is rethrown, or becomes the cause of the PatchApplyError or cancellation that notifyRollback throws (#4931).",
+    "packages/keiko-tools/src/writer.ts:targetSharingRefusal":
+      "A second look at a refused rename only picks which of two errors the caller throws: the sharing refusal of the original's own name, or the first error unchanged. Both reach the edit's failure path (#4931).",
     "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:decodeNativeHelperResponse":
       "Pure KSS3 frame validation becomes protocol-invalid, and response bytes are wiped. The guarded native primitive owner records the closed refusal on the existing coding-runtime.workspace-read line before returning it.",
     "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:nativeListResult":

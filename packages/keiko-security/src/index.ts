@@ -254,6 +254,7 @@ export {
   windowsModuleImport,
   windowsProgramDidNotRun,
   windowsHostNeverAnswered,
+  windowsHostStillStarting,
   WindowsProgramHostStartError,
   WindowsProgramNotRunError,
   WindowsProgramWorkTimeoutError,

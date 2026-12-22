@@ -200,6 +200,8 @@ export class WindowsProcessTable {
   private broken = false;
   /** This side ended the reader first: its end then says nothing about the program. */
   private interrupted = false;
+  /** It wrote to its error output. Our own program does that only when it fails. */
+  private complained = false;
   /** It wrote something that is not our own reply, and this side ended it for that. */
   private foreign = false;
   private boot: string | undefined;
@@ -319,8 +321,12 @@ export class WindowsProcessTable {
       // Node closes our end when the program has ended; only a close before that is a broken pipe.
       if (!child.stdin.writableFinished && !exited) fail();
     });
-    // PowerShell itself reports a failure there; it ran and could not answer.
-    child.stderr.on("data", fail);
+    // Beside a reply of our own program it is a failure. Alone it proves nothing about who wrote it: a
+    // program in PowerShell's place may write there too, so its end decides, as for any other output.
+    child.stderr.on("data", () => {
+      this.complained = true;
+      if (this.identified) fail();
+    });
     child.stdout.on("data", (chunk: Buffer) => {
       this.receive(chunk);
     });
@@ -343,7 +349,8 @@ export class WindowsProcessTable {
   // control does that when it starts a message program in PowerShell's place.
   private concludeUnidentified(code: number | null): void {
     if (this.identified || this.broken || this.interrupted) return;
-    // Ended by a signal that was not ours: that says nothing about the next start.
+    // Ended by a signal that was not ours: that says nothing about the next start. (On Windows an end
+    // from outside is an exit code like any other and counts as no answer.)
     if (code === null && !this.foreign) return;
     this.denied = true;
     this.machine?.endedWithoutAnswer();
@@ -371,6 +378,10 @@ export class WindowsProcessTable {
     if (this.identified || !OWN_REPLY.test(frame.toString("latin1", 0, 9))) return;
     this.identified = true;
     this.machine?.answered();
+    if (this.complained) {
+      this.broken = true;
+      this.interrupt();
+    }
   }
 
   private closed(code: number | null, drained: boolean): void {

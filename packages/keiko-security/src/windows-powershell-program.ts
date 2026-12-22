@@ -382,6 +382,18 @@ export function windowsHostNeverAnswered(error: unknown): boolean {
 }
 
 /**
+ * Whether the missing answer is only a slow one: PowerShell was still silent at the limit, or an earlier
+ * one is being waited for. A later check may get the answer.
+ */
+export function windowsHostStillStarting(error: unknown): boolean {
+  return causeChain(error).some(
+    (at) =>
+      (at instanceof WindowsProgramHostStartError && !at.hostAnswered) ||
+      (at instanceof WindowsProgramNotRunError && at.code === "not-answered-yet"),
+  );
+}
+
+/**
  * Whether `error`, or an error it was made from, says that Windows PowerShell never ran the question:
  * it, or another Windows program the check needs, is missing, or it was refused or did not come up in
  * time. Every other error means that it ran, and then
@@ -706,6 +718,7 @@ export function watchSilentWindowsPowerShell(
   executable: string,
   program: WindowsProgramName,
   sink?: SecurityLogSink,
+  host: WindowsPowerShellHost = windowsPowerShellHost(executable),
 ): void {
   const startedAt = performance.now();
   const unavailable = (failure: Error, exitCode?: number): void => {
@@ -726,7 +739,7 @@ export function watchSilentWindowsPowerShell(
       return undefined;
     }
   };
-  windowsPowerShellHost(executable).watch(start, (outcome) => {
+  host.watch(start, (outcome) => {
     if (outcome.kind === "answered") {
       const durationMs = Math.round(performance.now() - startedAt);
       emitProgramRun(sink, program, "answered-late", durationMs, "unknown");

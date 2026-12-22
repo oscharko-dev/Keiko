@@ -611,6 +611,17 @@ describe("useCodingWorkbenchRuntimeResources runtime and run refresh", () => {
     ).toEqual([true, false]);
   });
 
+  it("says that the Workbench was opened until one readiness read has reached the server", async () => {
+    vi.mocked(getCodingWorkbenchRuntimeReadiness).mockRejectedValueOnce(UNAVAILABLE_ERROR);
+    const { resources } = renderResources(runtimeState());
+    await act(() => resources.refreshRuntime());
+    await act(() => resources.refreshRuntime());
+    await act(() => resources.refreshRuntime());
+    expect(
+      vi.mocked(getCodingWorkbenchRuntimeReadiness).mock.calls.map(([, , opened]) => opened),
+    ).toEqual([true, true, false]);
+  });
+
   // #3632: calls during an in-flight read coalesce into ONE follow-up read after it (never one read
   // per call, never overlapping reads), so an event that arrived mid-read is not lost.
   it("coalesces concurrent run refreshes into one follow-up read and maps a status failure", async () => {

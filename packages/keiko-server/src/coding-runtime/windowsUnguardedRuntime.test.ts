@@ -3161,20 +3161,57 @@ describe("the production Windows process table", () => {
       }
     });
 
-    it.each(["its own error text", "an outside signal"])(
-      "learns nothing from a reader that ends with %s",
-      async (how) => {
+    it("learns nothing from a reader that an outside signal ends", async () => {
+      const reader = new ProcessTableChild(() => {
+        reader.stderr.end();
+        reader.stdout.once("end", () => reader.emit("close", null));
+        reader.stdout.end();
+      }, null);
+      createProcess.mockReturnValue(reader);
+      const host = windowsUnguardedProcessHost();
+      await expect(host.listProcesses()).resolves.toBeUndefined();
+      expect(host.onlyProcessTablePolicyRefusals?.()).toBe(false);
+      expect(windowsPowerShellHost(resolveWindowsPowerShellExecutable()).refusal).toBeUndefined();
+    });
+
+    // A program in PowerShell's place may write its message to either output.
+    it("settles a run whose reader only writes an error and ends, and starts no second one", async () => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
+      try {
         const reader = new ProcessTableChild(() => {
-          if (how === "its own error text") reader.stderr.write("Get-WmiObject : Quota violation");
+          reader.stderr.write("This program was blocked.");
           reader.stderr.end();
-          reader.stdout.once("end", () => reader.emit("close", null));
+          reader.stdout.once("end", () => reader.emit("close", 1));
           reader.stdout.end();
         }, null);
         createProcess.mockReturnValue(reader);
+        const { setup, tree } = await start();
+        await vi.advanceTimersByTimeAsync(45_000);
+        expect(createProcess).toHaveBeenCalledTimes(1);
+        const ended = setup.supervisor.reconcile(tree);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect((await ended).status).toBe("root-exited");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(["before", "after"])(
+      "trusts no process list whose reader writes an error %s it",
+      async (when) => {
+        const reader = new ProcessTableChild((n) => {
+          if (when === "before") reader.stderr.write("Get-WmiObject : Quota violation");
+          setImmediate(() => {
+            reader.stdout.write(reader.frame(n));
+            if (when === "after") reader.stderr.write("Get-WmiObject : Quota violation");
+          });
+        }, null);
+        createProcess.mockReturnValue(reader);
         const host = windowsUnguardedProcessHost();
-        await expect(host.listProcesses()).resolves.toBeUndefined();
+        await expect(host.listProcesses(true)).resolves.toBeUndefined();
         expect(host.onlyProcessTablePolicyRefusals?.()).toBe(false);
-        expect(windowsPowerShellHost(resolveWindowsPowerShellExecutable()).refusal).toBeUndefined();
       },
     );
 
@@ -3718,12 +3755,11 @@ describe("the production Windows process table", () => {
     expect(child.kill).toHaveBeenCalledOnce();
   });
 
-  it.each(["error", "stdin", "stdout", "stderr", "diagnostic", "oversize"] as const)(
+  it.each(["error", "stdin", "stdout", "stderr", "oversize"] as const)(
     "stops the reader on %s and never uses a stale snapshot",
     async (failure) => {
       const child = new ProcessTableChild(() => {
         if (failure === "oversize") child.stdout.write(Buffer.alloc(16 * 1024 * 1024 + 1));
-        else if (failure === "diagnostic") child.stderr.write("diagnostic");
         else if (failure === "error") child.emit("error", new Error("failed"));
         else child[failure].emit("error", new Error("pipe"));
       });
@@ -3741,7 +3777,7 @@ describe("the production Windows process table", () => {
     async (failure) => {
       const record = vi.fn();
       const child = new ProcessTableChild(() => {
-        child.stderr.write("diagnostic");
+        child.stderr.emit("error", new Error("pipe"));
       }, null);
       child.kill.mockImplementation(() => {
         const error = new TypeError("private-reader-body");

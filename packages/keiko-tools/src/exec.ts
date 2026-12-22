@@ -99,6 +99,7 @@ import {
 
 export {
   closedWindowsStepIssue,
+  STEP_SUPERVISOR_WAITING,
   windowsStepRefusal,
   windowsToolchainNotice,
   withoutToolchainNotice,

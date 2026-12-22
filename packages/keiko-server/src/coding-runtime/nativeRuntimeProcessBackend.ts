@@ -941,7 +941,10 @@ async function prepareWindowsSupervisor(
   options: ValidatedBackendOptions,
   signal: AbortSignal,
   correlationId: string,
-): Promise<{ copy: VerifiedHelperExecutionCopy | undefined } | { unavailable: HelperUnavailable }> {
+): Promise<
+  | { copy: VerifiedHelperExecutionCopy | undefined }
+  | { unavailable: HelperUnavailable | "probe-waiting" }
+> {
   signal.throwIfAborted();
   const { helperPath, expectedHelperSha256, windowsSupervisorUnavailable } = options;
   if (windowsSupervisorUnavailable) return { unavailable: windowsSupervisorUnavailable };

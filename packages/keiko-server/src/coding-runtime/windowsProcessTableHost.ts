@@ -16,6 +16,8 @@ import { HelperNotCreated } from "./nativeChildCreation.js";
  */
 export class ProcessTableHost {
   private executable: string | undefined;
+  /** Looked up once per reader: the look-up reads the file, which must not fail in an event handler. */
+  private machine: WindowsPowerShellHost | undefined;
   private reported: string | undefined;
   private endedUnidentified = false;
   private readonly sink: SecurityLogSink | undefined;
@@ -24,14 +26,11 @@ export class ProcessTableHost {
     this.sink = sink;
   }
 
-  private get machine(): WindowsPowerShellHost | undefined {
-    return this.executable === undefined ? undefined : windowsPowerShellHost(this.executable);
-  }
-
   /** Before each start of a reader: throws where Keiko starts no further PowerShell for now. */
   public admit(executable: string): void {
     this.executable = executable;
-    const { refusal } = windowsPowerShellHost(executable);
+    this.machine = windowsPowerShellHost(executable);
+    const { refusal } = this.machine;
     if (refusal === undefined) return;
     const failure = new WindowsProgramNotRunError(refusal);
     // A waiting run asks again on every poll; one line per reason is enough.
@@ -63,8 +62,8 @@ export class ProcessTableHost {
   /** Silence at the reader's limit is no verdict: a slow machine looks the same. */
   public stayedSilent(): void {
     this.report(new WindowsProgramHostStartError());
-    if (this.executable !== undefined) {
-      watchSilentWindowsPowerShell(this.executable, "process-table", this.sink);
+    if (this.executable !== undefined && this.machine !== undefined) {
+      watchSilentWindowsPowerShell(this.executable, "process-table", this.sink, this.machine);
     }
   }
 

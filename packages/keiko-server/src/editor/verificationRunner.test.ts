@@ -1578,6 +1578,61 @@ describe("targeted Workbench tests on the Windows host", () => {
     expect(check()).toEqual({ trusted: true, basis: "worktree-human-grant" });
   });
 
+  // The run's own manifest admission covers a protected check only. Without the protection the
+  // person is asked, in every mode.
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "asks before an unprotected check of a manifest the run changed itself (%s)",
+    async (autonomyMode) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const worktree = join(workspaceRoot, "worktree");
+      mkdirSync(join(worktree, "src"), { recursive: true });
+      writeFileSync(
+        join(worktree, "package.json"),
+        PACKAGE_JSON.replace('"typecheck"', '"typecheck-renamed"'),
+      );
+      writeFileSync(join(worktree, "src", "a.test.ts"), "test('x', () => {});\n");
+      let granted = false;
+      const admitted: (boolean | undefined)[] = [];
+      const manager = makeManager({
+        resolveWorkspaceRootAccess: (root) =>
+          root === worktree
+            ? {
+                kind: "managed-task",
+                canonicalRoot: root,
+                repositoryRoot: workspaceRoot,
+                fs: nodeWorkspaceFs,
+              }
+            : { kind: "ordinary", canonicalRoot: root, fs: nodeWorkspaceFs },
+        isWorkspaceTrustedForPackageScripts: () => true,
+        isWorktreeManifestRunAdmitted: () => true,
+        isWorktreeTrustedByHumanGrant: () => granted,
+        execute: (args) => {
+          admitted.push(args.windowsWorkbenchHost?.());
+          return Promise.resolve({
+            report: report(["targeted-test"]),
+            probe: DEFAULT_EXECUTION.probe,
+          });
+        },
+      });
+      const check = (): ReturnType<typeof manager.runToReport> =>
+        manager.runToReport(
+          target({ projectId: worktree, autonomyMode }),
+          new AbortController().signal,
+        );
+      try {
+        await expect(check()).rejects.toMatchObject({
+          trustRefusal: "worktree-manifest-drift",
+          trustScope: "host",
+        });
+        granted = true;
+        await check();
+        expect(admitted).toEqual([false, true]);
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
+
   it.each(["win32", "darwin", "linux"] as const)(
     "leaves an isolated targeted test on %s independent of script trust",
     async (os) => {

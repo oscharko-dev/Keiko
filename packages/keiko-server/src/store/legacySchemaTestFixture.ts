@@ -41,6 +41,7 @@ const ROLLBACKS: readonly VersionRollback[] = [
     version: 112,
     sql: `DROP TRIGGER coding_windows_pending_recovery;
           DROP TABLE coding_windows_runtime_recovery;
+          DROP TABLE coding_patch_cleanup_intents;
           ALTER TABLE coding_runtime_snapshots DROP COLUMN rollback_incomplete;
           ALTER TABLE coding_patch_cleanup RENAME COLUMN cleanup_id TO token;`,
   },

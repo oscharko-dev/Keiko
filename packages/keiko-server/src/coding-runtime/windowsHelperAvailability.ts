@@ -1,4 +1,5 @@
 import {
+  windowsHostStillStarting,
   windowsProgramDidNotRun,
   WindowsSystemBinaryMissingError,
 } from "@oscharko-dev/keiko-security";
@@ -23,8 +24,13 @@ export function unavailableHelperReason(error: unknown): HelperUnavailable | und
 }
 
 /** Only preparing an optional, pinned helper may use this result. An absent
- * prerequisite never grants permission to use an unverified copy. */
-export function unavailableHelperPreparation(error: unknown): HelperUnavailable | undefined {
+ * prerequisite never grants permission to use an unverified copy. A check that only needed too long
+ * refused nothing: it reads like a start check that is still waiting. Neither does a host without free
+ * resources: that fails the preparation, and the person can start again. */
+export function unavailableHelperPreparation(
+  error: unknown,
+): HelperUnavailable | "probe-waiting" | undefined {
+  if (windowsHostStillStarting(error)) return "probe-waiting";
   if (
     (error instanceof WindowsSystemBinaryMissingError &&
       error.inspectionResourceCode === undefined) ||

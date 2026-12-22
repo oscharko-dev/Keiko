@@ -80,6 +80,10 @@ export const STEP_UNAVAILABLE = {
   "spawn-refused": "Windows could not start the step supervisor",
 } as const;
 
+/** The check of the supervisor's copy got no answer in time: nothing was refused and nothing ran. */
+export const STEP_SUPERVISOR_WAITING =
+  "Windows is still checking the step supervisor; run the check again";
+
 export const STEP_PROTECTION = {
   absolute: "step read root is not absolute",
   drive: "step read root is not a drive path",
@@ -677,6 +681,7 @@ export function windowsStepRefusal(code: number): string {
 const STEP_WORDS: ReadonlySet<string> = new Set([
   ...Object.values(STEP_PROTECTION),
   ...Object.values(STEP_UNAVAILABLE),
+  STEP_SUPERVISOR_WAITING,
   ...Array.from(WINDOWS_STEP_REFUSALS.keys(), windowsStepRefusal),
 ]);
 

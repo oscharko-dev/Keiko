@@ -128,6 +128,7 @@ function startProbe(
     },
     (error: unknown) => {
       forget();
+      recordProbeFailure(probe, error);
       reject(error);
     },
   );
@@ -165,6 +166,13 @@ function recordProbe(probe: Pick<WindowsProbe, "correlationId">, code: string): 
     code,
     diagnosticOutcome: "routine",
   });
+}
+
+// The callers go on with a closed `probe-failed`; the cause stays here.
+function recordProbeFailure(probe: WindowsProbe, error: unknown): void {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  const cause = typeof code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/u.test(code) ? `_${code}` : "";
+  recordProbe(probe, `FAILED${cause}`);
 }
 
 async function probeProgramOnce(
