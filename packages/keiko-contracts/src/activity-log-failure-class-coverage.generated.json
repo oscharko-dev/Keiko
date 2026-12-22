@@ -55158,6 +55158,12 @@
               "required": true
             },
             {
+              "name": "rootOnlyReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "trackedDescendantCount",
               "type": "integer",
               "dataClass": "count",

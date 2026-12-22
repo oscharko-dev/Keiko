@@ -1594,6 +1594,7 @@ describe("the unguarded tree's root exit", () => {
         expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", event.line),
       ).toMatchObject({
         outcome: "root-only",
+        rootOnlyReason: first === "denied" ? "table-denied" : "early-exit",
         correlationId: runId,
         trackedDescendantCount: 0,
         killedDescendantCount: 0,
@@ -1614,7 +1615,9 @@ describe("the unguarded tree's root exit", () => {
       });
       const setup = windowsSetup("spawn-refused", {
         ...os.host,
-        listProcesses: vi.fn(() => os.host.listProcesses()).mockImplementationOnce(() => first.promise),
+        listProcesses: vi
+          .fn(() => os.host.listProcesses())
+          .mockImplementationOnce(() => first.promise),
       });
       const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
       if (!launched?.ok) throw new Error("expected fallback");
@@ -1859,7 +1862,11 @@ describe("the production Windows process table", () => {
     const event = proofOf(setup, "runtime.process-guard.unguarded-reap");
     expect(
       expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", event.line),
-    ).toMatchObject({ outcome: "root-only", trackedDescendantCount: 0 });
+    ).toMatchObject({
+      outcome: "root-only",
+      rootOnlyReason: "table-denied",
+      trackedDescendantCount: 0,
+    });
   });
 
   it("normalizes offset and leap-day timestamps without merging adjacent microseconds", async () => {

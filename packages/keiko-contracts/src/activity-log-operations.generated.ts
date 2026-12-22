@@ -52639,6 +52639,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["proven", "root-only", "unproven"],
       },
+      rootOnlyReason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["early-exit", "table-denied"],
+      },
       trackedDescendantCount: {
         type: "integer",
         dataClass: "count",

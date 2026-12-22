@@ -378,17 +378,19 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   private recordObservation(proven: boolean, confirmedExit: boolean, killed: number): void {
     // A real child exit without a live root identity never proves a complete tree exit.
+    const denied = this.processTableDenied();
     this.rootOnly =
       !proven &&
       confirmedExit &&
       this.rootExit !== undefined &&
-      (this.processTableDenied() || this.unobservedRoot === "absent");
+      (denied || this.unobservedRoot === "absent");
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
         { level: proven || this.rootOnly ? "info" : "warn", correlationId: this.launch.runId },
         {
           outcome: proven ? "proven" : this.rootOnly ? "root-only" : "unproven",
+          ...rootExitEvidence(this.rootOnly, denied),
           trackedDescendantCount: this.descendants.size,
           killedDescendantCount: killed,
         },
@@ -677,4 +679,10 @@ function runForOutput(file: string, args: readonly string[]): Promise<string | u
       },
     );
   });
+}
+
+function rootExitEvidence(rootOnly: boolean, denied: boolean): {
+  readonly rootOnlyReason?: "table-denied" | "early-exit";
+} {
+  return rootOnly ? { rootOnlyReason: denied ? "table-denied" : "early-exit" } : {};
 }

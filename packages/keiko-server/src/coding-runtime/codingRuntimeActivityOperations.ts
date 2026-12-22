@@ -632,6 +632,12 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
       required: true,
       values: ["proven", "root-only", "unproven"],
     },
+    rootOnlyReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["early-exit", "table-denied"],
+    },
     trackedDescendantCount: { type: "integer", dataClass: "count", required: true },
     killedDescendantCount: { type: "integer", dataClass: "count", required: true },
   },

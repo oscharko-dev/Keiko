@@ -1218,7 +1218,7 @@ including when its previous Workbench falls above the current configured limit. 
 `runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
 when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
-`blockedBy` (`run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
+`blockedBy` (`run-starting`, `run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
 the slot. A removal refused by a pending admission or a ledger run writes the same line under the
 removal request's correlation id beside `project.removal` with `refused-run-active` (#4667).
 The run id and closed cause are available when the blocking run's Workbench is retired.
@@ -1674,8 +1674,9 @@ the native images actually verified.
 were tracked and how many successfully signalled descendants disappeared from the final table.
 A final list still containing the original root or any observed descendant leaves the outcome
 unproven. The informational `root-only` outcome confirms the plain Windows child exited.
-Either policy denied every reader launch or WMI query, or the child exited before identification
-and every snapshot omitted both its PID and any possible child. The state of unobserved
+The field `rootOnlyReason` distinguishes `table-denied`, when policy denied every reader launch
+or WMI query, from `early-exit`, when the child exited before identification and every snapshot
+omitted both its PID and any possible child. The state of unobserved
 descendants is unknown.
 Only `proven` confirms complete cleanup of the observed tree.
 

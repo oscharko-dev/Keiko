@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3e0faf5850076ebd238d4cc8d6a22604e6cfe03089aed26e68aa04cd6691904b",
+    "catalogDigest": "7b553f34971b3e398899b25561e342542bf9975be1a6b21b060bd91012217386",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -54242,7 +54242,7 @@
         "failureClasses": ["runtime-confinement"],
         "proofIds": ["runtime.confinement.job-reconciled.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:647",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:653",
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:672"
         ]
@@ -54647,6 +54647,12 @@
             "required": true,
             "values": ["proven", "root-only", "unproven"]
           },
+          "rootOnlyReason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["early-exit", "table-denied"]
+          },
           "trackedDescendantCount": {
             "type": "integer",
             "dataClass": "count",
@@ -54665,7 +54671,7 @@
         "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:621",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:387"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:388"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -134294,6 +134300,12 @@
                   "required": true
                 },
                 {
+                  "name": "rootOnlyReason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "trackedDescendantCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -151464,7 +151476,7 @@
     {
       "op": "runtime.confinement.job-reconciled",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:650",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:656",
       "package": "keiko-server"
     },
     {
