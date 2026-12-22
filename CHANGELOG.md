@@ -25,9 +25,9 @@ described in the [release policy](docs/release/release-policy.md).
 - The Coding Workbench has a new frame: Changes, History and New task are in the header, the
   conversation gets most of the height, and questions, status and the input stay at the bottom.
   #4876 #4923
-- When a Coding Workbench run has finished, a summary shows how many files and lines changed, how
-  the checks ended and how long it took. If files changed, you can review them or prepare a commit
-  from there. #4876 #4923
+- When a Coding Workbench run has finished, a summary shows how the checks ended and how long it
+  took. If files changed, you can review them or prepare a commit from there. On macOS the summary
+  also shows how many files and lines changed. #4876 #4923
 - You can search the loaded messages of a Coding Workbench conversation, see all keyboard shortcuts
   in one list, and stop a run with Escape; Keiko asks first when the run could be changing files.
   #4876 #4923
@@ -93,6 +93,8 @@ described in the [release policy](docs/release/release-policy.md).
   stop a run during that time, you may have to confirm its recovery before the next message. #4931
 - On Windows, a project check that needs Java or Maven can fail when their folder cannot be opened
   for the sandbox, for example because an administrator installed them in a protected place. #4931
+- On Windows and Linux, the Coding Workbench cannot undo a turn yet, and the summary after a run
+  does not show how many files and lines changed. Changes lists the changed files. #4931
 - Project checks exist for JavaScript and Maven projects. Keiko installs missing packages only with
   npm; Yarn, pnpm and Maven projects need theirs on the computer already. Python and Gradle projects
   have no check yet. #4931
