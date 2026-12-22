@@ -557,6 +557,9 @@ describe("CI test/gate wiring guard", () => {
     expect(typecheckOf("portable-secure-read").map((step) => step.if)).toEqual([
       "matrix.platform_target == 'macos-arm64'",
     ]);
+    const secureRead = parse(ci).jobs["portable-secure-read"];
+    expect(secureRead["continue-on-error"]).toBeUndefined();
+    for (const step of secureRead.steps) expect(step["continue-on-error"]).toBeUndefined();
     expect(crossPlatform).toContain("- name: Build");
     expect(crossPlatform).toContain("Installable-package smoke with native optional dependencies");
     expect(crossPlatform).toContain("Verify productive native sources on macOS");
