@@ -34,6 +34,8 @@ async function settle(): Promise<void> {
   const sameStart = programStart !== undefined && programStart === seen.start;
   if (unsaved && (!lost || sameStart)) {
     programStart = seen.start;
+    // Known only once the server answers: until then it may have got lost on its way.
+    lost = true;
     if (!seen.closed) await closeProtectionNotice();
     unsaved = false;
     return;
@@ -45,12 +47,14 @@ async function settle(): Promise<void> {
 }
 
 async function look(): Promise<void> {
+  // A look that began before the click says nothing about the close.
+  const carried = unsaved;
   try {
     await settle();
   } catch (error) {
-    lost = unsaved;
+    lost ||= carried;
     reportClientDiagnostic(
-      `[keiko] coding workbench protection notice ${unsaved ? "close" : "read"} failed`,
+      `[keiko] coding workbench protection notice ${lost ? "close" : "read"} failed`,
       {
         kind: "other",
         errorKind: "unavailable",

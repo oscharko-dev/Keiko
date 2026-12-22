@@ -1397,7 +1397,7 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
     "workspace-read-denied":
       "This path is outside what the run may read. Do not retry it or route around the denial.",
     [WORKSPACE_READ_CLEANUP_PENDING]:
-      "Keiko left the file unchanged while it checks a temporary file from an earlier edit. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to move that file out of the folder and not to delete it, because it can hold an earlier version of their file.",
+      "Keiko left the file unchanged while it checks a temporary file from an earlier edit. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to save a copy of that file elsewhere and then delete it in its folder; moving it does not help.",
   },
   // #4130 lab: a refused discovery reached the model as a bare code, and it retried the same call.
   discover: {
@@ -2135,7 +2135,7 @@ function editAdvice(
     return {
       origin: "keiko-refused",
       guidance:
-        "Keiko kept the files as they were. A temporary file from an earlier edit still needs cleanup. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to move that file out of the folder and not to delete it, because it can hold an earlier version of their file.",
+        "Keiko kept the files as they were. A temporary file from an earlier edit still needs cleanup. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to save a copy of that file elsewhere and then delete it in its folder; moving it does not help.",
     };
   }
   if (cause.readReason !== undefined) return EDIT_READ_ADVICE[cause.readReason];

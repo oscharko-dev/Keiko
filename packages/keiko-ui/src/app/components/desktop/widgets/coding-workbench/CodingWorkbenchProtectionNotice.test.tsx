@@ -224,6 +224,26 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     expect(screen.queryByTestId(NOTICE)).toBeNull();
   });
 
+  it("sends a close made while an older look was failing", async () => {
+    keiko.failing = true;
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    let fail = (_: Error): void => undefined;
+    const real = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((_, reject) => (fail = reject))),
+    );
+    fireEvent.focus(window);
+    fireEvent.click(closeButton());
+    vi.stubGlobal("fetch", real);
+    keiko.failing = false;
+    fail(new TypeError("offline"));
+    await waitFor(() => expect(keiko.closed).toBe(true));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
   it("does not guess which start a lost close belongs to", async () => {
     keiko.failing = true;
     render(status(WINDOWS));

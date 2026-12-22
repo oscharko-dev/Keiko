@@ -1881,7 +1881,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.leftover.inProject":
     "Eine frühere Änderung hat die temporäre Datei {name} in diesem Projekt hinterlassen, und Keiko kann sie noch nicht entfernen.",
   "codingWorkbench.activity.leftover.next":
-    "Schließe andere Programme, die ihren Ordner verwenden, und bitte Keiko dann um einen neuen Versuch. Kommt die Meldung wieder, verschiebe die temporäre Datei aus diesem Ordner. Lösche sie nicht, denn sie kann eine frühere Fassung deiner Datei enthalten.",
+    "Schließe andere Programme, die ihren Ordner verwenden, und bitte Keiko dann um einen neuen Versuch. Kommt die Meldung wieder, speichere eine Kopie der temporären Datei an einem anderen Ort und lösche dann die temporäre Datei.",
   "codingWorkbench.activity.editOpenFileRestored":
     "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":

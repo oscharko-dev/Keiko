@@ -246,13 +246,13 @@ it.each(["en", "de"] as const)(
         ? {
             edit: `Keiko changed no files. An earlier edit left the temporary file ${name} in the folder src/deep,`,
             read: `Keiko didn’t read the file. An earlier edit left the temporary file ${name} in this project,`,
-            next: "move the temporary file out of that folder. Don’t delete it",
+            next: "save a copy of the temporary file elsewhere, then delete the temporary file",
             wrong: /open in another program|did not allow|Affected file/u,
           }
         : {
             edit: `Keiko hat keine Datei geändert. Eine frühere Änderung hat die temporäre Datei ${name} im Ordner src/deep hinterlassen,`,
             read: `Keiko hat die Datei nicht gelesen. Eine frühere Änderung hat die temporäre Datei ${name} in diesem Projekt hinterlassen,`,
-            next: "verschiebe die temporäre Datei aus diesem Ordner. Lösche sie nicht",
+            next: "speichere eine Kopie der temporären Datei an einem anderen Ort und lösche dann die temporäre Datei",
             wrong: /anderen Programm geöffnet|nicht zugelassen|Betroffene Datei/u,
           };
     for (const [index, lead] of [words.edit, words.read].entries()) {
