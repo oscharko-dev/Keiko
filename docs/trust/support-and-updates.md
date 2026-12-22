@@ -30,8 +30,9 @@ installation. If you have more than one Keiko data folder, back up each one you 
 The updater's recovery record cannot restore your data.
 
 Keiko 1.7.0 to 1.7.2 support database version 107. Opening the data folder with Keiko 1.8.0
-upgrades it to version 112. To return to an older release, stop Keiko and restore
-the matching pre-update data and keys. Changes made after the backup will be missing from the
+upgrades it to version 112. An older release refuses the upgraded
+database and leaves it untouched. To return to it, stop Keiko and restore the matching pre-update
+data and keys. Changes made after the backup will be missing from the
 restored copy.
 
 ## How an update reaches you
