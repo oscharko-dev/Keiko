@@ -181,7 +181,9 @@ earlier green run of the same candidate merge tree. Without a green run it measu
 the edit on #4941 (run `50964411597`, 2026-12-22) started a second full matrix on an unchanged head
 whose first run was waiting for macOS runners.
 
-`ci.yml` therefore does not listen to `edited`. The required checks of a head keep the result its own
+`ci.yml` therefore does not listen to `edited`. It does not listen to `ready_for_review` either: a
+draft is measured like every other pull request, so leaving the draft state would cancel or repeat
+the matrix on the same head (ADR-0159 D2). The required checks of a head keep the result its own
 run gave them, green, red or still running, and an edit cannot cancel, repeat or replace that run.
 Skipping the jobs of an edit run instead would not do: on #4513 auto-merge stayed blocked while an
 older green `ui` and a newer run that had skipped it stood on the same head.
@@ -191,17 +193,19 @@ less than a minute. An edit runs the whole job again, so its verdict never hides
 
 - `check:review-bot-suppression` reads the title and the body of the event.
 - `scripts/check-pull-request-base.mjs` refuses a base branch that CI has not measured. GitHub
-  reports a new base as the same `edited` event, and a workflow trigger cannot tell them apart. The
-  check stays red, across later text edits too, until a CI run of the head was created after the
-  newest base change. A push or a reopen starts one. A re-run keeps the event of its run, so for every
-  other event the check requires that the base it names is still the current one. GitHub files a CI
-  run under its commit and branch and does not say which pull request started it, so the run does not
-  count while another pull request of the same branch could have started it, unless this one was
-  reopened or marked ready after the change. An unreadable
-  answer fails the check.
+  reports a new base as the same `edited` event, and a workflow trigger cannot tell them apart. It
+  also does not say which pull request started a CI run, or against which base. `ci.yml` therefore
+  writes both into its `run-name`, and the newest CI run of this pull request on its head must name
+  the base the pull request has now. The check stays red, across later text edits too, until a push
+  or a reopen starts such a run; when the base goes back to the one CI measured last, it is green
+  again without one. Times are not compared: GitHub may create the run of a push after a base change
+  that followed the push. An event that starts CI cannot find its run yet, so on the first attempt the
+  base it names must be the current one; a re-run keeps its old event and is judged by the recorded
+  runs. An unreadable answer fails the check, and so does a CI run from before `ci.yml` had this name:
+  a pull request that was open then needs one push after it, before an edit of its text is green.
 
 An edit of a closed or merged pull request runs neither (ADR-0139 D4). The skipped job it leaves on
-the merged head measured nothing, so D8 lets it neither prove nor outvote an earlier result.
+the merged head judged nothing, so D8 does not let it outvote the result the merge relied on.
 
 The resolver now serves `push` and `merge_group` only. The artifact that recorded the candidate merge
 tree and the `reused-required-checks` job served the old rule and are gone.
@@ -239,7 +243,8 @@ GitHub Actions job. The evidence comes only from the pull request merged as that
 `merge_commit_sha` equal to it), only from the jobs of a `pull_request` run on its head (a
 `workflow_dispatch` run there checks some jobs out at another ref), and only the newest run of each
 check name and app on its head counts, ordered by start, so an older success never outvotes a newer
-failure; a skipped run is not counted, because it measured nothing (D6). The manual public evaluation publisher promises that every check passed on the exact
+failure; a run skipped after the merge is not counted, because it judged nothing (D6), while a job
+skipped before the merge, for example because one it needs had failed, still counts as the newest. The manual public evaluation publisher promises that every check passed on the exact
 commit; it lets the tree resolve only a skipped check (`RELEASE_TREE_EVIDENCE=skipped-only`). A check that ran and failed on the commit before the
 verdict stays failed; one that fails on `dev` after the publish started does not stop it, the same
 as a check that `dev` reused and never ran. Before this, only

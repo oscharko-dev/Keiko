@@ -9,237 +9,187 @@ import { main, staleBaseProblem } from "../check-pull-request-base.mjs";
 
 const REPOSITORY = "owner/repo";
 const HEAD = "a".repeat(40);
-const BRANCH = "fix/a&b";
-const BEFORE = "2026-12-22T03:00:00Z";
-const CHANGED = "2026-12-22T03:10:00Z";
-const AFTER = "2026-12-22T03:20:00Z";
+const PULL_PATH = "repos/owner/repo/pulls/7";
+const RUNS_PATH = `repos/owner/repo/actions/workflows/ci.yml/runs?head_sha=${HEAD}&event=pull_request&per_page=100`;
 
-function edit(overrides = {}) {
+function readWorkflow(file) {
+  return parse(readFileSync(new URL(`../../.github/workflows/${file}`, import.meta.url), "utf8"));
+}
+
+/** The name GitHub gives a CI run, rendered from the `run-name` that ci.yml commits. */
+function runName(number, base, title) {
+  const committed =
+    /^\$\{\{ github\.event_name == 'pull_request' && format\('([^']+)', ([^)]+)\) \|\| '' \}\}$/u;
+  const [, template, names] = committed.exec(readWorkflow("ci.yml")["run-name"]);
+  const values = {
+    "github.base_ref": base,
+    "github.event.pull_request.number": String(number),
+    "github.event.pull_request.title": title,
+  };
+  const given = names.split(", ").map((name) => values[name]);
+  return template.replace(/\{(\d)\}/gu, (_match, index) => given[Number(index)]);
+}
+
+/** CI runs of the head, oldest first, as [base, pull request, title]. */
+function ciRuns(...runs) {
+  return runs
+    .map(([base, number = 7, title = "fix: a title"], index) => ({
+      display_title: runName(number, base, title),
+      run_number: 100 + index,
+    }))
+    .reverse();
+}
+
+function event(action, base = "dev") {
   return {
-    action: "edited",
-    changes: { body: { from: "old" } },
-    pull_request: {
-      number: 7,
-      head: { ref: BRANCH, repo: { full_name: REPOSITORY }, sha: HEAD },
-      base: { ref: "dev" },
-    },
-    ...overrides,
+    action,
+    pull_request: { number: 7, head: { sha: HEAD }, base: { ref: base } },
   };
 }
 
-function baseChange(event = "base_ref_changed", createdAt = CHANGED) {
-  return { event, created_at: createdAt };
-}
-
-/** A CI run of the pull request's own branch, as GitHub lists it. */
-function ciRun(createdAt, branch = BRANCH, repository = REPOSITORY) {
-  return {
-    created_at: createdAt,
-    head_branch: branch,
-    head_repository: { full_name: repository },
-  };
-}
-
-const OWN_PULL = { number: 7, closed_at: null };
-const PULLS_PATH = "repos/owner/repo/pulls?state=all&head=owner%3Afix%2Fa%26b&per_page=100";
-
-/** Answers the lookups the check makes and records every requested path. */
-function github({
-  base = "dev",
-  events = [],
-  runs = [ciRun(BEFORE)],
-  pages,
-  pulls = [OWN_PULL],
-} = {}) {
+/** Answers the two lookups the check makes and records every requested path. */
+function github({ base = "dev", runs = ciRuns(["dev"]) } = {}) {
   const paths = [];
   const runGh = (args) => {
-    const path = args[1];
-    paths.push(path);
-    if (path === "repos/owner/repo/pulls/7") {
-      return { status: 0, stdout: JSON.stringify({ base: { ref: base } }) };
-    }
-    if (path === PULLS_PATH) {
-      return { status: 0, stdout: JSON.stringify(pulls) };
-    }
-    const page = Number(new globalThis.URLSearchParams(path.split("?")[1]).get("page") ?? "1");
-    const value = path.includes("/actions/workflows/ci.yml/runs?")
-      ? { workflow_runs: runs }
-      : (pages?.(page) ?? events);
+    paths.push(args[1]);
+    const value = args[1] === PULL_PATH ? { base: { ref: base } } : { workflow_runs: runs };
     return { status: 0, stdout: JSON.stringify(value) };
   };
   return { paths, runGh };
 }
 
+function problem(payload, answers, rerun = false) {
+  const { runGh } = github(answers);
+  return staleBaseProblem({ event: payload, repository: REPOSITORY, rerun, runGh });
+}
+
 describe("staleBaseProblem", () => {
-  it.each(["opened", "reopened", "synchronize", "ready_for_review"])(
+  it.each(["opened", "reopened", "synchronize"])(
     "accepts %s for the current base, because that event starts CI itself",
     (action) => {
-      const { paths, runGh } = github({ events: [baseChange()] });
-      expect(staleBaseProblem(edit({ action }), REPOSITORY, runGh)).toBeUndefined();
-      expect(paths).toEqual(["repos/owner/repo/pulls/7"]);
+      const { paths, runGh } = github({ runs: [] });
+      const input = { event: event(action), repository: REPOSITORY, rerun: false, runGh };
+      expect(staleBaseProblem(input)).toBeUndefined();
+      expect(paths).toEqual([PULL_PATH]);
     },
   );
 
-  // A re-run keeps the event of its run, so one from before a retarget names the old base.
-  it.each(["opened", "reopened", "synchronize", "ready_for_review"])(
-    "refuses a re-run of %s once the pull request has another base",
+  // A push at one moment and a retarget in the next: the push run still names the old base.
+  it.each(["opened", "reopened", "synchronize"])(
+    "refuses %s that names another base than the pull request has",
     (action) => {
-      const { runGh } = github({ base: "release/2.0" });
-      expect(staleBaseProblem(edit({ action }), REPOSITORY, runGh)).toContain(
-        "base branch changed",
-      );
+      expect(problem(event(action), { base: "release/2.0" })).toContain("against dev");
     },
   );
 
-  it("throws when the pull request names no base", () => {
-    const { runGh } = github({ base: "" });
-    expect(() => staleBaseProblem(edit({ action: "opened" }), REPOSITORY, runGh)).toThrow(
-      "names no base",
-    );
+  it("reads the runs of this head for a text edit and accepts the current base", () => {
+    const { paths, runGh } = github();
+    const input = { event: event("edited"), repository: REPOSITORY, rerun: false, runGh };
+    expect(staleBaseProblem(input)).toBeUndefined();
+    expect(paths).toEqual([PULL_PATH, RUNS_PATH]);
   });
 
-  it("refuses the base change itself, also beside a changed text", () => {
-    const { runGh } = github({ runs: [ciRun(AFTER)] });
-    const changes = { base: { ref: { from: "dev" } }, title: { from: "old" } };
-    expect(staleBaseProblem(edit({ changes }), REPOSITORY, runGh)).toContain(
-      "Push a commit, or close and reopen",
-    );
+  // The change itself, and every later text edit until CI measured the new base.
+  it("refuses an edit until CI measured the new base", () => {
+    const edited = event("edited", "release/2.0");
+    const refusal = problem(edited, { base: "release/2.0" });
+    expect(refusal).toContain("against dev, and the base branch is release/2.0 now");
+    expect(refusal).toContain("Push a commit, or close and reopen");
+    const measured = ciRuns(["dev"], ["release/2.0"]);
+    expect(problem(edited, { base: "release/2.0", runs: measured })).toBeUndefined();
   });
 
-  it("accepts a text edit of a pull request whose base never changed", () => {
-    const { paths, runGh } = github({ events: [{ event: "labeled", created_at: AFTER }] });
-    expect(staleBaseProblem(edit(), REPOSITORY, runGh)).toBeUndefined();
-    expect(paths).toEqual(["repos/owner/repo/issues/7/events?per_page=100&page=1"]);
+  // GitHub may create the run of a push after a base change that followed the push. It names the
+  // base of the push, so its late creation proves nothing about the new base.
+  it("does not trust a later run that measured the earlier base", () => {
+    const runs = ciRuns(["dev"], ["dev"]);
+    expect(problem(event("edited"), { base: "release/2.0", runs })).toContain("against dev");
   });
 
-  it.each(["base_ref_changed", "automatic_base_change_succeeded"])(
-    "keeps refusing a text edit after %s until CI ran again",
-    (event) => {
-      const events = [baseChange(event)];
-      const verdict = (runs) =>
-        staleBaseProblem(edit(), REPOSITORY, github({ events, runs }).runGh) === undefined;
-      expect(verdict([ciRun(BEFORE)])).toBe(false);
-      expect(verdict([])).toBe(false);
-      expect(verdict([ciRun(CHANGED)])).toBe(false);
-      expect(verdict([ciRun(BEFORE), ciRun(AFTER)])).toBe(true);
-      // The same commit on another branch, or on the same branch name of a fork.
-      expect(verdict([ciRun(AFTER, "other")])).toBe(false);
-      expect(verdict([ciRun(AFTER, BRANCH, "fork/repo")])).toBe(false);
-    },
-  );
-
-  it("takes no CI run for its own that another pull request of the branch may have started", () => {
-    const answers = { events: [baseChange()], runs: [ciRun(AFTER)] };
-    const verdict = (other) =>
-      staleBaseProblem(
-        edit(),
-        REPOSITORY,
-        github({ ...answers, pulls: [OWN_PULL, { number: 8, ...other }] }).runGh,
-      );
-    expect(verdict({ closed_at: BEFORE })).toBeUndefined();
-    for (const closedAt of [null, AFTER]) {
-      expect(verdict({ closed_at: closedAt })).toContain(
-        "another pull request uses the same branch",
-      );
+  // dev, then release/2.0 measured after a reopen, then back to dev: the first run of the check
+  // named dev all along, so only the recorded runs show what CI measured last.
+  it("refuses the way back to an earlier base, for an edit and for every re-run", () => {
+    const runs = ciRuns(["dev"], ["release/2.0"]);
+    expect(problem(event("edited"), { runs })).toContain("against release/2.0");
+    for (const action of ["opened", "reopened", "synchronize", "ready_for_review", "edited"]) {
+      expect(problem(event(action), { runs }, true)).toContain("against release/2.0");
     }
-    const full = Array.from({ length: 100 }, () => ({ number: 8, closed_at: BEFORE }));
-    expect(() =>
-      staleBaseProblem(edit(), REPOSITORY, github({ ...answers, pulls: full }).runGh),
-    ).toThrow("too many pull requests");
   });
 
-  it.each(["reopened", "ready_for_review"])(
-    "accepts the CI run of a shared branch once %s followed the base change",
-    (event) => {
-      const verdict = (createdAt, runs = [ciRun(AFTER)]) =>
-        staleBaseProblem(
-          edit(),
-          REPOSITORY,
-          github({
-            events: [baseChange(), { event, created_at: createdAt }],
-            pulls: [OWN_PULL, { number: 8, closed_at: null }],
-            runs,
-          }).runGh,
-        );
-      expect(verdict(AFTER)).toBeUndefined();
-      expect(verdict(CHANGED)).toContain("uses the same branch");
-      expect(verdict(BEFORE)).toContain("uses the same branch");
-      // GitHub starts no run while the pull request has a merge conflict.
-      expect(verdict(AFTER, [ciRun(BEFORE)])).toContain("Push a commit");
-    },
-  );
-
-  it("starts CI for every event it counts as a start", () => {
-    const ci = parse(
-      readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"),
-    );
-    expect(ci.on.pull_request.types).toEqual(
-      expect.arrayContaining(["reopened", "ready_for_review", "synchronize", "opened"]),
-    );
+  it("accepts a re-run from before a base change once CI measured the new base", () => {
+    const answers = { base: "release/2.0", runs: ciRuns(["dev"], ["release/2.0"]) };
+    expect(problem(event("synchronize"), answers, true)).toBeUndefined();
+    expect(problem(event("edited"), answers, true)).toBeUndefined();
   });
 
-  it("judges the newest of several base changes", () => {
-    const events = [baseChange("base_ref_changed", AFTER), baseChange("base_ref_changed", BEFORE)];
-    const { runGh } = github({ events, runs: [ciRun(CHANGED)] });
-    expect(staleBaseProblem(edit(), REPOSITORY, runGh)).toBeDefined();
+  it("judges the newest run by its number, not by the order of the answer", () => {
+    const runs = ciRuns(["release/2.0"], ["dev"]);
+    expect(problem(event("edited"), { runs })).toBeUndefined();
+    expect(problem(event("edited"), { runs: [...runs].reverse() })).toBeUndefined();
   });
 
-  it("asks only for the pull-request runs of this head and the pull requests of its branch", () => {
-    const { paths, runGh } = github({ events: [baseChange()], runs: [ciRun(AFTER)] });
-    staleBaseProblem(edit(), REPOSITORY, runGh);
-    expect(paths.slice(1)).toEqual([
-      `repos/owner/repo/actions/workflows/ci.yml/runs?head_sha=${HEAD}&event=pull_request&per_page=100`,
-      PULLS_PATH,
-    ]);
+  it("counts no run of another pull request on the same head", () => {
+    const runs = ciRuns(["dev", 7], ["release/2.0", 8], ["release/2.0", 77]);
+    expect(problem(event("edited"), { runs })).toBeUndefined();
+    expect(problem(event("edited"), { base: "release/2.0", runs })).toContain("against dev");
   });
 
-  it("reads a base change behind the first page and refuses an endless list", () => {
-    const full = Array.from({ length: 100 }, () => ({ event: "labeled" }));
-    const second = github({ pages: (page) => (page === 1 ? full : [baseChange()]) });
-    expect(staleBaseProblem(edit(), REPOSITORY, second.runGh)).toBeDefined();
-    const endless = github({ pages: () => full });
-    expect(() => staleBaseProblem(edit(), REPOSITORY, endless.runGh)).toThrow("more than 50 pages");
+  it("refuses a head without a run that names this pull request", () => {
+    const unnamed = [{ display_title: "fix: a title", run_number: 100 }, { run_number: 101 }];
+    for (const runs of [[], unnamed, ciRuns(["dev", 8])]) {
+      expect(problem(event("edited"), { runs })).toContain("no CI run of this head names this");
+    }
+  });
+
+  it("reads the base from the start of the name, whatever the title says", () => {
+    for (const title of ["PR 7 into release/2.0: x", "into release/2.0: x", "{0} {1}", ""]) {
+      expect(problem(event("edited"), { runs: ciRuns(["dev", 7, title]) })).toBeUndefined();
+    }
+    const foreign = ciRuns(["release/2.0", 8, "PR 7 into dev: x"]);
+    expect(problem(event("edited"), { runs: foreign })).toContain("no CI run of this head");
+  });
+
+  // Leaving the draft state starts neither CI nor the other workflows that judge the candidate.
+  it("judges ready_for_review by the recorded runs", () => {
+    expect(problem(event("ready_for_review"))).toBeUndefined();
+    const retargeted = event("ready_for_review", "release/2.0");
+    expect(problem(retargeted, { base: "release/2.0" })).toContain("against dev");
+  });
+
+  it("starts every workflow that judges the candidate for the same events", () => {
+    const starts = ["opened", "reopened", "synchronize"];
+    expect(readWorkflow("ci.yml").on.pull_request.types).toEqual(starts);
+    // Without `types` GitHub starts a workflow for exactly these three.
+    for (const file of ["codeql.yml", "dependency-review.yml"]) {
+      expect(readWorkflow(file).on.pull_request, file).not.toHaveProperty("types");
+    }
   });
 
   it.each([
-    ["no pull request", edit({ pull_request: undefined }), REPOSITORY],
-    ["a malformed head", edit({ pull_request: { number: 7, head: { sha: "x" } } }), REPOSITORY],
-    [
-      "a malformed number",
-      edit({ pull_request: { number: "7", head: { sha: HEAD } } }),
-      REPOSITORY,
-    ],
-    ["a malformed repository", edit(), "owner/repo/../other"],
-    ["no repository", edit(), undefined],
-  ])("throws on %s before any request", (_description, event, repository) => {
+    ["no pull request", { action: "edited" }, REPOSITORY],
+    ["a malformed head", { pull_request: { number: 7, head: { sha: "x" } } }, REPOSITORY],
+    ["a malformed number", { pull_request: { number: "7", head: { sha: HEAD } } }, REPOSITORY],
+    ["a malformed repository", event("edited"), "owner/repo/../other"],
+    ["no repository", event("edited"), undefined],
+  ])("throws on %s before any request", (_description, payload, repository) => {
     const { paths, runGh } = github();
-    expect(() => staleBaseProblem(event, repository, runGh)).toThrow();
+    const input = { event: payload, repository, rerun: false, runGh };
+    expect(() => staleBaseProblem(input)).toThrow();
     expect(paths).toEqual([]);
   });
 
   it.each([
-    ["an event list that is no list", { events: {} }],
-    ["a base change without a time", { events: [{ event: "base_ref_changed" }] }],
-    ["a pull list that is no list", { events: [baseChange()], runs: [ciRun(AFTER)], pulls: {} }],
+    ["a pull request without a base", { base: "" }, "names no base"],
+    ["a run list that is no list", { runs: null }, "not a list"],
+    ["more runs than one page", { runs: new Array(100).fill(ciRuns(["dev"])[0]) }, "too many"],
     [
-      "a pull request without a closing time",
-      { events: [baseChange()], runs: [ciRun(AFTER)], pulls: [{ number: 8 }] },
+      "an own run without a number",
+      { runs: [{ display_title: runName(7, "dev", "x") }] },
+      "no usable run number",
     ],
-    ["a run list that is no list", { events: [baseChange()], runs: null }],
-    ["a run without a time", { events: [baseChange()], runs: [ciRun(undefined)] }],
-  ])("throws on %s", (_description, answers) => {
-    expect(() => staleBaseProblem(edit(), REPOSITORY, github(answers).runGh)).toThrow();
+  ])("throws on %s", (_description, answers, message) => {
+    expect(() => problem(event("edited"), answers)).toThrow(message);
   });
-});
-
-it("fails closed when the head repository is gone and a base change must be judged", () => {
-  const gone = edit({
-    pull_request: { number: 7, head: { ref: BRANCH, repo: null, sha: HEAD }, base: { ref: "dev" } },
-  });
-  expect(staleBaseProblem(gone, REPOSITORY, github().runGh)).toBeUndefined();
-  expect(() =>
-    staleBaseProblem(gone, REPOSITORY, github({ events: [baseChange()] }).runGh),
-  ).toThrow("no usable head branch");
 });
 
 describe("main", () => {
@@ -250,28 +200,41 @@ describe("main", () => {
     directory = undefined;
   });
 
-  function run(payload, runGh) {
+  function run(payload, runGh, attempt = "1") {
     directory = mkdtempSync(join(tmpdir(), "keiko-pr-base-"));
     const path = join(directory, "event.json");
     writeFileSync(path, payload);
     const log = vi.fn();
     const error = vi.fn();
-    const env = { GITHUB_EVENT_PATH: path, GITHUB_REPOSITORY: REPOSITORY };
+    const env = {
+      GITHUB_EVENT_PATH: path,
+      GITHUB_REPOSITORY: REPOSITORY,
+      GITHUB_RUN_ATTEMPT: attempt,
+    };
     return { code: main({ env, error, log, runGh }), error, log };
   }
 
   it("passes a text edit and names a stale base", () => {
-    const passed = run(JSON.stringify(edit()), github().runGh);
+    const passed = run(JSON.stringify(event("edited")), github().runGh);
     expect(passed.code).toBe(0);
     expect(passed.log).toHaveBeenCalledWith(expect.stringContaining("PASS"));
-    const refused = run(JSON.stringify(edit()), github({ events: [baseChange()] }).runGh);
+    const refused = run(JSON.stringify(event("edited")), github({ base: "release/2.0" }).runGh);
     expect(refused.code).toBe(1);
-    expect(refused.error).toHaveBeenCalledWith(expect.stringContaining("base branch changed"));
+    expect(refused.error).toHaveBeenCalledWith(expect.stringContaining("against dev"));
+  });
+
+  it("judges every attempt but the first by the recorded runs", () => {
+    const pushed = JSON.stringify(event("synchronize"));
+    const answers = { runs: ciRuns(["dev"], ["release/2.0"]) };
+    expect(run(pushed, github(answers).runGh).code).toBe(0);
+    for (const attempt of ["2", ""]) {
+      expect(run(pushed, github(answers).runGh, attempt).code).toBe(1);
+    }
   });
 
   it("fails closed when GitHub refuses the lookup or the payload is unreadable", () => {
     const denied = () => ({ status: 1, stderr: "gh: Forbidden (HTTP 403)", stdout: "" });
-    const refused = run(JSON.stringify(edit()), denied);
+    const refused = run(JSON.stringify(event("edited")), denied);
     expect(refused.code).toBe(1);
     expect(refused.error).toHaveBeenCalledWith(expect.stringContaining("HTTP 403"));
     expect(run("{", github().runGh).code).toBe(1);

@@ -131,8 +131,8 @@ signing-relevant permissions — `build-scan-sbom-smoke` and `ui`, both `attesta
 consumer. This is the same reasoning `.github/zizmor.yml` records for the `cache-poisoning` rule.
 
 **D5 — Superseded pull-request runs are cancelled; integration runs are never grouped at all.**
-For live pull requests, the workflow runs for code-head actions (`opened`, `reopened`, `synchronize`, and
-`ready_for_review`).
+For live pull requests, the workflow runs for code-head actions (`opened`, `reopened` and
+`synchronize`).
 
 **Amendment (2026-12-22, #4931) — an edit starts no CI run.** The title, the description and the base
 branch are judged by `workflow hygiene` (ADR-0178 D6), so `ci-pr-<number>` holds code-head runs only

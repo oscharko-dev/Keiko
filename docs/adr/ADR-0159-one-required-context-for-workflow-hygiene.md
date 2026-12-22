@@ -107,8 +107,8 @@ carries the same guard as the gates around it, so it reports independently of th
 Since #4931 the job also judges the pull request's title and description
 (`check-review-bot-suppression.mjs`) and refuses a base branch that CI has not measured
 (`check-pull-request-base.mjs`), and it listens to `edited` for them (ADR-0178 D6). `ci.yml` held the
-first check before and no longer runs for an edit. The base check reads the pull request's events and
-the head's CI runs, so the job also holds `actions: read` and `pull-requests: read`. An edit of a
+first check before and no longer runs for an edit. The base check reads the pull request and
+the CI runs of its head, so the job also holds `actions: read` and `pull-requests: read`. An edit of a
 closed pull request skips the job under another name, as in `ci.yml` (ADR-0139 D4).
 
 No step carries `continue-on-error`. A failing step fails the job and the single context is red.

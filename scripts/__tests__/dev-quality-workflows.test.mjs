@@ -150,12 +150,7 @@ describe("dev quality workflows", () => {
   // an edit would replace the head's real verdict (#4513). Neither can happen while ci.yml does not
   // listen to edits.
   it("starts no CI run for an edit of the title or the description", () => {
-    expect(ciWorkflow.on.pull_request.types).toEqual([
-      "opened",
-      "reopened",
-      "synchronize",
-      "ready_for_review",
-    ]);
+    expect(ciWorkflow.on.pull_request.types).toEqual(["opened", "reopened", "synchronize"]);
     expect(ciWorkflow.concurrency.group).toBe(
       "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}",
     );

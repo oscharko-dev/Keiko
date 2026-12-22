@@ -76,7 +76,7 @@ jobs:
       # The CI runs of the head, for the base check.
       actions: read
       contents: read
-      # The base changes of the pull request, for the same check.
+      # The current base of the pull request, for the same check.
       pull-requests: read
     steps:
       - name: Check out repository
@@ -165,7 +165,7 @@ jobs:
         run: node scripts/check-review-bot-suppression.mjs
       - name: Refuse a base branch that CI has not measured
         if: ${{ !cancelled() && steps.checkout.outcome != 'failure' && github.event_name == 'pull_request' }}
-        # Usually one short API read; a few more once the base has changed.
+        # Two short API reads at most.
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,5 +1,11 @@
 name: CI
 
+# A CI run does not say which pull request started it or which base it measured, and both can change
+# later. `scripts/check-pull-request-base.mjs` reads them back from this name (ADR-0178 D6). Every
+# other event keeps GitHub's own run name.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('PR {0} into {1}: {2}', github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}
+
 on:
   push:
     branches:
@@ -10,7 +16,9 @@ on:
     # Not `edited`: a title or a description changes no byte this matrix measures, and a run started
     # for one would replace the real verdict of the head (ADR-0178 D6). `workflow hygiene` checks
     # the text, and refuses a base retarget until a push or a reopen starts this workflow again.
-    types: [opened, reopened, synchronize, ready_for_review]
+    # Not `ready_for_review` either: a draft is measured like every pull request, so leaving the
+    # draft state would only cancel or repeat the matrix on the same head (ADR-0159 D2).
+    types: [opened, reopened, synchronize]
     branches:
       - dev
       - epic/updater-reliability

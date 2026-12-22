@@ -91,12 +91,7 @@ describe("CI pull-request lifecycle admission", () => {
   });
 
   it("retains every live candidate trigger", () => {
-    expect(workflow.on.pull_request.types).toEqual([
-      "opened",
-      "reopened",
-      "synchronize",
-      "ready_for_review",
-    ]);
+    expect(workflow.on.pull_request.types).toEqual(["opened", "reopened", "synchronize"]);
     expect(workflow.on.merge_group.branches).toContain("dev");
     expect(workflow.on.push.branches).toContain("dev");
     expect(workflow.on).toHaveProperty("workflow_dispatch");
