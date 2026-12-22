@@ -59,6 +59,7 @@ import { contentFreeErrorClass } from "./error-classification.js";
 // Pinned by the drift test in `stack-frames.test.ts` against the real directory listing.
 export const PACKAGE_DIR_NAMES: ReadonlySet<string> = new Set([
   "keiko-activity-log",
+  "keiko-ask-human",
   "keiko-cli",
   "keiko-connector-mcp",
   "keiko-connector-runtime",

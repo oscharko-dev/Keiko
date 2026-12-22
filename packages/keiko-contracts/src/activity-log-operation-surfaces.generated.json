@@ -10,6 +10,8 @@
   "activity-log.segment.recovered": "lifecycle-crash",
   "activity-log.segment.sealed": "lifecycle-crash",
   "activity-log.writer-rejected": "lifecycle-crash",
+  "ask-human.request": "tools-workflows",
+  "ask-human.request.failed": "tools-workflows",
   "atlassian.action.outcome": "bff",
   "atlassian.connection.checked": "bff",
   "atlassian.credential.cleanup": "bff",
