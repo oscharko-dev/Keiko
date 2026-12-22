@@ -19,10 +19,9 @@ import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { cleanupDefects, cleanupSummary } from "./cleanup-summary.mjs";
 import { assertBusy, onBusyMachine } from "./customer-load.mjs";
 import { assertMacHost } from "./customer-mac-host.mjs";
-import { installRequestedPackage } from "./customer-package.mjs";
+import { installFrom } from "./customer-package.mjs";
 import { livedMs, RunProcesses, watchProcesses } from "./customer-processes.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
-import { archiveVersion } from "./customer-receipts.mjs";
 import {
   observeRun,
   pairCustomerProduct,
@@ -289,15 +288,6 @@ function recorded(lines, runId) {
     .map((line) => [line.op, line.outcome ?? line.extra?.outcome].filter(Boolean).join("="));
 }
 
-function installation(root, [kind, source, sha256]) {
-  const out = join(root, "consumer");
-  if (kind === "npm") return installRequestedPackage(out, { version: source });
-  if (kind !== "tarball") throw new Error("the package comes from npm or a tarball");
-  const buildCommit = process.env.KEIKO_CUSTOMER_BUILD_COMMIT;
-  const stage = { archive: source, sha256, buildCommit };
-  return installRequestedPackage(out, { version: archiveVersion(source) }, stage);
-}
-
 /** Every repetition is written at once, so a later failure costs no result. */
 async function repeat(lab, repetitions, record) {
   for (let index = 0; index < repetitions; index += 1) {
@@ -340,7 +330,7 @@ async function measure(name, repetitions, output, source) {
   let watcher;
   const twin = await startCustomerShapeLiteLlmTwin();
   try {
-    const artifact = installation(root, source);
+    const artifact = installFrom(join(root, "consumer"), source);
     const profile = MAC ? "macos-seatbelt" : "windows-application-control";
     context = await setupProduct(root, profile, artifact, twin);
     context.start();

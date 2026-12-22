@@ -49,6 +49,7 @@ on:
           - replaced-programs
           - replaced-programs-more
           - cold-starts
+          - large-project
         default: all
       customer_candidate:
         description: "With calibrate_customer_environment: qualify this unreleased commit instead of the published controls"
@@ -386,7 +387,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
     permissions:
       actions: read
       contents: read
@@ -456,7 +457,7 @@ jobs:
   customer-candidate:
     name: Customer environment candidate
     needs: stage-customer-candidate
-    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' }}
+    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' }}
     permissions:
       actions: read
       contents: read
@@ -723,6 +724,62 @@ jobs:
         run: |
           $params = @{
             OutputPath = (Join-Path $env:RUNNER_TEMP 'cold-starts'); ColdStart = $env:FIRST
+          }
+          if ($env:CANDIDATE_SHA256) {
+            $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
+            $params.Sha256 = $env:CANDIDATE_SHA256
+          }
+          ./scripts/testing/release-lab/customer-applocker.ps1 @params
+
+  measure-large-project:
+    # The first tasks in a project with very many installed files, with Microsoft Defender on.
+    name: Measure a large project (${{ matrix.files }} files)
+    needs: stage-customer-candidate
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'large-project' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        files:
+          - 50000
+          - 200000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Build the lab API client
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+      - name: Download the unreleased npm root tarball
+        if: inputs.customer_candidate != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.stage-customer-candidate.outputs.artifact-id }}
+          path: ${{ runner.temp }}/customer-release
+          merge-multiple: true
+      - name: Restore stock Windows sandbox prerequisites
+        shell: pwsh
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Work in the project as a standard account
+        shell: powershell
+        env:
+          FILES: ${{ matrix.files }}
+          CANDIDATE_SHA256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
+          KEIKO_CUSTOMER_BUILD_COMMIT: ${{ needs.stage-customer-candidate.outputs.commit }}
+        run: |
+          $params = @{
+            OutputPath = (Join-Path $env:RUNNER_TEMP 'large-project'); LargeProject = $env:FILES
           }
           if ($env:CANDIDATE_SHA256) {
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'

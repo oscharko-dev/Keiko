@@ -22,8 +22,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { median } from "./cleanup-summary.mjs";
 import { assertBusy, onBusyMachine } from "./customer-load.mjs";
-import { installRequestedPackage } from "./customer-package.mjs";
-import { archiveVersion } from "./customer-receipts.mjs";
+import { installFrom } from "./customer-package.mjs";
 
 const SUPERVISOR = "keiko-runtime-supervisor.exe";
 const READER = "keiko-secure-workspace-read.exe";
@@ -232,16 +231,11 @@ function installedPrograms(installDir) {
   );
 }
 
-async function main([first, kind, source, sha256]) {
+async function main([first, ...source]) {
   if (!(first in CONDITIONS)) throw new Error("usage: windows-cold-start.mjs CONDITION SOURCE");
   const root = mkdtempSync(join(realpathSync(homedir()), "keiko-cold-start-"));
   try {
-    const out = join(root, "consumer");
-    const stage = { archive: source, sha256, buildCommit: process.env.KEIKO_CUSTOMER_BUILD_COMMIT };
-    const artifact =
-      kind === "npm"
-        ? installRequestedPackage(out, { version: source })
-        : installRequestedPackage(out, { version: archiveVersion(source) }, stage);
+    const artifact = installFrom(join(root, "consumer"), source);
     const repository = join(root, "project");
     mkdirSync(repository);
     writeFileSync(join(repository, PRESENT), "present\n");

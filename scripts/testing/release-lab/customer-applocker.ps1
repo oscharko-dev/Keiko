@@ -26,7 +26,9 @@ param(
     [switch]$ManagedJava,
     # A measurement without Keiko's server: how long its two native programs need to answer, where the
     # policy allows them. The value names the state of the machine for their very first start.
-    [ValidateSet('idle', 'busy', 'throttled')][string]$ColdStart
+    [ValidateSet('idle', 'busy', 'throttled')][string]$ColdStart,
+    # A measurement without AppLocker: the first tasks in a project with this many installed files.
+    [ValidateRange(0, 1000000)][int]$LargeProject
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
@@ -37,6 +39,7 @@ if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thi
 if ([bool]$Replaced -ne ($CustomerProfile -eq 'windows-replaced-programs')) { throw 'Replaced programs are a profile of their own' }
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($ColdStart -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced)) { throw 'The cold starts are a measurement of their own' }
+if ($LargeProject -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced -or $ColdStart)) { throw 'The large project is a measurement of its own' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
@@ -119,6 +122,18 @@ public static class MessageProgram {
     }
 }
 
+function Enable-FileScanner {
+    # The hosted image leaves its drives out of Microsoft Defender; a person's machine does not. The
+    # measurement prints what was really on, because every file it writes and visits is scanned then.
+    try {
+        $left = @((Get-MpPreference).ExclusionPath | Where-Object { $_ })
+        if ($left) { Remove-MpPreference -ExclusionPath $left -ErrorAction Stop }
+        Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+        Start-Sleep -Seconds 10
+        Write-Host "Microsoft Defender scans files: $((Get-MpComputerStatus).RealTimeProtectionEnabled), exclusions: $(@((Get-MpPreference).ExclusionPath | Where-Object { $_ }).Count)"
+    } catch { Write-Host "Microsoft Defender could not be turned on: $($_.Exception.Message)" }
+}
+
 function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password) {
     $latest = Get-WinEvent -LogName $eventLog -MaxEvents 1 -ErrorAction SilentlyContinue
     $after = if ($latest) { $latest.RecordId } else { 0 }
@@ -127,7 +142,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -like '*-programs-allowed') { 30 } else { 12 }) $labShell
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -like '*-programs-allowed') { 30 } else { 12 }) $labShell
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -363,9 +378,9 @@ function Install-LabPrerequisites([string]$Sid) {
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
-        WithoutToolHomes = [bool]$WithoutToolHomes; JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
-        PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart) { Add-PlainDrive } else { '' })
-        Shell = $labShell; ColdStart = $ColdStart
+        WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
+        PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject) { Add-PlainDrive } else { '' })
+        Shell = $labShell; ColdStart = $ColdStart; LargeProject = $LargeProject
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
@@ -382,6 +397,11 @@ try {
     }
     $sid = (New-StandardAccount $userName $password).SID.Value
     Install-LabPrerequisites $sid
+    if ($LargeProject) {
+        Enable-FileScanner
+        Invoke-CustomerCase 'large-project' $sid '' $password
+        return
+    }
     if ($Replaced -eq 'nothing') {
         Invoke-CustomerCase $(if ($Archive) { 'staged' } else { 'negative' }) $sid '' $password
         return

@@ -430,6 +430,8 @@ function governedOutcome(step, result, root) {
   };
 }
 
+const CHECK_FAILED = "VERIFICATION_FAILED";
+
 const REFUSAL_VERDICTS = Object.freeze({
   read: "reads-refused",
   "read-again": "reads-refused",
@@ -445,6 +447,12 @@ const REFUSAL_VERDICTS = Object.freeze({
   "passing-test": "checks-unavailable",
 });
 
+/** The repaired function passes its test, so an answer that it failed tells the person an untruth. */
+function refusalVerdict({ proves, reason }) {
+  if (proves === "passing-test" && reason === CHECK_FAILED) return "check-reported-as-failed";
+  return REFUSAL_VERDICTS[proves];
+}
+
 /** One closed verdict for the task: finished on disk, or the first capability that was refused. */
 export function codingTaskVerdict(results, root) {
   const refused = results.find(({ usable }) => !usable);
@@ -453,7 +461,7 @@ export function codingTaskVerdict(results, root) {
     if (wrong && refused.proves.startsWith("refuse-")) return "wrong-edit-accepted";
     // Whatever the answer said: the project is not in the state it named.
     if (refused.disk !== undefined) return `edit-${refused.disk}`;
-    return REFUSAL_VERDICTS[refused.proves];
+    return refusalVerdict(refused);
   }
   if (results.at(-1)?.proves !== STEPS.at(-1).proves) return "task-unfinished";
   const source = readFileSync(join(root, SOURCE), "utf8");
@@ -481,14 +489,16 @@ export function addWrapperProject(root, wrapper) {
 }
 
 /**
- * What is wrong with the answer of a single check, if anything. A Java folder that the account cannot
+ * What is wrong with the answer of a single check, if anything. The tests it asks for pass, so an
+ * answer that they failed says something about the project that is not true. A Java folder that the account cannot
  * share with the sandbox (`mayLackJava`) is no defect as long as Keiko names it.
  */
 export function singleCheckDefect(result, mayLackJava = false) {
   if (result === undefined) return "not-measured";
   if (result.status === "completed") return undefined;
   const named = /\bJAVA_HOME\b/u.test(result.windowsNotice ?? "");
-  return mayLackJava && named ? undefined : "failed";
+  if (mayLackJava && named) return undefined;
+  return resultCode(result) === CHECK_FAILED ? "reported-as-failed" : "failed";
 }
 
 /** Asks for the project's tests once and keeps what the product told its model about them. */

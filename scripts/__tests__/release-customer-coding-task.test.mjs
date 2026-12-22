@@ -155,7 +155,7 @@ describe("customer coding task", () => {
     // Said to be done, but the disk did not change.
     ["edit-not-on-disk", 7, { status: "completed" }],
     ["edit-not-on-disk", 8, { status: "completed" }],
-    ["checks-unavailable", 12, RED],
+    ["check-reported-as-failed", 12, RED],
     ["reads-refused", 1, undefined],
     ["reads-refused", 10, { status: "completed", read: {} }],
   ])("names %s when call %i is answered with %o", (verdict, at, refusal) => {
@@ -250,11 +250,16 @@ describe("customer coding task", () => {
 
   it("accepts a failed check only when Keiko names the Java folder it left out", () => {
     const notice = "The sandbox omitted the Java folder (JAVA_HOME).";
-    expect(singleCheckDefect(RED, true)).toBe("failed");
+    expect(singleCheckDefect(RED, true)).toBe("reported-as-failed");
+    expect(singleCheckDefect({ status: "failed", reasonCode: "VERIFICATION_NOT_RUN" })).toBe(
+      "failed",
+    );
     expect(singleCheckDefect({ ...RED, windowsNotice: notice }, true)).toBeUndefined();
-    expect(singleCheckDefect({ ...RED, windowsNotice: notice })).toBe("failed");
+    expect(singleCheckDefect({ ...RED, windowsNotice: notice })).toBe("reported-as-failed");
     const excerpt = "The JAVA_HOME environment variable is not defined correctly";
-    expect(singleCheckDefect({ ...RED, verificationFailure: { excerpt } }, true)).toBe("failed");
+    expect(singleCheckDefect({ ...RED, verificationFailure: { excerpt } }, true)).toBe(
+      "reported-as-failed",
+    );
   });
 
   it("tells in the project itself that its script ran, also from a private copy", () => {

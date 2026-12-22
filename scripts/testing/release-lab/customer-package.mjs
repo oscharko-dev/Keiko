@@ -2,6 +2,7 @@
 // carries the version of the last release, so a case that installed that release instead would look
 // right by its version. Only the archive's SHA-256 tells them apart.
 import { assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
+import { archiveVersion } from "./customer-receipts.mjs";
 import { prepareArtifact } from "./prepare-artifact.mjs";
 
 const COMMIT = /^[a-f0-9]{40}$/u;
@@ -41,4 +42,13 @@ export function installRequestedPackage(out, test, stage, prepare = prepareCheck
     `installed ${from} ${productVersion} sha256 ${tarballSha256} commit ${stage?.buildCommit ?? "published"}\n`,
   );
   return artifact;
+}
+
+/** A measurement names its package on the command line: `npm VERSION` or `tarball PATH SHA256`. */
+export function installFrom(out, [kind, source, sha256]) {
+  if (kind === "npm") return installRequestedPackage(out, { version: source });
+  if (kind !== "tarball") throw new Error("the package comes from npm or a tarball");
+  const buildCommit = process.env.KEIKO_CUSTOMER_BUILD_COMMIT;
+  const stage = { archive: source, sha256, buildCommit };
+  return installRequestedPackage(out, { version: archiveVersion(source) }, stage);
 }
