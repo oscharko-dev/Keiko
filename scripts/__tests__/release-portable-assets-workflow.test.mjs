@@ -99,7 +99,7 @@ describe("portable release-trust workflow", () => {
     const stage = workflowJob("stage");
     expect(stage.strategy.matrix.include).toEqual([
       { platform_target: "windows-x64", runner: "windows-2025" },
-      { platform_target: "macos-arm64", runner: "macos-15" },
+      { platform_target: "macos-arm64", runner: "macos-26" },
       { platform_target: "macos-x64", runner: "macos-15-intel" },
     ]);
     expect(stage.if).toContain("github.event_name == 'push'");

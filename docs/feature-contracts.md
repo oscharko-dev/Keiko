@@ -88,7 +88,7 @@ README.md); every file it keeps is the archive's, byte for byte. Run
 registry inside an enclosing workspace. The package is no asset of the product release: after a
 release, an owner in `KEIKO_RELEASE_OWNER_GITHUB_LOGINS` runs `.github/workflows/npm-folder-publish.yml`,
 which starts each package on native hardware with
-`scripts/testing/qualify-npm-folder-package.mjs` (`macos-15`, `macos-15-intel`, `windows-2025`) and
+`scripts/testing/qualify-npm-folder-package.mjs` (`macos-26`, `macos-15-intel`, `windows-2025`) and
 publishes the exact tested ZIPs through `scripts/publish-npm-folder-packages.mjs` as the attested
 GitHub prerelease `npm-folder-<version>`. The prerelease is a transport, never latest, and grants no
 update trust. A change to the builder, `scripts/standalone/**`, the script or the workflow runs the

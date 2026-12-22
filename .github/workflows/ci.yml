@@ -2116,10 +2116,12 @@ jobs:
       - name: Generate the updater UI evidence from the PR candidate
         id: updater-ui-evidence-capture
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
-        timeout-minutes: 10
+        # Holds both bounded apt attempts of the browser install and the capture; the job limit stays
+        # the outer bound.
+        timeout-minutes: 25
         run: |
           npm ci --ignore-scripts
-          ./node_modules/.bin/playwright install --with-deps chromium
+          node scripts/install-playwright.mjs chromium
           npm run test:e2e:update-ui-1696
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.updater-ui-evidence-capture.outcome == 'success' }}
@@ -2418,7 +2420,8 @@ jobs:
         run: npm run build:packages
       - name: Install Playwright Firefox
         if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
-        run: ./node_modules/.bin/playwright install --with-deps firefox
+        timeout-minutes: 15
+        run: node scripts/install-playwright.mjs firefox
       # Distribute the complete original selection across isolated runners. Each shard retains
       # the existing single worker and 20-minute boundary; no journey or assertion is omitted.
       - name: Release smoke E2E (Firefox)
@@ -2494,7 +2497,8 @@ jobs:
         run: npm run build:packages
       - name: Install Playwright WebKit
         if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
-        run: ./node_modules/.bin/playwright install --with-deps webkit
+        timeout-minutes: 15
+        run: node scripts/install-playwright.mjs webkit
       # Distribute the complete original selection across isolated runners. Each shard retains
       # the existing single worker and 20-minute boundary; no journey or assertion is omitted.
       - name: Release smoke E2E (WebKit Safari proxy)
@@ -2594,7 +2598,8 @@ jobs:
         # version, so a mismatch installs browsers the runner's own test library never asked for and
         # decouples the CI evidence from the dependency graph the tests actually execute against.
         # `npm ci` above already installed this binary at the locked version.
-        run: ./node_modules/.bin/playwright install --with-deps chromium
+        timeout-minutes: 15
+        run: node scripts/install-playwright.mjs chromium
       - name: Release smoke E2E
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         run: npm run test:e2e:smoke
