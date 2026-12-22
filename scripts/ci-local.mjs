@@ -12,7 +12,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import {
@@ -118,7 +118,7 @@ async function dryRun(candidate, environment, parent) {
     environment,
     lanes: { linux: lane, macos: lane },
     monitor: { admits: () => true, sample: () => undefined, started: () => undefined },
-    parallel: 1,
+    limits: { parallel: 1, containerMemory: Number.POSITIVE_INFINITY },
     directory,
     timings: {},
     selects: () => true,
@@ -171,15 +171,19 @@ function print(line) {
   process.stdout.write(`${line}\n`);
 }
 
+/** What the plan says of a job that would not start. */
+const PLACES = { skipped: "skipped", failure: "fails" };
+
 function printPlan(jobs) {
   print(
     "The plan if the change selects everything. In a real run the first jobs decide, and their",
   );
   print("answers can skip a job listed here or run one listed as skipped.");
-  for (const { lane, name, reason, result } of jobs) {
-    const place = result === "skipped" ? "skipped" : (lane ?? "not here");
+  for (const { lane, name, reason, result, crashed } of jobs) {
+    const why = reason ?? crashed;
+    const place = PLACES[result] ?? lane ?? "not here";
     const row = `${place.padEnd(9)}${name}`;
-    print(reason === undefined ? row : `${row}: ${reason}`);
+    print(why === undefined ? row : `${row}: ${why}`);
   }
 }
 
@@ -208,18 +212,25 @@ function createLanes(candidate, context, directory, cacheRoot) {
   };
 }
 
-function lockFor(path, runId) {
+function lockFor(path, name) {
   try {
-    return takeLock(path, runId);
+    return takeLock(path, name);
   } catch (error) {
     throw new CandidateError(error.message);
   }
 }
 
-/** A run that was killed could not remove its containers and volumes. */
-async function removeLeftovers(runId, { docker }) {
-  print(`Removing what the run ${runId} left behind when it was ended.`);
-  await new LinuxLane({ runId, docker }).dispose();
+/** A run that was killed could not remove its containers, volumes and workspaces. Its logs stay. */
+async function removeLeftovers(name, { docker }, parent) {
+  print(`Removing what the run ${name} left behind when it was ended.`);
+  await new LinuxLane({ runId: runIdOf(name), docker }).dispose();
+  for (const folder of ["macos", "origin.git"]) {
+    rmSync(join(parent, name, folder), { recursive: true, force: true });
+  }
+}
+
+function runIdOf(directory) {
+  return directory.split("run-").at(-1).toLowerCase();
 }
 
 async function prepareLinux(candidate, lane) {
@@ -239,7 +250,7 @@ async function measure(candidate, options, context, directory) {
     environment: context.environment,
     lanes,
     monitor,
-    parallel: context.limits.parallel,
+    limits: context.limits,
     directory,
     timings,
     selects: context.selects,
@@ -247,18 +258,19 @@ async function measure(candidate, options, context, directory) {
   });
   // Before the first container starts: the preparation is the longest part of a first run.
   const lock = join(options.directory, "run.lock");
-  const abandoned = lockFor(lock, context.runId);
+  const abandoned = lockFor(lock, basename(directory));
   const dispose = createShutdown(async () => {
     run.stop();
-    try {
-      await Promise.all([lanes.macos.dispose(), lanes.linux.dispose()]);
-      rmSync(candidate.origin, { recursive: true, force: true });
-    } finally {
-      releaseLock(lock);
-    }
+    await Promise.all([lanes.macos.dispose(), lanes.linux.dispose()]);
+    rmSync(candidate.origin, { recursive: true, force: true });
+    // Otherwise the lock stays and tells the next run what is left to remove.
+    if (abandoned.length === 0) releaseLock(lock);
   }, print);
   try {
-    if (abandoned !== undefined) await removeLeftovers(abandoned, context);
+    while (abandoned.length > 0) {
+      await removeLeftovers(abandoned[0], context, options.directory);
+      abandoned.shift();
+    }
     print(`Preparing the image and the dependencies. Log: ${join(directory, "prepare.log")}`);
     await prepareLinux(candidate, lanes.linux);
     const jobs = await run.run();
@@ -288,6 +300,8 @@ function writeRecord(run) {
     result: recordedResult(job),
     reason: job.reason,
     elapsed: job.elapsed,
+    memory: job.memory,
+    cpuSeconds: job.cpuSeconds,
     steps: job.steps,
   }));
   const { identity, elapsed, peak, limits } = run;
@@ -326,7 +340,7 @@ async function runIn(directory, options, { docker, repository }) {
     printPlan(plan.filter(selects));
     return undefined;
   }
-  const runId = directory.split("run-").at(-1).toLowerCase();
+  const runId = runIdOf(directory);
   const context = { contexts, environment, limits, runId, selects, docker };
   return measure(candidate, options, context, directory);
 }

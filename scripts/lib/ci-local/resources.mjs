@@ -14,6 +14,11 @@ const RUNNER_CPUS = 4;
 export const RUNNER_MEMORY_BYTES = 16 * 1024 ** 3;
 export const LEAST_MACHINE_BYTES = 15 * 1024 ** 3;
 const CEILING = 0.9;
+/** A job averages about two processors. */
+const JOB_CPUS = 2;
+/** Room above the highest use seen, because no two runs are alike. */
+const MARGIN = 1.25;
+const LEAST_NEED_BYTES = 2 * 1024 ** 3;
 /** One more job adds up to four cores, so the machine must be clearly below the ceiling. */
 const ADMISSION_CPU = 0.7;
 const SETTLE_MS = 20_000;
@@ -21,17 +26,26 @@ const SETTLE_MS = 20_000;
 const LEAST_SPAN_MS = 1_000;
 
 /**
- * The size of one job container and how many may run at once inside this Docker machine. Together
- * they never get more than 90 % of its processors, and two or more never more than 90 % of its
- * memory. A job averages about two processors, so more jobs with a smaller share each finish earlier
- * than fewer jobs with four.
+ * The limits of one job container and of all together inside this Docker machine. Every container is
+ * bound to the same `processors`, so together they never get more than 90 % of them, however many run.
+ * The memory limit is no reservation: `neededMemory` of all running jobs stays within `containerMemory`.
  */
 export function containerBudget({ cpuCount, memoryBytes }, requested) {
-  const byMemory = Math.floor((memoryBytes * CEILING) / RUNNER_MEMORY_BYTES);
-  const byCpu = Math.floor((cpuCount * CEILING) / (RUNNER_CPUS / 2));
-  const parallel = Math.max(1, Math.min(byMemory, byCpu, requested ?? Number.POSITIVE_INFINITY));
-  const share = Math.floor(((cpuCount * CEILING) / parallel) * 10) / 10;
-  return { cpus: Math.min(RUNNER_CPUS, share), memory: RUNNER_MEMORY_BYTES, parallel };
+  const processors = Math.max(1, Math.floor(cpuCount * CEILING));
+  const byCpu = Math.max(1, Math.floor(processors / JOB_CPUS));
+  return {
+    cpus: Math.min(RUNNER_CPUS, processors),
+    processors,
+    memory: RUNNER_MEMORY_BYTES,
+    containerMemory: memoryBytes * CEILING,
+    parallel: Math.min(byCpu, requested ?? Number.POSITIVE_INFINITY),
+  };
+}
+
+/** The memory to keep free for a job: what it used before with a margin, or its limit when unknown. */
+export function neededMemory(known) {
+  if (known?.memory === undefined) return RUNNER_MEMORY_BYTES;
+  return Math.min(RUNNER_MEMORY_BYTES, Math.max(LEAST_NEED_BYTES, known.memory * MARGIN));
 }
 
 /** Memory a new program can use, in bytes. On macOS "free" leaves out what caches give back. */
@@ -112,10 +126,11 @@ export class LoadMonitor {
     this.lastStart = this.now();
   }
 
-  admits(running, parallel) {
+  /** Whether a job that needs `memory` may start next to `running` others. */
+  admits(running, parallel, memory) {
     if (running === 0) return true;
     if (running >= parallel || this.now() - this.lastStart < SETTLE_MS) return false;
     const reserve = this.memoryBytes * (1 - CEILING);
-    return this.busy < ADMISSION_CPU && this.available > RUNNER_MEMORY_BYTES + reserve;
+    return this.busy < ADMISSION_CPU && this.available > memory + reserve;
   }
 }

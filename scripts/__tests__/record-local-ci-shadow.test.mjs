@@ -164,7 +164,10 @@ describe.skipIf(process.platform === "win32")("the command", () => {
 
   function record(identity = IDENTITY) {
     const result = join(root, "result.json");
-    writeFileSync(result, JSON.stringify({ identity, jobs: [own("ui", "success")] }));
+    writeFileSync(
+      result,
+      JSON.stringify({ identity, jobs: [own("ui", "success"), own("other", "success")] }),
+    );
     return ["--result", result, "--pull", "7", "--out", out];
   }
 

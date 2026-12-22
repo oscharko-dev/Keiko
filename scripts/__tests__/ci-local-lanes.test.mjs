@@ -16,10 +16,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { UnavailableHereError } from "../lib/ci-local/expressions.mjs";
 import { LinuxLane, MacLane } from "../lib/ci-local/lanes.mjs";
 import { approvedRelease, nodeRelease } from "../lib/ci-local/node-release.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
@@ -33,7 +35,7 @@ const CONTEXTS = {
   inputs: {},
   vars: {},
 };
-const LIMITS = { cpus: 4, memory: 1024, parallel: 2, arch: "arm64" };
+const LIMITS = { cpus: 4, processors: 14, memory: 1024, parallel: 2, arch: "arm64" };
 
 let root;
 let logs;
@@ -84,6 +86,11 @@ case "$1" in
   info) [ -f "$state/down" ] && exit 1; echo "\${FAKE_INFO:-12 100 aarch64}" ;;
   image)
     if [ -f "$state/hang-inspect" ]; then touch "$state/hanging"; exec sleep 60; fi
+    if [ -f "$state/stubborn" ]; then
+      trap '' TERM
+      touch "$state/hanging"
+      while :; do sleep 0.05; done
+    fi
     case "$2" in
       ls) cat "$state/images" 2>/dev/null; exit 0 ;;
       rm) exit 0 ;;
@@ -95,7 +102,13 @@ case "$1" in
     touch "$state/keiko-ci-runner" ;;
   commit) touch "$state/keiko-ci-deps" ;;
   exec) case "$*" in *" bash "*) cat > "$state/install"; [ ! -f "$state/install-fails" ] ;; esac ;;
-  run) case "$*" in *job-agent.mjs*) cat > "$state/spec"; [ ! -f "$state/crash" ] || exit 137 ;; esac ;;
+  run)
+    case "$*" in
+      *job-agent.mjs*)
+        cat > "$state/spec"
+        [ ! -f "$state/flood" ] || exec yes
+        [ ! -f "$state/crash" ] || exit 137 ;;
+    esac ;;
   cp) case "$2" in *result.json) [ -f "$state/crash" ] || cp "$state/result.json" "$3" ;; esac ;;
   ps)
     if [ -f "$state/hang-ps" ]; then exec sleep 60; fi
@@ -195,7 +208,7 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     const start = calls().find((call) => call.includes("job-agent.mjs") && call.startsWith("run"));
     expect(start).not.toContain("unconfined");
     expect(start).toContain("run -i --init --pull=never ");
-    expect(start).toContain("--cpus=4 --memory=1024 --memory-swap=1024");
+    expect(start).toContain("--cpus=4 --cpuset-cpus=0-13 --memory=1024 --memory-swap=1024");
     const volumes = start.match(/--volume \S+/gu);
     expect(volumes).toHaveLength(3);
     for (const volume of volumes) expect(volume).toMatch(/^--volume keiko-ci-/u);
@@ -286,10 +299,38 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     expect(calls()).not.toContain(`image rm ${lane.image}`);
   });
 
-  it("gives up the clean-up when Docker does not answer, and says how to finish it", async () => {
+  it("gives up the clean-up when Docker does not answer, and says who finishes it", async () => {
     state("hang-ps");
     const ended = linuxLane({ limitMs: 50 }).dispose();
-    await expect(ended).rejects.toThrow("docker rm -f $(docker ps -aq --filter label=keiko-ci-run");
+    await expect(ended).rejects.toThrow("The next run removes what keiko-ci-run=r1 left");
+  });
+
+  it("ends a docker command that ignores the request to end", async () => {
+    state("stubborn");
+    const lane = linuxLane({ limitMs: 200 });
+    const refused = expect(lane.prepare(PREPARE)).rejects.toThrow("the run was stopped");
+    await vi.waitUntil(() => existsSync(join(root, "state", "hanging")));
+    // The clean-up itself answers at once; only the inspection has to be killed.
+    await lane.dispose();
+    await refused;
+  });
+
+  it("leaves no timer behind that keeps the finished run alive", async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout");
+    const before = timers().length;
+    await linuxLane({ limitMs: 60_000 }).dispose();
+    expect(timers().length).toBeLessThanOrEqual(before);
+  });
+
+  it("ends a job whose log can no longer be written, and says why", async () => {
+    state("flood");
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    const full = new Writable({
+      write: (_chunk, _encoding, done) => done(new Error("no space left")),
+    });
+    await expect(lane.execute(jobOf([]), full)).rejects.toThrow("no space left");
+    await lane.dispose();
   });
 
   it("cleans up out of reach of a second Ctrl-C", async () => {
@@ -408,11 +449,11 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
 
   it("passes on why there is no release, and leaves nothing behind", async () => {
     vi.stubEnv("TMPDIR", root);
-    const broken = () => {
-      throw new Error("no such release");
-    };
-    const pending = macLane({ release: broken }).execute(jobOf([{ run: "true" }]), logFile());
-    await expect(pending).rejects.toThrow("no such release");
+    const broken = () => Promise.reject(new Error("no such release"));
+    const lane = macLane({ release: broken });
+    const pending = lane.execute(jobOf([{ run: "true" }]), logFile());
+    await expect(pending).rejects.toThrow(UnavailableHereError);
+    await expect(pending).rejects.toThrow("release is missing: no such release");
     expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
     expect(readdirSync(root).filter((name) => name.startsWith("kci-"))).toEqual([]);
   });
@@ -480,22 +521,31 @@ describe.skipIf(process.platform === "win32")("the Node.js release", () => {
     return { fetchFile, sha256: createHash("sha256").update(readFileSync(archive)).digest("hex") };
   }
 
-  it("is downloaded once and kept", () => {
+  it("is downloaded once and kept", async () => {
     const { fetchFile, sha256 } = published();
     const cache = join(root, "cache");
-    const folder = nodeRelease(cache, { url, sha256 }, fetchFile);
+    const folder = await nodeRelease(cache, { url, sha256 }, fetchFile);
     expect(readFileSync(join(folder, "bin", "node"), "utf8")).toBe("program");
-    expect(nodeRelease(cache, { url, sha256 }, fetchFile)).toBe(folder);
+    expect(await nodeRelease(cache, { url, sha256 }, fetchFile)).toBe(folder);
     expect(fetchFile.mock.calls.map(([asked]) => asked)).toEqual([url]);
     expect(readdirSync(cache)).toEqual(["node-v1.2.3-darwin-arm64"]);
   });
 
-  it("is refused with another digest, and nothing of it stays", () => {
+  it("is refused with another digest, and nothing of it stays", async () => {
     const { fetchFile } = published();
     const cache = join(root, "cache");
-    const refused = () => nodeRelease(cache, { url, sha256: "0".repeat(64) }, fetchFile);
-    expect(refused).toThrow("does not have the digest");
+    const refused = nodeRelease(cache, { url, sha256: "0".repeat(64) }, fetchFile);
+    await expect(refused).rejects.toThrow("does not have the digest");
     expect(readdirSync(cache)).toEqual([]);
+  });
+
+  it("is the version both local images carry", () => {
+    const [, version] = /node-v([\d.]+)-/u.exec(approvedRelease().url);
+    const gates = join(import.meta.dirname, "..", "..", "docker", "gates");
+    for (const file of ["Dockerfile", "ci-runner.Dockerfile"]) {
+      const recipe = readFileSync(join(gates, file), "utf8");
+      expect(/^ARG NODE_VERSION=(.+)$/mu.exec(recipe)?.[1]).toBe(version);
+    }
   });
 
   it("is the one this repository approves for Apple silicon", () => {

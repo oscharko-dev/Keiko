@@ -29,7 +29,8 @@ describe("grounded workspace-pattern performance command", () => {
   it("offers the focused pin in the controlled Linux container", () => {
     expect(manifest.scripts?.["gates:local:performance"]).toBe(
       "docker compose -f docker/gates/docker-compose.yml run --rm gates " +
-        "npm run check:grounded-workspace-pattern-performance",
+        "bash -c './docker/gates/install-if-empty.sh && " +
+        "npm run check:grounded-workspace-pattern-performance'",
     );
   });
 

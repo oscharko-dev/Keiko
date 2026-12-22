@@ -119,8 +119,10 @@ function setupNode(inputs) {
   // The steps start the Node.js that runs this agent.
   const installed = process.version;
   if (installed !== `v${inputs["node-version"]}`) {
-    // GitHub installs any version. A change of the pinned one asks for the old and the new version.
-    throw new UnavailableHereError(`Node.js ${inputs["node-version"]} (here ${installed})`);
+    // GitHub installs any version. A change of the pinned one asks for the old and the new version. What
+    // the later steps answer with this one says nothing about that one.
+    const error = new UnavailableHereError(`Node.js ${inputs["node-version"]} (here ${installed})`);
+    throw Object.assign(error, { forWholeJob: true });
   }
   console.log(`Node.js ${installed} is installed.`);
   return OK;

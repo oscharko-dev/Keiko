@@ -8,6 +8,7 @@ import {
   evaluateCondition,
   expressionScope,
   interpolate,
+  templateParts,
   toText,
   UnavailableHereError,
   withoutToken,
@@ -320,7 +321,10 @@ function register(entries, workflow, id) {
 /** GitHub appends the matrix values to a name that does not use the matrix itself. */
 function legName(name, leg, scope) {
   const own = toText(interpolate(String(name), scope));
-  if (leg === null || /\$\{\{[^}]*\bmatrix\b/u.test(name)) return own;
+  const usesMatrix = templateParts(String(name)).some(({ source = "" }) =>
+    /\bmatrix\b/iu.test(source),
+  );
+  if (leg === null || usesMatrix) return own;
   return `${own} (${Object.values(leg).join(", ")})`;
 }
 

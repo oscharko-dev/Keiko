@@ -6,13 +6,16 @@ import { join } from "node:path";
 import { finished as streamFinished } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { UnavailableHereError } from "./expressions.mjs";
 import { combineLegs, NOT_SELECTED, planJob, readyJobs, skippedJob } from "./plan.mjs";
 import { isPartial, logTail } from "./report.mjs";
+import { neededMemory } from "./resources.mjs";
 
 const POLL_MS = 5_000;
 
 function progressLine(job) {
   if (job.result === "failure") return `✘ ${job.name}`;
+  if (job.result === undefined) return `– ${job.name}: not checked here (${job.reason})`;
   return isPartial(job) ? `◐ ${job.name} (partly checked)` : `✔ ${job.name}`;
 }
 
@@ -53,7 +56,7 @@ class WorkflowProgress {
 
 /** Longest known job first, so a long one never starts last; unknown ones count as long. */
 function byDuration(timings) {
-  const known = (job) => timings[job.key] ?? Number.POSITIVE_INFINITY;
+  const known = (job) => timings[job.key]?.elapsed ?? Number.POSITIVE_INFINITY;
   return (left, right) => {
     const [a, b] = [known(left), known(right)];
     return a === b ? 0 : b - a;
@@ -67,7 +70,7 @@ export class LocalRun {
     environment,
     lanes,
     monitor,
-    parallel,
+    limits,
     directory,
     timings,
     selects,
@@ -77,7 +80,7 @@ export class LocalRun {
     this.environment = environment;
     this.lanes = lanes;
     this.monitor = monitor;
-    this.parallel = parallel;
+    this.limits = limits;
     this.directory = directory;
     this.timings = timings;
     this.selects = selects;
@@ -129,6 +132,7 @@ export class LocalRun {
       return await this.lanes[job.lane].execute(job, log);
     } catch (error) {
       if (this.stopped) throw error;
+      if (error instanceof UnavailableHereError) return { reason: error.message };
       return { result: "failure", outputs: {}, steps: [], crashed: error.message };
     }
   }
@@ -143,7 +147,7 @@ export class LocalRun {
     log.end();
     await written;
     Object.assign(job, outcome, { elapsed: Date.now() - started });
-    this.timings[job.key] = job.elapsed;
+    this.remember(job);
     // After a stop the job was ended from outside; what it answered says nothing.
     if (!this.stopped) {
       this.print(progressLine(job));
@@ -153,14 +157,31 @@ export class LocalRun {
     return job;
   }
 
+  /** What the next run plans with. A job that broke off early would make it plan too little. */
+  remember(job) {
+    if (this.stopped || job.result !== "success") return;
+    const { elapsed, memory } = job;
+    this.timings[job.key] = { elapsed, memory };
+  }
+
+  /** The longest waiting job the machine has room for now, or nothing. */
+  next() {
+    if (this.stopped) return undefined;
+    const need = (job) => neededMemory(this.timings[job.key]);
+    const containers = [...this.running.keys()].filter(({ lane }) => lane === "linux");
+    const reserved = containers.reduce((sum, job) => sum + need(job), 0);
+    const { parallel, containerMemory } = this.limits;
+    const index = this.queue.findIndex(
+      (job) =>
+        this.running.size === 0 ||
+        ((job.lane !== "linux" || reserved + need(job) <= containerMemory) &&
+          this.monitor.admits(this.running.size, parallel, need(job))),
+    );
+    return index === -1 ? undefined : this.queue.splice(index, 1)[0];
+  }
+
   fill() {
-    while (
-      !this.stopped &&
-      this.queue.length > 0 &&
-      this.monitor.admits(this.running.size, this.parallel)
-    ) {
-      this.start(this.queue.shift());
-    }
+    for (let job = this.next(); job !== undefined; job = this.next()) this.start(job);
   }
 
   /** The next job that ends, or nothing after a while. The timer must not outlive a finished run. */

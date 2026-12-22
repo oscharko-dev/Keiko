@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { main } from "../ci-local.mjs";
-import { gitIn } from "../lib/ci-local/candidate.mjs";
+import { CandidateError, gitIn } from "../lib/ci-local/candidate.mjs";
 
 const LIBRARY = resolve(import.meta.dirname, "..", "lib", "ci-local");
 const WORKFLOW = `
@@ -60,7 +60,7 @@ printf '%s\\n' "$*" >> "$state/calls"
 case "$1" in
   info) [ ! -f "$state/down" ] || exit 1; echo "12 ${String(memory)} aarch64" ;;
   run) case "$*" in *job-agent.mjs*) cat > /dev/null ;; esac ;;
-  volume) [ ! -f "$state/in-use" ] ;;
+  volume) case "$*" in *"$(cat "$state/in-use" 2>/dev/null || echo none)"*) exit 1 ;; esac ;;
   cp) case "$2" in *result.json) cp "$state/result.json" "$3" ;; *) [ ! -f "$state/broken" ] ;; esac ;;
 esac
 `;
@@ -88,6 +88,15 @@ function answer(result, steps = [{ name: "a step", outcome: result }]) {
     join(root, "state", "result.json"),
     JSON.stringify({ result, outputs: {}, openOutputs: [], steps }),
   );
+}
+
+function leaveKilledRun() {
+  const left = join(root, "work", "run-AbC");
+  for (const folder of ["macos", "origin.git"]) mkdirSync(join(left, folder), { recursive: true });
+  writeFileSync(join(left, "1.log"), "");
+  const { pid } = spawnSync(process.execPath, ["-e", ""]);
+  const lock = JSON.stringify({ pid, runId: "run-AbC", leftovers: [] });
+  writeFileSync(join(root, "work", "run.lock"), lock);
 }
 
 function runMain(...options) {
@@ -138,7 +147,7 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     ]);
     expect(existsSync(join(root, "work", run, "origin.git"))).toBe(false);
     expect(readFileSync(join(root, "state", "calls"), "utf8")).toMatch(/volume rm .*\n$/u);
-    expect(record.limits).toMatchObject({ cpus: 3.6, parallel: 3 });
+    expect(record.limits).toMatchObject({ cpus: 4, processors: 10, parallel: 5 });
     expect(existsSync(join(root, "work", "run.lock"))).toBe(false);
     const timings = JSON.parse(readFileSync(join(root, "work", "timings.json"), "utf8"));
     expect(Object.keys(timings)).toEqual(["ci.yml/unit"]);
@@ -147,21 +156,50 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
   it("does not start next to another run", async () => {
     mkdirSync(join(root, "work"));
     const lock = join(root, "work", "run.lock");
-    writeFileSync(lock, JSON.stringify({ pid: process.pid, runId: "other" }));
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, runId: "other", leftovers: [] }));
+    await expect(runMain()).rejects.toThrow(CandidateError);
     await expect(runMain()).rejects.toThrow("still going");
+    expect(runs()).toEqual([]);
     expect(existsSync(lock)).toBe(true);
     expect(await runMain("--list")).toBe(0);
   });
 
   it("removes what a killed run left behind", async () => {
-    mkdirSync(join(root, "work"));
-    const { pid } = spawnSync(process.execPath, ["-e", ""]);
-    writeFileSync(join(root, "work", "run.lock"), JSON.stringify({ pid, runId: "killed" }));
+    leaveKilledRun();
     expect(await runMain()).toBe(0);
-    expect(written).toContain("Removing what the run killed left behind");
+    expect(written).toContain("Removing what the run run-AbC left behind");
     expect(readFileSync(join(root, "state", "calls"), "utf8")).toContain(
-      "volume rm -f keiko-ci-artifacts-killed keiko-ci-shared-killed",
+      "volume rm -f keiko-ci-artifacts-abc keiko-ci-shared-abc",
     );
+    expect(readdirSync(join(root, "work", "run-AbC"))).toEqual(["1.log"]);
+    expect(existsSync(join(root, "work", "run.lock"))).toBe(false);
+  });
+
+  it("remembers what it could not remove for the next run", async () => {
+    leaveKilledRun();
+    // Only the killed run's volume cannot go; this run removes its own.
+    writeFileSync(join(root, "state", "in-use"), "shared-abc");
+    await expect(runMain()).rejects.toThrow("could not remove");
+    const lock = JSON.parse(readFileSync(join(root, "work", "run.lock"), "utf8"));
+    expect(lock.leftovers).toEqual(["run-AbC"]);
+    expect(lock.runId).toMatch(/^run-/u);
+  }, 30_000);
+
+  it("shows in the plan which job cannot be planned, and why", async () => {
+    const git = gitIn(join(root, "repository"));
+    const matrix = { os: "${{ fromJSON('{') }}" };
+    const broken = { "runs-on": "ubuntu-latest", strategy: { matrix }, steps: [{ run: "true" }] };
+    const file = join(root, "repository", ".github", "workflows", "extra.yml");
+    writeFileSync(file, JSON.stringify({ on: { pull_request: {} }, jobs: { broken } }));
+    git("add", ".");
+    git("commit", "--quiet", "-m", "extra");
+    expect(await runMain("--list")).toBe(0);
+    expect(written).toMatch(/^fails +broken: .*JSON/mu);
+  });
+
+  it("does not start on Windows", async () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    await expect(runMain()).rejects.toThrow("Windows is not supported");
   });
 
   it("keeps the logs of a run that broke off", async () => {
@@ -295,6 +333,7 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     writeFileSync(join(root, "state", "in-use"), "");
     expect(await runMain()).toBe(0);
     expect(written).toContain("Warning: could not remove");
+    expect(existsSync(join(root, "work", "run.lock"))).toBe(true);
     expect(written).toContain("PASSED HERE");
   }, 20_000);
 

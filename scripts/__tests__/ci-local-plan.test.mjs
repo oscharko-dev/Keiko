@@ -114,6 +114,8 @@ describe("which workflows a pull request starts", () => {
     expect(run({ paths: ["docs/a.md"] })).toHaveLength(1);
     expect(run({ paths: ["a.md"] })).toHaveLength(0);
     expect(run({ paths: ["docs/a.md"], baseRef: "main" })).toHaveLength(0);
+    // Part of the configured text, but another type.
+    expect(run({ paths: ["docs/a.md"], action: "synchro" })).toHaveLength(0);
   });
 
   it("decides path filters as a segment-by-segment reading does", async () => {
@@ -305,6 +307,8 @@ describe("a planned job", () => {
     expect(names({})).toEqual(["a (x, 1)", "a (y, 1)"]);
     expect(names({ name: "Suite" })).toEqual(["Suite (x, 1)", "Suite (y, 1)"]);
     expect(names({ name: "On ${{ matrix.os }}" })).toEqual(["On x", "On y"]);
+    expect(names({ name: "${{ format('{0}!', matrix.os) }}" })).toEqual(["x!", "y!"]);
+    expect(names({ name: "matrix" })).toEqual(["matrix (x, 1)", "matrix (y, 1)"]);
     expect(plan({ name: "Suite" })[0].name).toBe("Suite");
   });
 
@@ -320,6 +324,18 @@ describe("a planned job", () => {
     expect(job).toMatchObject({ name: "a" });
     expect(job.reason).toContain("workflow token");
     expect(job.result).toBeUndefined();
+  });
+
+  it("does not answer a condition outside the grammar it knows", () => {
+    const [job] = plan({ if: "contains(needs.*.result, 'failure')" });
+    expect(job.reason).toContain("Unsupported expression");
+    expect(job.result).toBeUndefined();
+  });
+
+  it("does not answer a step with a setting it does not know", () => {
+    const [job] = plan({ steps: [{ run: "true", "a-future-one": 1 }, { run: "true" }] });
+    expect(job.steps[0].unavailable).toContain("a-future-one");
+    expect(job.steps[1].unavailable).toBeUndefined();
   });
 
   it("fails alone when a failed job left its matrix empty", () => {
@@ -527,5 +543,6 @@ describe("jobs that depend on others", () => {
       { result: "success", outputs: { a: "", b: "2" } },
     ];
     expect(combineLegs(later).outputs).toEqual({ a: "1", b: "2" });
+    expect(combineLegs([{ result: "success", outputs: { a: "" } }]).outputs).toEqual({ a: "" });
   });
 });

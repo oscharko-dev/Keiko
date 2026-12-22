@@ -2,9 +2,10 @@
 // runner. The developer's own Node.js can be built differently: Homebrew's keeps its code in a separate
 // library, and a check that copies the program then fails here and passes on GitHub.
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 import {
   approvedNodeStageArguments,
@@ -13,7 +14,9 @@ import {
 import { sha256FileChunked } from "../digest.mjs";
 
 const REPOSITORY = resolve(import.meta.dirname, "..", "..", "..");
-const CURL = ["--proto", "=https", "--tlsv1.2", "--fail", "--silent", "--show-error", "--location"];
+const CURL =
+  "--proto =https --tlsv1.2 --fail --silent --show-error --location --connect-timeout 20 --max-time 600";
+const run = promisify(execFile);
 
 /** The archive and digest this repository approves for the portable product, the version CI pins. */
 export function approvedRelease() {
@@ -23,12 +26,15 @@ export function approvedRelease() {
 }
 
 function download(url, target) {
-  const stdio = ["ignore", "ignore", "pipe"];
-  execFileSync("/usr/bin/curl", [...CURL, "--output", target, url], { stdio });
+  return run("/usr/bin/curl", [...CURL.split(" "), "--output", target, url]);
 }
 
 /** The folder of the release below `cache`. It is downloaded and checked once. */
-export function nodeRelease(cache, { url, sha256 } = approvedRelease(), fetchFile = download) {
+export async function nodeRelease(
+  cache,
+  { url, sha256 } = approvedRelease(),
+  fetchFile = download,
+) {
   const name = basename(url, ".tar.gz");
   const folder = join(cache, name);
   if (existsSync(folder)) return folder;
@@ -36,11 +42,11 @@ export function nodeRelease(cache, { url, sha256 } = approvedRelease(), fetchFil
   const partial = mkdtempSync(join(cache, "partial-"));
   try {
     const archive = join(partial, "archive.tar.gz");
-    fetchFile(url, archive);
+    await fetchFile(url, archive);
     if (sha256FileChunked(archive) !== sha256) {
       throw new Error(`${url} does not have the digest this repository approves`);
     }
-    execFileSync("/usr/bin/tar", ["-xzf", archive, "-C", partial]);
+    await run("/usr/bin/tar", ["-xzf", archive, "-C", partial]);
     renameSync(join(partial, name), folder);
   } finally {
     rmSync(partial, { recursive: true, force: true });

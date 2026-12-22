@@ -2,7 +2,7 @@
 // workflow files stay the only description of what CI does. Node builtins only: the job agent runs
 // this inside the container before any dependency is installed.
 //
-// Everything outside the supported grammar throws. A silent `null` would let a condition skip a
+// Everything outside the supported grammar throws, and what asked for it is not checked. A silent `null` would let a condition skip a
 // check that CI runs, and the local verdict would then claim more than it measured.
 
 /** The value needs a credential or service only GitHub has. The step that asks is not checked here. */
@@ -10,6 +10,15 @@ export class UnavailableHereError extends Error {
   constructor(name) {
     super(`needs ${name}, which only GitHub has`);
     this.name = "UnavailableHereError";
+  }
+}
+
+/** Outside the grammar this command knows. GitHub may well evaluate it, so nothing failed here. */
+export class UnsupportedExpressionError extends UnavailableHereError {
+  constructor(message) {
+    super(message);
+    this.name = "UnsupportedExpressionError";
+    this.message = message;
   }
 }
 
@@ -32,7 +41,7 @@ function tokenAt(source, position) {
     const text = pattern.exec(source)?.[0];
     if (text !== undefined) return { [kind]: text, end: position + text.length };
   }
-  throw new Error(`Unsupported expression at "${source.slice(position)}"`);
+  throw new UnsupportedExpressionError(`Unsupported expression at "${source.slice(position)}"`);
 }
 
 function tokenize(source) {
@@ -135,12 +144,14 @@ class Evaluator {
   }
 
   expect(operator) {
-    if (!this.take(operator)) throw new Error(`Expected "${operator}" in expression`);
+    if (!this.take(operator))
+      throw new UnsupportedExpressionError(`Expected "${operator}" in expression`);
   }
 
   run() {
     const value = this.or(true);
-    if (this.position !== this.tokens.length) throw new Error("Unexpected end of expression");
+    if (this.position !== this.tokens.length)
+      throw new UnsupportedExpressionError("Unexpected end of expression");
     return value;
   }
 
@@ -180,7 +191,8 @@ class Evaluator {
     for (;;) {
       if (this.take(".")) {
         const name = this.tokens[this.position]?.name;
-        if (name === undefined) throw new Error("Expected a property name in expression");
+        if (name === undefined)
+          throw new UnsupportedExpressionError("Expected a property name in expression");
         this.position += 1;
         value = property(value, name);
       } else if (this.take("[")) {
@@ -204,7 +216,7 @@ class Evaluator {
     if (token?.string !== undefined) {
       return token.string.slice(1, -1).replaceAll("''", "'");
     }
-    if (token?.name === undefined) throw new Error("Unsupported expression");
+    if (token?.name === undefined) throw new UnsupportedExpressionError("Unsupported expression");
     return this.named(token.name, live);
   }
 
@@ -228,7 +240,8 @@ class Evaluator {
     const implementation = Object.hasOwn(PURE_FUNCTIONS, name)
       ? PURE_FUNCTIONS[name]
       : this.scope.functions[name];
-    if (implementation === undefined) throw new Error(`Unsupported function ${name}()`);
+    if (implementation === undefined)
+      throw new UnsupportedExpressionError(`Unsupported function ${name}()`);
     return live ? implementation(...values) : null;
   }
 }
@@ -242,7 +255,8 @@ export function expressionScope(contexts, functions = {}) {
     functions,
     context(name) {
       if (name === "secrets") throw new UnavailableHereError("a repository secret");
-      if (!Object.hasOwn(contexts, name)) throw new Error(`Unknown expression context ${name}`);
+      if (!Object.hasOwn(contexts, name))
+        throw new UnsupportedExpressionError(`Unknown expression context ${name}`);
       return contexts[name];
     },
   };
@@ -269,11 +283,11 @@ function templateEnd(value, from) {
     if (value[index] === "'") quoted = !quoted;
     if (!quoted && value.startsWith("}}", index)) return index;
   }
-  throw new Error("Unterminated ${{ }} expression");
+  throw new UnsupportedExpressionError("Unterminated ${{ }} expression");
 }
 
 /** Splits a string into its literal texts and its `${{ }}` expressions. */
-function templateParts(value) {
+export function templateParts(value) {
   const parts = [];
   let position = 0;
   for (;;) {

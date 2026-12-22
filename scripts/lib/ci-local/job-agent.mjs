@@ -12,6 +12,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 
 import { localAction, matchesPreparedTree, showPreparedTree } from "./actions.mjs";
+import { measureUsage } from "./usage.mjs";
 import {
   evaluateCondition,
   expressionScope,
@@ -148,10 +149,10 @@ class Job {
 
   /** Why nothing about this step can be known here, not even whether it would run. */
   unavailableReason(step) {
-    if (this.unknownEnvironment !== undefined) return this.unknownEnvironment;
+    if (this.unanswerable !== undefined) return this.unanswerable;
     const text = JSON.stringify(step).replaceAll(/\['([\w-]+)'\]/gu, ".$1");
     // A part that is not spelled out, as in toJSON(steps), reads the answers of all steps.
-    const read = [...text.matchAll(/\bsteps(?:\.([\w-]+)|(?=\s*[)[}]|\.\*))/gu)].map(
+    const read = [...text.matchAll(/\bsteps(?:\.([\w-]+)|(?=\s*[),[}]|\.\*))/gu)].map(
       ([, id]) => id,
     );
     const source = [...this.uncheckedIds].find(
@@ -184,12 +185,13 @@ class Job {
         tolerated: step["continue-on-error"] === true,
       });
     } catch (error) {
-      if (error instanceof UnavailableHereError) await this.leaveOpen(step, error.message);
+      if (error instanceof UnavailableHereError) await this.leaveOpen(step, error);
       else this.breakStep(step, error);
     }
   }
 
-  async leaveOpen(step, reason) {
+  async leaveOpen(step, { message: reason, forWholeJob = false }) {
+    if (forWholeJob) this.unanswerable = reason;
     console.log(`\n– ${step.label}: not checked here (${reason})`);
     this.record(step, "skipped", { unchecked: reason });
     await this.runStandIn(step);
@@ -371,7 +373,7 @@ class Job {
     const { paths, contexts, job } = this.spec;
     for (const path of [paths.workspace, paths.temp]) mkdirSync(path, { recursive: true });
     writeFileSync(join(paths.temp, "event.json"), JSON.stringify(contexts.github.event));
-    this.unknownEnvironment = this.readJobEnvironment();
+    this.unanswerable = this.readJobEnvironment();
     try {
       for (const step of job.steps) await this.runStep(step, {});
     } finally {
@@ -401,7 +403,8 @@ async function main() {
       process.exit(1);
     });
   }
-  const result = await job.run();
+  const usage = measureUsage();
+  const result = { ...(await job.run()), ...usage.stop() };
   if (!existsSync(dirname(spec.paths.result))) mkdirSync(dirname(spec.paths.result));
   writeFileSync(spec.paths.result, JSON.stringify(result));
 }

@@ -26,13 +26,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "../host-executable.mjs";
+import { UnavailableHereError } from "./expressions.mjs";
 import { nodeRelease } from "./node-release.mjs";
 import { INSTALL_COMMAND } from "./plan.mjs";
 
 const LIBRARY = dirname(fileURLToPath(import.meta.url));
 const GATES = resolve(LIBRARY, "..", "..", "..", "docker", "gates");
 const RUNNER_FILE = join(GATES, "ci-runner.Dockerfile");
-const AGENT_FILES = ["job-agent.mjs", "actions.mjs", "expressions.mjs"];
+const AGENT_FILES = ["job-agent.mjs", "actions.mjs", "expressions.mjs", "usage.mjs"];
 const HOME = "/home/runner";
 const SHARED = `${HOME}/shared`;
 const ORIGIN = `${SHARED}/origin.git`;
@@ -67,8 +68,18 @@ function runLogged(command, args, { log, input, started, ...options }) {
     child.stdin.end(input);
   }
   return new Promise((resolveExit, reject) => {
+    // Nobody reads the output any more once the log is broken, and the child would wait for that.
+    const breakOff = (error) => {
+      child.kill("SIGTERM");
+      for (const stream of [child.stdout, child.stderr]) stream.resume();
+      reject(error);
+    };
+    log.once("error", breakOff);
     child.once("error", reject);
-    child.once("close", (code) => resolveExit(code ?? 1));
+    child.once("close", (code) => {
+      log.off("error", breakOff);
+      resolveExit(code ?? 1);
+    });
     child.once("exit", () => {
       // A program a job left running keeps the output open. It must not keep the run waiting.
       const close = () => {
@@ -319,6 +330,7 @@ export class LinuxLane {
       "--label",
       this.label,
       `--cpus=${String(this.limits.cpus)}`,
+      `--cpuset-cpus=0-${String(this.limits.processors - 1)}`,
       `--memory=${String(this.limits.memory)}`,
       `--memory-swap=${String(this.limits.memory)}`,
       "--shm-size=2g",
@@ -350,7 +362,9 @@ export class LinuxLane {
       if (await this.removeOwn()) return;
       await delay(this.retryMs);
     }
-    throw new Error(`could not remove the containers or volumes with the label ${this.label}`);
+    throw new Error(
+      `could not remove the containers or volumes of ${this.label}. The next run tries again.`,
+    );
   }
 
   async removeOwn() {
@@ -364,11 +378,7 @@ export class LinuxLane {
     const options = { detached: true, timeout: this.limitMs, killSignal: "SIGKILL" };
     const answer = await capture(this.docker, args, options);
     if (answer.code !== null) return answer;
-    throw new Error(`Docker does not answer. Later: docker rm -f $(${this.listOwn()})`);
-  }
-
-  listOwn() {
-    return `docker ps -aq --filter label=${this.label}`;
+    throw new Error(`Docker does not answer. The next run removes what ${this.label} left.`);
   }
 }
 
@@ -413,6 +423,17 @@ export class MacLane {
     }
   }
 
+  /** Without it nothing about a macOS job is known: neither its download nor a digest is the change's. */
+  async officialNode() {
+    this.node ??= this.release(this.cache);
+    try {
+      return await this.node;
+    } catch (error) {
+      const reason = `the official Node.js release is missing: ${error.message.trim()}`;
+      throw Object.assign(new UnavailableHereError("it"), { message: reason });
+    }
+  }
+
   async inOwnFolders(job, log) {
     const root = join(this.directory, "macos", digest(job.key));
     // Short on purpose: jobs put Unix sockets there, whose paths end at 104 characters.
@@ -440,7 +461,7 @@ export class MacLane {
     for (const file of AGENT_FILES) copyFileSync(join(LIBRARY, file), join(root, file));
     const machine = { os: "macOS", arch: "ARM64" };
     const tools = { git: resolveHostExecutable("git") };
-    const node = ownNode(this.release(this.cache), join(root, "node"));
+    const node = ownNode(await this.officialNode(), join(root, "node"));
     const spec = agentSpec(job, this.contexts, paths, machine, tools);
     let agent;
     const code = await runLogged(node, [join(root, "job-agent.mjs")], {

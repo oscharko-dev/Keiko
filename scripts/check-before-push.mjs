@@ -27,8 +27,10 @@ import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 
 const WORKFLOWS = join(".github", "workflows");
 /** What separates the commands of a script, and the words that may stand before one. */
-const SEPARATORS = /[\n;|&()]+/u;
-const PREFIX = /^(?:!|if|then|elif|else|do|while|until|time|[A-Za-z_]\w*=.*)$/u;
+const SEPARATORS = /[\n;|&()`]+/u;
+const PREFIX = /^(?:[!{]|if|then|elif|else|do|while|until|time|[A-Za-z_]\w*=.*)$/u;
+/** Programs that start the command among their own arguments. */
+const WRAPPER = /^(?:command|env|exec|nice|sudo|timeout|xargs)$/u;
 const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
 const CHECKS = [
   /^npm (?:--workspace \S+ )?run (?:-s )?(?:check:|verify:|typecheck|format:check)/u,
@@ -88,7 +90,8 @@ function commandsInQuotes(quoted) {
 /** One command without the shell keywords and variables in front of it. */
 function withoutPrefix(command) {
   const words = command.replaceAll('"', "").split(/\s+/u).filter(Boolean);
-  const start = words.findIndex((word) => !PREFIX.test(word));
+  let start = words.findIndex((word) => !PREFIX.test(word));
+  if (WRAPPER.test(words[start])) start = words.findIndex((word) => /^(?:npm|node)$/u.test(word));
   return start === -1 ? "" : words.slice(start).join(" ");
 }
 
@@ -285,10 +288,17 @@ export async function main(argv, cwd) {
   }
   // Their own folder, as in the workflow: the evaluation would write its evidence into the checkout.
   const evidence = mkdtempSync(join(tmpdir(), "keiko-before-push-"));
+  const remove = () => rmSync(evidence, { recursive: true, force: true });
+  // Also after Ctrl-C, which ends this process before any `finally`.
+  process.once("exit", remove);
+  const interrupt = () => process.exit(130);
+  process.once("SIGINT", interrupt);
   try {
     return await judge(planned, { base, evidence, git, cwd });
   } finally {
-    rmSync(evidence, { recursive: true, force: true });
+    process.off("exit", remove);
+    process.off("SIGINT", interrupt);
+    remove();
   }
 }
 

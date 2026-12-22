@@ -71,6 +71,13 @@ describe("the commands read from the workflows", () => {
       "(cd x && npm run check:d)",
       "test -f a || npm run check:e",
       "node -p 'require(\"./package.json\").version; npm run check:z'",
+      "echo 'ready $(npm run check:z) now'",
+      "for x in 1; do npm run check:f; done",
+      "if a; then npm run check:g; elif b; then c; else npm run check:h; fi",
+      "timeout 60 npm run check:i",
+      "env A=1 npm run check:j",
+      "{ npm run check:k; }",
+      "found=`node scripts/check-l.mjs`",
     ].join("\n");
     const checks = workflowCommands([workflow(script)]).filter((name) => name.includes("check"));
     expect(checks).toEqual([
@@ -79,6 +86,13 @@ describe("the commands read from the workflows", () => {
       "npm run check:c",
       "npm run check:d",
       "npm run check:e",
+      "npm run check:f",
+      "npm run check:g",
+      "npm run check:h",
+      "npm run check:i",
+      "npm run check:j",
+      "npm run check:k",
+      "node scripts/check-l.mjs",
     ]);
   });
 
@@ -205,7 +219,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const names = ["build", "prepare:bin", "build:ui", "verify:generated", "check:a"];
     const all = { ...Object.fromEntries(names.map((name) => [name, pass])), ...scripts };
     mkdirSync(join(root, ".github", "workflows"), { recursive: true });
-    const run = 'npm run check:a -- "$QUALITY_BASE_SHA"\nnpm run lint';
+    const run = 'npm run check:a -- "$QUALITY_BASE_SHA" "${QUALITY_BASE_SHA}"\nnpm run lint';
     writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(run));
     writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: all }));
     writeFileSync(join(root, "generated.txt"), "old\n");
@@ -316,6 +330,12 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("commit", "--quiet", "-am", "regenerated");
     expect(await main([], root)).toBe(0);
   }, 40_000);
+
+  it("refuses a folder that is no Git checkout", async () => {
+    mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("This is not a Git checkout.");
+  });
 
   it("refuses new files nobody committed and an unknown base", async () => {
     checkout();

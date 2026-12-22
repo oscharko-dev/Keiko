@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { UnavailableHereError } from "../lib/ci-local/expressions.mjs";
 import { releaseLock, takeLock } from "../lib/ci-local/lock.mjs";
 import { exitCode, logTail, renderReport, summarize } from "../lib/ci-local/report.mjs";
 import {
@@ -12,6 +13,7 @@ import {
   containerBudget,
   LEAST_MACHINE_BYTES,
   LoadMonitor,
+  neededMemory,
   openFiles,
   RUNNER_MEMORY_BYTES,
 } from "../lib/ci-local/resources.mjs";
@@ -63,6 +65,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -94,7 +97,7 @@ function localRun(lane, overrides = {}) {
     },
     lanes: { linux: lane },
     monitor: { admits: () => true, sample: () => undefined, started: () => undefined },
-    parallel: 4,
+    limits: { parallel: 4, containerMemory: 64 * GIB },
     directory,
     timings: {},
     selects: () => true,
@@ -111,19 +114,23 @@ function byName(jobs) {
 describe("the scheduler", () => {
   it("starts a job after its needs, the longest known one first", async () => {
     const lane = recordingLane();
-    const timings = { "ci.yml/slow": 90, "ci.yml/quick": 10, "ci.yml/after": 1 };
+    const timings = {
+      "ci.yml/slow": { elapsed: 90 },
+      "ci.yml/quick": { elapsed: 10 },
+      "ci.yml/after": { elapsed: 1 },
+    };
     const { run } = localRun(lane, { timings });
     const jobs = byName(await run.run());
     expect(lane.order).toEqual(["scope", "slow", "quick", "after"]);
     expect(jobs["Windows smoke"]).toMatchObject({ reason: "needs Windows" });
     expect(jobs.gate.reason).toBe("waits for windows, not checked here");
-    expect(timings["ci.yml/slow"]).toBe(jobs["Slow suite"].elapsed);
+    expect(timings["ci.yml/slow"].elapsed).toBe(jobs["Slow suite"].elapsed);
     expect(readFileSync(jobs["Slow suite"].log, "utf8")).toBe("output of slow\n");
   });
 
   it("starts a job of unknown length before a short one", async () => {
     const lane = recordingLane();
-    await localRun(lane, { timings: { "ci.yml/slow": 5 } }).run.run();
+    await localRun(lane, { timings: { "ci.yml/slow": { elapsed: 5 } } }).run.run();
     expect(lane.order.slice(0, 3)).toEqual(["scope", "quick", "slow"]);
   });
 
@@ -185,6 +192,49 @@ describe("the scheduler", () => {
     await localRun(recordingLane()).run.run();
     const timers = process.getActiveResourcesInfo().filter((name) => name === "Timeout");
     expect(timers.length).toBeLessThanOrEqual(before);
+  });
+
+  it("starts next to a job only what fits into Docker's memory, a smaller one first", async () => {
+    const known = (memory) => ({ elapsed: 1, memory: memory * GIB });
+    const timings = { "ci.yml/slow": known(8), "ci.yml/quick": known(1.6) };
+    const lane = recordingLane();
+    let together = 0;
+    const execute = lane.execute;
+    const running = new Set();
+    lane.execute = async (job, log) => {
+      running.add(job.id);
+      together = Math.max(together, running.size);
+      const answer = await execute(job, log);
+      running.delete(job.id);
+      return answer;
+    };
+    const small = { parallel: 4, containerMemory: 11 * GIB };
+    await localRun(lane, { timings: { ...timings }, limits: small }).run.run();
+    expect(together).toBe(1);
+    const enough = { parallel: 4, containerMemory: 12 * GIB };
+    await localRun(lane, { timings: { ...timings }, limits: enough }).run.run();
+    expect(together).toBe(2);
+  });
+
+  it("remembers what a green job used, and nothing of one that failed", async () => {
+    const timings = {};
+    const lane = recordingLane({ slow: "failure" });
+    const execute = lane.execute;
+    lane.execute = async (job, log) => ({ ...(await execute(job, log)), memory: 7 });
+    await localRun(lane, { timings }).run.run();
+    expect(timings["ci.yml/quick"].memory).toBe(7);
+    expect(timings["ci.yml/slow"]).toBeUndefined();
+  });
+
+  it("does not call a job failed that this machine could not start", async () => {
+    const lane = {
+      execute: () => Promise.reject(new UnavailableHereError("a Node.js release")),
+    };
+    const { run, printed } = localRun(lane);
+    const jobs = await run.run();
+    expect(byName(jobs).scope.reason).toContain("a Node.js release");
+    expect(printed.join("\n")).toContain("– scope: not checked here");
+    expect(exitCode(summarize(jobs))).toBe(2);
   });
 
   it("tells the monitor about every start", async () => {
@@ -393,26 +443,35 @@ describe("the load limits", () => {
     }
   });
 
-  it("limits the number of jobs by memory, by processors and by request", () => {
-    expect(containerBudget({ cpuCount: 16, memoryBytes: 115 * GIB }).parallel).toBe(6);
-    expect(containerBudget({ cpuCount: 4, memoryBytes: 115 * GIB }).parallel).toBe(1);
-    expect(containerBudget({ cpuCount: 16, memoryBytes: 40 * GIB }).parallel).toBe(2);
-    expect(containerBudget({ cpuCount: 16, memoryBytes: 115 * GIB }, 3)).toMatchObject({
+  it("limits the number of jobs by processors and by request", () => {
+    const memoryBytes = 40 * GIB;
+    expect(containerBudget({ cpuCount: 16, memoryBytes })).toEqual({
       cpus: 4,
-      parallel: 3,
+      processors: 14,
+      memory: 16 * GIB,
+      containerMemory: 36 * GIB,
+      parallel: 7,
     });
+    expect(containerBudget({ cpuCount: 4, memoryBytes })).toMatchObject({ cpus: 3, parallel: 1 });
+    expect(containerBudget({ cpuCount: 16, memoryBytes }, 3).parallel).toBe(3);
+    expect(containerBudget({ cpuCount: 16, memoryBytes }, 99).parallel).toBe(7);
   });
 
-  it("never gives all containers together more than 90 % of the machine", () => {
+  it("never gives all containers together more than 90 % of the processors", () => {
     for (const cpuCount of [2, 4, 10, 12, 16, 24]) {
-      for (const memoryBytes of [LEAST_MACHINE_BYTES, 18 * GIB, 64 * GIB, 115 * GIB]) {
-        const budget = containerBudget({ cpuCount, memoryBytes });
-        expect(budget.parallel).toBeGreaterThanOrEqual(1);
-        expect(budget.cpus * budget.parallel).toBeLessThanOrEqual(cpuCount * 0.9);
-        if (budget.parallel === 1) continue;
-        expect(budget.memory * budget.parallel).toBeLessThanOrEqual(memoryBytes * 0.9);
-      }
+      const budget = containerBudget({ cpuCount, memoryBytes: LEAST_MACHINE_BYTES });
+      expect(budget.parallel).toBeGreaterThanOrEqual(1);
+      expect(budget.processors).toBeLessThanOrEqual(cpuCount * 0.9);
+      expect(budget.cpus).toBeLessThanOrEqual(budget.processors);
     }
+  });
+
+  it("keeps free what a job used before with a margin, and its limit when that is unknown", () => {
+    expect(neededMemory({ memory: 4 * GIB })).toBe(5 * GIB);
+    expect(neededMemory({ memory: 1 })).toBe(2 * GIB);
+    expect(neededMemory({ memory: 15 * GIB })).toBe(16 * GIB);
+    expect(neededMemory({ elapsed: 5 })).toBe(16 * GIB);
+    expect(neededMemory(undefined)).toBe(16 * GIB);
   });
 
   function monitorWith(state) {
@@ -439,19 +498,19 @@ describe("the load limits", () => {
     };
     sampleAt(5_000, 0.2);
     monitor.started();
-    expect(monitor.admits(0, 4)).toBe(true);
+    expect(monitor.admits(0, 4, GIB)).toBe(true);
     state.now = 24_999;
-    expect(monitor.admits(1, 4)).toBe(false);
+    expect(monitor.admits(1, 4, GIB)).toBe(false);
     state.now = 25_000;
-    expect(monitor.admits(1, 4)).toBe(true);
-    expect(monitor.admits(4, 4)).toBe(false);
+    expect(monitor.admits(1, 4, GIB)).toBe(true);
+    expect(monitor.admits(4, 4, GIB)).toBe(false);
     sampleAt(30_000, 0.72);
-    expect(monitor.admits(1, 4)).toBe(false);
+    expect(monitor.admits(1, 4, GIB)).toBe(false);
     // Too soon after the last reading to say anything about the load.
     sampleAt(30_500, 1);
     expect(monitor.peak.cpu).toBeCloseTo(0.72);
     sampleAt(35_000, 0.69);
-    expect(monitor.admits(1, 4)).toBe(true);
+    expect(monitor.admits(1, 4, GIB)).toBe(true);
     expect(monitor.peak).toMatchObject({ openFiles: 42 });
     expect(monitor.peak.cpu).toBeCloseTo(0.72);
   });
@@ -461,10 +520,11 @@ describe("the load limits", () => {
     const monitor = monitorWith(state);
     state.now = 60_000;
     monitor.sample();
-    expect(monitor.admits(1, 4)).toBe(false);
+    expect(monitor.admits(1, 4, 16 * GIB)).toBe(false);
+    expect(monitor.admits(1, 4, 15 * GIB)).toBe(true);
     state.available = 30 * GIB;
     monitor.sample();
-    expect(monitor.admits(1, 4)).toBe(true);
+    expect(monitor.admits(1, 4, 16 * GIB)).toBe(true);
     expect(monitor.peak.memory).toBeCloseTo(100 / 128);
   });
 
@@ -494,17 +554,51 @@ describe("the lock", () => {
   const path = () => join(directory, "run.lock");
 
   it("lets one run in and is free again afterwards", () => {
-    expect(takeLock(path(), "one")).toBeUndefined();
+    expect(takeLock(path(), "one")).toEqual([]);
     expect(() => takeLock(path(), "two")).toThrow(`process ${String(process.pid)}`);
     releaseLock(path());
-    expect(takeLock(path(), "three")).toBeUndefined();
+    expect(takeLock(path(), "three")).toEqual([]);
+    expect(readdirSync(directory)).toEqual(["run.lock"]);
+  });
+
+  it("does not take the lock of a process it may not signal", () => {
+    takeLock(path(), "other");
+    vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+    });
+    expect(() => takeLock(path(), "two")).toThrow("still going");
+  });
+
+  it("names a lock it cannot read and how to go on", () => {
+    writeFileSync(path(), "");
+    expect(() => takeLock(path(), "one")).toThrow(`${path()} cannot be read`);
+  });
+
+  it("leaves a lock alone that another run took in between", () => {
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    takeLock(path(), "killed", pid);
+    // The other run is faster: it takes the ended run's lock while this one still looks at its process.
+    const real = process.kill.bind(process);
+    vi.spyOn(process, "kill").mockImplementationOnce((...args) => {
+      takeLock(path(), "faster");
+      return real(...args);
+    });
+    expect(() => takeLock(path(), "slower")).toThrow(`process ${String(process.pid)}`);
+    expect(JSON.parse(readFileSync(path(), "utf8")).runId).toBe("faster");
+    expect(readdirSync(directory)).toEqual(["run.lock"]);
   });
 
   it("names the run that ended without cleaning up", () => {
     const { pid } = spawnSync(process.execPath, ["-e", ""]);
     takeLock(path(), "killed", pid);
-    expect(takeLock(path(), "next")).toBe("killed");
-    expect(JSON.parse(readFileSync(path(), "utf8"))).toEqual({ pid: process.pid, runId: "next" });
+    expect(takeLock(path(), "next", pid)).toEqual(["killed"]);
+    // This one was killed as well, before it had removed anything.
+    expect(takeLock(path(), "last")).toEqual(["killed", "next"]);
+    expect(JSON.parse(readFileSync(path(), "utf8"))).toEqual({
+      pid: process.pid,
+      runId: "last",
+      leftovers: ["killed", "next"],
+    });
   });
 });
 

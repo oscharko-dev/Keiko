@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,6 +17,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { showPreparedTree } from "../lib/ci-local/actions.mjs";
+import { measureUsage } from "../lib/ci-local/usage.mjs";
 import { hashFiles, parseCommandFile, runJob } from "../lib/ci-local/job-agent.mjs";
 import { createCandidate, currentBase, gitIn, sealOrigin } from "../lib/ci-local/candidate.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
@@ -211,7 +213,7 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
   });
 
   it.each([
-    ["an expression nobody can parse", "echo ${{ unknownFunction() }}"],
+    ["an expression that fails", "echo ${{ fromJSON('{') }}"],
     ["a command file nobody can parse", 'echo "a<<END" >> "$GITHUB_OUTPUT"'],
     ["a value of several lines written as one", 'printf "a=1\\n2\\n" >> "$GITHUB_OUTPUT"'],
   ])("ends what earlier steps left running after %s", async (_name, run) => {
@@ -224,6 +226,37 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(outcomes(result)).toEqual(["success", "failure", "skipped", "success"]);
     const left = Number(readFileSync(pid, "utf8"));
     await vi.waitFor(() => expect(() => process.kill(left, 0)).toThrow("ESRCH"), { timeout: 5000 });
+  });
+
+  it("does not answer a step whose expression this command does not know", async () => {
+    const steps = [
+      { run: "echo ${{ unknownFunction() }}" },
+      { if: "contains(needs.*.result, 'failure')", run: "exit 1" },
+      { run: "true" },
+    ];
+    const result = await runJob(specOf(steps));
+    expect(result.steps.map(({ unchecked }) => unchecked !== undefined)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(result.steps[0].unchecked).toBe("Unsupported function unknownfunction()");
+  });
+
+  it("tolerates a step that could not be carried out where the workflow does", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken = { id: "a", run: "echo ${{ fromJSON('{') }}", "continue-on-error": true };
+    const later = { if: "steps.a.outcome == 'failure'", run: "true" };
+    const result = await runJob(specOf([broken, later]));
+    expect(outcomes(result)).toEqual(["success", "success"]);
+    expect(result.result).toBe("success");
+  });
+
+  it("finds an unchecked step under a name with a hyphen", async () => {
+    const ask = { id: "ask-it", run: "true", env: { TOKEN: "${{ secrets.X }}" } };
+    const steps = [ask, { run: "echo ${{ steps['ask-it'].outcome }}" }];
+    const result = await runJob(specOf(steps));
+    expect(result.steps[1].unchecked).toContain("ask-it");
   });
 
   it("does not answer a step the plan marks as unavailable", async () => {
@@ -337,26 +370,29 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(withIt.steps.at(-1)).toMatchObject({ standIn: true, outcome: "failure" });
   });
 
-  it.each(["toJSON(steps)", "toJSON(steps.ask)", "steps['ask'].outcome", "steps.*.outcome"])(
-    "does not answer a step that reads %s of an unchecked step",
-    async (read) => {
-      const ask = { id: "ask", run: "true", env: { TOKEN: "${{ secrets.X }}" } };
-      const other = { id: "ask-more", run: "true" };
-      const steps = [
-        ask,
-        other,
-        { run: `echo '\${{ ${read} }}'` },
-        { run: "echo ${{ steps.ask-more.outcome }}" },
-      ];
-      const result = await runJob(specOf(steps));
-      expect(result.steps.map(({ unchecked }) => unchecked !== undefined)).toEqual([
-        true,
-        false,
-        true,
-        false,
-      ]);
-    },
-  );
+  it.each([
+    "toJSON(steps)",
+    "toJSON(steps.ask)",
+    "steps['ask'].outcome",
+    "steps.*.outcome",
+    "contains(steps, 'x')",
+  ])("does not answer a step that reads %s of an unchecked step", async (read) => {
+    const ask = { id: "ask", run: "true", env: { TOKEN: "${{ secrets.X }}" } };
+    const other = { id: "ask-more", run: "true" };
+    const steps = [
+      ask,
+      other,
+      { run: `echo '\${{ ${read} }}'` },
+      { run: "echo ${{ steps.ask-more.outcome }}" },
+    ];
+    const result = await runJob(specOf(steps));
+    expect(result.steps.map(({ unchecked }) => unchecked !== undefined)).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+  });
 
   it.each([
     [{ uses: "actions/checkout@x", with: { submodules: true } }, "submodules"],
@@ -455,11 +491,15 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
       fetch({ name: "axb", path: "again" }),
       { run: 'test "$(ls -A again)" = a' },
       upload("two", `out/a\n${join(root, "far")}`),
+      // Their only common folder is the root of the file system.
+      upload("root", `${join(root, "far")}\n/etc/hosts`),
+      fetch({ name: "root", path: "all" }),
+      { run: "test -f all/etc/hosts" },
       upload("axb", "c"),
     ];
     writeFileSync(join(root, "far"), "far");
     const result = await runJob(specOf(steps));
-    expect(outcomes(result)).toEqual([...Array.from({ length: 10 }, () => "success"), "failure"]);
+    expect(outcomes(result)).toEqual([...Array.from({ length: 13 }, () => "success"), "failure"]);
   });
 
   it("fails an upload that finds nothing, unless an unchecked step would have written it", async () => {
@@ -521,8 +561,46 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
       with: { "node-version": version, "package-manager-cache": false },
     });
     expect((await runJob(specOf([step(process.versions.node)]))).result).toBe("success");
-    const [other] = (await runJob(specOf([step("1.0.0")]))).steps;
-    expect(other.unchecked).toContain("Node.js 1.0.0");
+    // What a later step answered with this version would say nothing about the other one.
+    const other = (await runJob(specOf([step("1.0.0"), { run: "exit 1" }]))).steps;
+    expect(other).toHaveLength(2);
+    for (const { unchecked } of other) expect(unchecked).toContain("Node.js 1.0.0");
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("the use of a job container", () => {
+  function controlGroup(files) {
+    const folder = mkdtempSync(join(root, "cgroup-"));
+    for (const [name, content] of Object.entries(files)) {
+      mkdirSync(join(folder, name, ".."), { recursive: true });
+      writeFileSync(join(folder, name), content);
+    }
+    return folder;
+  }
+
+  it("is the highest memory without what the kernel gives back, and the processor time", async () => {
+    const folder = controlGroup({
+      "memory.current": "500\n",
+      "memory.stat": "anon 1\nactive_file 7\ninactive_file 100\n",
+      "cpu.stat": "usage_usec 2600000\nuser_usec 1\n",
+    });
+    const usage = measureUsage(folder, 5);
+    writeFileSync(join(folder, "memory.current"), "900\n");
+    await vi.waitFor(() => {
+      expect(usage.highest()).toBe(800);
+    });
+    writeFileSync(join(folder, "memory.current"), "300\n");
+    expect(usage.stop()).toEqual({ memory: 800, cpuSeconds: 3 });
+  });
+
+  it("is read from the older control groups as well, and is unknown without any", () => {
+    const folder = controlGroup({
+      "memory/memory.usage_in_bytes": "500\n",
+      "memory/memory.stat": "inactive_file 1\ntotal_inactive_file 100\n",
+      "cpuacct/cpuacct.usage": "2600000000\n",
+    });
+    expect(measureUsage(folder).stop()).toEqual({ memory: 400, cpuSeconds: 3 });
+    expect(measureUsage(join(folder, "none")).stop()).toEqual({});
   });
 });
 
@@ -553,6 +631,10 @@ describe("command files and hashes", () => {
           values.map((value, index) => [`n${String(index)}`, value]),
         );
         expect(parseCommandFile(rows.join(""))).toEqual(expected);
+        // One stray line anywhere between the values makes the whole file unreadable, as on GitHub.
+        const at = values.length % 2 === 0 ? 0 : rows.length;
+        const stray = rows.toSpliced(at, 0, "stray\n");
+        expect(() => parseCommandFile(stray.join(""))).toThrow("neither NAME=value");
       },
     });
   });
@@ -637,6 +719,9 @@ describe.skipIf(process.platform === "win32")("the merge candidate", () => {
     const spec = specOf([{ uses: "actions/checkout@x" }], { sha: candidate });
     mkdirSync(left, { recursive: true });
     await runJob({ ...spec, prepared: true });
+    // A step before the job's own install finds none, as on GitHub.
+    expect(statSync(join(left, "..")).mode & 0o777).toBe(0);
+    chmodSync(join(left, ".."), 0o755);
     expect(existsSync(left)).toBe(true);
     rmSync(join(root, "workspace", ".git"), { recursive: true });
     await runJob(spec);

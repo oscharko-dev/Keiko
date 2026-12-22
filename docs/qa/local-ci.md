@@ -48,7 +48,8 @@ the editor release evidence can only be judged on a fresh build. It finds stale 
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
 is a check: `npm run check:…`, `verify:…`, `typecheck`, `format:check` or `node scripts/check-…`. Commands of
-macOS and Windows jobs and of repository actions are not read. Commit first: it refuses uncommitted
+macOS and Windows jobs and of repository actions are not read. Coverage, package surface and quality
+measurements, and checks that need a token, stay out; `-- --list` names each. Commit first: it refuses uncommitted
 work, because that is not what you push. The result covers your branch as it is, so fetch and merge `dev`
 first; the command warns when the fetched `dev` has commits the branch lacks.
 
@@ -61,10 +62,11 @@ jobs run first and select the rest, as on GitHub.
 
 An action, input, shell or setting of a workflow, job or step the command does not know is reported as not
 checked, and so is every step or job that refers to the answer of an unchecked step. A value handed on
-through a file is not followed. An expression it cannot parse fails its job, as on GitHub. The actions for
+through a file is not followed. The same holds for an expression outside the grammar the command knows; the
+`workflow hygiene` job reports one that GitHub would refuse. The actions for
 checkout, Node.js, cache and artifacts are replaced by local ones (`actions.mjs`); the dependency install is
-taken from the shared image. What cannot be answered the way GitHub does is registered in
-`scripts/lib/ci-local/plan.mjs`, each entry with its reason:
+taken from the shared image. Jobs, steps and commands of this repository that need a special answer are listed
+by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
 
 - **`X64_ONLY_LEGS`**: jobs whose subject is an x64 binary. They run only where containers are x64.
 - **`DECLARED_STEPS`**: the question whether GitHub already proved this tree. A local run always
@@ -89,10 +91,13 @@ taken from the shared image. What cannot be answered the way GitHub does is regi
 - **No folder of your machine is mounted** into a container. The candidate lives in a Docker volume,
   so a container holds no file of the host open.
 
-Two or more containers together get at most 90 % of Docker's processors and memory. Another job starts only while
-the machine's processors are less than 70 % busy, 16 GB of memory are available on top of a 10 % reserve,
-and the previous job has had 20 seconds to settle. The report shows the peak of processors, memory
-and open files.
+All containers together are bound to the same 90 % of Docker's processors. A job normally needs far less than its
+16 GB. Each job records the most memory it used, and later runs keep that much free for it, with a quarter on
+top; a job without a green run on this machine counts with 16 GB. Another job starts only while all of them
+fit into 90 % of Docker's memory, its own need is available on the machine on top of a 10 % reserve, the
+processors are less than 70 % busy, and the previous job has had 20 seconds to settle. So the first run is the
+slowest. The report shows the peak of processors, memory and open files, and `result.json` the memory and
+processor seconds of each Linux job.
 
 ## What it cannot check
 
@@ -123,8 +128,9 @@ has it.
 ## What it leaves behind
 
 Each run writes its logs and `result.json` to `~/keiko-ci-local/run-*`. It removes its containers and
-volumes at the end and on Ctrl-C. What a killed run left is removed at the start of the next one. A program
-that a macOS job started in a session of its own can outlive the run.
+volumes at the end and on Ctrl-C. When that was not possible, `run.lock` stays, and the next run removes the
+containers, volumes and macOS workspaces first. Programs a macOS job was running and its `kci-*` folder in the
+temporary directory can stay after the run was killed.
 
 These stay for the next run: the `run-*` folders, `timings.json`, `macos-cache` (npm cache, Node.js and
 browsers), the volume `keiko-ci-cache` and the newest images of `keiko-ci-runner` and `keiko-ci-deps`
