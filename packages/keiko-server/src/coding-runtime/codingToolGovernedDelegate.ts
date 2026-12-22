@@ -82,6 +82,7 @@ export type GovernedCodingToolResult =
       readonly readReason?: EditReadReason | undefined;
       /** Only the authenticated live UI may display this validated path. */
       readonly affectedRelativePath?: string | undefined;
+      readonly windowsSharingPath?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
       readonly windowsNotice?: string;
       /** The steps of a verification that never executed, each with its closed reason (F74). */
@@ -274,10 +275,21 @@ export interface EditRefusalCause {
   readonly prepareCause?: EditPrepareCause;
   readonly readReason?: EditReadReason;
   readonly affectedRelativePath?: string;
+  readonly windowsSharingPath?: string;
+}
+
+function sharingCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  const { reasonCode, windowsSharingPath } = value;
+  if (reasonCode !== "EDIT_WRITE_NOT_APPLIED" && reasonCode !== "EDIT_WRITE_ROLLED_BACK")
+    return undefined;
+  return isCodingSafeActivityPresentationPath(windowsSharingPath) && !isDenied(windowsSharingPath)
+    ? { windowsSharingPath }
+    : undefined;
 }
 
 /** Both the governed delegate and the facade's staged edit port use the same presentation checks. */
 export function editRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  if (value.reasonCode !== "EDIT_PREPARE_FAILED") return sharingCause(value);
   const prepareCause = EDIT_PREPARE_CAUSES.find((word) => word === value.prepareCause);
   if (prepareCause === undefined) return undefined;
   const readReason = EDIT_READ_REASONS.find((word) => word === value.readReason);
@@ -305,7 +317,7 @@ function editFailureOutcome(
     reasonCode: result.reasonCode,
     ...(result.message === undefined ? {} : { message: result.message }),
     ...(result.stage === "session-list" ? { stage: result.stage } : {}),
-    ...(result.reasonCode === "EDIT_PREPARE_FAILED" ? editRefusalCause(result) : undefined),
+    ...editRefusalCause(result),
   };
 }
 

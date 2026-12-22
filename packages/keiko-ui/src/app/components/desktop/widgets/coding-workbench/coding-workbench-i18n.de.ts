@@ -1864,6 +1864,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Eine andere Änderung wird noch gespeichert. Warte, bis sie fertig ist.",
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "Die letzte Prüfung hat die Änderung abgelehnt. Prüfe die aktuellen Dateien.",
+  "codingWorkbench.activity.editOpenFile":
+    "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+  "codingWorkbench.activity.editOpenFileRestored":
+    "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
     "Keiko hat keine Datei geändert. Prüfe den Ordnerzugriff und ob eine andere App eine Datei sperrt.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":

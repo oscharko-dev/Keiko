@@ -2157,6 +2157,41 @@ function commitFailure(error: unknown, write?: RuntimeWrite): CommitFailure {
   return ["EDIT_COMMIT_FAILED", "The changeset could not be applied atomically."];
 }
 
+// Only the writer's same-name Windows rename probes delete sharing on this exact target.
+// EPERM can also mean missing access. A replacing rename may be blocked at either end.
+function sharingProbeFailed(error: PatchApplyError, root: string): boolean {
+  const cause = error.cause;
+  return (
+    process.platform === "win32" &&
+    isRecord(cause) &&
+    cause.code === "EBUSY" &&
+    cause.syscall === "rename" &&
+    cause.path === cause.dest &&
+    cause.path === resolve(root, error.path)
+  );
+}
+
+function attributedCommitFailure(
+  error: unknown,
+  write: RuntimeWrite | undefined,
+  root: string,
+): readonly [EditRefusal["refused"], string, string?] {
+  const failure = commitFailure(error, write);
+  const [reason] = failure;
+  if (!write || (reason !== "EDIT_WRITE_NOT_APPLIED" && reason !== "EDIT_WRITE_ROLLED_BACK"))
+    return failure;
+  if (!(error instanceof PatchApplyError) || !sharingProbeFailed(error, root)) return failure;
+  const state =
+    reason === "EDIT_WRITE_NOT_APPLIED" ? "Keiko changed no files." : "Keiko restored the files.";
+  // The message also enters diagnostics. Only the private cause may carry the relative path.
+  return [
+    reason,
+    state +
+      " The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+    error.path,
+  ];
+}
+
 // The ordinary Editor has no runtime lease. Keep its existing message contract.
 export function applyChangesetErrorMessage(error: unknown): string {
   return commitFailure(error)[1];
@@ -2233,7 +2268,11 @@ function applyChangeset(
     });
     return changesetTerminalResult(action, projection.selectedPaths, "succeeded");
   } catch (error) {
-    const [reason, message] = commitFailure(error, write);
+    const [reason, message, windowsSharingPath] = attributedCommitFailure(
+      error,
+      write,
+      snapshot.workspaceRoot,
+    );
     emitChangesetDiagnostic(
       action,
       "editor.agent.commitChangeset",
@@ -2242,7 +2281,7 @@ function applyChangeset(
       deps?.diagnostics,
     );
     const result = changesetTerminalResult(action, projection.selectedPaths, "failed", message);
-    return withEditCause(result, reason);
+    return withEditCause(result, reason, windowsSharingPath);
   }
 }
 
@@ -2431,7 +2470,7 @@ function finishChangesetResult(
 ): RouteResult {
   const attributed = resultForAction(result, snapshot);
   const cause = editCause(result);
-  if (cause) withEditCause(attributed, cause.refused);
+  if (cause) withEditCause(attributed, cause.refused, cause.windowsSharingPath);
   auditAction(action, snapshot, decision, attributed, undefined, runtimeOrigin);
   editorAgentRegistry.reportResult(attributed);
   return { status: 200, body: { result: attributed } };

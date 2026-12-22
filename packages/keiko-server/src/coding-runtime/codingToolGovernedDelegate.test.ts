@@ -429,6 +429,23 @@ describe("CodingToolGovernedDelegate", () => {
   });
 
   it.each([
+    ["EDIT_WRITE_NOT_APPLIED", "../outside.ts"],
+    ["EDIT_WRITE_ROLLED_BACK", ".env"],
+    ["EDIT_ROLLBACK_INCOMPLETE", "src/changed.ts"],
+  ])("withholds unproven sharing details for %s and %s", async (reasonCode, windowsSharingPath) => {
+    const delegate = createCodingToolGovernedDelegate({
+      ...governedPorts(),
+      editorChangeset: {
+        execute: () =>
+          Promise.resolve({ status: "failed" as const, reasonCode, windowsSharingPath }),
+      },
+    });
+    await expect(
+      delegate.execute({ ...identity, action: "edit", changeset }, undefined, liveGuard),
+    ).resolves.toEqual({ outcome: "failed", reasonCode });
+  });
+
+  it.each([
     ["src/changed.ts", "replacement-read-failed", "src/changed.ts"],
     ["../outside.ts", "replacement-read-failed", undefined],
     [".env", "replacement-read-failed", undefined],

@@ -64,8 +64,10 @@ export interface CodingRuntimeEditorMutationLeaseRegistration extends Registered
 export type CodingRuntimeMutationIdleOutcome = "idle-succeeded" | "idle-failed" | "not-idle";
 export type CodingRuntimeMutationOutcome = CodingRuntimeMutationCompletion | "cancelled";
 
-// A refusal before a claim records its cause without claiming a file was changed.
+// The private cause follows this exact lease, including a failed write after approval.
 export interface EditRefusal {
+  /** The writer's failed sharing probe. Live UI only, never Activity Log evidence. */
+  readonly windowsSharingPath?: string;
   readonly refused:
     | EditorAgentConflictCode
     | EditorAgentFailureCode

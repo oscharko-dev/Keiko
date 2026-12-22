@@ -159,6 +159,24 @@ it.each(["en", "de"] as const)(
         "Keiko hat keine Datei geändert. Prüfe den Ordnerzugriff und ob eine andere App eine Datei sperrt.",
       ],
       [
+        {
+          refusalReason: "EDIT_WRITE_NOT_APPLIED",
+          failureOrigin: "tool-error",
+          affectedRelativePath: "src/one.ts",
+        },
+        "Keiko changed no files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+        "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+      ],
+      [
+        {
+          refusalReason: "EDIT_WRITE_ROLLED_BACK",
+          failureOrigin: "tool-error",
+          affectedRelativePath: "src/two.ts",
+        },
+        "Keiko restored the files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+        "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+      ],
+      [
         { refusalReason: "EDIT_LEASE_ROLLED_BACK", failureOrigin: "keiko-refused" },
         "Write permission ended. Keiko restored the files",
         "Die Schreibfreigabe endete. Keiko hat die Dateien wiederhergestellt",
@@ -193,8 +211,9 @@ it.each(["en", "de"] as const)(
       expect(entry.dataset.failureOrigin).toBe(facts.failureOrigin);
       expect(entry).toHaveTextContent(locale === "en" ? en : de);
       expect(entry).not.toHaveTextContent(facts.refusalReason);
+      if ("affectedRelativePath" in facts)
+        expect(entry).toHaveTextContent(facts.affectedRelativePath);
     });
-    expect(row(container, 1)).toHaveTextContent("src/changes.ts");
   },
 );
 

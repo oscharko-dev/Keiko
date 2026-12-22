@@ -43,6 +43,8 @@ export interface CommittedOriginal extends StagedOriginal {
 export interface RetainedChange {
   /** Staging changed the snapshot, but the original still occupies its name. */
   readonly verificationOnly?: true;
+  /** A refused publication left a verified alias. It is not a disposable committed original. */
+  readonly pendingAlias?: { readonly cause: unknown };
   readonly renameFallback?: true;
   readonly staging?: () => StagedOriginal;
   readonly restore: () => void;
@@ -167,8 +169,7 @@ function writeFileNoFollow(
   }
 }
 
-function checkedTemp(path: string, identity: BigIntStats): WorkspaceStat {
-  const stat = nodeWorkspaceFs.stat(path);
+function assertTemporaryIdentity(stat: WorkspaceStat, identity: BigIntStats): void {
   if (
     !stat.isFile ||
     stat.isSymbolicLink ||
@@ -177,6 +178,11 @@ function checkedTemp(path: string, identity: BigIntStats): WorkspaceStat {
   ) {
     throw new Error("workspace writer refused a changed temporary file");
   }
+}
+
+function checkedTemp(path: string, identity: BigIntStats): WorkspaceStat {
+  const stat = nodeWorkspaceFs.stat(path);
+  assertTemporaryIdentity(stat, identity);
   assertSnapshot(path, stat);
   return stat;
 }
@@ -263,35 +269,92 @@ interface PreparedWrite {
   readonly path: string;
   readonly stat: WorkspaceStat;
   readonly content: string;
+  /** A Windows replacement keeps its flushed file open until publication is verified. */
+  readonly pin?: number;
+}
+
+function assertKnownAlias(path: string, expected: WorkspaceStat, alias: string): void {
+  if (expected.hardLinkCount !== 2 || dirname(path) !== dirname(alias) || path === alias)
+    throw new Error("workspace writer refused an unproven alias");
+  assertSnapshot(path, expected);
+  assertSnapshot(alias, expected);
 }
 
 // Metadata alone can miss an in-place edit on filesystems with coarse timestamps.
-function assertBytes(path: string, expected: WorkspaceStat, content: string): void {
+function assertBytes(
+  path: string,
+  expected: WorkspaceStat,
+  content: string,
+  knownAlias?: string,
+): WorkspaceStat {
+  if (knownAlias !== undefined) assertKnownAlias(path, expected, knownAlias);
   const bytes = Buffer.from(content, "utf8");
   const read = nodeWorkspaceFs.readFileUtf8WithinRootSameDescriptor?.(
     dirname(path),
     path,
     bytes.length,
-    "reject",
+    knownAlias === undefined ? "reject" : "allow",
     "complete",
   );
   if (read?.bytes?.equals(bytes) !== true || read.stat.fileIdentity !== expected.fileIdentity)
     throw new Error("workspace writer refused changed bytes");
+  return read.stat;
+}
+
+// A Windows rename can change timestamps. The live handle keeps the intended file identity
+// allocated. Bind the new name to this file and its exact bytes before taking the undo snapshot.
+function publishedSnapshot(
+  target: string,
+  write: PreparedWrite,
+  checkParent: () => void,
+): WorkspaceStat {
+  if (write.pin === undefined) return linkedSnapshot(target, write.stat, 1);
+  checkParent();
+  const published = assertBytes(target, write.stat, write.content);
+  assertTemporaryIdentity(published, fstatSync(write.pin, { bigint: true }));
+  checkParent();
+  assertSnapshot(target, published);
+  return published;
+}
+
+type PinnedWrite = PreparedWrite & { readonly pin: number };
+
+// Use the same one-step replacement for a Windows edit and its rollback. A successful
+// byte count alone does not establish that the flushed file contains the intended text.
+function replaceExisting(
+  target: string,
+  expected: WorkspaceStat,
+  write: PreparedWrite,
+  checkParent: () => void,
+): void {
+  if (write.pin !== undefined) {
+    checkParent();
+    assertBytes(write.path, write.stat, write.content);
+    checkParent();
+  }
+  assertSnapshot(write.path, write.stat);
+  assertSnapshot(target, expected);
+  renameSync(write.path, target);
 }
 
 function publicationUndo(
   target: string,
   write: PreparedWrite,
   checkParent: () => void,
-): () => void {
-  const published = linkedSnapshot(target, write.stat, 1);
-  return (): void => {
+): (original?: PinnedWrite) => void {
+  const published = publishedSnapshot(target, write, checkParent);
+  return (original): void => {
     checkParent();
     assertSnapshot(target, published);
     assertBytes(target, published, write.content);
-    checkParent();
-    assertSnapshot(target, published);
-    unlinkSync(target);
+    if (original !== undefined) {
+      replaceExisting(target, published, original, checkParent);
+      publishedSnapshot(target, original, checkParent);
+    } else {
+      checkParent();
+      assertSnapshot(target, published);
+      unlinkSync(target);
+    }
     fsyncDirectory(dirname(target));
   };
 }
@@ -373,6 +436,24 @@ function renameIntoVacancy(
   }
 }
 
+function withPinnedWrite(
+  write: PreparedWrite,
+  checkParent: () => void,
+  publish: (pinned: PinnedWrite) => void,
+): void {
+  checkParent();
+  assertSnapshot(write.path, write.stat);
+  const pin = openSync(write.path, constants.O_RDONLY | NOFOLLOW_WRITE_FLAG);
+  try {
+    assertTemporaryIdentity(write.stat, fstatSync(pin, { bigint: true }));
+    checkParent();
+    assertSnapshot(write.path, write.stat);
+    publish({ ...write, pin });
+  } finally {
+    closeSync(pin);
+  }
+}
+
 function publishWrite(
   target: string,
   write: PreparedWrite,
@@ -380,7 +461,12 @@ function publishWrite(
   checkParent: () => void,
 ): void {
   if (retention.expected !== undefined) {
-    retainOriginal(target, { ...retention, expected: retention.expected }, checkParent, write);
+    const source = { ...retention, expected: retention.expected };
+    if (process.platform === "win32") {
+      withPinnedWrite(write, checkParent, (pinned) => {
+        retainOriginal(target, source, checkParent, pinned);
+      });
+    } else retainOriginal(target, source, checkParent, write);
     return;
   }
   // An absent pre-image grants creation only.
@@ -416,18 +502,32 @@ function retainByRename(
   const staged = stagingPath(dirname(target), token);
   const moved = renameIntoVacancy(original, staged, checkParent);
   let undo: (() => void) | undefined = undefined;
-  const change = retainedOriginal(
-    target,
-    token,
-    moved,
-    checkParent,
-    () => undo?.(),
-    original.content,
-  );
+  const change = retainedOriginal(target, token, moved, checkParent, () => undo?.(), {
+    content: original.content,
+    by: "rename",
+  });
   retain(change);
   if (replacement === undefined) return;
   renameIntoVacancy(replacement, target, checkParent);
   undo = publicationUndo(target, replacement, checkParent);
+}
+
+// An existing Windows handle without delete sharing could prevent removing every hard link.
+// Probe without freeing the original name. A later sharing conflict can still refuse publication.
+function probeWindowsSharing(
+  target: string,
+  expected: WorkspaceStat,
+  original: string | undefined,
+  checkParent: () => void,
+): void {
+  if (original === undefined)
+    throw new Error("workspace writer requires the original bytes on Windows");
+  assertBytes(target, expected, original);
+  checkParent();
+  assertSnapshot(target, expected);
+  renameSync(target, target);
+  checkParent();
+  assertSnapshot(target, expected);
 }
 
 // Keep the original file, including its access controls, under an exclusive same-directory name.
@@ -444,68 +544,154 @@ function retainOriginal(
   assertSnapshot(target, expected);
   const token = randomUUID();
   const staged = stagingPath(dirname(target), token);
-  // On Windows a handle without delete sharing can prevent removing every hard link
-  // to the original. Stage by checked rename before creating any alias to a held file.
   const windows = process.platform === "win32";
-  if (windows || !linkWhenSupported(target, staged)) {
+  if (windows) probeWindowsSharing(target, expected, original, checkParent);
+  if (!linkWhenSupported(target, staged)) {
+    if (windows && replacement !== undefined)
+      throw new Error("workspace writer requires a hard link for Windows replacement");
     if (original === undefined)
       throw new Error("workspace writer requires the original bytes for rename");
     retainByRename(
       { path: target, stat: expected, content: original },
       token,
       checkParent,
-      windows
-        ? retain
-        : (change): void => {
-            retain({ ...change, renameFallback: true });
-          },
+      (change): void => {
+        retain({ ...change, renameFallback: true });
+      },
       replacement,
     );
     return;
   }
-  finishLinkedOriginal(target, token, { expected, retain }, checkParent, replacement);
+  finishLinkedOriginal(
+    target,
+    token,
+    { expected, retain, original: windows ? original : undefined },
+    checkParent,
+    replacement,
+  );
+}
+
+function windowsSharingRefusal(error: unknown): boolean {
+  return (
+    process.platform === "win32" &&
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "EBUSY" || error.code === "EPERM")
+  );
+}
+
+// Only an unlink refusal may trigger the one retry. Reprove ownership before each attempt.
+function unlinkRetained(staged: string, verify: () => void): void {
+  verify();
+  try {
+    unlinkSync(staged);
+  } catch (error) {
+    if (!windowsSharingRefusal(error)) throw error;
+    verify();
+    unlinkSync(staged);
+  }
+}
+
+function undoStaging(
+  target: string,
+  staged: string,
+  { expected, retain, original }: Retention,
+  checkParent: () => void,
+): void {
+  try {
+    checkParent();
+    const linked = linkedSnapshot(staged, expected, 2);
+    const verify = (): void => {
+      checkParent();
+      if (original !== undefined) {
+        assertBytes(target, linked, original, staged);
+        checkParent();
+        assertSnapshot(target, linked);
+      }
+      assertSnapshot(staged, linked);
+    };
+    try {
+      unlinkRetained(staged, verify);
+    } catch (cause) {
+      if (original === undefined || !windowsSharingRefusal(cause)) throw cause;
+      // A late handle can block both replacement and unlink. Rollback must prove that both
+      // names still identify the exact original before reporting an unchanged target.
+      retain({ verificationOnly: true, pendingAlias: { cause }, restore: verify });
+      return;
+    }
+    // Staging changes ctime even if publication failed. Verify the intact original at rollback.
+    const untouched = linkedSnapshot(target, expected, 1);
+    retain({
+      verificationOnly: true,
+      restore(): void {
+        checkParent();
+        if (original !== undefined) assertBytes(target, untouched, original);
+        assertSnapshot(target, untouched);
+      },
+    });
+  } catch (cause) {
+    throw new IncompleteWriteError("workspace writer could not undo staging", { cause });
+  }
+}
+
+// A replacing rename can report EPERM for several reasons. Re-probe the intact target so the
+// caller can name a sharing lock only when Windows refused that exact original's own name.
+function targetSharingRefusal(
+  error: unknown,
+  target: string,
+  staged: string,
+  expected: WorkspaceStat,
+  checkParent: () => void,
+): unknown {
+  if (!windowsSharingRefusal(error)) return error;
+  checkParent();
+  assertSnapshot(target, linkedSnapshot(staged, expected, 2));
+  try {
+    renameSync(target, target);
+  } catch (probe) {
+    if (probe instanceof Error && "code" in probe && probe.code === "EBUSY") return probe;
+  }
+  return error;
 }
 
 function finishLinkedOriginal(
   target: string,
   token: string,
-  { expected, retain }: Retention,
+  retention: Retention,
   checkParent: () => void,
   replacement?: PreparedWrite,
 ): void {
+  const { expected, retain, original } = retention;
   const staged = stagingPath(dirname(target), token);
   try {
     checkParent();
     const linked = linkedSnapshot(staged, expected, 2);
-    if (replacement !== undefined) assertSnapshot(replacement.path, replacement.stat);
-    assertSnapshot(target, linked);
-    if (replacement === undefined) unlinkSync(target);
-    else renameSync(replacement.path, target);
+    if (replacement === undefined) {
+      assertSnapshot(target, linked);
+      unlinkSync(target);
+    } else replaceExisting(target, linked, replacement, checkParent);
   } catch (error) {
-    try {
-      checkParent();
-      linkedSnapshot(staged, expected, 2);
-      unlinkSync(staged);
-      // A failed publication can still change ctime through staging. Record the
-      // intact original and verify it again during rollback.
-      const untouched = linkedSnapshot(target, expected, 1);
-      retain({
-        verificationOnly: true,
-        restore(): void {
-          checkParent();
-          assertSnapshot(target, untouched);
-        },
-      });
-    } catch (cause) {
-      throw new IncompleteWriteError("workspace writer could not undo staging", { cause });
-    }
-    throw error;
+    const refusal =
+      replacement === undefined
+        ? error
+        : targetSharingRefusal(error, target, staged, expected, checkParent);
+    undoStaging(target, staged, retention, checkParent);
+    throw refusal;
   }
   try {
     checkParent();
     const undo =
       replacement === undefined ? undefined : publicationUndo(target, replacement, checkParent);
-    retain(retainedOriginal(target, token, linkedSnapshot(staged, expected, 1), checkParent, undo));
+    retain(
+      retainedOriginal(
+        target,
+        token,
+        linkedSnapshot(staged, expected, 1),
+        checkParent,
+        undo,
+        original === undefined ? undefined : { content: original, by: "windows-link" },
+      ),
+    );
   } catch (cause) {
     throw new IncompleteWriteError("workspace writer lost the staged file", { cause });
   }
@@ -516,18 +702,17 @@ function retainedOriginal(
   token: string,
   expected: WorkspaceStat,
   checkParent: () => void,
-  undo?: () => void,
-  renamedContent?: string,
+  undo?: (original?: PinnedWrite) => void,
+  source?: { readonly content: string; readonly by: "windows-link" | "rename" },
 ): RetainedChange {
   const staged = stagingPath(dirname(target), token);
   const checkOriginal = (): void => {
     checkParent();
-    if (renamedContent !== undefined) assertBytes(staged, expected, renamedContent);
+    if (source !== undefined) assertBytes(staged, expected, source.content);
     assertSnapshot(staged, expected);
   };
   const discard = (): void => {
-    checkOriginal();
-    unlinkSync(staged);
+    unlinkRetained(staged, checkOriginal);
     fsyncDirectory(dirname(target));
   };
   return {
@@ -538,29 +723,46 @@ function retainedOriginal(
     },
     restore(): void {
       checkOriginal();
+      if (source?.by === "windows-link" && undo !== undefined) {
+        withPinnedWrite(
+          { path: staged, stat: expected, content: source.content },
+          checkParent,
+          undo,
+        );
+        return;
+      }
       undo?.();
       checkParent();
       assertSnapshot(staged, expected);
-      if (renamedContent !== undefined) {
+      if (source?.by === "rename") {
         renameIntoVacancy(
-          { path: staged, stat: expected, content: renamedContent },
+          { path: staged, stat: expected, content: source.content },
           target,
           checkParent,
         );
         fsyncDirectory(dirname(target));
         return;
       }
-      // Never replace a file created by another writer. If the name is taken, keep the
-      // retained original available for human recovery, as for any other failed restore.
-      linkSync(staged, target);
-      checkParent();
-      const restored = linkedSnapshot(target, expected, 2);
-      assertSnapshot(staged, restored);
-      unlinkSync(staged);
-      linkedSnapshot(target, expected, 1);
-      fsyncDirectory(dirname(target));
+      restoreVacantName(target, staged, expected, checkParent);
     },
   };
+}
+
+// A deletion grants restoration only to a still-vacant name. Keep the retained original
+// available for human recovery if another writer has taken that name.
+function restoreVacantName(
+  target: string,
+  staged: string,
+  expected: WorkspaceStat,
+  checkParent: () => void,
+): void {
+  linkSync(staged, target);
+  checkParent();
+  const restored = linkedSnapshot(target, expected, 2);
+  assertSnapshot(staged, restored);
+  unlinkSync(staged);
+  linkedSnapshot(target, expected, 1);
+  fsyncDirectory(dirname(target));
 }
 
 function stagingPath(dir: string, token: string): string {

@@ -2084,8 +2084,11 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
   );
 
   async function reviewedEdit(
-    settlement: "rejected" | "rollback-incomplete",
-    reasonCode: "CHANGE_REJECTED" | "EDIT_ROLLBACK_INCOMPLETE",
+    settlement:
+      | "rejected"
+      | "rollback-incomplete"
+      | { readonly refused: "EDIT_WRITE_NOT_APPLIED"; readonly windowsSharingPath: string },
+    reasonCode: "CHANGE_REJECTED" | "EDIT_ROLLBACK_INCOMPLETE" | "EDIT_WRITE_NOT_APPLIED",
   ): Promise<ServerLogEvent[]> {
     const liveBinding = { ...admittedBinding, expiresAt: "2099-01-01T00:00:00.000Z" };
     const events: ServerLogEvent[] = [];
@@ -2128,9 +2131,24 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
         undefined,
         { check: (): true => true, binding: liveBinding },
       ),
-    ).resolves.toEqual({ status: "failed", reasonCode });
+    ).resolves.toEqual({
+      status: "failed",
+      reasonCode,
+      ...(typeof settlement === "object"
+        ? { windowsSharingPath: settlement.windowsSharingPath }
+        : {}),
+    });
     return events;
   }
+
+  it("keeps a reviewed edit's sharing refusal off the Activity Log path fields", async () => {
+    const events = await reviewedEdit(
+      { refused: "EDIT_WRITE_NOT_APPLIED", windowsSharingPath: "src/a.ts" },
+      "EDIT_WRITE_NOT_APPLIED",
+    );
+    expect(events.at(-1)?.extra).toMatchObject({ reasonCode: "EDIT_WRITE_NOT_APPLIED" });
+    expect(JSON.stringify(events)).not.toContain("src/a.ts");
+  });
 
   it("reports incomplete rollback after a queued review", async () => {
     const events = await reviewedEdit("rollback-incomplete", "EDIT_ROLLBACK_INCOMPLETE");

@@ -1808,6 +1808,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Another change is still being written. Wait for it to finish.",
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "The final check rejected the edit. Review the current files.",
+  "codingWorkbench.activity.editOpenFile":
+    "Keiko changed no files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+  "codingWorkbench.activity.editOpenFileRestored":
+    "Keiko restored the files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
     "Keiko changed no files. Check folder access and whether another app has a file open.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":

@@ -511,7 +511,7 @@ function codingToolEditOutcome(result: CodingToolResult): CodingToolEditOutcome 
 
 function bodyFreeEditRefusalCause(
   cause: EditRefusalCause | undefined,
-): Omit<EditRefusalCause, "affectedRelativePath"> {
+): Pick<EditRefusalCause, "prepareCause" | "readReason"> {
   return {
     ...(cause?.prepareCause === undefined ? {} : { prepareCause: cause.prepareCause }),
     ...(cause?.readReason === undefined ? {} : { readReason: cause.readReason }),
@@ -532,7 +532,8 @@ export function codingToolEditPresentation(
   );
   if (refusalReason === undefined) return {};
   const cause = EDIT_REFUSAL_CAUSES.get(result);
-  const { affectedRelativePath, prepareCause, readReason } = cause ?? {};
+  const { prepareCause, readReason } = cause ?? {};
+  const affectedRelativePath = cause?.windowsSharingPath ?? cause?.affectedRelativePath;
   return Object.freeze({
     refusalReason,
     failureOrigin: editAdvice(refusalReason, cause).origin,
@@ -2072,6 +2073,16 @@ function editAdvice(
   code: CodingSafeActivityEditRefusalReason,
   cause: EditRefusalCause | undefined,
 ): EditAdvice {
+  if (cause?.windowsSharingPath !== undefined) {
+    const state =
+      code === "EDIT_WRITE_NOT_APPLIED" ? "Keiko changed no files." : "Keiko restored the files.";
+    return {
+      origin: "tool-error",
+      guidance:
+        state +
+        " The file is open in another program. Ask the user to close it there. If cleanup is pending, ask them to have the folder checked before retrying. Read the files again before editing.",
+    };
+  }
   if (cause?.readReason !== undefined) return EDIT_READ_ADVICE[cause.readReason];
   if (cause?.prepareCause !== undefined) return EDIT_PREPARE_ADVICE[cause.prepareCause];
   return EDIT_FAILURE_ADVICE[code];
@@ -2115,7 +2126,7 @@ function projectEditFailure(
       guidance: EDIT_FAILURE_ADVICE.EDIT_SESSION_LOOKUP_FAILED.guidance,
     };
   }
-  const cause = safeReasonCode === "EDIT_PREPARE_FAILED" ? editRefusalCause(value) : undefined;
+  const cause = editRefusalCause(value);
   const result = { ...base, ...editFailureCoaching(safeReasonCode, value.message, cause) };
   if (cause !== undefined) EDIT_REFUSAL_CAUSES.set(result, cause);
   return result;

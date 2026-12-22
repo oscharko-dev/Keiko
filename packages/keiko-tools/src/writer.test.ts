@@ -9,15 +9,18 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { makeWorkspace } from "./_support.js";
 import { applyPatch, type ApplyDeps } from "./patch.js";
 import { createContainedNodeWorkspaceWriter } from "./writer.js";
 
 const io = vi.hoisted(() => ({
   stalled: false,
+  corruptWrite: false,
   failLink: false,
   linkFault: vi.fn<(from: string, to: string) => void>(),
   beforeRename: vi.fn<(from: string, to: string) => void>(),
@@ -25,6 +28,7 @@ const io = vi.hoisted(() => ({
   beforeUnlink: vi.fn<(path: string) => void>(),
   failUnlink: "",
   failDiscard: 0,
+  lockedDiscard: "",
   discards: 0,
 }));
 vi.mock("node:fs", async (original) => {
@@ -44,9 +48,10 @@ vi.mock("node:fs", async (original) => {
     unlinkSync: (path: string): void => {
       io.beforeUnlink(path);
       if (path.includes(".keiko-remove.")) io.discards += 1;
-      if (io.discards > 0 && io.discards === io.failDiscard && path.includes(".keiko-remove.")) {
+      if (io.discards > 0 && io.discards === io.failDiscard && path.includes(".keiko-remove."))
+        io.lockedDiscard = path;
+      if (path === io.lockedDiscard)
         throw Object.assign(new Error("PRIVATE_lock"), { code: "EBUSY" });
-      }
       if (io.failUnlink !== "" && path.endsWith(io.failUnlink)) {
         io.failUnlink = "";
         throw new Error("unlink unavailable");
@@ -60,6 +65,7 @@ vi.mock("node:fs", async (original) => {
       length: number | string,
     ): number => {
       if (io.stalled) return 0;
+      if (io.corruptWrite) return fs.writeSync(fd, Buffer.alloc(Number(length), 0x78));
       if (typeof data === "string") return fs.writeSync(fd, Buffer.from(data).subarray(0, 2));
       return fs.writeSync(fd, data, offset, Math.min(2, Number(length)));
     },
@@ -69,6 +75,7 @@ vi.mock("node:fs", async (original) => {
 const roots: string[] = [];
 afterEach(() => {
   io.stalled = false;
+  io.corruptWrite = false;
   io.failLink = false;
   io.linkFault.mockReset();
   io.beforeRename.mockReset();
@@ -77,11 +84,12 @@ afterEach(() => {
   vi.restoreAllMocks();
   io.discards = 0;
   io.failDiscard = 0;
+  io.lockedDiscard = "";
   io.failUnlink = "";
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-// Exercise hard-link retention even when this test runs on a Windows host.
+// Exercise the non-Windows path even when this test runs on a Windows host.
 function useLinkRetention(): void {
   if (process.platform === "win32") vi.spyOn(process, "platform", "get").mockReturnValue("linux");
 }
@@ -213,7 +221,7 @@ it("keeps all three writes and attempts every discard when the second original i
   const applied = applyPatch(info, diff, enabled);
   expect(applied.changedFiles).toEqual(names);
   expect(applied.cleanup).toEqual({ pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 });
-  expect(io.discards).toBe(3);
+  expect(io.discards).toBe(process.platform === "win32" ? 4 : 3);
   for (const name of names) expect(readFileSync(join(root, name), "utf8")).toBe("new\n");
   const staged = retainedNames(root);
   expect(staged).toHaveLength(1);
@@ -403,19 +411,361 @@ function holdOpen(target: string): () => void {
   };
 }
 
-function windowsWorkspace(): ReturnType<typeof makeWorkspace> {
+function editWorkspace(): ReturnType<typeof makeWorkspace> {
   const workspace = makeWorkspace();
   roots.push(workspace.root);
   writeFileSync(join(workspace.root, "file.txt"), "before\n");
+  return workspace;
+}
+
+function windowsWorkspace(): ReturnType<typeof makeWorkspace> {
+  const workspace = editWorkspace();
   vi.spyOn(process, "platform", "get").mockReturnValue("win32");
   return workspace;
 }
+
+it.each([false, true])(
+  "reports an intact Windows file and pending alias cleanup after a late lock, earlier write = %s",
+  (multiple) => {
+    const { root, info } = windowsWorkspace();
+    const target = realpathSync.native(join(root, "file.txt"));
+    const original = statSync(target, { bigint: true }).ino;
+    const first = join(root, "a.txt");
+    writeFileSync(first, "old\n");
+    const firstId = statSync(first, { bigint: true }).ino;
+    io.afterRename.mockImplementation((from, to) => {
+      if (from === target && to === target) holdOpen(target);
+    });
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    const diff = (multiple ? replaceFile("a.txt", "old", "new") : "") + modifyFile;
+    expect(() => applyPatch(info, diff, { ...enabled, onRollback, onCleanup })).toThrow(
+      multiple ? "apply failed, rolled back" : "apply failed, no files written",
+    );
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith(multiple ? "restored" : "not-written");
+    expect(onCleanup).toHaveBeenCalledExactlyOnceWith(
+      { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
+      expect.objectContaining({ code: "EBUSY" }),
+    );
+    expect(readFileSync(first, "utf8")).toBe("old\n");
+    expect(statSync(first, { bigint: true })).toMatchObject({ ino: firstId, nlink: 1n });
+    const backups = retainedNames(root);
+    expect(backups).toHaveLength(1);
+    const attempts = io.beforeUnlink.mock.calls.filter(([path]) => path.includes(".keiko-remove."));
+    expect(attempts).toHaveLength(2);
+    for (const file of ["file.txt", ...backups]) {
+      expect(readFileSync(join(root, file), "utf8")).toBe("before\n");
+      expect(statSync(join(root, file), { bigint: true })).toMatchObject({
+        ino: original,
+        nlink: 2n,
+      });
+    }
+  },
+);
+
+it.each(["released", "locked", "replaced"])(
+  "retries a Windows cleanup only for the same retained file, %s",
+  (scenario) => {
+    const { root, info } = windowsWorkspace();
+    let attempts = 0;
+    io.beforeUnlink.mockImplementation((path) => {
+      if (!path.includes(".keiko-remove.")) return;
+      attempts += 1;
+      if (attempts === 1 && scenario === "replaced") {
+        renameSync(path, join(root, "first.txt"));
+        writeFileSync(path, "before\n");
+      }
+      if (attempts === 1 || scenario === "locked")
+        throw Object.assign(new Error("PRIVATE_sharing"), { code: "EPERM" });
+    });
+    const result = applyPatch(info, modifyFile, enabled);
+    expect(result.changedFiles).toEqual(["file.txt"]);
+    expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("after\n");
+    expect(attempts).toBe(scenario === "replaced" ? 1 : 2);
+    if (scenario === "released") {
+      expect(result.cleanup).toBeUndefined();
+      expect(retainedNames(root)).toEqual([]);
+    } else {
+      expect(result.cleanup?.pendingCount).toBe(1);
+      expect(retainedNames(root)).toHaveLength(1);
+    }
+  },
+);
+
+it("keeps rollback incomplete if the Windows alias and the original no longer agree", () => {
+  const { root, info } = windowsWorkspace();
+  const target = join(root, "file.txt");
+  io.beforeRename.mockImplementation((from, to) => {
+    if (from !== to) throw Object.assign(new Error("locked"), { code: "EBUSY" });
+  });
+  io.beforeUnlink.mockImplementation((path) => {
+    if (!path.includes(".keiko-remove.")) return;
+    writeFileSync(target, "edited\n");
+    throw Object.assign(new Error("locked"), { code: "EBUSY" });
+  });
+  expect(() => applyPatch(info, modifyFile, enabled)).toThrow("rollback incomplete");
+  expect(readFileSync(target, "utf8")).toBe("edited\n");
+  expect(retainedNames(root)).toHaveLength(1);
+});
+
+it("rechecks the original bytes at the Windows target after the rollback rename", () => {
+  const { root, info } = windowsWorkspace();
+  const target = join(root, "file.txt");
+  const second = join(root, "second.txt");
+  writeFileSync(second, "unchanged\n");
+  holdOpen(second);
+  io.afterRename.mockImplementation((from) => {
+    if (from.includes(".keiko-remove.")) writeFileSync(target, "edited\n");
+  });
+  const diff = modifyFile + replaceFile("second.txt", "unchanged", "new");
+  expect(() => applyPatch(info, diff, enabled)).toThrow("rollback incomplete");
+  expect(readFileSync(target, "utf8")).toBe("edited\n");
+  expect(readFileSync(second, "utf8")).toBe("unchanged\n");
+});
+
+it("refuses a full-count Windows write with wrong bytes before replacing the original", () => {
+  const { root, info } = windowsWorkspace();
+  const target = join(root, "file.txt");
+  const original = statSync(target, { bigint: true }).ino;
+  io.corruptWrite = true;
+  expect(() => applyPatch(info, modifyFile, enabled)).toThrow("apply failed, no files written");
+  expect(io.beforeRename.mock.calls.every(([from, to]) => from === to)).toBe(true);
+  expect(readFileSync(target, "utf8")).toBe("before\n");
+  expect(statSync(target, { bigint: true })).toMatchObject({ ino: original, nlink: 1n });
+  expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
+});
+
+it.each(["restored", "refused"])(
+  "keeps a complete file at its Windows name when rollback is %s",
+  (result) => {
+    const { root, info } = windowsWorkspace();
+    const target = realpathSync.native(join(root, "file.txt"));
+    const original = statSync(target, { bigint: true }).ino;
+    const second = join(root, "second.txt");
+    writeFileSync(second, "unchanged\n");
+    const observed: string[][] = [];
+    io.beforeRename.mockImplementation((from, to) => {
+      if (from.endsWith("second.txt")) throw new Error("second edit refused");
+      if (to === target && from.includes(".keiko-remove.")) {
+        observed.push([readFileSync(to, "utf8"), readFileSync(from, "utf8")]);
+        if (result === "refused") throw new Error("restore refused");
+      }
+    });
+    // The old two-step restore lost the target when the second step failed.
+    io.linkFault.mockImplementation((_from, to) => {
+      if (to === target && result === "refused") throw new Error("restore refused");
+    });
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const diff = modifyFile + replaceFile("second.txt", "unchanged", "new");
+    const restored = result === "restored";
+    expect(() => applyPatch(info, diff, { ...enabled, onRollback })).toThrow(
+      restored ? "apply failed, rolled back" : "rollback incomplete",
+    );
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith(restored ? "restored" : "incomplete");
+    expect(readFileSync(target, "utf8")).toBe(restored ? "before\n" : "after\n");
+    expect(readFileSync(second, "utf8")).toBe("unchanged\n");
+    expect(observed).toEqual([["after\n", "before\n"]]);
+    expect(io.beforeUnlink).not.toHaveBeenCalledWith(target);
+    expect(statSync(target).nlink).toBe(1);
+    const backups = retainedNames(root);
+    expect(backups).toHaveLength(restored ? 0 : 1);
+    const file = backups[0] === undefined ? target : join(root, backups[0]);
+    expect(readFileSync(file, "utf8")).toBe("before\n");
+    expect(statSync(file, { bigint: true })).toMatchObject({ ino: original, nlink: 1n });
+  },
+);
+
+function consecutiveReplacements({ root, info }: ReturnType<typeof makeWorkspace>): void {
+  const target = realpathSync.native(join(root, "file.txt"));
+  const atReplacement: unknown[] = [];
+  const visible: (string | undefined)[] = [];
+  io.beforeRename.mockImplementation((from, to) => {
+    if (from !== to) {
+      atReplacement.push([
+        realpathSync.native(to),
+        readFileSync(target, "utf8"),
+        statSync(target).nlink,
+      ]);
+    }
+  });
+  io.afterRename.mockImplementation(() => {
+    const file = statSync(target, { throwIfNoEntry: false });
+    visible.push(file === undefined ? undefined : readFileSync(target, "utf8"));
+  });
+  for (const [before, after] of [
+    ["before", "after"],
+    ["after", "next"],
+  ] as const) {
+    const result = applyPatch(info, replaceFile("file.txt", before, after), enabled);
+    expect(result.changedFiles).toEqual(["file.txt"]);
+    expect(result.cleanup).toBeUndefined();
+    expect(statSync(target).nlink).toBe(1);
+    expect(readFileSync(target, "utf8")).toBe(after + "\n");
+    expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
+  }
+  expect(atReplacement).toEqual([
+    [target, "before\n", 2],
+    [target, "after\n", 2],
+  ]);
+  expect(visible).toEqual(["before\n", "after\n", "after\n", "next\n"]);
+}
+
+it("keeps the Windows target named across every publication boundary", () => {
+  consecutiveReplacements(windowsWorkspace());
+});
+
+function lockedAfterPublication(
+  { root, info }: ReturnType<typeof makeWorkspace>,
+  lock: (path: string) => () => void,
+): void {
+  const target = realpathSync.native(join(root, "file.txt"));
+  const original = statSync(target, { bigint: true }).ino;
+  const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+  const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+  const deps = { ...enabled, cleanupStore: cleanupStore(), onCleanup, onRollback };
+  const pending = { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 };
+  let release: (() => void) | undefined;
+  let retained = "";
+  io.afterRename.mockImplementation((from, to) => {
+    if (to !== target || from === to) return;
+    const [backup] = retainedNames(root);
+    if (backup === undefined) throw new Error("Missing retained original after publication");
+    retained = realpathSync.native(join(root, backup));
+    release = lock(retained);
+  });
+  let applied: ReturnType<typeof applyPatch>;
+  let published: bigint;
+  try {
+    applied = applyPatch(info, modifyFile, deps);
+    expect(applied.changedFiles).toEqual(["file.txt"]);
+    expect(applied.cleanup).toEqual(pending);
+    const code: unknown = expect.stringMatching(/^E(?:BUSY|PERM|ACCES)$/u);
+    expect(onCleanup).toHaveBeenCalledExactlyOnceWith(pending, expect.objectContaining({ code }));
+    expect(io.beforeUnlink).toHaveBeenCalledWith(retained);
+    expect(retainedNames(root)).toHaveLength(1);
+    expect(statSync(retained, { bigint: true })).toMatchObject({ ino: original, nlink: 1n });
+    expect(readFileSync(retained)).toEqual(Buffer.from("before\n"));
+    published = statSync(target, { bigint: true }).ino;
+    expect(published).not.toBe(original);
+    expect(readFileSync(target)).toEqual(Buffer.from("after\n"));
+  } finally {
+    release?.();
+  }
+  // An unrelated file with the same naming pattern and bytes has no cleanup receipt.
+  const unknown = ".keiko-remove.10213243-5465-4768-a89a-0123456789ab.tmp";
+  writeFileSync(join(root, unknown), "before\n");
+  const next = applyPatch(info, createNew, deps);
+  expect(next.created).toEqual(["new.txt"]);
+  expect(next.cleanup).toEqual({ pendingCount: 0, recoveredCount: 1, storeFailureCount: 0 });
+  expect(retainedNames(root)).toEqual([unknown]);
+  expect(readFileSync(join(root, unknown))).toEqual(Buffer.from("before\n"));
+  expect(statSync(target, { bigint: true })).toMatchObject({ ino: published, nlink: 1n });
+  expect(readFileSync(target)).toEqual(Buffer.from("after\n"));
+  expect(applied.changedFiles).toEqual(["file.txt"]);
+  expect(onRollback).not.toHaveBeenCalled();
+}
+
+it("keeps a Windows edit applied when the retained original is locked after publication", () => {
+  lockedAfterPublication(windowsWorkspace(), holdOpen);
+});
+
+// Run on an NTFS temporary directory. These tests use Windows and its real sharing rules.
+it.runIf(process.platform === "win32")(
+  "real NTFS keeps a Windows edit applied when the retained original is locked after publication",
+  () => {
+    lockedAfterPublication(editWorkspace(), (path) => {
+      const held = new DatabaseSync(path, { readOnly: true });
+      return (): void => {
+        held.close();
+      };
+    });
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "real NTFS keeps the original named until each consecutive replacement",
+  () => {
+    consecutiveReplacements(editWorkspace());
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "real NTFS keeps only the alias when a handle blocks replacement after linking",
+  () => {
+    const { root, info } = editWorkspace();
+    const target = realpathSync.native(join(root, "file.txt"));
+    const original = statSync(target, { bigint: true }).ino;
+    const handles: DatabaseSync[] = [];
+    io.beforeRename.mockImplementation((from, to) => {
+      if (from === target || to !== target) return;
+      const [alias] = retainedNames(root);
+      if (alias === undefined) throw new Error("Missing retained original");
+      // Hold both names to keep both deletion checks refused while the replacement runs.
+      handles.push(new DatabaseSync(target, { readOnly: true }));
+      handles.push(new DatabaseSync(join(root, alias), { readOnly: true }));
+    });
+    try {
+      expect(() => {
+        applyPatch(info, modifyFile, enabled);
+      }).toThrow(
+        expect.objectContaining({
+          message: "apply failed, no files written",
+          rollbackIncomplete: false,
+          cause: expect.objectContaining({
+            code: "EBUSY",
+            syscall: "rename",
+            path: target,
+            dest: target,
+          }),
+        }),
+      );
+      expect(retainedNames(root)).toHaveLength(1);
+      expect(readFileSync(target, "utf8")).toBe("before\n");
+      expect(statSync(target, { bigint: true })).toMatchObject({ ino: original, nlink: 2n });
+    } finally {
+      for (const handle of handles) handle.close();
+    }
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "real NTFS refuses a held original before linking and edits after release",
+  () => {
+    const { root, info } = editWorkspace();
+    const target = realpathSync.native(join(root, "file.txt"));
+    // Opening the file read-only through SQLite holds a Windows handle without delete sharing.
+    const held = new DatabaseSync(target, { readOnly: true });
+    try {
+      const busy: unknown = expect.objectContaining({ code: "EBUSY" });
+      expect(() => {
+        renameSync(target, target);
+      }).toThrow(expect.objectContaining({ code: "EBUSY" }));
+      io.beforeRename.mockClear();
+      expect(() => applyPatch(info, modifyFile, enabled)).toThrow(
+        expect.objectContaining({
+          cause: busy,
+          rollbackIncomplete: false,
+        }),
+      );
+      expect(io.beforeRename).toHaveBeenCalledExactlyOnceWith(target, target);
+      expect(io.linkFault).not.toHaveBeenCalled();
+      expect(readFileSync(target, "utf8")).toBe("before\n");
+      expect(statSync(target).nlink).toBe(1);
+      expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
+    } finally {
+      held.close();
+    }
+    expect(applyPatch(info, modifyFile, enabled).changedFiles).toEqual(["file.txt"]);
+    expect(readFileSync(target, "utf8")).toBe("after\n");
+    expect(retainedNames(root)).toEqual([]);
+  },
+);
 
 it.each(["replace", "delete", "second file"])(
   "leaves a file held open on Windows readable and editable after a refused %s",
   (scenario) => {
     const { root, info } = windowsWorkspace();
-    const target = join(root, "file.txt");
+    const target = realpathSync.native(join(root, "file.txt"));
     const first = join(root, "a.txt");
     writeFileSync(first, "old\n");
     const firstId = statSync(first, { bigint: true }).ino;
@@ -437,7 +787,8 @@ it.each(["replace", "delete", "second file"])(
       }),
     );
     expect(onRollback).toHaveBeenCalledExactlyOnceWith(multiple ? "restored" : "not-written");
-    expect(io.linkFault).not.toHaveBeenCalled();
+    expect(io.beforeRename.mock.calls).toContainEqual([target, target]);
+    expect(io.linkFault.mock.calls.some(([from]) => from === target)).toBe(false);
     expect(readdirSync(root).sort()).toEqual(["a.txt", "file.txt", "package.json"]);
     expect(statSync(first, { bigint: true })).toMatchObject({ ino: firstId, nlink: 1n });
     expect(statSync(target, { bigint: true })).toMatchObject({ ino: targetId, nlink: 1n });
@@ -452,8 +803,97 @@ it.each(["replace", "delete", "second file"])(
   },
 );
 
-it("preserves a Windows reservation changed by another writer before a refused move", () => {
+it("removes its retained link when Windows refuses the replacing rename after the probe", () => {
   const { root, info } = windowsWorkspace();
+  const target = join(root, "file.txt");
+  const original = statSync(target, { bigint: true }).ino;
+  let links = 0;
+  io.beforeRename.mockImplementation((from, to) => {
+    if (from === to) return;
+    links = statSync(target).nlink;
+    throw Object.assign(new Error("PRIVATE_sharing"), { code: "EBUSY" });
+  });
+  const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+  expect(() => applyPatch(info, modifyFile, { ...enabled, onRollback })).toThrow(
+    "apply failed, no files written",
+  );
+  expect(links).toBe(2);
+  expect(onRollback).toHaveBeenCalledExactlyOnceWith("not-written");
+  expect(statSync(target, { bigint: true })).toMatchObject({ ino: original, nlink: 1n });
+  expect(readFileSync(target, "utf8")).toBe("before\n");
+  expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
+});
+
+it("rechecks the original after a successful Windows sharing probe and before linking", () => {
+  const { root, info } = windowsWorkspace();
+  const target = join(root, "file.txt");
+  io.afterRename.mockImplementationOnce((from, to) => {
+    if (from === to) writeFileSync(target, "concurrent\n");
+  });
+  expect(() => applyPatch(info, modifyFile, enabled)).toThrow("rollback incomplete");
+  expect(io.linkFault).not.toHaveBeenCalled();
+  expect(readFileSync(target, "utf8")).toBe("concurrent\n");
+  expect(retainedNames(root)).toEqual([]);
+});
+
+it("verifies the first Windows edit even if the replacing rename changes creation time", () => {
+  const { root, info } = windowsWorkspace();
+  // Give the prepared file a different birth time while leaving all native identity checks intact.
+  const stat = nodeWorkspaceFs.stat;
+  let observed = false;
+  vi.spyOn(nodeWorkspaceFs, "stat").mockImplementation((path) => {
+    const file = stat(path);
+    if (!path.includes(".keiko-write.")) return file;
+    observed = true;
+    return { ...file, birthtimeNs: "1" };
+  });
+  const result = applyPatch(info, modifyFile, enabled);
+  expect(observed).toBe(true);
+  expect(result.changedFiles).toEqual(["file.txt"]);
+  expect(result.cleanup).toBeUndefined();
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("after\n");
+  expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
+});
+
+it.each(["other file", "other bytes"])(
+  "refuses an unproven Windows replacement with %s",
+  (change) => {
+    const { root, info } = windowsWorkspace();
+    const target = join(root, "file.txt");
+    const other = join(root, "other.txt");
+    writeFileSync(other, "after\n");
+    let links = 0;
+    io.beforeRename.mockImplementation((from) => {
+      if (from.includes(".keiko-write.")) links = statSync(target).nlink;
+    });
+    io.afterRename.mockImplementation((from) => {
+      if (!from.includes(".keiko-write.")) return;
+      if (change === "other file") renameSync(other, target);
+      else writeFileSync(target, "other\n");
+    });
+    expect(() => applyPatch(info, modifyFile, enabled)).toThrow("rollback incomplete");
+    expect(links).toBe(2);
+    expect(readFileSync(target, "utf8")).toBe(change === "other file" ? "after\n" : "other\n");
+    const [backup] = retainedNames(root);
+    if (backup === undefined) throw new Error("Missing retained original");
+    expect(readFileSync(join(root, backup), "utf8")).toBe("before\n");
+  },
+);
+
+it("refuses an unsupported Windows replacement without creating a vacancy", () => {
+  const { root, info } = windowsWorkspace();
+  const target = realpathSync.native(join(root, "file.txt"));
+  io.linkFault.mockImplementation(() => {
+    throw Object.assign(new Error("unsupported"), { code: "ENOTSUP" });
+  });
+  expect(() => applyPatch(info, modifyFile, enabled)).toThrow("apply failed, no files written");
+  expect(io.beforeRename).toHaveBeenCalledExactlyOnceWith(target, target);
+  expect(readFileSync(target, "utf8")).toBe("before\n");
+  expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
+});
+
+it("preserves a fallback reservation changed by another writer before a refused move", () => {
+  const { root, info } = withoutLinks();
   const target = join(root, "file.txt");
   io.beforeRename.mockImplementationOnce((_from, to) => {
     writeFileSync(to, "concurrent\n");

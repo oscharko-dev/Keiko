@@ -2201,6 +2201,13 @@ jobs:
         # its arguments, and Windows writes no `file:` handoff page that a managed browser may refuse.
         # The real host runs the production program with `Start-Process` echoed instead of started.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-url-opener.windows.real.test.ts
+      - name: Verify atomic replacement of existing files on NTFS
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        # Real Windows handles and file IDs exercise the writer's replacing rename and cleanup.
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          packages/keiko-tools/src/writer.test.ts
+          --testNamePattern 'real NTFS'
       - name: Verify Windows path and watch pins
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # Each of these pins proves a Windows-only form (letter case, host separators, a watched

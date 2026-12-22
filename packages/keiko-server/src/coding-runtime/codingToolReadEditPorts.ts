@@ -152,6 +152,7 @@ type EditOutcome =
       readonly stage?: "session-list";
       readonly readReason?: GovernedWorkspaceReadFailure | undefined;
       readonly affectedRelativePath?: string | undefined;
+      readonly windowsSharingPath?: string | undefined;
     };
 
 // NO_ACTIVE_SESSION means the bounded wait for a live Workbench editor bridge
@@ -1979,6 +1980,7 @@ async function executeServerPreparedEdit(
     return completedEdit(deps, correlationId, completion, evidence);
   discardMutationLease(deps, input.leaseRequest);
   return editRefused(deps, correlationId, serverEditFailure(result, input.signal), {
+    windowsSharingPath: editCause(result)?.windowsSharingPath,
     ...(result.message === undefined ? {} : { message: result.message }),
     ...evidence,
   });
@@ -2042,7 +2044,10 @@ async function completedEdit(
   });
   return state === "succeeded"
     ? { status: "completed" }
-    : editRefused(deps, correlationId, code ?? SETTLED_EDIT_REFUSALS[state], evidence);
+    : editRefused(deps, correlationId, code ?? SETTLED_EDIT_REFUSALS[state], {
+        ...evidence,
+        windowsSharingPath: typeof outcome === "object" ? outcome.windowsSharingPath : undefined,
+      });
 }
 
 interface EditRefusalDetail extends Partial<EditFormEvidence> {
@@ -2052,6 +2057,7 @@ interface EditRefusalDetail extends Partial<EditFormEvidence> {
   readonly readReason?: GovernedWorkspaceReadFailure;
   readonly replacementRefusal?: ReplacementRefusalEvidence;
   readonly affectedRelativePath?: string;
+  readonly windowsSharingPath?: string | undefined;
 }
 
 function editRefused(
@@ -2060,7 +2066,7 @@ function editRefused(
   reasonCode: string | undefined,
   detail: EditRefusalDetail = {},
 ): EditOutcome {
-  const { message, affectedRelativePath, ...evidence } = detail;
+  const { message, affectedRelativePath, windowsSharingPath, ...evidence } = detail;
   // The refusal line stays reason-code-only (body-free, AGENTS.md §8) — `message` never reaches
   // the activity log, only the outcome returned to the caller.
   logEditRefused(deps, correlationId, reasonCode, evidence);
@@ -2069,6 +2075,7 @@ function editRefused(
     reasonCode,
     ...(message === undefined ? {} : { message }),
     ...(affectedRelativePath === undefined ? {} : { affectedRelativePath }),
+    ...(windowsSharingPath === undefined ? {} : { windowsSharingPath }),
     ...(evidence.stage === undefined ? {} : { stage: evidence.stage }),
     ...refusalCauseFields(evidence),
   };
@@ -2152,13 +2159,16 @@ function editFailureReasonCode(
 // A direct port may supply a structural hint such as a hunk line number (#3390). The HTTP
 // client replaces route text with a redaction marker. The facade selects usable hints for
 // the model and the Activity Log records only the closed refusal code.
-function editFailureDetail(result: Awaited<ReturnType<EditorAgentActionClient["action"]>>): {
-  readonly message?: string;
-} {
+function editFailureDetail(
+  result: Awaited<ReturnType<EditorAgentActionClient["action"]>>,
+): Pick<EditRefusalDetail, "message" | "windowsSharingPath"> {
   if (!result.ok) return {};
   const outcome = result.value.result;
   const message = outcome.conflict?.message ?? outcome.failure?.message;
-  return message === undefined ? {} : { message };
+  return {
+    ...(message === undefined ? {} : { message }),
+    windowsSharingPath: editCause(outcome)?.windowsSharingPath,
+  };
 }
 
 // The run id is the timeline an edit failure belongs to; the tool action id carries the sidecar's

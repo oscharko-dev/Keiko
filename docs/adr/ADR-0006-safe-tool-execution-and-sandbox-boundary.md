@@ -415,19 +415,41 @@ planning — raises `CommandCancelledError` and writes nothing; (c) compute all 
 memory (pure); (d) write phase with rollback: if any write fails or cancellation is requested after
 a write, the writer attempts to undo completed changes in reverse order. For modification or
 deletion, the Node writer retains the original in the same directory until the patch commits.
-On Windows a handle opened without delete sharing can prevent removing any hard link
-to the file. The writer uses the checked rename below for existing files on Windows.
-A sharing refusal leaves the original at its own name. Only an unchanged, independently
-reserved staging file is removed. If no file was published, the edit reports that Keiko
-changed no files. Other platforms prefer an exclusive hard link. Before undoing a creation
-or modification the writer verifies the published file's identity and bytes. Returning the original file preserves metadata. A
-reclaimed name prevents restoration and the retained file stays available for review. The
+On Windows a handle without delete sharing can block removal of every hard link to the
+original. The writer checks the original's identity and bytes and attempts a same-name
+rename before adding a link. A sharing refusal here leaves the original alone and creates
+no alias. A handle acquired later can still prevent replacement or cleanup. After a failed
+replacement the writer tries to remove its verified staging link and checks the original
+again. A Windows sharing refusal during removal permits one immediate retry after another
+ownership check. If both names still identify exactly the original file and bytes, the
+edit is refused with cleanup pending. Earlier changes still roll back in reverse order,
+each only after its own proof. Missing proof or a failed restoration requires review.
+A remaining link can block another edit. It has no committed cleanup receipt and requires
+manual review after the lock is released.
+
+For Windows replacement the writer keeps the original under a hard link and replaces the
+target in one rename. The old file stays at its name until publication. A read handle pins
+the flushed replacement across the rename. The writer compares its bytes with the intended
+text before publication. It verifies that the final name is a regular single-link file with
+the device and file ID of the pinned file and the exact
+intended bytes, read through one guarded descriptor. Publication does not depend on
+timestamps surviving the rename. A fresh full snapshot binds rollback. If proof fails,
+the writer keeps the retained original for review. A crash before publication can leave
+an extra link to the intact original.
+
+Before undoing a creation or modification the writer verifies the published file's identity
+and bytes. To undo a Windows replacement it also pins and verifies the retained original,
+then restores it with a single replacing rename and repeats the identity and byte checks
+at the target. A refused rename keeps the published file in place and the retained original
+available. The identity checks and the rename remain separate operations. A changed file
+observed before restoration prevents that rename. Restoring a deletion requires a vacant name. The
 writer refuses to replace or remove a source that it cannot retain. Another effect on a deletion source in the same patch is
 refused. An incomplete restore requires workspace review. Rollback covers files. Empty parent
 directories created during the attempt may remain.
 
 When the link operation explicitly reports unavailable support (`ENOTSUP`, `EOPNOTSUPP` or
-`ENOSYS`), the writer uses a checked same-directory rename for staging, publication and restoration.
+`ENOSYS`), Windows refuses replacement of an existing file to avoid vacating its name.
+Other operations use a checked same-directory rename for staging, publication and restoration.
 It reserves each vacant destination exclusively, verifies the reservation, directory and source
 again before the rename, and verifies the moved file's identity and bytes. A moved original joins
 rollback before its replacement is published. Permissions, conflicts, other I/O errors or an
@@ -578,8 +600,8 @@ Tool consumers (`WorkspaceToolHost` callers) depend only on the `ToolPort` inter
   it (hardcoded URLs, timing side-channels). This is the most significant residual risk in this
   wave. It is documented, not hidden.
 - **Rollback atomicity is best-effort.** The production patch writer retains each original file
-  during replacement or deletion. It uses the checked rename in D4 on Windows and when
-  the filesystem reports hard links unsupported. Rollback checks the published file's identity
+  during replacement or deletion. D4 describes the Windows sharing check, single replacing
+  rename and restricted fallback for filesystems without links. Rollback checks the published file's identity
   and contents before removing it. If another writer has changed the file, Keiko preserves
   the competing work and reports incomplete restoration for review. A process kill (OOM, `SIGKILL` from the OS) during rollback can
   leave the working tree in a partially reverted state. Only committed cleanup has durable receipts. For

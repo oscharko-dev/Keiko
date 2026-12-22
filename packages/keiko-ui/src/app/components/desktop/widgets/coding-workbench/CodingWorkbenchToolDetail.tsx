@@ -153,6 +153,13 @@ function editFailureLead(
     return t(`codingWorkbench.activity.editRead.${facts.editReadReason}`);
   if (facts.editPrepareCause !== undefined)
     return t(`codingWorkbench.activity.editPrepare.${facts.editPrepareCause}`);
+  // A write carries a path only for a confirmed sharing refusal.
+  if (facts.affectedRelativePath !== undefined) {
+    if (facts.refusalReason === "EDIT_WRITE_NOT_APPLIED")
+      return t("codingWorkbench.activity.editOpenFile");
+    if (facts.refusalReason === "EDIT_WRITE_ROLLED_BACK")
+      return t("codingWorkbench.activity.editOpenFileRestored");
+  }
   if (facts.refusalReason === "FILE_NOT_UTF8")
     return t("codingWorkbench.activity.editRefusalNotUtf8");
   return t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`);

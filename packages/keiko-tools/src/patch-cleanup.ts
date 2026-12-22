@@ -129,8 +129,16 @@ function reportCleanup(progress: Progress, report?: PatchCleanupReporter): Count
   return counts;
 }
 
-/** Record the whole committed batch before unlinking the first original. Never retry a lock
- * in this call or enumerate the workspace looking for files with matching names. */
+/** A locked alias still points at the working file. Keep it out of the committed ledger. */
+export function reportPendingAlias(error: unknown, report?: PatchCleanupReporter): void {
+  reportCleanup(
+    { counts: { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 }, firstError: error },
+    report,
+  );
+}
+
+/** Record the whole committed batch before the first discard. The writer owns bounded retries.
+ * Never enumerate the workspace looking for files with matching names. */
 export function discardCommittedWrites(
   root: string,
   writer: WorkspaceWriter,

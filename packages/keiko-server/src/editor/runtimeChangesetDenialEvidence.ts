@@ -78,8 +78,10 @@ const causes = new WeakMap<EditorAgentActionResult, EditRefusal>();
 export function withEditCause(
   result: EditorAgentActionResult,
   refused: EditRefusal["refused"],
+  windowsSharingPath?: string,
 ): EditorAgentActionResult {
-  causes.set(result, { refused });
+  const cause = windowsSharingPath === undefined ? { refused } : { refused, windowsSharingPath };
+  causes.set(result, cause);
   return result;
 }
 

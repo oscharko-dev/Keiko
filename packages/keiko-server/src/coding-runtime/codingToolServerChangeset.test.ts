@@ -727,6 +727,55 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     };
   }
 
+  it.each([
+    ["win32", "EBUSY", "first", true],
+    ["win32", "EBUSY", "second", true],
+    ["win32", "EPERM", "first", false],
+    ["win32", "EBUSY", "other rename", false],
+    ["linux", "EBUSY", "first", false],
+  ] as const)(
+    "attributes only the Windows sharing probe to an open file (%s %s %s)",
+    async (platform, code, failure, shared) => {
+      const session = editSession(managedFixture());
+      const first = "component.tsx";
+      const second = "src/second.tsx";
+      mkdirSync(join(session.root, "src"));
+      writeFileSync(join(session.root, second), "second-before\n");
+      const files = [await projectFile(session, first), await projectFile(session, second)];
+      const name = failure === "second" ? second : first;
+      const writer = createContainedNodeWorkspaceWriter(session.root);
+      editorRoutes._setEditorAgentPatchWriterForTests({
+        ...writer,
+        writeFileUtf8(path, text, receipt): void {
+          if (path !== join(session.root, name)) return writer.writeFileUtf8(path, text, receipt);
+          // Inject the native failure only at the writer boundary, after admission and reads.
+          const host = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+          disposers.push(() => host.mockRestore());
+          const dest = failure === "other rename" ? path + ".tmp" : path;
+          throw Object.assign(new Error("PRIVATE_lock"), { code, syscall: "rename", path, dest });
+        },
+      });
+      const result = await change(session, files, [
+        replace(first, "before", "after"),
+        replace(second, "second-before", "second-after"),
+      ]);
+      const reason = failure === "second" ? "EDIT_WRITE_ROLLED_BACK" : "EDIT_WRITE_NOT_APPLIED";
+      expect(codingToolEditPresentation(result)).toEqual({
+        refusalReason: reason,
+        failureOrigin: "tool-error",
+        ...(shared ? { affectedRelativePath: name } : {}),
+      });
+      const advice = shared ? "open in another program" : "check folder access";
+      expect(result).toHaveProperty("guidance", expect.stringContaining(advice));
+      if (shared) expect(result).toHaveProperty("guidance", expect.stringContaining("retry"));
+      const refusal = session.events.find((event) => event.op === "coding-runtime.edit.refused");
+      expect(refusal).toMatchObject({ correlationId: "run-4931", extra: { reasonCode: reason } });
+      expect(JSON.stringify([session.events, session.outcomes, result])).not.toContain(name);
+      expect(disk(session, first)).toBe("before\n");
+      expect(disk(session, second)).toBe("second-before\n");
+    },
+  );
+
   it.each(["mkdir", "replaced"] as const)(
     "reports no file written when the first target cannot be published (%s)",
     async (failure) => {
