@@ -121,8 +121,8 @@ type HealthProbeFn = (url: string, timeoutMs?: number) => Promise<HealthProbeRes
 type SleepFn = (ms: number) => Promise<void>;
 type ProcessKiller = (pid: number, signal?: NodeJS.Signals | 0) => void;
 /**
- * `handoffDirectory`, given with a pairing URL, is where the real opener writes the one-shot page
- * it opens instead (ADR-0141); an injected opener may ignore it.
+ * `handoffDirectory`, given with a pairing URL, is where the real opener writes a one-shot page when
+ * the platform needs one (ADR-0141, `deliverBrowserHandoff`); an injected opener may ignore it.
  */
 type BrowserOpener = (url: string, handoffDirectory?: string) => void | Promise<void>;
 type PortAvailabilityFn = (host: string, port: number) => Promise<boolean>;
@@ -676,9 +676,10 @@ function runningPid(
 // #2478 (ADR-0141 W1.5): `keiko start` is the trusted launcher of the UI process. It provisions a
 // process-scoped pairing secret to the spawned BFF over its standard input, or an owner-only file
 // the BFF reads once and removes — never its environment, never a URL (#4673) — and, unless
-// `--no-open`, hands the browser one single-use, freshness-bounded pairing attestation through a
-// one-shot owner-only handoff page. An operator-provisioned secret in the caller's environment is
-// respected so external supervision setups keep working; it is still passed on the same way.
+// `--no-open`, hands the browser one single-use, freshness-bounded pairing attestation, which never
+// enters an opener's arguments (`deliverBrowserHandoff`). An operator-provisioned secret in the
+// caller's environment is respected so external supervision setups keep working; it is still passed
+// on the same way.
 function resolveLauncherPairingSecret(env: EnvSource): string {
   // The same acceptance the BFF applies on every channel, so it never verifies a different value.
   return (

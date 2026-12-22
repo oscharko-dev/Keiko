@@ -186,6 +186,25 @@ describe("deliverBrowserHandoff", () => {
     expect(startBrowserOpener(() => "child")).toBe("child");
   });
 
+  it("records why the opener failed even when the page cannot be written", async () => {
+    writeFileSync(join(root, "occupied"), "synthetic");
+    const { events, sink } = recordingSink();
+    const targets: string[] = [];
+    await expect(
+      deliverBrowserHandoff(
+        join(root, "occupied"),
+        PAIRING_URL,
+        (target) => {
+          targets.push(target);
+          return Promise.reject(new BrowserOpenerError("exit"));
+        },
+        { platform: "darwin", securityLogSink: sink },
+      ),
+    ).rejects.toMatchObject({ code: "EEXIST" });
+    expect(targets).toHaveLength(1);
+    expect(deliveryProof(events[1])).toMatchObject({ failureKind: "browser-opener-exit" });
+  });
+
   it("fails with the second opener's error when the page cannot be opened either", async () => {
     const second = new BrowserOpenerError("exit");
     const { targets, error } = await deliver("darwin", [new BrowserOpenerError("exit"), second]);

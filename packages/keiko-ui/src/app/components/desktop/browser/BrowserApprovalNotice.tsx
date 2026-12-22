@@ -38,12 +38,13 @@ function useBrowserConnection(): BrowserConnection {
     }, 15_000);
     return (): void => clearTimeout(timer);
   }, [awaitingConnection]);
+  // Also when the opener fails after the browser was connected: that failure no longer matters.
   useEffect(() => {
     if (inventory.result?.state === "active") {
       setWorking(false);
       setLaunchFailed(false);
     }
-  }, [inventory.result?.state]);
+  }, [inventory.result?.state, launchFailed]);
   const connect = async (): Promise<void> => {
     setWorking(true);
     setLaunchFailed(false);

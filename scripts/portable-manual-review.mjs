@@ -1682,10 +1682,10 @@ async function listenScenario(server, input) {
 
 /**
  * Opens the paired review URL through the installed launcher's handoff rule (ADR-0141). Where that
- * rule writes a one-shot page (macOS, Linux) and the opener cannot start or reports a failure, the
+ * rule writes a one-shot page (Linux) and the opener cannot start or reports a failure, the
  * page is retired at once and the failure is raised, so no ready instructions are printed for a
  * browser that never opened. Returns the page's path for retirement on shutdown, or `undefined`
- * where no page was written (Windows, whose opener reads the URL from standard input).
+ * where no page was written (macOS and Windows, whose opener reads the URL from standard input).
  */
 export async function openPairedReview(
   url,

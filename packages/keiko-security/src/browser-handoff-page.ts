@@ -373,9 +373,9 @@ export async function deliverBrowserHandoff(
     const macos = (options.platform ?? process.platform) === "darwin";
     if (!macos || !(error instanceof BrowserOpenerError) || error.failure === "timeout")
       throw error;
-    const page = writeBrowserHandoffPage(directory, url, options);
+    // Recorded first: a page that cannot be written must not hide why the opener failed.
     recordFallbackDelivery(options.securityLogSink, error.failure, error.code);
-    await open(page);
+    await open(writeBrowserHandoffPage(directory, url, options));
   }
 }
 

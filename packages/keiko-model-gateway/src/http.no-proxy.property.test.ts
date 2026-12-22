@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   checkProperty,
   propertySettings,
@@ -55,15 +55,18 @@ describe("noProxyMatches properties", () => {
       generate: (random) => ({ label: LABEL(random), ports: PORTS(random) }),
       property: ({ label, ports: [rulePort, otherPort] }) => {
         const host = `${label}.example.test`;
-        if (!matches(`${host}:${String(rulePort)}`, `http://${host}:${String(rulePort)}/`)) {
-          throw new Error("the named port must match");
-        }
-        if (matches(`${host}:${String(rulePort)}`, `http://${host}:${String(otherPort)}/`)) {
-          throw new Error("another port must not match");
-        }
-        if (matches(`example.test:${String(rulePort)}`, `http://${host}:${String(rulePort)}/`)) {
-          throw new Error("a plain name:port rule must not reach subdomains");
-        }
+        expect(
+          matches(`${host}:${String(rulePort)}`, `http://${host}:${String(rulePort)}/`),
+          "the named port must match",
+        ).toBe(true);
+        expect(
+          matches(`${host}:${String(rulePort)}`, `http://${host}:${String(otherPort)}/`),
+          "another port must not match",
+        ).toBe(false);
+        expect(
+          matches(`example.test:${String(rulePort)}`, `http://${host}:${String(rulePort)}/`),
+          "a plain name:port rule must not reach subdomains",
+        ).toBe(false);
       },
       ...propertySettings({ name: "no-proxy host:port differs by port" }),
     });
@@ -77,12 +80,13 @@ describe("noProxyMatches properties", () => {
         const target = `http://[${spellings[1]}]:${String(rulePort)}/`;
         for (const address of spellings) {
           for (const rule of [address, `[${address}]`, `[${address}]:${String(rulePort)}`]) {
-            if (!matches(rule, target)) throw new Error(`rule ${rule} must match ${target}`);
+            expect(matches(rule, target), `rule ${rule} must match ${target}`).toBe(true);
           }
         }
-        if (matches(`[${spellings[0]}]:${String(otherPort)}`, target)) {
-          throw new Error("another port must not match");
-        }
+        expect(
+          matches(`[${spellings[0]}]:${String(otherPort)}`, target),
+          "another port must not match",
+        ).toBe(false);
       },
       ...propertySettings({ name: "no-proxy ipv6 spellings" }),
     });
@@ -96,9 +100,10 @@ describe("noProxyMatches properties", () => {
         label: LABEL(random),
       }),
       property: ({ inner, label }) => {
-        if (matches(`[${inner}]`, `https://${label}.example.test/`)) {
-          throw new Error(`[${inner}] must match nothing`);
-        }
+        expect(
+          matches(`[${inner}]`, `https://${label}.example.test/`),
+          `[${inner}] must match nothing`,
+        ).toBe(false);
       },
       ...propertySettings({ name: "no-proxy malformed brackets" }),
     });

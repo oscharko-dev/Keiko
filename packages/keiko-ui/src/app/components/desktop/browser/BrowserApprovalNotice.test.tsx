@@ -294,6 +294,27 @@ describe("browser notice authentication lifecycle", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("opened the connection in a new browser");
   });
 
+  it("forgets an opener failure that arrives after the browser was connected", async () => {
+    active = false;
+    let fail: (error: Error) => void = () => undefined;
+    vi.mocked(openLauncherBrowser).mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    render(<BrowserApprovalNotice compact />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+    active = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    await act(async () => fail(new TypeError("late")));
+    // A later, unrelated loss of the session offers the connection, not the old failure.
+    active = false;
+    fireEvent.focus(window);
+    expect(await screen.findByRole("button", { name: "Connect browser" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps the launcher text when the opener itself failed, and names no browser", async () => {
     active = false;
     vi.mocked(openLauncherBrowser).mockRejectedValueOnce(new TypeError("unavailable"));
