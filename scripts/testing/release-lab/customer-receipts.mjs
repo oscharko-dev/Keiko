@@ -128,7 +128,7 @@ export function profileDirectories(directory, profiles, lane, attempt) {
   return expected.map((folder) => join(directory, folder));
 }
 
-export function customerLabVersion() {
+function customerLabVersion() {
   return labVersion([
     ".github/actions/macos-standard-account",
     ".github/workflows/customer-environment-release-gate.yml",
