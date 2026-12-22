@@ -70,23 +70,24 @@ function uncheckedTool(tool: CodingSafeActivityTool): TurnVerification | undefin
 
 /**
  * Why a reported check did not run: the cause its own tool call names, when it names one. A check may
- * run more than once in a turn; a call settles after its report, so it is the first settled one from
- * there on. A call that was refused or still runs has no report and lends its cause to none.
+ * run more than once in a turn; a call settles after its report, so it is the one that settled next. A call that was refused or still runs has no report and lends its cause to none.
  */
 function reportedReason(
   verifierId: Verification["verifierId"],
   tools: readonly CodingSafeActivityTool[],
   reportedAt: string,
 ): CodingSafeActivityVerificationOutcome | undefined {
-  const call = tools.find(
-    (tool) =>
-      tool.tool === "keiko_verification" &&
-      tool.state !== "pending" &&
-      tool.state !== "running" &&
-      Date.parse(tool.occurredAt) >= Date.parse(reportedAt) &&
-      uncheckedTool(tool) === undefined &&
-      (toolArgumentSubject(tool) ?? verifierId) === verifierId,
-  );
+  const [call] = tools
+    .filter(
+      (tool) =>
+        tool.tool === "keiko_verification" &&
+        tool.state !== "pending" &&
+        tool.state !== "running" &&
+        Date.parse(tool.occurredAt) >= Date.parse(reportedAt) &&
+        uncheckedTool(tool) === undefined &&
+        (toolArgumentSubject(tool) ?? verifierId) === verifierId,
+    )
+    .sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
   const outcome = call?.presentation?.verificationOutcome;
   return outcome === "passed" || outcome === "failed-check" ? undefined : outcome;
 }

@@ -227,7 +227,8 @@ it("jumps from the compact file selector to a named diff, keeping viewed markers
   const review = within(screen.getByRole("dialog", { name: "Changes" }));
   const picker = await review.findByRole("combobox", { name: "Changed files" });
   await review.findByText("Viewed");
-  fireEvent.change(picker, { target: { value: "1" } });
+  const second = within(picker).getByRole<HTMLOptionElement>("option", { name: "src/file-001.ts" });
+  fireEvent.change(picker, { target: { value: second.value } });
   expect(review.getByRole("region", { name: "Diff for src/file-000.ts" })).toBeVisible();
   fireEvent.click(review.getByRole("button", { name: "Go to file" }));
   await waitFor(() =>
@@ -239,7 +240,9 @@ it("jumps from the compact file selector to a named diff, keeping viewed markers
     expect(review.getByRole("region", { name: "Diff for src/file-000.ts" })).toHaveFocus(),
   );
   expect(review.getAllByRole("combobox", { name: "Changed files" })).toHaveLength(1);
-  expect(review.getByRole("combobox", { name: "Changed files" })).toHaveValue("0");
+  expect(review.getByRole("combobox", { name: "Changed files" })).toHaveDisplayValue(
+    "src/file-000.ts",
+  );
   expect(review.getAllByRole("button", { name: "Go to file" })).toHaveLength(1);
 });
 
@@ -369,10 +372,11 @@ it("follows the shown file to its new place in a re-read list", async () => {
   const view = render(panel(null));
   const review = await openReview();
   const picker = review.getByRole("combobox", { name: "Changed files" });
-  expect(picker).toHaveValue("0");
+  expect(picker).toHaveDisplayValue("src/file-001.ts");
   picker.focus();
   view.rerender(panel("an edit settled"));
-  await waitFor(() => expect(picker).toHaveValue("1"));
+  await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(2));
+  expect(picker).toHaveDisplayValue("src/file-001.ts");
   expect(picker).toHaveFocus();
 });
 

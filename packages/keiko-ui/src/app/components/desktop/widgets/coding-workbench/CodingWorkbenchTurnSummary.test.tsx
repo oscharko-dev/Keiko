@@ -223,6 +223,10 @@ describe("Workbench turn summary", () => {
       expect(
         reasons([ran, call("second", endedAt, "passed")], [first, targeted(endedAt, 3, false)]),
       ).toEqual(["isolation-unavailable", undefined]);
+      // Two calls at once: the one launched first may settle last.
+      expect(reasons([call("slow", endedAt, "passed"), ran], [first])).toEqual([
+        "isolation-unavailable",
+      ]);
       expect(
         reasons(
           [call("first", latestAt, "passed"), call("late", endedAt, "isolation-unavailable")],
