@@ -25,13 +25,23 @@ export function dailyStartVerdict(steps) {
 }
 
 /** A command that ended with an error or not at all is an answer here, not a broken lab. */
+/** Keiko's last line without a place on this machine; the log is public. */
+function closedReason(error) {
+  const last = String(error.stderr ?? "")
+    .trim()
+    .split("\n")
+    .at(-1);
+  const closed = last.replaceAll(/[A-Z]:\\\S*|(?:https?:\/)?\/\S+/gu, "<place>").slice(0, 200);
+  return closed || error.code || `exit ${error.status}`;
+}
+
 function attempt(context, action, open = false) {
   try {
     return { ok: true, output: context.command(action, open) };
   } catch (error) {
     if (typeof error.status !== "number" && error.code !== "ETIMEDOUT") throw error;
     // Keiko's own reason decides whether a refusal belongs to the product or to this lab.
-    process.stderr.write(`keiko ${action}: ${String(error.stderr ?? "").trim() || error.code}\n`);
+    process.stderr.write(`keiko ${action}: ${closedReason(error)}\n`);
     return { ok: false, output: "" };
   }
 }

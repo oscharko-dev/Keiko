@@ -163,8 +163,9 @@ function nativeOutcome({ proves, done }, content, root) {
 }
 
 // Without an isolated verifier Keiko tells its model to run the project's own command in the shell.
-function advisedShell({ usable, reason }, step, offered) {
+function advisedShell({ usable, reason }, step, result, offered) {
   if (usable || reason !== "VERIFICATION_NOT_RUN" || !offered.has("shell")) return undefined;
+  if (!/\bin your shell\b/u.test(result.guidance ?? "")) return undefined;
   return NATIVE_STEPS.find(({ proves }) => proves === step.proves);
 }
 
@@ -177,7 +178,14 @@ function advisedShell({ usable, reason }, step, offered) {
  * offers no governed edit (`offered` and the undecoded `content` come from that request).
  */
 export function codingTaskPlan(root) {
-  const plan = { results: [], tools: "governed", offered: new Set(), next: undefined };
+  const plan = {
+    results: [],
+    tools: "governed",
+    offered: new Set(),
+    next: undefined,
+    // Only a command in a shell may ask a person first; a governed step in this mode must not.
+    mayAsk: () => plan.tools === "native" || shell !== undefined,
+  };
   let steps = STEPS;
   let step = 0;
   let shell;
@@ -185,7 +193,7 @@ export function codingTaskPlan(root) {
     const native = plan.tools === "native" || shell !== undefined;
     const last = shell ?? steps[step - 1];
     const outcome = native ? nativeOutcome(last, content, root) : outcomeOf(last.proves, result);
-    if (shell === undefined) shell = advisedShell(outcome, last, plan.offered);
+    if (shell === undefined) shell = advisedShell(outcome, last, result, plan.offered);
     else {
       shell = undefined;
       outcome.via = "shell";

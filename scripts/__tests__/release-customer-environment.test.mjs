@@ -18,6 +18,7 @@ import {
 } from "../testing/release-lab/customer-receipts.mjs";
 import {
   endedAtRefusedSupervisor,
+  onlyExpectedApprovals,
   refusedWithoutHelper,
 } from "../testing/release-lab/customer-workbench.mjs";
 
@@ -439,6 +440,23 @@ describe("customer environment release workflow", () => {
     for (const id of ["stage-npm-root", "qualify-npm-runtime", "customer-environment"]) {
       expect(release.jobs[id]).toBeUndefined();
     }
+  });
+
+  it("approves only what a step of the coding task may ask a person", () => {
+    const sent = [];
+    const session = { origin: "loopback", request: (...args) => sent.push(args) };
+    let asks = false;
+    const guarded = onlyExpectedApprovals(session, { mayAsk: () => asks });
+    const approvals = "/api/coding-workbench/runtime/runs/run-1/approvals";
+    expect(guarded.origin).toBe("loopback");
+    guarded.request("GET", approvals);
+    expect(() => guarded.request("POST", approvals, {})).toThrow(/governed step/u);
+    asks = true;
+    guarded.request("POST", approvals, {}, { timeout: 1 });
+    expect(sent).toEqual([
+      ["GET", approvals],
+      ["POST", approvals, {}, { timeout: 1 }],
+    ]);
   });
 
   it("dispatches calibration from the existing workflow on the feature branch only", () => {

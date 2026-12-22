@@ -123,10 +123,16 @@ describe("customer coding task", () => {
       names.push(call.name);
       if (call.name === "shell") {
         expect(JSON.parse(call.arguments).command).toBe("npm test");
+        expect(plan.mayAsk()).toBe(true);
         const content = answer ?? shellTests();
         call = plan.next(undefined, { offered, content });
       } else {
-        const refused = { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" };
+        expect(plan.mayAsk()).toBe(false);
+        const refused = {
+          status: "failed",
+          reasonCode: "VERIFICATION_NOT_RUN",
+          guidance: "run the repository's own command for that check in your shell",
+        };
         const result = applyCall(call, () => refused);
         call = plan.next(result, { offered, content: JSON.stringify(result) });
       }

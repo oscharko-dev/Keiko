@@ -39,8 +39,7 @@ try {
         # What Windows answers a program under the current rules. Decides no case.
         Set-Location -LiteralPath $config.Checkout
         $ErrorActionPreference = 'Continue'
-        & $config.Node 'scripts/testing/release-lab/windows-host-facts.mjs' rules $config.Canary (Join-Path $output 'facts.log') 2>&1 |
-            ForEach-Object { "$_" } | Set-Content -LiteralPath (Join-Path $output 'facts.error') -Encoding utf8
+        & $config.Node 'scripts/testing/release-lab/windows-host-facts.mjs' rules $config.Canary (Join-Path $output 'facts.log')
         $exit = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($exit -ne 0) { throw 'The question to Windows broke' }

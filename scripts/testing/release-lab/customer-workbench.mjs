@@ -277,8 +277,7 @@ async function completeCodingTask(context, session) {
   const started = admitted(await startWorkbench(session, context.repository, CODING_TASK));
   let finished;
   try {
-    // The runtime's own shell may ask a person first; the log names each question.
-    finished = await watchRun(session, started.runId, "all");
+    finished = await watchRun(onlyExpectedApprovals(session, plan), started.runId, "all");
   } finally {
     process.stdout.write(`tools offered: ${[...plan.offered].sort().join(" ")}\n`);
     for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
@@ -291,6 +290,17 @@ async function completeCodingTask(context, session) {
     throw new Error("the finished coding task did not end as a successful run");
   }
   return { runId: started.runId, verdict };
+}
+
+/** Approves what the plan expects a person to be asked; any other question fails the case. */
+export function onlyExpectedApprovals(session, plan) {
+  const request = (method, path, ...rest) => {
+    if (method === "POST" && path.endsWith("/approvals") && !plan.mayAsk()) {
+      throw new Error("Keiko asked a person before a governed step of the coding task");
+    }
+    return session.request(method, path, ...rest);
+  };
+  return Object.create(session, { request: { value: request } });
 }
 
 const EDIT_OPS = new Set([

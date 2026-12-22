@@ -272,6 +272,15 @@ try {
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     if ($HostFacts) {
+        # Files as endpoint protection or a broken installation leaves them, where the policy allows programs.
+        $states = New-Item -ItemType Directory -Path (Join-Path $nodeRoot 'states')
+        New-Item -ItemType File -Path (Join-Path $states.FullName 'empty.exe') | Out-Null
+        Set-Content -LiteralPath (Join-Path $states.FullName 'damaged.exe') -Value 'no program'
+        New-Item -ItemType Directory -Path (Join-Path $states.FullName 'folder.exe') | Out-Null
+        $denied = Join-Path $states.FullName 'denied.exe'
+        Copy-Item (Join-Path $nodeRoot 'keiko-customer-lab-denial.exe') $denied
+        & icacls.exe $denied /deny ("*" + $sid + ":(RX)") | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not deny one program by its own rights' }
         Write-Host '== only the rules for programs'
         Invoke-CustomerCase 'facts' $sid '' $password
         Write-Host '== with script rules'
@@ -284,7 +293,7 @@ try {
         $prefix = Join-Path $labRoot 'results\shell'
         $script = Join-Path $labRoot 'checkout\scripts\testing\release-lab\windows-host-facts.mjs'
         Invoke-AccountProgram $userName $password (Join-Path $nodeRoot 'node.exe') ('"{0}" shell-refused - "{1}.log"' -f $script, $prefix) $prefix 6
-        if (!(Test-Path "$prefix.log")) { throw 'Windows did not answer for a refused PowerShell' }
+        if (!(Test-Path "$prefix.log") -or (Get-Content "$prefix.log" -Raw) -notmatch '"shell"') { throw 'Windows did not answer for a refused PowerShell' }
         return
     }
     if ($Cleanup) {

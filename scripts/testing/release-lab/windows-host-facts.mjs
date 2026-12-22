@@ -2,9 +2,9 @@
 // error of a refused or damaged executable, and whether Windows PowerShell 5.1 lists all processes
 // for a program that asks over a private pipe with a small environment. Decides no gate case.
 import { execFile, spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { clearTimeout, setTimeout } from "node:timers";
 import { isMainModule } from "../../lib/is-main-module.mjs";
@@ -138,40 +138,28 @@ function execFileAnswer(executable) {
   });
 }
 
-/** The unsigned program from its allowed place and in the states a protected machine leaves it. */
+/**
+ * The unsigned program where the policy refuses it, and in the states a protected machine leaves a
+ * file. Those lie beside the allowed program, so the policy cannot give their answer.
+ */
 async function executableErrors(program) {
   const folder = mkdtempSync(join(homedir(), "keiko-lab-facts-"));
-  const at = (name) => join(folder, name);
+  const refused = join(folder, "refused.exe");
   try {
-    copyFileSync(program, at("refused.exe"));
-    writeFileSync(at("empty.exe"), "");
-    writeFileSync(at("damaged.exe"), "no program");
-    mkdirSync(at("folder.exe"));
-    copyFileSync(program, at("denied.exe"));
-    await execFileAnswerOf("icacls.exe", [
-      at("denied.exe"),
-      "/deny",
-      `${process.env.USERNAME}:(RX)`,
-    ]);
-    const files = ["refused", "missing", "empty", "damaged", "folder", "denied"];
-    const facts = { allowed: await startAnswer(program) };
-    for (const name of files) {
-      facts[name] = {
-        spawn: await startAnswer(at(`${name}.exe`)),
-        execFile: await execFileAnswer(at(`${name}.exe`)),
-      };
+    copyFileSync(program, refused);
+    const states = ["missing", "empty", "damaged", "folder", "denied"];
+    const facts = { allowed: await startAnswer(program), refused: await startAnswers(refused) };
+    for (const state of states) {
+      facts[state] = await startAnswers(join(dirname(program), "states", `${state}.exe`));
     }
     return facts;
   } finally {
-    await execFileAnswerOf("icacls.exe", [at("denied.exe"), "/reset"]);
     rmSync(folder, { recursive: true, force: true });
   }
 }
 
-function execFileAnswerOf(name, args) {
-  return new Promise((resolve) => {
-    execFile(join(SYSTEM_ROOT, "System32", name), args, (error) => resolve(error === null));
-  });
+async function startAnswers(executable) {
+  return { spawn: await startAnswer(executable), execFile: await execFileAnswer(executable) };
 }
 
 /** Windows applies a new policy with a delay, so an allowed start is asked again. */
@@ -180,8 +168,7 @@ async function refusedShell() {
   const deadline = Date.now() + REFUSAL_MS;
   for (;;) {
     const answer = await startAnswer(POWERSHELL, args);
-    if (answer.way !== "started")
-      return { spawn: answer, execFile: await execFileAnswer(POWERSHELL) };
+    if (answer.way !== "started") return startAnswers(POWERSHELL);
     if (Date.now() > deadline) throw new Error("the policy never refused Windows PowerShell");
     await new Promise((resolve) => setTimeout(resolve, 2_000));
   }
@@ -198,4 +185,10 @@ async function main([mode, program, output]) {
   writeFileSync(output, `${JSON.stringify(facts, null, 1)}\n`);
 }
 
-if (isMainModule(import.meta.url)) await main(process.argv.slice(2));
+if (isMainModule(import.meta.url)) {
+  await main(process.argv.slice(2)).catch((error) => {
+    // The same file as the facts, because a run without a worker has no other channel.
+    writeFileSync(process.argv[4], `broke: ${error.stack}\n`);
+    process.exitCode = 1;
+  });
+}
