@@ -30,9 +30,9 @@
       "title": "Runs that were red, then green without a change",
       "model": "bernoulli",
       "opportunity": "decided CI run",
-      "accepted": 0.06,
-      "detect": 0.15,
-      "limit": 3.5,
+      "accepted": 0.02,
+      "detect": 0.06,
+      "limit": 3,
       "stopsReuse": false,
       "reaction": "Repair the named test at its cause. No retry and no wider threshold."
     }

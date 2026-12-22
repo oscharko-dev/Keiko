@@ -27,6 +27,13 @@ const committed = JSON.parse(readText(PLAN_PATH));
 const HOUR = 3_600_000;
 const START = Date.parse("2027-01-04T00:00:00Z");
 const hour = (count) => new Date(START + count * HOUR).toISOString();
+// GitHub's own answer about a run that got no macOS runner; the re-run observer's fixture.
+const shortage = JSON.parse(
+  readText("scripts/__tests__/fixtures/infra-failure-signature/ci-runner-not-acquired.json"),
+);
+const defect = [{ id: 1, name: "ui", conclusion: "failure", steps: [{ conclusion: "failure" }] }];
+const CI_PATH = ".github/workflows/ci.yml";
+const NIGHTLY_PATH = ".github/workflows/nightly-test-control.yml";
 const ISSUE = 77;
 const BOT = "github-actions[bot]";
 const plan = {
@@ -39,6 +46,7 @@ const plan = {
 let ids = 1000;
 const run = (overrides) => ({
   id: (ids += 1),
+  path: CI_PATH,
   event: "pull_request",
   status: "completed",
   conclusion: "success",
@@ -75,7 +83,7 @@ function calm(count = 12, now = hour(count * 3 + 4)) {
       }),
     ),
     devRuns: [],
-    firstAttempts: new Map(),
+    attempts: new Map(),
     reviewComments: [],
     findings: [],
     releases: [],
@@ -100,9 +108,24 @@ function inWindow(url, runs) {
 
 const runList = (runs) => ({ total_count: runs.length, workflow_runs: runs });
 
+/** Records how one attempt of a run ended; `jobs` are the ones it failed with. */
+function attempt(world, { id }, number, conclusion, jobs = defect) {
+  world.attempts.set(`${String(id)}/${String(number)}`, { conclusion, jobs });
+}
+
+const jobList = ({ jobs, total = jobs.length }) => ({ total_count: total, jobs });
+
 /** Path pattern to answer, in the order they are tried. */
 const ROUTES = [
-  [/\/actions\/runs\/(\d+)\/attempts\/1$/u, (world, _, [, id]) => world.firstAttempts.get(+id)],
+  [
+    /\/actions\/runs\/(\d+\/)attempts\/(\d+)$/u,
+    (world, _, [, id, n]) => world.attempts.get(id + n),
+  ],
+  [
+    /\/actions\/runs\/(\d+\/)attempts\/(\d+)\/jobs$/u,
+    (world, _, [, id, n]) => jobList(world.attempts.get(id + n) ?? { jobs: defect }),
+  ],
+  [/\/check-runs\/(\d+)\/annotations$/u, (_, __, [, id]) => shortage.annotations[id] ?? []],
   [/\/actions\/workflows\/ci\.yml\/runs$/u, (world, url) => runList(inWindow(url, world.pullRuns))],
   [
     /\/actions\/workflows\/([^/]+)\/runs$/u,
@@ -313,11 +336,10 @@ describe("red and unstable runs", () => {
       run({ conclusion: "failure", pull_requests: [{ number: 9 }] }),
       run({ conclusion: "cancelled" }),
     ];
-    world.firstAttempts = new Map([
-      [recovered.id, run({ conclusion: "failure" })],
-      [rerunGreen.id, run({ conclusion: "success" })],
-      [cancelledFirst.id, run({ conclusion: "cancelled" })],
-    ]);
+    attempt(world, recovered, 1, "failure");
+    attempt(world, rerunGreen, 1, "success");
+    attempt(world, cancelledFirst, 1, "cancelled");
+    attempt(world, cancelledFirst, 2, "cancelled");
     const result = await measure(world, []);
     const labels = (id) =>
       result
@@ -334,7 +356,7 @@ describe("red and unstable runs", () => {
     const world = calm(2);
     const night = run({ event: "schedule", run_attempt: 2, created_at: hour(8) });
     world.monitors.set(plan.fullControl, [night]);
-    world.firstAttempts.set(night.id, run({ conclusion: "failure" }));
+    attempt(world, night, 1, "failure");
     const result = await measure(world, []);
     const events = (id) => result.chart(id).points.flatMap((point) => point.events);
     expect(events("unstable-tests")).toEqual([`recovered run ${String(night.id)}`]);
@@ -346,7 +368,7 @@ describe("red and unstable runs", () => {
     const ci = { event: "push", path: ".github/workflows/ci.yml", head_sha: "merge-1" };
     const recovered = run({ ...ci, run_attempt: 2 });
     world.devRuns = [recovered, run(ci), run({ ...ci, path: ".github/workflows/codeql.yml" })];
-    world.firstAttempts.set(recovered.id, run({ conclusion: "failure" }));
+    attempt(world, recovered, 1, "failure");
     const result = await measure(world, []);
     const { points } = result.chart("unstable-tests");
     // Two pull-request runs, two CI runs on dev and the nightly full control.
@@ -355,6 +377,115 @@ describe("red and unstable runs", () => {
       `recovered run ${String(recovered.id)}`,
     ]);
     expect(result.chart("red-pull-request-runs").points).toHaveLength(2);
+  });
+
+  describe("when GitHub had no runner (ADR-0161)", () => {
+    const events = (result, id) => result.chart(id).points.flatMap((point) => point.events);
+
+    it("does not call a run unstable that was started again for want of a runner", async () => {
+      const world = calm(2);
+      const restarted = run({ head_branch: "branch-1", run_attempt: 2 });
+      world.pullRuns = [restarted];
+      attempt(world, restarted, 1, "failure", shortage.jobs);
+      const result = await measure(world, []);
+      expect(events(result, "unstable-tests")).toEqual([]);
+      expect(events(result, "red-pull-request-runs")).toEqual([]);
+      // It judged the commit green, once.
+      expect(result.chart("red-pull-request-runs").points).toHaveLength(1);
+    });
+
+    it("sees the unstable test behind a restart", async () => {
+      const world = calm(2);
+      const restarted = run({ head_branch: "branch-1", run_attempt: 3 });
+      world.pullRuns = [restarted];
+      attempt(world, restarted, 1, "failure", shortage.jobs);
+      attempt(world, restarted, 2, "failure");
+      const result = await measure(world, []);
+      expect(events(result, "unstable-tests")).toEqual([`recovered run ${String(restarted.id)}`]);
+    });
+
+    it("counts a restarted run that stays red once, and one that never got a runner not at all", async () => {
+      const world = calm(2);
+      const red = run({ conclusion: "failure", run_attempt: 2 });
+      const starved = run({ conclusion: "failure", run_attempt: 3 });
+      world.pullRuns = [red, starved];
+      attempt(world, red, 1, "failure", shortage.jobs);
+      attempt(world, red, 2, "failure");
+      for (const n of [1, 2, 3]) attempt(world, starved, n, "failure", shortage.jobs);
+      const result = await measure(world, []);
+      expect(events(result, "red-pull-request-runs")).toEqual([`red run ${String(red.id)}`]);
+      expect(result.chart("red-pull-request-runs").points).toHaveLength(1);
+    });
+
+    it("counts no escaped defect when a run on dev got no runner, and one when it was red", async () => {
+      const world = calm(2);
+      const push = { event: "push", conclusion: "failure" };
+      const starved = run({ ...push, head_sha: "merge-1" });
+      const mixed = run({ ...push, head_sha: "merge-2" });
+      world.devRuns = [starved, mixed];
+      attempt(world, starved, 1, "failure", shortage.jobs);
+      attempt(world, mixed, 1, "failure", [...shortage.jobs, ...defect]);
+      const result = await measure(world, []);
+      expect(events(result, "escaped-defects")).toEqual(["dev red at merge-2"]);
+    });
+
+    it("keeps a real red that was started again by hand and then got no runner", async () => {
+      const world = calm();
+      const again = { conclusion: "failure", run_attempt: 2 };
+      const request = run(again);
+      const push = run({ ...again, event: "push", head_sha: "merge-1" });
+      const night = run({
+        ...again,
+        path: NIGHTLY_PATH,
+        event: "schedule",
+        created_at: world.now,
+      });
+      world.pullRuns.push(request);
+      world.devRuns = [push];
+      world.monitors.get(plan.fullControl).push(night);
+      for (const entry of [request, push, night]) {
+        attempt(world, entry, 1, "failure");
+        attempt(world, entry, 2, "failure", shortage.jobs);
+      }
+      world.monitors.get(plan.fullControl)[0].created_at = hour(20);
+      const result = await measure(world, []);
+      expect(events(result, "red-pull-request-runs")).toEqual([`red run ${String(request.id)}`]);
+      expect(events(result, "escaped-defects")).toContain("dev red at merge-1");
+      expect(result.keys).toContain("full-control");
+    });
+
+    it.each([
+      ["GitHub gives no reason it is known for", { jobs: [{ ...shortage.jobs[1], id: 7 }] }],
+      ["the job list is cut off", { jobs: shortage.jobs, total: 150 }],
+      ["the steps are unknown", { jobs: [{ ...shortage.jobs[1], steps: null }] }],
+    ])("stays red when %s", async (_, { jobs, total = jobs.length }) => {
+      const world = calm(2);
+      const push = run({ event: "push", conclusion: "failure", head_sha: "merge-1" });
+      world.devRuns = [push];
+      attempt(world, push, 1, "failure", jobs);
+      world.attempts.get(`${String(push.id)}/1`).total = total;
+      const result = await measure(world, []);
+      expect(events(result, "escaped-defects")).toEqual(["dev red at merge-1"]);
+    });
+
+    it("treats a full control without a runner as missing, never as red", async () => {
+      const world = calm();
+      const night = run({
+        path: NIGHTLY_PATH,
+        event: "schedule",
+        conclusion: "failure",
+        created_at: world.now,
+      });
+      world.monitors.set(plan.fullControl, [night]);
+      const jobs = shortage.jobs.map((job) => ({
+        ...job,
+        name: `Nightly full control / ${job.name}`,
+      }));
+      attempt(world, night, 1, "failure", jobs);
+      expect((await measure(world, [])).keys).toEqual(["missing-nightly-test-control"]);
+      attempt(world, night, 1, "failure");
+      expect((await measure(world, [])).keys).toEqual(["full-control"]);
+    });
   });
 
   it("reads every page of a busy window", async () => {
@@ -506,9 +637,7 @@ describe("the answer to an alarm", () => {
     world.pullRuns = Array.from({ length: 40 }, (_, index) =>
       run({ conclusion: index % 2 === 0 ? "failure" : "success", run_attempt: 1 + (index % 2) }),
     );
-    world.firstAttempts = new Map(
-      world.pullRuns.map(({ id }) => [id, run({ conclusion: "failure" })]),
-    );
+    for (const entry of world.pullRuns) attempt(world, entry, 1, "failure");
     world.pullRuns.push(...Array.from({ length: 30 }, () => run({ conclusion: "failure" })));
     const keys = ["red-pull-request-runs", "unstable-tests"];
     expect((await measure(world)).open).toEqual(keys);
@@ -777,7 +906,7 @@ describe("the committed plan", () => {
     expect(pins).toEqual([
       [0.25, 0.5, 3.5],
       [0.53, 0.7, 6],
-      [0.06, 0.15, 3.5],
+      [0.02, 0.06, 3],
     ]);
   });
 
@@ -893,6 +1022,7 @@ describe("the workflow", () => {
     expect(source.concurrency).toEqual({ group: "process-control", "cancel-in-progress": false });
     expect(permissions).toEqual({
       actions: "read",
+      checks: "read",
       contents: "read",
       issues: "write",
       "pull-requests": "read",

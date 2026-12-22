@@ -24,7 +24,7 @@ node scripts/instrument-msa.mjs process-control             # reproduce the dete
 | --------------------------------------------------- | ------------------- | -------- | --------- | ----- | ----------------- |
 | **Defects that escaped the gates**                  | merged pull request | 0.25     | 0.50      | 3.5   | yes               |
 | **Red CI runs of pull requests**                    | decided CI run      | 0.53     | 0.70      | 6     | no                |
-| **Runs that were red, then green without a change** | decided CI run      | 0.06     | 0.15      | 3.5   | no                |
+| **Runs that were red, then green without a change** | decided CI run      | 0.02     | 0.06      | 3     | no                |
 
 - An **escaped defect** is one of: a red run on `dev` after a merge (several red workflows on one
   merge count once), a hotfix release within 72 hours of the release it repairs, an issue labelled
@@ -37,6 +37,14 @@ node scripts/instrument-msa.mjs process-control             # reproduce the dete
   ignore red. This chart counts the CI runs of pull requests, of `dev` and of the nightly full
   control. A run on `dev` that recovers in a re-run is unstable, not an escape: a defect in the code
   stays red when the same commit is judged again.
+
+**A run without a runner is no verdict.** When GitHub has no machine for a job, the run turns red
+although nothing was judged, and [ADR-0161](../adr/ADR-0161-bounded-re-run-for-infrastructure-signature-failures.md)
+starts it again. The control applies that same rule to every attempt: such a red is neither an escaped
+defect nor an unstable test, and a full control that got no runner counts as missing. A run that was
+started again is still one run, so a restart never adds a second red, and a real red stays one when
+its restart gets no runner. Whatever the rule does not recognise stays red. One gap remains: a pull-request run without a runner that was never started again
+counts as red, because asking about every red run would spend most of the hourly request limit.
 
 Four **flow** charts (hours to merge, CI runs, review findings, attempts on the merged head) use
 means of five pull requests with X̄-R limits. They alarm, but never stop anything.
@@ -62,9 +70,9 @@ lasting rise does.
 | The same, right after a recorded gate change | 9 / 33 merges                        |                         |
 | Escaped defects rise by half (0.25 → 0.38)   | 32 / 92 merges                       |                         |
 | Red runs 53 % → 70 %                         | 53 / 105 runs                        | every 1,580 runs        |
-| Unstable runs 6 % → 15 %                     | 46 / 109 runs                        | every 1,140 runs        |
+| Unstable runs 2 % → 6 %                      | 86 / 209 runs                        | every 2,140 runs        |
 
-The three charts together raise about one false alarm in 75 merges. That is the price of seeing a
+The three charts together raise about one false alarm in 75 to 90 merges. That is the price of seeing a
 rise early; the answer to a false alarm is one comment that says so and why.
 
 **Too few data is said, not hidden.** The board prints events, opportunities and the exact 95 %

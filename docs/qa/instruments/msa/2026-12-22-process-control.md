@@ -51,10 +51,10 @@ The first line of each chart is the accepted rate, so its number is the distance
 | Red CI runs of pull requests                    | 0.61       | 182 / 138 / 374                      | 137 / 87 / 324            |
 | Red CI runs of pull requests                    | 0.70       | 61 / 53 / 105                        | 37 / 27 / 76              |
 | Red CI runs of pull requests                    | 0.78       | 34 / 32 / 52                         | 19 / 16 / 32              |
-| Runs that were red, then green without a change | 0.06       | 1137 / 795 / 2586                    | 1055 / 710 / 2502         |
-| Runs that were red, then green without a change | 0.10       | 139 / 105 / 292                      | 107 / 69 / 255            |
-| Runs that were red, then green without a change | 0.15       | 57 / 46 / 109                        | 38 / 27 / 85              |
-| Runs that were red, then green without a change | 0.20       | 35 / 30 / 62                         | 22 / 17 / 46              |
+| Runs that were red, then green without a change | 0.02       | 2137 / 1494 / 4868                   | 1978 / 1329 / 4703        |
+| Runs that were red, then green without a change | 0.04       | 253 / 190 / 535                      | 195 / 122 / 468           |
+| Runs that were red, then green without a change | 0.06       | 107 / 86 / 209                       | 73 / 51 / 167             |
+| Runs that were red, then green without a change | 0.08       | 66 / 55 / 123                        | 42 / 31 / 91              |
 
 ## Known-bad and known-good history
 
@@ -64,18 +64,25 @@ each period walked from an empty account:
 | Chart                                           | Recorded period          | Events     | First signal after |
 | ----------------------------------------------- | ------------------------ | ---------- | ------------------ |
 | Defects that escaped the gates                  | before-the-repair-of-dev | 37 in 51   | 19                 |
-| Defects that escaped the gates                  | accepted-december        | 10 in 41   | none               |
-| Defects that escaped the gates                  | since-the-phase-start    | 4 in 12    | none               |
+| Defects that escaped the gates                  | accepted-december        | 9 in 41    | none               |
+| Defects that escaped the gates                  | since-the-phase-start    | 4 in 13    | none               |
 | Red CI runs of pull requests                    | before-the-repair-of-dev | 113 in 247 | none               |
-| Red CI runs of pull requests                    | accepted-december        | 172 in 284 | 193                |
-| Red CI runs of pull requests                    | since-the-phase-start    | 17 in 32   | none               |
-| Runs that were red, then green without a change | before-the-repair-of-dev | 19 in 293  | 249                |
-| Runs that were red, then green without a change | accepted-december        | 15 in 323  | none               |
-| Runs that were red, then green without a change | since-the-phase-start    | 3 in 44    | none               |
+| Red CI runs of pull requests                    | accepted-december        | 169 in 281 | 192                |
+| Red CI runs of pull requests                    | since-the-phase-start    | 17 in 34   | none               |
+| Runs that were red, then green without a change | before-the-repair-of-dev | 11 in 296  | 255                |
+| Runs that were red, then green without a change | accepted-december        | 6 in 320   | none               |
+| Runs that were red, then green without a change | since-the-phase-start    | 3 in 47    | none               |
 
 The period before the repair of `dev` (#4628), with three escaped defects in four merges, alarms after 19
 merges. The calm December after it does not. Red runs rose in the second half of December, and the
-chart says so after 193 runs.
+chart says so after 192 runs.
+
+**A counting error, found and repaired.** The first version called every run unstable that was red and
+then green on the same commit. Nine of the fifteen such runs of the calm December had only been waiting
+for a runner. The control now asks the classifier of ADR-0161 about every red attempt, and the history
+was read again with that rule. The accepted rate fell from 6 % to 2 %, the rate to detect from 15 % to
+6 % and the limit from 3.5 to 3: with the old values a rise to three times the true rate would have been
+invisible.
 
 ## Limits of this study
 
@@ -83,8 +90,8 @@ chart says so after 193 runs.
   The computed detection power does not depend on that, the replay does.
 - **Slow against small changes.** A rise of escaped defects by half takes a median of 32 merges, about
   eleven days at three merges a day. Anything smaller is practically invisible.
-- **Three charts together.** Each chart has its own false alarms. At about five decided runs per merge
-  the three together raise one in roughly 75 merges. The four flow charts add more; their false-alarm
+- **Three charts together.** Each chart has its own false alarms. At five to eight decided runs per merge
+  the three together raise one in roughly 75 to 90 merges. The four flow charts add more; their false-alarm
   rate is not studied, and they never stop anything.
 - **Late events.** A user finding is counted when it is reported, not when its defect was merged. The
   chart says that defects rise; which change caused them is the work of the reaction.

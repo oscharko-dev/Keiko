@@ -129,7 +129,7 @@ describe("negative control: a simulated rise in defects", () => {
   it.each([
     [escaped, 41],
     [red, 108],
-    [unstable, 109],
+    [unstable, 210],
   ])("$id signals within the promised number in nine of ten deliveries", (chart, promised) => {
     const random = seededRandom(4858);
     const lengths = Array.from({ length: 300 }, () =>
@@ -138,6 +138,10 @@ describe("negative control: a simulated rise in defects", () => {
     const caught = lengths.filter((length) => length <= promised).length / lengths.length;
     expect(caught).toBeGreaterThan(0.85);
     expect(runLength(chart, chart.detect).p90).toBeLessThanOrEqual(promised);
+  });
+
+  it("finds a rise of unstable runs to 15 % at least as soon as the first plan promised", () => {
+    expect(runLength(unstable, 0.15).p90).toBeLessThanOrEqual(109);
   });
 
   it.each([escaped, red, unstable])("$id rarely signals when nothing got worse", (chart) => {

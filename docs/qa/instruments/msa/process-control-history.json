@@ -5,7 +5,8 @@
   "legend": {
     "merges": "escaped defects per merged pull request, in merge order",
     "runs": "decided pull-request runs of ci.yml in creation order: g green, r red",
-    "recovered": "decided ci.yml runs of pull requests and of dev in creation order: u red and then green without a change, g any other"
+    "recovered": "decided ci.yml runs of pull requests and of dev in creation order: u judged red and then green without a change, g any other",
+    "notJudged": "a run of dev, or one that was started again, that is still red and whose only reds came from a missing runner is in none of the lists; any other pull-request run without a runner counts as red, as in the live control"
   },
   "periods": [
     {
@@ -15,25 +16,25 @@
       "lastPullRequest": "#4628",
       "merges": "010110010011001110101000011110302111012210111011111",
       "runs": "rrggrrggrrgrgrrrrrggrgggggrrgrrrrgrgggggrrrrgggrgggggggrgrgrgggggggrrrggrgrggggggrrggrrgggggggggrggrgggggrgrrrrgrgrgrrgggrrggggggrrrrrgrggrgggrrrggrrgggrrrggggrgrrgrggrggrrrgrgrggrrrrrrrrrgggrrgggrrggrgrrgggrgggggrrrgrgggrgrrgggrrrrrrrgrrrrrgrrggg",
-      "recovered": "gggggggggggggggggggggggggggggggggggggggggggggggggugggggggggggggggggggggggggggggggguggggggggggggggguuggggguggggggugggggggggguggggggggggggggguggggggggggggggggggggggggggggggggggggggugggggggguggggggggggggggggggggggggggggggggggggugggguguggggggggggggguguuuuuggggggggggggggggggggggggggggggggggggggggg"
+      "recovered": "ggggggggggggggggggggggggggggggggggggggggggggggggggggugggggggggggggggggggggggggggggggguggggggggggggggggggggggugggggguggggggggggugggggggggggggggggggggggggggggggggggggggggggggggggggggguggggggggugggggggggggggggggggggggggggggggggggguggggugggggggggggggggggggguuggggggggggggggggggggggggggggggggggggggggg"
     },
     {
       "id": "accepted-december",
       "from": "2026-12-04T12:07:43Z",
       "firstPullRequest": "#4632",
       "lastPullRequest": "#4904",
-      "merges": "01000000001000000000001120001011001000000",
-      "runs": "rgggrgrgggggrrrrggrrgrrrrrrgrrggrgrgrrrrgrrrrrrrrrrgggggggggrgrrrggrggrrrrggggggrrrrrgrgrgrrgggrggggrrrrrgrgrrrrrrggrrrrrggrggrrgrggrgrrrgrrrrggggrrrgrrrggggggggrrrgrrrrggrrrrrrrrrrgggrrrrrrrrrrrrrrrgrrrgrgrrgrrgrgrrrrgrgrrrrrrrrggrrrrrrrgrrrrgrgrgrgrrgrggggrggggrgrrgggrrggrrrrrgrrrg",
-      "recovered": "ugguggguggggggggggggggggugggggggggggggggggggggggggggggggggggggggggggguggggggggggggggggggggggggguggggggggggguggggggggggggggggggggggggggggugggggggggggggggggggggggggggggggugggggggggggggggggggggugggggggggggguggggggggggggggggggggggggggguggggggggggggggguggggggggggggggggggggggggggggguggugggggggggggggggggggggggggggggggggggggggggg"
+      "merges": "01000000001000000000001120000011001000000",
+      "runs": "rgggrgrgggggrrrrggrrgrrrrrrgrrggrgrgrrrrgrrrrrrrrrrgggggggggrgrrrggrggrrrrggggggrrrrrgrgrgrrgggggggrrrrrgrgrrrrrrggrrrrrggrggrrgrggrgrrrgrrrrggggrrrgrrrggggggggrrrgrrrggrrrrrrrrrrgggrrrrrrrrrrrrrrgrrrgrgrrgrrgrgrrrrgrgrrrrrrrrggrrrrrrrgrrrrgrgrgrgrrgrggggrggggrgrrgggrrggrrrrrgrrrg",
+      "recovered": "uggggggggggggggggggggggguggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggguggggggggggggggggggggggggggggggggggggggguggggggggggggggggggggggggggggggggggggggggggggguggugggggggggggggggggggggggggggggggggggggggggg"
     },
     {
       "id": "since-the-phase-start",
       "from": "2026-12-20T04:18:00Z",
       "firstPullRequest": "#4894",
       "lastPullRequest": "#4895",
-      "merges": "000000011110",
-      "runs": "rgrggrrrrgrgggrgrrgggrrgrrrrgrgg",
-      "recovered": "gggggggggggggggggggggggggggguggggggggugguggg"
+      "merges": "0000000111100",
+      "runs": "rgrggrrrrgrgggrgrrgggrrgrrrrgrgggg",
+      "recovered": "ggggggggggggggggggggggggggggugggggggggggugggugg"
     }
   ]
 }

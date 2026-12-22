@@ -265,7 +265,7 @@
       "statusReason": "Accepted rates and limits were chosen on the replayed history; released after 40 merges judged on its own data.",
       "trackingIssue": 4858,
       "reference": {
-        "knownGood": "Merges of December 2026 after #4628 (10 escaped defects in 41), and seeded deliveries at the accepted rate",
+        "knownGood": "Merges of December 2026 after #4628 (9 escaped defects in 41), and seeded deliveries at the accepted rate",
         "knownBad": "Merges before #4628 (37 escaped defects in 51), and seeded deliveries at the rate to detect",
         "evidence": "scripts/__tests__/process-control-charts.test.mjs"
       },

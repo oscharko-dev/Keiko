@@ -44,6 +44,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      # Why a failed job never started stands in its annotation, which `actions` does not cover.
+      checks: read
       contents: read
       issues: write
       pull-requests: read

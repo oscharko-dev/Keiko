@@ -155,8 +155,8 @@ describe("process control study", () => {
     expect(escaped.map(({ signalAfter }) => signalAfter)).toEqual([19, null, null]);
     expect(escaped.map(({ events, opportunities }) => [events, opportunities])).toEqual([
       [37, 51],
-      [10, 41],
-      [4, 12],
+      [9, 41],
+      [4, 13],
     ]);
   });
 

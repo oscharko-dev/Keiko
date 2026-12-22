@@ -1,7 +1,14 @@
-// What the process control reads (docs/qa/process-control.md): run, pull request, issue label and
-// release metadata of the GitHub API, turned into dated opportunities and events. No log, artifact,
-// title or text is read, so nothing a stranger writes can reach the notice board.
+// What the process control reads (docs/qa/process-control.md): run, job, pull request, issue label and
+// release metadata of the GitHub API, turned into dated opportunities and events. No log, artifact or
+// title is read. GitHub's annotation of a job that never started is only matched against the pinned
+// runner signatures, so nothing a stranger writes can reach the notice board.
 
+import {
+  checkRunIdOf,
+  CLASSIFICATION,
+  classifyRunJobs,
+  isFailedJob,
+} from "../check-infra-failure-signature.mjs";
 import { api } from "../report-ci-health.mjs";
 
 const PAGE_SIZE = 100;
@@ -20,6 +27,8 @@ const CI_WORKFLOW = ".github/workflows/ci.yml";
 const DISCOUNTED = new Set(["not_planned", "duplicate"]);
 const RED = new Set(["failure", "timed_out", "startup_failure"]);
 const DECIDED = new Set(["success", ...RED]);
+/** A red run in which no job judged the commit, because GitHub had no runner: neither red nor green. */
+const NOT_JUDGED = "not_judged";
 
 export const isRed = (run) => RED.has(run.conclusion);
 const isDecided = (run) => run.status === "completed" && DECIDED.has(run.conclusion);
@@ -75,23 +84,86 @@ async function mergedPulls(reader, from) {
     .sort((left, right) => Date.parse(left.merged_at) - Date.parse(right.merged_at));
 }
 
-/** Runs whose first attempt was red and whose newest one is green: same commit, other verdict. */
-async function recoveredRuns(reader, runs) {
-  const candidates = runs.filter((run) => run.conclusion === "success" && run.run_attempt > 1);
-  const first = await Promise.all(
-    candidates.map((run) => reader.get(`actions/runs/${String(run.id)}/attempts/1`)),
-  );
-  return new Set(candidates.filter((_, index) => isRed(first[index])).map((run) => run.id));
+const neverStarted = (job) => (job.steps ?? []).every(({ conclusion }) => !conclusion);
+
+/** GitHub's own words about every failed job that never started, by job id. */
+async function startFailures(reader, jobs) {
+  const entries = jobs
+    .filter((job) => isFailedJob(job) && neverStarted(job))
+    .map((job) => [job.id, checkRunIdOf(job)])
+    .filter(([, checkRun]) => checkRun !== undefined)
+    .map(async ([id, checkRun]) => [
+      id,
+      await reader.get(`check-runs/${checkRun}/annotations?per_page=${PAGE_SIZE}`),
+    ]);
+  return Object.fromEntries(await Promise.all(entries));
 }
 
-async function scheduledRuns(reader, workflow) {
+/**
+ * Whether one red attempt failed only because GitHub had no runner. The rule is the one that starts
+ * such a run again (ADR-0161), so an automatic re-run is never read as a defect or an unstable test.
+ * Whatever that rule does not recognise stays red.
+ */
+async function lackedRunner(reader, run, attempt) {
+  const path = `actions/runs/${String(run.id)}/attempts/${String(attempt)}/jobs`;
+  const body = await reader.get(`${path}?per_page=${PAGE_SIZE}`);
+  const jobs = pageEntries(body, "jobs", path);
+  const annotations = await startFailures(reader, jobs);
+  // The bound on further attempts belongs to the re-run, not to the question whether this one judged.
+  const observed = { ...run, run_attempt: 1 };
+  const verdict = classifyRunJobs({
+    run: observed,
+    jobs,
+    jobsTotal: body.total_count,
+    annotations,
+  });
+  return verdict.classification === CLASSIFICATION.infra;
+}
+
+/** Whether an attempt before the newest one judged the commit red. */
+async function wasRedBefore(reader, run) {
+  const attempts = await Promise.all(
+    Array.from({ length: run.run_attempt - 1 }, async (_, index) => {
+      const attempt = index + 1;
+      const seen = await reader.get(`actions/runs/${String(run.id)}/attempts/${String(attempt)}`);
+      return isRed(seen) && !(await lackedRunner(reader, run, attempt));
+    }),
+  );
+  return attempts.includes(true);
+}
+
+/** A red run is without a verdict only when none of its attempts judged the commit. */
+async function wasNeverJudged(reader, run) {
+  return (await lackedRunner(reader, run, run.run_attempt)) && !(await wasRedBefore(reader, run));
+}
+
+async function withoutUnjudged(reader, runs, isChecked = () => true) {
+  return Promise.all(
+    runs.map(async (run) =>
+      isRed(run) && isChecked(run) && (await wasNeverJudged(reader, run))
+        ? { ...run, conclusion: NOT_JUDGED }
+        : run,
+    ),
+  );
+}
+
+/** Runs that judged the commit red before they judged it green: same commit, other verdict. */
+async function recoveredRuns(reader, runs) {
+  const candidates = runs.filter((run) => run.conclusion === "success" && run.run_attempt > 1);
+  const before = await Promise.all(candidates.map((run) => wasRedBefore(reader, run)));
+  return new Set(candidates.filter((_, index) => before[index]).map(({ id }) => id));
+}
+
+/** The decided runs; of the full control only those that judged the commit. */
+async function scheduledRuns(reader, workflow, mustJudge) {
   const body = await reader.get(
     `actions/workflows/${workflow}/runs?branch=${DEV}&status=completed&per_page=${PAGE_SIZE}`,
   );
   if (!Array.isArray(body?.workflow_runs)) {
     throw new TypeError(`GitHub answered ${workflow} without a run list`);
   }
-  return body.workflow_runs.filter((run) => run.event !== "pull_request" && isDecided(run));
+  const runs = body.workflow_runs.filter((run) => run.event !== "pull_request" && isDecided(run));
+  return mustJudge ? (await withoutUnjudged(reader, runs)).filter(isDecided) : runs;
 }
 
 /** A pull request merged in the window may have opened, run and been reviewed before it. */
@@ -105,15 +177,25 @@ export async function readProcess(reader, plan, from, now) {
   const pulls = await mergedPulls(reader, from);
   const opened = earliest(pulls, from);
   const [devRuns, pullRuns, comments, findings, releases, monitors] = await Promise.all([
-    runsSince(reader, `actions/runs?branch=${DEV}&event=push`, from, now),
-    runsSince(reader, "actions/workflows/ci.yml/runs?event=pull_request", opened, now),
+    runsSince(reader, `actions/runs?branch=${DEV}&event=push`, from, now).then((runs) =>
+      withoutUnjudged(reader, runs),
+    ),
+    // Only a run that was started again: a pull-request run without a runner is, and asking about
+    // every red one would spend most of the hourly request limit.
+    runsSince(reader, "actions/workflows/ci.yml/runs?event=pull_request", opened, now).then(
+      (runs) => withoutUnjudged(reader, runs, (run) => run.run_attempt > 1),
+    ),
     reader.pages(`pulls/comments?since=${opened}`, null),
     reader.pages(
       `issues?state=all&labels=${encodeURIComponent(USER_FINDING_LABEL)}&since=${from}`,
       null,
     ),
     reader.get("releases?per_page=100"),
-    Promise.all(plan.monitors.map(({ workflow }) => scheduledRuns(reader, workflow))),
+    Promise.all(
+      plan.monitors.map(({ workflow }) =>
+        scheduledRuns(reader, workflow, workflow === plan.fullControl),
+      ),
+    ),
   ]);
   const byWorkflow = new Map(
     plan.monitors.map(({ workflow }, index) => [workflow, monitors[index]]),
