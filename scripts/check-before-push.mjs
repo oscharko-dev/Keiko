@@ -65,10 +65,13 @@ function pullRequestJobs(files) {
     .filter(isLinux);
 }
 
-/** The commands of a step's script: comments removed, continued lines joined. */
+/** The commands of a step's script: continued lines joined, comments and redirections removed. */
 function commandsOf(script) {
-  const lines = script.replaceAll("\\\n", " ").split("\n");
-  const text = lines.map((line) => ` ${line}`.split(" #")[0]).join("\n");
+  const text = script
+    .replaceAll("\\\n", " ")
+    // A `#` starts a comment only after a space and outside quotes.
+    .replaceAll(/("[^"\n]*"|'[^'\n]*')|(?<=^|\s)#.*/gmu, "$1")
+    .replaceAll(/\d?>&\d/gu, "");
   const found = text.match(COMMAND) ?? [];
   return found.map((command) => command.trim().replaceAll('"', "").replaceAll(/\s+/gu, " "));
 }
@@ -101,6 +104,11 @@ export function plan(commands, arch = process.arch) {
   return { run, leftOut };
 }
 
+/** A program from outside the checked worktree, wherever this script itself lies. */
+function executableFor(name, cwd) {
+  return resolveHostExecutable(name, { workspaceRoot: cwd });
+}
+
 /** Starts one command without a shell. `$NAME` words come from `environment`, as in the workflow. */
 function execute(command, { cwd, environment }) {
   const words = command
@@ -110,7 +118,7 @@ function execute(command, { cwd, environment }) {
     return Promise.resolve({ command, code: 1, output: "It reads a value unknown here.", ms: 0 });
   }
   const [name, ...args] = words;
-  const executable = name === "node" ? process.execPath : resolveHostExecutable(name);
+  const executable = name === "node" ? process.execPath : executableFor(name, cwd);
   const started = Date.now();
   const child = spawn(executable, args, {
     cwd,
@@ -150,7 +158,7 @@ async function runAll(commands, context, parallel) {
 }
 
 function gitIn(cwd) {
-  const executable = resolveHostExecutable("git");
+  const executable = executableFor("git", cwd);
   return (...args) => {
     const result = spawnSync(executable, args, { cwd, encoding: "utf8" });
     return result.status === 0 ? result.stdout.trim() : undefined;

@@ -3,7 +3,7 @@
 //
 //   npm run ci:local                      # every job this machine can run
 //   npm run ci:local -- --list            # what would run and what cannot, without running it
-//   npm run ci:local -- --job "Core"      # only jobs whose name contains the text (repeatable)
+//   npm run ci:local -- --job "Core"      # only this job, or jobs whose name contains the text
 //   npm run ci:local -- --base <commit>   # another base than the current dev
 //   npm run ci:local -- --max-parallel 2  # fewer jobs at once
 //

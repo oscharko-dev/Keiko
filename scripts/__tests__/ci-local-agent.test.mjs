@@ -195,8 +195,11 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
 
   it("tells a step that answers something from one that only prepares the job", async () => {
     const setup = { uses: "actions/upload-artifact@x", with: { name: "a", path: "none" } };
-    const { steps } = await runJob(specOf([setup, { run: "true" }]));
-    expect(steps.map(({ command }) => command)).toEqual([false, true]);
+    const action = { uses: undefined, action: "./setup", steps: [{ run: "true" }] };
+    const install = { run: "true # install" };
+    const spec = { ...specOf([setup, action, install, { run: "true" }]), installCommand: install.run };
+    const { steps } = await runJob(spec);
+    expect(steps.map(({ command }) => command)).toEqual([false, false, false, false, true]);
   });
 
   it("does not answer a step the plan marks as unavailable", async () => {

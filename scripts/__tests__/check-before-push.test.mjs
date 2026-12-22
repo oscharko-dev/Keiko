@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -35,6 +35,11 @@ describe("the commands read from the workflows", () => {
   it("reads continued lines whole and comments not at all", () => {
     const script = "# npm run check:old\nnpm run check:a -- \\\n  --strict # why";
     expect(workflowCommands([workflow(script)])).toEqual(["npm run check:a -- --strict"]);
+  });
+
+  it("loses no command behind a quoted # or a redirection", () => {
+    const script = "echo \"PR #1\"; npm run check:a 2>&1 | tee log\necho 'no #2'; npm run check:b";
+    expect(workflowCommands([workflow(script)])).toEqual(["npm run check:a", "npm run check:b"]);
   });
 
   it("reads only Linux jobs of pull-request workflows, in every trigger form", () => {
@@ -117,6 +122,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -164,6 +170,15 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("reset", "--quiet", "--hard", behind);
     expect(await main([], root)).toBe(0);
     expect(printed).toContain("Warning: origin/dev has commits");
+  }, 30_000);
+
+  it("starts no program from the checked worktree, wherever the script itself lies", async () => {
+    const planted = join(root, "bin");
+    mkdirSync(planted);
+    writeFileSync(join(planted, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    checkout();
+    vi.stubEnv("PATH", [planted, process.env.PATH].join(delimiter));
+    expect(await main([], root)).toBe(0);
   }, 30_000);
 
   it("lists the plan without running anything", async () => {

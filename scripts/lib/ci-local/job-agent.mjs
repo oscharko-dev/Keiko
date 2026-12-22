@@ -122,10 +122,15 @@ class Job {
       if (unchecked !== undefined) this.uncheckedIds.add(step.id);
       this.steps[step.id] = { outcome, conclusion, outputs };
     }
-    // A command answers something; a checkout or a download only prepares the job.
-    const command = step.uses === undefined;
+    const command = !this.onlyPrepares(step);
     const { label: name } = step;
     this.results.push({ name, outcome: conclusion, command, unchecked, seconds, standIn });
+  }
+
+  /** A checkout, a download, the installation and a setup action answer nothing about the change. */
+  onlyPrepares(step) {
+    const isAction = step.uses !== undefined || step.action !== undefined || this.inAction === true;
+    return isAction || step.run?.trim() === this.spec.installCommand;
   }
 
   /** Why nothing about this step can be known here, not even whether it would run. */
@@ -195,8 +200,11 @@ class Job {
   async composite(step, inputs) {
     const outer = this.steps;
     const failedBefore = this.failed;
+    const nested = this.inAction;
     this.steps = {};
+    this.inAction = true;
     for (const inner of step.steps) await this.runStep(inner, { inputs });
+    this.inAction = nested;
     this.steps = outer;
     return { ok: failedBefore || !this.failed, outputs: {} };
   }
