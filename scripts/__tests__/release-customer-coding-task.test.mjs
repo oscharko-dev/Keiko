@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -27,6 +27,24 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+function applyChangeset({ edits, renames, deletions, files }) {
+  if (files.some(({ file }) => file.startsWith(".git/")))
+    return { status: "failed", reasonCode: "OUT_OF_SCOPE" };
+  if (files.some(({ expectedContentHash }) => expectedContentHash === "0".repeat(64)))
+    return { status: "failed", reasonCode: "CONTENT_HASH_MISMATCH" };
+  for (const { from, to } of renames) renameSync(join(root, from), join(root, to));
+  for (const file of deletions) rmSync(join(root, file));
+  for (const { file, oldString, newString } of edits) {
+    const before = oldString === "" ? "" : readFileSync(join(root, file), "utf8");
+    expect(before.split(oldString || "\0")).toHaveLength(oldString === "" ? 1 : 2);
+    writeFileSync(
+      join(root, file),
+      oldString === "" ? newString : before.replace(oldString, newString),
+    );
+  }
+  return { status: "completed" };
+}
+
 /** Does what the product's governed tools do with one planned call, on the real files. */
 function applyCall(call, verify) {
   const args = JSON.parse(call.arguments);
@@ -37,15 +55,7 @@ function applyCall(call, verify) {
     };
   }
   if (call.name === "keiko_verification") return verify();
-  for (const { file, oldString, newString } of args.changeset.edits) {
-    const before = oldString === "" ? "" : readFileSync(join(root, file), "utf8");
-    expect(before.split(oldString || "\0")).toHaveLength(oldString === "" ? 1 : 2);
-    writeFileSync(
-      join(root, file),
-      oldString === "" ? newString : before.replace(oldString, newString),
-    );
-  }
-  return { status: "completed" };
+  return applyChangeset(args.changeset);
 }
 
 function shellTests() {
@@ -66,7 +76,7 @@ function realTests() {
 }
 
 function drive(answer) {
-  const plan = codingTaskPlan();
+  const plan = codingTaskPlan(root);
   const calls = [];
   for (let call = plan.next(undefined); call !== undefined;) {
     calls.push(call);
@@ -79,9 +89,10 @@ describe("customer coding task", () => {
   it("goes red on its first change and green after the repair, with the project's real tests", () => {
     const { results, calls } = drive((call) => applyCall(call, realTests));
     expect(results.map(({ proves, usable }) => [proves, usable])).toEqual(
-      ["read", "edit", "create", "failing-test", "read-again", "repair", "passing-test"].map(
-        (proves) => [proves, true],
-      ),
+      [
+        ...["read", "edit", "create", "refuse-stale", "refuse-protected", "rename", "delete"],
+        ...["failing-test", "read-again", "repair", "passing-test"],
+      ].map((proves) => [proves, true]),
     );
     expect(codingTaskVerdict(results, root)).toBe("task-completed");
     const schemas = new Map(OPENCODE_MODEL_VISIBLE_TOOLS.map((tool) => [tool.name, tool]));
@@ -97,12 +108,19 @@ describe("customer coding task", () => {
     ["reads-refused", 1, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
     ["edits-refused", 2, { status: "failed", reasonCode: "INVALID_EDITS" }],
     ["edits-refused", 3, { status: "denied" }],
-    ["checks-unavailable", 4, { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" }],
+    ["checks-unavailable", 8, { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" }],
     // A first test run that passes proves no red test, so it is no usable evidence either.
-    ["checks-unavailable", 4, GREEN],
-    ["checks-unavailable", 7, RED],
+    ["checks-unavailable", 8, GREEN],
+    ["wrong-edit-accepted", 4, { status: "completed" }],
+    // Refused for another reason: the check for changed files was not the one that answered.
+    ["wrong-edit-accepted", 4, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
+    ["wrong-edit-accepted", 5, { status: "completed" }],
+    // Said to be done, but the disk did not change.
+    ["edits-refused", 6, { status: "completed" }],
+    ["edits-refused", 7, { status: "completed" }],
+    ["checks-unavailable", 11, RED],
     ["reads-refused", 1, undefined],
-    ["reads-refused", 5, { status: "completed", read: {} }],
+    ["reads-refused", 9, { status: "completed", read: {} }],
   ])("names %s when call %i is answered with %o", (verdict, at, refusal) => {
     const { results, calls } = drive((call, count) =>
       count === at ? refusal : applyCall(call, realTests),
@@ -157,7 +175,7 @@ describe("customer coding task", () => {
         call = plan.next(result, { offered, content: JSON.stringify(result) });
       }
     }
-    expect(names.slice(3, 5)).toEqual(["keiko_verification", "shell"]);
+    expect(names.slice(7, 9)).toEqual(["keiko_verification", "shell"]);
     expect(plan.results.filter(({ via }) => via === "shell").length).toBe(
       verdict === "task-completed" ? 2 : 1,
     );
@@ -187,6 +205,11 @@ describe("customer coding task", () => {
       applyCall(call, () => ({ status: "failed", reasonCode: "VERIFICATION_NOT_RUN" })),
     );
     expect(results.at(-1)).toMatchObject({ proves: "failing-test", usable: false });
+    for (const args of [
+      ["reset", "-q", "--hard"],
+      ["clean", "-qfd"],
+    ])
+      execFileSync("git", args, { cwd: root });
     const plan = codingTaskPlan(root);
     const offered = new Set(["shell", "keiko_changeset_edit"]);
     const silent = {
@@ -198,7 +221,10 @@ describe("customer coding task", () => {
     let last;
     for (let call = plan.next(undefined, { offered }); call !== undefined;) {
       last = call.name;
-      call = plan.next(call.name === "keiko_verification" ? silent : READ_OR_EDITED, { offered });
+      call = plan.next(
+        applyCall(call, () => silent),
+        { offered },
+      );
     }
     expect(last).toBe("keiko_verification");
   });

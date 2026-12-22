@@ -22,7 +22,9 @@ the aggregate receipt in the exact authorized tag build before publishing the qu
 
 Windows application control also runs with a container client but no engine, without the supervisor
 file, with script rules, and with every shipped program allowed. The last state must use the process
-guard. A candidate completes in each state a first message and a coding task that reads, edits and tests a file.
+guard. A candidate completes in each state a first message and a coding task
+that reads, edits, creates, renames and deletes files and sees the project's test fail and pass. An
+edit bound to an outdated file and one to a protected file have to be refused.
 Script rules count only after PowerShell itself reported Constrained Language Mode to the test
 account.
 

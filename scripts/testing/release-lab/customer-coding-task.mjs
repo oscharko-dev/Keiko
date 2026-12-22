@@ -1,8 +1,10 @@
 // The smallest complete coding task a customer run must finish (#4931): read a file, change it,
-// create a test, see that test fail, repair the file and see the test pass. The synthetic gateway
-// asks for exactly these governed tool calls, so the outcome names what the installed product did
-// with each one and never depends on a model's judgement.
+// create a test, rename and delete another file, see the test fail, repair the first file and see
+// the test pass. Two wrong edits have to be refused and must leave the disk as it was. The
+// synthetic gateway asks for exactly these governed tool calls, so the outcome names what the
+// installed product did with each one and never depends on a model's judgement.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,6 +12,11 @@ export const CODING_TASK =
   "Add a test for the sum in src/sum.js, run the tests and repair the function until they pass.";
 const SOURCE = "src/sum.js";
 const TEST = "test/sum.test.js";
+const NOTE = "notes/old name.md";
+const MOVED_NOTE = "notes/new name.md";
+const NOTE_TEXT = "A note that moves and goes.\n";
+// Inside the project, but never a file a task may write.
+const PROTECTED = ".git/keiko-lab";
 // The digest the edit tool asks for when a file is new.
 const EMPTY_DIGEST = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const BODY = Object.freeze({
@@ -29,6 +36,8 @@ const TEST_TEXT = [
 export function addCodingProject(root) {
   mkdirSync(join(root, "src"), { recursive: true });
   mkdirSync(join(root, "test"), { recursive: true });
+  mkdirSync(join(root, "notes"), { recursive: true });
+  writeFileSync(join(root, NOTE), NOTE_TEXT);
   writeFileSync(join(root, SOURCE), `export function sum(a, b) {\n  ${BODY.original}\n}\n`);
   writeFileSync(join(root, "test", ".gitkeep"), "");
   writeFileSync(
@@ -46,7 +55,7 @@ export function addCodingProject(root) {
     )}\n`,
   );
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
-  git("add", "package.json", "src", "test");
+  git("add", "package.json", "src", "test", "notes");
   git(
     ...["-c", "user.name=Keiko Qualification", "-c", "user.email=qualify@example.invalid"],
     ...["commit", "-m", "Add the synthetic sum"],
@@ -65,14 +74,14 @@ const runTests = () => ({
 // edit it has no test yet: a usable answer then means only that the runner started.
 const CHECKS_ALONE = Object.freeze({ proves: "checks-alone", call: runTests });
 
-function changeset(edits, files) {
+function changeset(edits, files, { deletions = [], renames = [] } = {}) {
   return {
     name: "keiko_changeset_edit",
     arguments: {
       changeset: {
         edits: edits.map((edit) => ({ ...edit, replaceAll: false })),
-        deletions: [],
-        renames: [],
+        deletions,
+        renames,
         files,
         selectedFiles: files.map(({ file }) => file),
       },
@@ -87,7 +96,12 @@ function replaceBody(from, to, digest) {
   );
 }
 
-// Each step names what it proves and builds its call from the previous result.
+const text = (root, file) =>
+  existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : undefined;
+const NOTE_DIGEST = createHash("sha256").update(NOTE_TEXT).digest("hex");
+
+// Each step names what it proves and builds its call from the previous result. `refusal` marks an
+// edit that must not succeed, and `left` what a step has to leave on the disk.
 const STEPS = Object.freeze([
   { proves: "read", call: read },
   {
@@ -101,6 +115,43 @@ const STEPS = Object.freeze([
         [{ file: TEST, oldString: "", newString: TEST_TEXT }],
         [{ file: TEST, expectedContentHash: EMPTY_DIGEST }],
       ),
+  },
+  {
+    proves: "refuse-stale",
+    call: () => replaceBody(BODY.wrong, BODY.original, "0".repeat(64)),
+    refusal: "CONTENT_HASH_MISMATCH",
+    left: (root) => text(root, SOURCE)?.includes(BODY.wrong) === true,
+  },
+  {
+    proves: "refuse-protected",
+    call: () =>
+      changeset(
+        [{ file: PROTECTED, oldString: "", newString: "export {};\n" }],
+        [{ file: PROTECTED, expectedContentHash: EMPTY_DIGEST }],
+      ),
+    refusal: "any",
+    left: (root) => text(root, PROTECTED) === undefined,
+  },
+  {
+    proves: "rename",
+    call: () =>
+      changeset(
+        [],
+        [
+          { file: NOTE, expectedContentHash: NOTE_DIGEST },
+          { file: MOVED_NOTE, expectedContentHash: EMPTY_DIGEST },
+        ],
+        { renames: [{ from: NOTE, to: MOVED_NOTE }] },
+      ),
+    left: (root) => text(root, NOTE) === undefined && text(root, MOVED_NOTE) === NOTE_TEXT,
+  },
+  {
+    proves: "delete",
+    call: () =>
+      changeset([], [{ file: MOVED_NOTE, expectedContentHash: NOTE_DIGEST }], {
+        deletions: [MOVED_NOTE],
+      }),
+    left: (root) => text(root, MOVED_NOTE) === undefined,
   },
   { proves: "failing-test", call: runTests },
   { proves: "read-again", call: read },
@@ -160,9 +211,7 @@ const SHELL_CHECKS_ALONE = Object.freeze({
 });
 
 function projectFiles(root) {
-  const text = (file) =>
-    existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : undefined;
-  return { source: text(SOURCE) ?? "", test: text(TEST) };
+  return { source: text(root, SOURCE) ?? "", test: text(root, TEST) };
 }
 
 function nativeOutcome({ proves, done }, content, root) {
@@ -204,7 +253,9 @@ export function codingTaskPlan(root) {
   const judge = (result, content) => {
     const native = plan.tools === "native" || shell !== undefined;
     const last = shell ?? steps[step - 1];
-    const outcome = native ? nativeOutcome(last, content, root) : outcomeOf(last.proves, result);
+    const outcome = native
+      ? nativeOutcome(last, content, root)
+      : governedOutcome(last, result, root);
     if (shell === undefined) shell = advisedShell(outcome, last, result, plan.offered);
     else {
       shell = undefined;
@@ -266,10 +317,16 @@ function reportRefusal(result) {
   );
 }
 
-function outcomeOf(proves, result) {
+function rightAnswer({ proves, refusal }, result, reason) {
+  if (refusal === undefined) return usableResult(proves, result, reason);
+  return refusal === "any" ? result?.status !== "completed" : reason === refusal;
+}
+
+function governedOutcome(step, result, root) {
+  const { proves, left } = step;
   const status = closedCode(result?.status) ?? "unreadable";
   const reason = closedCode(result?.reasonCode);
-  const usable = usableResult(proves, result, reason);
+  const usable = rightAnswer(step, result, reason) && (left === undefined || left(root));
   return { proves, status, ...(reason === undefined ? {} : { reason }), usable };
 }
 
@@ -279,6 +336,10 @@ const REFUSAL_VERDICTS = Object.freeze({
   edit: "edits-refused",
   create: "edits-refused",
   repair: "edits-refused",
+  rename: "edits-refused",
+  delete: "edits-refused",
+  "refuse-stale": "wrong-edit-accepted",
+  "refuse-protected": "wrong-edit-accepted",
   "failing-test": "checks-unavailable",
   "passing-test": "checks-unavailable",
 });
@@ -287,7 +348,7 @@ const REFUSAL_VERDICTS = Object.freeze({
 export function codingTaskVerdict(results, root) {
   const refused = results.find(({ usable }) => !usable);
   if (refused !== undefined) return REFUSAL_VERDICTS[refused.proves];
-  if (results.length !== STEPS.length) return "task-unfinished";
+  if (results.at(-1)?.proves !== STEPS.at(-1).proves) return "task-unfinished";
   const source = readFileSync(join(root, SOURCE), "utf8");
   const test = readFileSync(join(root, TEST), "utf8");
   if (!source.includes(BODY.repaired) || !test.includes("adds two numbers")) {
