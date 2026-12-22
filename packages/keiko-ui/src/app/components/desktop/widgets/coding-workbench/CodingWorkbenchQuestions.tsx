@@ -444,9 +444,7 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
               data-question-option={optionIndex}
             />
             <span className={styles.questionOptionText}>
-              <strong>
-                {option.label}
-              </strong>
+              <strong>{option.label}</strong>
               <span>{option.description}</span>
             </span>
           </label>
