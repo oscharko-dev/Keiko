@@ -458,7 +458,20 @@ capability for a same-uid sidecar to enumerate across concurrent runs. The sidec
 the namespace listener is ready and its readiness message has crossed the IPC channel; descendants
 inherit the network namespace. No host network namespace, veth, NAT rule, root, or ambient
 `CAP_NET_ADMIN` is granted. Parent-death, signals, relay failure, and cleanup stay inside the
-wrapper's fail-closed lifecycle.
+wrapper's fail-closed lifecycle. Neither launcher relies on
+the parent-death signal alone, because an AppArmor profile change on some distributions clears it.
+When the run is cancelled, fails or ends, the host launcher tells the namespace launcher to stop and
+closes the IPC channel; either one, like the death of the host launcher, makes the namespace launcher
+kill its target. Every gateway command runs in a PID namespace (`bwrap --unshare-pid` with
+Bubblewrap's reaper as process 1, or `unshare --pid --fork`), without requiring a `/proc` remount.
+Commands therefore see the host's `/proc`, whose process numbers are not their own. Before it exits,
+the namespace launcher ends what the target left behind, so the run ends as a whole and nothing
+keeps the reaper waiting. Two gaps remain, both with Bubblewrap only and inside the isolated network
+namespace. Where the parent-death signal has no effect, a target that kills or suspends its own
+namespace launcher can leave processes behind; `--as-pid-1` would close this, but Node.js does not
+reap orphans, and a command that waits for its stopped background process would then wait forever.
+And a signal in the first milliseconds can end the outer Bubblewrap process before it has armed the
+parent-death signal, which leaves its waiting setup process behind before any target has started.
 
 The original V2 service launch additionally opts in to a bounded reverse route using
 `KEIKO_LINUX_GATEWAY_SERVICE=1`. Ordinary gateway commands do not opt in. The same anonymous IPC
@@ -474,13 +487,10 @@ listener and its sockets. This supplies the service's control route without givi
 host destination or weakening its network namespace. The existing `runtime.confinement.spawned`,
 `runtime.confinement.failed` and runtime handshake evidence describe the launch and its outcome;
 the forwarding code does not log an endpoint, header, credential or request body.
-The opted-in service also receives a PID namespace (`bwrap --unshare-pid` or
-`unshare --pid --fork`) under the same launcher owner, without requiring a `/proc` remount.
 The matched Linux process backend retains the declared `stdin-eof` lifetime and ends that pipe
 for a graceful stop. A forced signal, pipe failure or unclean wrapper exit cannot prove complete
 reaping: both the wait and reconciliation paths retain recovery-required state and issue no reap
 receipt. Session persistence consequently cannot copy a database while its producer may still run.
-
 
 Launcher failures cross a dedicated descriptor-3 diagnostics channel that the server provisions
 only for the Linux wrapper. The host launcher relocates that pipe to descriptor 9 when entering the
@@ -1707,7 +1717,7 @@ policy, authority and workspace checks. Seatbelt owns the fallback tree's shutdo
 The fallback also applies to gateway runs when the supervisor or the system extension does not
 start. It has **no Endpoint Security process-exit proof**: the Endpoint Security process guard is
 absent, so no native monitor attests that every descendant has exited, and the run's confinement
-rests on the Seatbelt profile alone. The run records the missing process guard and the UI shows a
+rests on the Seatbelt profile alone. On the `keiko-native` profile the fallback keeps the native resource monitor's sampled bounds: resident memory at a quarter of host memory and 1,024 processes, sampled once per second, after which the member's processes are ended. The `keiko-gateway` profile has no such monitor on the fallback; the gap is tracked in #4947. The run records the missing process guard and the UI shows a
 calm hint (no red, no blocked colour), worded to be true during and after the run. The packaged runtime's
 signature, seal and qualification receipt still verify before any run is offered. A missing Seatbelt
 backend or an ambiguous supervisor outcome leaves the launch fail-closed. The gateway-only

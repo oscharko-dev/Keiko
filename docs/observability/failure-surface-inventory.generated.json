@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a631e66543c496d203c894080b6e9f245c44d9a3937d3eda827ac7640eb5ba35"
+    "catalogDigest": "d5513134a21dd86bcf01489541dcbad6f55ce23307dd66f0b3cbc87bd8457054"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 855,
-    "proofCount": 886,
-    "resolvedProofCount": 886,
-    "failureClassCount": 454,
+    "operationCount": 853,
+    "proofCount": 879,
+    "resolvedProofCount": 879,
+    "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -438,11 +438,9 @@
     },
     {
       "surface": "tools-workflows",
-      "owners": ["keiko-ask-human", "keiko-connector-mcp", "keiko-mcp", "keiko-server"],
-      "ports": ["AskHumanLogSink", "ManagedMcpLogPort", "ServerLogSink"],
+      "owners": ["keiko-connector-mcp", "keiko-mcp", "keiko-server"],
+      "ports": ["ManagedMcpLogPort", "ServerLogSink"],
       "operations": [
-        "ask-human.request",
-        "ask-human.request.failed",
         "chat.approval-continuation.state",
         "coding-app-session.answer-page.read",
         "coding-app-session.browser-approval.state",
@@ -1051,7 +1049,6 @@
   "failureClassScenarios": {
     "github-everyday-operation": ["bff.dependency-failure"],
     "standalone-connector": ["tools-workflows.dependency-failure"],
-    "ask-human-request": ["tools-workflows.dependency-failure"],
     "knowledge-citation-editor-target": ["memory-knowledge.dependency-failure"],
     "knowledge-citation-manual-check": ["memory-knowledge.dependency-failure"],
     "mcp-authorization": ["tools-workflows.dependency-failure"],
@@ -1551,23 +1548,6 @@
     ],
     "server-log.writer-ownership-rejected.registered-line": [
       "packages/keiko-activity-log/src/server-log.writer-ownership.test.ts"
-    ],
-    "ask-human.request.line": ["packages/keiko-ask-human/src/fault-injection.test.ts"],
-    "ask-human.request.failed.store-write": [
-      "packages/keiko-ask-human/src/fault-injection.test.ts"
-    ],
-    "ask-human.request.failed.resume": ["packages/keiko-ask-human/src/fault-injection.test.ts"],
-    "ask-human.request.failed.material-rejected": [
-      "packages/keiko-ask-human/src/fault-injection.test.ts"
-    ],
-    "ask-human.request.failed.channel-present": [
-      "packages/keiko-ask-human/src/fault-injection.test.ts"
-    ],
-    "ask-human.request.failed.channel-withdraw": [
-      "packages/keiko-ask-human/src/fault-injection.test.ts"
-    ],
-    "ask-human.request.failed.material-sink": [
-      "packages/keiko-ask-human/src/fault-injection.test.ts"
     ],
     "atlassian.action.outcome.line": [
       "packages/keiko-server/src/atlassian/actionOutcomeActivity.test.ts",

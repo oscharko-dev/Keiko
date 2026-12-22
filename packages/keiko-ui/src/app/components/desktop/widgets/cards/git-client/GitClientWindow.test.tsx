@@ -14,12 +14,13 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useCallback, useState, type ReactNode } from "react";
+import { Profiler, useCallback, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type {
   GitChangedFile,
   GitHistoryEntry,
   GitHistoryResponse,
+  GitRemotesResponse,
   GitRepositoryDiffResponse,
   GitRepositorySummary,
   GitSyncPreview,
@@ -2654,7 +2655,9 @@ describe("GitClientWindow — toolbar actions", () => {
     });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     await waitFor(() => expect(client.getStatus).toHaveBeenCalled());
-    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path));
+    await waitFor(() =>
+      expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path, expect.anything()),
+    );
 
     await user.click(screen.getByRole("button", { name: /Create pull request/ }));
 
@@ -2709,7 +2712,9 @@ describe("GitClientWindow — toolbar actions", () => {
     });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     await waitFor(() => expect(client.getStatus).toHaveBeenCalled());
-    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path));
+    await waitFor(() =>
+      expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path, expect.anything()),
+    );
 
     await user.click(screen.getByRole("button", { name: /Create pull request/ }));
     const panel = await screen.findByRole("region", { name: "Pull Request" });
@@ -2756,7 +2761,9 @@ describe("GitClientWindow — toolbar actions", () => {
     });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     await waitFor(() => expect(client.getStatus).toHaveBeenCalled());
-    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path));
+    await waitFor(() =>
+      expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path, expect.anything()),
+    );
 
     await user.click(screen.getByRole("button", { name: /Create pull request/ }));
     const panel = await screen.findByRole("region", { name: "Pull Request" });
@@ -2838,7 +2845,9 @@ describe("GitClientWindow — toolbar actions", () => {
     });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     await waitFor(() => expect(client.getStatus).toHaveBeenCalled());
-    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path));
+    await waitFor(() =>
+      expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path, expect.anything()),
+    );
 
     await user.click(screen.getByRole("button", { name: /Create pull request/ }));
     const panel = await screen.findByRole("region", { name: "Pull Request" });
@@ -2876,7 +2885,9 @@ describe("GitClientWindow — toolbar actions", () => {
     });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     await waitFor(() => expect(client.getStatus).toHaveBeenCalled());
-    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path));
+    await waitFor(() =>
+      expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path, expect.anything()),
+    );
 
     await user.click(screen.getByRole("button", { name: /Merge/ }));
 
@@ -3492,6 +3503,62 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     ]);
   });
 
+  it.each(["status", "branches", "summary"])(
+    "explains a %s timeout and retries the failed read (FU-1218-66.1)",
+    async (operation) => {
+      const user = userEvent.setup();
+      const timeout = { available: false, state: "unavailable", reason: "timeout" } as const;
+      const client = makeClient();
+      if (operation === "status") {
+        vi.mocked(client.getStatus).mockResolvedValueOnce(makeStatus(timeout));
+      } else if (operation === "branches") {
+        vi.mocked(client.listBranches).mockResolvedValueOnce(makeBranchList(timeout));
+      } else {
+        vi.mocked(client.getSummary).mockResolvedValueOnce(makeSummary(timeout));
+      }
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      const message = "Git took too long, so Keiko stopped.";
+      expect(await screen.findByText(message)).toHaveRole("status");
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows loading, not the failed answer, while a failed status is read again", async () => {
+    const user = userEvent.setup();
+    let answer: (status: GitRepositoryStatusResponse) => void = () => undefined;
+    const getStatus = vi
+      .fn<GitClientSeam["getStatus"]>()
+      .mockResolvedValueOnce(
+        makeStatus({
+          available: false,
+          state: "error",
+          reason: "git-error",
+          message: "Git failed",
+        }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+    render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
+    expect(await screen.findByText("Could not load the repository status.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Loading changes…")).toBeInTheDocument();
+    expect(screen.queryByText("Git failed")).not.toBeInTheDocument();
+    await act(async () => {
+      answer(makeStatus());
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("No changes")).toBeInTheDocument();
+  });
+
   // PR #3625 review: `git status` (or `for-each-ref`) failing or timing out answers HTTP 200 with
   // `available: false` and `reason: "git-error"` — that used to render only the static "not a Git
   // repository" text, with no Retry at all, indistinguishable from a genuinely non-repository
@@ -3546,41 +3613,48 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
 
   // The closed reason a resolved-unavailable response gave travels only with a retry-FAILED
   // settlement (never a recovery), and only reaches the log — never rendered text.
-  it("preserves the closed reason when a status retry resolves unavailable again", async () => {
-    const settlements = captureRetrySettlements();
-    const getStatus = vi.fn<GitClientSeam["getStatus"]>(async () =>
-      makeStatus({ available: false, state: "error", reason: "git-error" }),
-    );
-    const client = makeClient({ getStatus });
-    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+  it.each(["git-error", "timeout"] as const)(
+    "preserves the closed diagnostic reason when a status retry returns %s",
+    async (reason) => {
+      const settlements = captureRetrySettlements();
+      const getStatus = vi.fn<GitClientSeam["getStatus"]>(async () =>
+        makeStatus({ available: false, state: "error", reason }),
+      );
+      const client = makeClient({ getStatus });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
-    expect(await screen.findByText("Could not load the repository status.")).toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(settlements()).toHaveLength(1));
+      const user = userEvent.setup();
+      const message =
+        reason === "timeout"
+          ? "Git took too long, so Keiko stopped."
+          : "Could not load the repository status.";
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(settlements()).toHaveLength(1));
 
-    expect(settlements()).toEqual([
-      {
-        kind: "other",
-        correlationId: expect.any(String),
-        errorKind: "unavailable",
-        gitClientOperation: {
-          operation: "status-read",
-          outcome: "retry-failed",
-          reason: "git-error",
+      expect(settlements()).toEqual([
+        {
+          kind: "other",
+          correlationId: expect.any(String),
+          errorKind: "unavailable",
+          gitClientOperation: {
+            operation: "status-read",
+            outcome: "retry-failed",
+            reason: "git-error",
+          },
         },
-      },
-    ]);
-    // The retry's request carried the settlement's own id, so the server's lines for that read join
-    // it; the automatic read before it sent none of its own (PR #3625 review).
-    const [settlement] = settlements() as ClientDiagnosticMeta[];
-    expect(getStatus).toHaveBeenLastCalledWith(REPO_A.path, {
-      correlationId: settlement?.correlationId,
-      signal: expect.any(AbortSignal),
-    });
-    expect(getStatus.mock.calls[0]?.[0]).toBe(REPO_A.path);
-    expect(getStatus.mock.calls[0]?.[1]?.correlationId).toBeUndefined();
-  });
+      ]);
+      // The retry's request carried the settlement's own id, so the server's lines for that read join
+      // it; the automatic read before it sent none of its own (PR #3625 review).
+      const [settlement] = settlements() as ClientDiagnosticMeta[];
+      expect(getStatus).toHaveBeenLastCalledWith(REPO_A.path, {
+        correlationId: settlement?.correlationId,
+        signal: expect.any(AbortSignal),
+      });
+      expect(getStatus.mock.calls[0]?.[0]).toBe(REPO_A.path);
+      expect(getStatus.mock.calls[0]?.[1]?.correlationId).toBeUndefined();
+    },
+  );
 
   it("offers no read Retry for a folder that is not a Git repository", async () => {
     const unavailable = {
@@ -3677,6 +3751,35 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       within(question).getByRole("button", { name: "Initialize Git repository" }),
     ).toHaveAttribute("aria-disabled", "false");
   });
+
+  it.each([true, false])(
+    "drops the cancelled initialization error when reopened before settlement is %s (#4905)",
+    async (reopenEarly) => {
+      const user = userEvent.setup();
+      let reject!: (error: Error) => void;
+      const pending = new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+      const client = makeClient({
+        initializeRepository: vi.fn(() => pending),
+        getStatus: vi.fn(async () =>
+          makeStatus({ available: false, state: "unavailable", reason: "not-a-repository" }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      const action = { name: "Initialize Git repository" };
+      await user.click(await screen.findByRole("button", action));
+      await user.click(within(screen.getByRole("alertdialog")).getByRole("button", action));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      if (reopenEarly) await user.click(screen.getByRole("button", action));
+      await act(async () => reject(new Error("Late failure")));
+      if (!reopenEarly) await user.click(await screen.findByRole("button", action));
+      const question = within(screen.getByRole("alertdialog"));
+      expect(question.queryByRole("alert")).not.toBeInTheDocument();
+      expect(question.getByRole("button", action)).toHaveAttribute("aria-disabled", "false");
+      expect(client.getStatus).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("sends one request while an initialization runs, even after the question was closed", async () => {
     const user = userEvent.setup();
@@ -3776,6 +3879,256 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.getByRole("region", { name: "Commit details" })).toHaveTextContent(
       "Changed files",
     );
+  });
+
+  it("keeps the Pull outcome beside a timed-out summary and retries the read only", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      getSummary: vi
+        .fn<GitClientSeam["getSummary"]>()
+        .mockResolvedValueOnce(makeSummary({ behind: 2 }))
+        .mockResolvedValueOnce(
+          makeSummary({ available: false, state: "unavailable", reason: "timeout" }),
+        )
+        .mockResolvedValue(makeSummary()),
+      syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
+        makeSyncPreview(input.operation, { behind: 2 }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Run sync: Pull" }));
+    await user.click(screen.getByRole("button", { name: "Pull changes" }));
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: /Pull: succeeded/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(client.getSummary).toHaveBeenCalledTimes(3);
+    expect(client.syncExecute).toHaveBeenCalledOnce();
+  });
+
+  const remotesFailure = (reason: "timeout" | "git-error"): GitRemotesResponse => ({
+    schemaVersion: "1",
+    root: REPO_A.path,
+    available: false,
+    state: "unavailable",
+    reason,
+    remotes: [],
+    truncated: false,
+  });
+
+  it("distinguishes a timed-out remotes read from an empty remote list", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    vi.mocked(client.getRemotes).mockResolvedValueOnce(remotesFailure("timeout"));
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(client.getRemotes).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Git took too long, so Keiko stopped.")).not.toBeInTheDocument();
+  });
+
+  it("keeps a rejected remotes retry visible until a later retry succeeds", async () => {
+    const settlements = captureRetrySettlements();
+    const user = userEvent.setup();
+    const client = makeClient();
+    vi.mocked(client.getRemotes)
+      .mockResolvedValueOnce(remotesFailure("timeout"))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Could not load the Git remotes.")).toHaveRole("alert");
+    expect(screen.queryByText("Git took too long, so Keiko stopped.")).not.toBeInTheDocument();
+    expect(settlements()).toEqual([
+      expect.objectContaining({
+        correlationId: expect.any(String),
+        errorKind: "unavailable",
+        gitClientOperation: { operation: "remotes-read", outcome: "retry-failed" },
+      }),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument(),
+    );
+    expect(client.getRemotes).toHaveBeenCalledTimes(3);
+    expect(settlements()).toHaveLength(2);
+    expect(settlements()[1]).toMatchObject({
+      gitClientOperation: { operation: "remotes-read", outcome: "retry-recovered" },
+    });
+  });
+
+  it("drops a failed remotes read that settles after the repository is gone", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    let projects = [REPO_A];
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects })),
+      getRemotes: vi.fn<GitClientSeam["getRemotes"]>(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await waitFor(() => expect(client.getRemotes).toHaveBeenCalled());
+    const signal = vi.mocked(client.getRemotes).mock.calls[0]?.[1]?.signal;
+
+    projects = [];
+    act(() => {
+      notifyProjectRemoved(REPO_A.path);
+    });
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    await act(async () => {
+      fail(new TypeError("Failed to fetch"));
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
+  });
+
+  it("reports a retry that the removal of its repository ended as superseded", async () => {
+    const settlements = captureRetrySettlements();
+    let projects = [REPO_A];
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects })),
+      getRemotes: vi
+        .fn<GitClientSeam["getRemotes"]>()
+        .mockResolvedValueOnce(remotesFailure("timeout"))
+        .mockImplementation(
+          (_path, options) =>
+            new Promise((_resolve, reject) => {
+              options?.signal?.addEventListener("abort", () =>
+                reject(new DOMException("Cancelled", "AbortError")),
+              );
+            }),
+        ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    projects = [];
+    act(() => notifyProjectRemoved(REPO_A.path));
+
+    await waitFor(() =>
+      expect(settlements()).toEqual([
+        expect.objectContaining({
+          gitClientOperation: { operation: "remotes-read", outcome: "retry-superseded" },
+        }),
+      ]),
+    );
+  });
+
+  it("removes a failed remotes read together with its repository, not one render later", async () => {
+    const notice = "Could not load the Git remotes.";
+    let projects = [REPO_A];
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects })),
+      getRemotes: vi.fn(async () => remotesFailure("git-error")),
+    });
+    // Every commit counts, also the one before the read is reset.
+    const commits: { readonly removed: boolean; readonly notice: boolean }[] = [];
+    render(
+      <Profiler
+        id="git"
+        onRender={() => {
+          commits.push({
+            removed: document.querySelector('[role="tab"]') === null,
+            notice: document.body.textContent.includes(notice),
+          });
+        }}
+      >
+        <GitClientWindow projectId={REPO_A.path} client={client} />
+      </Profiler>,
+    );
+    await screen.findByText(notice);
+
+    commits.length = 0;
+    projects = [];
+    act(() => notifyProjectRemoved(REPO_A.path));
+    await waitFor(() => expect(commits.some((commit) => commit.removed)).toBe(true));
+    expect(commits).not.toContainEqual({ removed: true, notice: true });
+  });
+
+  it("shows no remotes failure for a folder the status calls no Git repository", async () => {
+    const client = makeClient({
+      getStatus: vi.fn(async () =>
+        makeStatus({ available: false, state: "unavailable", reason: "not-a-repository" }),
+      ),
+      getRemotes: vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await screen.findByRole("button", { name: "Initialize Git repository" });
+    expect(client.getRemotes).toHaveBeenCalled();
+    expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
+  });
+
+  it("does not read the remotes again when only the repository state changed", async () => {
+    const client = makeClient();
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledTimes(1));
+    const before = vi.mocked(client.getStatus).mock.calls.length;
+    await act(async () => notifyGitRepositoryStateInvalidated(REPO_A.path));
+    await waitFor(() =>
+      expect(vi.mocked(client.getStatus).mock.calls.length).toBeGreaterThan(before),
+    );
+    expect(client.getRemotes).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["getStatus", "listBranches", "getSummary", "getRemotes"] as const)(
+    "reports a deadline reached in the browser calmly (%s)",
+    async (read) => {
+      const client = makeClient();
+      vi.mocked(client[read]).mockRejectedValueOnce(
+        new DOMException("The operation timed out.", "TimeoutError"),
+      );
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("reports a history deadline reached in the browser calmly and retries it", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    const deadline = new DOMException("The operation timed out.", "TimeoutError");
+    vi.mocked(client.getHistory)
+      .mockRejectedValueOnce(deadline)
+      .mockResolvedValueOnce(makeHistory({ truncated: true }))
+      .mockRejectedValueOnce(deadline);
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(await screen.findByRole("button", { name: /Load more/u }));
+
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("leaves a folder that is not a Git repository to the changes pane", async () => {
+    const client = makeClient();
+    vi.mocked(client.getRemotes).mockResolvedValueOnce({
+      ...remotesFailure("git-error"),
+      reason: "not-a-repository",
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await waitFor(() => expect(client.getRemotes).toHaveBeenCalled());
+    expect(await screen.findByText("No changes")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
+  });
+
+  it("shows a failed Git answer for the remotes instead of an empty list", async () => {
+    const client = makeClient();
+    vi.mocked(client.getRemotes).mockResolvedValueOnce(remotesFailure("git-error"));
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByText("Could not load the Git remotes.")).toHaveRole("alert");
   });
 
   it("pulls a behind branch through sync preview before execute", async () => {
@@ -5077,6 +5430,39 @@ describe("GitClientWindow — changed-files list and diff selection", () => {
 });
 
 describe("GitClientWindow — internal commit landing", () => {
+  it("preserves the requested commit and page cursor across Git history timeouts", async () => {
+    const user = userEvent.setup();
+    const timeout = makeHistory({
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+      entries: [],
+    });
+    const getHistory = vi
+      .fn<GitClientSeam["getHistory"]>()
+      .mockResolvedValueOnce(timeout)
+      .mockResolvedValueOnce(makeHistory({ truncated: true }))
+      .mockResolvedValueOnce(timeout)
+      .mockResolvedValueOnce(makeHistoryPage(2, 1, { skip: 2, truncated: false }));
+    render(
+      <GitClientWindow
+        projectId={REPO_A.path}
+        initialCommit={"b".repeat(40)}
+        client={makeClient({ getHistory })}
+      />,
+    );
+    const message = "Git took too long, so Keiko stopped.";
+    expect(await screen.findByText(message)).toHaveRole("status");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: "fix: repair sync" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Load more commits" }));
+    expect(await screen.findByText(message)).toHaveRole("status");
+    await user.click(screen.getByRole("button", { name: "Retry loading commits" }));
+    expect(getHistory.mock.calls[3]).toEqual(getHistory.mock.calls[2]);
+    expect(screen.getByRole("heading", { name: "fix: repair sync" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /commit 2/ })).toBeInTheDocument();
+  });
+
   it("selects a validated blame commit in bounded history", async () => {
     const client = makeClient({ getHistory: vi.fn(async () => makeHistory()) });
     render(

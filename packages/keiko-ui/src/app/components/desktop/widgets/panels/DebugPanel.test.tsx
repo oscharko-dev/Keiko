@@ -3,12 +3,18 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WatchEvaluationResult } from "@oscharko-dev/keiko-contracts";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import { fetchCommandCatalog } from "../../../../../lib/commands-api";
 import type { DebugSessionSnapshot } from "../cards/debugSessionStore";
 import { useDebugSession } from "../cards/useDebugSession";
 import { DebugRequestError } from "../cards/debugRequestError";
 import { DebugPanel, draftWatchId } from "./DebugPanel";
+
+vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/client-diagnostics")>()),
+  reportClientDiagnostic: vi.fn(),
+}));
 
 vi.mock("../../../../../lib/commands-api", () => ({
   fetchCommandCatalog: vi.fn(),
@@ -197,7 +203,7 @@ describe("DebugPanel", () => {
 
   it("selects the clicked stack frame and reuses the standard open-editor request", async () => {
     const user = userEvent.setup();
-    const openEditorFile = vi.fn();
+    const openEditorFile = vi.fn(() => ({ ok: true as const, windowId: "editor" }));
     render(
       <DebugPanel
         root="/repo"
@@ -222,9 +228,65 @@ describe("DebugPanel", () => {
     );
   });
 
+  it("reveals the active file's frame through the editor when the host has no reveal callback", async () => {
+    const user = userEvent.setup();
+    const openEditorFile = vi.fn(() => ({ ok: true as const, windowId: "editor" }));
+    render(
+      <DebugPanel
+        root="/repo"
+        workspaceId="canonical-workspace-id"
+        activeFile="src/second.ts"
+        debugEnabled
+        openEditorFile={openEditorFile}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /second/i }));
+
+    expect(openEditorFile).toHaveBeenCalledExactlyOnceWith({
+      root: "/repo",
+      path: "src/second.ts",
+      lineStart: 4,
+      lineEnd: 4,
+    });
+    expect(reportClientDiagnostic).toHaveBeenCalledWith(
+      "Workspace navigation settled",
+      expect.objectContaining({
+        correlationId: expect.any(String),
+        stageReport: expect.objectContaining({
+          stage: "editor project selection",
+          navigationOutcome: "applied",
+        }),
+      }),
+    );
+  });
+
+  it("reports an unavailable frame target when the editor cannot open it", async () => {
+    const user = userEvent.setup();
+    render(
+      <DebugPanel
+        root="/repo"
+        workspaceId="canonical-workspace-id"
+        activeFile="src/second.ts"
+        debugEnabled
+        openEditorFile={() => ({ ok: false, message: "Window limit reached" })}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /second/i }));
+
+    expect(screen.getByText(/debug action failed/i)).toBeInTheDocument();
+    expect(reportClientDiagnostic).toHaveBeenCalledWith(
+      "Workspace navigation settled",
+      expect.objectContaining({
+        stageReport: expect.objectContaining({ navigationOutcome: "unavailable" }),
+      }),
+    );
+  });
+
   it("reveals a same-file frame through onRevealFrame and never re-runs the window-mutation open-editor path", async () => {
     const user = userEvent.setup();
-    const openEditorFile = vi.fn();
+    const openEditorFile = vi.fn(() => ({ ok: true as const, windowId: "editor" }));
     const onRevealFrame = vi.fn();
     render(
       <DebugPanel
@@ -247,7 +309,7 @@ describe("DebugPanel", () => {
 
   it("still routes a cross-file frame through openEditorFile even when onRevealFrame is wired", async () => {
     const user = userEvent.setup();
-    const openEditorFile = vi.fn();
+    const openEditorFile = vi.fn(() => ({ ok: true as const, windowId: "editor" }));
     const onRevealFrame = vi.fn();
     render(
       <DebugPanel

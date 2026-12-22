@@ -213,6 +213,7 @@ describe("optional envelope fields: reason, message, repositoryRoot (KEIKO-0310)
       "unknown",
       "unsafe-repository",
       "git-error",
+      "timeout",
     ] as const) {
       expect(
         validateGitHistoryResponse({

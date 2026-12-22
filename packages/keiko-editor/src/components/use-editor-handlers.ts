@@ -900,8 +900,9 @@ function buildBlameWiring(
     degraded:
       deriveLargeFileMode({ sizeBytes: content.sizeBytes, text: content.text }) === "degraded",
     dirty: () => latestProps.current.fileModel.dirty,
-    resolve: () =>
-      latestProps.current.editorBlame?.resolve() ?? Promise.reject(new Error("Blame unavailable")),
+    resolve: (signal, retry) =>
+      latestProps.current.editorBlame?.resolve(signal, retry) ??
+      Promise.reject(new Error("Blame unavailable")),
     onCommit: (hash) => latestProps.current.editorBlame?.onCommit(hash),
     onError: (message) => latestProps.current.onRuntimeError?.(message),
   };

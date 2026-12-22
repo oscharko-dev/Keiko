@@ -842,10 +842,16 @@ export async function fetchGitSummary(
 export async function fetchGitRemotes(
   fetchJson: ApiFetchJson,
   root: string,
+  options?: Parameters<typeof import("./api").fetchGitRemotes>[1],
 ): Promise<GitRemotesResponse> {
   const params = new URLSearchParams();
   params.set("root", root);
-  return fetchJson(`/api/git/remotes?${params.toString()}`, undefined, validateGitRemotesResponse);
+  return fetchJson(
+    `/api/git/remotes?${params.toString()}`,
+    options?.signal === undefined ? undefined : { signal: options.signal },
+    validateGitRemotesResponse,
+    options?.correlationId,
+  );
 }
 
 export async function fetchGitDiff(

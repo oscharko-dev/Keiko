@@ -5657,6 +5657,7 @@
     "released-unspent",
     "remote",
     "remote-unavailable",
+    "remotes-read",
     "remove",
     "renameApply",
     "renamePrepare",

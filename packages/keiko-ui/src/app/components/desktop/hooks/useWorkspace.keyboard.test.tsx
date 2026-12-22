@@ -129,6 +129,24 @@ function Harness(options: UseWorkspaceOptions = {}): ReactElement {
       </button>
       <button
         type="button"
+        onClick={() => {
+          const requested = {
+            kind: "workspace-root",
+            relativePaths: [],
+            root: "/repo",
+            connectedAtMs: 99,
+          } as const;
+          workspace.api.updateConnBoundScope(
+            "files-1~chat-1",
+            { ...requested, root: "/private/repo" },
+            requested,
+          );
+        }}
+      >
+        bind canonical root
+      </button>
+      <button
+        type="button"
         onClick={() => workspace.api.startConnect("files-1", fakePointer(180, 220))}
       >
         start connect
@@ -630,7 +648,11 @@ describe("useWorkspace keyboard and connection workflow hardening", () => {
     // The clipboard descriptor is content-free by design (ADR-0123 D5) — correct
     // for a duplicate, destructive for a move. A cut Files window must come back
     // with its root, otherwise cut silently discards what the user was working on.
-    persistWorkspace([filesWindow({ cfg: { resolvedRoot: "/repo", activeFilePath: "src/a.ts" } })]);
+    persistWorkspace([
+      filesWindow({
+        cfg: { resolvedRoot: "/repo", selectionRoot: "/repo", activeFilePath: "src/a.ts" },
+      }),
+    ]);
     render(<Harness />);
     mockWorkspaceRect();
     await waitFor(() => expect(readWins()).toHaveLength(1));
@@ -644,8 +666,30 @@ describe("useWorkspace keyboard and connection workflow hardening", () => {
     await waitFor(() => expect(readWins()).toHaveLength(1));
     expect(readWins()[0]).toMatchObject({
       id: "files-1",
-      cfg: { resolvedRoot: "/repo", activeFilePath: "src/a.ts" },
+      cfg: { resolvedRoot: "/repo", selectionRoot: "/repo", activeFilePath: "src/a.ts" },
     });
+  });
+
+  it("moves every stored spelling of a connected root to the canonical one", async () => {
+    persistWorkspace(
+      [
+        filesWindow({ cfg: { root: "/repo", resolvedRoot: "/repo", selectionRoot: "/repo" } }),
+        appWindow({ id: "chat-1", type: "chat", x: 300 }),
+      ],
+      [{ id: "files-1~chat-1", a: "files-1", b: "chat-1" }],
+    );
+    render(<Harness />);
+    await waitFor(() => expect(readWins()).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "bind canonical root" }));
+
+    const canonical = "/private/repo";
+    await waitFor(() =>
+      expect(readWins().find((entry) => entry.id === "files-1")?.cfg).toMatchObject({
+        root: canonical,
+        resolvedRoot: canonical,
+        selectionRoot: canonical,
+      }),
+    );
   });
 
   it("lets a copy after a cut supersede the pending move", async () => {
