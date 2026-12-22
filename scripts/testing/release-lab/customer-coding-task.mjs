@@ -336,7 +336,10 @@ function usableResult(proves, result, reason) {
 }
 
 export const withoutPaths = (text) =>
-  text.replaceAll(/[A-Za-z]:(?=[\\/])[^"\r\n]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>");
+  text.replaceAll(
+    /(?<![A-Za-z]{2})[A-Za-z]:(?=[\\/])[^"\r\n]*|\/(?:Users|private|var)\/[^"\s]*/gu,
+    "<path>",
+  );
 
 /** What the product told its model about a step; the project behind it is synthetic. */
 function reportAnswer(result, label = "refused step") {
