@@ -22,6 +22,7 @@ import { validateCodingWorkbenchPermissionRequest } from "./coding-workbench-val
 import {
   exactKeys,
   invalid,
+  isCodingWorkbenchVerificationSummary,
   isOneOf,
   isRecord,
   result,
@@ -31,6 +32,7 @@ import {
   validateStrictUtcInstant,
   validateUntrustedDisplayText,
 } from "./coding-workbench-runtime-api-validation.js";
+import { EDITOR_VERIFICATION_KINDS } from "./editor-verification.js";
 import {
   CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
   CODING_WORKBENCH_RUNTIME_FAILURE_CODES,
@@ -1630,6 +1632,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
   readonly updatedAt: string;
+  /** Latest measured attempts by verifier in this live server's completed run. No delivery authority. */
+  readonly latestChecks?: readonly CodingWorkbenchVerificationSummary[] | undefined;
   /** Present only on the owning paired browser's status read for its pending admission. */
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   /** The optional supervisor was unavailable. Existing macOS receipts use Seatbelt. */
@@ -2400,6 +2404,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "state",
   "revision",
   "updatedAt",
+  "latestChecks",
   "startupMemoryWait",
   "processGuardUnavailable",
   "windowsProcessTracking",
@@ -2483,6 +2488,7 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
   validateSnapshotFields(value, errors);
   validateSnapshotReasons(value, errors);
+  validateLatestChecks(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   if (value.workspaceId !== undefined)
@@ -2505,6 +2511,29 @@ export function validateCodingWorkbenchRuntimeSnapshot(
     errors.push("result is permitted only on a terminal snapshot");
   }
   return result(value, errors);
+}
+
+function validateLatestChecks(snapshot: Record<string, unknown>, errors: string[]): void {
+  const checks = snapshot.latestChecks;
+  if (checks === undefined) return;
+  if (
+    snapshot.state !== "succeeded" ||
+    snapshot.runId === undefined ||
+    !Array.isArray(checks) ||
+    checks.length === 0 ||
+    checks.length > EDITOR_VERIFICATION_KINDS.length
+  ) {
+    errors.push("latestChecks requires a completed run and a bounded list");
+    return;
+  }
+  const seen = new Set<string>();
+  for (const check of checks) {
+    if (!isCodingWorkbenchVerificationSummary(check) || seen.has(check.verifierId)) {
+      errors.push("latestChecks requires distinct measured verifier summaries");
+      return;
+    }
+    seen.add(check.verifierId);
+  }
 }
 
 function validateContextUsage(value: unknown, errors: string[]): void {

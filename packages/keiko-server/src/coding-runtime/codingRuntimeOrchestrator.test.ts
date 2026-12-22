@@ -61,7 +61,10 @@ import {
   verificationContinuationIntent,
   VERIFICATION_CONTINUATION_MAX,
 } from "./codingRuntimeVerificationContinuation.js";
-import type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeProjectMemoryPort,
+  CodingRuntimeSettledFacts,
+} from "./codingRuntimeOrchestratorTypes.js";
 import {
   composeCodingRuntimeInitialContext,
   renderCodingRuntimeProjectMemoryContext,
@@ -334,6 +337,7 @@ const APPROVED_SKILLS: SkillDiscoveryResultV1 = (() => {
 
 /** The named inputs of the orchestrator fixture; every one is optional (#4359 audit: no padding). */
 interface FixtureOptions {
+  readonly settledFacts?: Map<string, CodingRuntimeSettledFacts> | undefined;
   readonly activityProjection?: CodingSafeActivityProjection | undefined;
   readonly clock?: (() => Date) | undefined;
   readonly seededRows?: readonly CodingRuntimeSnapshot[] | undefined;
@@ -545,6 +549,7 @@ function freshReasonStore(
 }
 
 function fixtureFrom({
+  settledFacts,
   activityProjection,
   clock,
   seededRows = [],
@@ -789,6 +794,7 @@ function fixtureFrom({
       approvalAuthority,
       eventHub: eventHub as never,
       snapshots: store,
+      settledFacts,
       evidence,
       workspaceLifecycle: {
         getActive: (correlationId?: string) => {
@@ -842,6 +848,7 @@ function fixtureFrom({
   );
   return {
     orchestrator,
+    settledFacts,
     manager,
     approvalAuthority,
     rows,
@@ -12056,6 +12063,7 @@ describe("verification truth at task settlement", () => {
   ) {
     const log = captureActivityLog();
     const f = fixtureFrom({
+      settledFacts: new Map<string, CodingRuntimeSettledFacts>(),
       seededRows: [],
       activityLog: log.activityLog,
       taskHasShellTool,
@@ -13035,6 +13043,35 @@ describe("verification truth at task settlement", () => {
       failureLocationsTruncated: false,
     });
   }
+
+  it("keeps the latest check per verifier in a completed status after an interrupted stream", async () => {
+    const { f, finish } = await runningTask();
+    await summarized(f, 1, 0);
+    await summarized(f, 2, 2);
+    expect(f.orchestrator.status()).not.toHaveProperty("latestChecks");
+    finish();
+    await vi.waitFor(() => {
+      expect(f.orchestrator.status().state).toBe("succeeded");
+    });
+    const latestChecks = [
+      {
+        verifierId: "test",
+        status: "failed",
+        passedCount: 0,
+        failedCount: 2,
+        notRunCount: 2,
+        skippedCount: 0,
+        durationMs: 1,
+      },
+    ];
+    expect(f.orchestrator.status()).toMatchObject({ runId: "run-1", latestChecks });
+    expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({ latestChecks });
+    const seededRows = [...f.rows.values()];
+    const reader = fixtureFrom({ seededRows, settledFacts: f.settledFacts });
+    expect(reader.orchestrator.getSnapshot("run-1")).toMatchObject({ latestChecks });
+    const restarted = fixtureFrom({ seededRows });
+    expect(restarted.orchestrator.getSnapshot("run-1")).not.toHaveProperty("latestChecks");
+  });
 
   // A summary in which no step ran is the tool layer's to classify (`observeVerificationExecution`,
   // pinned in productionManagedWorktreeTools.test.ts): denied, cancelled or skipped steps arrive

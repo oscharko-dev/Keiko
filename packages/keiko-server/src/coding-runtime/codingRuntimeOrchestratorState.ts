@@ -69,6 +69,14 @@ function copyDefinedFact(
 }
 
 export class CodingRuntimeOrchestratorState {
+  // One run per slot and at most one validated, content-free result per verifier. Browser
+  // event retention and reconnects cannot be the source of a terminal check verdict.
+  private checkRunId: string | undefined;
+  private readonly checks = new Map<
+    string,
+    NonNullable<AuxiliaryEventFacts["verificationSummary"]>
+  >();
+
   public constructor(
     private readonly deps: {
       readonly eventHub: CodingRuntimeEventHub;
@@ -81,6 +89,7 @@ export class CodingRuntimeOrchestratorState {
         ((runId: string) => Pick<PublicSnapshot, "modelId" | "agent"> | undefined) | undefined;
       readonly contextUsage?:
         ((runId: string) => CodingWorkbenchContextUsage | undefined) | undefined;
+      readonly settledChecks?: (runId: string) => PublicSnapshot["latestChecks"];
     },
   ) {}
 
@@ -117,13 +126,22 @@ export class CodingRuntimeOrchestratorState {
   }
 
   /**
-   * The three fields the contract admits only alongside their own state. Kept together so each one
+   * The fields the contract admits only alongside their own state. Kept together so each one
    * is written next to the state that licenses it — the snapshot validator rejects any of them on
    * another state, and reading them from one place makes that pairing visible.
    */
   private stateBoundDetail(
     snapshot: CodingRuntimeSnapshot,
-  ): Partial<Pick<PublicSnapshot, "recoveryAcknowledged" | "pendingPermission" | "pauseReason">> {
+  ): Partial<
+    Pick<
+      PublicSnapshot,
+      "recoveryAcknowledged" | "pendingPermission" | "pauseReason" | "latestChecks"
+    >
+  > {
+    if (snapshot.state === "succeeded") {
+      const latestChecks = this.deps.settledChecks?.(snapshot.runId);
+      return latestChecks === undefined ? {} : { latestChecks };
+    }
     if (snapshot.state === "recovery-required") {
       return snapshot.recoveryAcknowledgedAt ? { recoveryAcknowledged: true as const } : {};
     }
@@ -137,6 +155,12 @@ export class CodingRuntimeOrchestratorState {
     return {};
   }
 
+  public latestChecks(snapshot: CodingRuntimeSnapshot): Pick<PublicSnapshot, "latestChecks"> {
+    if (snapshot.state !== "succeeded" || snapshot.runId !== this.checkRunId || !this.checks.size)
+      return {};
+    return { latestChecks: Object.freeze(Array.from(this.checks.values())) };
+  }
+
   public idle(): PublicSnapshot {
     return codingRuntimeIdleSnapshot(this.deps.now());
   }
@@ -146,7 +170,7 @@ export class CodingRuntimeOrchestratorState {
     eventKind?: CodingWorkbenchRuntimeEvent["kind"],
     auxiliary?: AuxiliaryEventFacts,
   ): boolean {
-    return this.deps.eventHub.publish(
+    const published = this.deps.eventHub.publish(
       eventKind
         ? {
             schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -167,6 +191,13 @@ export class CodingRuntimeOrchestratorState {
             ...(snapshot.verificationGap ? { verificationGap: snapshot.verificationGap } : {}),
           },
     ).ok;
+    if (eventKind === "verification-summarized") {
+      const summary = published ? auxiliary?.verificationSummary : undefined;
+      if (snapshot.runId !== this.checkRunId || !summary) this.checks.clear();
+      this.checkRunId = snapshot.runId;
+      if (summary) this.checks.set(summary.verifierId, Object.freeze({ ...summary }));
+    }
+    return published;
   }
 }
 

@@ -2718,6 +2718,8 @@ export class CodingRuntimeOrchestrator {
         this.activeRunId === runId ? this.activeEffectiveMode : undefined,
       runIdentity: (runId: string): Pick<PublicSnapshot, "modelId" | "agent"> | undefined =>
         publicRunIdentity(this.runIdentity, runId) ?? this.settledFacts.get(runId)?.identity,
+      settledChecks: (runId): PublicSnapshot["latestChecks"] =>
+        this.settledFacts.get(runId)?.latestChecks,
       ...(deps.contextUsage ? { contextUsage: deps.contextUsage } : {}),
     });
     this.operations = new CodingRuntimeOperationCoordinator({
@@ -7814,6 +7816,7 @@ export class CodingRuntimeOrchestrator {
       this.settledFacts.set(next.runId, {
         acceptedMode: this.activeEffectiveMode,
         identity: publicRunIdentity(this.runIdentity, next.runId),
+        ...this.projection.latestChecks(next),
       });
       this.activeRunId = undefined;
       this.settledRunId = next.runId;

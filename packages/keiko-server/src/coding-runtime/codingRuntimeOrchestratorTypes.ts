@@ -212,6 +212,7 @@ export interface CodingRuntimeApprovalAuthority {
 export interface CodingRuntimeSettledFacts {
   readonly acceptedMode: CodingWorkbenchMode | undefined;
   readonly identity: Pick<CodingWorkbenchRuntimeSnapshot, "modelId" | "agent"> | undefined;
+  readonly latestChecks?: CodingWorkbenchRuntimeSnapshot["latestChecks"];
 }
 
 export interface CodingRuntimeOrchestratorDeps {

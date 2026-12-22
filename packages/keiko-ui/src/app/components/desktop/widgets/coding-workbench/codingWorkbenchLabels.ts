@@ -119,7 +119,7 @@ export type VerificationSummary = NonNullable<
 export function shownVerificationStatus(
   summary: VerificationSummary,
 ): VerificationSummary["status"] | "notRun" | "incomplete" {
-  if (summary.status === "passed") return "passed";
+  if (summary.status === "passed") return summary.passedCount > 0 ? "passed" : "notRun";
   const denied = summary.deniedCount ?? 0;
   const unfinished = summary.notRunCount ?? denied;
   if (summary.failedCount !== unfinished) return summary.status;
@@ -137,24 +137,18 @@ export function verificationResultLabel(
   });
 }
 
-// A completed turn can include a check that never ran. Use the same latest-per-verifier
-// rule as Run details. Never infer a check from the model's words or a different run.
+// Events can be evicted or lost across reconnects. Only a terminal server snapshot
+// can state which check attempts were last. Without it, report just the end of the run.
 function settledCheckLabel(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
   const run = state.run.value;
-  if (run?.state !== "succeeded" || !run.runId) return undefined;
-  const latest = new Map<string, VerificationSummary>();
-  for (const event of state.events) {
-    if (event.runId !== run.runId || event.kind !== "runtime-event") continue;
-    const summary = event.verificationSummary;
-    if (summary) latest.set(summary.verifierId, summary);
-  }
-  if (latest.size === 0) return undefined;
+  if (run?.state !== "succeeded") return undefined;
+  const checks = state.run.status === "ready" ? run.latestChecks : undefined;
   return joinedAnnouncements([
     t("codingWorkbench.runStatus.finished"),
-    ...Array.from(latest.values(), (summary) => verificationResultLabel(summary, t)),
+    ...(checks ?? []).map((summary) => verificationResultLabel(summary, t)),
   ]);
 }
 
@@ -168,6 +162,8 @@ export function runStateFact(
   t: CodingWorkbenchTranslate,
 ): string {
   if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
+  const pending = pendingStateLabel(state, NO_AWAITED_DECISION, t);
+  if (pending !== undefined) return pending;
   const name = state.run.value?.state ?? "idle";
   if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
   return settledCheckLabel(state, t) ?? runStateLabel(name, t);

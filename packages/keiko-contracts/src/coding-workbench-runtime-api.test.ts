@@ -1944,6 +1944,31 @@ describe("body-free Workbench verifier metadata", () => {
     eventKind: "verification-summarized",
   };
 
+  it("admits only distinct body-free latest checks on a completed run", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      runId: "run-1",
+      state: "succeeded",
+      updatedAt: AT,
+      revision: 3,
+      latestChecks: [verificationSummary, { ...verificationSummary, verifierId: "lint" }],
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    for (const invalid of [
+      { runId: undefined },
+      { state: "running" },
+      { state: "cancelled" },
+      { latestChecks: [] },
+      { latestChecks: null },
+      { latestChecks: verificationSummary },
+      { latestChecks: [verificationSummary, verificationSummary] },
+      { latestChecks: Array.from({ length: 6 }, () => verificationSummary) },
+      { latestChecks: [{ ...verificationSummary, body: "private" }] },
+      { latestChecks: [{ ...verificationSummary, deniedCount: 2 }] },
+    ])
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
+  });
+
   it("accepts measured verifier metadata and preserves old frames without invented values", () => {
     expect(validateCodingWorkbenchRuntimeSseEvent(event)).toEqual({ ok: true, value: event });
     const enriched = { ...event, verificationSummary };

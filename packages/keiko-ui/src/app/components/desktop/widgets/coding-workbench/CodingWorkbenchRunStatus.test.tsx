@@ -13,6 +13,7 @@ import type {
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  codingWorkbenchRuntimeReducer,
   createInitialCodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeState,
 } from "@/lib/coding-workbench-live-state";
@@ -20,6 +21,7 @@ import {
   CodingWorkbenchRunAnnouncement,
   CodingWorkbenchRunStatus,
 } from "./CodingWorkbenchRunStatus";
+import { runStateFact } from "./codingWorkbenchLabels";
 
 const STARTED = "2026-10-06T10:00:00.000Z";
 const NOW = "2026-10-06T10:02:14.000Z";
@@ -130,6 +132,41 @@ describe("settled verification in the live announcement", () => {
     verificationSummary: denied,
   } as const satisfies CodingWorkbenchRuntimeSseEvent;
 
+  it.each(["eviction", "interrupted", "reset"])(
+    "uses a current status after %s instead of stale events",
+    (gap) => {
+      const previous = {
+        ...result,
+        verificationSummary: {
+          verifierId: "test",
+          status: "passed",
+          passedCount: 1,
+          failedCount: 0,
+          skippedCount: 0,
+          durationMs: 12,
+        },
+      } as const;
+      let state = runState(snapshot("running"), [previous]);
+      if (gap === "eviction") {
+        state = codingWorkbenchRuntimeReducer(state, {
+          kind: "events-received",
+          events: Array.from({ length: 501 }, (_, i) => status(i + 3, "running", NOW)),
+        });
+        expect(state.events).toHaveLength(500);
+      } else {
+        state = codingWorkbenchRuntimeReducer(state, {
+          kind: gap === "reset" ? "events-reset" : "stream-reconnecting",
+        });
+      }
+      const settled = snapshot("succeeded", { revision: 600, latestChecks: [denied] });
+      const current = codingWorkbenchRuntimeReducer(state, { kind: "run-set", snapshot: settled });
+      render(<CodingWorkbenchRunStatus state={current} phase={null} researchGrant={null} />);
+      const line = screen.getByTestId("coding-runtime-announcement");
+      expect(line).toHaveTextContent("Run finished. Tests: Not run");
+      expect(line).not.toHaveTextContent(/Succeeded|Passed/u);
+    },
+  );
+
   afterEach(() => {
     window.localStorage.removeItem(I18N_STORAGE_KEY);
   });
@@ -140,7 +177,10 @@ describe("settled verification in the live announcement", () => {
   ] as const)("names a blocked check beside the finished run in %s", async (locale, expected) => {
     await loadLocaleMessages(locale);
     window.localStorage.setItem(I18N_STORAGE_KEY, locale);
-    const state = runState(snapshot("succeeded"), [result, status(3, "succeeded", NOW)]);
+    const state = runState(snapshot("succeeded", { latestChecks: [denied] }), [
+      result,
+      status(3, "succeeded", NOW),
+    ]);
     const { container } = render(
       <I18nProvider>
         <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />
@@ -177,7 +217,22 @@ describe("settled verification in the live announcement", () => {
       },
       { ...result, sequence: 5, runId: "other", cursor: "other:5" },
     ];
-    const state = runState(snapshot("succeeded"), events);
+    const state = runState(
+      snapshot("succeeded", {
+        latestChecks: [
+          {
+            verifierId: "test",
+            status: "passed",
+            failedCount: 0,
+            passedCount: 1,
+            skippedCount: 0,
+            durationMs: 40,
+          },
+          { ...denied, verifierId: "lint" },
+        ],
+      }),
+      events,
+    );
     const view = render(
       <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />,
     );
@@ -195,6 +250,31 @@ describe("settled verification in the live announcement", () => {
       />,
     );
     expect(line).not.toHaveTextContent(/Tests|Lint/u);
+    expect(runStateFact({ ...state, mutation }, (key) => key)).toBe(
+      "codingWorkbench.runState.starting",
+    );
+  });
+
+  it("reports neutral completion if the server no longer has the check history", () => {
+    const state = runState(snapshot("succeeded"), [result]);
+    render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(/^Run finished$/u);
+  });
+
+  it("never announces passed checks when zero steps passed", () => {
+    const summary = {
+      verifierId: "test",
+      status: "passed",
+      passedCount: 0,
+      failedCount: 0,
+      skippedCount: 1,
+      durationMs: 0,
+    } as const;
+    const state = runState(snapshot("succeeded", { latestChecks: [summary] }), [
+      { ...result, verificationSummary: summary },
+    ]);
+    render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent("Tests: Not run");
   });
 
   it.each([
@@ -205,7 +285,9 @@ describe("settled verification in the live announcement", () => {
     "separates denials (%i) from other unfinished checks (%i)",
     (deniedCount, notRunCount, label) => {
       const verificationSummary = { ...denied, deniedCount, notRunCount };
-      const state = runState(snapshot("succeeded"), [{ ...result, verificationSummary }]);
+      const state = runState(snapshot("succeeded", { latestChecks: [verificationSummary] }), [
+        { ...result, verificationSummary },
+      ]);
       render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
       expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(
         `Tests: ${label}`,
