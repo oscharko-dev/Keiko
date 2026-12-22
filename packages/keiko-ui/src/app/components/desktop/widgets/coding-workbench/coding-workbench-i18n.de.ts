@@ -1873,17 +1873,17 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "Die letzte Prüfung hat die Änderung abgelehnt. Prüfe die aktuellen Dateien.",
   "codingWorkbench.activity.editOpenFile":
-    "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+    "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
   "codingWorkbench.activity.leftover.edit": "Keiko hat keine Datei geändert.",
   "codingWorkbench.activity.leftover.read": "Keiko hat die Datei nicht gelesen.",
   "codingWorkbench.activity.leftover.inFolder":
-    "Eine frühere Änderung hat die versteckte Datei {name} im Ordner {folder} hinterlassen, und Keiko kann sie noch nicht entfernen.",
+    "Eine frühere Änderung hat die temporäre Datei {name} im Ordner {folder} hinterlassen, und Keiko kann sie noch nicht entfernen.",
   "codingWorkbench.activity.leftover.inProject":
-    "Eine frühere Änderung hat die versteckte Datei {name} im Projektordner hinterlassen, und Keiko kann sie noch nicht entfernen.",
+    "Eine frühere Änderung hat die temporäre Datei {name} im Projektordner hinterlassen, und Keiko kann sie noch nicht entfernen.",
   "codingWorkbench.activity.leftover.next":
-    "Schließe andere Programme, die diesen Ordner verwenden, und bitte Keiko dann um einen neuen Versuch. Kommt die Meldung wieder, verschiebe die versteckte Datei aus dem Ordner. Lösche sie nicht, denn sie kann eine frühere Fassung deiner Datei enthalten.",
+    "Schließe andere Programme, die diesen Ordner verwenden, und bitte Keiko dann um einen neuen Versuch. Kommt die Meldung wieder, verschiebe die temporäre Datei aus dem Ordner. Lösche sie nicht, denn sie kann eine frühere Fassung deiner Datei enthalten.",
   "codingWorkbench.activity.editOpenFileRestored":
-    "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+    "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
     "Keiko hat keine Datei geändert. Prüfe den Ordnerzugriff und ob eine andere App eine Datei sperrt.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":

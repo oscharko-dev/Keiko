@@ -164,8 +164,8 @@ it.each(["en", "de"] as const)(
           failureOrigin: "tool-error",
           affectedRelativePath: "src/one.ts",
         },
-        "Keiko changed no files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
-        "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+        "Keiko changed no files. The file is open in another program. Close it there before retrying.",
+        "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
       ],
       [
         {
@@ -173,8 +173,8 @@ it.each(["en", "de"] as const)(
           failureOrigin: "tool-error",
           affectedRelativePath: "src/two.ts",
         },
-        "Keiko restored the files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
-        "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+        "Keiko restored the files. The file is open in another program. Close it there before retrying.",
+        "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
       ],
       [
         { refusalReason: "EDIT_LEASE_ROLLED_BACK", failureOrigin: "keiko-refused" },
@@ -217,7 +217,7 @@ it.each(["en", "de"] as const)(
   },
 );
 
-// Nothing holds the file here: Keiko refused the step because an earlier edit left a hidden file.
+// Nothing holds the file here: Keiko refused the step because an earlier edit left a temporary file.
 it.each(["en", "de"] as const)(
   "names a leftover file, its folder and the next step in %s",
   async (locale) => {
@@ -244,15 +244,15 @@ it.each(["en", "de"] as const)(
     const words =
       locale === "en"
         ? {
-            edit: `Keiko changed no files. An earlier edit left the hidden file ${name} in the folder src/deep,`,
-            read: `Keiko didn’t read the file. An earlier edit left the hidden file ${name} in the project folder,`,
-            next: "move the hidden file out of the folder. Don’t delete it",
+            edit: `Keiko changed no files. An earlier edit left the temporary file ${name} in the folder src/deep,`,
+            read: `Keiko didn’t read the file. An earlier edit left the temporary file ${name} in the project folder,`,
+            next: "move the temporary file out of the folder. Don’t delete it",
             wrong: /open in another program|did not allow|Affected file/u,
           }
         : {
-            edit: `Keiko hat keine Datei geändert. Eine frühere Änderung hat die versteckte Datei ${name} im Ordner src/deep hinterlassen,`,
-            read: `Keiko hat die Datei nicht gelesen. Eine frühere Änderung hat die versteckte Datei ${name} im Projektordner hinterlassen,`,
-            next: "verschiebe die versteckte Datei aus dem Ordner. Lösche sie nicht",
+            edit: `Keiko hat keine Datei geändert. Eine frühere Änderung hat die temporäre Datei ${name} im Ordner src/deep hinterlassen,`,
+            read: `Keiko hat die Datei nicht gelesen. Eine frühere Änderung hat die temporäre Datei ${name} im Projektordner hinterlassen,`,
+            next: "verschiebe die temporäre Datei aus dem Ordner. Lösche sie nicht",
             wrong: /anderen Programm geöffnet|nicht zugelassen|Betroffene Datei/u,
           };
     for (const [index, lead] of [words.edit, words.read].entries()) {

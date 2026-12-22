@@ -1397,7 +1397,7 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
     "workspace-read-denied":
       "This path is outside what the run may read. Do not retry it or route around the denial.",
     [WORKSPACE_READ_CLEANUP_PENDING]:
-      "Keiko left the file unchanged while it checks a temporary file from an earlier edit. The Workbench shows its name. Ask the user to close any program using the file, then retry. If cleanup is still pending, ask them to have the folder checked.",
+      "Keiko left the file unchanged while it checks a temporary file from an earlier edit. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to move that file out of the folder and not to delete it, because it can hold an earlier version of their file.",
   },
   // #4130 lab: a refused discovery reached the model as a bare code, and it retried the same call.
   discover: {
@@ -2128,14 +2128,14 @@ function editAdvice(
       origin: "tool-error",
       guidance:
         state +
-        " The file is open in another program. Ask the user to close it there. If cleanup is pending, ask them to have the folder checked before retrying. Read the files again before editing.",
+        " The file is open in another program. Ask the user to close it there before retrying. Read the files again before editing.",
     };
   }
   if (code === "EDIT_WRITE_NOT_APPLIED" && cause.affectedRelativePath !== undefined) {
     return {
       origin: "keiko-refused",
       guidance:
-        "Keiko kept the files as they were. A temporary file from an earlier edit still needs cleanup. The Workbench shows its name. Ask the user to close any program using the file, then retry. If cleanup is still pending, ask them to have the folder checked.",
+        "Keiko kept the files as they were. A temporary file from an earlier edit still needs cleanup. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to move that file out of the folder and not to delete it, because it can hold an earlier version of their file.",
     };
   }
   if (cause.readReason !== undefined) return EDIT_READ_ADVICE[cause.readReason];

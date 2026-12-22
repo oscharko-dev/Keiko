@@ -144,7 +144,7 @@ export function ToolFailureExplanation({
 }
 
 /**
- * The hidden file of an earlier edit that holds this read or edit up. The server names it only when
+ * The temporary file of an earlier edit that holds this read or edit up. The server names it only when
  * Keiko itself refused the step; a file another program has open is the tool's error instead.
  */
 export function leftoverFile(tool: CodingSafeActivityTool): string | undefined {
@@ -183,7 +183,7 @@ function editFailureLead(
     return t(`codingWorkbench.activity.editRead.${facts.editReadReason}`);
   if (facts.editPrepareCause !== undefined)
     return t(`codingWorkbench.activity.editPrepare.${facts.editPrepareCause}`);
-  // A write carries a path only for a confirmed sharing refusal.
+  // `leftoverLead` answered for a leftover already, so a path here is a file another program holds.
   if (facts.affectedRelativePath !== undefined) {
     if (facts.refusalReason === "EDIT_WRITE_NOT_APPLIED")
       return t("codingWorkbench.activity.editOpenFile");

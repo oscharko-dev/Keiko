@@ -1007,6 +1007,35 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
     }
   });
 
+  // The Workbench tells the person to move the file out of the folder when the refusal comes back.
+  it("reads the file again once the person moved the leftover out of its folder", async () => {
+    const f = await setup("folder", "governed-assist", undefined, RUN, undefined, true);
+    const dir = join(f.root, "src");
+    const pending = fs.readdirSync(dir).find((name) => name.startsWith(".keiko-remove."));
+    if (pending === undefined) throw new Error("Missing the recorded second name");
+    const unlink = fs.unlinkSync;
+    const held = vi.spyOn(fs, "unlinkSync").mockImplementation((path) => {
+      if (path === join(dir, pending))
+        throw Object.assign(new Error("cannot be removed"), { code: "EBUSY" });
+      unlink(path);
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(await f.readFile("src/a.ts")).toMatchObject({ status: "failed" });
+      const moved = join(f.root, "kept-by-the-person.txt");
+      fs.copyFileSync(join(dir, pending), moved);
+      unlink(join(dir, pending));
+      expect(await f.readFile("src/a.ts")).toMatchObject({
+        status: "completed",
+        read: { text: "latest\ntwo\n" },
+      });
+      expect(readFileSync(moved, "utf8")).toBe("latest\ntwo\n");
+    } finally {
+      held.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
+
   it("can finish an admitted Git checkout edit after its selection is cleared", async () => {
     const f = await setup("git", "supervised-coding");
     f.clearSelection();
