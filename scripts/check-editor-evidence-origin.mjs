@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 
 import { measureReleaseEvidence } from "./editor-release-evidence.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const EVIDENCE = "docs/release/1209-bundle-evidence.json";
 const COMPRESSED = new Set([
@@ -47,7 +47,7 @@ export function originProblem(committed, measured) {
   return undefined;
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta.url)) {
   const committed = JSON.parse(readFileSync(EVIDENCE, "utf8"));
   const problem = originProblem(committed, measureReleaseEvidence(process.cwd()));
   if (problem === undefined) {

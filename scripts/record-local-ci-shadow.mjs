@@ -11,7 +11,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPOSITORY = "repos/oscharko-dev/keiko";
 const PAGE = 100;
@@ -185,4 +185,4 @@ export function main(argv, read = text) {
   for (const { job } of missed) console.log(`  ${job}`);
 }
 
-if (isMainModule(import.meta.url)) main(process.argv.slice(2));
+if (startedDirectly(import.meta.url)) main(process.argv.slice(2));

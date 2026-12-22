@@ -16,13 +16,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { parse } from "yaml";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
 
@@ -201,21 +202,30 @@ function report({ command, code, output, ms }) {
   if (code !== 0) console.log(output.trimEnd().split("\n").slice(-25).join("\n"));
 }
 
+// The test runs of the workflows are Linux runs. On Windows these files are not proven yet, so they are
+// named as not checked instead of turning the check red for the platform.
+const READING_TESTS_UNPROVEN = "they are not proven on Windows";
+
 /** Runs the tests that only read the repository, alone, and returns what to name as failed. */
-async function runReadingTests({ reading, others }, context) {
-  if (reading.length === 0) return [];
+async function runReadingTests({ reading, others, marked }, context) {
+  if (reading.length + marked.length === 0 || process.platform === "win32") return [];
   // Named by exclusion, so that the command stays short enough for Windows.
   const left = others.map((file) => `--exclude=${file}`);
-  const command = ["node node_modules/vitest/vitest.mjs run", ...GUARD_FOLDERS, ...left].join(" ");
+  const folders = GUARD_FOLDERS.filter((folder) => reading.some((file) => file.startsWith(folder)));
+  const filters = [...folders, ...marked, ...left];
+  const command = ["node node_modules/vitest/vitest.mjs run", ...filters].join(" ");
   const workers = Math.max(2, Math.min(8, Math.floor(availableParallelism() / 2)));
   const environment = {
     KEIKO_VITEST_MAX_WORKERS: process.env.KEIKO_VITEST_MAX_WORKERS ?? String(workers),
     ...context.environment,
   };
   const result = await execute(command, { ...context, environment });
-  const label = `the ${String(reading.length)} test files that only read the repository`;
-  // Vitest names each failed test on a line of its own, far above the end of its output.
-  const failures = result.output.split("\n").filter((line) => /^\s*FAIL /u.test(line));
+  const count = String(reading.length + marked.length);
+  const label = `the ${count} test files that only read the repository`;
+  // Vitest names each failed test on a line of its own, far above the end of its output, and colours
+  // it also when the output is a pipe.
+  const lines = stripVTControlCharacters(result.output).split("\n");
+  const failures = lines.filter((line) => /^\s*FAIL /u.test(line));
   if (result.code !== 0) console.log([...new Set(failures)].slice(0, 20).join("\n"));
   report({ ...result, command: label });
   return result.code === 0 ? [] : [label];
@@ -244,11 +254,13 @@ function gitIn(cwd) {
   };
 }
 
-function printPlan({ run, leftOut }, { reading, others }) {
+function printPlan({ run, leftOut }, { reading, others, marked }) {
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
-  console.log(`run       ${String(reading.length)} test files that only read the repository`);
+  const count = `${String(reading.length + marked.length)} test files that only read the repository`;
+  const windows = process.platform === "win32";
+  console.log(windows ? `left out  ${count}: ${READING_TESTS_UNPROVEN}` : `run       ${count}`);
   for (const { command, reason } of leftOut) console.log(`left out  ${command}: ${reason}`);
-  const reason = "they start programs or open sockets";
+  const reason = "they use programs or sockets";
   console.log(`left out  ${String(others.length)} test files of the same folders: ${reason}`);
 }
 
@@ -285,6 +297,12 @@ function pushedRange(git) {
   return { base };
 }
 
+/** A run that would check nothing is never green. */
+function emptyPlan({ run }) {
+  if (run.length > 0) return undefined;
+  return "Nothing was checked: the workflows name no check this command knows.";
+}
+
 function conclude(failed, leftOut) {
   if (failed.length > 0) {
     console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
@@ -292,6 +310,11 @@ function conclude(failed, leftOut) {
   }
   const count = `${String(leftOut.length)} other commands of the Linux jobs`;
   console.log(`\nQuick checks passed. Not run: ${count}, with the other tests and lint (--list).`);
+  if (process.platform === "win32") {
+    console.log(
+      `Not checked here: the tests that only read the repository (${READING_TESTS_UNPROVEN}).`,
+    );
+  }
   for (const { command, reason } of leftOut.filter(({ partly }) => partly)) {
     console.log(`Only partly checked: ${command} (${reason}).`);
   }
@@ -307,7 +330,7 @@ export async function main(argv, cwd) {
     return 0;
   }
   const git = gitIn(cwd);
-  const { base, refusal } = pushedRange(git);
+  const { base, refusal = emptyPlan(planned) } = pushedRange(git);
   if (refusal !== undefined) {
     console.log(refusal);
     return 2;
@@ -345,5 +368,5 @@ async function judge(planned, { base, evidence, git, cwd }) {
   return conclude(failed, planned.leftOut);
 }
 
-if (isMainModule(import.meta.url))
+if (startedDirectly(import.meta.url))
   process.exitCode = await main(process.argv.slice(2), process.cwd());

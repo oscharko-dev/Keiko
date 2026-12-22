@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   appendFileSync,
@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -419,7 +420,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       'import { writeFileSync } from "node:fs";',
       "const told = [process.env.KEIKO_VITEST_MAX_WORKERS, ...process.argv.slice(2)];",
       'writeFileSync("started", told.join("\\n"));',
-      'console.log(" FAIL  scripts/__tests__/a.test.mjs > breaks");',
+      'console.log("\\u001B[41m FAIL \\u001B[49m scripts/__tests__/a.test.mjs > breaks");',
       'console.log("more\\n".repeat(60));',
       "process.exit(process.env.FAKE_RED ? 1 : 0);",
     ];
@@ -446,8 +447,39 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     vi.stubEnv("FAKE_RED", "1");
     printed = "";
     expect(await main([], root)).toBe(1);
-    expect(printed).toContain("scripts/__tests__/a.test.mjs > breaks");
+    // Sixty lines follow it, so only the search for failed tests can have printed it.
+    expect(printed).toContain("FAIL  scripts/__tests__/a.test.mjs > breaks");
     expect(printed).toContain("RED:\n  the 1 test files");
+  }, 30_000);
+
+  it("names the reading tests as not checked on Windows", async () => {
+    checkout();
+    const folder = join(root, "scripts", "__tests__");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.test.mjs"), 'import "node:fs";\n');
+    git("add", ".");
+    git("commit", "--quiet", "-m", "tests");
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    expect(await main(["--list"], root)).toBe(0);
+    expect(printed).toContain("left out  1 test files that only read the repository");
+  }, 30_000);
+
+  it("answers when it is started through a link", () => {
+    checkout();
+    const link = join(root, "link.mjs");
+    symlinkSync(join(REPOSITORY, "scripts", "check-before-push.mjs"), link);
+    const out = execFileSync(process.execPath, [link, "--list"], { cwd: root, encoding: "utf8" });
+    expect(out).toContain("run       npm run check:a");
+  }, 30_000);
+
+  it("is not green when it found no check to run", async () => {
+    checkout();
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow("npm run lint"));
+    git("add", ".");
+    git("commit", "--quiet", "-m", "no check");
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("Nothing was checked");
+    expect(printed).not.toContain("passed");
   }, 30_000);
 
   it("lists the plan without running anything", async () => {

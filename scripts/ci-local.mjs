@@ -31,7 +31,7 @@ import { containerBudget, LEAST_MACHINE_BYTES, LoadMonitor } from "./lib/ci-loca
 import { LocalRun } from "./lib/ci-local/run.mjs";
 import { createShutdown, surviveClosedOutput } from "./lib/ci-local/shutdown.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPOSITORY = "oscharko-dev/Keiko";
 const BASE_REF = "dev";
@@ -371,7 +371,7 @@ export async function main(argv, host) {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta.url)) {
   surviveClosedOutput();
   try {
     process.exitCode = await main(process.argv.slice(2), {
