@@ -1732,6 +1732,7 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "history-repository-switched" },
     { interaction: "event-stream-reconnecting" },
     { interaction: "history-workspace-switched" },
+    { interaction: "history-preview-opened" },
     // #4271: the starting repository of a window without a stored one, decided once.
     { interaction: "repository-seeded" },
     { interaction: "repository-seed-skipped" },
@@ -1858,6 +1859,7 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "tool-check-requested", modelId: "private-model-name" },
     { interaction: "event-stream-reconnecting", readyState: 2 },
     { interaction: "history-workspace-switched", workspaceId: "ws-other" },
+    { interaction: "history-preview-opened", workspaceId: "ws-other" },
     { interaction: "bridge-registration-refused" },
     { interaction: "bridge-registration-refused", refusal: "EDITOR_AGENT_ROOT_BINDING_INVALID" },
     { interaction: "notice-held" },

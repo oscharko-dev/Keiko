@@ -292,12 +292,8 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
       folderMode: input.folderMode,
       location: input.location,
       locationsPending: input.locationsPending,
-      ...(input.workspaceHold === undefined
-        ? {}
-        : {
-            workspaceHold: input.workspaceHold,
-            workspaceLoading: input.workspaceLoading,
-          }),
+      ...(input.workspaceHold === undefined ? {} : { workspaceHold: input.workspaceHold }),
+      workspaceLoading: input.workspaceLoading,
     });
     return {
       ready: input.workspaceHold === undefined,
@@ -955,6 +951,79 @@ describe("CodingWorkbenchWindow", () => {
       const transcript = screen.getByRole("region", { name: "Previous conversation" });
       expect(transcript).toHaveTextContent("Earlier request");
       expect(transcript).not.toHaveTextContent("I read the parser");
+    });
+
+    it("shows only the picked transcript if the workspace switch is refused after recovery", async () => {
+      const actual =
+        await vi.importActual<typeof import("./useCodingTaskSession")>("./useCodingTaskSession");
+      taskSessionHookMock.mockImplementation(actual.useCodingTaskSession);
+      const chosen = restoredSession().detail;
+      if (chosen === null) throw new TypeError("Missing chosen task");
+      vi.spyOn(codingHistoryApi, "fetchCodingTask").mockResolvedValue(chosen);
+      const workspace = activeWorkspaceWithBinding("/other", "/other/work", {
+        workspaceId: "other",
+      });
+      vi.mocked(workspace.switchTo).mockResolvedValue(false);
+      const onOpenHistory = vi.fn();
+      const onSelectRepository = vi.fn();
+      const liveActions = actions();
+      const run = restoredRun();
+      runtimeHookMock.mockReturnValue({
+        state: {
+          ...run,
+          run: {
+            ...run.run,
+            value: snapshot({
+              state: "recovery-required",
+              runId: "run-7",
+              conversationId: "task-7",
+              recoveryAcknowledged: true,
+            }),
+          },
+        },
+        actions: liveActions,
+      });
+      const handled = vi.fn();
+      function workbench(selection?: string): ReactElement {
+        return (
+          <ActiveWorkspaceProvider value={workspace}>
+            <CodingWorkbenchWindow
+              selectedRoot="/repo"
+              historySelection={selection}
+              onHistorySelectionHandled={handled}
+              onOpenHistory={onOpenHistory}
+              onSelectRepository={onSelectRepository}
+            />
+          </ActiveWorkspaceProvider>
+        );
+      }
+      const view = render(workbench("task-7"));
+      expect(handled).toHaveBeenCalledOnce();
+      // The window host immediately consumes the pick. The preview itself must keep
+      // automatic workspace activation on hold once the task read has settled.
+      view.rerender(workbench());
+      expect(await screen.findByText(/read-only/iu)).toBeVisible();
+      expect(locationInputs.at(-1)?.workspaceLoading).toBe(true);
+      const transcript = screen.getByRole("region", { name: "Previous conversation" });
+      expect(transcript).toHaveTextContent("Earlier request");
+      expect(transcript).toHaveTextContent("I read the parser and ran the tests.");
+      expect(screen.queryByRole("textbox", { name: "Task instructions" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /start coding run|fork|complete task|new task/iu }),
+      ).toBeNull();
+      expect(workspace.switchTo).toHaveBeenCalledTimes(1);
+      expect(workspace.switchTo).toHaveBeenCalledWith("workspace-1");
+      expect(workspace.provision).not.toHaveBeenCalled();
+      expect(workspace.clearActive).not.toHaveBeenCalled();
+      expect(onSelectRepository).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "Coding History" }));
+      expect(onOpenHistory).toHaveBeenCalledOnce();
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledTimes(2));
+      await userEvent.click(screen.getByRole("button", { name: "Back to Workbench" }));
+      expect(onSelectRepository).toHaveBeenCalledWith("/other");
+      expect(screen.queryByText(/read-only/iu)).toBeNull();
+      expect(liveActions.start).not.toHaveBeenCalled();
     });
 
     // Seen in a real-model walk on 2026-11-24: a task opened from Coding History rendered its stored
@@ -11036,7 +11105,12 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
     renderWorkbench();
     await screen.findByRole("button", { name: "Start coding run" });
     const last = locationInputs.at(-1);
-    expect(last).toEqual({ folderMode: true, location: "local", locationsPending: false });
+    expect(last).toEqual({
+      folderMode: true,
+      location: "local",
+      locationsPending: false,
+      workspaceLoading: false,
+    });
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
   });
 

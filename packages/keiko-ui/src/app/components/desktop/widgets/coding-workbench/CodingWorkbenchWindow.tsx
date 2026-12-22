@@ -34,7 +34,11 @@ import {
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
 import { useActiveRunConflictNotice } from "./useActiveRunConflictNotice";
-import { CodingTaskSessionBar, CodingTaskTranscript } from "./CodingTaskSessionBar";
+import {
+  CodingTaskPreview,
+  CodingTaskSessionBar,
+  CodingTaskTranscript,
+} from "./CodingTaskSessionBar";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 import { CodingWorkbenchToolCheck } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
@@ -49,6 +53,7 @@ import {
   isDeliveryPermission,
 } from "./CodingWorkbenchDeliveryReview";
 import {
+  Activity,
   createContext,
   useCallback,
   useContext,
@@ -1151,7 +1156,7 @@ function historyRuntimeState(
 ): CodingWorkbenchRuntimeState {
   // A failed read of the previous task is recoverable history context, not authority for starting
   // a fresh run in the already bound workspace. Keep the alert, but do not strand the composer.
-  const canStart = state.canStart && !history.pending;
+  const canStart = state.canStart && !history.pending && history.preview === undefined;
   if (history.visibleRun) return { ...state, canStart };
   return {
     ...state,
@@ -1195,7 +1200,12 @@ function locationSelectionPending(
   history: CodingTaskSession,
   selection: string | undefined,
 ): boolean {
-  return workspaceBindingPendingOf(workspace) || history.pending || selection !== undefined;
+  return (
+    workspaceBindingPendingOf(workspace) ||
+    history.pending ||
+    history.preview !== undefined ||
+    selection !== undefined
+  );
 }
 
 function useCheckoutRefresh(
@@ -1683,7 +1693,7 @@ export function CodingWorkbenchWindow({
     mutation: state.mutation,
     retry: locationState.retry,
     shownBranch: boundCheckoutBranch(activeWorkspace, repositoryRoot),
-    taskPending: history.pending,
+    taskPending: history.pending || history.preview !== undefined,
   });
   const { alert, modelReadiness, modelActivation, setup } = useWorkbenchModelNotice({
     checkoutBranchChangedTo: checkoutBranchMovedTo(shownAtRefusal, branchInventory),
@@ -1720,7 +1730,7 @@ export function CodingWorkbenchWindow({
     approvalAction.current = true;
     void actions.decideApproval(decision);
   };
-  return (
+  const content = (
     <CodingWorkbenchOpenFileProvider
       root={referenceRootOf(shownRunScope(state, runWorkspace), activeWorkspace, repositoryRoot)}
       openEditorFile={onOpenEditorFile}
@@ -1770,6 +1780,38 @@ export function CodingWorkbenchWindow({
         </ModelSpeedReadingProvider>
       </ActivityWaitingContext.Provider>
     </CodingWorkbenchOpenFileProvider>
+  );
+  return workbenchWithHistory(content, history, activeWorkspace, onSelectRepository, onOpenHistory);
+}
+
+function workbenchWithHistory(
+  content: ReactNode,
+  history: CodingTaskSession,
+  activeWorkspace: WorkbenchWorkspaceApi,
+  onSelectRepository: (root: string) => void,
+  onOpenHistory: () => void,
+): ReactNode {
+  // Hide the entire live surface, including its effects, while retaining unsent draft files.
+  // The preview has no editor provider, composer, run actions or live tool controls.
+  const preview = history.preview;
+  return (
+    <>
+      <Activity mode={preview === undefined ? "visible" : "hidden"}>{content}</Activity>
+      {preview === undefined ? null : (
+        <CodingTaskPreview
+          key={preview.detail.task.id}
+          detail={preview.detail}
+          pending={history.pending}
+          error={history.error}
+          retry={history.retry}
+          onHistory={onOpenHistory}
+          onClose={(): void => {
+            onSelectRepository(activeWorkspace.activeInstance?.repositoryRoot ?? "");
+            preview.close();
+          }}
+        />
+      )}
+    </>
   );
 }
 

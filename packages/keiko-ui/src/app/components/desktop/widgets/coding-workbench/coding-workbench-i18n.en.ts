@@ -66,6 +66,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.completed": "Completed",
   "codingWorkbench.history.error":
     "The coding task could not be loaded or updated. Retry from Coding History.",
+  "codingWorkbench.history.preview":
+    "This workspace could not open. The conversation is read-only. Try again to continue the task.",
+  "codingWorkbench.history.back": "Back to Workbench",
+  "codingWorkbench.history.previewEmpty": "This task has no saved messages.",
+  "codingWorkbench.history.previewTools": "Open the task’s workspace to see tool details.",
   "codingWorkbench.history.loading": "Loading task…",
   "codingWorkbench.history.listError": "The task list could not be loaded. Try Refresh.",
   "codingWorkbench.history.renameError": "The task could not be renamed. Try again.",

@@ -2572,6 +2572,8 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // run of another task: the runtime status names the process's latest run, not the window's task
   // (#4271). Once per pick; a run that becomes active afterwards owns the window again.
   "history-run-held",
+  // The selected task is shown read-only because the workspace switch was refused (#4944).
+  "history-preview-opened",
   // A person left a run that needed recovery with New task (F30): the run stays recoverable from
   // Coding History and no longer holds the window. Once per departure.
   "recovery-left",
@@ -2903,6 +2905,7 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
   | { readonly interaction: "event-stream-reconnecting" }
   | { readonly interaction: "history-workspace-switched" }
   | { readonly interaction: "history-run-held" }
+  | { readonly interaction: "history-preview-opened" }
   | { readonly interaction: "recovery-left" }
   | { readonly interaction: "repository-seeded" }
   | { readonly interaction: "repository-seed-skipped" }
@@ -3033,6 +3036,7 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "event-stream-reconnecting": {},
   "history-workspace-switched": {},
   "history-run-held": {},
+  "history-preview-opened": {},
   "recovery-left": {},
   "repository-seeded": {},
   "repository-seed-skipped": {},

@@ -7,6 +7,7 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import { JiraChatTools } from "../../JiraChatTools";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
+import { CodingRunContextNotice } from "./CodingRunContextNotice";
 import { Icons } from "../../Icons";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
@@ -278,6 +279,71 @@ export function CodingTaskTranscript({
   );
 }
 
+interface PreviewProps extends Pick<CodingTaskSession, "pending" | "error" | "retry"> {
+  readonly detail: NonNullable<CodingTaskSession["detail"]>;
+  readonly onHistory: () => void;
+  readonly onClose: () => void;
+}
+
+function PreviewActions({ pending, retry, onHistory, onClose }: PreviewProps): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <div className={styles.cmpHeaderActions}>
+      <button
+        type="button"
+        className={styles.cmpSecondary}
+        onClick={retry}
+        disabled={pending || retry === undefined}
+      >
+        {t("codingWorkbench.history.retry")}
+      </button>
+      <button type="button" className={styles.cmpSecondary} onClick={onHistory} disabled={pending}>
+        {t("codingWorkbench.history.title")}
+      </button>
+      <button type="button" className={styles.cmpSecondary} onClick={onClose} disabled={pending}>
+        {t("codingWorkbench.history.back")}
+      </button>
+    </div>
+  );
+}
+
+export function CodingTaskPreview(props: PreviewProps): ReactNode {
+  const { detail, pending, error } = props;
+  const t = useCodingWorkbenchTranslate();
+  const list = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const node = list.current;
+    if (node !== null) node.scrollTop = node.scrollHeight;
+  }, [detail.task.id]);
+  return (
+    <div className={styles.cmpPanel}>
+      <div className={styles.cmpHeader}>
+        <span className={styles.cmpSessionIdentity} title={detail.task.title}>
+          {detail.task.title}
+        </span>
+        <PreviewActions {...props} />
+      </div>
+      <CodingRunContextNotice text={t("codingWorkbench.history.preview")} />
+      {error ? <p role="alert">{t("codingWorkbench.history.error")}</p> : null}
+      {pending ? <output>{t("codingWorkbench.history.loading")}</output> : null}
+      <section
+        className={styles.cmpList}
+        ref={list}
+        aria-label={detail.task.title}
+        tabIndex={detail.messages.length > 0 ? 0 : undefined}
+      >
+        {detail.messages.length === 0 ? <p>{t("codingWorkbench.history.previewEmpty")}</p> : null}
+        <TranscriptMessages
+          messages={detail.messages}
+          shownRun={undefined}
+          truncated={detail.truncated}
+          readOnly
+        />
+      </section>
+    </div>
+  );
+}
+
 type TranscriptMessage = NonNullable<CodingTaskSession["detail"]>["messages"][number];
 
 function TranscriptMessages({
@@ -285,7 +351,9 @@ function TranscriptMessages({
   shownRun,
   truncated,
   onFork,
+  readOnly = false,
 }: {
+  readonly readOnly?: boolean;
   readonly messages: readonly TranscriptMessage[];
   readonly shownRun: ShownRun | undefined;
   readonly truncated: boolean;
@@ -314,6 +382,7 @@ function TranscriptMessages({
           key={message.id}
           message={message}
           showText={transcriptShows(shownRun, message)}
+          readOnly={readOnly}
           onFork={onFork}
         />
       ))}
@@ -366,11 +435,35 @@ function KeikoTranscriptNote({
   );
 }
 
+function TranscriptTools({
+  message,
+  readOnly,
+}: {
+  readonly message: TranscriptMessage;
+  readonly readOnly: boolean;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (readOnly)
+    return (message.toolTranscript?.exchanges.length ?? 0) > 0 ? (
+      <p>{t("codingWorkbench.history.previewTools")}</p>
+    ) : null;
+  return (
+    <JiraChatTools
+      transcript={message.toolTranscript}
+      chatId={message.chatId}
+      messageId={message.id}
+      turnState={message.turnState}
+    />
+  );
+}
+
 function TranscriptMessageCard({
   message,
   showText,
   onFork,
+  readOnly,
 }: {
+  readonly readOnly: boolean;
   readonly message: TranscriptMessage;
   readonly showText: boolean;
   readonly onFork?: ((messageId: string) => void) | undefined;
@@ -386,16 +479,13 @@ function TranscriptMessageCard({
           <SafeMarkdownBoundary
             source={message.content}
             diagnosticMessageId={message.id}
-            richContent={message.role === "user" ? undefined : CODING_WORKBENCH_RICH_CONTENT}
+            richContent={
+              readOnly || message.role === "user" ? undefined : CODING_WORKBENCH_RICH_CONTENT
+            }
           />
         </>
       ) : null}
-      <JiraChatTools
-        transcript={message.toolTranscript}
-        chatId={message.chatId}
-        messageId={message.id}
-        turnState={message.turnState}
-      />
+      <TranscriptTools message={message} readOnly={readOnly} />
       {showText && message.role === "user" && onFork !== undefined ? (
         <button
           type="button"

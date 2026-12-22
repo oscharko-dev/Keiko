@@ -7072,6 +7072,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "event-stream-reconnecting",
           "history-workspace-switched",
           "history-run-held",
+          "history-preview-opened",
           "recovery-left",
           "repository-seeded",
           "repository-seed-skipped",

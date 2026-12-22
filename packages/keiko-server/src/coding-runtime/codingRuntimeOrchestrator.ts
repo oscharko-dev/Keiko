@@ -3181,7 +3181,12 @@ export class CodingRuntimeOrchestrator {
     const runId = health.activeRunId;
     if (this.undoWindow.heldRunId() === runId) return;
     const settled = this.deps.snapshots.get(runId);
-    if (settled === undefined || !TERMINAL_STATES.has(settled.state)) return;
+    // Acknowledgement permits another cleanup attempt. Only the manager can release the slot.
+    if (
+      settled === undefined ||
+      (!TERMINAL_STATES.has(settled.state) && !isAcknowledgedRecovery(settled))
+    )
+      return;
     try {
       const reaped = await this.deps.manager.reconcile(runId);
       recordRuntimeLifecycleFailure(

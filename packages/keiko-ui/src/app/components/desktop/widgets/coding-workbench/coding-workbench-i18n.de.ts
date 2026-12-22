@@ -69,6 +69,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.completed": "Abgeschlossen",
   "codingWorkbench.history.error":
     "Die Coding-Aufgabe konnte nicht geladen oder aktualisiert werden. Versuche es über die Coding History erneut.",
+  "codingWorkbench.history.preview":
+    "Der Arbeitsbereich konnte nicht geöffnet werden. Der Verlauf ist schreibgeschützt. Versuche es erneut, um die Aufgabe fortzusetzen.",
+  "codingWorkbench.history.back": "Zurück zur Workbench",
+  "codingWorkbench.history.previewEmpty": "Für diese Aufgabe sind keine Nachrichten gespeichert.",
+  "codingWorkbench.history.previewTools":
+    "Öffne den Arbeitsbereich der Aufgabe, um die Werkzeugdetails zu sehen.",
   "codingWorkbench.history.loading": "Aufgabe wird geladen…",
   "codingWorkbench.history.listError":
     "Die Aufgabenliste konnte nicht geladen werden. Versuche es mit Aktualisieren erneut.",

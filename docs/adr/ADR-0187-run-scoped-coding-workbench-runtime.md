@@ -77,6 +77,11 @@ successor for an open acknowledged predecessor only when the same transaction re
 predecessor. Retry can also continue a predecessor already released before admission began.
 Schedule controls use the task's owning run and wake settlement uses the run that started the wake.
 Coding History and run-linked custody requests bypass Workbench selection.
+After recovery acknowledgement the next workspace selection or start asks the manager to
+reconcile a held runtime slot. The manager retains it until cleanup succeeds. If the switch
+is refused, Coding History can show the selected task's saved conversation read-only. Retrying
+the switch or returning to the current workspace cannot attach the selected task to a different
+workspace (#4944).
 Workbench windows keep selection and admission state and use the same public routes. The local
 host can be replaced at the port in a separate change.
 

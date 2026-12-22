@@ -7036,6 +7036,56 @@ describe("CodingRuntimeOrchestrator", () => {
     ).toMatchObject({ blockedBy: "recovery-unacknowledged", runId: "run-1" });
   });
 
+  it("#4944 rechecks a held slot after acknowledgement and releases it only after cleanup", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    f.manager.stop.mockResolvedValueOnce({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+      retryable: false,
+    });
+    await f.orchestrator.stop("run-1", { requestId: "run-1" });
+    // What the real manager reports after an unproven reap.
+    f.manager.health.mockReturnValue({
+      status: "recovery-required",
+      activeRunId: "run-1",
+      failureCode: "runtime-reap-unproven",
+      restartDenied: true,
+    });
+    f.manager.reconcile.mockClear();
+    await expect(f.orchestrator.admitWorkspaceSelection()).resolves.toBeUndefined();
+    expect(f.manager.reconcile).not.toHaveBeenCalled();
+    expect(
+      (
+        await f.orchestrator.acknowledgeRecovery("run-1", {
+          requestId: "run-1",
+          acknowledged: true,
+        })
+      ).ok,
+    ).toBe(true);
+    f.manager.reconcile.mockResolvedValueOnce({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+      retryable: false,
+    });
+    await expect(f.orchestrator.admitWorkspaceSelection()).resolves.toBeUndefined();
+    expect(f.manager.reconcile).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(f.orchestrator.workspaceSelectionBlock()).toEqual({
+      cause: "runtime-slot-held",
+      runId: "run-1",
+    });
+    // A successful manager reconciliation releases the actual slot before returning.
+    f.manager.reconcile.mockImplementationOnce(() => {
+      f.manager.health.mockReturnValue({ status: "stopped" });
+      return Promise.resolve({ ok: true, status: "stopped" });
+    });
+    const release = await f.orchestrator.admitWorkspaceSelection();
+    expect(release).toBeDefined();
+    expect(f.manager.reconcile).toHaveBeenCalledTimes(2);
+    release?.();
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+  });
+
   // #3390: the composer's single "Start coding run" action is the control the operator actually
   // used, not the separate recovery-panel retry button. Once acknowledgement makes the slot
   // startable, a plain `start()` — not only `retry()` — must succeed against the acknowledged
