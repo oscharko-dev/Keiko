@@ -2,7 +2,6 @@
 const requests = new WeakMap<object, AbortSignal>();
 const approvalsIssued = new WeakSet();
 const withdrawals = new WeakMap<object, () => void>();
-const deadlines = new WeakMap<object, number>();
 
 export function bindApprovalRequest(
   request: object | undefined,
@@ -28,20 +27,13 @@ export function carryApprovalRequest<const T extends object>(request: object, ne
   return next;
 }
 
-export function bindApprovalDeadline(request: object, expiresAtMs: number): void {
-  deadlines.set(request, expiresAtMs);
-}
-
 export function approvalRequestIsLive(
   request: object | undefined,
   expiresAtMs = Infinity,
   nowMs = Date.now(),
 ): boolean {
   if (request === undefined) return false;
-  return (
-    Math.min(expiresAtMs, deadlines.get(request) ?? Infinity) > nowMs &&
-    !approvalRequestSignal(request)?.aborted
-  );
+  return expiresAtMs > nowMs && !approvalRequestSignal(request)?.aborted;
 }
 
 export function issueApprovalOnce<T>(request: object, issue: () => T): T | undefined {

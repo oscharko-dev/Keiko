@@ -1,6 +1,5 @@
 import {
   approvalRequestIsLive,
-  bindApprovalDeadline,
   bindApprovalRequest,
   carryApprovalRequest,
 } from "./approvalRequest.js";
@@ -417,10 +416,9 @@ function consumeApprovedAction(
   consumedPlans.delete(key);
   const record = approved.get(key);
   if (record === undefined || !carryPlan(record, consumedPlans, key)) return false;
-  // The effect can wait after admission. The spent proof's request and deadline still reach
-  // its final spawn/write guard, carried only on this actual server-side invocation.
+  // Redemption already checked the card deadline. The exact requesting call can still be
+  // cancelled, so its signal follows the authorized invocation through its effects and result.
   carryApprovalRequest(record, input.request);
-  bindApprovalDeadline(input.request, record.expiresAtMs);
   approved.delete(key);
   return true;
 }

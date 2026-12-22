@@ -1,4 +1,4 @@
-import { approvalRequestIsLive } from "./approvalRequest.js";
+import { approvalRequestSignal } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import type { ToolAuthorityAvailability } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
@@ -421,16 +421,19 @@ function finishAdmission(
   }
   const stage = finishStageAdmission(input);
   if (stage !== undefined) return stage;
-  const approvalVerified = consumeMatchedApproval(
-    approvalMatched,
-    trusted,
-    request,
-    approvalProofVerifier,
-  );
+  return finishOrdinaryAdmission(input);
+}
+
+function finishOrdinaryAdmission(
+  input: FinishAdmissionInput,
+): ReturnType<CodingToolAuthorityPort["admit"]> {
+  const { authority, context, capability, request, binding, approvalMatched } = input;
+  if (approvalMatched && !consumeApprovalProof(input))
+    return { ok: false, reason: "action-not-authorized" };
   // An edit reaches this line only when its admission reserved the run's edit budget
   // (`reserveEditDelegation`), so its guard may top that reservation up once the edit is
   // materialized; a wiring that leaves edits to the editor route never arrives here.
-  return guarded(authority, context, capability, request, binding, approvalVerified, {
+  return guarded(authority, context, capability, request, binding, approvalMatched, {
     chargesMaterializedPatch: request.action === "edit",
   });
 }
@@ -758,7 +761,7 @@ function revalidateEnvelope(
   approvalVerified: boolean,
 ): CodingWorkbenchRuntimeAuthorityEnvelope | undefined {
   const trusted = context();
-  if (!approvalRequestIsLive(request, Infinity, Date.parse(trusted.nowIso))) return undefined;
+  if (approvalRequestSignal(request)?.aborted === true) return undefined;
   const resolved = authority.revalidateCapabilityForMutation({
     capability,
     adapterKind: trusted.adapterKind,
@@ -1122,25 +1125,19 @@ function matchedCommitApproval(
     : verifier?.matchesCommit?.(context.runId, request) === true;
 }
 
-function consumeApprovalProof(
-  context: CodingToolAuthorityContext,
-  request: CodingToolActionRequest,
-  verifier: CodingToolApprovalProofVerifier | undefined,
-): boolean {
-  if (verifier === undefined || context.runId === undefined || !isApprovableToolRequest(request)) {
+function consumeApprovalProof({
+  context,
+  trusted,
+  request,
+  approvalProofVerifier: verifier,
+}: FinishAdmissionInput): boolean {
+  const { runId } = trusted;
+  if (verifier === undefined || runId === undefined || !isApprovableToolRequest(request))
     return false;
-  }
-  const nowMs = Date.parse(context.nowIso);
-  return Number.isFinite(nowMs) && verifier.consume({ runId: context.runId, request, nowMs });
-}
-
-function consumeMatchedApproval(
-  matched: boolean,
-  context: CodingToolAuthorityContext,
-  request: CodingToolActionRequest,
-  verifier: CodingToolApprovalProofVerifier | undefined,
-): boolean {
-  return matched && consumeApprovalProof(context, request, verifier);
+  // Delegation can take time after preflight. Use the clock at redemption with the run id
+  // whose exact proof preflight matched.
+  const nowMs = Date.parse(context().nowIso);
+  return Number.isFinite(nowMs) && verifier.consume({ runId, request, nowMs });
 }
 
 function deliveryAllowed(

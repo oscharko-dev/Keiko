@@ -318,6 +318,11 @@ segment, or a strong secret word anywhere unless a non-secret suffix such as `fi
 the name, marks the value for masking; `Bearer`/`Basic` scheme values and statement separators are
 handled so a separator after a masked value stays visible.
 
+The card deadline is checked when the server redeems the approval for its exact call. A
+redeemed approval does not interrupt that call when the card's deadline passes. The original
+request's cancellation signal and the run's authority, scope and budgets still govern its
+effects and the acceptance of its result.
+
 The shown plan is bound to the approval, not to the child's claim. The ask carries the digest of
 the shown command lines (command, arguments, folder, script body) and marks that it showed any;
 `observePermission` stores both on the pending record, activation moves them to the approved-action

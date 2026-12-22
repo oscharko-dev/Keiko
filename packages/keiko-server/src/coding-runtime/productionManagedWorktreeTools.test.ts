@@ -77,7 +77,11 @@ import {
   type ProductionWorkspaceAuthorityInput,
 } from "./productionRuntimeWorkspaceAuthority.js";
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
-import { CODING_TOOL_MAX_READ_BYTES, CODING_TOOL_READ_MAX_WINDOW_LINES } from "./codingToolIpc.js";
+import {
+  CODING_TOOL_MAX_READ_BYTES,
+  CODING_TOOL_READ_MAX_WINDOW_LINES,
+  type CodingToolResult,
+} from "./codingToolIpc.js";
 import {
   PackageSelectionRequiredError,
   VerificationPlanChangedError,
@@ -86,6 +90,7 @@ import {
 } from "../editor/verificationRunnerErrors.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { correlationIdOrUnknown } from "../correlation.js";
+import { deferred } from "../_support.js";
 import type {
   RepositorySemanticSearchLease,
   RepositorySemanticSearchResolver,
@@ -103,7 +108,10 @@ import {
   type ProductionManagedWorktreeToolInput,
 } from "./productionManagedWorktreeTools.js";
 import { dependencyBootstrapFailureSummary } from "./codingToolIpc.js";
-import { createCodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
+import {
+  codingToolApprovalBindingDigest,
+  createCodingToolApprovalBridge,
+} from "./codingToolApprovalBridge.js";
 import type {
   CodingToolEditOutcome,
   CodingAcceptedInitializationReadPort,
@@ -6789,6 +6797,148 @@ describe("verificationLivenessRefusal", () => {
 });
 
 // Real minted runtime authority and the real snapshot codec, with a hermetic helper transport.
+function clockedApprovalVerification(): {
+  readonly deadline: number;
+  readonly started: Promise<void>;
+  readonly runner: ReportRunner;
+  readonly events: readonly CodingWorkbenchRuntimeEvent[];
+  readonly run: () => Promise<CodingToolResult>;
+  readonly finish: () => void;
+  readonly stop: () => void;
+  readonly cancel: () => void;
+} {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(RUNTIME_NOW));
+  const runtime = catalogRuntimeFixture("governed-assist");
+  onTestFinished(() => {
+    runtime.dispose();
+    vi.useRealTimers();
+  });
+  const workspace = snapshotWorkspaceInput(runtime);
+  const signalOwner = new AbortController();
+  const started = deferred<undefined>();
+  const result = deferred<VerificationReport>();
+  const events: CodingWorkbenchRuntimeEvent[] = [];
+  const runner = vi.fn(() => {
+    started.resolve(undefined);
+    return result.promise;
+  });
+  const facade = createProductionManagedWorktreeToolFacade({
+    authority: runtime.authority,
+    authorityRef: runtime.minted.authorityRef,
+    workspaceRoot: runtime.root,
+    authorityExpiresAt: runtime.trusted.expiresAt,
+    deploymentCeiling: "governed-assist",
+    effectiveMode: "governed-assist",
+    workspaceKind: "folder",
+    liveFacts: () => productionRuntimeAuthorityFacts(workspace, runtime.trusted),
+    resolveWorkspaceRootAccess: () => ({
+      kind: "managed-task",
+      canonicalRoot: runtime.root,
+      repositoryRoot: runtime.root,
+      fs: nodeWorkspaceFs,
+    }),
+    secureWorkspaceTextRead: { readText: () => Promise.resolve({ ok: false, reason: "denied" }) },
+    editorAgentClient: { action: vi.fn() },
+    onRuntimeEvent: (event): void => {
+      events.push(event);
+    },
+    ...verificationRunnerOptions({ runToReport: runner }),
+    approvalProofVerifier: runtime.approval,
+    invocationRegistry: createCodingToolInvocationRegistry(),
+  });
+  const request = {
+    action: "verification",
+    verifierId: "test",
+    actionId: "approved-long-check",
+    idempotencyKey: "approved-long-check",
+  } as const;
+  const { runId } = runtime.minted.authorityRef;
+  const proof = {
+    approvalId: request.actionId,
+    approvalDigest: codingToolApprovalBindingDigest(runId, request),
+  };
+  const nowMs = Date.parse(RUNTIME_NOW);
+  const deadline = nowMs + 60 * 60 * 1_000;
+  expect(
+    runtime.approval.observePermission({
+      runId,
+      requestId: "check-approval",
+      action: request.action,
+      actionId: request.actionId,
+      idempotencyKey: request.idempotencyKey,
+      targetId: request.verifierId,
+      proof,
+      requestingSignal: signalOwner.signal,
+      expiresAt: new Date(deadline).toISOString(),
+      nowMs,
+    }),
+  ).toBe(true);
+  expect(
+    runtime.approval.activatePermission({
+      runId,
+      requestId: "check-approval",
+      approvalAuthorityDigest: DIGEST,
+      expiresAtMs: deadline,
+      nowMs,
+    }),
+  ).toBe(true);
+  return {
+    deadline,
+    started: started.promise,
+    runner,
+    events,
+    run: () =>
+      facade.execute({
+        capability: runtime.minted.toolFacadeCapability,
+        body: JSON.stringify({ ...request, approvalProof: proof }),
+      }),
+    finish: (): void => {
+      result.resolve({ ...verificationReport("passed"), workspaceRoot: runtime.root });
+    },
+    cancel: (): void => {
+      signalOwner.abort();
+    },
+    stop: (): void => {
+      expect(runtime.authority.transition(runId, "stopping", new Date().toISOString())).toBe(true);
+    },
+  };
+}
+
+describe("Workbench approval expiry at redemption", () => {
+  it.each(["finished", "stopped", "request ended"] as const)(
+    "reports a %s approved check correctly after its approval window closes",
+    async (outcome) => {
+      const fixture = clockedApprovalVerification();
+      vi.setSystemTime(new Date(fixture.deadline - 5 * 60 * 1_000));
+      const completion = fixture.run();
+      await Promise.race([
+        fixture.started,
+        completion.then((): never => {
+          throw new Error("The approved check did not start");
+        }),
+      ]);
+      vi.setSystemTime(new Date(fixture.deadline + 5 * 60 * 1_000));
+      if (outcome === "stopped") fixture.stop();
+      if (outcome === "request ended") fixture.cancel();
+      fixture.finish();
+      expect(await completion).toMatchObject({
+        status: outcome === "finished" ? "completed" : "denied",
+      });
+      const summaries = fixture.events.filter(({ kind }) => kind === "verification-summarized");
+      expect(summaries).toHaveLength(outcome === "finished" ? 1 : 0);
+    },
+  );
+
+  it("refuses an unused check approval at its deadline", async () => {
+    const fixture = clockedApprovalVerification();
+    vi.setSystemTime(new Date(fixture.deadline));
+    expect((await fixture.run()).status).toBe("denied");
+    expect(fixture.runner).not.toHaveBeenCalled();
+    expect(fixture.events.some(({ kind }) => kind === "verification-summarized")).toBe(false);
+  });
+});
+
 function snapshotWorkspaceInput(
   f: ReturnType<typeof catalogRuntimeFixture>,
 ): ProductionWorkspaceAuthorityInput {

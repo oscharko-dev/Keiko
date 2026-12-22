@@ -1686,6 +1686,66 @@ describe("CodingToolAuthorityPort", () => {
     },
   );
 
+  it("refuses an approval that reaches its deadline during delegation", () => {
+    const envelope = restrictedEnvelope({
+      effectiveMode: "governed-assist",
+      actionClasses: codingRuntimeActionClassesForMode("governed-assist", undefined),
+      commandPolicy: codingRuntimeCommandPolicyForMode("governed-assist"),
+    });
+    let clock = runtimeContext().nowIso;
+    const expiresAt = "2026-07-12T10:00:00.000Z";
+    const authority = {
+      revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
+      resolveCapabilityForDelegation: vi.fn(() => {
+        clock = expiresAt;
+        return { ok: true as const, envelope };
+      }),
+    };
+    const approvalProofVerifier = createCodingToolApprovalBridge();
+    const port = createCodingToolAuthorityPort(
+      authority,
+      () => ({ ...runtimeContext(), nowIso: clock }),
+      {
+        approvalProofVerifier,
+      },
+    );
+    const request = {
+      action: "verification",
+      actionId: "check-at-deadline",
+      idempotencyKey: "check-at-deadline",
+      verifierId: "test",
+    } as const;
+    const { runId } = runtimeContext();
+    const proof = {
+      approvalId: request.actionId,
+      approvalDigest: codingToolApprovalBindingDigest(runId, request),
+    };
+    const challenge = { runId, requestId: "check-approval", nowMs: Date.parse(clock) };
+    expect(
+      approvalProofVerifier.observePermission({
+        ...challenge,
+        action: request.action,
+        actionId: request.actionId,
+        idempotencyKey: request.idempotencyKey,
+        targetId: request.verifierId,
+        proof,
+        expiresAt,
+      }),
+    ).toBe(true);
+    expect(
+      approvalProofVerifier.activatePermission({
+        ...challenge,
+        expiresAtMs: Date.parse(expiresAt),
+        approvalAuthorityDigest: "c".repeat(64),
+      }),
+    ).toBe(true);
+    expect(port.admit("runtime-capability-secret", { ...request, approvalProof: proof })).toEqual({
+      ok: false,
+      reason: "action-not-authorized",
+    });
+    expect(authority.resolveCapabilityForDelegation).toHaveBeenCalledOnce();
+  });
+
   describe("search admission is read-class, exactly like read and discover (#3386 H1)", () => {
     const searchRequest = {
       action: "search" as const,

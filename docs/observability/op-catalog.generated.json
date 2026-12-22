@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "38ea105ac88d3328102b7dfa59b1a9a8b7a3b3a052b5175a9373b8ed2cbcafcf",
+    "catalogDigest": "a3e3bc5a2260f9b76c2ac4f1f567d5f30b62032c2cb7cd05de930c658398d233",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21126,8 +21126,8 @@
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:3",
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/codingToolGovernedDelegate.ts:156",
-          "packages/keiko-server/src/coding-runtime/codingToolAuthorityPort.ts:1429",
-          "packages/keiko-server/src/coding-runtime/codingToolAuthorityPort.ts:1707",
+          "packages/keiko-server/src/coding-runtime/codingToolAuthorityPort.ts:1426",
+          "packages/keiko-server/src/coding-runtime/codingToolAuthorityPort.ts:1704",
           "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:1009",
           "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:1354",
           "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.ts:1373",
@@ -149035,7 +149035,7 @@
     {
       "op": "coding-runtime.tool-result",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingToolAuthorityPort.ts:1449",
+      "site": "packages/keiko-server/src/coding-runtime/codingToolAuthorityPort.ts:1446",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
