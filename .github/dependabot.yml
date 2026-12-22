@@ -1,7 +1,8 @@
 version: 2
 # Security updates only (owner decision, 2026-12-22): `open-pull-requests-limit: 0` stops every
 # routine version update and leaves security updates untouched. Each version pull request ran the full
-# required-check matrix and took hosted runners from the pull request in review. Version updates are
+# required-check matrix and took hosted runners from the pull request in review. Dependabot raises no
+# alert for an action pinned to a commit SHA, so actions rely on the monthly collection. Updates are
 # collected about once a month in one pull request of our own (CONTRIBUTING.md, "Dependency updates").
 updates:
   - package-ecosystem: npm

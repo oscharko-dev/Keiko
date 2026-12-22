@@ -11,7 +11,8 @@ import type { GitRepositoryStatusResponse, ProjectWithAvailability } from "@/lib
 import { Icons } from "../../../Icons";
 import KeikoSelect, { type KeikoSelectProps } from "../../../KeikoSelect";
 import { unreadableLocation } from "../../../windows/listedRegistration";
-import { BranchSelector, type BranchReadFailure } from "./BranchSelector";
+import { BranchSelector } from "./BranchSelector";
+import type { BranchReadFailure } from "./git-client-ui";
 import { SyncControl, type GitSyncView } from "./SyncControl";
 import type { SyncOutcomeView } from "./sync-outcome";
 import {

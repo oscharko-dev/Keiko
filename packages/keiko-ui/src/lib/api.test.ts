@@ -1887,6 +1887,18 @@ describe("files API helpers", () => {
     );
   });
 
+  it("forwards an abort signal from fetchGitBlame to the underlying fetch", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("request seen"));
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const input = { root: "/repo", path: "src/a.ts", startLine: 1, maxLines: 20 };
+    await expect(fetchGitBlame(input, controller.signal)).rejects.toThrow("request seen");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(init.signal?.aborted).toBe(true);
+  });
+
   // #2906 review (comment 3865167732): fetchGitStructuredDiff had no `signal` parameter at all,
   // so the git-gutter bridge's per-refresh AbortController could never stop an in-flight
   // structured-diff request early -- a superseded refresh just had its stale result ignored on
