@@ -60,8 +60,12 @@ against code that was already proven.
 An integration run (`push` to a protected integration branch, or `merge_group`) resolves, before any
 gate starts, whether this commit's tree is already bound to complete green evidence. When it is, the
 jobs whose verdict that evidence carries do not run: `semantic-duplication`, `core-quality`,
-`coverage-packages`, `coverage-ui`, `coverage-scripts`, `coverage-sonar`, `build-scan-sbom-smoke`,
+`repository-lint`, `coverage-packages`, `coverage-ui`, `coverage-scripts`, `coverage-sonar`, `build-scan-sbom-smoke`,
 `cross-platform-smoke`, `portable-secure-read`, `firefox-smoke`, `webkit-smoke`, and `ui`.
+
+`repository-lint` left `core-quality` on 2026-12-22 (#4931): the whole-repository lint took 19 to 27
+of that job's 33 to 47 minutes and depends on nothing in it. It is the same required proof in a job of
+its own, and an admitted hotfix skips it as it skipped the step.
 
 With Node 26 as the sole baseline (owner decision, 2026-11-15), the duplicate
 `node-26-compatibility` matrix is retired. The six package-coverage shards run the complete

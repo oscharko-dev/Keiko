@@ -41,7 +41,7 @@ function git(args) {
 }
 
 // Which files a run answers for (#4667). A whole-tree analysis after a rule engine change takes far
-// longer than Core quality's bound leaves once lint has run, so CI splits the two answers: `changed`
+// longer than Core quality's bound leaves, so CI splits the two answers: `changed`
 // is the diff alone (Core quality), `engine` is every source file and only when the rule engine
 // changed (its own job). A local run, with neither, gives both answers at once.
 export const SONAR_RULES_SCOPES = Object.freeze(["changed", "engine", "full"]);
@@ -554,7 +554,7 @@ export function existsInTree(path) {
 // raises its own heap instead of its npm script line, which design evidence pins byte for byte.
 // A whole-tree group peaked at 7.8 GB on a workstation, close to the former 8 GB (#4667). The
 // groups run one after another, so one process at a time holds this heap on the 16 GB runner, as
-// Core quality's lint step holds the same 12 GB.
+// the Repository lint job holds the same 12 GB.
 export const SONAR_RULES_HEAP_MB = 12288;
 
 export function needsLargerHeap(heapLimitBytes = getHeapStatistics().heap_size_limit) {

@@ -145,6 +145,7 @@ describe("candidateProvedEveryReusedJob", () => {
   const everyJob = [
     "Semantic duplication",
     "Core quality",
+    "Repository lint",
     "SonarJS rules after a rule engine change",
     "Coverage suite (keiko-ui)",
     "Coverage and SonarCloud",

@@ -30,6 +30,7 @@ const jobs = workflow.jobs;
 const GATED_JOBS = Object.freeze([
   "semantic-duplication",
   "core-quality",
+  "repository-lint",
   "sonar-rules-engine",
   "coverage-packages",
   "coverage-ui",
@@ -50,6 +51,7 @@ const AGGREGATOR_DEFAULTS = Object.freeze({
   CHANGE_SCOPE_RESULT: "success",
   PROTECTED_BRANCH_RESULT: "success",
   CORE_QUALITY_RESULT: "success",
+  REPOSITORY_LINT_RESULT: "success",
   COVERAGE_SONAR_RESULT: "success",
   SECRET_SCAN_RESULT: "success",
   SEMANTIC_DUPLICATION_RESULT: "success",
@@ -79,6 +81,7 @@ const REUSING = Object.freeze({
   TREE_EVIDENCE_HEAD_SHA: "ff5c58ea61685b4de7b9546c8ae7fe48fa75c77d",
   TREE_EVIDENCE_TREE_SHA: "a2847b68a9c436c015dd07e6e542169c1eb56470",
   CORE_QUALITY_RESULT: "skipped",
+  REPOSITORY_LINT_RESULT: "skipped",
   COVERAGE_SONAR_RESULT: "skipped",
   SEMANTIC_DUPLICATION_RESULT: "skipped",
   SONAR_RULES_ENGINE_RESULT: "skipped",
@@ -180,6 +183,7 @@ const WITHOUT_HOTFIX = (condition) =>
 const EXPECTED_CONDITIONS = Object.freeze({
   "semantic-duplication": COND(),
   "core-quality": COND(),
+  "repository-lint": WITHOUT_HOTFIX(COND()),
   "sonar-rules-engine": COND(),
   "coverage-packages": WITHOUT_HOTFIX(COND_OR_UNREUSED_DEV_PUSH(WITH_NEW_PACKAGES)),
   "coverage-ui": WITHOUT_HOTFIX(COND_OR_UNREUSED_DEV_PUSH(`${WITH_SELECTED_UI} && ${WITH_NEW_UI}`)),

@@ -45,6 +45,7 @@ function runCiAggregate(overrides = {}) {
       BUILD_SCAN_SBOM_SMOKE_RESULT: "success",
       CHANGE_SCOPE_RESULT: "success",
       CORE_QUALITY_RESULT: "success",
+      REPOSITORY_LINT_RESULT: "success",
       COVERAGE_SONAR_RESULT: "success",
       CROSS_PLATFORM_RESULT: "success",
       FIREFOX_RESULT: "success",
@@ -609,6 +610,7 @@ describe("dev quality workflows", () => {
   it("binds every full-tree quality lane to the same immutable merge candidate", () => {
     const candidateJobs = [
       "core-quality",
+      "repository-lint",
       "coverage-packages",
       "coverage-ui",
       "coverage-scripts",
@@ -1271,6 +1273,8 @@ describe("dev quality workflows", () => {
       "if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}",
     );
     expect(aggregateJob).toContain("- core-quality");
+    expect(aggregateJob).toContain("- repository-lint");
+    expect(aggregateJob).toContain("REPOSITORY_LINT_RESULT");
     expect(aggregateJob).toContain("- build-scan-sbom-smoke");
     expect(aggregateJob).toContain("- coverage-sonar");
     expect(aggregateJob).toContain("- cross-platform-smoke");

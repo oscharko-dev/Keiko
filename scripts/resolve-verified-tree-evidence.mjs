@@ -43,6 +43,7 @@ import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "./lib/hotfix-lan
 export const REUSED_JOB_NAMES = Object.freeze([
   "Semantic duplication",
   "Core quality",
+  "Repository lint",
   "SonarJS rules after a rule engine change",
   "Coverage suite (keiko-ui)",
   "Coverage and SonarCloud",
