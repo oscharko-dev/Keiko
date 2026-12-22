@@ -1302,11 +1302,20 @@ function commit(
       outcome = rollback(done, error);
     } catch (restorationError) {
       outcome = "incomplete";
-      report = (failed): void => onRollback?.(failed, restorationError);
+      const cause = firstFailure(restorationError);
+      report = (failed): void => onRollback?.(failed, cause);
     }
     reportPendingAliases(done, root, cleanupStore, onCleanup, outcome === "incomplete");
     return reportRollback(error, path, outcome, report);
   }
+}
+
+// Several files that could not be restored arrive as one SuppressedError, which names no cause. The
+// first failure does.
+function firstFailure(error: unknown): unknown {
+  let first = error;
+  while (first instanceof SuppressedError) first = first.suppressed;
+  return first;
 }
 
 function reportRollback(

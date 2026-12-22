@@ -1572,7 +1572,9 @@ On Windows, `ReaderProbeNoReply` and `ReaderProbeWrongReply` describe the defini
 of the probe that sends no file request. The shared start check records `WAITING` at its foreground
 deadline, `READY` after a valid answer, and a body-free exit code for an unrecognized program.
 Transport failures and invalid file replies keep the read closed.
-The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt. The corresponding
+The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt; a refusal with a
+known system error carries its code, for example `TEXT_REFUSED_EBUSY`. A start check that failed
+before the program could answer records `FAILED_<code>`, for example `FAILED_EMFILE`. The corresponding
 codes for the Windows regular-file fallback are `BYTES_READ`, `BYTES_REFUSED`, `STAT_READ`, and
 `STAT_REFUSED`. The Windows directory fallback records `LIST_READ` or `LIST_REFUSED`.
 The governed read records its own result after revalidating the live run. Neither reports the

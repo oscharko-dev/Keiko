@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   plantDirectoryRedirect,
   plantSymlinkOrSkip,
@@ -27,6 +27,7 @@ import {
   type PatchInspectionFile,
   type PatchLineBreakMarkers,
   validatePatch,
+  type ApplyDeps,
 } from "./patch.js";
 import {
   CommandCancelledError,
@@ -1482,6 +1483,32 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
       expect(JSON.stringify(error)).not.toContain("PRIVATE_");
     },
   );
+
+  // Review of 005a6d5c5: with two files the report named only the wrapper, not what went wrong.
+  it("reports the first cause when several files cannot be restored", () => {
+    const diff = ["a", "b", "c"]
+      .map((file) => {
+        const path = "src/" + file + ".txt";
+        write(path, file + "0\n");
+        return modifyFirstLineDiff(path, file + "0", file + "1");
+      })
+      .join("");
+    const first = new RangeError("PRIVATE_first");
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const writer = {
+      ...recordingWriter("unused").writer,
+      writeFileUtf8: (path: string, content: string): void => {
+        if (content === "c1\n") throw new Error("PRIVATE_write");
+        if (content === "b0\n") throw first;
+        if (content === "a0\n") throw new Error("PRIVATE_second");
+        writeFileSync(path, content);
+      },
+    };
+    expect(() =>
+      applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer, onRollback }),
+    ).toThrow(PatchApplyError);
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith("incomplete", first);
+  });
 
   it("rolls back the first write when a later write fails", () => {
     write("src/a.txt", "A0\n");
