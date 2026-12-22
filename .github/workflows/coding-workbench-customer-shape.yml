@@ -596,7 +596,7 @@ jobs:
     name: Ask Windows under application control
     if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'host-facts' && inputs.customer_candidate == ''
     runs-on: windows-2025
-    timeout-minutes: 55
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
