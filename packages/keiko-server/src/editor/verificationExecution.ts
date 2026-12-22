@@ -1056,6 +1056,7 @@ async function privateStepNodeFor(
     args.signal.throwIfAborted();
   }
   if (node.outcome === "start-unavailable") {
+    await disposeStepNode(args, node);
     const failure = new StepNodeStartUnavailableError();
     emitServerDiagnostic(
       args.diagnostics,

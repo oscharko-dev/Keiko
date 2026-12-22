@@ -1131,6 +1131,26 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
     },
   );
 
+  it("keeps the start refusal when the private copy cannot be removed", async () => {
+    const records: ServerDiagnosticRecord[] = [];
+    const removeDirectory = vi.fn(() => Promise.reject(new Error("locked")));
+    await expect(
+      runWith(
+        true,
+        { probeStart: () => Promise.resolve("probe-mismatch"), removeDirectory },
+        records,
+      ),
+    ).rejects.toMatchObject({
+      code: "VERIFICATION_RUNNER_UNAVAILABLE",
+      message: expect.stringContaining("reopen the Workbench") as string,
+    });
+    expect(removeDirectory).toHaveBeenCalledOnce();
+    expect(records.map(({ source }) => source)).toEqual([
+      "verification.step-node-copy.dispose",
+      "verification.step-node-copy.probe-mismatch",
+    ]);
+  });
+
   it("keeps the fallback only when no step Node.js was ever offered", async () => {
     const { report } = await runWith(false, { sha256: () => Promise.resolve("cd") });
     expect(report.results).toEqual([]);

@@ -388,10 +388,8 @@ export async function privateStepNode(
       pin,
       signal,
     });
-    if (startReason !== undefined) {
-      await dispose();
+    if (startReason !== undefined)
       return { stepNode: undefined, outcome: "start-unavailable", startReason, dispose };
-    }
     return {
       stepNode: { directory, executable, record: installed.record },
       outcome: "copied",

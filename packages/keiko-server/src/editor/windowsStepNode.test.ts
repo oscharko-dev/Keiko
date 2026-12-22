@@ -444,12 +444,14 @@ describe("privateStepNode: the run executes its own copy, proven against the pin
     const probeStart = vi.fn(() => Promise.resolve("probe-waiting" as const));
     const port = ports(files, { probeStart });
     const signal = new AbortController().signal;
-    expect(await privateStepNode(installed, port, signal)).toMatchObject({
+    const node = await privateStepNode(installed, port, signal);
+    expect(node).toMatchObject({
       outcome: "start-unavailable",
       startReason: "probe-waiting",
       stepNode: undefined,
     });
     expect(probeStart).toHaveBeenCalledOnce();
+    await node.dispose();
     expect(port.removed).toEqual(["/private/run-1"]);
   });
 
