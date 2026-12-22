@@ -54,7 +54,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.waitsFor.undo":
     "Die Änderung wurde zurückgehalten, solange der letzte Durchgang rückgängig gemacht werden konnte. Versuche es erneut, sobald „Letzten Durchgang rückgängig machen“ nicht mehr angeboten wird, zum Beispiel wenn der nächste Lauf startet.",
   "codingWorkbench.schedules.error":
-    "Die Zeitpläne konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
+    "Die geplanten Fortsetzungen konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.action": "Verlauf",
@@ -75,7 +75,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Eine Frage mit Einzelauswahl beantworten; 1 und 2 genehmigen oder verweigern auch eine Anfrage",
   "codingWorkbench.shortcuts.line": "Zeilenumbruch einfügen",
   "codingWorkbench.shortcuts.confirmStop":
-    "Dateien werden möglicherweise gerade geändert. Diesen Lauf stoppen?",
+    "Dateien werden möglicherweise gerade geändert. Diesen Lauf anhalten?",
   "codingWorkbench.shortcuts.cancelStop": "Weiterlaufen lassen",
   "codingWorkbench.history.actionLabel": "Verlauf (Coding History)",
   "codingWorkbench.turnSummary.title": "Zusammenfassung",
@@ -88,7 +88,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
   "codingWorkbench.turnSummary.temporaryDraft":
-    "Diese Anfrage gehört zu diesem Checkout. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
+    "Diese Anfrage gehört zu diesem Repository und Branch. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
   "codingWorkbench.turnSummary.checks":
     "{passed} bestanden · {failed} fehlgeschlagen · {unchecked} nicht geprüft",
   "codingWorkbench.verification.incomplete": "Fertig, nicht vollständig geprüft",

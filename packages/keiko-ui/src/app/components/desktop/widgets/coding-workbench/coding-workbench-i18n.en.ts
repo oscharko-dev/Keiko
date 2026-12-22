@@ -82,7 +82,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Prepare a commit proposal for these changes. Stop for my review before committing.",
   "codingWorkbench.turnSummary.temporaryDraft":
-    "This request belongs to this checkout. Clear it to return to your saved draft.",
+    "This request belongs to this repository and branch. Clear it to return to your saved draft.",
   "codingWorkbench.turnSummary.checks":
     "{passed} passed · {failed} failed · {unchecked} not checked",
   "codingWorkbench.verification.incomplete": "Done, not fully verified",
