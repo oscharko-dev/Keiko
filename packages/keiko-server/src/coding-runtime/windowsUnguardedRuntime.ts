@@ -4,8 +4,8 @@ import { requireCreatedChild } from "./nativeChildCreation.js";
 // so a Windows Coding run whose supervisor cannot start runs its runtime as a plain child process.
 // That tree has no AppContainer and no Job Object: it is guarded only by Keiko's own controls (the
 // egress environment, the workspace write guard, approvals before commands) and ended with the
-// operating system's own tools: `taskkill /T /F` on the root, then a sweep of every descendant seen
-// while it ran, matched by process id AND creation time so a reused id is never killed. The run's
+// operating system's own tools: `taskkill /T /F` on a freshly identified root, then a sweep of
+// observed descendants matched by process id and creation time. The run's
 // evidence names the missing guard; the probe below is the one place that decides it.
 
 import { execFile, spawn } from "node:child_process";
@@ -164,6 +164,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   public readonly stderr: Readable;
   private readonly exitCallbacks = new Set<(code: number | null) => void>();
   private readonly descendants = new Map<number, string>();
+  private readonly absentParents = new Set<number>();
+  private readonly ambiguous = new Set<number>();
   private rootCreatedAt: string | undefined;
   private readonly child: UnguardedChildProcess;
   private poll: NodeJS.Timeout | undefined;
@@ -214,7 +216,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   private startTracking(): void {
     const sample = (): void => {
-      this.polling ??= this.trackDescendants(true).finally(() => {
+      this.polling ??= this.pollDescendants().finally(() => {
         this.polling = undefined;
       });
     };
@@ -237,19 +239,14 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   /** Force remains available while a blocked process-table query or taskkill is pending. */
   public terminate(signal: RuntimeTreeSignal): void {
-    if (
-      signal === "force" &&
-      this.proof &&
-      !this.rootStopRequested &&
-      !this.rootExit &&
-      !this.rootReused
-    ) {
-      // The child's own handle can stop the root without guessing ownership from
-      // an old PID snapshot. Exit and the final descendant proof are still required.
-      this.rootStopRequested = true;
-      this.child.stopRoot();
-    }
+    if (signal === "force" && this.proof) this.stopRootByHandle();
     void this.endTree();
+  }
+
+  private stopRootByHandle(): void {
+    if (this.rootStopRequested || this.rootExit) return;
+    this.rootStopRequested = true;
+    this.child.stopRoot();
   }
 
   public waitForProof(timeoutMs: number): Promise<boolean> {
@@ -289,11 +286,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private async reap(): Promise<boolean> {
     clearInterval(this.poll);
     await this.polling;
-    await this.trackDescendants();
-    const root = this.child.pid;
-    if (root !== undefined && this.rootExit === undefined && !this.rootReused) {
-      await this.host.killTree(root).catch(() => undefined);
-    }
+    const rootChecked = await this.stopTree();
     const rootEnded = await this.waitForRootExit();
     const signalled = await this.sweepDescendants();
     const remaining = await this.liveDescendants(true);
@@ -301,7 +294,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       remaining === undefined ? 0 : signalled.filter((pid) => !remaining.includes(pid)).length;
     // Proof needs the root's identity seen while it ran and a readable table now: an empty list
     // that was never read is not an absence.
-    const proven = rootEnded && this.rootCreatedAt !== undefined && remaining?.length === 0;
+    const proven =
+      rootChecked && rootEnded && this.rootCreatedAt !== undefined && remaining?.length === 0;
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
@@ -314,6 +308,24 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       ),
     );
     return proven;
+  }
+
+  private async stopTree(): Promise<boolean> {
+    const table = await this.host.listProcesses().catch(() => undefined);
+    if (table) this.observe(table);
+    if (this.rootExit) return table !== undefined;
+    const root = this.child.pid;
+    if (
+      root === undefined ||
+      this.rootReused ||
+      !table?.some((entry) => entry.pid === root && entry.createdAt === this.rootCreatedAt)
+    ) {
+      // The last poll cannot authorize taskkill against a PID that could have changed hands.
+      this.stopRootByHandle();
+      return false;
+    }
+    await this.host.killTree(root).catch(() => undefined);
+    return true;
   }
 
   private waitForRootExit(): Promise<boolean> {
@@ -330,12 +342,12 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     });
   }
 
-  private async trackDescendants(polling = false): Promise<void> {
+  private async pollDescendants(): Promise<void> {
     const table = await this.host.listProcesses().catch(() => undefined);
     if (table !== undefined) this.observe(table);
     // A later poll can try a new reader. During a reap a failed reader invalidates
     // the whole attempt, including the final absence check.
-    else if (polling) this.host.releaseProcessTable?.();
+    else this.host.releaseProcessTable?.();
   }
 
   private observe(table: readonly UnguardedProcessEntry[]): void {
@@ -348,7 +360,20 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     this.retireReusedParents(root, table);
     const known = new Map([[root, this.rootCreatedAt], ...this.descendants]);
     const eligible = this.rootReused ? table.filter((item) => item.parentPid !== root) : table;
-    for (const entry of descendantsOf(root, eligible, known)) {
+    this.trackCandidates(descendantsOf(root, eligible, known));
+    const present = new Set(table.map((entry) => entry.pid));
+    for (const pid of known.keys()) {
+      if (!present.has(pid)) this.absentParents.add(pid);
+    }
+  }
+
+  private trackCandidates(entries: readonly UnguardedProcessEntry[]): void {
+    // Candidates arrive parent first. A PID that disappeared from a previous snapshot may
+    // have had another holder in the gap. Keep that whole branch in the absence proof, but
+    // never signal it. A child already identified before the gap keeps its own identity.
+    for (const entry of entries) {
+      if (this.absentParents.has(entry.parentPid) || this.ambiguous.has(entry.parentPid))
+        this.ambiguous.add(entry.pid);
       this.descendants.set(entry.pid, entry.createdAt);
     }
   }
@@ -359,14 +384,17 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     for (const entry of table) {
       if (entry.pid === root && entry.createdAt !== this.rootCreatedAt) this.rootReused = true;
       const previous = this.descendants.get(entry.pid);
-      if (previous !== undefined && previous !== entry.createdAt)
+      if (previous !== undefined && previous !== entry.createdAt) {
         this.descendants.delete(entry.pid);
+        this.absentParents.delete(entry.pid);
+        this.ambiguous.delete(entry.pid);
+      }
     }
   }
 
   private async sweepDescendants(): Promise<readonly number[]> {
     // An unreadable table kills nothing: without the creation time an id may be someone else's.
-    const live = (await this.liveDescendants()) ?? [];
+    const live = (await this.liveDescendants())?.filter((pid) => !this.ambiguous.has(pid)) ?? [];
     // Signal every observed descendant even if another signal fails synchronously.
     // Only the fresh process table after all attempts can prove the tree is gone.
     const attempts = await Promise.allSettled(
@@ -396,9 +424,9 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 }
 
 /**
- * Every process whose parent chain reaches the root or an already known process (id -> creation
- * time). A parent counts only while its id is not held by a different process: a reused id is
- * never the tree's, so neither are its children.
+ * Candidates whose parent chain reaches the root or a known process (id -> creation time),
+ * in parent-first order. A different holder breaks the chain. For absent parents the caller
+ * also needs the earlier snapshots to distinguish known children from uncertain branches.
  */
 export function descendantsOf(
   root: number,

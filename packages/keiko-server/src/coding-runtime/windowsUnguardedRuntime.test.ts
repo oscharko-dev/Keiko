@@ -511,6 +511,83 @@ describe("a Windows run whose supervisor is blocked", () => {
   });
 
   it.each([100, 200])(
+    "withholds cleanup for a child first seen after parent %i was absent",
+    async (pid) => {
+      const os = fakeHost([
+        { pid: 100, parentPid: 1, createdAt: "100" },
+        { pid: 200, parentPid: 100, createdAt: "200" },
+      ]);
+      const setup = windowsSetup("spawn-refused", os.host);
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!result?.ok) throw new Error("expected fallback");
+      os.child().emit("exit", 0);
+      // The old holder disappeared. A new holder could start and exit between snapshots.
+      os.table.splice(0, os.table.length, { pid: 900, parentPid: 1, createdAt: "300" });
+      os.setListing((call) => {
+        if (call === 2) os.table.push({ pid: 400, parentPid: pid, createdAt: "400" });
+        return [...os.table];
+      });
+      const proof = await setup.backend.reconcileTreeExit(result.tree);
+      expect(os.killed).toEqual([]);
+      expect(proof).toBe(false);
+      expectReapReceipt(setup.activityLog, "unproven");
+      await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+      expect(os.killed).toEqual([]);
+      os.table.pop();
+      await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+    },
+  );
+
+  it("sweeps an identified orphan but leaves an ambiguous branch intact", async () => {
+    const orphan = { pid: 300, parentPid: 200, createdAt: "300" };
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "100" },
+      { pid: 200, parentPid: 100, createdAt: "200" },
+      orphan,
+    ]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("expected fallback");
+    os.child().emit("exit", 0);
+    os.table.splice(0, os.table.length, orphan);
+    os.setListing((call) => {
+      if (call === 2)
+        os.table.push(
+          { pid: 500, parentPid: 400, createdAt: "500" },
+          { pid: 400, parentPid: 200, createdAt: "400" },
+        );
+      return [...os.table];
+    });
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    os.table.pop();
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    expect(os.killed).toEqual([300]);
+    expect(os.table.map((row) => row.pid)).toEqual([500]);
+    expectReapReceipt(setup.activityLog, "unproven");
+  });
+
+  it.each(["never observed", "failed read", "absent"] as const)(
+    "stops only by child handle when the latest root identity is unavailable (%s)",
+    async (reason) => {
+      const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+      const killTree = vi.fn((pid: number) => os.host.killTree(pid));
+      if (reason === "never observed") os.setListing(() => undefined);
+      const setup = windowsSetup("spawn-refused", { ...os.host, killTree });
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!result?.ok) throw new Error("expected fallback");
+      os.setListing((call) => (call === 1 && reason !== "absent" ? undefined : []));
+      const stopRoot = os.child().stopRoot.mockImplementation(() => {
+        os.child().emit("exit", 1);
+      });
+      const proof = await setup.backend.reconcileTreeExit(result.tree);
+      expect(killTree).not.toHaveBeenCalled();
+      expect(stopRoot).toHaveBeenCalledOnce();
+      expect(proof).toBe(false);
+      expectReapReceipt(setup.activityLog, "unproven");
+    },
+  );
+
+  it.each([100, 200])(
     "retires a reused parent %i even after its replacement exits",
     async (pid) => {
       const os = fakeHost([
@@ -1353,6 +1430,9 @@ describe("the production Windows process table", () => {
         root.emit("exit", 1);
         return Promise.resolve();
       });
+      root.stopRoot.mockImplementation(() => {
+        root.emit("exit", 1);
+      });
       const log = createBufferedServerLogSink();
       const tree = WindowsUnguardedRuntimeTree.start(
         { runId: "run-4931", executable: "opencode.exe", args: [], cwd: "workspace", env: {} },
@@ -1362,7 +1442,8 @@ describe("the production Windows process table", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       expect(child.kill).toHaveBeenCalledOnce();
       expect(await tree.reconcile()).toBe(false);
-      expect(killTree).toHaveBeenCalledWith(root.pid);
+      expect(killTree).not.toHaveBeenCalled();
+      expect(root.stopRoot).toHaveBeenCalledOnce();
       expect(createProcess).toHaveBeenCalledOnce();
       expectReapReceipt(log, "unproven");
       child.emit("close", null);
@@ -1404,7 +1485,11 @@ describe("the production Windows process table", () => {
         },
         log,
       );
+      os.child().stopRoot.mockImplementation(() => {
+        os.child().emit("exit", 1);
+      });
       expect(await tree.reconcile()).toBe(false);
+      expect(os.child().stopRoot).toHaveBeenCalledOnce();
       expect(createProcess).toHaveBeenCalledTimes(2);
       expect(log.events.at(-1)).toMatchObject({
         op: "runtime.process-guard.unguarded-reap",

@@ -365,7 +365,9 @@ describe("native runtime process backend", () => {
     const payload = Buffer.alloc(8);
     payload.writeInt32LE(0, 0);
     payload.writeUInt32LE(0, 4);
-    child.controlOutput.write(response(2, payload));
+    child.controlOutput.write(response(1));
+    child.controlOutput.end(response(2, payload));
+    child.emit("exit", 0);
 
     await expect(backend.waitForCompleteTreeExit(tree, 50)).resolves.toBe(true);
   });

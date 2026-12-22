@@ -158,8 +158,7 @@ probe responses, selects a plain child after admission checks. Cancellation, hos
 and trust failures do not authorize a fallback. That tree
 has no AppContainer, no network confinement and no Job Object: it is guarded by Keiko's own
 controls (the runtime's egress environment, the workspace write guard, approvals before commands)
-and ended with `taskkill /T /F` plus a sweep of every descendant seen while it ran, matched by
-process id and creation time. Its sandbox attestation carries `isolation:
+and ends under the identity and cleanup checks in D21. Its sandbox attestation carries `isolation:
 "process-guard-unavailable"`, and `runtime.process-guard.unavailable` and
 `runtime.process-guard.unguarded-reap` record the reason and the reap.
 
@@ -1449,6 +1448,16 @@ or asynchronous error. Before a fallback launch the server rechecks admission an
 gateway and workspace binding. The plain child uses the host network policy and governed tools.
 Cleanup requires the spawned root's exit, a readable final process table, absence of the root
 identity and absence of known descendants, including descendants first observed in that table.
+A tree-wide stop requires a fresh matching root identity. Otherwise Keiko can stop only the
+root through the original child handle and sweep independently identified descendants.
+A new branch first observed after its parent disappeared is ambiguous. Keiko withholds signals
+to that branch and cannot confirm cleanup while it remains visible. A snapshot cannot make
+identity verification and signalling atomic.
+
+On the guarded path the normal receipt requires one launch followed by one empty-job reap,
+a clean end of the control stream and a successful supervisor exit. Malformed or repeated
+records cannot prove cleanup.
+
 The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
 every snapshot can consume the shutdown budget before the final query runs. Each request asks
 for a fresh CIM process table. Only the fixed snapshot request crosses stdin. The reader accepts
