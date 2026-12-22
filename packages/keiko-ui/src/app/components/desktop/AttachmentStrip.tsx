@@ -6,7 +6,7 @@
 //   - AttachButton    : the add-attachment button in the composer bar
 //   - AttachDropZone  : drag-and-drop surface above the textarea
 //   - AttachmentChip  : one chip per pending attachment (thumbnail + name + remove)
-//   - AttachmentStrip : the horizontal chip row rendered below the textarea
+//   - AttachmentStrip : the accepted file chips above the draft
 //
 // Server-side enforcement is deferred to issue #149.
 // NEVER store or display File.path / webkitRelativePath (AC #4).
@@ -21,6 +21,8 @@ import {
   type ReactNode,
 } from "react";
 import { Icons } from "./Icons";
+import { ComposerNotice } from "./composer/ComposerShell";
+import composerParts from "./composer/composerParts.module.css";
 import { NATIVE_LIST_KEEP_PADDING_STYLE } from "./native-element-styles";
 import { formatBytes } from "@/lib/format";
 
@@ -107,7 +109,7 @@ function truncateName(name: string, max = 32): string {
 
 interface AttachmentChipProps {
   readonly attachment: PendingAttachment;
-  readonly onRemove: (id: string) => void;
+  readonly onRemove: ((id: string) => void) | undefined;
 }
 
 function AttachmentChip({ attachment, onRemove }: AttachmentChipProps): ReactNode {
@@ -142,14 +144,16 @@ function AttachmentChip({ attachment, onRemove }: AttachmentChipProps): ReactNod
         {displayName}
       </span>
       <span className="attach-chip-size">{formatBytes(attachment.sizeBytes)}</span>
-      <button
-        type="button"
-        className="attach-chip-remove"
-        aria-label={label}
-        onClick={() => onRemove(attachment.id)}
-      >
-        <CloseIcon size={12} />
-      </button>
+      {onRemove === undefined ? null : (
+        <button
+          type="button"
+          className="attach-chip-remove"
+          aria-label={label}
+          onClick={() => onRemove(attachment.id)}
+        >
+          <CloseIcon size={12} />
+        </button>
+      )}
     </li>
   );
 }
@@ -158,7 +162,8 @@ function AttachmentChip({ attachment, onRemove }: AttachmentChipProps): ReactNod
 
 interface AttachmentStripProps {
   readonly attachments: readonly PendingAttachment[];
-  readonly onRemove: (id: string) => void;
+  /** Absent while the draft the files belong to may not be changed. */
+  readonly onRemove: ((id: string) => void) | undefined;
 }
 
 export function AttachmentStrip({ attachments, onRemove }: AttachmentStripProps): ReactNode {
@@ -169,7 +174,7 @@ export function AttachmentStrip({ attachments, onRemove }: AttachmentStripProps)
     // block margin but leaves the padding alone, so .attach-strip's own `padding: 4px 2px`
     // still applies.
     <ul
-      className="attach-strip"
+      className={`attach-strip ${composerParts.cmpComposerAttachments ?? ""}`}
       style={NATIVE_LIST_KEEP_PADDING_STYLE}
       aria-label={t("attachment.pending")}
     >
@@ -336,23 +341,21 @@ export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
 interface AttachRejectionAlertProps {
   readonly reason: AttachmentRejectionReason | undefined;
   readonly mimeType?: string | undefined;
-  /** A composer's shared notice class; without it the alert keeps its standalone card look. */
-  readonly className?: string | undefined;
 }
 
-export function AttachRejectionAlert({
-  reason,
-  mimeType,
-  className,
-}: AttachRejectionAlertProps): ReactNode {
+export function AttachRejectionAlert({ reason, mimeType }: AttachRejectionAlertProps): ReactNode {
   const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   if (reason === undefined) return null;
   return (
-    <div role="alert" className={className ?? "attach-rejection-alert"} data-state="danger">
+    <AttachRejectionNotice>
       {rejectionMessageFor(reason, t, optionalT, mimeType)}
-    </div>
+    </AttachRejectionNotice>
   );
+}
+
+export function AttachRejectionNotice({ children }: { readonly children: ReactNode }): ReactNode {
+  return <ComposerNotice tone="warning">{children}</ComposerNotice>;
 }
 
 // ─── SentDocumentsNote (Issue #148) ───────────────────────────────────────────

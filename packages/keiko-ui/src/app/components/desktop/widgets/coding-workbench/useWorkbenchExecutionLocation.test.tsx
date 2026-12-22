@@ -102,6 +102,33 @@ function delayedRefusal(): {
   return { promise, reject };
 }
 
+it("binds the first local checkout after a branch read interrupts its lookup", async () => {
+  const gitStatus = { available: true, branch: "main" };
+  let settle!: (status: typeof gitStatus) => void;
+  mocks.fetchGitStatus.mockReturnValueOnce(
+    new Promise((resolve) => {
+      settle = resolve;
+    }),
+  );
+  mocks.fetchGitStatus.mockResolvedValue(gitStatus);
+  mocks.selectLocalCheckout.mockResolvedValue({});
+  const input: Parameters<typeof useWorkbenchExecutionLocation>[0] = {
+    ...heldCheckout,
+    branch: undefined,
+    activeInstance: null,
+  };
+  const { result, rerender } = renderHook(useWorkbenchExecutionLocation, { initialProps: input });
+  await waitFor(() => expect(mocks.fetchGitStatus).toHaveBeenCalledOnce());
+  rerender({ ...input, branchLoading: true });
+
+  await act(async () => settle(gitStatus));
+  expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+  rerender(input);
+  await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+  rerender({ ...input, activeInstance: heldCheckout.activeInstance });
+  expect(result.current).toMatchObject({ ready: true, error: false });
+});
+
 describe("workspace selection during a Coding hold", () => {
   it.each(["retained-undo", "runtime-slot-held"] as const)(
     "holds Start and automatic binding while a deliberate target goes through the guard after %s",

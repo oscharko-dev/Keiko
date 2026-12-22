@@ -5,6 +5,7 @@ import { useLocale } from "@/lib/i18n";
 import type {
   CodingWorkbenchRuntimeResearchGrant,
   CodingWorkbenchRuntimeSseEvent,
+  CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
 import { reportCodingWorkbenchSummaryActivated } from "@/lib/coding-workbench-interaction";
@@ -22,6 +23,8 @@ import {
 import {
   activeSubagentCount,
   formatRunDuration,
+  runCanAwaitDecision,
+  verificationDidNotStart,
   startingMcpServerCount,
   nativeRunRetry,
   runSettledAt,
@@ -90,6 +93,22 @@ function ElapsedTime({
       )}
     </span>
   );
+}
+
+function RunDuration({
+  state,
+  starting,
+  showSettledDuration,
+  t,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly starting: boolean;
+  readonly showSettledDuration: boolean | undefined;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const elapsed = useRunElapsed(state);
+  if (starting || (elapsed?.settled === true && showSettledDuration === false)) return null;
+  return <ElapsedTime elapsed={elapsed} t={t} />;
 }
 
 // A phase the live status sentence already states (the model gateway outage) is not shown a second
@@ -195,7 +214,7 @@ function NativeRetry({
   );
 }
 
-function ReadinessDetails({
+export function ReadinessDetails({
   state,
   t,
 }: {
@@ -253,14 +272,6 @@ function VerificationGapDetailNote({
   );
 }
 
-// #4586: the one working indicator of the Workbench. It turns from the moment the start request is
-// sent and while the run works, and stops for a decision, a pause or a settled run; the sentence
-// beside it says which.
-function workingState(state: CodingWorkbenchRuntimeState, starting: boolean): boolean {
-  const name = state.run.value?.state;
-  return starting || name === "starting" || name === "running" || name === "stopping";
-}
-
 export interface CodingWorkbenchRunStatusProps {
   readonly state: CodingWorkbenchRuntimeState;
   readonly researchGrant: CodingWorkbenchRuntimeResearchGrant | null;
@@ -277,6 +288,44 @@ export interface CodingWorkbenchRunStatusProps {
   readonly starting?: boolean;
   /** The way to an open decision, beside the sentence that names it. */
   readonly action?: ReactNode;
+  readonly showSettledDuration?: boolean;
+  readonly showReadiness?: boolean;
+}
+
+type RunStatusPresentationInput = Pick<CodingWorkbenchRunStatusProps, "state" | "phase"> & {
+  readonly awaits: { readonly review: boolean; readonly answer: boolean };
+};
+
+function statusAwaitsDecision(
+  name: CodingWorkbenchRuntimeStateName,
+  phase: CodingWorkbenchRunPhase | null,
+  awaits: RunStatusPresentationInput["awaits"],
+): boolean {
+  if (name === "awaiting-approval") return true;
+  if (!runCanAwaitDecision(name)) return false;
+  return phase === "decision" || awaits.review || awaits.answer;
+}
+
+function runStatusPresentation(
+  { state, phase, awaits }: RunStatusPresentationInput,
+  starting: boolean,
+): {
+  readonly "data-run-state": CodingWorkbenchRuntimeStateName;
+  readonly "data-ready": boolean;
+  readonly "data-working": boolean;
+  readonly "data-attention": boolean;
+  readonly "data-unverified": boolean;
+} {
+  const name = starting ? "starting" : (state.run.value?.state ?? "idle");
+  const attention = statusAwaitsDecision(name, phase, awaits);
+  const working = name === "starting" || name === "running" || name === "stopping";
+  return {
+    "data-run-state": name,
+    "data-ready": state.run.status === "ready" && state.canStart,
+    "data-working": working && !attention,
+    "data-attention": attention,
+    "data-unverified": !starting && verificationDidNotStart(state.run.value),
+  };
 }
 
 function ProcessGuardNotice({
@@ -355,33 +404,54 @@ export function CodingWorkbenchRunStatus({
   questionPending = false,
   starting = false,
   action = null,
+  showSettledDuration,
+  showReadiness = true,
 }: CodingWorkbenchRunStatusProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const elapsed = useRunElapsed(state);
   const awaits = { review: awaitingApproval, answer: questionPending };
+  const presentation = runStatusPresentation({ state, phase, awaits }, starting);
+  const shownPhase = phase === "decision" ? null : phase;
+  const summary = { state, researchGrant, phase: shownPhase, awaits };
+  const duration = { state, starting, showSettledDuration, t };
   // A new turn's start never shows the previous run's duration beside "Starting".
   return (
-    <div
-      className={styles.cmpRunStatus}
-      data-testid="coding-runtime-status"
-      data-working={workingState(state, starting)}
-      data-attention={phase === "decision"}
-    >
+    <div className={styles.cmpRunStatus} data-testid="coding-runtime-status" {...presentation}>
       <p className={styles.cmpRunStatusLine}>
         <span className={styles.cmpRunStatusIndicator} aria-hidden="true" />
-        <RunStatusSummary
-          state={state}
-          researchGrant={researchGrant}
-          phase={phase}
-          awaits={awaits}
-        />
-        <ElapsedTime elapsed={starting ? null : elapsed} t={t} />
+        <RunStatusSummary {...summary} />
+        <RunDuration {...duration} />
         <ActiveAgent state={state} t={t} />
-        <RunPhase phase={phase} state={state} t={t} />
+        <RunPhase phase={shownPhase} state={state} t={t} />
         <FailedCommands count={failedCommandCount} t={t} />
         <NativeRetry state={state} t={t} />
       </p>
       {action}
+      <RunStatusNotes
+        state={state}
+        starting={starting}
+        t={t}
+        answeredWithoutTools={answeredWithoutTools}
+        showReadiness={showReadiness}
+      />
+    </div>
+  );
+}
+
+function RunStatusNotes({
+  state,
+  starting,
+  t,
+  answeredWithoutTools,
+  showReadiness,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly starting: boolean;
+  readonly t: CodingWorkbenchTranslate;
+  readonly answeredWithoutTools: boolean;
+  readonly showReadiness: boolean;
+}): ReactNode {
+  return (
+    <>
       {answeredWithoutTools ? (
         <p className={styles.cmpRunStatusNote} data-testid="coding-runtime-answered-without-tools">
           {t("codingWorkbench.runStatus.answeredWithoutTools")}
@@ -390,8 +460,8 @@ export function CodingWorkbenchRunStatus({
       <ProcessGuardNotice state={state} starting={starting} t={t} />
       <StopCauseNote state={state} t={t} />
       <VerificationGapDetailNote state={state} t={t} />
-      <ReadinessDetails state={state} t={t} />
-    </div>
+      {showReadiness ? <ReadinessDetails state={state} t={t} /> : null}
+    </>
   );
 }
 

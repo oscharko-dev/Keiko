@@ -65,6 +65,21 @@ describe("protected skill selection and accepted-turn binding (#4024)", () => {
       /revision/u,
     );
   });
+  it("binds the chat's selected skill to every user message of a batch, and to nothing else", () => {
+    const { store, chatId } = fixture();
+    const skill = store.markdownSkills.import(upload("# Method\nKeep this rule."));
+    store.markdownSkills.select(chatId, skill, 0);
+    const created = store.createMessages([
+      user(chatId),
+      { ...user(chatId), role: "assistant" },
+      user(chatId),
+    ]);
+    const [first, answer, second] = created.map(({ id }) => id);
+    expect(store.markdownSkills.forTurn(first ?? "")).toEqual(skill);
+    expect(store.markdownSkills.forTurn(second ?? "")).toEqual(skill);
+    // An answer is no turn of the person: it carries no binding to read.
+    expect(() => store.markdownSkills.forTurn(answer ?? "")).toThrow("User message not found.");
+  });
   it("rechecks revocation at every physical attempt without widening caller admission", () => {
     const { store, chatId } = fixture();
     const library = store.markdownSkills;

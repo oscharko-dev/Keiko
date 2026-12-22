@@ -1,0 +1,113 @@
+# Statistical process control of the delivery (#4858, docs/qa/process-control.md). After CodeQL and the
+# nightly full control on `dev`, and every six hours, it measures whether escaped defects, red
+# pull-request runs or unstable tests rise, and whether a scheduled quality run is missing. Alarms go
+# to one permanent issue, one comment each.
+#
+# A run that concludes `success` is meant as the permission for local proofs to replace a check: an
+# open stopping alarm, a failed measurement and a run that never happened all lack it.
+#
+# `workflow_run` is the only trigger GitHub offers for "this check has finished"; on the push itself no
+# result exists yet. CodeQL was the last check of 15 of the 20 merges before 2026-12-22 04:48Z. One
+# start per merge keeps the requests below the hourly limit; a check that ends later is judged by the
+# next measurement, so until then a success says nothing about that check.
+# Of the triggering run only its origin is read, nothing is executed: the checkout is always `dev`.
+#
+# It reads metadata only, never a log, an artifact or a pull request's code. No `npm ci`: the report
+# imports only Node builtins and `scripts/`.
+name: Process control
+
+on:
+  workflow_run:
+    workflows:
+      - CodeQL
+      - Nightly test control
+    types:
+      - completed
+    branches:
+      - dev
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  measure:
+    name: Measure the delivery process
+    # `branches` compares only the branch name, which a fork can also call `dev`. A finished check starts
+    # a measurement only from this repository and never from a pull request.
+    if: >-
+      github.event_name != 'workflow_run'
+      || (github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.event != 'pull_request')
+    # One writer at a time, so two measurements never post the same alarm twice. Set on the job, so a
+    # skipped run never takes the place of a measurement that waits.
+    concurrency:
+      group: process-control
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    # A healthy measurement takes 15 seconds to about two minutes; 10 bounds a stalled API.
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      # Why a failed job never started stands in its annotation, which `actions` does not cover.
+      checks: read
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `dev`. Named as the default branch, never as anything the triggering run brings along.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Measure and update the notice board
+        id: measure
+        # Shorter than the job, so a stalled API still reaches the alarm step below.
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set +e
+          node scripts/report-process-control.mjs --publish
+          code=$?
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+          exit "${code}"
+      # Exit 3 is a measured alarm and already on the board. Everything else means nobody measured,
+      # which must not look like "no alarm". Plain shell, because the program itself may be broken.
+      - name: Raise an alarm when nothing was measured
+        if: ${{ failure() && steps.measure.outputs.code != '3' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # `noticeBoardIssue` of the plan, repeated because the checkout itself may have failed.
+          issue: "4951"
+        run: |
+          set -eo pipefail
+          marker='<!-- process-control-alarm:measurement -->'
+          open="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments?per_page=100" \
+            | jq -r --arg marker "${marker}" \
+              '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker))) | .id')"
+          if [ -z "${open}" ]; then
+            body="$(printf '%s\n### Alarm: the process control could not measure\n\n- %s\n\n**Reaction:** repair the measurement. Until the next one succeeds nobody knows whether defects rise.\n\nWhile it is open, no local proof replaces a check on GitHub.\n\nThis alarm closes by itself with the next successful measurement.\n' \
+              "${marker}" "${RUN_URL}")"
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments" -f body="${body}" --silent
+          fi
+          # The page still shows the last good measurement; the next one replaces this first line.
+          note='**The newest measurement failed.** Everything below is older. '
+          page="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${issue}" --jq '.body // ""')"
+          page="${page//$'\r'/}"
+          case "${page}" in
+            "${note}"*) page="$(printf '%s\n' "${page}" | sed '1d' | sed '/./,$!d')" ;;
+            *) ;; # the first failure since the last good measurement
+          esac
+          page="$(printf '%s%s\n\n%s\n' "${note}" "${RUN_URL}" "${page}")"
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${issue}" -f body="${page}" --silent

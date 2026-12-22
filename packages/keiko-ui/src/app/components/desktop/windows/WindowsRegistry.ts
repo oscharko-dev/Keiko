@@ -22,19 +22,9 @@ export type WindowType =
   | "memoria"
   | "files"
   | "editor"
-  | "browser"
-  | "terminal"
-  | "commands"
-  | "runtime"
   // Epic #1982, Issue #1990 — first-class Coding Workbench singleton. Browser code renders only
   // contract/server projections; sidecar, shell, git, provider, and connector authority stay server-side.
   | "coding"
-  // Issue #1388 (ADR-0070) — Container engine status surface. A read-mostly status card: probes the
-  // host container engine on demand and, when available, exposes the server-frozen diagnostic task
-  // catalog + a governed run control. With no engine it shows the structured unavailable state and
-  // never blocks the rest of Keiko. No durable state of its own (capability is re-probed per mount).
-  | "containerStatus"
-  | "review"
   | "agents"
   | "integ"
   | "settings"
@@ -42,15 +32,9 @@ export type WindowType =
   // Issue #1696 — governed package-update window. Opened only from Settings/startup notification,
   // not from the rail or command palette.
   | "updates"
-  | "project"
   | "search"
-  | "plugins"
-  | "automations"
-  | "mobile"
   | "inspector"
   | "activity"
-  | "notifications"
-  | "resources"
   // Epic #189 Slice 3 — Local Knowledge connector picker window.
   | "connector"
   // Local Knowledge Connector hub. Singleton tool window: manages capsules inside the Workspace.
@@ -91,11 +75,7 @@ export type WindowType =
   // Epic #470, Issue #477 — Governed GitHub pull request command center. Turns a published branch into
   // a review-ready PR (synthesized editable metadata + readiness + recommendation) through the governed
   // PR gateway.
-  | "governedPullRequest"
-  // Epic #470, Issue #478 — Governed merge command center. Turns a review-ready PR into a merged base
-  // branch (eligible-strategy selector + readiness + final high-risk approval) through the governed
-  // merge gateway.
-  | "governedMerge";
+  | "governedPullRequest";
 
 export type WindowCfgRecord = Record<string, WindowCfgValue>;
 
@@ -146,8 +126,6 @@ export type WindowCfgByType = {
   readonly figmaView: FigmaSourceWindowCfg;
   readonly figmaJson: FigmaSourceWindowCfg;
   readonly figmaImage: FigmaSourceWindowCfg;
-  readonly terminal: ProjectRootWindowCfg & { readonly cwd?: string };
-  readonly runtime: ProjectRootWindowCfg;
   readonly coding: ProjectRootWindowCfg & {
     readonly runId?: string;
     readonly state?: string;
@@ -165,7 +143,6 @@ export type WindowCfgByType = {
     readonly gitChangeHeadRef?: string;
   };
   readonly governedPullRequest: ProjectRootWindowCfg & { readonly headBranchName?: string };
-  readonly governedMerge: ProjectRootWindowCfg & { readonly headBranchName?: string };
   readonly qiRun: WindowCfgRecord & { readonly runId?: string };
   readonly connector: WindowCfgRecord & {
     readonly selectedKind?: string;
@@ -285,8 +262,6 @@ export type WindowRender<T extends WindowType = WindowType> = (
   ctx: WindowRenderContext,
 ) => ReactNode;
 
-type WindowStatus = "placeholder";
-
 export interface WindowTypeDef {
   readonly titleKey: MessageKey;
   readonly icon: IconName;
@@ -306,16 +281,12 @@ export interface WindowTypeDef {
   readonly parallelLimited?: true;
   readonly config?: readonly ConfigField[];
   readonly ctaKey?: MessageKey;
-  /**
-   * KEIKO-0349: non-functional placeholder surface. Shell chrome (New Window palette, dock,
-   * window title) may surface this to disclose to the user that the surface is a preview instead
-   * of a working feature. Absence means "functional".
-   */
-  readonly status?: WindowStatus;
   readonly render: WindowRender;
 }
 
 export const CHAT_MINI_W = 430;
+// The window is a border box, so the content needs two more pixels in each axis.
+export const WINDOW_FRAME_BORDER_PX = 2;
 // The compact node a Knowledge Pod becomes when it is dragged onto the canvas (Workspace.tsx). The
 // connector window's "too small" threshold must sit below it: the node used to be created at this
 // size and immediately rendered "Zu klein für Knowledge Pod" (customer screenshots, 1.1.11-1.1.13).
@@ -338,7 +309,6 @@ interface PartialDef {
   readonly parallelLimited?: true;
   readonly config?: readonly ConfigField[];
   readonly ctaKey?: MessageKey;
-  readonly status?: WindowStatus;
 }
 
 // Render is deferred at module load — the real render functions are injected
@@ -437,69 +407,6 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
       },
     ],
   },
-  browser: {
-    titleKey: "window.type.browser.title",
-    icon: "browser",
-    descKey: "window.type.browser.desc",
-    w: 460,
-    h: 340,
-    config: [
-      // Audit C302 — "localhost:5173" was the Vite dev-server default of the design
-      // prototype; it prefilled the form and stuck in the header badge.
-      {
-        key: "url",
-        labelKey: "window.field.url",
-        type: "text",
-        def: "",
-        optional: true,
-        placeholderKey: "window.placeholder.url",
-      },
-    ],
-  },
-  terminal: {
-    titleKey: "window.type.terminal.title",
-    icon: "terminal",
-    accent: true,
-    descKey: "window.type.terminal.desc",
-    w: 460,
-    h: 250,
-    tiny: { w: 250, h: 140 },
-    config: [
-      // ADR-0018 — terminal is a permitted-command tool. The user picks the command per run; the
-      // window only needs a project path (acts as projectId) and an optional starting cwd.
-      { key: "projectPath", labelKey: "window.field.projectPath", type: "text" },
-      { key: "cwd", labelKey: "window.field.workingDirectory", type: "directory" },
-    ],
-  },
-  commands: {
-    titleKey: "window.type.commands.title",
-    icon: "terminal",
-    accent: true,
-    descKey: "window.type.commands.desc",
-    w: 460,
-    h: 280,
-    tiny: { w: 250, h: 140 },
-    config: [
-      // Issue #1387 — the command runner discovers test/build/run tasks from the project's package
-      // scripts. The window only needs a project path (acts as projectId); tasks are picked per run.
-      { key: "projectPath", labelKey: "window.field.projectPath", type: "text" },
-    ],
-  },
-  runtime: {
-    titleKey: "window.type.runtime.title",
-    icon: "cube",
-    accent: true,
-    descKey: "window.type.runtime.desc",
-    w: 500,
-    h: 390,
-    min: { w: 320, h: 260 },
-    tiny: { w: 260, h: 200 },
-    config: [
-      // Issue #1389 — this hub only carries the active project path and opens the specialized
-      // governed surfaces. It does not execute commands or Git operations itself.
-      { key: "projectPath", labelKey: "window.field.projectPath", type: "text", optional: true },
-    ],
-  },
   coding: {
     titleKey: "window.type.coding.title",
     icon: "codingWorkbench",
@@ -544,37 +451,6 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
         ],
         def: "empty",
         optional: true,
-      },
-    ],
-  },
-  containerStatus: {
-    titleKey: "window.type.containerStatus.title",
-    icon: "cube",
-    descKey: "window.type.containerStatus.desc",
-    w: 460,
-    h: 320,
-    min: { w: 300, h: 220 },
-    tiny: { w: 250, h: 160 },
-    config: [
-      // Issue #1388 — the status surface probes the host container engine on demand. An optional
-      // project path scopes the allowlisted diagnostic catalog; with no engine it degrades gracefully.
-      { key: "projectPath", labelKey: "window.field.projectPath", type: "text", optional: true },
-    ],
-  },
-  review: {
-    titleKey: "window.type.review.title",
-    icon: "review",
-    descKey: "window.type.review.desc",
-    w: 520,
-    h: 420,
-    config: [
-      {
-        key: "runId",
-        labelKey: "window.field.runId",
-        type: "text",
-        def: "",
-        optional: true,
-        placeholderKey: "window.placeholder.runId",
       },
     ],
   },
@@ -626,15 +502,6 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     tiny: { w: 320, h: 260 },
     singleton: true,
   },
-  project: {
-    titleKey: "window.type.project.title",
-    icon: "folder",
-    descKey: "window.type.project.desc",
-    w: 304,
-    h: 440,
-    tool: true,
-    singleton: true,
-  },
   search: {
     titleKey: "window.type.search.title",
     icon: "search",
@@ -643,37 +510,6 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     h: 500,
     tool: true,
     singleton: true,
-  },
-  plugins: {
-    titleKey: "window.type.plugins.title",
-    icon: "plugins",
-    descKey: "window.type.plugins.desc",
-    w: 320,
-    h: 470,
-    tool: true,
-    singleton: true,
-    status: "placeholder",
-  },
-  automations: {
-    titleKey: "window.type.automations.title",
-    icon: "automations",
-    descKey: "window.type.automations.desc",
-    w: 320,
-    h: 300,
-    tool: true,
-    singleton: true,
-    status: "placeholder",
-  },
-  mobile: {
-    // Audit C412 — title case like every other two-word title ("Figma Snapshot").
-    titleKey: "window.type.mobile.title",
-    icon: "mobile",
-    descKey: "window.type.mobile.desc",
-    w: 300,
-    h: 380,
-    tool: true,
-    singleton: true,
-    status: "placeholder",
   },
   inspector: {
     titleKey: "window.type.inspector.title",
@@ -692,28 +528,6 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     h: 460,
     tool: true,
     singleton: true,
-  },
-  notifications: {
-    titleKey: "window.type.notifications.title",
-    icon: "bell",
-    // Audit C412 — the desc only repeated the title; add information like the
-    // other palette descriptions ("Browse a folder", "Run commands").
-    descKey: "window.type.notifications.desc",
-    w: 300,
-    h: 360,
-    tool: true,
-    singleton: true,
-    status: "placeholder",
-  },
-  resources: {
-    titleKey: "window.type.resources.title",
-    icon: "cube",
-    descKey: "window.type.resources.desc",
-    w: 300,
-    h: 320,
-    tool: true,
-    singleton: true,
-    status: "placeholder",
   },
   // Epic #189 Slice 3 / Epic #1815 — compact Knowledge Pod picker window. The user selects
   // a ready capsule or capsule-set; the selection is stored in cfg for relationship binding.
@@ -878,7 +692,7 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     tiny: { w: 320, h: 220 },
   },
   // Epic #470, Issue #475 — Git flow. Branch → staging → commit, walked entirely
-  // through the governed mutation kernel. Reads the active project root from cfg (like terminal).
+  // through the governed mutation kernel. Reads the active project root from cfg.
   governedGit: {
     titleKey: "window.type.governedGit.title",
     icon: "git",
@@ -899,22 +713,6 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     icon: "git",
     accent: true,
     descKey: "window.type.governedPullRequest.desc",
-    w: 540,
-    h: 680,
-    min: { w: 380, h: 440 },
-    tiny: { w: 320, h: 260 },
-    config: [
-      { key: "projectPath", labelKey: "window.field.projectPath", type: "text" },
-      { key: "headBranchName", labelKey: "window.field.headBranch", type: "text" },
-    ],
-  },
-  // Epic #470, Issue #478 — Governed merge command center. Reads the active project root from cfg (like
-  // governedPullRequest) and the head branch under review carried from the Pull Request section.
-  governedMerge: {
-    titleKey: "window.type.governedMerge.title",
-    icon: "git",
-    accent: true,
-    descKey: "window.type.governedMerge.desc",
     w: 540,
     h: 680,
     min: { w: 380, h: 440 },
@@ -957,7 +755,7 @@ function buildDef(type: WindowType, partial: PartialDef): WindowTypeDef {
   };
   const base: Omit<
     WindowTypeDef,
-    "accent" | "tool" | "singleton" | "parallelLimited" | "config" | "ctaKey" | "status"
+    "accent" | "tool" | "singleton" | "parallelLimited" | "config" | "ctaKey"
   > = {
     titleKey: partial.titleKey,
     icon: partial.icon,
@@ -975,7 +773,6 @@ function buildDef(type: WindowType, partial: PartialDef): WindowTypeDef {
     parallelLimited?: true;
     config?: readonly ConfigField[];
     ctaKey?: MessageKey;
-    status?: WindowStatus;
   } = {};
   if (partial.accent === true) extra.accent = true;
   if (partial.tool === true) extra.tool = true;
@@ -983,7 +780,6 @@ function buildDef(type: WindowType, partial: PartialDef): WindowTypeDef {
   if (partial.parallelLimited === true) extra.parallelLimited = true;
   if (partial.config !== undefined) extra.config = partial.config;
   if (partial.ctaKey !== undefined) extra.ctaKey = partial.ctaKey;
-  if (partial.status !== undefined) extra.status = partial.status;
   return { ...base, ...extra };
 }
 
@@ -1068,19 +864,13 @@ export const TYPE_ORDER: readonly WindowType[] = [
   "figmaJson",
   "files",
   "editor",
-  "runtime",
   "governedGit",
   "governedPullRequest",
-  "governedMerge",
   "quality",
   "promptEnhancer",
   "relationships",
-  "automations",
-  "mobile",
   "inspector",
   "activity",
-  "notifications",
-  "resources",
   "settings",
   "workspaceTrust",
 ];

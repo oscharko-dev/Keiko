@@ -11,7 +11,9 @@ name: Test stability
 
 on:
   schedule:
-    - cron: "40 2 * * *"
+    # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
+    # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
+    - cron: "47 14 * * *"
   workflow_dispatch:
 
 permissions: {}

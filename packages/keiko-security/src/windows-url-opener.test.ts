@@ -67,11 +67,14 @@ describe("resolveWindowsUrlOpener", () => {
     const opener = resolveWindowsUrlOpener(URL, ENV);
     const program = programOf(opener.args);
     expect(WINDOWS_URL_OPENER_TIMEOUT_MS).toBe(5_000);
-    // PowerShell's first use of a module can take longer than the whole 5 s, so the one module the
-    // program needs is loaded before the marker that starts the limit.
-    expect(program[0]).toBe("Import-Module Microsoft.PowerShell.Management -ErrorAction Stop");
-    expect(program[2]).toContain(WINDOWS_PROGRAM_STARTED_MARKER);
-    expect(program[3]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)");
+    // PowerShell's own search for a module can take longer than the whole 5 s, so the program turns
+    // it off and loads the one module it needs by path, before the marker that starts the limit.
+    expect(program[0]).toBe("$PSModuleAutoLoadingPreference = 'None'");
+    expect(program[1]).toBe(
+      String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop`,
+    );
+    expect(program[3]).toContain(WINDOWS_PROGRAM_STARTED_MARKER);
+    expect(program[4]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)");
     expect(opener.timeoutMs).toBe(boundedPowerShellTimeoutMs(5_000));
     expect(opener.timeoutMs).toBeGreaterThan(20_000);
     // A page waits for the server's answer longer than the opener may take.

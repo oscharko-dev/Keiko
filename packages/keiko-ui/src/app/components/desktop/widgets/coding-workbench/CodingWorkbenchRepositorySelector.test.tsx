@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { ApiError } from "@/lib/api";
 import { notifyProjectRemoved } from "../../hooks/useChatSession";
+import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
 
 import {
   branchOptions,
@@ -43,6 +44,14 @@ function project(path: string, available = true): ProjectWithAvailability {
   };
 }
 
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 function branchList(names: readonly string[], current = names[0]): unknown {
   return {
     schemaVersion: "1",
@@ -58,10 +67,10 @@ function branchList(names: readonly string[], current = names[0]): unknown {
   };
 }
 
-function renderSelector(
+function selector(
   overrides: Partial<Parameters<typeof CodingWorkbenchRepositorySelector>[0]> = {},
-): ReturnType<typeof render> {
-  return render(
+): React.ReactElement {
+  return (
     <CodingWorkbenchRepositorySelector
       root="/repos/plain-folder"
       branch={null}
@@ -73,12 +82,96 @@ function renderSelector(
       onOpenGit={vi.fn()}
       placement="setup"
       {...overrides}
-    />,
+    />
   );
+}
+
+function renderSelector(
+  overrides: Partial<Parameters<typeof CodingWorkbenchRepositorySelector>[0]> = {},
+): ReturnType<typeof render> {
+  return render(selector(overrides));
 }
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+it("keeps Escape focus on the repository trigger across a short readiness lock", async () => {
+  const user = userEvent.setup();
+  selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+  listBranches.mockResolvedValue(branchList(["main"]));
+  const view = renderSelector();
+  const trigger = screen.getByRole("combobox", { name: "Choose coding repository" });
+  await user.click(trigger);
+  expect(screen.getByRole("listbox")).toBeVisible();
+  await user.keyboard("{Escape}");
+  view.rerender(selector({ busy: true }));
+  expect(trigger).toHaveAttribute("aria-busy", "true");
+  expect(trigger).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  view.rerender(selector());
+
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+it("keeps the empty repository menu operable during a catalog refresh", async () => {
+  const user = userEvent.setup();
+  const refresh = deferred<ProjectWithAvailability[]>();
+  selectableRepositories.mockResolvedValueOnce([]).mockReturnValueOnce(refresh.promise);
+  renderSelector({ root: null });
+  const trigger = screen.getByRole("combobox", { name: "Choose coding repository" });
+  await waitFor(() => expect(trigger).toHaveTextContent("Select a repository"));
+
+  await user.click(trigger);
+  expect(selectableRepositories).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("listbox")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(trigger).toHaveFocus();
+
+  await act(async () => refresh.resolve([]));
+});
+
+it.each(["Choose coding branch", "Work in"])(
+  "dismisses the %s menu and preserves focus during a binding change",
+  async (name) => {
+    const user = userEvent.setup();
+    selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+    listBranches.mockResolvedValue(branchList(["main", "dev"]));
+    const view = renderSelector();
+    const trigger = screen.getByRole("combobox", { name });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    await user.click(trigger);
+    expect(screen.getByRole("listbox")).toBeVisible();
+
+    view.rerender(selector({ busy: true }));
+    expect(trigger).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger).toHaveFocus();
+  },
+);
+
+it("closes a branch menu and retains focus while reloading the same repository", async () => {
+  const user = userEvent.setup();
+  const refresh = deferred<unknown>();
+  const root = "/repos/plain-folder";
+  selectableRepositories.mockResolvedValue([project(root)]);
+  listBranches
+    .mockResolvedValueOnce(branchList(["main", "dev"]))
+    .mockReturnValueOnce(refresh.promise);
+  renderSelector({ root });
+  const trigger = screen.getByRole("combobox", { name: "Choose coding branch" });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  await user.click(trigger);
+  expect(screen.getByRole("listbox")).toBeVisible();
+
+  act(() => notifyGitRepositoryStateInvalidated(root));
+  expect(trigger).toHaveAttribute("aria-busy", "true");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(trigger).toHaveFocus();
+
+  await act(async () => refresh.resolve(branchList(["main", "dev"])));
 });
 
 describe("branchOptions (#I)", () => {
@@ -322,9 +415,11 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     const onOpenGit = vi.fn();
     renderSelector({ root: null, onOpenGit });
 
-    expect(await screen.findByTestId("coding-workbench-no-project")).toHaveTextContent(
-      "No project chosen yet: choose a folder.",
-    );
+    const hint = await screen.findByTestId("coding-workbench-no-project");
+    expect(hint).toHaveTextContent("No project chosen yet: choose a folder.");
+    expect(hint).toHaveAttribute("data-tone", "hint");
+    expect(hint.tagName).toBe("OUTPUT");
+    expect(hint.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Choose folder" }));
     expect(onOpenGit).toHaveBeenCalledTimes(1);
@@ -374,7 +469,9 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     listBranches.mockResolvedValue(branchList(["main"]));
     renderSelector({ placement: "composer" });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("could not be loaded");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("could not be loaded");
+    expect(alert).toHaveAttribute("data-tone", "danger");
     const retryButton = screen.getByRole("button", { name: "Retry" });
 
     await user.click(retryButton);

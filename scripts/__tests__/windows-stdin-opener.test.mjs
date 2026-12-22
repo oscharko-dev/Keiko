@@ -22,7 +22,11 @@ it("runs the product's own statements, so neither copy calls .NET under script r
   const url = "http://127.0.0.1:1983/";
   const program = programOf(windowsStdinOpener(url).args);
   expect(program).not.toContain("::");
-  expect(programOf(resolveWindowsUrlOpener(url, ENV).args).endsWith(`}\n${program}`)).toBe(true);
+  // The product adds its time limit between loading the module and opening the URL, and nothing else.
+  const lines = programOf(resolveWindowsUrlOpener(url, ENV).args).split("\n");
+  const limit = lines.findIndex((line) => line.startsWith("if ($ExecutionContext"));
+  const own = [...lines.slice(0, limit), ...lines.slice(lines.indexOf("}") + 1)];
+  expect(program.split("\n")).toEqual(own);
 });
 
 it("ends a hung opener when the product does", () => {

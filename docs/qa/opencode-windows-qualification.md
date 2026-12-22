@@ -691,7 +691,8 @@ no unfinished implementation or its results were imported as this branch's quali
 
 ## CI and remaining capability gaps
 
-The existing `cross-platform-smoke` Windows leg invokes `npm run check:native:windows`.
+The Windows leg of `portable-secure-read` invokes `npm run check:native:windows` (until #4931 the
+Windows leg of `cross-platform-smoke` did).
 [`check-windows-native-quality.ps1`](../../scripts/check-windows-native-quality.ps1) now invokes
 [`test-protocol.mjs`](../../native/runtime-supervisor/test-protocol.mjs) with the exact helper it
 just compiled, and fails on a nonzero result. The harness runs cancellation and owner-control EOF
@@ -1542,7 +1543,7 @@ The boundary test (`node scripts/testing/test-windows-runtime-boundary.mjs`, als
 `npm run check:native:windows`) runs its confined probe under the production guard on the user's
 real key and expects `registry-user-environment` to be denied and the key's entries restored
 exactly. It changes the real key's access list for the probe's lifetime, so it waited for the
-Windows owner's consent; the `Cross-platform smoke (windows-latest)` CI job also runs it.
+Windows owner's consent; the `Portable secure-read smoke (windows-x64)` CI job also runs it.
 
 ### The boundary test on the real key (W1, 2026-11-07)
 

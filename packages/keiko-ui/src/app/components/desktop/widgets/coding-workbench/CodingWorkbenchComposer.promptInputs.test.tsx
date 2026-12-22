@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import { useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FilesSearchResponse } from "@/lib/types";
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
@@ -115,7 +116,9 @@ describe("Send now and Queue while a turn runs", () => {
     const send = screen.getByRole("button", { name: "Send now" });
     expect(send).toHaveAttribute("aria-disabled", "true");
     await user.click(send);
-    expect(screen.getByRole("alert")).toHaveTextContent("Write a message first.");
+    expect(
+      screen.getByText("Write a message first.").closest("output:not([role])"),
+    ).toHaveAttribute("data-tone", "hint");
     expect(taskActions.onDeliver).not.toHaveBeenCalled();
     expect(taskActions.onPause).not.toHaveBeenCalled();
   });
@@ -638,6 +641,35 @@ describe("the @ file picker for a new task", () => {
     expect(idle.onSend).not.toHaveBeenCalled();
   });
 
+  // Review of #4923: a summary request that stood in for the draft dropped the draft's picked files.
+  it("keeps the draft's picked files while a temporary request stands in for it", async () => {
+    respondWith("src/app.ts");
+    const idle = actions();
+    function Draft({ temporary }: { readonly temporary: boolean }): ReactElement {
+      const [draft, setDraft] = useState("");
+      return (
+        <TaskStartSection
+          {...props("idle", idle, { promptInputs: ENABLED, referenceRoot: ROOT })}
+          taskIntent={temporary ? "Run the check again" : draft}
+          temporaryDraft={temporary}
+          onTaskIntentChange={setDraft}
+        />
+      );
+    }
+    const { rerender } = render(<Draft temporary={false} />);
+    const user = await typeMention();
+    await screen.findByRole("list", { name: "Matching task files" });
+    await user.keyboard("{Enter}");
+
+    rerender(<Draft temporary />);
+    expect(screen.queryByRole("list", { name: "Referenced files" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(idle.onStart).toHaveBeenLastCalledWith("Run the check again");
+
+    rerender(<Draft temporary={false} />);
+    expect(screen.getByRole("list", { name: "Referenced files" })).toHaveTextContent("src/app.ts");
+  });
+
   it("starts with the historical single argument when nothing is referenced", async () => {
     const user = userEvent.setup();
     const idle = actions();
@@ -773,9 +805,9 @@ describe("the @ file picker for a new task", () => {
 // message continues its conversation, so the composer asks for a reply, not for a new task.
 describe("the composer's placeholder", () => {
   it.each([
-    [{}, "Ask Keiko to inspect, explain, implement, test, or repair something in this project…"],
-    [{ continuesConversation: true }, "Reply to Keiko, or ask for the next change…"],
-    [{ runId: "run-1" }, "Reply to Keiko, or ask for the next change…"],
+    [{}, "What should Keiko do here?"],
+    [{ continuesConversation: true }, "Reply or ask for a change…"],
+    [{ runId: "run-1" }, "Reply or ask for a change…"],
   ] as const)("with %o reads %s", (overrides, placeholder) => {
     render(<TaskStartSection {...props("idle", actions(), overrides)} />);
     expect(textbox()).toHaveAttribute("placeholder", placeholder);

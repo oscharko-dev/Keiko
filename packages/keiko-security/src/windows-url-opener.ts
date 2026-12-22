@@ -20,14 +20,15 @@ import {
   boundedConstrainedPowerShellProgram,
   boundedPowerShellTimeoutMs,
   encodePowerShellProgram,
+  windowsModuleImport,
 } from "./windows-powershell-program.js";
 import { resolveWindowsPowerShellExecutable } from "./windows-system-directory.js";
 
-// `Start-Process` lives in a module that PowerShell loads on first use. The first PowerShell a person
-// starts also prepares its module list ("Preparing modules for first use"), which took more than 5 s
-// on a native x64 host: the limit below then ended the program before it had opened anything. So the
-// module is loaded before the start marker, as part of the host coming up.
-const PREPARATION = "Import-Module Microsoft.PowerShell.Management -ErrorAction Stop";
+// `Start-Process` lives in a module that PowerShell used to search for on first use. That search took
+// longer than the limit below on a native x64 host, which ended the program before it had opened
+// anything (windows-powershell-program.ts, NO MODULE SEARCH). The module is loaded by its path, before
+// the start marker: it is part of the host coming up.
+const PREPARATION = windowsModuleImport("Microsoft.PowerShell.Management");
 
 /**
  * The limit on `Start-Process` itself, counted from the program's first statement. It applies in Full

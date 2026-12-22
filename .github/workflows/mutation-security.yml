@@ -2,7 +2,9 @@ name: Mutation security
 
 on:
   schedule:
-    - cron: "17 2 * * *"
+    # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
+    # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
+    - cron: "37 15 * * *"
   workflow_dispatch:
 
 concurrency:

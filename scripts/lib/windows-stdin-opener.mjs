@@ -5,10 +5,13 @@
 // `cmd /c start` percent-expands its argument and would corrupt a pairing fragment (#2478), and an
 // argument list is readable by every process of the user: the fixed program reads the URL from
 // standard input instead. It calls no method of a .NET type such as `[Console]`, because PowerShell
-// refuses those where application control enforces script rules.
+// refuses those where application control enforces script rules. Its one module is loaded by path,
+// because PowerShell's own search for it can take half a minute.
 import { Buffer } from "node:buffer";
 
 const PROGRAM = [
+  "$PSModuleAutoLoadingPreference = 'None'",
+  String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop`,
   "$keikoUrl = ''",
   "foreach ($line in $input) { $keikoUrl = $line; break }",
   "if ($keikoUrl -eq '') { exit 3 }",

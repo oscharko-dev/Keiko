@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "4eecce7fd3e0f77e838e618e2d4a9cb5823f70b014c19538dbcb12ebdddd3a9e",
+    "catalogDigest": "bef13a5b712e30f56829bbdf96b54097bad0a2540c99d8d559f59eefa59c6d4d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13226,6 +13226,16 @@
             "dataClass": "count",
             "required": true
           },
+          "taskCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "earlierPage": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "truncated": {
             "type": "boolean",
             "dataClass": "closed-enum",
@@ -13313,8 +13323,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:48",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:198"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:51",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:205"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -13534,8 +13544,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.export.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:35",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskExport.ts:100"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:37",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskExport.ts:102"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -13640,8 +13650,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.import.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:39",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskImport.ts:123"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:42",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskImport.ts:126"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57802,6 +57812,7 @@
             "values": [
               "none",
               "inspection-unavailable",
+              "untrusted-folder",
               "protect-failed",
               "unavailable",
               "replaced",
@@ -57822,8 +57833,8 @@
         "failureClasses": ["security-vault-key-resolution"],
         "proofIds": ["security.vault.custody.decision"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-vault-custody.ts:67",
-        "emitterSites": ["packages/keiko-security/src/windows-vault-custody.ts:268"]
+        "registrationSite": "packages/keiko-security/src/windows-vault-custody.ts:72",
+        "emitterSites": ["packages/keiko-security/src/windows-vault-custody.ts:280"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58393,8 +58404,8 @@
         "failureClasses": ["windows-local-volume"],
         "proofIds": ["security.windows-local-volume.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:32",
-        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:229"]
+        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:38",
+        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:414"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58420,11 +58431,17 @@
             "required": true,
             "maxLength": 64
           },
+          "causeKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
+          },
           "phase": {
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["input", "resolve", "inspect", "protect"]
+            "values": ["input", "resolve", "inspect", "folder", "protect"]
           }
         },
         "causal": "none",
@@ -58433,8 +58450,11 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.windows-owner-private.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:47",
-        "emitterSites": ["packages/keiko-security/src/windows-owner-private.ts:290"]
+        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:64",
+        "emitterSites": [
+          "packages/keiko-security/src/windows-owner-private.ts:269",
+          "packages/keiko-security/src/windows-owner-private.ts:383"
+        ]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58620,13 +58640,25 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["local-volume", "owner-private", "process-identity"]
+            "values": ["local-volume", "owner-private", "process-identity", "process-table"]
           },
           "outcome": {
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
             "values": ["completed", "host-start-timeout", "work-timeout", "unavailable"]
+          },
+          "languageMode": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["full", "constrained", "unknown"]
+          },
+          "failureKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
           }
         },
         "causal": "none",
@@ -58635,8 +58667,8 @@
         "failureClasses": ["windows-program-latency"],
         "proofIds": ["security.windows-program.run.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:157",
-        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:323"]
+        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:249",
+        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:544"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -60441,8 +60473,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:167",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1181"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:168",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1204"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -77946,7 +77978,12 @@
         "requiredProofOperations": ["security.windows-program.run"],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": ["security.windows-program.run"],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredEvidenceClasses": [
+          "closed-enum",
+          "completeness-state",
+          "error-kind",
+          "loss-state"
+        ],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -90653,6 +90690,12 @@
                   "required": false
                 },
                 {
+                  "name": "earlierPage",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "errorClass",
                   "type": "string",
                   "dataClass": "error-kind",
@@ -90710,6 +90753,12 @@
                   "name": "status",
                   "type": "string",
                   "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "taskCount",
+                  "type": "integer",
+                  "dataClass": "count",
                   "required": false
                 },
                 {
@@ -142279,6 +142328,12 @@
               "analyzerProjection": "failure-cluster",
               "safeContextFields": [
                 {
+                  "name": "causeKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
                   "name": "failureKind",
                   "type": "string",
                   "dataClass": "error-kind",
@@ -142335,6 +142390,18 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "failureKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
+                  "name": "languageMode",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -142347,7 +142414,7 @@
                   "required": true
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -145556,7 +145623,7 @@
     {
       "op": "security.vault.custody",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-vault-custody.ts:70",
+      "site": "packages/keiko-security/src/windows-vault-custody.ts:75",
       "package": "keiko-security"
     },
     {
@@ -145610,19 +145677,19 @@
     {
       "op": "security.windows-local-volume.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-local-volume.ts:35",
+      "site": "packages/keiko-security/src/windows-local-volume.ts:41",
       "package": "keiko-security"
     },
     {
       "op": "security.windows-owner-private.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-owner-private.ts:50",
+      "site": "packages/keiko-security/src/windows-owner-private.ts:67",
       "package": "keiko-security"
     },
     {
       "op": "security.windows-program.run",
       "category": "diagnostic",
-      "site": "packages/keiko-security/src/windows-powershell-program.ts:160",
+      "site": "packages/keiko-security/src/windows-powershell-program.ts:252",
       "package": "keiko-security"
     },
     {
@@ -147474,7 +147541,7 @@
     {
       "op": "coding-runtime.history",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:51",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:54",
       "package": "keiko-server"
     },
     {
@@ -147500,13 +147567,13 @@
     {
       "op": "coding-runtime.history.export",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:38",
+      "site": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:40",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.history.import",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:42",
+      "site": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:45",
       "package": "keiko-server"
     },
     {
@@ -151251,7 +151318,7 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:170",
+      "site": "packages/keiko-server/src/store/db.ts:171",
       "package": "keiko-server"
     },
     {

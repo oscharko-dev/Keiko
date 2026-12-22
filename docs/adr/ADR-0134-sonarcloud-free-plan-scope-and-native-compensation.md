@@ -132,10 +132,14 @@ executes hermetic launcher/keychain-boundary checks. On Windows, MSVC compiles a
 launcher with `/std:c17 /W4 /WX /analyze`; .NET builds the RFC3161 implementation with current
 built-in analyzers and warnings-as-errors before the existing hermetic fixtures run.
 
-These checks are part of the cross-platform smoke estate, which is a mandatory dependency of the
-required `ci` aggregate. Windows remains a full `cross-platform-smoke` matrix leg, so it runs the
-same typecheck, build, package preparation, UI build, install smoke, and optional-native install
-smoke as Linux and macOS before the Windows-native compensation steps. To avoid allocating a
+Both jobs that run these checks are mandatory dependencies of the required `ci` aggregate. The macOS
+checks run in the macOS leg of `cross-platform-smoke`. The Windows checks run in the Windows leg of
+`portable-secure-read` (amended 2026-12-22, #4931): that job installs the same pinned toolchain
+anyway, and in the `full` leg of the matrix they took 7.6 of its 21 minutes. They keep the condition
+of that leg. In return the macOS typecheck runs in the macos-arm64 leg of `portable-secure-read`.
+Windows remains a full part of the `cross-platform-smoke` matrix: typecheck, build and the
+Windows-only suites in the `full` leg, the UI build and the two install smokes in the legs that need
+it. To avoid allocating a
 Windows runner for changes that cannot affect that platform, the matrix omits only the Windows leg
 when the trusted change-scope classifier reports `windows-relevant=false`; pushes and manual
 dispatches still include Windows. A failed, cancelled, neutral, stale, or missing platform result

@@ -682,6 +682,61 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
+  # #4931: the Sonar findings of this pull request within minutes. The SonarCloud analysis in
+  # `coverage-sonar` needs the coverage shards, so its findings arrive after about 50 minutes; a run
+  # red only at that step was the most expensive kind of red. This job runs the local SonarJS
+  # analyzer over the changed files and reports findings on new lines. It is a signal and is not part
+  # of the required `ci` result: SonarCloud decides. It does not run the taint, GitHub Actions or
+  # PowerShell rules SonarCloud adds (docs/qa/local-sonar.md).
+  sonar-early:
+    name: Sonar early signal
+    needs: [change-scope, verified-tree]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A red signal must not turn the workflow run red: the integration run reuses only a successful
+    # pull-request run (ADR-0178), and SonarCloud, not this job, decides.
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Restore the npm download cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
+      - run: npm ci --ignore-scripts
+      # The analyzer resolves workspace imports through the built type declarations.
+      - run: npm run build:packages
+      - name: Report Sonar findings on new lines
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          sudo sysctl -w vm.max_map_count=262144
+          # Ends a hung analyzer inside the job's limit, so it reads as not measured below.
+          timeout 12m ./docker/gates/run-sonar.sh --base "$BASE_SHA" --new-lines 2>&1 | tee "$RUNNER_TEMP/local-sonar.log"
+          status=${PIPESTATUS[0]}
+          if grep -Eq '^local-sonar: (PASS|[0-9]+ finding)' "$RUNNER_TEMP/local-sonar.log"; then
+            exit "$status"
+          fi
+          echo "::warning title=Sonar early signal::Not measured, the analyzer did not finish. SonarCloud still decides."
+
   # A change to the SonarJS rule engine (its packages, the quality profile or the gate itself) can
   # turn untouched code into findings, so such a pull request is checked over every source file
   # (#4667). Behind the lint in Core quality it outlasted the bound of that job, so it runs
@@ -1556,8 +1611,9 @@ jobs:
           - platform_target: macos-x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
-    # A cold install of the pinned Windows toolchain gets its own 30 minutes.
-    timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 40 || 10 }}
+    # A cold install of the pinned Windows toolchain gets its own 30 minutes. The proofs that moved
+    # here bring their own time: native quality took 9 minutes at most, the macOS typecheck 6.
+    timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 60 || matrix.platform_target == 'macos-arm64' && 25 || 10 }}
     permissions:
       contents: read
     steps:
@@ -1585,6 +1641,24 @@ jobs:
         run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Compile and functionally qualify the real secure-read helper
         run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
+      # Two proofs moved here from the `full` legs of cross-platform-smoke (#4931). This job installs
+      # the same toolchain anyway and ended after 6 minutes on Windows and 1 on macos-arm64. In the
+      # `full` legs they were the longest steps: 7.6 of 21 minutes on Windows, 5.3 of 19 on macOS.
+      - name: Typecheck the complete package graph
+        if: matrix.platform_target == 'macos-arm64'
+        run: npm run typecheck
+      # Native quality keeps the condition of the Windows `full` leg it left: a change the trusted
+      # classifier calls not relevant for Windows, and an admitted hotfix, run without it.
+      - name: Build the packages the native quality gate loads
+        if: runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '["macos-latest"]'
+        run: npm run build:packages
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '["macos-latest"]'
+        with:
+          dotnet-version: "8.0.x"
+      - name: Verify productive native sources on Windows
+        if: runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '["macos-latest"]'
+        run: npm run check:native:windows
 
   # docs/qa/hotfix-lane.md: the lean proof of an admitted hotfix. It lints the changed files in
   # place of the Repository lint job and runs the tests related to them in place of the
@@ -2080,8 +2154,8 @@ jobs:
         os: ${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}
         # Windows runs its two installable-package smokes (about 14 min each) as their own legs
         # beside the full proof, so the slowest leg no longer runs them back to back (#4855). Every
-        # step runs exactly once per OS: the `full` leg owns everything except the smoke that an
-        # install leg owns on Windows. macOS keeps a single leg.
+        # step runs exactly once per OS: on Windows the install legs own the smokes and the `full`
+        # leg owns the rest. Two more proofs run in portable-secure-read (#4931).
         leg: [full, install, install-optional]
         # macOS keeps one leg. A hotfix (docs/qa/hotfix-lane.md) runs the macOS proof and the
         # Windows install smoke only; change scope names the excluded legs.
@@ -2114,9 +2188,10 @@ jobs:
         if: runner.os == 'macOS'
         run: npm run check:native:macos
       # macOS and Windows install their own optional native packages, so this typecheck is a
-      # different proof than Core quality's Linux one and stays (#4810).
+      # different proof than Core quality's Linux one and stays (#4810). The macOS one runs in the
+      # short macos-arm64 leg of portable-secure-read instead (#4931).
       - name: Typecheck the complete package graph
-        if: matrix.leg == 'full'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         run: npm run typecheck
       - name: Provision the approved USearch native runtime
         run: npm run provision:usearch
@@ -2145,6 +2220,8 @@ jobs:
       - name: Prepare packaged CLI
         run: npm run prepare:bin
       - name: Build UI (static export)
+        # Only the install smokes read the export, and on Windows they are legs of their own.
+        if: runner.os != 'Windows' || matrix.leg != 'full'
         run: npm run build:ui
       - name: Prepare trusted Corepack from the locked dependency tree
         shell: bash
@@ -2160,6 +2237,7 @@ jobs:
       - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)
         # The only step in the smoke flow that may reach the package-manager host. The child call
         # is already bounded inside the script; this bounds anything outside it.
+        if: runner.os != 'Windows' || matrix.leg != 'full'
         timeout-minutes: 10
         run: npm run provision:smoke
       - name: Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)
@@ -2176,10 +2254,6 @@ jobs:
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:optional
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        if: runner.os == 'Windows' && matrix.leg == 'full'
-        with:
-          dotnet-version: "8.0.x"
       - name: Verify the Windows portable handoff protocol fixture
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # KHP v3 uses Windows path semantics. Run the full plan suite on a genuine Windows host so
@@ -2208,6 +2282,18 @@ jobs:
         # its arguments, and Windows writes no `file:` handoff page that a managed browser may refuse.
         # The real host runs the production program with `Start-Process` echoed instead of started.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-url-opener.windows.real.test.ts
+      - name: Verify the Windows checks under PowerShell script rules
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        # ADR-0182 D8: application control with script rules takes the .NET methods from PowerShell.
+        # The real host answers both programs of each check, and the constrained one may never accept
+        # what the full one refuses; every other host skips the suite. The runner's own account is the
+        # built-in Administrator, which gets no ownership answer there, so the next step decides that.
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-constrained-language.windows.real.test.ts
+      - name: Verify the same Windows checks as a standard user
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        # As people use Keiko. The script creates the account, and every case must pass, none skipped.
+        shell: powershell
+        run: ./scripts/testing/run-windows-suite-as-standard-account.ps1 -Suite packages/keiko-security/src/windows-constrained-language.windows.real.test.ts
       - name: Verify Windows path and watch pins
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # Each of these pins proves a Windows-only form (letter case, host separators, a watched
@@ -2251,9 +2337,6 @@ jobs:
         if: runner.os == 'Windows' && matrix.leg == 'full'
         timeout-minutes: 30
         run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
-      - name: Verify productive native sources on Windows
-        if: runner.os == 'Windows' && matrix.leg == 'full'
-        run: npm run check:native:windows
       - name: Smoke the Windows setup bootstrap
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # #2992: build the real Keiko-owned native setup bootstrap and exercise fresh install,

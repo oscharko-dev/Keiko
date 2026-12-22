@@ -135,6 +135,20 @@ export function resolveStateDir(cwd: string, env: EnvSource, stateDirArg?: strin
   return isAbsolute(value) ? value : resolve(cwd, value);
 }
 
+// Keiko keeps no data on the drive whose top folder (`/`, `C:\`) it starts from: every folder there is
+// inside the start folder, and `.keiko` in the top folder itself is refused as well. The refusal names
+// the step that helps: with the default place any other folder does, but a folder the person named
+// (`chosen`) must not lie inside the new start folder either.
+function topFolderRefusal(cwd: string, chosen?: string): string | undefined {
+  const startFolder = resolve(cwd);
+  if (dirname(startFolder) !== startFolder) return undefined;
+  const step =
+    chosen === undefined
+      ? "another folder, for example your home folder"
+      : `a folder that does not contain ${chosen}`;
+  return `keiko: Keiko cannot keep its data on a drive when it is started from the top folder of that drive (${startFolder}). Change to ${step}, and run the command again.`;
+}
+
 // Home-contained variant of `resolveStateDir` (#KEIKO-0330). When the state dir comes
 // from an explicit `--state-dir` argument or `KEIKO_STATE_DIR`, its resolved realpath
 // MUST live under the user's homedir or equal the default `<cwd>/.keiko`. Native restarts
@@ -165,7 +179,8 @@ export function resolveContainedStateDir(
     if (e instanceof LauncherError && e.code === "PATH_ESCAPE") {
       throw new LauncherError(
         "STATE_DIR_ESCAPE",
-        `keiko: ${selected.source} resolves outside ${workspaceBound ? "the selected working directory" : "the user's home directory"}; refusing to proceed.`,
+        (workspaceBound ? topFolderRefusal(cwd) : undefined) ??
+          `keiko: ${selected.source} resolves outside ${workspaceBound ? "the selected working directory" : "the user's home directory"}; refusing to proceed.`,
       );
     }
     throw e;
@@ -262,7 +277,8 @@ export function assertStateDirOutsideStartFolder(
   }
   throw new LauncherError(
     "STATE_DIR_IN_START_FOLDER",
-    `keiko: ${label} lies inside the folder Keiko starts from, where Keiko keeps no data. Choose a folder outside it, or its ${DEFAULT_STATE_DIR_NAME} folder; refusing to proceed.`,
+    topFolderRefusal(cwd, label) ??
+      `keiko: ${label} lies inside the folder Keiko starts from, where Keiko keeps no data. Choose a folder outside it, or its ${DEFAULT_STATE_DIR_NAME} folder; refusing to proceed.`,
   );
 }
 

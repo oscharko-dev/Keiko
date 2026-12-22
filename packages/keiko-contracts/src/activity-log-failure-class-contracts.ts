@@ -12460,7 +12460,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: ["security.windows-program.run"],
     requiredReplayProofIds: [],
     requiredResourceOperations: ["security.windows-program.run"],
-    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "error-kind", "loss-state"],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
   },

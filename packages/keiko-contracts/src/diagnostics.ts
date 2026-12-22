@@ -2433,11 +2433,11 @@ export function isClientDiagnosticAnswerSpeech(
 // After a reload the Coding Workbench rebuilds a settled run's conversation from Coding History and
 // shows the newest part of it in the timeline, within the safe-activity contract's own bounds. What
 // the feed cannot carry stays in the transcript above it, so the only text shown nowhere is a
-// message cut to the per-message bound and what Coding History itself never listed — and those two
+// message cut to the per-message bound and what Coding History itself could not read — and those two
 // alone make the page say the activity is truncated. Counts only — never a message, a path or a
 // run name — so the log tells where every message of the run went and whether the page said so.
 
-/** Bounds the message and turn counts: Coding History lists at most 200 messages per task. */
+/** Bounds the message and turn counts: Coding History reads a task page by page, 200 rows a page. */
 export const CLIENT_CODING_RUN_RESTORE_COUNT_MAX = 100_000;
 /**
  * Bounds the sizes: the feed's bytes, and the transcript's characters — 200 messages of 65,536
@@ -3212,7 +3212,8 @@ export function isServerInstanceId(value: unknown): value is string {
  *   protected   the directory was not private and Keiko made it private; the key was not readable.
  *   exposed     a key file was readable by another account before Keiko protected it: stored
  *               secrets, such as a Jira token, should be replaced.
- *   unattested  Windows could not be asked; nothing is known. Never the same as `attested`.
+ *   unattested  Keiko could not confirm it: Windows could not be asked or gave no usable answer, or
+ *               a folder above the key file may be changed by another account or is a link. Never the same as `attested`.
  */
 export const CREDENTIAL_CUSTODY_STATES = [
   "attested",

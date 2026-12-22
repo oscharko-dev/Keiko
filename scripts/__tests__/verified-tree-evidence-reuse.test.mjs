@@ -1,3 +1,4 @@
+// quick-check: guard
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -589,9 +590,12 @@ describe("the aggregator still fails closed", () => {
       { platform_target: "macos-arm64", runner: "macos-26" },
       { platform_target: "macos-x64", runner: "macos-15-intel" },
     ]);
-    expect(job.steps.at(-1).run).toBe(
-      "node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}",
+    const qualify = job.steps.filter(
+      (step) =>
+        step.run === "node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}",
     );
+    expect(qualify).toHaveLength(1);
+    expect(qualify[0].if).toBeUndefined();
     expect(jobs.ci.needs).toContain("portable-secure-read");
     expect(jobs.ci.steps[0].env.PORTABLE_SECURE_READ_RESULT).toBe(
       "${{ needs.portable-secure-read.result }}",

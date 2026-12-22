@@ -170,9 +170,11 @@ and `policy-forbidden` disposition. Confirmation and branch cleanup still check 
 a potentially dispatched write. A refusal at either step preserves the observed write disposition.
 The terminal activity log carries the body-free outcome for each governed merge.
 
-### D7 — A new sibling card GovernedMergeCard.tsx, not an extension of GovernedGitFlowCard or GovernedPullRequestCard
+### D7 — Git opens the governed merge card
 
-`GovernedMergeCard.tsx` is a new sibling card under a new `"governedMerge"` window kind. Rationale mirrors ADR-0086 D7: card scope/size (the merge surface — strategy selector, readiness/blocker panel, final high-risk approval affordance, rejection/recovery display — is independent of the PR metadata editor), lifecycle independence (merge is downstream of review-ready), and test separability. It is launched from the PR card's review-ready state. `globals.css` is **not** modified (ADR-0051 gate); all styling uses inline CSS custom properties.
+`GovernedMergeCard.tsx` is the Merge pane opened by the Git window's **Merge…** action. It owns
+strategy selection, readiness and blockers, final high-risk approval, and recovery. The Git window
+supplies the selected repository context. #4876 retires the standalone `governedMerge` window type.
 
 ### D8 — AC5 test strategy: fake-adapter unit/integration tests gate CI; Playwright e2e covers preview and blocked states
 
@@ -190,7 +192,6 @@ Contract tests prove the pure readiness/strategy/rejection derivations. keiko-to
 ### Negative
 
 - A current, authorized GitHub connection and workspace repository binding are required. The readiness and confirmation reads add bounded GitHub requests to each merge attempt.
-- A new `"governedMerge"` window kind adds two registry entries (descriptor meta + renderer), the same overhead as the PR window.
 
 ### Neutral
 

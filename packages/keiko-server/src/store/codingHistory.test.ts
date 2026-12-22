@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +25,62 @@ function codingHistory(): NonNullable<UiStore["codingHistory"]> {
   if (history === undefined) throw new Error("Coding History store missing");
   return history;
 }
+
+describe("Coding History of a long task", () => {
+  const OPERATOR = "a".repeat(64);
+  const importOf = (count: number): string =>
+    codingHistory().importTask({
+      projectPath: root,
+      title: "Long task",
+      modelId: "coding",
+      workspaceId: "ws_long",
+      taskId: "task_long",
+      branch: "keiko/task/long",
+      operatorDigest: OPERATOR,
+      messages: Array.from({ length: count }, (_, index) => ({
+        role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+        content: `message ${String(index)}`,
+        timestamp: 1_000 + index,
+        ...(index === 0 ? { taskType: "keiko-continuation" as const } : {}),
+      })),
+    }).id;
+
+  afterEach(() => vi.restoreAllMocks());
+
+  // Every imported message set its own statements and savepoints up again, so a file of many short
+  // messages held the server for a minute.
+  it("imports with statements that do not grow with the number of messages", () => {
+    importOf(1);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    const setUp = (count: number): number => {
+      prepare.mockClear();
+      exec.mockClear();
+      importOf(count);
+      return prepare.mock.calls.length + exec.mock.calls.length;
+    };
+    expect(setUp(60)).toBe(setUp(6));
+  });
+
+  it("reads a task's bindings once for a walk over all its pages", () => {
+    const id = importOf(450);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    const read = codingHistory().detailReader(id, OPERATOR);
+    const pages = [read()];
+    for (let before = pages[0]?.before; before !== undefined; before = pages.at(-1)?.before)
+      pages.push(read(before));
+    const contents = [...pages].reverse().flatMap((page) => page?.messages ?? []);
+    expect(contents.map(({ content }) => content)).toEqual(
+      Array.from({ length: 450 }, (_, index) => `message ${String(index)}`),
+    );
+    expect(contents[0]?.taskType).toBe("keiko-continuation");
+    const bindingReads = prepare.mock.calls.filter(([sql]) =>
+      sql.includes("SELECT b.message_id, b.run_id, b.source_id"),
+    );
+    expect(bindingReads).toHaveLength(1);
+    expect(codingHistory().detailReader(id, "b".repeat(64))()).toBeUndefined();
+  });
+});
 
 describe("Coding History on the existing conversation store", () => {
   it.each(["", "   "])(
@@ -125,6 +182,121 @@ describe("Coding History on the existing conversation store", () => {
     });
   });
 
+  it("can still list an active task after 200 newer tasks have been completed", () => {
+    const history = codingHistory();
+    const input = {
+      projectPath: root,
+      title: "Keep working",
+      modelId: "test-model",
+      workspaceId: "ws_parser",
+      taskId: "task_parser",
+      branch: "keiko/task/parser",
+      operatorDigest: "a".repeat(64),
+    };
+    const active = history.create(input);
+    for (let index = 0; index < 200; index += 1) {
+      const task = history.create({ ...input, title: `Finished ${String(index)}` });
+      history.update(task.id, { status: "completed" });
+    }
+    expect(history.list(input.operatorDigest).filter(({ status }) => status === "active")).toEqual([
+      active,
+    ]);
+  });
+
+  it("pages saved messages in insertion order at the same timestamp and rejects unowned cursors", () => {
+    store.close();
+    store = createInMemoryUiStore({ now: () => 1000 });
+    store.createProject(root);
+    const history = codingHistory();
+    const input = {
+      projectPath: root,
+      title: "Long task",
+      modelId: "test-model",
+      workspaceId: "ws_parser",
+      taskId: "task_parser",
+      branch: "keiko/task/parser",
+      operatorDigest: "a".repeat(64),
+    };
+    const task = history.create(input);
+    history.bindRun(task.id, "run-long");
+    for (let index = 0; index < 205; index += 1) {
+      history.append(task.id, "run-long", `m-${String(index)}`, "user", `note ${String(index)}`);
+    }
+
+    const latest = history.detail(task.id, input.operatorDigest);
+    if (latest?.before === undefined) throw new Error("Missing cursor for the earlier page.");
+    const { before } = latest;
+    expect(before).toBe(latest.messages[0]?.id);
+    const older = history.detail(task.id, input.operatorDigest, before);
+    if (older === undefined) throw new Error("Missing earlier page.");
+    expect(older.truncated).toBe(false);
+    expect(older.before).toBeUndefined();
+    expect([...older.messages, ...latest.messages].map(({ content }) => content)).toEqual(
+      Array.from({ length: 205 }, (_, index) => `note ${String(index)}`),
+    );
+    const other = history.create({ ...input, title: "Separate task" });
+    expect(history.detail(other.id, input.operatorDigest, before)).toBeUndefined();
+    expect(history.detail(task.id, "b".repeat(64), before)).toBeUndefined();
+  });
+
+  it("offers no earlier page when the conversation fills exactly one", () => {
+    const history = codingHistory();
+    const operatorDigest = "a".repeat(64);
+    const task = history.create({
+      projectPath: root,
+      title: "One page",
+      modelId: "test-model",
+      workspaceId: "ws_parser",
+      taskId: "task_parser",
+      branch: "keiko/task/parser",
+      operatorDigest,
+    });
+    history.bindRun(task.id, "run-page");
+    for (let index = 0; index < 200; index += 1) {
+      history.append(task.id, "run-page", `m-${String(index)}`, "user", `note ${String(index)}`);
+    }
+    const whole = history.detail(task.id, operatorDigest);
+    expect(whole).toMatchObject({ truncated: false });
+    expect(whole?.messages).toHaveLength(200);
+    expect(whole?.before).toBeUndefined();
+
+    history.append(task.id, "run-page", "m-200", "user", "note 200");
+    const next = history.detail(task.id, operatorDigest);
+    expect(next?.truncated).toBe(true);
+    expect(next?.before).toBe(next?.messages[0]?.id);
+  });
+
+  it("keeps a native message whole when its chunks straddle the history page limit", () => {
+    const history = codingHistory();
+    const task = history.create({
+      projectPath: root,
+      title: "Long request",
+      modelId: "test-model",
+      workspaceId: "ws_parser",
+      taskId: "task_parser",
+      branch: "keiko/task/parser",
+      operatorDigest: "a".repeat(64),
+    });
+    const head = "x".repeat(CODING_HISTORY_MESSAGE_MAX_CHARS);
+    history.bindRun(task.id, "run-with-chunks");
+    history.append(task.id, "run-with-chunks", "user-text", "user", head);
+    history.append(
+      task.id,
+      "run-with-chunks",
+      codingHistoryChunkSourceId("user-text", head.length),
+      "user",
+      "tail",
+    );
+    for (let index = 0; index < 199; index += 1) {
+      history.append(task.id, "run-with-chunks", `answer-${String(index)}`, "assistant", "Done");
+    }
+
+    const page = history.detail(task.id, "a".repeat(64));
+    expect(page?.messages[0]?.content).toBe(head + "tail");
+    expect(page?.messages).toHaveLength(200);
+    expect(page?.truncated).toBe(false);
+  });
+
   it("retains messages across completion and reopening without duplicating captured output", () => {
     const history = codingHistory();
     const task = history.create({
@@ -204,7 +376,10 @@ describe("Coding History on the existing conversation store", () => {
       detail?.messages.filter(({ content }) => content === "Fix the failing test"),
     ).toHaveLength(1);
     expect(
-      history.messagesBeforeRun(task.id, "run-second").map(({ role, content }) => [role, content]),
+      [...history.messagesBeforeRun(task.id, "run-second")]
+        .reverse()
+        .flatMap(({ messages }) => messages)
+        .map(({ role, content }) => [role, content]),
     ).toEqual([
       ["user", "Fix the failing test"],
       ["assistant", "Fixed."],
@@ -335,7 +510,10 @@ describe("Coding History on the existing conversation store", () => {
       history.detail(task.id, "a".repeat(64))?.messages.map(({ role, content }) => [role, content]),
     ).toEqual(expected);
     expect(
-      history.messagesBeforeRun(task.id, "run-next").map(({ role, content }) => [role, content]),
+      [...history.messagesBeforeRun(task.id, "run-next")]
+        .reverse()
+        .flatMap(({ messages }) => messages)
+        .map(({ role, content }) => [role, content]),
     ).toEqual(expected);
   });
 

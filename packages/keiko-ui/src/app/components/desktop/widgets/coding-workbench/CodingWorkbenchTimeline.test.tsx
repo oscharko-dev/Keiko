@@ -1419,6 +1419,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(rows[0]).toHaveTextContent("2 calls");
     expect(rows[2]).toHaveTextContent("Coding run failed");
     expect(rows[2]).toHaveAttribute("data-event-tone", "attention");
+    expect(rows[2]).toHaveAttribute("data-severity", "error");
     expect(rows[2]).not.toHaveTextContent("Seq.");
     expect(rows[2]).not.toHaveTextContent("runtime-failed");
   });
@@ -3777,11 +3778,13 @@ describe("Timeline — verification gap on a failed run", () => {
   }
 
   it.each(Object.entries(GAP_SENTENCES))(
-    "names the gap %s under the ordinary failed-run title, with no check button",
+    "names the gap %s under its settlement title",
     (gap, sentence) => {
       const { container } = renderGap(gap as keyof typeof GAP_SENTENCES);
       expect(container).toHaveTextContent(sentence);
-      expect(container).toHaveTextContent(/Coding run failed/u);
+      expect(container).toHaveTextContent(
+        gap === "check-not-started" ? /Done, not fully verified/u : /Coding run failed/u,
+      );
       expect(container).not.toHaveTextContent(/Changes not checked/u);
       expect(container).not.toHaveTextContent(/internal error/iu);
       expect(screen.queryByRole("button", { name: "Run the check now" })).toBeNull();

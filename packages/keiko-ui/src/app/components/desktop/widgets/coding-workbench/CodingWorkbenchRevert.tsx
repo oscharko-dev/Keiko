@@ -25,6 +25,8 @@ import styles from "./CodingWorkbenchRevert.module.css";
 export interface CodingWorkbenchRevertBarProps {
   /** Counts of the newest turn or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
+  /** The observed run revision and worktree refresh this confirmation describes. */
+  readonly scope?: string | undefined;
   /** A runtime mutation is in flight: the control waits instead of racing it. */
   readonly busy: boolean;
   /**
@@ -132,27 +134,37 @@ interface RevertConfirmationState {
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
 }
 
-// A confirmation belongs to the action it was opened for: when the server flips between undo and
-// restore, it is dropped rather than confirming something else. Closing returns focus to the
-// control once nothing is in flight, so a keyboard user is never left on a removed element.
+// The confirmation describes one observed undo target, even when a new turn offers the same verb.
 function useRevertConfirmation(
   action: CodingWorkbenchRuntimeRevertAction,
+  scope: string | undefined,
+  targetReady: boolean,
   busy: boolean,
 ): RevertConfirmationState {
-  const [confirming, setConfirming] = useState<CodingWorkbenchRuntimeRevertAction | null>(null);
+  const [confirming, setConfirming] = useState<{
+    readonly action: CodingWorkbenchRuntimeRevertAction;
+    readonly scope: string | undefined;
+  } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-  const open = confirming === action ? confirming : null;
+  const returnFocus = useRef<"no" | "always" | "if-lost">("no");
+  const open =
+    targetReady && confirming?.action === action && confirming.scope === scope ? action : null;
   useEffect(() => {
-    if (!returnFocus.current || open !== null || busy) return;
-    returnFocus.current = false;
-    triggerRef.current?.focus();
-  }, [open, busy]);
+    if (confirming !== null && open === null) {
+      // Nobody asked for this: focus returns only when it went down with the confirmation.
+      returnFocus.current = "if-lost";
+      setConfirming(null);
+    }
+    if (returnFocus.current === "no" || open !== null || busy || !targetReady) return;
+    const wanted = returnFocus.current === "always" || document.activeElement === document.body;
+    returnFocus.current = "no";
+    if (wanted) triggerRef.current?.focus();
+  }, [confirming, open, busy, targetReady]);
   return {
     open,
-    ask: (): void => setConfirming(action),
+    ask: (): void => setConfirming({ action, scope }),
     close: (): void => {
-      returnFocus.current = true;
+      returnFocus.current = "always";
       setConfirming(null);
     },
     triggerRef,
@@ -192,13 +204,14 @@ export function CodingWorkbenchRevertBar({
 
 function RevertRow({
   revert,
+  scope,
   busy,
   applying = busy,
   onRevert,
 }: Omit<CodingWorkbenchRevertBarProps, "sendRefused">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const action: CodingWorkbenchRuntimeRevertAction = revert?.staged === true ? "restore" : "undo";
-  const confirmation = useRevertConfirmation(action, busy);
+  const confirmation = useRevertConfirmation(action, scope, revert !== null, busy);
   const { open } = confirmation;
   if (revert === null || !isRevertRowShown(revert, applying || open !== null)) return null;
   return (
@@ -207,15 +220,12 @@ function RevertRow({
         {applying ? t("codingWorkbench.revert.busy") : summaryText(revert, t)}
       </output>
       {open === null ? (
-        <button
-          ref={confirmation.triggerRef}
-          className={windowStyles.button}
-          type="button"
-          disabled={busy || !hasRevertTarget(revert)}
-          onClick={confirmation.ask}
-        >
-          {t(TRIGGER_KEYS[action])}
-        </button>
+        <RevertTrigger
+          action={action}
+          blocked={busy || !hasRevertTarget(revert)}
+          confirmation={confirmation}
+          t={t}
+        />
       ) : (
         <RevertConfirmation
           action={open}
@@ -229,6 +239,31 @@ function RevertRow({
         />
       )}
     </section>
+  );
+}
+
+/** Not natively disabled: a short refresh would drop the focus a person has here. */
+function RevertTrigger({
+  action,
+  blocked,
+  confirmation,
+  t,
+}: {
+  readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly blocked: boolean;
+  readonly confirmation: RevertConfirmationState;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <button
+      ref={confirmation.triggerRef}
+      className={windowStyles.button}
+      type="button"
+      aria-disabled={blocked}
+      onClick={blocked ? undefined : confirmation.ask}
+    >
+      {t(TRIGGER_KEYS[action])}
+    </button>
   );
 }
 

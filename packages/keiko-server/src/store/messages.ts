@@ -396,17 +396,49 @@ export function listMessages(db: DatabaseSync, chatId: string): readonly ChatMes
   );
 }
 
+function requireMessageLimit(limit: number): void {
+  if (!Number.isInteger(limit) || limit <= 0) {
+    throw invalidRequest("limit must be a positive integer.");
+  }
+}
+
 export function listMessagesLimited(
   db: DatabaseSync,
   chatId: string,
   limit: number,
 ): readonly ChatMessage[] {
-  if (!Number.isInteger(limit) || limit <= 0) {
-    throw invalidRequest("limit must be a positive integer.");
-  }
+  requireMessageLimit(limit);
   return (db.prepare(SQL_LIST_LIMITED).all(chatId, limit) as unknown as MessageRow[]).map((row) =>
     rowToMessage(db, row),
   );
+}
+
+/** The newest rows before an optional message in this conversation, in chronological order. */
+export function listRecentMessageRows(
+  db: DatabaseSync,
+  chatId: string,
+  limit: number,
+  beforeMessageId: string | undefined,
+): readonly ChatMessage[] | undefined {
+  if (beforeMessageId === undefined) {
+    return listMessagesLimited(db, chatId, limit);
+  }
+  requireMessageLimit(limit);
+  const anchor = db
+    .prepare("SELECT timestamp, rowid FROM chat_messages WHERE id = ? AND chat_id = ?")
+    .get(beforeMessageId, chatId);
+  if (typeof anchor?.timestamp !== "number" || typeof anchor.rowid !== "number") return undefined;
+  const rows = db
+    .prepare(SQL_LIST_GATEWAY_PAGE_BEFORE)
+    .all(
+      chatId,
+      anchor.timestamp,
+      anchor.timestamp,
+      anchor.rowid,
+      limit,
+    ) as unknown as MessageRow[];
+  rows.reverse();
+  return rows.map((row) => rowToMessage(db, row));
 }
 
 export function listMessagesPrefixLimited(
@@ -414,9 +446,7 @@ export function listMessagesPrefixLimited(
   chatId: string,
   limit: number,
 ): readonly ChatMessage[] {
-  if (!Number.isInteger(limit) || limit <= 0) {
-    throw invalidRequest("limit must be a positive integer.");
-  }
+  requireMessageLimit(limit);
   return (db.prepare(SQL_LIST_PREFIX_LIMITED).all(chatId, limit) as unknown as MessageRow[]).map(
     (row) => rowToMessage(db, row),
   );
@@ -827,24 +857,29 @@ export function recoverInterruptedClientTurns(db: DatabaseSync): void {
   ).run();
 }
 
-export function insertMessage(
-  db: DatabaseSync,
+type MessageRedactors = Required<
+  Pick<UiStoreFactoryOptions, "redactString" | "redactContentString">
+>;
+
+type InsertMessage = (
   id: string,
   msg: NewChatMessage,
-  redactors: Required<Pick<UiStoreFactoryOptions, "redactString" | "redactContentString">>,
   clientTurnId?: string,
   clientTurnState?: "pending",
   clientTurnContentDigest?: string,
-): ChatMessage {
-  validateMessage(msg);
-  const chatExists = db.prepare(SQL_CHAT_EXISTS).get(msg.chatId) !== undefined;
-  if (!chatExists) throw notFound("Chat");
-  const shortResult = processShortResult(msg.shortResult, redactors.redactString);
-  const groundedAnswer = processGroundedAnswer(msg.groundedAnswer, redactors.redactContentString);
-  const groundedPreviewCitations = null;
-  const row = db
-    .prepare(SQL_INSERT)
-    .get(
+) => ChatMessage;
+
+/** Inserts messages one after another with statements prepared once, for a batch of any length. */
+export function messageInserter(db: DatabaseSync, redactors: MessageRedactors): InsertMessage {
+  const chatExists = db.prepare(SQL_CHAT_EXISTS);
+  const insert = db.prepare(SQL_INSERT);
+  return (id, msg, clientTurnId, clientTurnState, clientTurnContentDigest) => {
+    validateMessage(msg);
+    if (chatExists.get(msg.chatId) === undefined) throw notFound("Chat");
+    const shortResult = processShortResult(msg.shortResult, redactors.redactString);
+    const groundedAnswer = processGroundedAnswer(msg.groundedAnswer, redactors.redactContentString);
+    const groundedPreviewCitations = null;
+    const row = insert.get(
       id,
       msg.chatId,
       msg.role,
@@ -862,7 +897,26 @@ export function insertMessage(
       clientTurnContentDigest ?? null,
       encodeStoredDocumentContext(msg.documentContext, msg.role, redactors.redactContentString),
     ) as unknown as MessageRow;
-  return rowToMessage(db, row);
+    return rowToMessage(db, row);
+  };
+}
+
+export function insertMessage(
+  db: DatabaseSync,
+  id: string,
+  msg: NewChatMessage,
+  redactors: MessageRedactors,
+  clientTurnId?: string,
+  clientTurnState?: "pending",
+  clientTurnContentDigest?: string,
+): ChatMessage {
+  return messageInserter(db, redactors)(
+    id,
+    msg,
+    clientTurnId,
+    clientTurnState,
+    clientTurnContentDigest,
+  );
 }
 
 export function attachGroundedAnswer(

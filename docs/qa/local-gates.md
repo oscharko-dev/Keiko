@@ -1,50 +1,25 @@
 # Local gate environment
 
-A committed container that reproduces the Linux gate environment, so the checks that most often
-turn required CI red can be run before pushing instead of discovered a full CI cycle later.
-
-Available to every contributor and every agent working in this repository — same image, same
-versions, no local setup beyond Docker.
-
-## Why this exists
-
-The Next development child bounds its optional npm framework-version metadata request to five
-seconds and retains Next's existing `unknown` fallback. A stalled diagnostic lookup therefore
-settles before compiler startup. The product BFF's release transport keeps its own verification and
-deadlines. The end-to-end server-readiness budget remains 120 seconds.
-
-Over the twelve most recent failing CI runs the causes were:
-
-| Cause                    | Runs | Reproducible locally  |
-| ------------------------ | ---: | --------------------- |
-| SonarCloud findings      |    5 | partially (see below) |
-| D12 performance evidence |    4 | yes — see below       |
-| Dependency audits        |    4 | yes                   |
-| Release smoke E2E        |    2 | yes                   |
-| Coverage quality gates   |    2 | yes                   |
-| UI typecheck             |    1 | yes                   |
-
-A full required-CI cycle costs roughly 123 weighted runner-minutes. Finding a lint error, a
-typecheck break or a smoke regression there rather than here wastes a cycle per attempt.
+A committed Linux container with the pinned toolchain for work by hand: an interactive shell, one test
+file, and the wall-clock pins no hosted run judges. It is Debian, not the Ubuntu of GitHub's runners. To run the pull request's CI before a push, use
+`npm run ci:local` ([`local-ci.md`](local-ci.md)).
 
 ## Usage
 
 ```bash
-npm run gates:local          # cheap deterministic gates + the local-only #3347 micro-benchmark
-npm run gates:local:tests    # + unit and UI suites with coverage
-npm run gates:local:e2e      # + release smoke E2E (downloads chromium on first run)
-npm run gates:local:full     # + build, static export, package surface
-npm run gates:local:shell    # interactive session in the same environment
+npm run gates:local:shell          # interactive session in the container
+npm run gates:local:performance    # the wall-clock pins described below, on an idle machine
 ```
+
+The shell starts without dependencies on a new machine: run `npm ci --ignore-scripts` in it once. The
+performance command does that itself.
 
 The container runs as the image's non-root `node` user. If you used an earlier build, its named
 volumes are root-owned and `npm ci` inside will fail with `Permission denied`; recreate them once
 with `docker compose -f docker/gates/docker-compose.yml down -v`.
 
-The first run builds the image and installs the workspaces into a named volume; later runs reuse
-both. `node_modules` deliberately lives in that volume rather than a bind mount: a macOS host tree
-and a Linux container cannot share one install without swapping platform-native binaries under each
-other.
+`node_modules` deliberately lives in a named volume rather than a bind mount: a macOS host tree and a
+Linux container cannot share one install without swapping platform-native binaries under each other.
 
 ## Repairing drift in one command
 
@@ -81,8 +56,8 @@ docker compose -f docker/gates/docker-compose.yml build gates
 docker compose -f docker/gates/docker-compose.yml run --rm gates npm ci --ignore-scripts
 ```
 
-Both gate runners check the exact Node/npm pair before installation or verification and fail on a
-stale image. A narrow Linux test selection installs and builds first when its volumes are empty:
+`run-vitest.sh` and `npm run gates:local:performance` check the exact Node/npm pair first and fail on a stale
+image. A narrow Linux test selection installs and builds first when its volumes are empty:
 
 ```bash
 docker compose -f docker/gates/docker-compose.yml run --rm gates \
@@ -104,8 +79,8 @@ and `KEIKO_VITEST_MAX_WORKERS` (an integer from 1 to 16; anything else is ignore
 `2` to reproduce CI when a full local run shows a starvation flake. This container sets `CI=true`
 itself, which alone would pin it to two, so local gate jobs run with four workers by default (the
 compose file passes the host's `KEIKO_VITEST_MAX_WORKERS` through and defaults it to 4), and
-`KEIKO_VITEST_MAX_WORKERS=2 npm run gates:local` reproduces CI's count exactly when a starvation flake
-is suspected. Real CI on GitHub does not use this compose file and is unchanged.
+`KEIKO_VITEST_MAX_WORKERS=2` reproduces CI's count exactly when a starvation flake is suspected.
+`npm run ci:local` always uses CI's two workers. Real CI on GitHub does not use this compose file and is unchanged.
 
 ## The sandbox inside this container
 
@@ -138,9 +113,8 @@ mocking modules inside the server graph.
 ## Git worktrees
 
 A linked worktree's `.git` is a file pointing at the parent checkout, which is outside the mount, so
-git inside the container cannot resolve it. The suite detects this, says so, and skips only the
-gates that read the git index; everything else runs normally. Run those few from a normal clone, or
-add the parent checkout as a second mount.
+git inside the container cannot resolve it. Run what reads the git index from a normal clone, or add
+the parent checkout as a second mount. `npm run ci:local` works from a worktree.
 
 ## What is authoritative here — and what is not
 
@@ -150,8 +124,8 @@ shipped graph, unit and UI suites, the release smoke E2E, builds and the package
 behave identically to CI because they depend on the source tree, not on the machine.
 
 The **coverage ratchet** is deterministic too, but it is not in the list above, because it is
-evaluated exactly once against all three suites' summaries at once (ADR-0158 D2) and this container
-deliberately does not run the twenty-minute package suite. Run it where its inputs exist:
+evaluated exactly once against all three suites' summaries at once (ADR-0158 D2), and no command of this
+container runs those suites. Run it where its inputs exist:
 `npm run test:coverage:quality` measures all three suites and then judges them in one pass. What
 each ruler answers is in [`coverage-truth-model.md`](coverage-truth-model.md).
 
@@ -187,15 +161,14 @@ run for authoritative measurement evidence.
 The relocated #3347 S8786 algorithm pin and the line-9000 public-handler scenario keep their
 wall-clock verdicts out of required shared Vitest runs (ADR-0139 D1). The full handler case still
 runs there: exact fitted source content, admitted path, logging and content-read work ceilings
-remain unconditional, with the production source-currentness guards unchanged. The local gate
-container's `fast` suite (and therefore its `tests`, `e2e`, and `full` supersets) runs both focused
-pins sequentially and fails if either child fails. This is the
+remain unconditional, with the production source-currentness guards unchanged.
+`npm run gates:local:performance` runs both focused pins sequentially and fails if either child fails. This is the
 version-pinned local Linux developer-machine pre-flight path; it standardizes Linux userland but
 neither controls host CPU contention nor supplies reference-hardware evidence. It is not wired into
 `npm test` or a hosted required workflow as a wall-clock verdict.
 
-On an idle machine, run the container-owned check with `npm run gates:local`. To repeat only this
-focused pair from an already controlled environment, use:
+On an idle machine, run the container-owned check with `npm run gates:local:performance`. From an
+already controlled environment, use:
 
 ```bash
 npm run check:grounded-workspace-pattern-performance

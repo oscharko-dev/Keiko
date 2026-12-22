@@ -17,6 +17,11 @@
   box-shadow: var(--popover-shadow);
 }
 
+.cmpActionsMenuList[data-side="start"] {
+  right: auto;
+  left: 0;
+}
+
 .cmpActionsMenuItem {
   min-height: 30px;
   padding: 0 10px;
