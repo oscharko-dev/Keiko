@@ -443,6 +443,12 @@ generic "verification is not complete" request at the end of a run. Three facts 
   what the person can do, in place of the error report. The "Changes not checked" title and the
   "Run the check now" button (de: "Prüfung nachholen") no longer exist (owner decision 2026-11-28);
   an older stored `no-check-run` row renders the same ordinary failed run with its sentence.
+- A successful turn can include a request for checks that the environment refused. When the
+  run's event stream contains verifier summaries, the Workbench reports completion together
+  with each verifier's latest result in the status line and run information. Run details use
+  the same verdict. A denial with no executed checks reads "Not run". An interrupted check
+  without a verdict reads "Incomplete". These summaries describe check attempts. Only server
+  settlement decides whether the latest change has been verified.
 
 A turn Keiko dispatches itself (the one verification continuation above and the delivery
 continuation) is never shown as the person's own message. Its runtime message carries the closed

@@ -106,6 +106,114 @@ const RUNNING = runState(snapshot("running"), [
   status(1, "running", STARTED),
 ]);
 
+describe("settled verification in the live announcement", () => {
+  const denied = {
+    verifierId: "test",
+    status: "failed",
+    passedCount: 0,
+    failedCount: 1,
+    deniedCount: 1,
+    notRunCount: 1,
+    skippedCount: 0,
+    durationMs: 120,
+  } as const;
+  const result = {
+    schemaVersion: "1",
+    cursor: "run-1:2",
+    sequence: 2,
+    occurredAt: NOW,
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 3,
+    eventKind: "verification-summarized",
+    verificationSummary: denied,
+  } as const satisfies CodingWorkbenchRuntimeSseEvent;
+
+  afterEach(() => {
+    window.localStorage.removeItem(I18N_STORAGE_KEY);
+  });
+
+  it.each([
+    ["en", "Run finished. Tests: Not run"],
+    ["de", "Lauf beendet. Tests: Nicht gelaufen"],
+  ] as const)("names a blocked check beside the finished run in %s", async (locale, expected) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const state = runState(snapshot("succeeded"), [result, status(3, "succeeded", NOW)]);
+    const { container } = render(
+      <I18nProvider>
+        <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />
+      </I18nProvider>,
+    );
+    const line = screen.getByTestId("coding-runtime-announcement");
+    expect(line).toHaveTextContent(expected);
+    expect(line).not.toHaveTextContent(/Succeeded|Erfolgreich/u);
+    expect(line).toHaveAttribute("aria-live", "polite");
+    expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
+  });
+
+  it("keeps the latest result per check in this run and clears it on a new start", () => {
+    const events: CodingWorkbenchRuntimeSseEvent[] = [
+      result,
+      {
+        ...result,
+        sequence: 3,
+        cursor: "run-1:3",
+        verificationSummary: { ...denied, verifierId: "lint" },
+      },
+      {
+        ...result,
+        sequence: 4,
+        cursor: "run-1:4",
+        verificationSummary: {
+          verifierId: "test",
+          status: "passed",
+          failedCount: 0,
+          passedCount: 1,
+          skippedCount: 0,
+          durationMs: 40,
+        },
+      },
+      { ...result, sequence: 5, runId: "other", cursor: "other:5" },
+    ];
+    const state = runState(snapshot("succeeded"), events);
+    const view = render(
+      <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />,
+    );
+    const line = screen.getByTestId("coding-runtime-announcement");
+    expect(line).toHaveTextContent("Tests: Passed");
+    expect(line).toHaveTextContent("Lint: Not run");
+    expect(line).not.toHaveTextContent("Tests: Not run");
+    const mutation = { status: "pending", kind: "start", requestId: "next", error: null } as const;
+    view.rerender(
+      <CodingWorkbenchRunStatus
+        state={{ ...state, mutation }}
+        researchGrant={null}
+        phase={null}
+        starting
+      />,
+    );
+    expect(line).not.toHaveTextContent(/Tests|Lint/u);
+  });
+
+  it.each([
+    [0, 0, "Failed"],
+    [0, 1, "Incomplete"],
+    [1, 1, "Not run"],
+  ])(
+    "separates denials (%i) from other unfinished checks (%i)",
+    (deniedCount, notRunCount, label) => {
+      const verificationSummary = { ...denied, deniedCount, notRunCount };
+      const state = runState(snapshot("succeeded"), [{ ...result, verificationSummary }]);
+      render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
+      expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(
+        `Tests: ${label}`,
+      );
+    },
+  );
+});
+
 describe("CodingWorkbenchRunStatus", () => {
   beforeEach(() => {
     vi.useFakeTimers();

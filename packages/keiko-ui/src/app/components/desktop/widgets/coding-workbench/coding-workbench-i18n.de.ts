@@ -1546,6 +1546,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.awaiting-approval": "Genehmigung erforderlich",
   "codingWorkbench.runState.stopping": "Wird angehalten",
   "codingWorkbench.runState.succeeded": "Erfolgreich",
+  "codingWorkbench.runStatus.finished": "Lauf beendet",
   "codingWorkbench.runState.failed": "Fehlgeschlagen",
   "codingWorkbench.runState.cancelled": "Angehalten",
   "codingWorkbench.runState.taken-over": "Übernommen",
@@ -1749,6 +1750,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.verification.status.failed": "Fehlgeschlagen",
   "codingWorkbench.verification.status.partial": "Teilweise",
   "codingWorkbench.verification.status.notRun": "Nicht gelaufen",
+  "codingWorkbench.verification.status.incomplete": "Unvollständig",
   "codingWorkbench.verification.checks":
     "Prüfungen: {passed} bestanden, {failed} nicht erfolgreich, {skipped} übersprungen",
   "codingWorkbench.verification.checksWithBlocked":

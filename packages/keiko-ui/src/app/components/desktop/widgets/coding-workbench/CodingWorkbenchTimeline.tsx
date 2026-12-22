@@ -62,7 +62,14 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
-import { eventDetail, eventOffersErrorReport, eventTitle } from "./codingWorkbenchLabels";
+import {
+  eventDetail,
+  eventOffersErrorReport,
+  eventTitle,
+  shownVerificationStatus,
+  verificationResultLabel,
+  type VerificationSummary,
+} from "./codingWorkbenchLabels";
 import {
   formatRunDuration,
   modelGatewayRetrying,
@@ -3219,24 +3226,6 @@ function timelineEventDetail(
   return `${cause} ${progress}`;
 }
 
-type VerificationSummary = NonNullable<
-  Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
->;
-
-// The canonical failed count includes denials. Only an explicit denied subset can distinguish
-// those blocked steps from executed failures; historical summaries retain their original facts.
-function shownVerificationStatus(
-  summary: VerificationSummary,
-): VerificationSummary["status"] | "notRun" {
-  if (summary.status === "passed") return "passed";
-  const deniedCount = summary.deniedCount ?? 0;
-  if (summary.failedCount === deniedCount) {
-    if (summary.passedCount === 0) return "notRun";
-    if (deniedCount > 0) return "partial";
-  }
-  return summary.status;
-}
-
 function verificationCheckCounts(
   summary: VerificationSummary,
   number: Intl.NumberFormat,
@@ -3284,12 +3273,7 @@ function VerificationDetail({
   if (summary === undefined) return null;
   return (
     <div className={`${styles.timelineDetail} ${styles.cmpVerificationFacts}`}>
-      <p>
-        {t("codingWorkbench.verification.result", {
-          verifier: t(`codingWorkbench.verification.verifier.${summary.verifierId}`),
-          status: t(`codingWorkbench.verification.status.${shownVerificationStatus(summary)}`),
-        })}
-      </p>
+      <p>{verificationResultLabel(summary, t)}</p>
       <p>{verificationCheckCounts(summary, number, t)}</p>
       <p>
         {t("codingWorkbench.verification.duration", {

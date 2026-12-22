@@ -110,6 +110,54 @@ function runStateLabel(
   return t(`codingWorkbench.runState.${state}`);
 }
 
+export type VerificationSummary = NonNullable<
+  Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
+>;
+
+// The canonical failed count also includes blocked and interrupted steps. Older summaries
+// do not identify all of these subsets. Only an explicit denial proves a step never started.
+export function shownVerificationStatus(
+  summary: VerificationSummary,
+): VerificationSummary["status"] | "notRun" | "incomplete" {
+  if (summary.status === "passed") return "passed";
+  const denied = summary.deniedCount ?? 0;
+  const unfinished = summary.notRunCount ?? denied;
+  if (summary.failedCount !== unfinished) return summary.status;
+  if (summary.passedCount > 0) return unfinished > 0 ? "partial" : summary.status;
+  return unfinished > denied ? "incomplete" : "notRun";
+}
+
+export function verificationResultLabel(
+  summary: VerificationSummary,
+  t: CodingWorkbenchTranslate,
+): string {
+  return t("codingWorkbench.verification.result", {
+    verifier: t(`codingWorkbench.verification.verifier.${summary.verifierId}`),
+    status: t(`codingWorkbench.verification.status.${shownVerificationStatus(summary)}`),
+  });
+}
+
+// A completed turn can include a check that never ran. Use the same latest-per-verifier
+// rule as Run details. Never infer a check from the model's words or a different run.
+function settledCheckLabel(
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  const run = state.run.value;
+  if (run?.state !== "succeeded" || !run.runId) return undefined;
+  const latest = new Map<string, VerificationSummary>();
+  for (const event of state.events) {
+    if (event.runId !== run.runId || event.kind !== "runtime-event") continue;
+    const summary = event.verificationSummary;
+    if (summary) latest.set(summary.verifierId, summary);
+  }
+  if (latest.size === 0) return undefined;
+  return joinedAnnouncements([
+    t("codingWorkbench.runStatus.finished"),
+    ...Array.from(latest.values(), (summary) => verificationResultLabel(summary, t)),
+  ]);
+}
+
 /**
  * The information panel's run state (#4667): the verdict the status line gives. A Workbench that
  * cannot start reads "Not ready to start" there too, and a run status still being read is said to
@@ -122,7 +170,7 @@ export function runStateFact(
   if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
   const name = state.run.value?.state ?? "idle";
   if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
-  return runStateLabel(name, t);
+  return settledCheckLabel(state, t) ?? runStateLabel(name, t);
 }
 
 // What the person is waiting for when the run's own state does not say it yet. A start waits for
@@ -175,7 +223,7 @@ function runAnnouncement(
   }
   // #3907 (owner: less is more): the run's state is the status; its internal revision counter told
   // the human nothing they could act on.
-  return runStateLabel(snapshot.state, t);
+  return settledCheckLabel(state, t) ?? runStateLabel(snapshot.state, t);
 }
 
 function setupKey(status: CodingWorkbenchResourceStatus): CodingWorkbenchMessageKey | undefined {
