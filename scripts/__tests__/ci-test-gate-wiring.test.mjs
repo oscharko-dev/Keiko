@@ -790,6 +790,23 @@ describe("CI test/gate wiring guard", () => {
 });
 
 describe("native host regression coverage", () => {
+  // The runner works as the built-in Administrator, for which the ownership cases are skipped (ADR-0182 D8).
+  it("runs the Windows script-rule suite as the runner's account and as a standard one", () => {
+    const suite = "packages/keiko-security/src/windows-constrained-language.windows.real.test.ts";
+    const runs = parse(ci)
+      .jobs["cross-platform-smoke"].steps.filter((step) => String(step.run).includes(suite))
+      .map(({ name: _name, ...step }) => step);
+    // Whole steps, so nothing such as `continue-on-error` can be added unseen.
+    expect(runs).toEqual([
+      { if: WINDOWS_FULL_LEG, run: `node node_modules/vitest/vitest.mjs run ${suite}` },
+      {
+        if: WINDOWS_FULL_LEG,
+        shell: "powershell",
+        run: `./scripts/testing/run-windows-suite-as-standard-account.ps1 -Suite ${suite}`,
+      },
+    ]);
+  });
+
   it("runs the environment-sensitive suites in the existing cross-platform matrix", () => {
     const start = ci.indexOf("\n  cross-platform-smoke:");
     const end = ci.indexOf("\n  firefox-smoke:", start);
