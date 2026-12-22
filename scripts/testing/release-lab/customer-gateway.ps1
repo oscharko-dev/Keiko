@@ -11,6 +11,10 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
+if ($Archive) {
+    $Version = (& "$env:SystemRoot\System32\tar.exe" -xOf $Archive package/package.json | Out-String | ConvertFrom-Json).version
+    if (!$Version) { throw 'The staged archive names no version' }
+}
 $ProgressPreference = 'SilentlyContinue'
 $nexusVersion = '3.99.2-01'
 $nexusSha256 = '6df7a215e626ad234fc67a5ca44a59c4b2d47bcf9f1bf8a706da10ae456bd33d'
@@ -21,6 +25,7 @@ $ruleName = 'KeikoGatewayLab without internet'
 $labRoot = Join-Path $env:ProgramData "KeikoGatewayLab-$($env:GITHUB_RUN_ID)"
 $programs = Join-Path $env:ProgramFiles "KeikoGatewayLab-$($env:GITHUB_RUN_ID)"
 $server = Join-Path $env:RUNNER_TEMP 'nexus'
+$firewallLog = "$env:SystemRoot\System32\LogFiles\Firewall\pfirewall.log"
 
 function Assert-Exit([string]$What) { if ($LASTEXITCODE -ne 0) { throw "$What ended with $LASTEXITCODE" } }
 
@@ -92,9 +97,14 @@ try {
     Write-Host '== before the account is cut off, both public registries have to answer'
     if (!(Invoke-Customer 'network' 3)) { throw 'The open network could not be asked' }
     if ((Get-Content (Join-Path $labRoot 'results\network.log') -Raw) -match 'unreachable') { throw 'A public registry did not answer before the rule' }
+    # A rule counts only while the firewall is on; its log shows who tried the internet all the same.
+    Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Allow -LogBlocked True -LogAllowed False -LogFileName $firewallLog
     New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Action Block -LocalUser "D:(A;;CC;;;$sid)" | Out-Null
     Write-Host '== only the gateway is left'
-    if (!(Invoke-Customer 'gateway' 35)) { throw 'The artifact gateway case found a defect' }
+    $passed = Invoke-Customer 'gateway' 35
+    $blocked = @(Select-String -LiteralPath $firewallLog -Pattern ' DROP TCP .* SEND' -ErrorAction SilentlyContinue)
+    Write-Host "outgoing connections the firewall refused: $($blocked.Count)"
+    if (!$passed) { throw 'The artifact gateway case found a defect' }
 } finally {
     Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
     Remove-StandardAccount $userName

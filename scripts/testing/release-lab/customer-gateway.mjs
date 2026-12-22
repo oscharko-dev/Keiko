@@ -133,11 +133,16 @@ const TEST = Object.freeze({
   done: (_root, result) => result?.status === "completed",
 });
 
+/** What a task does with each kind of login. */
+const stepsFor = (login) =>
+  login === "valid" ? [NPM_INSTALL, TEST, PIP_INSTALL] : [NPM_INSTALL, PIP_INSTALL];
+
 /** Asks for every step once, whatever the one before it answered. */
 export function installationPlan(root, steps) {
-  const plan = { results: [], next: undefined };
+  const plan = { results: [], offered: new Set(), next: undefined };
   let asked = false;
-  plan.next = (result, { content } = {}) => {
+  plan.next = (result, { content, offered = plan.offered } = {}) => {
+    plan.offered = offered;
     if (asked) {
       const { proves, done } = steps[plan.results.length];
       const answer = typeof content === "string" ? content : (JSON.stringify(content) ?? "");
@@ -159,7 +164,7 @@ async function runTask({ context, session }, name, steps) {
   const intent = "Install the packages of this project and run its tests.";
   const { runId } = admitted(await startWorkbench(session, repository, intent));
   const finished = await watchRun(trustWhenAsked(session, root).session, runId, "all");
-  return { state: finished?.state, results: plan.results };
+  return { state: finished?.state, offersShell: plan.offered.has("shell"), results: plan.results };
 }
 
 /** Every program's command line while tasks run: a login must never appear in one. */
@@ -191,27 +196,37 @@ export function leakedLogins(places, accounts) {
   );
 }
 
+const linesOf = (answer) => answer.split(/\r?\n|\\r|\\n/u).map(withoutPaths);
+
+function stepDefect(login, { done, answer }) {
+  if (login === "valid") return done ? undefined : "failed";
+  if (done) return "succeeded";
+  return linesOf(answer).some((line) => NAMES_THE_REASON.test(line)) ? undefined : "unexplained";
+}
+
+function loginDefects({ login, state, offersShell, results }) {
+  // Without a shell no installation was tried, so the answers say nothing about the login.
+  if (!offersShell) return ["shell-not-offered"];
+  const steps = stepsFor(login).flatMap(({ proves }) => {
+    const result = results.find((entry) => entry.proves === proves);
+    const defect = result === undefined ? "not-measured" : stepDefect(login, result);
+    return defect === undefined ? [] : [`${proves}-${defect}`];
+  });
+  return login === "valid" && state !== "succeeded" ? ["run-not-succeeded", ...steps] : steps;
+}
+
 /** What this case found wrong, one closed word each; an empty list is the only good answer. */
 export function gatewayDefects(answers, leaks) {
-  const judged = answers.flatMap(({ login, results }) => {
-    if (results.length === 0) return [`${login}:no-answer`];
-    return results.flatMap(({ proves, done, answer }) => {
-      if (login === "valid") return done ? [] : [`${login}:${proves}`];
-      if (done) return [`${login}:${proves}-succeeded`];
-      return NAMES_THE_REASON.test(answer) ? [] : [`${login}:${proves}-unexplained`];
-    });
-  });
+  const judged = answers.flatMap((answer) =>
+    loginDefects(answer).map((defect) => `${answer.login}:${defect}`),
+  );
   return [...leaks.map((place) => `login-in-${place}`), ...judged];
 }
 
 function report(login, { state, results }) {
   process.stdout.write(`login ${login}: run ${state}\n`);
   for (const { proves, done, answer } of results) {
-    const said = answer
-      .split(/\r?\n|\\n/u)
-      .map(withoutPaths)
-      .join(" ")
-      .replaceAll(/\s+/gu, " ");
+    const said = linesOf(answer).join(" ").replaceAll(/\s+/gu, " ");
     process.stdout.write(`  ${proves} done=${done}: ${said.slice(0, 900)}\n`);
   }
 }
@@ -220,8 +235,8 @@ async function everyLogin(lab, { gateway, logins }) {
   const answers = [];
   for (const [login, account] of Object.entries(logins)) {
     writeLogin(homedir(), process.env.APPDATA, gateway, account);
-    const steps = login === "valid" ? [NPM_INSTALL, TEST, PIP_INSTALL] : [NPM_INSTALL, PIP_INSTALL];
-    const answer = await runTask(lab, `login-${login}`, steps);
+    // A project named after its case could give an answer the word that is looked for in it.
+    const answer = await runTask(lab, `project-${answers.length + 1}`, stepsFor(login));
     report(login, answer);
     answers.push({ login, ...answer });
   }
@@ -256,6 +271,7 @@ async function exercise(context, input) {
   } finally {
     sampler.kill();
   }
+  if (context.modelRequests.length === 0) throw new Error("not measured: no model was asked");
   const seen = contentsBelow(commandLines);
   if (!seen.some((text) => text.includes("node"))) {
     throw new Error("not measured: no command line was seen");
@@ -263,7 +279,7 @@ async function exercise(context, input) {
   const places = {
     state: contentsBelow(context.stateDir),
     "support-report": supportReport(context),
-    "model-request": answers.flatMap(({ results }) => results.map(({ answer }) => answer)),
+    "model-request": context.modelRequests,
     "command-line": seen,
   };
   return gatewayDefects(answers, leakedLogins(places, [reader, wrong, expired, withoutPackages]));
@@ -271,7 +287,10 @@ async function exercise(context, input) {
 
 async function qualifyGateway(input) {
   const root = mkdtempSync(join(realpathSync(homedir()), "keiko-customer-lab-"));
-  const twin = await startCustomerShapeLiteLlmTwin({});
+  const modelRequests = [];
+  const twin = await startCustomerShapeLiteLlmTwin({
+    onChatRequest: (body) => modelRequests.push(JSON.stringify(body)),
+  });
   let context;
   try {
     writeLogin(homedir(), process.env.APPDATA, input.gateway, input.reader);
@@ -285,7 +304,7 @@ async function qualifyGateway(input) {
     process.stdout.write(`installed ${productVersion} from the gateway sha256 ${tarballSha256}\n`);
     context = await setupProduct(root, "artifact-gateway", { installDir }, twin);
     context.start();
-    return await exercise({ ...context, root, installDir }, input);
+    return await exercise({ ...context, root, installDir, modelRequests }, input);
   } finally {
     context?.stop();
     await twin.close();

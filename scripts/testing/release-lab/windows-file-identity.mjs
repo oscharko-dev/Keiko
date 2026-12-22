@@ -53,7 +53,8 @@ function compared(before, path) {
 /** Another program that has the file open with the given sharing until its input ends. */
 async function holdOpen(file, sharing) {
   if (sharing === undefined) return { release: async () => undefined };
-  const script = `$f = [IO.File]::Open('${file}', 'Open', 'Read', '${sharing}'); 'held'; [void][Console]::In.ReadLine(); $f.Dispose()`;
+  // Without 'Stop' a refused open would still print the word below.
+  const script = `$ErrorActionPreference = 'Stop'; $f = [IO.File]::Open('${file}', 'Open', 'Read', '${sharing}'); 'held'; [void][Console]::In.ReadLine(); $f.Dispose()`;
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,

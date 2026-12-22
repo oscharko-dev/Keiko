@@ -218,13 +218,16 @@ describe("customer coding task", () => {
     expect(codingTaskVerdict(results, root)).toBe("edit-changed-despite-refusal");
   });
 
-  it("names an original that Keiko left behind after an accepted edit", () => {
-    const { results } = drive((call, count) => {
-      if (count === 3) writeFileSync(join(root, "src", ".keiko-remove.0.tmp"), "old\n");
-      return applyCall(call, realTests);
-    });
-    expect(codingTaskVerdict(results, root)).toBe("edit-original-left-behind");
-  });
+  it.each([".keiko-remove.0.tmp", ".sum.js.keiko-write.7.0.tmp"])(
+    "names the working file %s that Keiko left behind after an accepted edit",
+    (name) => {
+      const { results } = drive((call, count) => {
+        if (count === 3) writeFileSync(join(root, "src", name), "old\n");
+        return applyCall(call, realTests);
+      });
+      expect(codingTaskVerdict(results, root)).toBe("edit-file-left-behind");
+    },
+  );
 
   it("follows the shell advice for the tests after a refused edit as well", () => {
     const plan = codingTaskPlan(root);

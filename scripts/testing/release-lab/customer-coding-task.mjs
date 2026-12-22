@@ -378,10 +378,11 @@ function resultCode(result) {
   return closedCode(result?.reasonCode ?? evidence.find((entry) => entry?.code)?.code);
 }
 
-const RETAINED_ORIGINAL = /(?:^|[\\/])\.keiko-[^\\/]*\.tmp$/u;
+// Its own working files next to an edited one: the original set aside, and the new text not yet named.
+const LEFT_BEHIND = /(?:^|[\\/])\.(?:[^\\/]+\.)?keiko-[^\\/]*\.tmp$/u;
 
-function holdsRetainedOriginal(root) {
-  return readdirSync(root, { recursive: true }).some((entry) => RETAINED_ORIGINAL.test(entry));
+function holdsWorkingFile(root) {
+  return readdirSync(root, { recursive: true }).some((entry) => LEFT_BEHIND.test(entry));
 }
 
 /**
@@ -390,7 +391,7 @@ function holdsRetainedOriginal(root) {
  */
 function diskState({ left, refusal }, right, root) {
   if (left === undefined) return undefined;
-  if (holdsRetainedOriginal(root)) return "original-left-behind";
+  if (holdsWorkingFile(root)) return "file-left-behind";
   if (refusal !== undefined) return left(root) ? undefined : "unexpected";
   if (left(root) === right) return undefined;
   return right ? "not-on-disk" : "changed-despite-refusal";
@@ -431,7 +432,7 @@ const REFUSAL_VERDICTS = Object.freeze({
 export function codingTaskVerdict(results, root) {
   const refused = results.find(({ usable }) => !usable);
   if (refused !== undefined) {
-    const wrong = refused.status === "completed" || refused.disk !== undefined;
+    const wrong = refused.status === "completed" || refused.disk === "unexpected";
     if (wrong && refused.proves.startsWith("refuse-")) return "wrong-edit-accepted";
     // Whatever the answer said: the project is not in the state it named.
     if (refused.disk !== undefined) return `edit-${refused.disk}`;

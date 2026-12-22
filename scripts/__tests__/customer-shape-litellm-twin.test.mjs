@@ -56,7 +56,8 @@ describe("customer-shape LiteLLM twin", () => {
   });
 
   it("requires the configured custom authentication header for chat", async () => {
-    const twin = await startCustomerShapeLiteLlmTwin();
+    const seen = [];
+    const twin = await startCustomerShapeLiteLlmTwin({ onChatRequest: (body) => seen.push(body) });
     try {
       const url = `${twin.baseUrl}/chat/completions`;
       const body = JSON.stringify({ model: "gemma-4-31b-it", messages: [], stream: false });
@@ -78,6 +79,7 @@ describe("customer-shape LiteLLM twin", () => {
       });
       expect(accepted.status).toBe(200);
       expect(twin.requests).toHaveLength(1);
+      expect(seen).toEqual([JSON.parse(body)]);
     } finally {
       await twin.close();
     }

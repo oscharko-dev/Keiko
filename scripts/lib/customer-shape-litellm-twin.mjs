@@ -339,6 +339,7 @@ function streamRejection(behavior) {
 async function handleTwinChat(request, response, requests, behavior) {
   try {
     const body = await requestBody(request);
+    behavior.onChatRequest?.(body);
     const observed = {
       stream: body.stream === true,
       hasStreamOptions: "stream_options" in body,
@@ -643,6 +644,8 @@ function twinBehavior(options) {
     reinsertStreamOptions: false,
     acceptedStreamDelayMs: 0,
     workspaceDiscoveryPending: false,
+    // Sees each decoded chat request; the twin itself keeps no content.
+    onChatRequest: options.onChatRequest,
     truncateNextAcceptedStream: false,
     ...(options.transportOnly
       ? {

@@ -1,9 +1,13 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   describeAnswer,
   processQuery,
   startAnswer,
 } from "../testing/release-lab/windows-host-facts.mjs";
+import { replacementFacts } from "../testing/release-lab/windows-file-identity.mjs";
 
 const STAMP = "20261222084225.123456+000";
 const list = (...rows) => `snapshot 1 ${rows.length}|${rows.join("|")}|done 1 ${rows.length}\r\n`;
@@ -41,5 +45,38 @@ describe("what Windows answers a program", () => {
       created: false,
       code: "ENOENT",
     });
+  });
+
+  it.each(["link-then-replace", "vacate-then-claim"])(
+    "follows both files through %s by their id",
+    async (order) => {
+      const folder = mkdtempSync(join(tmpdir(), "keiko-file-identity-"));
+      try {
+        expect(await replacementFacts(folder, order, undefined)).toMatchObject({
+          content: "new",
+          newFileKeeps: { id: true },
+          originalKeeps: { id: true },
+        });
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("says that nothing was measured when no other program could hold the file", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "keiko-file-identity-"));
+    try {
+      const path = process.env.PATH;
+      process.env.PATH = folder;
+      try {
+        await expect(replacementFacts(folder, "link-then-replace", "ReadWrite")).rejects.toThrow(
+          "could not open the file",
+        );
+      } finally {
+        process.env.PATH = path;
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

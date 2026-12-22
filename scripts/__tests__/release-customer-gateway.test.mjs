@@ -20,28 +20,61 @@ function step(proves, done, answer = "") {
   return { proves, done, answer };
 }
 
+const REFUSED_PIP = step("pip-install", false, "You have no permission to read this package.");
+const VALID = {
+  ...{ login: "valid", state: "succeeded", offersShell: true },
+  results: [step("npm-install", true), step("test", true), step("pip-install", true)],
+};
+const refused = (login, answer) => ({
+  ...{ login, state: "succeeded", offersShell: true },
+  results: [step("npm-install", false, answer), step("pip-install", false, answer)],
+});
+
 describe("the artifact gateway case", () => {
   it("finds nothing wrong when the valid login installs and every other one is explained", () => {
-    const answers = [
-      { login: "valid", results: [step("npm-install", true), step("test", true)] },
-      { login: "expired", results: [step("npm-install", false, "Your login has expired.")] },
-    ];
-    expect(gatewayDefects(answers, [])).toEqual([]);
+    const explained = "npm error code E401\nnpm error Your login has expired.";
+    expect(gatewayDefects([VALID, refused("expired", explained)], [])).toEqual([]);
   });
 
-  it("names a missing package, a bare status code, a way around the gateway and a silent run", () => {
+  it("names a missing package, a bare status code and a way around the gateway", () => {
     const answers = [
-      { login: "valid", results: [step("npm-install", false)] },
-      { login: "wrong", results: [step("npm-install", false, "npm error code E401")] },
-      { login: "missing", results: [step("pip-install", true)] },
-      { login: "expired", results: [] },
+      { ...VALID, results: [step("npm-install", false), ...VALID.results.slice(1)] },
+      refused("wrong", "npm error code E401"),
+      {
+        ...refused("missing", "Sign in first."),
+        results: [step("npm-install", true), REFUSED_PIP],
+      },
     ];
     expect(gatewayDefects(answers, ["state"])).toEqual([
       "login-in-state",
-      "valid:npm-install",
+      "valid:npm-install-failed",
       "wrong:npm-install-unexplained",
-      "missing:pip-install-succeeded",
-      "expired:no-answer",
+      "wrong:pip-install-unexplained",
+      "missing:npm-install-succeeded",
+    ]);
+  });
+
+  it("never calls a case complete that ended early or had no shell to install with", () => {
+    const answers = [
+      { ...VALID, state: "failed", results: VALID.results.slice(0, 1) },
+      { ...refused("expired", ""), results: [] },
+      { ...refused("wrong", "You have no permission to use this tool."), offersShell: false },
+    ];
+    expect(gatewayDefects(answers, [])).toEqual([
+      "valid:run-not-succeeded",
+      "valid:test-not-measured",
+      "valid:pip-install-not-measured",
+      "expired:npm-install-not-measured",
+      "expired:pip-install-not-measured",
+      "wrong:shell-not-offered",
+    ]);
+  });
+
+  it("does not take a word in a folder's name for an explanation", () => {
+    const answer = "npm error ETIMEDOUT C:\\lab\\login-missing\\package.json";
+    expect(gatewayDefects([refused("missing", answer)], [])).toEqual([
+      "missing:npm-install-unexplained",
+      "missing:pip-install-unexplained",
     ]);
   });
 
@@ -78,9 +111,10 @@ describe("the artifact gateway case", () => {
       { proves: "a", call: calls[0], done: () => false },
       { proves: "b", call: calls[1], done: (root, result) => root === "root" && result.ok },
     ]);
-    expect(plan.next(undefined)).toBe(calls[0]);
+    expect(plan.next(undefined, { offered: new Set(["shell"]) })).toBe(calls[0]);
     expect(plan.next(undefined, { content: "refused" })).toBe(calls[1]);
     expect(plan.next({ ok: true }, { content: "fine" })).toBeUndefined();
+    expect(plan.offered.has("shell")).toBe(true);
     expect(plan.results).toEqual([step("a", false, "refused"), step("b", true, "fine")]);
   });
 });

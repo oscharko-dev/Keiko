@@ -82,8 +82,9 @@ Five values of `customer_profile` measure instead of qualifying a release and ar
   package, runs the test that needs it and installs a Python package. The task is then repeated
   without a login, with a wrong one, with a disabled account and with one that may read no
   package. Each of those has to end with an answer that names the login or the permission, and no login may appear in
-  the state folder, a support report, a tool answer to the model or a program's command line. Before the
-  rule the same account has to reach both public registries, afterwards neither.
+  the state folder, a support report, a request to the model or a program's command line. Before the
+  rule the same account has to reach both public registries, afterwards neither. The job prints how
+  many outgoing connections the firewall refused; it does not judge that number.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured
