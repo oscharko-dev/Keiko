@@ -26,6 +26,7 @@ import {
   isOpen,
   openKeys,
   readBoard,
+  waitingEvents,
 } from "./lib/process-control-board.mjs";
 import {
   CONTROL_KEY,
@@ -109,7 +110,12 @@ function connection(env) {
 
 async function currentBoard(reader, issue) {
   if (issue <= 0) return [];
+  const { comments: total } = await reader.get(`issues/${String(issue)}`);
   const comments = await reader.pages(`issues/${String(issue)}/comments`, "comment");
+  // A missing comment may be an open alarm, or the answer to one.
+  if (!Number.isInteger(total) || comments.length < total) {
+    throw new RangeError(`GitHub sent ${comments.length} of ${total} comments of the notice board`);
+  }
   return readBoard(comments, await maintainersAmong(reader, answerAuthors(comments)));
 }
 
@@ -127,7 +133,12 @@ async function measure(reader, plan, { now, proofs }) {
   const data = await readProcess(reader, plan, windowStart(plan, now), now);
   // Last, because an answer may arrive while the process is read.
   const board = await currentBoard(reader, plan.noticeBoardIssue);
-  const evaluation = evaluate(plan, data, { now, answers: answeredAlarms(board), proofs });
+  const evaluation = evaluate(plan, data, {
+    now,
+    answers: answeredAlarms(board),
+    waiting: waitingEvents(board),
+    proofs,
+  });
   return { data, board, evaluation, open: openKeys(board, evaluation) };
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { arrayOf, checkProperty, oneOf } from "../../tests/support/property-testing.ts";
 import { cleanStreak, readReviews } from "../lib/process-control-reviews.mjs";
 
 const REVIEWER = "coderabbitai[bot]";
@@ -195,5 +196,42 @@ describe("merges in a row without a valid finding", () => {
     expect(cleanStreak([row(0), row(0, 0, false), row(0)])).toBe(2);
     expect(cleanStreak([row(0, 0, false)])).toBe(0);
     expect(cleanStreak([row(0), row(2, 0, false), row(0)])).toBe(1);
+  });
+});
+
+describe("the verdict of an answer, whatever is around it", () => {
+  const pick = (values) => (random) => values[random.integer(0, values.length - 1)];
+  const LINES = ["Fixed in abc.", "", "Verdict is open", "> Verdict: valid", "`Verdict: valid`"];
+  /** One part of an answer: its lines, and the verdict they state, if any. */
+  const prose = (random) => ({ lines: [pick(LINES)(random)] });
+  const stated = (random) =>
+    pick([
+      { lines: ["Verdict: valid"], verdict: "valid" },
+      { lines: ["  verdict: VALID, fixed in abc"], verdict: "valid" },
+      { lines: ["Verdict: refuted, the guard exists"], verdict: "refuted" },
+    ])(random);
+  const quoted = (random) => {
+    const mark = pick(["```", "````", "~~~"])(random);
+    const other = mark === "~~~" ? "```" : "~~~";
+    const inside = pick([[], [other], [`${mark} text`]])(random);
+    return { lines: [`${mark}text`, ...inside, "Verdict: refuted, an example", mark] };
+  };
+
+  it("is the last one stated outside a code block", async () => {
+    await checkProperty({
+      name: "the last verdict line outside code blocks counts",
+      generate: arrayOf(oneOf(prose, stated, quoted), 0, 8),
+      property: async (parts) => {
+        const finding = comment(1, REVIEWER);
+        const body = parts.flatMap(({ lines }) => lines).join("\n");
+        const said = parts.findLast(({ verdict }) => verdict !== undefined)?.verdict;
+        const [row] = await rowsOf([finding, answer(finding, body)]);
+        expect([row.valid, row.refuted, row.open]).toEqual([
+          said === "valid" ? 1 : 0,
+          said === "refuted" ? 1 : 0,
+          said === undefined ? 1 : 0,
+        ]);
+      },
+    });
   });
 });

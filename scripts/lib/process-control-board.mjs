@@ -118,6 +118,11 @@ export function answeredAlarms(board) {
   return answers;
 }
 
+/** Alarm key to the events its open alarm lists: they stay listed until somebody answers. */
+export function waitingEvents(board) {
+  return new Map(board.filter(isOpen).map(({ key, body }) => [key, listedEvents(body)]));
+}
+
 /** The mark of an updated alarm: now, when it lists something new, else the one it already had. */
 function growthMark(existing, body, writtenAt) {
   const known = new Set(listedEvents(existing.body));

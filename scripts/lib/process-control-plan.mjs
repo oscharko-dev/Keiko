@@ -66,7 +66,7 @@ function validateFlow(flow) {
 
 function validateMonitor({ workflow, maxHours, stopsReuse, job }) {
   requirePlan(WORKFLOW_FILE.test(workflow), `${String(workflow)} is no workflow file`);
-  requirePlan(maxHours > 0, `${workflow} needs maxHours above zero`);
+  requirePlan(Number.isFinite(maxHours) && maxHours > 0, `${workflow} needs maxHours above zero`);
   requirePlan(typeof stopsReuse === "boolean", `${workflow} must say whether it stops reuse`);
   requirePlan(job === undefined || isText(job), `${workflow} names an empty job`);
 }
@@ -169,6 +169,14 @@ function chartEvidence({ value, limit, points, contributors, detect, accepted, o
   ];
 }
 
+/** When the newest of the listed defects happened, which can be long before the merge it counts at. */
+function newestDefect(contributors) {
+  const times = contributors.flatMap(({ at, events, times: known }) =>
+    events.map((event) => Date.parse(known?.[event] ?? at)),
+  );
+  return new Date(Math.max(...times)).toISOString();
+}
+
 /**
  * The newest gate change before the newest defect, with the way back; empty when there was none. A
  * change that came after all of them let none of them through.
@@ -190,7 +198,7 @@ function chartAlarms(plan, charts) {
       key: entry.id,
       title: entry.title,
       stopsReuse: entry.stopsReuse,
-      evidence: [...chartEvidence(entry), ...switchBack(plan, entry.contributors.at(-1).at)],
+      evidence: [...chartEvidence(entry), ...switchBack(plan, newestDefect(entry.contributors))],
       reaction: entry.reaction,
       clears: "handled",
     }));
@@ -206,7 +214,7 @@ function wholeGroups(rows, before) {
   return own.slice(0, own.length - (own.length % FLOW_SUBGROUP));
 }
 
-function flowChart([id, { title, ...limits }], judged, { ownLimits, handled }) {
+function flowChart([id, { title, ...limits }], judged, { ownLimits, handled, waiting }) {
   const walked = walkFlow(
     limits,
     judged.map((row) => row[id]),
@@ -219,18 +227,24 @@ function flowChart([id, { title, ...limits }], judged, { ownLimits, handled }) {
       .slice(index * FLOW_SUBGROUP, (index + 1) * FLOW_SUBGROUP)
       .map(({ label }) => label),
   }));
-  // An answer covers the five pull requests its alarm listed, not five others merged before it.
-  const raised = groups
-    .slice(-RECENT_GROUPS)
-    .filter(({ signals, pulls }) => signals.length > 0 && !answered.has(pulls.at(-1)));
+  const listed = new Set(waiting.get(`flow-${id}`) ?? []);
+  const isShown = (index, last) => index >= groups.length - RECENT_GROUPS || listed.has(last);
+  // An answer covers the five pull requests its alarm listed, not five others merged before it. Until
+  // then the alarm keeps every group it has listed, also when newer ones follow.
+  const raised = groups.filter(
+    ({ signals, pulls }, index) =>
+      signals.length > 0 && isShown(index, pulls.at(-1)) && !answered.has(pulls.at(-1)),
+  );
   return { id, title, ...walked, raised };
 }
 
-function flowCharts(plan, data, handled) {
+function flowCharts(plan, data, known) {
   const judged = wholeGroups(flowRows(data), data.pullsBefore);
   // Own limits come from the first groups of the phase. Without those they would be other limits.
   const ownLimits = !plan.flowLimitsSettled && data.pullsBefore === 0;
-  return Object.entries(plan.flow).map((entry) => flowChart(entry, judged, { ownLimits, handled }));
+  return Object.entries(plan.flow).map((entry) =>
+    flowChart(entry, judged, { ownLimits, ...known }),
+  );
 }
 
 /** Own limits live only as long as the window reaches back to the start: the plan must take them. */
@@ -271,7 +285,7 @@ function flowAlarms(flow) {
       title,
       stopsReuse: false,
       evidence: raised.flatMap(({ mean, action, signals, pulls }) => [
-        `Mean of five pull requests: ${mean.toFixed(1)}, action limit ${action.toFixed(1)} (${signals.join("; ")}).`,
+        `Mean of five pull requests: ${accountText(mean)}, action limit ${action.toFixed(2)} (${signals.join("; ")}).`,
         `Pull requests: ${pulls.join(", ")}`,
       ]),
       reaction: "Say what made these pull requests slower or more expensive, and remove it.",
@@ -306,7 +320,7 @@ function controlAlarms(plan, control) {
       stopsReuse: true,
       evidence: [
         `Run ${String(control.run)} ended with ${control.conclusion}.`,
-        ...switchBack(plan, control.startedAt),
+        ...switchBack(plan, control.redSince),
       ],
       reaction:
         "Name the failing job. If the pull request showed it green or skipped it, the gate let a defect through; if the job is unstable, repair it.",
@@ -349,9 +363,13 @@ function proofAlarms({ disagreements }) {
 
 /**
  * One evaluation of everything read. `answers` maps an alarm key to its answered alarms on the notice
- * board, each with the time and the events it listed; `proofs` are the local-CI comparisons, when a reader has them.
+ * board, each with the time and the events it listed; `waiting` maps it to what its open alarm lists; `proofs` are the local-CI comparisons, when a reader has them.
  */
-export function evaluate(plan, data, { now, answers = new Map(), proofs = [] }) {
+export function evaluate(
+  plan,
+  data,
+  { now, answers = new Map(), waiting = new Map(), proofs = [] },
+) {
   const from = windowStart(plan, now);
   const handled = (key) => answers.get(key) ?? [];
   const controlRuns = data.monitors.get(plan.fullControl);
@@ -362,7 +380,7 @@ export function evaluate(plan, data, { now, answers = new Map(), proofs = [] }) 
       handled,
     }),
   );
-  const flow = flowCharts(plan, data, handled);
+  const flow = flowCharts(plan, data, { handled, waiting });
   const monitors = plan.monitors.map((monitor) =>
     monitorState(monitor, data.monitors.get(monitor.workflow), now),
   );

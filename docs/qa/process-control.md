@@ -50,7 +50,8 @@ counts as red, because asking about every red run would spend most of the hourly
 Four **flow** charts (hours to merge, CI runs, review findings, attempts on the merged head) use
 means of five pull requests with X̄-R limits. They alarm, but never stop anything. The groups of five
 are counted from the start of the phase, so they stay the same when older merges leave the window of
-sixty days. A chart skips a group with a missing reading, and its rules look at the groups that it judged. Each of the newest three groups can raise the alarm, so a slow one is still named when five more merges follow before the next measurement.
+sixty days. A chart skips a group with a missing reading, and its rules look at the groups that it judged. Each of the newest three groups can raise the alarm, so a slow one is still named when five more
+merges follow before the next measurement. Until somebody answers, the alarm keeps every group it has listed.
 
 Shown, but never an alarm: **what the automated reviewer still found** after our own review. Every
 inline finding of CodeRabbit arrives after the first push, so each valid one is a defect that our review
@@ -137,7 +138,7 @@ moves on, the alarm `flow-limits` lists the values: write the lower ones into th
 
 1. **Stop.** While an alarm marked "no local proof replaces a check on GitHub" is open, the workflow
    ends red, which keeps local proofs from counting (below). Start no further gate change.
-2. **Contain.** If a gate change let the defects through, take its way back. The alarm names the newest one before the newest defect.
+2. **Contain.** If a gate change let the defects through, take its way back. The alarm names the newest one that is older than the newest defect: the time a finding was reported, not the merge it is counted at, and for a red full control its first red run.
 3. **Find the cause.** For each listed defect: which gate should have stopped it, and why did it
    not?
 4. **Prevent.** Add the missing case to that gate, with a test that fails without it.
@@ -169,7 +170,7 @@ A control that stops working must not look like a calm process:
   not measured. A program that crashes ends with 1, so that is never a verdict. A separate shell
   step posts the alarm and says on the board that everything below is older, because the program itself
   or the checkout may be broken.
-- **GitHub answers only in part.** A page that comes short of the number GitHub states, a record without its id or time, or a merge that the list lost while its pages were read is a failed measurement, never a smaller process. For comments and issues GitHub states no number; there the control reads on as long as GitHub names a next page.
+- **GitHub answers only in part.** A list of runs or jobs that is shorter than GitHub says, a record without a field that the charts need, a merge that the search knows and the list lacks, or a comment missing from the notice board is a failed measurement, never a calmer process. GitHub gives no number for labelled issues, review comments and releases; there the control reads on as long as GitHub names a next page.
 - **GitHub refuses the requests.** All workflows of the repository share 1,000 requests an hour. One
   measurement takes about 55 at the start of a phase, 270 for 20 days, 510 for 45 and 640 for the full window of sixty. The table of the automated reviewer adds two for each merge it reads, about 40 as a rule and 120 at most, once the alarms are out. The board shows the number of the last one. A merge therefore starts only one
   measurement. Two merges within the same hour can still exceed the limit once the window is full. That
