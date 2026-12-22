@@ -106,6 +106,19 @@ function recalledCheck(tool: CodingSafeActivityTool): TurnVerification | undefin
 type CheckReport = SummaryEvent & { readonly verificationSummary: Verification };
 
 /**
+ * Whether a call can be the source of a report. Commands of the native shell report checks as well,
+ * without a verification call: such a pass must not claim a later call that never ran its check.
+ */
+function mayReport(call: CodingSafeActivityTool, report: CheckReport): boolean {
+  const outcome = call.presentation?.verificationOutcome;
+  if (outcome === "passed") return true;
+  const { failed, unrun } = verificationCounts(report.verificationSummary);
+  const { passedCount, skippedCount } = report.verificationSummary;
+  const allPassed = passedCount > 0 && failed + unrun + skippedCount === 0;
+  return !allPassed && (outcome !== undefined || failed === 0);
+}
+
+/**
  * The call each report came from. A check may run more than once in a turn; a call settles after its
  * report, so it is the one that settled next. A call that was refused or still runs has no report.
  */
@@ -122,7 +135,8 @@ function reportingCalls(
     const index = open.findIndex(
       (tool) =>
         Date.parse(tool.occurredAt) >= Date.parse(report.occurredAt) &&
-        (toolArgumentSubject(tool) ?? verifierId) === verifierId,
+        (toolArgumentSubject(tool) ?? verifierId) === verifierId &&
+        mayReport(tool, report),
     );
     const [call] = index < 0 ? [] : open.splice(index, 1);
     if (call !== undefined) calls.set(report, call);

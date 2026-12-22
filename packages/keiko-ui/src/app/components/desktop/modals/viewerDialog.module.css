@@ -108,6 +108,17 @@
   transform-origin: 0 0;
 }
 
+/* A compact window has no height of its own to divide, so its content is laid out at the reading
+   scale instead of being painted larger: it counts for the window's height and scrolls inside it. */
+.cmpViewerCompact .cmpViewerReadingScale {
+  flex: 0 1 auto;
+  inline-size: auto;
+  block-size: auto;
+  min-block-size: 0;
+  zoom: var(--viewer-reading-zoom, 1);
+  transform: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .cmpViewer {
     animation: cmpViewerIn var(--dur-fast) ease-out;

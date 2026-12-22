@@ -941,6 +941,27 @@ describe("coding task selection", () => {
     expect(result.current.conversationId).toBe("chat-one");
   });
 
+  it("no longer remembers a run as left once its task is opened again", async () => {
+    const onLeftRun = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection: string | undefined }) =>
+        useCodingTaskSession({
+          snapshot: { ...snapshot("chat-one"), runId: "run-one" },
+          active: false,
+          root: "/repo",
+          workspace: activeWorkspace(),
+          leftRun: "run-one",
+          onLeftRun,
+          selection,
+        }),
+      { initialProps: { selection: undefined as string | undefined } },
+    );
+    expect(result.current.visibleRun).toBe(false);
+    rerender({ selection: "chat-one" });
+    await waitFor(() => expect(result.current.visibleRun).toBe(true));
+    expect(onLeftRun).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
   // #4271: the runtime status is the process's latest run, whatever task the window shows. A new
   // window opened from Coding History reads it only after the pick, and that settled run of
   // another task replaced the opened one ("opening loads the wrong session").

@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -184,21 +176,19 @@ function repositoryOptions(
 }
 
 // The trigger of a chip: the setup form's field, or the composer's compact chip that hugs its
-// label up to a bound. A fixed 13ch floor left "keiko" and "main" floating in wide empty chips
-// with the caret at the far edge (#3897 UI review).
+// label and shortens it only in a tight row. The title always says the whole name, on hover and as
+// the control's description.
 function chipTrigger(
   placement: SelectorPlacement,
-  maximum: number,
+  name: string,
 ): {
   readonly triggerClassName: string | undefined;
-  readonly triggerStyle: CSSProperties | undefined;
+  readonly triggerTitle: string;
 } {
-  return placement === "setup"
-    ? { triggerClassName: styles.cmpSetupSelectorTrigger, triggerStyle: undefined }
-    : {
-        triggerClassName: "cmp-model-select",
-        triggerStyle: { maxWidth: `${String(maximum)}ch` },
-      };
+  return {
+    triggerClassName: placement === "setup" ? styles.cmpSetupSelectorTrigger : "cmp-model-select",
+    triggerTitle: name,
+  };
 }
 
 interface RepositoryChipProps {
@@ -244,7 +234,7 @@ function RepositoryMenu({
       placeholder={label}
       ariaLabel={t("codingWorkbench.repository.choose")}
       leadingVisual={<FolderIcon size={15} aria-hidden="true" />}
-      {...chipTrigger(placement, 22)}
+      {...chipTrigger(placement, label)}
       showMenuHeader={false}
       showTriggerDescription={false}
       menuPopoverMinWidth={280}
@@ -428,7 +418,7 @@ function BranchChip({
       placeholder={label}
       ariaLabel={t("codingWorkbench.repository.chooseBranch")}
       leadingVisual={<BranchIcon size={15} aria-hidden="true" />}
-      {...chipTrigger(placement, 26)}
+      {...chipTrigger(placement, label)}
       showMenuHeader={false}
       menuPopoverMinWidth={340}
       menuPopoverMaxHeight={280}
@@ -478,7 +468,7 @@ function LocationChip({
       disabled={locked || options.length < 2}
       ariaLabel={t("codingWorkbench.repository.locationLabel")}
       leadingVisual={<LocationIcon size={15} aria-hidden="true" />}
-      {...chipTrigger(placement, 22)}
+      {...chipTrigger(placement, t(LOCATION_LABEL_KEYS[location]))}
       menuPopoverMinWidth={260}
       showMenuHeader={false}
       menuPlacement="up"
@@ -565,16 +555,19 @@ function SelectorField({
   placement,
   label,
   fieldRef,
+  chip,
   children,
 }: {
   readonly placement: SelectorPlacement;
   readonly label: string;
   readonly fieldRef?: Ref<HTMLDivElement>;
+  readonly chip?: "branch";
   readonly children: ReactNode;
 }): ReactNode {
   return (
     <div
       ref={fieldRef}
+      data-chip={chip}
       className={
         placement === "setup"
           ? styles.cmpSetupSelectorField
@@ -911,7 +904,11 @@ function BranchSelectorField({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
-    <SelectorField placement={placement} label={t("codingWorkbench.repository.branchLabel")}>
+    <SelectorField
+      placement={placement}
+      label={t("codingWorkbench.repository.branchLabel")}
+      chip="branch"
+    >
       <BranchChip
         root={root}
         branch={branch}

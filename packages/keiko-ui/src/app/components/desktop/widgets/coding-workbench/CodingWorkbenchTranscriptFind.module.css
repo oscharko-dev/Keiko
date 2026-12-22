@@ -30,10 +30,12 @@
 
 .cmpShortcutList {
   margin: 0;
+  min-block-size: 0;
+  overflow: auto;
   padding: var(--space-4) var(--space-5);
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-2) var(--space-4);
+  gap: var(--space-3) var(--space-8);
 }
 
 /* The list takes the focus so the keys scroll it; nothing in it can be operated. */

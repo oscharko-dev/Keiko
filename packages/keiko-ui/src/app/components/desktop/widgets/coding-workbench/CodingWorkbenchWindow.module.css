@@ -766,17 +766,16 @@ output.summary {
 
 .cmpTurnSummary {
   display: grid;
-  gap: var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-surface);
-  padding: var(--space-3);
+  gap: var(--space-3);
+  /* The change card around it owns the border and the inline padding. */
+  padding-block: var(--space-3);
 }
 
 .cmpTurnSummaryHeader,
 .cmpTurnSummaryActions,
 .cmpTurnChecks > li {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
@@ -802,13 +801,9 @@ output.summary {
   list-style: none;
 }
 
-.cmpTurnChecks > li {
-  border-inline-start: var(--check-rule, none);
-  padding-inline-start: var(--space-2);
-}
-
 .cmpTurnChecks > li[data-tone="warning"] {
-  --check-rule: 1px solid var(--feedback-warning);
+  border-inline-start: 1px solid var(--feedback-warning);
+  padding-inline-start: var(--space-2);
 }
 
 .cmpTurnChecks > li[data-tone="warning"] > svg {
@@ -848,6 +843,36 @@ output.summary {
 .cmpRepositorySelectorChip {
   display: flex;
   min-width: 0;
+}
+
+/* In the composer every chip shares one row: each starts short and grows to its whole name while
+   the row has room, the branch first, and only a tight row shortens a name or wraps. */
+.cmpComposerConfiguration {
+  /* No basis of its own: long names never push the send button onto a row of its own. */
+  flex: 1 1 0;
+  min-width: min(100%, 20rem);
+}
+
+.cmpComposerConfiguration > .cmpRepositorySelector {
+  display: contents;
+}
+
+.cmpComposerConfiguration .cmpRepositorySelectorChip {
+  flex: 1 1 7.5rem;
+  max-width: max-content;
+}
+
+.cmpComposerConfiguration .cmpRepositorySelectorChip[data-chip="branch"] {
+  flex-grow: 3;
+}
+
+.cmpComposerConfiguration .cmpRepositorySelectorChip > :global(.cmp-model-select) {
+  width: auto;
+  max-width: 22rem;
+}
+
+.cmpComposerConfiguration .cmpRepositorySelectorNotice {
+  order: 1;
 }
 
 .cmpSetupSelector {

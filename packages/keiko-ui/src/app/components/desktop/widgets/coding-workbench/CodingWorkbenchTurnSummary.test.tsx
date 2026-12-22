@@ -350,6 +350,12 @@ describe("Workbench turn summary", () => {
       expect(checksOf(tools, [verification(latestAt, 2, true)])).toEqual([timedOut]);
     });
 
+    // Review of a4fae768a: a check run in the shell reports without a verification call of its own.
+    it("replaces a pass the shell reported", () => {
+      const tools = [call("second", endedAt)];
+      expect(checksOf(tools, [verification(latestAt, 2, true)])).toEqual([timedOut]);
+    });
+
     it("gives way to a pass that came after it", () => {
       const tools = [call("second", latestAt), call("first", endedAt, "passed")];
       expect(checksOf(tools)).toMatchObject([{ key: "tool-first", passed: 1, unchecked: 0 }]);

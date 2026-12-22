@@ -509,9 +509,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.eyebrow": "Aufgabe",
   "codingWorkbench.task.title": "Begrenzte Coding-Aufgabe beschreiben",
   "codingWorkbench.task.instructions": "Aufgabenanweisungen",
-  "codingWorkbench.task.placeholder":
-    "Bitte Keiko, etwas in diesem Projekt zu prüfen, zu erklären, umzusetzen, zu testen oder zu reparieren…",
-  "codingWorkbench.task.placeholder.followUp": "Antworte Keiko oder bitte um die nächste Änderung…",
+  "codingWorkbench.task.placeholder": "Was soll Keiko hier tun?",
+  "codingWorkbench.task.placeholder.followUp": "Antwort oder nächste Änderung…",
   "codingWorkbench.task.help":
     "Aufgabentext ist eine flüchtige Absicht. Start wird erst freigeschaltet, wenn alle Bereitschaftsprüfungen bestätigt sind.",
   "codingWorkbench.task.starting": "Wird gestartet…",

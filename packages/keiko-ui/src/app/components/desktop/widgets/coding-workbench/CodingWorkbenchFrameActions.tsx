@@ -9,6 +9,10 @@ import type {
 import { Icons } from "../../Icons";
 import type { ActionsMenuItem } from "../shared/ActionsMenu";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import {
+  detectKeyboardShortcutPlatform,
+  shortcutLabelForPlatform,
+} from "../../keyboardShortcutLabels";
 import { isTextInputTarget } from "../../interactionGuards";
 import styles from "./CodingWorkbenchTranscriptFind.module.css";
 
@@ -157,15 +161,17 @@ export function useWorkbenchMenuActions(
 
 export function WorkbenchShortcuts({ onClose }: { readonly onClose: () => void }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const platform = detectKeyboardShortcutPlatform();
+  const keys = (binding: string): string => shortcutLabelForPlatform(binding, platform);
   const bindings = [
     ["Enter", t("codingWorkbench.shortcuts.send")],
-    ["Ctrl / ⌘ + Enter", t("codingWorkbench.shortcuts.queue")],
-    ["Shift + Enter", t("codingWorkbench.shortcuts.line")],
+    [keys("CtrlOrMeta+Enter"), t("codingWorkbench.shortcuts.queue")],
+    [keys("Shift+Enter"), t("codingWorkbench.shortcuts.line")],
     ["Esc", t("codingWorkbench.controls.stop")],
     ["1–4", t("codingWorkbench.shortcuts.answer")],
     ["1 / 2", t("codingWorkbench.shortcuts.decide")],
-    ["Ctrl / ⌘ + Shift + D", t("codingWorkbench.shortcuts.review")],
-    ["Ctrl / ⌘ + F", t("codingWorkbench.find.label")],
+    [keys("CtrlOrMeta+Shift+D"), t("codingWorkbench.shortcuts.review")],
+    [keys("CtrlOrMeta+F"), t("codingWorkbench.find.label")],
   ];
   return (
     <ViewerDialog
@@ -175,10 +181,10 @@ export function WorkbenchShortcuts({ onClose }: { readonly onClose: () => void }
       onClose={onClose}
     >
       <dl {...VIEWER_SCROLL_REGION} tabIndex={-1} className={styles.cmpShortcutList}>
-        {bindings.map(([keys, action]) => (
-          <div key={keys}>
+        {bindings.map(([binding, action]) => (
+          <div key={binding}>
             <dt>
-              <kbd>{keys}</kbd>
+              <kbd>{binding}</kbd>
             </dt>
             <dd>{action}</dd>
           </div>
@@ -238,10 +244,11 @@ export function withQuestionKeys<E extends HTMLElement>(
 ): (event: KeyboardEvent<E>) => void {
   return (event): void => {
     onKeyDown(event);
-    const choices = event.currentTarget.querySelectorAll("button[data-decision-key]");
-    const forms = new Set([...choices].map((choice) => choice.closest(QUESTION_FORM)));
+    const forms = event.currentTarget.querySelectorAll<HTMLElement>(QUESTION_FORM);
     const [form] = forms;
-    if (forms.size !== 1 || !(form instanceof HTMLElement)) return;
+    if (forms.length !== 1 || form === undefined) return;
+    const choices = [...event.currentTarget.querySelectorAll("button[data-decision-key]")];
+    if (!choices.every((choice) => form.contains(choice))) return;
     if (event.target instanceof Element && event.target.closest("dialog, [role=menu]") !== null)
       return;
     pressDecisionKey(event, form);

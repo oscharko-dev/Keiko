@@ -1306,6 +1306,17 @@ function runLeftBy(
   return snapshot?.conversationId === selection ? undefined : snapshot?.runId;
 }
 
+/** The host remembers the run the person left; opening its task again means it is left no more. */
+function returnToRun(
+  ignoredRun: { current: string | undefined },
+  leftRun: string | undefined,
+  host: SessionInput,
+): void {
+  const returned = leftRun === undefined && ignoredRun.current !== undefined;
+  ignoredRun.current = leftRun;
+  if (returned) host.onLeftRun?.(undefined);
+}
+
 function useSessionSelection(
   input: SessionInput,
   { load, switchTo, newTask }: SelectionSteps,
@@ -1317,8 +1328,8 @@ function useSessionSelection(
   const { selection, snapshot, active, waitingForDraft } = input;
   const statusRead = snapshot !== null;
   const leftRun = runLeftBy(selection, snapshot);
-  const selectionHandled = useRef(input.onSelectionHandled);
-  selectionHandled.current = input.onSelectionHandled;
+  const host = useRef(input);
+  host.current = input;
   const lastSelection = useRemountedSelection();
   useEffect(() => {
     // #3631: the host consumes a selection by clearing it, so picking the same task again is a new
@@ -1329,10 +1340,10 @@ function useSessionSelection(
     }
     if (lastSelection.current === selection || active || waitingForDraft === true) return;
     lastSelection.current = selection;
-    selectionHandled.current?.();
+    host.current.onSelectionHandled?.();
     if (selection.startsWith("new:")) void newTask();
     else {
-      ignoredRun.current = leftRun;
+      returnToRun(ignoredRun, leftRun, host.current);
       awaitingRun.current = statusRead ? undefined : { taskId: selection };
       void switchTo(selection, true);
     }

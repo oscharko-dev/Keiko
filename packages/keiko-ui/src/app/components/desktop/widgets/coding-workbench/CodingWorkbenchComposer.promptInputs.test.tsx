@@ -805,9 +805,9 @@ describe("the @ file picker for a new task", () => {
 // message continues its conversation, so the composer asks for a reply, not for a new task.
 describe("the composer's placeholder", () => {
   it.each([
-    [{}, "Ask Keiko to inspect, explain, implement, test, or repair something in this project…"],
-    [{ continuesConversation: true }, "Reply to Keiko, or ask for the next change…"],
-    [{ runId: "run-1" }, "Reply to Keiko, or ask for the next change…"],
+    [{}, "What should Keiko do here?"],
+    [{ continuesConversation: true }, "Reply or ask for a change…"],
+    [{ runId: "run-1" }, "Reply or ask for a change…"],
   ] as const)("with %o reads %s", (overrides, placeholder) => {
     render(<TaskStartSection {...props("idle", actions(), overrides)} />);
     expect(textbox()).toHaveAttribute("placeholder", placeholder);

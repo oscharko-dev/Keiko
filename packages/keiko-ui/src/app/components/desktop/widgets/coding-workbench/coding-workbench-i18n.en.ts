@@ -473,9 +473,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.eyebrow": "Task",
   "codingWorkbench.task.title": "Describe the bounded coding task",
   "codingWorkbench.task.instructions": "Task instructions",
-  "codingWorkbench.task.placeholder":
-    "Ask Keiko to inspect, explain, implement, test, or repair something in this project…",
-  "codingWorkbench.task.placeholder.followUp": "Reply to Keiko, or ask for the next change…",
+  "codingWorkbench.task.placeholder": "What should Keiko do here?",
+  "codingWorkbench.task.placeholder.followUp": "Reply or ask for a change…",
   "codingWorkbench.task.help":
     "Task text is transient intent. Start unlocks only after every readiness check is confirmed.",
   "codingWorkbench.task.starting": "Starting…",
