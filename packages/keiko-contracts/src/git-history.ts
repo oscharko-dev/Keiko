@@ -1,17 +1,13 @@
 // Read-only Git commit history wire contract (Issue #1573, Epic #1572).
 // Pure types + validation helpers only: no filesystem, no process, no clock, no crypto.
-// Reuses GitRepositoryState / GitUnavailableReason / GitRepositoryValidation from git-repository.
+// Reuses GitRepositoryState / GitReadUnavailableReason / GitRepositoryValidation from git-repository.
 
 import type {
   GitRepositoryState,
-  GitUnavailableReason,
+  GitReadUnavailableReason,
   GitRepositoryValidation,
 } from "./git-repository.js";
-import {
-  GIT_REPOSITORY_STATES,
-  isBoundedGitMessage,
-  isGitWireUnavailableReason,
-} from "./git-repository.js";
+import { GIT_REPOSITORY_STATES, validateGitReadOptionals } from "./git-repository.js";
 
 export const GIT_HISTORY_SCHEMA_VERSION = "1" as const;
 
@@ -32,7 +28,7 @@ export interface GitHistoryResponse {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly message?: string | undefined;
   readonly entries: readonly GitHistoryEntry[];
   readonly limit: number;
@@ -143,21 +139,6 @@ function validateHistoryIdentity(
   }
 }
 
-function validateHistoryOptionalEnvelope(
-  input: Readonly<Record<string, unknown>>,
-  reasons: string[],
-): void {
-  if (input.reason !== undefined && !isGitWireUnavailableReason(input.reason)) {
-    reasons.push("reason invalid");
-  }
-  if (input.message !== undefined && !isBoundedGitMessage(input.message)) {
-    reasons.push("message must be a bounded string when present");
-  }
-  if (input.repositoryRoot !== undefined && !isString(input.repositoryRoot)) {
-    reasons.push("repositoryRoot must be a string when present");
-  }
-}
-
 function validateHistoryFlags(input: Readonly<Record<string, unknown>>, reasons: string[]): void {
   if (!isBoolean(input.available)) reasons.push("available must be a boolean");
   if (!isBoolean(input.truncated)) reasons.push("truncated must be a boolean");
@@ -170,7 +151,7 @@ function validateHistoryEnvelopeFields(
   reasons: string[],
 ): void {
   validateHistoryIdentity(input, reasons);
-  validateHistoryOptionalEnvelope(input, reasons);
+  validateGitReadOptionals(input, reasons, { checkMessage: true });
   validateHistoryFlags(input, reasons);
 }
 

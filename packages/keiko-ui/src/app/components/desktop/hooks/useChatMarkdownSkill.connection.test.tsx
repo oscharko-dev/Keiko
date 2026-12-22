@@ -75,7 +75,9 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
     render(<Harness />);
     await waitFor(() => expect(fetchMarkdownSkillSelection).toHaveBeenCalledTimes(1));
     await act(async () => fireEvent.focus(window));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(CONNECTION_HINT));
+    const hint = await screen.findByRole("status");
+    expect(hint).toHaveAttribute("data-tone", "hint");
+    expect(hint).toHaveTextContent(CONNECTION_HINT);
     expect(
       screen.queryByText("Skills could not be updated. Reload the selection and try again."),
     ).toBeNull();
@@ -179,7 +181,7 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
   it("shows the reconnect hint before an unpaired Chat can load its selection", async () => {
     vi.mocked(fetchMarkdownSkillSelection).mockRejectedValue(accessRefused());
     render(<Harness />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(CONNECTION_HINT);
+    expect(await screen.findByRole("status")).toHaveTextContent(CONNECTION_HINT);
   });
 
   it("keeps the reconnect hint out of the control itself, so the composer bar never wraps", async () => {
@@ -199,7 +201,7 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
     }
     render(<ControlAndNotice />);
     // Positive control: the hook reached the reconnect state and the hint is on screen…
-    expect(await screen.findByRole("alert")).toHaveTextContent(CONNECTION_HINT);
+    expect(await screen.findByRole("status")).toHaveTextContent(CONNECTION_HINT);
     expect(screen.getByTestId("notices")).toHaveTextContent(CONNECTION_HINT);
     // …but only under the input, never inside the control in the bar.
     expect(screen.getByTestId("bar")).not.toHaveTextContent(CONNECTION_HINT);

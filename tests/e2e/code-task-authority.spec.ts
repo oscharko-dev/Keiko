@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 // Issue #2386 — Code Task real-authority journey: the browser drives the mounted question / pause /
 // resume / follow-up surfaces against the REAL coding runtime composition. The webServer entry
 // (tests/e2e/servers/coding-runtime-2386-server.mts) boots the real buildUiHandlerDeps/createUiServer
@@ -43,6 +44,7 @@ import {
   FUNCTIONAL_ACTIVITY_TRUNCATED_TAIL,
   FUNCTIONAL_PLAN_STEP_READ,
   FUNCTIONAL_PLAN_STEP_VERIFY,
+  NATIVE_VERIFICATION_COMMAND,
 } from "../../packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional/_support.js";
 import {
   activityLogDirectory,
@@ -113,7 +115,7 @@ async function requestAutonomyMode(page: Page, label: RegExp): Promise<void> {
 }
 
 async function expectEffectiveMode(page: Page, mode: string): Promise<void> {
-  await workbench(page).getByRole("button", { name: "Open Coding Workbench information" }).click();
+  await selectWorkbenchAction(workbench(page), "information");
   await expect(workbench(page).locator("[data-mode]")).toHaveAttribute("data-mode", mode);
   await page.keyboard.press("Escape");
 }
@@ -225,8 +227,9 @@ async function expectBrowserSessionRequired(response: APIResponse): Promise<void
   const body = JSON.parse(text) as Record<string, unknown> & {
     readonly error?: { readonly code?: unknown; readonly message?: unknown };
   };
-  // The refusal is one constant, content-free envelope: no field beyond the error (and the
-  // replay marker some routes add) can carry question text, a diff or a changed path.
+  // Coding Start may include preBodySessionDenied to confirm that ingress refused the request
+  // before reading its body. The browser can then replay Start once after repairing its session.
+  // All other fields belong to the same content-free error envelope.
   expect(Object.keys(body).filter((key) => key !== "preBodySessionDenied")).toEqual(["error"]);
   expect(body.error?.code).toBe("BROWSER_SESSION_REQUIRED");
   expect(body.error?.message).toBe("Connect a browser to use this route.");
@@ -374,11 +377,10 @@ function allowedNativeDecisionCount(runId: string, permission: string): number {
 // summary is the same card either way.
 async function proveVerificationActivity(timeline: Locator): Promise<void> {
   if (realBinaryJourney) {
-    const verification = toolActivity(timeline, "shell");
+    const verification = toolActivity(timeline, NATIVE_VERIFICATION_COMMAND);
     await expect(verification).toHaveCount(1, { timeout: 90_000 });
     await expandCompletedActivity(timeline);
-    await verification.locator("summary").click();
-    await expect(verification.getByText("shell", { exact: true })).toBeVisible();
+    await openCompletedTool(verification, NATIVE_VERIFICATION_COMMAND);
   }
   await expect(timeline.getByText("Verification summarized", { exact: true })).toBeVisible({
     timeout: 90_000,
@@ -411,8 +413,8 @@ async function proveRunChangesView(
   target: string,
 ): Promise<void> {
   const changes = await openRunChanges(page);
-  const fileButton = changes.getByRole("button", {
-    name: new RegExp(AUTHORITY_TARGET_RELATIVE_PATH, "u"),
+  const fileButton = changes.getByRole("button").filter({
+    has: page.getByTitle(AUTHORITY_TARGET_RELATIVE_PATH, { exact: true }),
   });
   await expect(fileButton).toBeVisible({ timeout: 30_000 });
   const diffPane = changes.getByRole("region", { name: "Run-scoped file diff" });
@@ -521,13 +523,13 @@ async function proveLiveActivityTimeline(
   runId: string,
 ): Promise<void> {
   await awaitRequiredQuestion(page);
-  await workbench(page).getByRole("button", { name: "Run details" }).click();
   await expandCompletedActivity(timeline);
   if (realBinaryJourney) {
     await proveRepositorySearchConsumption(timeline);
     await proveSkillDiscoveryConsumption(timeline);
   }
-  await expect(timeline.getByRole("region", { name: "Runtime questions" })).toBeVisible();
+  await expect(workbench(page).getByRole("region", { name: "Runtime questions" })).toBeVisible();
+  await expect(timeline.getByRole("region", { name: "Runtime questions" })).toHaveCount(0);
   await expect(timeline.getByText(FUNCTIONAL_PLAN_STEP_READ, { exact: true })).toBeVisible();
   if (!realBinaryJourney) await proveScriptedWorkspaceRead(timeline);
   await proveUnpairedClientReadsNoQuestionText(request, new URL(page.url()).origin, runId);
@@ -569,9 +571,38 @@ async function proveScriptedWorkspaceRead(timeline: Locator): Promise<void> {
 function toolActivity(timeline: Locator, tool: string): Locator {
   const page = timeline.page();
   return timeline.locator('[data-tool-state="succeeded"]').filter({
-    has: page.getByText(tool, { exact: true }).or(page.locator(`[title="${tool}"]`)),
+    has: page.getByText(tool, { exact: true }).or(page.getByTitle(tool, { exact: true })),
   });
 }
+
+async function openCompletedTool(row: Locator, label: string): Promise<void> {
+  await expect(row).toHaveCount(1);
+  await expect(row).toBeVisible();
+  const summary = row.locator("summary");
+  await summary.click();
+  await expect(row).toHaveAttribute("open", "");
+  await expect(summary.getByText(label, { exact: true })).toBeVisible();
+}
+
+test("#2386 authority: matches a completed tool with quotes in its identifier", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <ol aria-label="Tool activity">
+      <li>
+        <details data-tool-state="succeeded">
+          <summary><span title='tool"quoted'>Localized tool name</span></summary>
+          <p>Tool output</p>
+        </details>
+      </li>
+      <li data-tool-state="succeeded"><span title='tool"quoted-extra'>Another tool</span></li>
+      <li data-tool-state="failed"><span title='tool"quoted'>Failed tool</span></li>
+    </ol>
+  `);
+  const timeline = page.getByRole("list", { name: "Tool activity" });
+  await openCompletedTool(toolActivity(timeline, 'tool"quoted'), "Localized tool name");
+  await expect(timeline.getByText("Tool output", { exact: true })).toBeVisible();
+});
 
 async function expandCompletedActivity(timeline: Locator): Promise<void> {
   const summaries = timeline.locator(
@@ -594,13 +625,8 @@ async function proveRepositorySearchConsumption(timeline: Locator): Promise<void
     endLine: 1,
     readTargetDerivedFromResult: true,
   });
-  for (const tool of ["grep", "read"]) {
-    const succeeded = toolActivity(timeline, tool);
-    await expect(succeeded).toHaveCount(1);
-    await expect(succeeded).toBeVisible();
-    await succeeded.locator("summary").click();
-    await expect(succeeded.getByText(tool, { exact: true })).toBeVisible();
-  }
+  await openCompletedTool(toolActivity(timeline, "grep"), "Search in files");
+  await openCompletedTool(toolActivity(timeline, "read"), "Read file");
 }
 
 // #3417, #3897: the real binary listed the repository skill Keiko admitted (#3903) in its own prompt
@@ -617,11 +643,7 @@ async function proveSkillDiscoveryConsumption(timeline: Locator): Promise<void> 
     invokedSkillDerivedFromResult: true,
   });
   expect((proof as { readonly listedCount: number }).listedCount).toBeGreaterThanOrEqual(1);
-  // Match the exact tool identifier inside its user-expandable card.
-  const succeeded = toolActivity(timeline, "skill");
-  await expect(succeeded).toHaveCount(1);
-  await succeeded.locator("summary").click();
-  await expect(succeeded.getByText("skill", { exact: true })).toBeVisible();
+  await openCompletedTool(toolActivity(timeline, "skill"), "Skill");
 }
 
 async function settleRealBinaryRun(page: Page, runId: string): Promise<void> {
@@ -646,10 +668,9 @@ async function settleRealBinaryRun(page: Page, runId: string): Promise<void> {
   await expect(codingWindow).toHaveCount(0);
 }
 
-// Runs FIRST: this readiness probe asserts the #2476 AC4 setup surface, which only renders while
-// no workspace binding is active — the authority journey below binds and activates the fixture
-// workspace on the shared webServer, after which "Code setup" is legitimately replaced by the
-// binding summary (the exact ordering break behind nightly run 29635737112).
+// Run this probe before the authority journey binds the fixture workspace on the shared webServer.
+// The #2476 AC4 "Code setup" surface renders only until the binding summary replaces it
+// (the ordering failure in nightly run 29635737112).
 test("#2386 authority: the workbench readiness surface is live, not static", async ({ page }) => {
   await page.route("**/api/coding-workbench/runtime/readiness*", (route) =>
     route.fulfill({

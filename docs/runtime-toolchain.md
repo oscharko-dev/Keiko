@@ -26,7 +26,8 @@ provisioning the pinned Yarn smoke. They never execute a workspace-supplied pack
 - Full Linux test and coverage lanes plus macOS/Windows build, installation, native and environment
   regression checks. The latter cover temporary paths, local dates, certificate roots and actual
   isolated runtime selection; a successful Linux suite alone does not prove those host behaviors.
-- Local gate image: Node `26.13.1-bookworm`; sandbox fallback: `node:26.13.1-slim`, retaining the
+- Local gate image: Node `26.13.1-bookworm`; local CI image (`docker/gates/ci-runner.Dockerfile`): the
+  official Node 26.13.1 archive, checked against that release's digest list; sandbox fallback: `node:26.13.1-slim`, retaining the
   existing no-network and workspace-containment controls.
 - Portable Windows x64, macOS arm64, macOS x64 and Linux x64 Node 26.13.1 archives: SHA-256
   identities sourced from official Node release checksums by the existing approvals updater.

@@ -226,7 +226,14 @@ import { ConnectedScopePill } from "./ConnectedScopePill";
 import { ConnectorScopePill } from "./ConnectorScopePill";
 
 import { useFollowNewest } from "@/lib/useFollowNewest";
-import { COMPOSER_WRAP_CLASS, ComposerShell, composerEnterSubmits } from "./composer/ComposerShell";
+import {
+  COMPOSER_BOX_CLASS,
+  COMPOSER_SEND_CLASS,
+  COMPOSER_WRAP_CLASS,
+  ComposerNotice,
+  ComposerShell,
+  composerEnterSubmits,
+} from "./composer/ComposerShell";
 import { MarkdownComposer } from "./composer/MarkdownComposer";
 import type { ComposerInputHandle, ComposerKeyEvent } from "./composer/composer-editor-types";
 import {
@@ -2555,15 +2562,11 @@ function ModelCheckNotice({ model }: { readonly model: ModelCapability | undefin
   if (model === undefined) return null;
   if (model.conversationCheckPending === true)
     return (
-      <output className={composerParts.cmpComposerNotice}>
-        {t("chat.model.checking", { model: model.id })}
-      </output>
+      <ComposerNotice tone="hint">{t("chat.model.checking", { model: model.id })}</ComposerNotice>
     );
   if (model.conversationReady !== false) return null;
   return (
-    <output className={composerParts.cmpComposerNotice} data-state="danger">
-      {t("chat.model.notReady", { model: model.id })}
-    </output>
+    <ComposerNotice tone="error">{t("chat.model.notReady", { model: model.id })}</ComposerNotice>
   );
 }
 
@@ -2576,11 +2579,7 @@ function GitHubModelNotice({ session }: { readonly session: ChatSessionApi }): R
   if (model === undefined) return null;
   if (model.toolCalling === true && isToolCallingVerificationFresh(model.toolCallingVerification))
     return null;
-  return (
-    <output className={composerParts.cmpComposerNotice} data-state="failed">
-      {t("chat.connectors.githubModelUnavailable")}
-    </output>
-  );
+  return <ComposerNotice tone="hint">{t("chat.connectors.githubModelUnavailable")}</ComposerNotice>;
 }
 
 // What the composer's controls have to say stands in one line each under the input, never in the
@@ -2840,7 +2839,7 @@ function ComposerSendButton({
       ) : null}
       <button
         type={inert ? "button" : "submit"}
-        className="cmp-send cmp-tip-end"
+        className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}
         data-on={!inert}
         data-tip={sending ? runningLabel : sendButtonTip(noEligibleModels, loading, t)}
         aria-disabled={inert}
@@ -3001,8 +3000,8 @@ function ChatSourceTransitionStatus({
 
 // #4848: no activated model is a setup step while nothing was checked and failed (a first start,
 // an update, a changed connection): a calm hint that names the next step and opens Settings >
-// Models. A catalog that proves a failure (every model failed its check, or none could be read)
-// keeps the alert. `lib/setup-condition.ts` decides it for Chat and the Workbench alike.
+// Models. A catalog that proves a failure (a model failed its check, or none could be read) keeps
+// the alert, with the same way to Settings > Models. `lib/setup-condition.ts` decides it for Chat and the Workbench alike.
 function chatModelSetup(capabilities: readonly ModelCapability[] | undefined): SetupCondition {
   return classifySetup({
     modelBlocker: chatModelBlocker(capabilities),
@@ -3025,8 +3024,15 @@ function NoModelAlert({
   }, [step]);
   if (step === null) {
     return (
-      <div id={NO_MODEL_ALERT_ID} role="alert" className="gw-error cmp-no-model">
-        {t("chat.noModelAlert")}
+      <div className="gw-error cmp-no-model">
+        <span id={NO_MODEL_ALERT_ID} role="alert">
+          {t("chat.noModelAlert")}
+        </span>
+        {onOpenModelSettings === undefined ? null : (
+          <button type="button" className="gw-error-retry" onClick={onOpenModelSettings}>
+            {t("chat.setupHint.action.activate-model")}
+          </button>
+        )}
       </div>
     );
   }
@@ -3284,6 +3290,7 @@ function resolveRepositoryMentionInsertion(
 function composerBoxClassNameFor(compact: boolean, voiceDialogActive: boolean): string {
   return [
     "cmp-box",
+    COMPOSER_BOX_CLASS,
     styles.cmpBox,
     compact ? "cmp-box-compact" : "",
     voiceDialogActive ? styles.voiceDialogBox : "",
@@ -3392,21 +3399,6 @@ function ComposerStatusRow({
   );
 }
 
-function ChatAttachmentStrip({
-  attachments,
-  onRemove,
-}: {
-  readonly attachments: readonly PendingAttachment[];
-  readonly onRemove: (id: string) => void;
-}): ReactNode {
-  if (attachments.length === 0) return null;
-  return (
-    <div className={styles.cmpAttachmentStrip}>
-      <AttachmentStrip attachments={attachments} onRemove={onRemove} />
-    </div>
-  );
-}
-
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — the voice-dialogue overlay: the announced
 // headline live region (only while the aura is active) and the Voice Dialogue control layer
 // (only while available), each independently gated.
@@ -3432,7 +3424,7 @@ function VoiceDialogAttachments({
           ? voiceAttachmentNotice(locale, "staged")
           : t("attachment.voiceStaged")}
       </p>
-      <ChatAttachmentStrip attachments={attachments} onRemove={onRemove} />
+      <AttachmentStrip attachments={attachments} onRemove={onRemove} />
     </div>
   );
 }
@@ -4401,7 +4393,15 @@ function ComposerCoreImpl({
             />
           }
           // Keep editing the next draft while the preceding answer streams.
-          aboveInput={<AttachDropZone enabled={attachEnabled} onFiles={handleFiles} />}
+          aboveInput={
+            <>
+              <AttachDropZone enabled={attachEnabled} onFiles={handleFiles} />
+              <AttachmentStrip
+                attachments={pendingAttachments}
+                onRemove={removePendingAttachment}
+              />
+            </>
+          }
           // A pasted screenshot or file joins the attachments like a dropped one.
           onPasteFiles={attachEnabled ? handleFiles : undefined}
           belowInput={
@@ -4426,19 +4426,13 @@ function ComposerCoreImpl({
                 references={repositoryReferences}
                 onRemove={removeRepositoryReference}
               />
-              {/* Chip strip below the textarea, above the composer bar (AC #3) */}
-              <ChatAttachmentStrip
-                attachments={pendingAttachments}
-                onRemove={removePendingAttachment}
-              />
               <ComposerControlNotices
                 session={session}
                 selectedModelCapability={selectedModelCapability}
               />
-              {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
+              {/* Inline rejection notice above the draft; it is announced politely (AC #2) */}
               <AttachRejectionAlert
                 {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
-                className={composerParts.cmpComposerNotice}
               />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation

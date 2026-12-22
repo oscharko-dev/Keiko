@@ -11,6 +11,8 @@ import {
   RULES_SONARCLOUD_DOES_NOT_ACTIVATE,
   sanitizeField,
   selectFindings,
+  parseAddedLines,
+  annotations,
 } from "../report-local-sonar-findings.mjs";
 
 function issue(component, rule, line, message = "something", severity = "MINOR") {
@@ -351,6 +353,7 @@ describe("the analyzer payload is untrusted text", () => {
 
   it("does not let an unrelated truncated full scan overturn a known-empty diff", async () => {
     const capped = { total: 900, issues: [] };
+    const log = vi.fn();
     const error = vi.fn();
     const setExitCode = vi.fn();
 
@@ -358,11 +361,13 @@ describe("the analyzer payload is untrusted text", () => {
       input: JSON.stringify(capped),
       scope: "changed",
       changedJson: "[]",
-      log: vi.fn(),
+      log,
       error,
       setExitCode,
     });
 
+    // The printed verdict agrees with the exit status.
+    expect(log.mock.calls.flat().join("\n")).toContain("local-sonar: PASS");
     expect(setExitCode).toHaveBeenCalledWith(0);
     expect(error).not.toHaveBeenCalled();
   });
@@ -388,5 +393,130 @@ describe("the analyzer payload is untrusted text", () => {
   it("calls a complete payload with no finding clean", () => {
     expect(isTruncated({ total: 2, issues: [{}, {}] })).toBe(false);
     expect(isTruncated({ issues: [] })).toBe(false);
+  });
+});
+
+describe("new code only (--new-lines)", () => {
+  const diff = [
+    "diff --git a/scripts/a.mjs b/scripts/a.mjs",
+    "--- a/scripts/a.mjs",
+    "+++ b/scripts/a.mjs",
+    "@@ -3,0 +4,2 @@",
+    "+const x = 1;",
+    "+++ b/not-a-header.mjs",
+    "@@ -9 +11 @@",
+    "+const y = 2;",
+    "diff --git a/scripts/b.mjs b/scripts/b.mjs",
+    "+++ b/scripts/b.mjs",
+    "@@ -1,2 +0,0 @@",
+  ].join("\n");
+  const issue = (component, startLine, endLine = startLine) => ({
+    rule: "javascript:S1",
+    component: `keiko-local:${component}`,
+    line: startLine,
+    textRange: { startLine, endLine },
+    message: "m",
+  });
+
+  it("reads the added ranges of each file and no header out of added content", () => {
+    expect([...parseAddedLines(diff)]).toEqual([
+      [
+        "scripts/a.mjs",
+        [
+          [4, 5],
+          [11, 11],
+        ],
+      ],
+      ["scripts/b.mjs", []],
+    ]);
+  });
+
+  it("keeps a finding that touches an added line and drops an older one", () => {
+    const payload = {
+      issues: [
+        issue("scripts/a.mjs", 5),
+        issue("scripts/a.mjs", 2, 4),
+        issue("scripts/a.mjs", 8),
+        issue("scripts/b.mjs", 1),
+        { rule: "javascript:S2", component: "keiko-local:scripts/a.mjs", message: "whole file" },
+      ],
+    };
+    const changed = ["scripts/a.mjs", "scripts/b.mjs"];
+
+    const findings = selectFindings(payload, {
+      scope: "changed",
+      changed,
+      added: parseAddedLines(diff),
+    });
+
+    expect(findings.map((finding) => [finding.rule, finding.line])).toEqual([
+      ["javascript:S1", 5],
+      ["javascript:S1", 2],
+      ["javascript:S2", 0],
+    ]);
+  });
+
+  it("keeps what it cannot place and follows secondary locations", () => {
+    const flows = [{ locations: [{ textRange: { startLine: 5, endLine: 5 } }] }];
+    const payload = {
+      issues: [
+        { ...issue("scripts/a.mjs", 90), rule: "javascript:S3776", flows },
+        issue("scripts/untracked.mjs", 1),
+      ],
+    };
+    const changed = ["scripts/a.mjs", "scripts/untracked.mjs"];
+
+    const findings = selectFindings(payload, {
+      scope: "changed",
+      changed,
+      added: parseAddedLines(diff),
+    });
+
+    expect(findings).toHaveLength(2);
+  });
+
+  it("reads the header of a path with a space", () => {
+    const spaced = "diff --git a/d/a b.ts b/d/a b.ts\n+++ b/d/a b.ts\t\n@@ -0,0 +1 @@\n+x";
+    expect([...parseAddedLines(spaced)]).toEqual([["d/a b.ts", [[1, 1]]]]);
+  });
+
+  it("escapes what an annotation command would read as syntax", () => {
+    const finding = { rule: "r", path: "a:b,100%.ts", line: 2, message: "50% done" };
+    expect(annotations([finding])).toEqual(["::error file=a%3Ab%2C100%25.ts,line=2::r 50%25 done"]);
+  });
+
+  it("filters only when a new-code base is named, and annotates on a GitHub runner", async () => {
+    const readAdded = vi.fn(() => parseAddedLines(diff));
+    const log = vi.fn();
+    const setExitCode = vi.fn();
+    const input = JSON.stringify({ issues: [issue("scripts/a.mjs", 8)] });
+    const io = { input, scope: "changed", changed: "scripts/a.mjs", log, setExitCode, readAdded };
+
+    await executeLocalSonarCli({ ...io, newSince: "", githubActions: "true" });
+    await executeLocalSonarCli({ ...io, newSince: "a".repeat(40) });
+
+    expect(setExitCode.mock.calls).toEqual([[1], [0]]);
+    expect(readAdded.mock.calls).toEqual([["a".repeat(40)]]);
+    const lines = log.mock.calls.map(([line]) => line);
+    const commands = lines.filter((line) => line.startsWith("::"));
+    const token = commands[0].slice("::stop-commands::".length);
+    expect(commands).toEqual([
+      `::stop-commands::${token}`,
+      `::${token}::`,
+      "::error file=scripts/a.mjs,line=8::javascript:S1 m",
+    ]);
+    // The quoted report sits inside the window in which the runner reads no command.
+    const report = lines.findIndex((line) => line.startsWith("local-sonar: 1 finding"));
+    expect(report).toBeGreaterThan(lines.indexOf(commands[0]));
+    expect(report).toBeLessThan(lines.indexOf(commands[1]));
+  });
+});
+
+describe("a capped issue list", () => {
+  it("is never called a pass", () => {
+    const report = renderFindings([], { total: 501, issues: [{}] }, "changed");
+
+    expect(report).toContain("local-sonar: NOT MEASURED");
+    expect(report).not.toContain("PASS");
   });
 });

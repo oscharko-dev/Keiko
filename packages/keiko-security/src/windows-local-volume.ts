@@ -201,9 +201,15 @@ function constrainedProgram(path: string): ConstrainedPowerShellProgram {
   return { ...CONSTRAINED, input: lines.map(constrainedInputLine).join("") };
 }
 
+/** The path without its trailing separators, in one letter case. */
+function comparable(path: string): string {
+  let end = path.length;
+  while (path.endsWith("\\", end)) end -= 1;
+  return path.slice(0, end).toLowerCase();
+}
+
 /** Whether the opened folder is the one its path names, and not one that a link leads to. */
 function namesItself({ path, finalPath, linked }: WindowsFolderFacts): boolean {
-  const comparable = (text: string): string => text.replace(/\\+$/u, "").toLowerCase();
   if (comparable(path) === comparable(finalPath)) return true;
   // `C:\Users\MARIAM~1` is the same folder as `C:\Users\Maria Muster`.
   const sameDrive = driveOf(path).toLowerCase() === driveOf(finalPath).toLowerCase();
@@ -222,12 +228,13 @@ function reportedVolume(line: string): readonly ReportedVolume[] {
   const volume = /^V\|(\d{0,2})\|(\d{0,10})$/u.exec(line);
   const [, type, serial = ""] = drive ?? volume ?? [];
   if (type === undefined) return [];
+  const digits = drive === null ? serial : `0x${serial}`;
   return [
     {
       source: drive === null ? "volume" : "drive",
       local: LOCAL_DRIVE_TYPES.has(type),
       // A drive or volume without a medium or a file system has no number.
-      serial: serial === "" ? -1n : BigInt(drive === null ? serial : `0x${serial}`),
+      serial: serial === "" ? -1n : BigInt(digits),
     },
   ];
 }

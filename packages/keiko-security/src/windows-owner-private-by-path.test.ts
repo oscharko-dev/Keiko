@@ -14,13 +14,6 @@ import { nodePathReader } from "./windows-owner-private-by-path.js";
 
 // What Node really reads, on a real folder: every other test of the inspection replaces this reader.
 describe("what Node reads for an inspection by path", () => {
-  it("asks Windows for the resolved path: Node's own walk does not see a substituted drive", () => {
-    const native = vi.spyOn(realpathSync, "native").mockReturnValue("C:\\real");
-    expect(nodePathReader.resolveFolder("S:\\")).toBe("C:\\real");
-    expect(native).toHaveBeenCalledWith("S:\\");
-    native.mockRestore();
-  });
-
   let root = "";
   const at = (...parts: readonly string[]): string => join(root, ...parts);
 
@@ -33,6 +26,13 @@ describe("what Node reads for an inspection by path", () => {
   });
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("asks Windows for the resolved path: Node's own walk does not see a substituted drive", () => {
+    const native = vi.spyOn(realpathSync, "native").mockReturnValue("C:\\real");
+    expect(nodePathReader.resolveFolder("S:\\")).toBe("C:\\real");
+    expect(native).toHaveBeenCalledWith("S:\\");
+    native.mockRestore();
   });
 
   it("identifies the object itself and counts its names", () => {

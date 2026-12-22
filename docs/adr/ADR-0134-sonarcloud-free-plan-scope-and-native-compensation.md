@@ -94,14 +94,14 @@ JavaScript/TypeScript plugin `13.8.0.44569`, whose 2026-09-03 log analyzed about
 indexed inventory. This makes unchanged production sources part of the pre-merge scanner-warning
 verdict while retaining Sonar's PR-scoped issue and coverage evaluation.
 
-### D3 — Manual analysis always means the remote `dev` revision
+### D3 — One commit per run, and only `dev` reaches the branch analysis
 
-For `workflow_dispatch`, the coverage/Sonar job and its three coverage-producer jobs check out
-`dev` independently of the branch selected in the GitHub UI. This keeps every LCOV and blob
-artifact on the same revision that the scanner checks, compares with `origin/dev`, and analyzes.
-Every unrelated manually dispatched lane keeps the selected immutable `github.sha`; dispatching the
-Sonar repair lane must not silently retarget the rest of the matrix. The New Code Definition remains
-`previous_version`; neither
+**Amended 2026-12-22 (#4931).** Every run, a dispatched one included, checks out its own immutable
+`github.sha` in all jobs. Until then the coverage jobs of a dispatch checked out the moving `dev`: a
+merge during the run mixed two commits in one coverage report, which also hit the nightly full
+control once it could be started by hand. The branch analysis of `dev` stays bound to `dev`:
+`sonar-dev-analysis.yml` analyzes a dispatched run only when it ran on `dev` and its commit is still
+the head of `dev`. The New Code Definition remains `previous_version`; neither
 `sonar.projectVersion` nor the leak period may be manipulated to hide findings.
 
 ### D4 — LCOV covers the complete instrumentable production scope
@@ -132,10 +132,14 @@ executes hermetic launcher/keychain-boundary checks. On Windows, MSVC compiles a
 launcher with `/std:c17 /W4 /WX /analyze`; .NET builds the RFC3161 implementation with current
 built-in analyzers and warnings-as-errors before the existing hermetic fixtures run.
 
-These checks are part of the cross-platform smoke estate, which is a mandatory dependency of the
-required `ci` aggregate. Windows remains a full `cross-platform-smoke` matrix leg, so it runs the
-same typecheck, build, package preparation, UI build, install smoke, and optional-native install
-smoke as Linux and macOS before the Windows-native compensation steps. To avoid allocating a
+Both jobs that run these checks are mandatory dependencies of the required `ci` aggregate. The macOS
+checks run in the macOS leg of `cross-platform-smoke`. The Windows checks run in the Windows leg of
+`portable-secure-read` (amended 2026-12-22, #4931): that job installs the same pinned toolchain
+anyway, and in the `full` leg of the matrix they took 7.6 of its 21 minutes. They keep the condition
+of that leg. In return the macOS typecheck runs in the macos-arm64 leg of `portable-secure-read`.
+Windows remains a full part of the `cross-platform-smoke` matrix: typecheck, build and the
+Windows-only suites in the `full` leg, the UI build and the two install smokes in the legs that need
+it. To avoid allocating a
 Windows runner for changes that cannot affect that platform, the matrix omits only the Windows leg
 when the trusted change-scope classifier reports `windows-relevant=false`; pushes and manual
 dispatches still include Windows. A failed, cancelled, neutral, stale, or missing platform result
@@ -175,7 +179,8 @@ project version, and baseline date are not moved to conceal them.
 - Analysis scope, LCOV applicability, scanner warnings, and native compensation are executable and
   drift-tested instead of prose-only.
 - Every productive native source has build-aware evidence on its owning platform.
-- Manual analyses are reproducibly bound to the current remote `dev` commit.
+- Manual analyses are reproducibly bound to the commit of their run, and only one that is the head of
+  `dev` updates the branch analysis.
 - Free-plan limitations and AI assurance status are represented without unsupported badges or
   paid dependencies.
 

@@ -2,7 +2,7 @@
   "releaseEvidenceVersion": 1,
   "staticExport": {
     "root": "dist/ui/static",
-    "fileCount": 478
+    "fileCount": 459
   },
   "b1": {
     "firstLoadScriptCount": 21,

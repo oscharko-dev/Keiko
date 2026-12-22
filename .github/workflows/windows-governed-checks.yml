@@ -1,42 +1,21 @@
+# LAB BRANCH ONLY, never merged: one Windows suite as the runner's account and as a standard one (#4794).
 name: Windows governed checks without a container runtime
-
-# #4878 (ADR-0043 D20/D21): a Windows host without Docker or Podman runs every governed check (the
-# verifier's typecheck, tests and lint, and a Coding run's package-script command) in the pinned step
-# supervisor's AppContainer, and none is skipped or refused. The job hides the hosted runner's Docker
-# first, so it measures the typical customer machine. A skipped test certifies nothing:
-# `check-vitest-report-ran.mjs` fails the lane on any skip.
 on:
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - ".github/workflows/windows-governed-checks.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "packages/keiko-sandbox/**"
-      - "packages/keiko-server/src/command-runner.ts"
-      - "packages/keiko-server/src/editor/verificationExecution.ts"
-      - "packages/keiko-server/src/editor/verificationExecution.windows-lab.test.ts"
-      - "packages/keiko-server/src/editor/windowsStep*.ts"
-      - "packages/keiko-tools/src/exec.ts"
-      - "packages/keiko-tools/src/windows-step*.ts"
-      - "packages/keiko-verification/src/orchestrator.ts"
-      - "scripts/check-vitest-report-ran.mjs"
-      - "scripts/restore-hosted-windows-container-access.ps1"
-  schedule:
-    - cron: "10 5 * * *"
   workflow_dispatch: {}
-
 permissions: {}
-
 jobs:
-  governed-checks:
-    name: Governed checks on Windows without Docker
-    runs-on: windows-2025
-    timeout-minutes: 45
+  accounts:
+    runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
+      - name: Who works here
+        shell: powershell
+        run: |
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          "account ends in $($sid.Split('-')[-1])"
+          icacls.exe D:\a
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -50,35 +29,12 @@ jobs:
       - name: Install dependencies with the Windows runtime package
         shell: pwsh
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build workspace packages
+      - name: Build the package
         shell: pwsh
-        run: npm run build:packages
-      - name: Restore the stock container access of the hosted Windows image
-        shell: pwsh
-        timeout-minutes: 5
-        run: ./scripts/restore-hosted-windows-container-access.ps1
-      # The hosted image ships Docker; a customer machine usually does not. Stop the engine and take
-      # every Docker and Podman folder off PATH for the steps below, then prove neither is reachable.
-      - name: Hide the container runtimes
-        shell: pwsh
-        run: |
-          Get-Service -Name docker -ErrorAction SilentlyContinue | Stop-Service -Force
-          $kept = ($env:PATH -split ';') | Where-Object {
-            $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'docker.exe')) -and
-            -not (Test-Path -LiteralPath (Join-Path $_ 'podman.exe'))
-          }
-          "PATH=$($kept -join ';')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Run the governed checks
-        shell: pwsh
-        env:
-          KEIKO_WINDOWS_STEP_LAB: "1"
-          KEIKO_OS_KEYCHAIN: "off"
-        run: |
-          if (Get-Command docker -ErrorAction SilentlyContinue) { throw 'docker is still on PATH' }
-          if (Get-Command podman -ErrorAction SilentlyContinue) { throw 'podman is still on PATH' }
-          $report = Join-Path $env:GITHUB_WORKSPACE 'windows-governed-checks.json'
-          npx vitest run packages/keiko-server/src/editor/verificationExecution.windows-lab.test.ts --reporter=default --reporter=json --outputFile="$report"
-          $tests = $LASTEXITCODE
-          node scripts/check-vitest-report-ran.mjs "$report"
-          $ran = $LASTEXITCODE
-          if ($tests -ne 0 -or $ran -ne 0) { exit 1 }
+        run: node node_modules/typescript/bin/tsc -b packages/keiko-security
+      - name: As the runner's account
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-constrained-language.windows.real.test.ts --reporter=verbose
+      - name: As a standard account
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: ./scripts/testing/run-windows-suite-as-standard-account.ps1 -Suite packages/keiko-security/src/windows-constrained-language.windows.real.test.ts

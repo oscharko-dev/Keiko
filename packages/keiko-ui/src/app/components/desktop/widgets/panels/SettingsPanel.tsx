@@ -29,7 +29,7 @@ import { describeVoiceProviderAvailability } from "@/lib/types";
 import { Icons } from "../../Icons";
 
 import KeikoSelect from "../../KeikoSelect";
-import { personaLabel } from "../../VoiceDialogMode";
+import { PERSONA_KEYS } from "../../VoiceDialogMode";
 import {
   readVoicePersonaPreference,
   VOICE_PERSONA_CHANGED_EVENT,
@@ -193,6 +193,7 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
   const locale = useLocale();
   const setLocale = useSetLocale();
   const t = useTranslate();
+  const tUi = useOptionalWidgetTranslate();
   const voicePersonaOptions = useMemo(
     () => (voicePersonas.length > 0 ? voicePersonas : VOICE_PERSONAS),
     [voicePersonas],
@@ -236,7 +237,7 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
     {
       options: voicePersonaOptions.map((persona) => ({
         value: persona,
-        label: personaLabel(persona),
+        label: tUi(PERSONA_KEYS[persona]),
       })),
     },
   ];

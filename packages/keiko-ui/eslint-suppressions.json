@@ -73,11 +73,6 @@
       "count": 4
     }
   },
-  "src/app/components/desktop/LeftRail.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/ModelSelection.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 1
@@ -621,34 +616,10 @@
       "count": 3
     }
   },
-  "src/app/components/desktop/widgets/cards/BrowserWidget.tsx": {
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/CommandsWidget.tsx": {
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 2
-    }
-  },
   "src/app/components/desktop/widgets/cards/ConnectorPickerWidget.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 2
     },
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/ContainerStatusWidget.tsx": {
     "complexity": {
       "count": 1
     },
@@ -874,32 +845,6 @@
       "count": 5
     }
   },
-  "src/app/components/desktop/widgets/cards/ReviewWidget.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
-    },
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/RuntimeHubWidget.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/RuntimeHubWidget.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/TerminalWidget.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/widgets/cards/debugSessionStore.ts": {
     "complexity": {
       "count": 4
@@ -995,7 +940,7 @@
   },
   "src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 3
+      "count": 2
     },
     "complexity": {
       "count": 2
@@ -1195,7 +1140,7 @@
   },
   "src/app/components/desktop/widgets/index.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 34
+      "count": 24
     },
     "complexity": {
       "count": 1
@@ -1520,11 +1465,6 @@
     },
     "max-lines-per-function": {
       "count": 4
-    }
-  },
-  "src/app/components/desktop/windows/connectionUtils.test.ts": {
-    "complexity": {
-      "count": 1
     }
   },
   "src/app/components/desktop/windows/connectionUtils.ts": {

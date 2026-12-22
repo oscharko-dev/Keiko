@@ -1,7 +1,17 @@
 "use client";
 import { formatDate } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
+import { Button } from "../shared/Button";
+import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import type {
   CodingWorkbenchSchedule,
   CodingWorkbenchScheduleAction,
@@ -14,7 +24,11 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { workbenchNoticeMarks } from "./codingWorkbenchNotice";
+import noticeStyles from "./CodingWorkbenchNotice.module.css";
 import styles from "./CodingHistory.module.css";
+
+const ErrorMark = workbenchNoticeMarks.error;
 
 /**
  * A scheduled wake is started by the server, not by this window, so no run of this window changes
@@ -39,29 +53,68 @@ const SCHEDULE_REREAD_MAX_ARM_MS = 24 * 60 * 60 * 1_000;
  * server answered that a run holds the task), `onWakeMayHaveRun` reads the run status again, so
  * the open task follows the wake run live instead of after a reload.
  */
+interface CodingWorkbenchSchedulesProps {
+  readonly taskId: string | undefined;
+  readonly runActive: boolean;
+  readonly onWakeMayHaveRun?: (() => Promise<boolean>) | undefined;
+  readonly panel?: { readonly open: boolean; readonly onClose: () => void };
+}
+
 export function CodingWorkbenchSchedules({
   taskId,
   runActive,
   onWakeMayHaveRun,
-}: {
-  readonly taskId: string | undefined;
-  readonly runActive: boolean;
-  readonly onWakeMayHaveRun?: (() => Promise<boolean>) | undefined;
-}): ReactNode {
-  const locale = useLocale();
+  panel,
+}: CodingWorkbenchSchedulesProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const { schedules, failed, waiting, busy, act } = useTaskSchedules(
-    taskId,
-    runActive,
-    onWakeMayHaveRun,
+  const view = useTaskSchedules(taskId, runActive, onWakeMayHaveRun);
+  if (taskId === undefined || panel?.open === false) return null;
+  if (panel === undefined && view.schedules.length === 0) return null;
+  const contents = (
+    <ScheduleList view={view} runActive={runActive} labelled={panel === undefined} />
   );
-  if (taskId === undefined || schedules.length === 0) return null;
-  // The run this window shows holds the actions. A schedule's `run-active` wait says only that some
-  // run holds the runtime, perhaps another task's, so it never locks this task's controls; a change
-  // the server holds back is a wait the person may try again.
+  return panel === undefined ? (
+    contents
+  ) : (
+    <CodingWorkbenchReadPanel
+      title={t("codingWorkbench.schedules.title")}
+      closeLabel={t("codingWorkbench.schedules.close")}
+      onClose={panel.onClose}
+    >
+      {contents}
+    </CodingWorkbenchReadPanel>
+  );
+}
+
+function NoSchedules({ loading }: { readonly loading: boolean }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
   return (
-    <section className={styles.cmpSchedules} aria-label={t("codingWorkbench.schedules.title")}>
-      <strong>{t("codingWorkbench.schedules.title")}</strong>
+    <output>
+      {t(loading ? "codingWorkbench.schedules.loading" : "codingWorkbench.schedules.empty")}
+    </output>
+  );
+}
+
+function ScheduleList({
+  view,
+  runActive,
+  labelled,
+}: {
+  readonly view: ScheduleView;
+  readonly runActive: boolean;
+  readonly labelled: boolean;
+}): ReactNode {
+  const { schedules, failed, waiting, busy, loading, act, retry } = view;
+  const t = useCodingWorkbenchTranslate();
+  const locale = useLocale();
+  return (
+    <section
+      className={styles.cmpSchedules}
+      data-in-panel={!labelled}
+      aria-label={t("codingWorkbench.schedules.title")}
+    >
+      {labelled ? <strong>{t("codingWorkbench.schedules.title")}</strong> : null}
+      {!failed && schedules.length === 0 ? <NoSchedules loading={loading} /> : null}
       <ul>
         {schedules.map((schedule) => (
           <li key={schedule.id}>
@@ -77,7 +130,13 @@ export function CodingWorkbenchSchedules({
           </li>
         ))}
       </ul>
-      {failed ? <p role="alert">{t("codingWorkbench.schedules.error")}</p> : null}
+      {failed ? (
+        <div className={noticeStyles.cmpNotice} data-tone="error" role="alert">
+          <ErrorMark size={16} aria-hidden="true" />
+          <span>{t("codingWorkbench.schedules.error")}</span>
+          <Button onClick={retry}>{t("codingWorkbench.schedules.retry")}</Button>
+        </div>
+      ) : null}
       {!failed && waiting !== undefined ? (
         <output>{t(`codingWorkbench.schedules.waitsFor.${waiting}`)}</output>
       ) : null}
@@ -105,6 +164,8 @@ interface ScheduleView {
   readonly failed: boolean;
   readonly waiting: ScheduleHold | undefined;
   readonly busy: boolean;
+  readonly loading: boolean;
+  readonly retry: () => void;
   readonly act: (scheduleId: string, action: CodingWorkbenchScheduleAction) => Promise<void>;
 }
 
@@ -146,7 +207,12 @@ function useTaskSchedules(
   }, [reread, followRun]);
   useWakeReread(taskId === undefined ? NO_SCHEDULES : schedules, settledReads, rereadDue);
   const action = useScheduleAction(taskId, runActive, { followRun, runReads }, reread);
-  return { schedules, ...action, failed: listFailed || action.failed };
+  return {
+    schedules,
+    ...action,
+    loading: settledReads === 0,
+    failed: listFailed || action.failed,
+  };
 }
 
 interface RunFollow {
@@ -175,6 +241,26 @@ function useFollowRun(onWakeMayHaveRun: (() => Promise<boolean>) | undefined): R
   return { followRun, runReads };
 }
 
+interface HeldChange {
+  readonly taskId: string;
+  readonly hold: ScheduleHold;
+  readonly reads: number;
+}
+
+// The wait ends once the run is shown, or once any later run read shows none, the background
+// reads after a wake included: a wake run that ended before this window saw it start leaves
+// nothing to wait for.
+function useEndedHold(
+  runActive: boolean,
+  runReads: number,
+  setHeldFor: Dispatch<SetStateAction<HeldChange | undefined>>,
+): void {
+  useEffect(() => {
+    if (runActive) setHeldFor(undefined);
+    else setHeldFor((held) => (held?.hold === "run" && runReads > held.reads ? undefined : held));
+  }, [runActive, runReads, setHeldFor]);
+}
+
 // Pause, resume or delete one schedule. The task whose last change failed keeps its alert through
 // the list read that follows, and another task never shows it; a change the server held back
 // because a run holds the task is a wait, which a settled run ends.
@@ -183,12 +269,10 @@ function useScheduleAction(
   runActive: boolean,
   { followRun, runReads }: RunFollow,
   reread: () => void,
-): Omit<ScheduleView, "schedules"> {
+): Omit<ScheduleView, "schedules" | "loading"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
   // `reads` is the count of shown run reads when the change was held: a later one settles it.
-  const [heldFor, setHeldFor] = useState<
-    { readonly taskId: string; readonly hold: ScheduleHold; readonly reads: number } | undefined
-  >(undefined);
+  const [heldFor, setHeldFor] = useState<HeldChange | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const shownReads = useRef(runReads);
   useEffect(() => {
@@ -216,15 +300,15 @@ function useScheduleAction(
     },
     [taskId, followRun, reread],
   );
-  // The wait ends once the run is shown, or once any later run read shows none, the background
-  // reads after a wake included: a wake run that ended before this window saw it start leaves
-  // nothing to wait for.
-  useEffect(() => {
-    if (runActive) setHeldFor(undefined);
-    else setHeldFor((held) => (held?.hold === "run" && runReads > held.reads ? undefined : held));
-  }, [runActive, runReads]);
+  useEndedHold(runActive, runReads, setHeldFor);
+  // Reading the list again answers the failed change: it shows what the schedule is now.
+  const retry = useCallback((): void => {
+    setFailedFor(undefined);
+    reread();
+  }, [reread]);
   return {
     act,
+    retry,
     busy,
     failed: taskId !== undefined && failedFor === taskId,
     waiting: taskId !== undefined && heldFor?.taskId === taskId ? heldFor.hold : undefined,

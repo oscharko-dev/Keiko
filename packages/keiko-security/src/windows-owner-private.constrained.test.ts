@@ -334,6 +334,20 @@ describe("the owner-private question without .NET methods", () => {
     expect(files[1]).toMatchObject({ facts: { fileIndex: 42n, volumeSerial: 7n, attributes: 32 } });
   });
 
+  it.each([
+    ["fails", { status: 1, stdout: "", stderr: "" }],
+    ["names no account", { status: 0, stdout: "Everyone\r\n", stderr: "" }],
+  ])("adds no cause to its line when whoami %s: there is no code to tell", (_label, result) => {
+    const events: SecurityLogEvent[] = [];
+    const { runner } = host(machine());
+    const failing: WindowsProgramRunner = (command, args, options) =>
+      command === WHOAMI ? result : runner(command, args, options);
+    expect(() => inspect(failing, [FILE], {}, events)).toThrow();
+    expect(events).toHaveLength(1);
+    expect(events[0]?.extra).toMatchObject({ failureKind: "account-unknown" });
+    expect(events[0]?.extra).not.toHaveProperty("causeKind");
+  });
+
   it("asks for the account only after a constrained answer, and refuses one it cannot read", () => {
     const { runner } = host(machine());
     const unnamed: WindowsProgramRunner = (command, args, options) =>

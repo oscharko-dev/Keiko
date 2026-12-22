@@ -62,12 +62,7 @@ export async function openExternal(url, seams = {}) {
         return;
       }
       // Decided before the child is ended: an error of that must not change the answer.
-      reject(
-        openerError(
-          "timeout",
-          "the browser opener did not finish in time; its window may still appear",
-        ),
-      );
+      reject(openerError("timeout", "the browser opener did not finish in time"));
       child.kill();
     }, opener.timeoutMs ?? XDG_OPEN_ANSWER_LIMIT_MS);
     child.on("error", (error) => {

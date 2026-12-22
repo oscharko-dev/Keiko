@@ -532,16 +532,19 @@ function ownsBindingAttempt(attempt: BindingAttempt): boolean {
 function finishBindingAttempt(
   attempt: BindingAttempt,
   failure: BindingFailure | null | undefined,
+  awaitingRead: boolean,
 ): void {
   const { input, owner, inFlight, setAttempt } = attempt;
   inFlight.current = false;
-  if (input.selectionIntent !== undefined) attempt.settleIntent(input.selectionIntent);
+  if (!awaitingRead && input.selectionIntent !== undefined)
+    attempt.settleIntent(input.selectionIntent);
   setAttempt((previous) => {
     if (previous.owner !== owner) return previous;
     if (!ownsBindingAttempt(attempt)) return IDLE_BINDING_ATTEMPT;
     return {
       ...previous,
       failure: failure === undefined ? previous.failure : failure,
+      handled: !awaitingRead,
       pending: false,
     };
   });
@@ -590,16 +593,24 @@ async function refreshAppliedBinding(
   return true;
 }
 
+function waitingForSelectionRead(input: LocationInput): boolean {
+  return input.branchLoading || input.workspaceLoading || input.locationsPending === true;
+}
+
 async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise<void> {
   const { input, latest, owner } = attempt;
   const correlationId = newClientCorrelationId();
   let failure: BindingFailure | null | undefined;
   let phase: BindingPhase = "lookup";
+  let awaitingRead = false;
   try {
     // A folder has no branch to resolve: it is bound in place as it is.
     const branch = input.folderMode ? "" : await targetBranch(root, input.branch, correlationId);
     const current = latest.current;
     if (current?.owner !== owner || !selectionNeedsBinding(input, current.input)) {
+      // The write has not started. A same-selection readiness read can still re-open the attempt
+      // without turning the interrupted lookup into a refused checkout.
+      awaitingRead = current?.owner === owner && waitingForSelectionRead(current.input);
       reportClientDiagnostic("[keiko] coding workbench checkout selection superseded", {
         correlationId,
         gitClientOperation: { operation: "checkout-selection", outcome: "discarded-succeeded" },
@@ -617,7 +628,7 @@ async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise
   } catch (error) {
     failure = reportBindingAttemptFailure(attempt, phase, error, correlationId);
   } finally {
-    finishBindingAttempt(attempt, failure);
+    finishBindingAttempt(attempt, failure, awaitingRead);
   }
 }
 

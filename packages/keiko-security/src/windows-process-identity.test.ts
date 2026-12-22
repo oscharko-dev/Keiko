@@ -307,6 +307,7 @@ describe("readWindowsProcessCommandLine without .NET methods", () => {
     ["a foreign line", ["C|78", "XX9"]],
     ["something other than numbers", ["C|78,x"]],
     ["an answer that ends in the middle", ["C|78,"]],
+    ["a number that is no UTF-16 unit", ["C|78,65601"]],
     ["the other program's kind of answer", ["C|78", "", "C|79"]],
   ])("learns nothing from %s", (_label, lines) => {
     expect(answered(lines)).toBeUndefined();

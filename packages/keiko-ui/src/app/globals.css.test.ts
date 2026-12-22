@@ -128,14 +128,6 @@ const pdfViewerComponent = readFileSync(
   resolve(here, "components/desktop/widgets/cards/PdfCitationPreviewWindow.tsx"),
   "utf8",
 );
-const browserWidgetModuleCss = readFileSync(
-  resolve(here, "components/desktop/widgets/cards/BrowserWidget.module.css"),
-  "utf8",
-).replace(/\r\n?/g, "\n");
-const browserWidgetComponent = readFileSync(
-  resolve(here, "components/desktop/widgets/cards/BrowserWidget.tsx"),
-  "utf8",
-);
 const connectorPickerModuleCss = readFileSync(
   resolve(here, "components/desktop/widgets/cards/ConnectorPickerWidget.module.css"),
   "utf8",
@@ -144,20 +136,6 @@ const connectorPickerComponent = readFileSync(
   resolve(here, "components/desktop/widgets/cards/ConnectorPickerWidget.tsx"),
   "utf8",
 );
-const terminalWidgetModuleCss = readFileSync(
-  resolve(here, "components/desktop/widgets/cards/TerminalWidget.module.css"),
-  "utf8",
-).replace(/\r\n?/g, "\n");
-const terminalWidgetComponent = readFileSync(
-  resolve(here, "components/desktop/widgets/cards/TerminalWidget.tsx"),
-  "utf8",
-);
-const terminalStyleConsumerComponents = [
-  terminalWidgetComponent,
-  readFileSync(resolve(here, "components/desktop/widgets/cards/CommandsWidget.tsx"), "utf8"),
-  readFileSync(resolve(here, "components/desktop/widgets/cards/RuntimeHubWidget.tsx"), "utf8"),
-  readFileSync(resolve(here, "components/desktop/widgets/cards/ContainerStatusWidget.tsx"), "utf8"),
-];
 const figmaImageSourceModuleCss = readFileSync(
   resolve(here, "components/desktop/widgets/figma/FigmaImageSourceWindow.module.css"),
   "utf8",
@@ -174,31 +152,15 @@ const timelinePanelComponent = readFileSync(
   resolve(here, "components/desktop/widgets/panels/TimelinePanel.tsx"),
   "utf8",
 );
-const notificationsPanelModuleCss = readFileSync(
-  resolve(here, "components/desktop/widgets/panels/NotificationsPanel.module.css"),
-  "utf8",
-).replace(/\r\n?/g, "\n");
-const notificationsPanelComponent = readFileSync(
-  resolve(here, "components/desktop/widgets/panels/NotificationsPanel.tsx"),
-  "utf8",
-);
-const mobilePanelModuleCss = readFileSync(
-  resolve(here, "components/desktop/widgets/panels/MobilePanel.module.css"),
-  "utf8",
-).replace(/\r\n?/g, "\n");
-const mobilePanelComponent = readFileSync(
-  resolve(here, "components/desktop/widgets/panels/MobilePanel.tsx"),
-  "utf8",
-);
 const lazyWidgetCss = [
   pdfViewerModuleCss,
-  browserWidgetModuleCss,
+  readFileSync(
+    resolve(here, "components/desktop/widgets/cards/TerminalWidget.module.css"),
+    "utf8",
+  ).replace(/\r\n?/g, "\n"),
   connectorPickerModuleCss,
-  terminalWidgetModuleCss,
   figmaImageSourceModuleCss,
   timelinePanelModuleCss,
-  notificationsPanelModuleCss,
-  mobilePanelModuleCss,
 ]
   .map(unwrapCssModuleGlobals)
   .join("\n");
@@ -447,14 +409,6 @@ describe("BUNDLE-09 — lazy widget CSS split", () => {
     expectLazyCssModuleImport(pdfViewerComponent, "PdfCitationPreviewWindow.module.css");
   });
 
-  it("keeps Browser widget styles out of render-blocking globals.css", () => {
-    expect(css).not.toContain(".browser {");
-    expect(css).not.toContain(".bw-btn-danger");
-    expect(browserWidgetModuleCss).toContain(":global(.browser)");
-    expect(browserWidgetModuleCss).toContain(":global(.bw-btn-danger)");
-    expectLazyCssModuleImport(browserWidgetComponent, "BrowserWidget.module.css");
-  });
-
   it("keeps Connector Picker styles out of render-blocking globals.css", () => {
     expect(css).not.toContain(".connector-picker {");
     expect(css).not.toContain(".connector-picker-retry {");
@@ -463,18 +417,6 @@ describe("BUNDLE-09 — lazy widget CSS split", () => {
     expect(connectorPickerModuleCss).toContain(":global(.connector-picker-retry)");
     expect(connectorPickerModuleCss).toContain(":global(.connector-node)");
     expectLazyCssModuleImport(connectorPickerComponent, "ConnectorPickerWidget.module.css");
-  });
-
-  it("keeps shared Terminal/runtime styles out of render-blocking globals.css", () => {
-    expect(css).not.toContain("\n.terminal {");
-    expect(css).not.toContain("\n.tm-action {");
-    expect(css).not.toContain(".tm-action[aria-disabled");
-    expect(terminalWidgetModuleCss).toContain(":global(.terminal)");
-    expect(terminalWidgetModuleCss).toContain(":global(.tm-action)");
-    expect(terminalWidgetModuleCss).toContain(':global(.tm-action[aria-disabled="true"])');
-    for (const component of terminalStyleConsumerComponents) {
-      expectLazyCssModuleImport(component, "TerminalWidget.module.css");
-    }
   });
 
   it("keeps Figma image source styles out of render-blocking globals.css", () => {
@@ -495,25 +437,6 @@ describe("BUNDLE-09 — lazy widget CSS split", () => {
     expect(timelinePanelModuleCss).toContain(":global(.tl-row)");
     expect(timelinePanelModuleCss).toContain(":global(.tl-empty)");
     expectLazyCssModuleImport(timelinePanelComponent, "TimelinePanel.module.css");
-  });
-
-  // KEIKO-0158 — NotificationsPanel no longer renders a fake, never-changing notification
-  // list (.nt-row / .nt-text / .nt-time are gone, dead code removed with them); it shows an
-  // honest empty state instead (.nt-empty), mirroring TimelinePanel's own .tl-empty treatment.
-  it("keeps Notification panel styles out of render-blocking globals.css", () => {
-    expect(css).not.toContain("\n.nt-empty {");
-    expect(notificationsPanelModuleCss).toContain(":global(.nt-empty)");
-    expectLazyCssModuleImport(notificationsPanelComponent, "NotificationsPanel.module.css");
-  });
-
-  it("keeps Mobile panel styles out of render-blocking globals.css", () => {
-    expect(css).not.toContain("\n.mob {");
-    expect(css).not.toContain("\n.mob-qr {");
-    expect(css).not.toContain("\n.mob-sub {");
-    expect(mobilePanelModuleCss).toContain(":global(.mob)");
-    expect(mobilePanelModuleCss).toContain(":global(.mob-qr)");
-    expect(mobilePanelModuleCss).toContain(":global(.mob-sub)");
-    expectLazyCssModuleImport(mobilePanelComponent, "MobilePanel.module.css");
   });
 });
 
@@ -3197,7 +3120,7 @@ describe("Issue #1294 — reusable controls + component primitives token migrati
 
   // AC: danger affordances consume --feedback-danger; never the bare primitive.
   it("routes danger affordances through --feedback-danger", () => {
-    const block = cssBlockFrom(auditedProductCss, "\n.bw-btn-danger {");
+    const block = cssBlock(".arun-btn.danger:hover");
     expect(block).toContain("var(--feedback-danger)");
     expect(block).not.toMatch(/var\(--danger\)/);
   });

@@ -1,6 +1,8 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { expectComposerControlsToFit } from "./support/chat-composer.js";
 import {
   RUN_CHANNEL_READS,
@@ -15,6 +17,7 @@ const MODES = [
     height: 720,
     connect: "Connect browser",
     choose: "Choose coding repository",
+    draft: "Task instructions",
     attention: "Workbench is not paired.",
     skillsUnavailable: "The approved skills could not be read.",
     mcpUnavailable: "The MCP servers could not be read.",
@@ -27,6 +30,7 @@ const MODES = [
     height: 860,
     connect: "Browser verbinden",
     choose: "Coding-Repository auswählen",
+    draft: "Aufgabenanweisungen",
     attention: "Workbench nicht gekoppelt.",
     skillsUnavailable: "Die freigegebenen Skills konnten nicht gelesen werden.",
     mcpUnavailable: "Die MCP-Server konnten nicht gelesen werden.",
@@ -93,6 +97,99 @@ test("active Workbench composer actions fit beside its context controls @smoke",
   fixture.assertValidRequests();
 });
 
+test("the task menu stays inside a window whose header wraps @smoke", async ({ page }) => {
+  await page.setViewportSize({ width: 340, height: 860 });
+  const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+  await fixture.open();
+  await fixture.workbench.getByRole("button", { name: "Task actions", exact: true }).click();
+  const menu = await fixture.workbench.getByRole("menu", { name: "Task actions" }).boundingBox();
+  const frame = await fixture.workbench.boundingBox();
+  if (menu === null || frame === null) throw new Error("Missing menu geometry.");
+  expect(menu.x).toBeGreaterThanOrEqual(frame.x);
+  await selectWorkbenchAction(fixture.workbench, "information");
+  await expect(page.getByRole("dialog", { name: "Coding Workbench information" })).toBeVisible();
+});
+
+for (const { locale } of MODES) {
+  const german = locale === "de";
+  test(`the short Workbench keeps the draft and Stop above the workspace edge ${locale} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 490 });
+    await page.addInitScript((language) => {
+      localStorage.setItem("keiko.locale", language);
+    }, locale);
+    const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+    await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/questions`, (route) =>
+      route.fulfill({ json: { session: "active", questions: [] } }),
+    );
+    await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/mcp`, (route) =>
+      route.fulfill({ json: { session: "active" } }),
+    );
+    await fixture.open();
+
+    const draft = fixture.workbench.getByRole("textbox", {
+      name: german ? "Aufgabenanweisungen" : "Task instructions",
+    });
+    const longDraft = "Keep the whole document for the next turn.\n".repeat(30).trimEnd();
+    await draft.fill(longDraft);
+    await expect(draft).toHaveValue(longDraft);
+    await expect(draft).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() => draft.evaluate((node) => node.scrollHeight > node.clientHeight))
+      .toBe(true);
+
+    const stop = fixture.workbench.getByRole("button", {
+      name: german ? "Lauf anhalten" : "Stop run",
+      exact: true,
+    });
+    await expect(stop).toBeInViewport({ ratio: 1 });
+    const target = await stop.boundingBox();
+    if (target === null) throw new Error("Missing Stop button geometry.");
+    const hit = await stop.evaluate(
+      (node, box) =>
+        node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+      target,
+    );
+    expect(hit).toBe(true);
+
+    const speed = fixture.workbench.getByRole("button", {
+      name: german ? /^Modellgeschwindigkeit/u : /^Model speed/u,
+    });
+    await speed.hover();
+    const tip = page
+      .getByRole("tooltip")
+      .filter({ hasText: german ? "Noch keine Antwort gemessen." : "No answer measured yet." });
+    await expect(tip).toBeInViewport({ ratio: 1 });
+    await tip.hover();
+    await expect(tip).toBeVisible();
+    await expect(draft).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tip).toBeHidden();
+    await expect(draft).toBeFocused();
+    await expect(fixture.workbench).toHaveAttribute("data-state", "running");
+    fixture.assertValidRequests();
+  });
+}
+
+// At 200 % zoom a laptop screen leaves this much room. The dock follows its end, so whatever does not
+// fit is scrolled away at its top, and that was the draft.
+for (const { width, height } of [
+  { width: 720, height: 450 },
+  { width: 1024, height: 480 },
+]) {
+  test(`draft stays visible in a short window ${String(width)}x${String(height)} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+    await fixture.open();
+    const draft = fixture.workbench.locator("textarea");
+    await expect(draft).toBeInViewport({ ratio: 1 });
+    await expect(fixture.workbench.getByRole("combobox").first()).toBeInViewport({ ratio: 1 });
+  });
+}
+
 for (const mode of MODES) {
   test(`active narrow transcript remains visible with expanded readiness ${mode.locale} @smoke`, async ({
     page,
@@ -121,7 +218,10 @@ for (const mode of MODES) {
       "data-activity-state",
       "unavailable",
     );
-    await expect(log.getByRole("note").filter({ hasText: mode.skillsUnavailable })).toBeVisible();
+    await selectWorkbenchAction(fixture.workbench, "information", mode.locale);
+    await expect(
+      fixture.workbench.getByRole("note").filter({ hasText: mode.skillsUnavailable }),
+    ).toBeVisible();
     await expect(log.getByRole("note").filter({ hasText: mode.mcpUnavailable })).toBeVisible();
     await expect(
       log.getByText(mode.locale === "en" ? "Changes" : "Änderungen", { exact: true }),
@@ -133,14 +233,17 @@ for (const mode of MODES) {
     await expect(details).toHaveAttribute("open", "");
     await expect(log).toBeInViewport({ ratio: 1 });
     expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(48);
-    // #4586: the readiness control sits in the run status line under the stream, so the stream is
-    // no longer the next tab stop after it. The stream stays a tab stop of its own; focus it and
-    // prove the keyboard scrolling of the bounded pane with readiness expanded.
+    await page.keyboard.press("Escape");
     await expect(log).toHaveAttribute("tabindex", "0");
     await log.focus();
     await expect(log).toBeFocused();
     // Native focus can scroll nested panes; observe their visibility before navigation.
     await expect(log).toBeInViewport({ ratio: 1 });
+    // Shorter than the shortest transcript, so its keyboard scrolling never depends on the notices.
+    await page.setViewportSize({ width: 390, height: 700 });
+    await expect
+      .poll(() => log.evaluate((node) => node.scrollHeight - node.clientHeight > 80))
+      .toBe(true);
     await page.keyboard.press("Home");
     await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBe(0);
     await page.keyboard.press("End");
@@ -162,8 +265,14 @@ for (const mode of MODES) {
     });
     fixture.assertValidRequests();
   });
-  for (const timing of ["during-press", "settled-control"] as const) {
-    test(`repository gesture survives real readiness reflow ${mode.locale} ${timing} @smoke`, async ({
+  // The draft lives on the server and outlives a test, so each case states its own. Twelve lines fill
+  // the narrow dock, where a longer status line has no room left to grow upward.
+  for (const { timing, draftLines } of [
+    { timing: "during-press", draftLines: 0 },
+    { timing: "during-press", draftLines: 12 },
+    { timing: "settled-control", draftLines: 0 },
+  ] as const) {
+    test(`repository gesture survives real readiness reflow ${mode.locale} ${timing} with ${String(draftLines)} draft lines @smoke`, async ({
       page,
     }, info) => {
       await page.setViewportSize({ width: mode.width, height: mode.height });
@@ -195,6 +304,12 @@ for (const mode of MODES) {
           region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
         ).toBeVisible();
         await pairing.held;
+        const draft = region.getByRole("textbox", { name: mode.draft });
+        const text = Array.from({ length: draftLines }, (_, line) => `Line ${String(line)}`).join(
+          "\n",
+        );
+        await draft.fill(text);
+        await expect(draft).toHaveValue(text);
         const announcement = region.getByTestId("coding-runtime-announcement");
         if (timing === "settled-control") {
           pairing.release();
@@ -208,6 +323,18 @@ for (const mode of MODES) {
           pairing.release();
           await expect(announcement).toContainText(mode.attention);
         }
+        // The dock follows its end before the browser paints. A box read between two frames would
+        // measure a layout nobody sees, so the pointer is still down and one frame is painted first.
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) => {
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  resolve();
+                }),
+              );
+            }),
+        );
         const after = await trigger.boundingBox();
         await page.mouse.up();
         const frame = await region.boundingBox();
@@ -229,7 +356,9 @@ for (const mode of MODES) {
           expect(frame?.width).toBeLessThanOrEqual(mode.width);
           expect(frame?.x).toBeGreaterThanOrEqual(0);
         }
-        expect(after).toEqual(before);
+        // A dock that scrolls snaps to whole pixels, so half a pixel is not a movement.
+        expect(after).toEqual({ ...before, y: expect.any(Number) });
+        expect(Math.abs((after?.y ?? Number.NaN) - before.y)).toBeLessThanOrEqual(0.5);
         await expect(trigger).toHaveAttribute("aria-expanded", "true");
         const menu = page.getByRole("listbox", { name: mode.choose });
         await expect(menu).toBeVisible();

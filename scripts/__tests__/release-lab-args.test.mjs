@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { claimOutputDirectory, parseArgs } from "../testing/release-lab/prepare-artifact.mjs";
 import { splitArgs } from "../testing/release-lab/run.mjs";
@@ -57,6 +59,64 @@ describe("release lab commands", () => {
         /tarball path must not contain/u,
       );
       expect(parseArgs(["--from", "tarball", hostile, "--out", out], "linux").source).toBe(hostile);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a filesystem root and the working directory or its parents even with a valid claim", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-release-lab-cwd-"));
+    try {
+      claimOutputDirectory(dir);
+      const cwd = join(dir, "run");
+      claimOutputDirectory(cwd);
+      const script = fileURLToPath(
+        new URL("../testing/release-lab/prepare-artifact.mjs", import.meta.url),
+      );
+      for (const target of [parse(dir).root, ".", cwd, ".."]) {
+        // Even a broken guard cannot remove files or run an install in this child.
+        const result = spawnSync(
+          process.execPath,
+          ["--permission", "--allow-fs-read=*", script, "--out", target],
+          { cwd, encoding: "utf8" },
+        );
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(
+          "refusing a filesystem root, working directory or its parent",
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a link to a claimed output directory and preserves the original files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-release-lab-link-"));
+    try {
+      const out = join(dir, "out");
+      claimOutputDirectory(out);
+      const witness = join(out, "partial.tgz");
+      writeFileSync(witness, "");
+      const link = join(dir, "alias");
+      symlinkSync(out, link, "junction");
+      expect(() => claimOutputDirectory(link)).toThrow(/symbolic link/u);
+      expect(existsSync(witness)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Creating a file symlink on Windows can require elevation. Directory junctions above do not.
+  it.skipIf(process.platform === "win32")("refuses a borrowed ownership marker", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-release-lab-marker-"));
+    try {
+      const out = join(dir, "owned");
+      claimOutputDirectory(out);
+      const foreign = join(dir, "foreign");
+      mkdirSync(foreign);
+      const marker = ".keiko-release-lab-output";
+      symlinkSync(join(out, marker), join(foreign, marker));
+      expect(() => claimOutputDirectory(foreign)).toThrow(/not claimed by this release lab/u);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1,4 +1,6 @@
-import { realpathSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { describe, expect, it } from "vitest";
@@ -1151,31 +1153,49 @@ describe("runVerification — the approved package scripts bind the effect", () 
     expect(outcomes).toEqual(["bound"]);
   });
 
-  it("withholds the host's Node.js paths from a step that runs in a container", async () => {
-    const ws = workspaceWith(approved);
-    const child = makeFakeChild();
-    scriptChildClose(child, { exitCode: 0 });
-    const rec = recordingSpawn(child);
-    await runVerification(
-      planOf([step()], ws.info.root),
-      depsWith(ws, rec.fn, {
-        approvedScriptsDigest: approvedDigest,
-        platform: "linux",
-        sandboxAvailability: {
-          bubblewrap: false,
-          unshare: false,
-          seatbelt: false,
-          docker: true,
-          podman: false,
-        },
-      }),
-    );
-    const env = rec.calls()[0]?.options.env ?? {};
-    expect(rec.calls()[0]?.command).toBe("/abs/docker");
-    expect(env).not.toHaveProperty("NODE");
-    expect(env).not.toHaveProperty("npm_node_execpath");
-    expect(env.npm_package_name).toBe("demo");
-  });
+  it.skipIf(process.platform === "win32")(
+    "withholds the host's Node.js paths from a step that runs in a container",
+    async () => {
+      const ws = workspaceWith(approved);
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      // Docker is admitted only with a local engine socket, and this machine may have none.
+      const directory = realpathSync(mkdtempSync(join(tmpdir(), "keiko-engine-")));
+      const socket = join(directory, "engine.sock");
+      const engine = createServer();
+      await new Promise<void>((resolve) => engine.listen(socket, resolve));
+      try {
+        await runVerification(
+          planOf([step()], ws.info.root),
+          depsWith(ws, rec.fn, {
+            approvedScriptsDigest: approvedDigest,
+            platform: "linux",
+            processEnv: {
+              PATH: "/bin",
+              DOCKER_HOST: `unix://${socket}`,
+              NODE: "/host/node",
+              npm_node_execpath: "/host/node",
+            },
+            sandboxAvailability: {
+              bubblewrap: false,
+              unshare: false,
+              seatbelt: false,
+              docker: true,
+              podman: false,
+            },
+          }),
+        );
+      } finally {
+        await new Promise((resolve) => engine.close(resolve));
+        rmSync(directory, { recursive: true, force: true });
+      }
+      const env = rec.calls()[0]?.options.env ?? {};
+      expect(rec.calls()[0]?.command).toBe("/abs/docker");
+      expect(env).not.toHaveProperty("NODE");
+      expect(env).not.toHaveProperty("npm_node_execpath");
+      expect(env.npm_package_name).toBe("demo");
+    },
+  );
 
   it("refuses to run the scripts unbound when the project sets script-shell", async () => {
     const ws = workspaceWith(approved);

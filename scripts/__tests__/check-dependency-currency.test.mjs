@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
+
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import {
   actionFailures,
@@ -243,5 +247,33 @@ describe("check-dependency-currency entry point", () => {
 
   it("returns a non-zero exit code when any check fails", () => {
     expect(main(seams({ readWorkflows: () => [] }))).toBe(1);
+  });
+});
+
+describe("the committed Dependabot configuration", () => {
+  const config = parseYaml(
+    readFileSync(new URL("../../.github/dependabot.yml", import.meta.url), "utf8"),
+  );
+
+  // A limit of zero switches off version updates only. GitHub keeps a separate, fixed limit for
+  // security updates, so removing an entry instead would lose its security settings.
+  it("opens no routine version update for any ecosystem", () => {
+    expect(config.updates.map((entry) => entry["package-ecosystem"])).toEqual([
+      "npm",
+      "github-actions",
+    ]);
+    for (const entry of config.updates) expect(entry["open-pull-requests-limit"]).toBe(0);
+  });
+
+  it("holds back version updates only by update type, and keeps the npm security group", () => {
+    const [npm] = config.updates;
+    expect(npm.groups["npm-security"]).toEqual({
+      "applies-to": "security-updates",
+      patterns: ["*"],
+    });
+    for (const entry of config.updates.flatMap((update) => update.ignore ?? [])) {
+      expect(entry.versions, entry["dependency-name"]).toBeUndefined();
+      expect(entry["update-types"].length, entry["dependency-name"]).toBeGreaterThan(0);
+    }
   });
 });

@@ -128,10 +128,16 @@ describe("createRevertMutation", () => {
     vi.unstubAllGlobals();
   });
 
+  const approvedTarget = { runId: "run-1", revision: 4 };
+
   it.each(["undo", "restore"] as const)(
     "binds a %s to the observed run and revision with a fresh request id",
     async (action) => {
-      const command = createRevertMutation(action, stateWithRun(snapshot({ revision: 4 })));
+      const command = createRevertMutation(
+        action,
+        stateWithRun(snapshot({ revision: 4 })),
+        approvedTarget,
+      );
 
       expect(command.expected).toEqual({ runId: "run-1", revision: 4 });
       expect(command.mayInstallNewRun).toBe(false);
@@ -150,11 +156,20 @@ describe("createRevertMutation", () => {
     },
   );
 
+  it("refuses a confirmed undo when an intervening operation changes the run or revision", () => {
+    for (const moved of [snapshot({ revision: 5 }), snapshot({ runId: "run-2" })]) {
+      expect(() => createRevertMutation("undo", stateWithRun(moved), approvedTarget)).toThrowError(
+        expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }),
+      );
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("sends a different request id for every attempt", () => {
     const state = stateWithRun(snapshot());
 
-    expect(createRevertMutation("undo", state).requestId).not.toBe(
-      createRevertMutation("undo", state).requestId,
+    expect(createRevertMutation("undo", state, approvedTarget).requestId).not.toBe(
+      createRevertMutation("undo", state, approvedTarget).requestId,
     );
   });
 
@@ -165,7 +180,7 @@ describe("createRevertMutation", () => {
     ...CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
   ])("is admitted against a %s run", (runState) => {
     expect(() =>
-      createRevertMutation("undo", stateWithRun(snapshot({ state: runState }))),
+      createRevertMutation("undo", stateWithRun(snapshot({ state: runState })), approvedTarget),
     ).not.toThrow();
   });
 
@@ -177,13 +192,13 @@ describe("createRevertMutation", () => {
     ),
   )("refuses to build a request for a run that is %s", (runState) => {
     expect(() =>
-      createRevertMutation("undo", stateWithRun(snapshot({ state: runState }))),
+      createRevertMutation("undo", stateWithRun(snapshot({ state: runState })), approvedTarget),
     ).toThrowError(expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }));
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("refuses to build a request without a run", () => {
-    expect(() => createRevertMutation("restore", stateWithRun(null))).toThrowError(
+    expect(() => createRevertMutation("restore", stateWithRun(null), approvedTarget)).toThrowError(
       expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }),
     );
   });

@@ -40,10 +40,14 @@ function useRepositoryInitialization({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Dismissing a question only detaches its answer. The operation must still block
+  // duplicate requests, record a failure and refresh the repository after settlement.
+  const awaitingAnswer = useRef(false);
   const answered = useRef(false);
   const wasAnswered = useCallback((): boolean => answered.current, []);
 
   const confirm = (): void => {
+    awaitingAnswer.current = true;
     setBusy(true);
     setError(null);
     void client
@@ -51,7 +55,7 @@ function useRepositoryInitialization({
       .then(
         (): void => setOpen(false),
         (cause: unknown): void => {
-          setError(formatGitError(cause));
+          if (awaitingAnswer.current) setError(formatGitError(cause));
           reportClientDiagnostic(
             `[keiko] repository initialization failed: ${clientErrorSummary(cause)}`,
             { correlationId: correlationIdOf(cause) },
@@ -69,6 +73,7 @@ function useRepositoryInitialization({
 
   const ask = (): void => setOpen(true);
   const cancel = (): void => {
+    awaitingAnswer.current = false;
     setOpen(false);
     setError(null);
   };

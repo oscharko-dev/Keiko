@@ -423,7 +423,9 @@ export interface ConstrainedPowerShellProgram {
  * {@link CONSTRAINED_TEXT_FUNCTIONS} reads it back.
  */
 export function constrainedInputLine(text: string): string {
-  return `${Array.from({ length: text.length }, (_, index) => text.charCodeAt(index)).join(",")}\n`;
+  const bytes = Buffer.from(text, "utf16le");
+  const units = Array.from({ length: text.length }, (_, index) => bytes.readUInt16LE(2 * index));
+  return `${units.join(",")}\n`;
 }
 
 /**

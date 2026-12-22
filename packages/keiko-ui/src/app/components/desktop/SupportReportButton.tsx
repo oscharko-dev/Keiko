@@ -217,14 +217,16 @@ const importReportApi = (): Promise<typeof import("@/lib/support-report-api")> =
 const importLocalReport = (): Promise<typeof import("@/lib/support-report-local")> =>
   import("@/lib/support-report-local");
 
+const PRELOAD_RETRY_MS: readonly number[] = [5_000, 30_000, 120_000];
 let reportModulesPreload: Promise<unknown> | undefined;
 
 /**
  * Loads the code a report needs while Keiko is still reachable, so the first report can be made in
- * a page that has lost its server (LAB-0435). A load that failed is recorded, and the next call
- * tries again; the report action itself still loads what is missing.
+ * a page that has lost its server (LAB-0435). A load that failed is recorded and tried again a few
+ * times by itself, because the next call may come only once the server is gone; the report action
+ * itself still loads what is missing.
  */
-export function preloadSupportReport(): void {
+export function preloadSupportReport(retry = 0): void {
   reportModulesPreload ??= Promise.all([importReportApi(), importLocalReport()]).catch(
     (error: unknown) => {
       reportModulesPreload = undefined;
@@ -233,6 +235,8 @@ export function preloadSupportReport(): void {
         errorKind: "unavailable",
         errorEvidence: clientErrorEvidence(error),
       });
+      const wait = PRELOAD_RETRY_MS[retry];
+      if (wait !== undefined) setTimeout(() => preloadSupportReport(retry + 1), wait);
     },
   );
 }

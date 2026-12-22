@@ -234,6 +234,18 @@ describe("CodingWorkbenchSchedules", () => {
       expect(message).not.toContain(secret);
   });
 
+  it("clears a failed change once the person reads the list again", async () => {
+    listed([schedule({ name: "One" })]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(new Error("down"));
+    render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete: /u }));
+    const alert = await screen.findByRole("alert");
+    const reads = vi.mocked(fetchCodingSchedules).mock.calls.length;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(fetchCodingSchedules).toHaveBeenCalledTimes(reads + 1));
+  });
+
   it("shows the error when the list cannot be read", async () => {
     vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("down"));
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);

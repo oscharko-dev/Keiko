@@ -4,6 +4,7 @@ import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
 import { ApiError } from "@/lib/api";
+import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type {
   decideJiraChatWriteApproval,
   getJiraStagedDraft,
@@ -125,12 +126,78 @@ describe("a staged Jira backlog draft is reviewed and approved once (#4178)", ()
     expect(screen.queryByText(/no longer available/u)).toBeNull();
   });
 
+  it.each([
+    ["JIRA_AUTHENTICATION_FAILED", "chat.jira.failure.authentication"],
+    // Written for a refused decision, this code's own sentence would send the person elsewhere.
+    ["NOT_FOUND", "chat.jira.draft.loadFailed"],
+  ] as const)("words a failed read that answered %s for a read", async (code, sentence) => {
+    renderStaged(vi.fn<Load>().mockRejectedValue(new ApiError(code, "refused", 503)));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      OPTIONAL_WIDGET_EN_MESSAGES[sentence],
+    );
+    expect(screen.getByRole("button", { name: "Load again" })).toBeEnabled();
+  });
+
+  it("offers a new read after a failed one and keeps the focus on the card", async () => {
+    const load = vi
+      .fn<Load>()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ draftDigest: DIGEST, items: stagedItems(3) });
+    const { container } = renderStaged(load);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The draft could not be loaded, so it cannot be approved yet. Load it again.",
+    );
+    expect(await axe(container)).toHaveNoViolations();
+    screen.getByRole("button", { name: "Load again" }).focus();
+    await userEvent.keyboard("[Enter]");
+    expect(await screen.findByText("Staged story 1")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Review Jira action" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled(),
+    );
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the failure no longer while a new read runs", async () => {
+    const load = vi
+      .fn<Load>()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockReturnValue(new Promise(() => undefined));
+    renderStaged(load);
+    await userEvent.click(await screen.findByRole("button", { name: "Load again" }));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load again" })).toBeNull();
+  });
+
+  it("keeps the focus on the card when the approval ends while a new read is offered", async () => {
+    const load = vi.fn<Load>().mockRejectedValue(new TypeError("Failed to fetch"));
+    const { rerender, view } = renderStaged(load);
+    const again = await screen.findByRole("button", { name: "Load again" });
+    again.focus();
+    rerender(
+      <JiraWriteApproval
+        approval={{ ...view, state: "revoked" }}
+        call={call}
+        turnState="completed"
+        observe={vi.fn().mockResolvedValue({ ...view, state: "revoked" })}
+        decide={vi.fn<Decide>()}
+        loadDraft={load}
+      />,
+    );
+    await waitFor(() => expect(again).not.toBeInTheDocument());
+    expect(screen.getByRole("region", { name: "Review Jira action" })).toHaveFocus();
+  });
+
   it("cannot be approved when the draft is no longer available, but can be declined", async () => {
     const load = vi
       .fn<Load>()
       .mockRejectedValue(new ApiError("JIRA_DRAFT_UNAVAILABLE", "gone", 404));
     const { container } = renderStaged(load);
-    expect(await screen.findByRole("alert")).toHaveTextContent("no longer available");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This draft is no longer available, so it cannot be approved. Ask Keiko to prepare it again.",
+    );
+    expect(screen.queryByRole("button", { name: "Load again" })).toBeNull();
     expect(screen.getByRole("button", { name: "Approve this action" })).toBeDisabled();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Decline this action" })).toBeEnabled(),

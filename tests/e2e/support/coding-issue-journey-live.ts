@@ -1,3 +1,4 @@
+import { withWorkbenchInformation } from "./workbench-frame-actions.js";
 import { workspaceStorageArgs } from "./workspace-storage.js";
 // #3390 — shared driver for the real-model production-composition journey
 // (`coding-issue-journey.spec.ts`). Generalizes the pairing/readiness/issue-intake steps the
@@ -461,10 +462,12 @@ async function displayedChatModelIds(page: Page): Promise<readonly string[]> {
 // Generous on purpose: a false negative here does not cost time, it costs MONEY -- the whole
 // readiness probe set and a gateway save against an environment that was already fine.
 async function usableModelSource(page: Page, timeoutMs = 120_000): Promise<boolean> {
-  const readiness = workbenchSurface(page).locator(RUN_READINESS);
-  return pollUntilObserved(
-    async () => ((await readiness.textContent()) ?? "").includes("Model source ready."),
-    { timeoutMs, intervalMs: 1_000 },
+  return withWorkbenchInformation(workbenchSurface(page), (panel) =>
+    pollUntilObserved(
+      async () =>
+        ((await panel.locator(RUN_READINESS).textContent()) ?? "").includes("Model source ready."),
+      { timeoutMs, intervalMs: 1_000 },
+    ),
   );
 }
 
@@ -604,21 +607,22 @@ async function controlName(locator: Locator, kind: string): Promise<string> {
 // #3873: the readiness facts sit in the run status's collapsed details, so they are read by text
 // content; a closed disclosure is attached but not visible.
 async function waitForWorkbenchResources(page: Page): Promise<void> {
-  const status = workbenchSurface(page).locator(RUN_READINESS);
-  await expect(status).toContainText("Model source ready.", { timeout: 60_000 });
-  await expect(status).toContainText("Workspace ready.", { timeout: 60_000 });
-  // "Runtime available" appears in ONE string: the unsigned evaluation-runtime sentence. A
-  // platform-qualified runtime announces "Runtime ready." instead, so requiring the former made a
-  // correctly signed runtime fail this wait -- while `assertObservedRuntimeReady` already accepted
-  // both. Same alternation, one meaning.
-  await expect(status).toContainText(/Runtime ready\.|unverified evaluation runtime/u, {
-    timeout: 60_000,
+  await withWorkbenchInformation(workbenchSurface(page), async (panel) => {
+    const status = panel.locator(RUN_READINESS);
+    await expect(status).toContainText("Model source ready.", { timeout: 60_000 });
+    await expect(status).toContainText("Workspace ready.", { timeout: 60_000 });
+    await expect(status).toContainText(/Runtime ready\.|unverified evaluation runtime/u, {
+      timeout: 60_000,
+    });
   });
 }
 
 async function waitForWorkbenchWorkspace(page: Page): Promise<void> {
-  const status = workbenchSurface(page).locator(RUN_READINESS);
-  await expect(status).toContainText("Workspace ready.", { timeout: 60_000 });
+  await withWorkbenchInformation(workbenchSurface(page), async (panel) => {
+    await expect(panel.locator(RUN_READINESS)).toContainText("Workspace ready.", {
+      timeout: 60_000,
+    });
+  });
 }
 
 function taskWorkspaceControl(page: Page): Locator {
@@ -634,17 +638,7 @@ function taskWorkspaceControl(page: Page): Locator {
  * open if the caller already had it open for its own reason.
  */
 async function withInformationDialogOpen<T>(page: Page, read: () => Promise<T>): Promise<T> {
-  const dialog = page.getByRole("dialog", { name: "Coding Workbench information" });
-  const alreadyOpen = await dialog.isVisible();
-  if (!alreadyOpen) {
-    await page.getByRole("button", { name: "Open Coding Workbench information" }).click();
-    await expect(dialog).toBeVisible();
-  }
-  try {
-    return await read();
-  } finally {
-    if (!alreadyOpen) await page.keyboard.press("Escape");
-  }
+  return withWorkbenchInformation(workbenchSurface(page), read);
 }
 
 async function currentLiveWorkbenchIdentity(page: Page): Promise<LiveWorkbenchIdentity> {

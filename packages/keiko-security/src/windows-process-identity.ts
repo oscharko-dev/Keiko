@@ -62,10 +62,10 @@ function commandLineOf(result: BoundedPowerShellResult): string | undefined {
   if (!lines.every((line) => line.startsWith("C|"))) return undefined;
   const units = lines.map((line) => line.slice("C|".length)).join("");
   if (!/^\d{1,5}(?:,\d{1,5})*$/u.test(units)) return undefined;
-  return units
-    .split(",")
-    .map((unit) => String.fromCharCode(Number(unit)))
-    .join("");
+  const codes = units.split(",").map(Number);
+  // Windows writes UTF-16 units; anything larger is no answer of the program.
+  if (codes.some((code) => code > 0xffff)) return undefined;
+  return codes.map((code) => String.fromCodePoint(code)).join("");
 }
 
 /** Hermetic seams, plus the one sink every caller must name. */

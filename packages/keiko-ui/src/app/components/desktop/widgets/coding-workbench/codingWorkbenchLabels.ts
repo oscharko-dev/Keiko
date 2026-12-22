@@ -16,7 +16,8 @@ import { modelSetupStep, type ModelSetupStep, type SetupCondition } from "@/lib/
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import type { WorkbenchModelReadiness } from "./codingWorkbenchModelReadiness";
-import type { CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
+import { workbenchRunRefusalTone, type WorkbenchNoticeTone } from "./codingWorkbenchNotice";
+import { verificationDidNotStart, type CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
 import type {
   CodingWorkbenchResourceStatus,
   CodingWorkbenchClientError,
@@ -116,6 +117,7 @@ export function runStateFact(
   t: CodingWorkbenchTranslate,
 ): string {
   if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
+  if (verificationDidNotStart(state.run.value)) return t("codingWorkbench.verification.incomplete");
   const name = state.run.value?.state ?? "idle";
   if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
   return runStateLabel(name, t);
@@ -160,6 +162,7 @@ function runAnnouncement(
   const pending = pendingStateLabel(state, awaits, t);
   if (pending !== undefined) return pending;
   if (snapshot === null) return t("codingWorkbench.announcement.noActiveRun");
+  if (verificationDidNotStart(snapshot)) return t("codingWorkbench.verification.incomplete");
   if (snapshot.state === "idle" && !state.canStart) {
     return t("codingWorkbench.header.notReady");
   }
@@ -487,6 +490,7 @@ export function eventTitle(
   t: CodingWorkbenchTranslate,
 ): string {
   if (event.kind !== "status") return t(`codingWorkbench.event.${event.eventKind}`);
+  if (verificationDidNotStart(event)) return t("codingWorkbench.verification.incomplete");
   return event.state === "failed"
     ? t("codingWorkbench.event.runFailed")
     : runStateLabel(event.state, t);
@@ -784,19 +788,11 @@ function refreshFailureResource(
 function refreshFailureAlert(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
-): string | null {
+): WorkbenchAlertNotice | null {
   const failure = refreshFailureResource(state);
-  return failure === undefined ? null : t(failure[1]);
-}
-
-/** The error selected by visibleAlert; never report another resource's concurrent failure. */
-export function visibleAlertFailure(
-  state: CodingWorkbenchRuntimeState,
-): CodingWorkbenchClientError | null {
-  const mutationError = shownMutationError(state);
-  if (mutationError !== null) return mutationError;
-  const failure = refreshFailureResource(state);
-  return failure === undefined ? null : state[failure[0]].error;
+  return failure === undefined
+    ? null
+    : { message: t(failure[1]), tone: "error", failure: state[failure[0]].error };
 }
 
 /**
@@ -875,6 +871,9 @@ function runtimeStartBlocker(
   const blocked = resourceStartBlocker("runtime", state.runtime.status, t);
   if (blocked !== null) return blocked;
   const runtime = state.runtime.value;
+  // Switched off by the operator: nothing is being checked, and waiting does not help.
+  if (runtime?.runtimeUnavailableReason === "runtime-disabled")
+    return t("codingWorkbench.runtime.disabled");
   return runtime?.runtimeAvailable === true && runtime.requestedMode === state.requestedMode
     ? null
     : t("codingWorkbench.composer.blocked.runtime");
@@ -922,15 +921,27 @@ const MODEL_READINESS_KEYS: Readonly<
   "request-failed": "codingWorkbench.source.unavailableReason.conversation-request-failed",
 };
 
-// "Not activated yet" is the normal state until a person activates the model (and again after an update or a changed connection); "did not pass its readiness check" is a
-// failure. The server reports both as one reason, so the sentence is chosen from the catalog's fact.
-function modelReadinessText(
+function sourceStandingAlert(
+  source: CodingWorkbenchRuntimeState["source"]["value"],
   readiness: WorkbenchModelReadiness | null,
   t: CodingWorkbenchTranslate,
-): string | null {
-  return readiness === null
-    ? null
-    : t(MODEL_READINESS_KEYS[readiness.kind], { model: readiness.modelId });
+): WorkbenchAlertNotice | null {
+  // The catalog distinguishes setup from a real failed check or request, even when the source
+  // itself reports the same reason for all three.
+  if (readiness !== null) {
+    return {
+      message: t(MODEL_READINESS_KEYS[readiness.kind], { model: readiness.modelId }),
+      tone: readiness.kind === "not-activated" ? "hint" : "error",
+    };
+  }
+  const message = sourceUnavailableReasonText(source, t);
+  if (message === null) return null;
+  if (source?.unavailableReason === "deployment-policy-disabled") return { message, tone: "info" };
+  // An unanswered tool-calling check reports "tool-calling-unverified". A settled
+  // "no-tool-calling" remains a failed check after the first-start setup above it is satisfied.
+  const failed =
+    source?.verification === "failed" || source?.unavailableReason === "no-tool-calling";
+  return { message, tone: failed ? "error" : "hint" };
 }
 
 // The standing conditions: properties of the selected source or of this installation, not a failed
@@ -943,7 +954,7 @@ function standingConditionAlert(
   setupVisible: boolean,
   modelReadiness: WorkbenchModelReadiness | null,
   setup: SetupCondition | null,
-): string | null {
+): WorkbenchAlertNotice | null {
   // #4848: a model that still needs setting up is the setup hint's to say, never an alert.
   const modelSetup = modelSetupStep(setup) !== null;
   // The source's own unavailability reason and next step. It reaches a SIGHTED operator only here:
@@ -952,13 +963,11 @@ function standingConditionAlert(
   // the remedy existed for the sr-only live region alone (#3381 review). Ungated by `setupVisible`,
   // unlike the runtime note below: the bootstrap setup card states the runtime posture itself but
   // says nothing about the model source, so there is nothing to duplicate.
-  const sourceReason =
+  const sourceAlert =
     sourceVerificationPending(state.source.value) || modelSetup
       ? null
-      : (modelReadinessText(modelReadiness, t) ??
-        sourceUnavailableReasonText(state.source.value, t));
-  if (sourceReason !== null) return sourceReason;
-  return runtimeStandingAlert(state, t, setupVisible, modelSetup);
+      : sourceStandingAlert(state.source.value, modelReadiness, t);
+  return sourceAlert ?? runtimeStandingAlert(state, t, setupVisible, modelSetup);
 }
 
 function runtimeStandingAlert(
@@ -966,7 +975,7 @@ function runtimeStandingAlert(
   t: CodingWorkbenchTranslate,
   setupVisible: boolean,
   modelSetup: boolean,
-): string | null {
+): WorkbenchAlertNotice | null {
   // Last: the unqualified runtime, and only while the bootstrap setup section is off screen — it
   // states the same condition itself, and duplicating it would announce it twice to assistive
   // technology. This wording is its own: the setup copy invites binding a workspace, which is
@@ -978,11 +987,24 @@ function runtimeStandingAlert(
   ) {
     return null;
   }
-  const key = runtimeUnavailableMessageKey(state.runtime.value.runtimeUnavailableReason);
+  if (workbenchRuntimeDisabled(state)) return null;
+  const reason = state.runtime.value.runtimeUnavailableReason;
+  const key = runtimeUnavailableMessageKey(reason);
   // #4848: a runtime that names no reason of its own while the model is still being set up is not
   // reported as a failure; the hint names the step that comes first.
   if (key === undefined && modelSetup) return null;
-  return t(key ?? "codingWorkbench.alert.runtimeUnqualified");
+  return {
+    message: t(key ?? "codingWorkbench.alert.runtimeUnqualified"),
+    tone: runtimeUnavailableTone(reason),
+  };
+}
+
+export function workbenchRuntimeDisabled(state: CodingWorkbenchRuntimeState): boolean {
+  return (
+    state.runtime.status === "ready" &&
+    state.runtime.value?.runtimeAvailable === false &&
+    state.runtime.value.runtimeUnavailableReason === "runtime-disabled"
+  );
 }
 
 // Present the server's first failed prerequisite, without guessing an OS or package lane (#4412).
@@ -1015,6 +1037,20 @@ export function runtimeUnavailableMessageKey(
 ): CodingWorkbenchMessageKey | undefined {
   if (reason === undefined) return undefined;
   return RUNTIME_ACTIVATION_MESSAGE_KEYS.get(reason);
+}
+
+const FAILED_RUNTIME_PREREQUISITES: ReadonlySet<string> = new Set([
+  "portable-runtime-unverified",
+  "managed-runtime-unverified",
+  "payload-missing",
+  "payload-tampered",
+  "secure-read-unavailable",
+  "loopback-unavailable",
+]);
+
+export function runtimeUnavailableTone(reason: string | undefined): "hint" | "info" | "error" {
+  if (reason === "runtime-disabled" || reason === "payload-unapproved") return "info";
+  return reason !== undefined && FAILED_RUNTIME_PREREQUISITES.has(reason) ? "error" : "hint";
 }
 
 // #4068: a start the Windows broker cannot confine names what to change: the work location, or the
@@ -1187,7 +1223,13 @@ function mutationFailureAlert(
   );
 }
 
-export function visibleAlert(
+export interface WorkbenchAlertNotice {
+  readonly message: string;
+  readonly tone: WorkbenchNoticeTone;
+  readonly failure?: CodingWorkbenchClientError | null;
+}
+
+export function visibleWorkbenchNotice(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
   setupVisible: boolean,
@@ -1195,14 +1237,39 @@ export function visibleAlert(
   modelReadiness: WorkbenchModelReadiness | null = null,
   checkoutBranchChangedTo: string | null = null,
   setup: SetupCondition | null = null,
-): string | null {
+): WorkbenchAlertNotice | null {
   const mutationError = shownMutationError(state);
-  if (mutationError)
-    return mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo);
+  if (mutationError) {
+    return {
+      message: mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo),
+      tone: workbenchRunRefusalTone(mutationError.code) ?? "error",
+      failure: mutationError,
+    };
+  }
   const refreshAlert = refreshFailureAlert(state, t);
   if (refreshAlert !== null) return refreshAlert;
-  if (!setupVisible && authorityError !== null) return authorityError;
+  if (!setupVisible && authorityError !== null) return { message: authorityError, tone: "error" };
   return standingConditionAlert(state, t, setupVisible, modelReadiness, setup);
+}
+
+export function visibleAlert(...args: Parameters<typeof visibleWorkbenchNotice>): string | null {
+  return visibleWorkbenchNotice(...args)?.message ?? null;
+}
+
+// The same words as the setup hint: a model that is there but too small is not a missing model.
+function modelSetupStepText(
+  state: CodingWorkbenchRuntimeState,
+  step: NonNullable<ReturnType<typeof modelSetupStep>>,
+  t: CodingWorkbenchTranslate,
+): string {
+  const tooSmall =
+    step === "choose-model" &&
+    state.source.value?.unavailableReason === "model-context-window-insufficient";
+  return t(
+    tooSmall
+      ? "codingWorkbench.source.unavailableReason.model-context-window-insufficient"
+      : `codingWorkbench.setupHint.${step}.body`,
+  );
 }
 
 export function startBlockedReason(
@@ -1218,7 +1285,7 @@ export function startBlockedReason(
   const alert = visibleAlert(state, t, setupVisible, authorityError, modelReadiness, null, setup);
   if (alert !== null) return alert;
   const step = modelSetupStep(setup);
-  if (step !== null) return t(`codingWorkbench.setupHint.${step}.body`);
+  if (step !== null) return modelSetupStepText(state, step, t);
   if (state.pairing === "unknown") return t("codingWorkbench.composer.blocked.pairing");
   if (state.pairing === "unpaired") return t("codingWorkbench.composer.blocked.unpaired");
   return readinessStartBlocker(state, t);

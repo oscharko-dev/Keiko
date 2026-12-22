@@ -5,6 +5,7 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "./Icons";
 import { ViewerDialog, VIEWER_SCROLL_REGION, viewerActionClassName } from "./modals/ViewerDialog";
+import { ViewerFileJump } from "./modals/ViewerFileJump";
 import { parseUnifiedDiff } from "./widgets/cards/shared/diffParser";
 import { DiffFileSection } from "./widgets/cards/shared/diffView";
 import styles from "./GitHubResults.module.css";
@@ -243,37 +244,18 @@ function FileList({ files, onJump }: FileJumpProps): ReactNode {
   );
 }
 
-// Choose before jumping so moving through native select options does not move focus into the diff.
-function CompactFileJump({ files, onJump }: FileJumpProps): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  const choice = useRef<HTMLSelectElement>(null);
-  return (
-    <form
-      className={styles.cmpDiffFileJump}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (choice.current !== null) onJump(choice.current.selectedIndex);
-      }}
-    >
-      <label>
-        <span>{t("githubResults.diffFiles")}</span>
-        <select ref={choice}>
-          {files.map((file, index) => (
-            <option key={`${file.path}:${String(index)}`}>{file.path}</option>
-          ))}
-        </select>
-      </label>
-      <button type="submit">{t("githubResults.diffJumpToFile")}</button>
-    </form>
-  );
-}
-
 function DiffFileNavigation(props: FileJumpProps): ReactNode {
+  const t = useOptionalWidgetTranslate();
   if (props.files.length <= 1) return null;
   return (
     <>
       <FileList {...props} />
-      <CompactFileJump {...props} />
+      <ViewerFileJump
+        {...props}
+        className={styles.cmpDiffFileJump}
+        label={t("githubResults.diffFiles")}
+        submitLabel={t("githubResults.diffJumpToFile")}
+      />
     </>
   );
 }

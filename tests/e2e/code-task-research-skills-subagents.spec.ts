@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 // Issue #2387 — governed research journey: the browser drives the REAL approval, grant, and revoke
 // surfaces against the production coding-runtime composition. The webServer entry
 // (tests/e2e/servers/coding-runtime-2387-server.mts) boots the real buildUiHandlerDeps/createUiServer
@@ -71,7 +72,7 @@ async function openWorkbench(page: Page, pairingFragment?: string): Promise<void
 }
 
 async function expectEffectiveMode(page: Page, mode: string): Promise<void> {
-  await workbench(page).getByRole("button", { name: "Open Coding Workbench information" }).click();
+  await selectWorkbenchAction(workbench(page), "information");
   await expect(workbench(page).locator("[data-mode]")).toHaveAttribute("data-mode", mode);
   await page.keyboard.press("Escape");
 }
@@ -212,11 +213,10 @@ async function expectStaleRevokeFailsClosed(page: Page, runId: string): Promise<
 // it do neither. So this wait is also the proof that the acceptance journey is not passing
 // vacuously on a transcript that lost the research tool result.
 async function expectAuxiliaryTimelineActivity(page: Page): Promise<void> {
-  const timeline = page.getByRole("list", { name: "Coding run event timeline" });
-  // #3561: run lifecycle events are listed under the collapsed "Run details" disclosure.
-  const runDetails = workbench(page).getByRole("button", { name: "Run details" });
-  if ((await runDetails.getAttribute("aria-expanded")) !== "true") await runDetails.click();
-  await expect(runDetails).toHaveAttribute("aria-expanded", "true");
+  await selectWorkbenchAction(workbench(page), "technical");
+  const timeline = page
+    .getByRole("dialog", { name: "Technical events" })
+    .getByRole("list", { name: "Coding run event timeline" });
   for (const label of [
     "Research performed",
     "Skill invoked",
@@ -234,6 +234,7 @@ async function expectAuxiliaryTimelineActivity(page: Page): Promise<void> {
 // the closed category and the readiness, never a skill body, path, prompt or output. The seeded
 // catalog holds exactly one approved skill, so the disclosure names that one.
 async function expectApprovedSkillsDisclosure(page: Page): Promise<void> {
+  await selectWorkbenchAction(workbench(page), "information");
   await expect(page.getByText("Approved skills (1)", { exact: true })).toBeVisible({
     timeout: 90_000,
   });
@@ -245,6 +246,7 @@ async function expectApprovedSkillsDisclosure(page: Page): Promise<void> {
 // the operator opens the accepted research read to see the classification it carries.
 async function expectResearchReadShownAsUntrusted(page: Page): Promise<void> {
   const researchRead = page
+    .getByRole("dialog", { name: "Technical events" })
     .getByRole("list", { name: "Coding run event timeline" })
     .getByRole("group")
     .filter({ has: page.locator("summary", { hasText: /^Research performed$/u }) })
@@ -322,8 +324,10 @@ test("#2387 research: approval mints the grant, the governed fetch runs, revoke 
   // content-free event reaches the timeline.
   await answerBlockingQuestion(page);
   await expectAuxiliaryTimelineActivity(page);
-  await expectApprovedSkillsDisclosure(page);
   await expectResearchReadShownAsUntrusted(page);
+  await page.keyboard.press("Escape");
+  await expectApprovedSkillsDisclosure(page);
+  await page.keyboard.press("Escape");
   await expectNoMutationWasAttempted(page);
 
   await expectStaleRevokeFailsClosed(page, runId);

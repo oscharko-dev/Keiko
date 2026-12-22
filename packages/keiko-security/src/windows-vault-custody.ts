@@ -352,40 +352,40 @@ function inspectAfterRepair(subject: Subject, repaired: CustodyTarget): Verdicts
   return reportCustodyRefused(subject.sink, repaired, "inspection-unavailable");
 }
 
-/** The look after a repair: an unverified repair proves nothing and is refused. Returns `bound`. */
-function verifyRepair(subject: Subject, repaired: CustodyTarget): boolean {
+/** The look after a repair: an unverified repair proves nothing and is refused. */
+function verifyRepair(subject: Subject, repaired: CustodyTarget): Verdicts {
   const verdicts = inspectAfterRepair(subject, repaired);
   const [stillRefused] = refusedTargets(verdicts);
   if (stillRefused !== undefined) {
     reportCustodyRefused(subject.sink, stillRefused, refusalOf(verdicts, stillRefused));
   }
-  return verdicts.bound;
+  return verdicts;
 }
 
 function judge(subject: Subject): WindowsVaultCustodyOutcome {
   const look = firstLook(subject);
   if (look.kind === "unknown") return noteCustody("unattested");
   const targets = refusedTargets(look.verdicts);
-  if (targets.length === 0) return settlePrivate(subject, look.verdicts.bound, "attested", []);
+  if (targets.length === 0) return settlePrivate(subject, look.verdicts, "attested", []);
   for (const target of targets) {
     const reason = refusalOf(look.verdicts, target);
     if (UNREPAIRABLE.has(reason)) reportCustodyRefused(subject.sink, target, reason);
   }
   protectTargets(subject, targets);
-  const bound = verifyRepair(subject, targets[0] ?? "directory");
+  const repaired = verifyRepair(subject, targets[0] ?? "directory");
   // A key file another principal could reach may have been read before it was protected.
   if (targets.includes("keyfile")) return settle(subject, "exposed", targets);
-  return settlePrivate(subject, bound, "protected", targets);
+  return settlePrivate(subject, repaired, "protected", targets);
 }
 
 /** Everything seen is private; that is claimed only when it was seen of the objects themselves. */
 function settlePrivate(
   subject: Subject,
-  bound: boolean,
+  verdicts: Verdicts,
   outcome: "attested" | "protected",
   targets: readonly CustodyTarget[],
 ): WindowsVaultCustodyOutcome {
-  return bound
+  return verdicts.bound
     ? settle(subject, outcome, targets)
     : settle(subject, "unattested", targets, "untrusted-folder");
 }

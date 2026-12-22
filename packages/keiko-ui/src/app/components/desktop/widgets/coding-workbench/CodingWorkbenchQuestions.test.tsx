@@ -1,11 +1,14 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import type { ReactElement } from "react";
+import { createRef, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
-import { CodingWorkbenchQuestions } from "./CodingWorkbenchQuestions";
+import {
+  CodingWorkbenchQuestions,
+  CodingWorkbenchQuestionsSurface,
+} from "./CodingWorkbenchQuestions";
 
 const questionsHookMock = vi.hoisted(() => vi.fn());
 
@@ -75,6 +78,150 @@ function renderQuestions(result = hookResult()): UseCodingWorkbenchQuestionsResu
 
 describe("CodingWorkbenchQuestions", () => {
   afterEach(() => vi.clearAllMocks());
+
+  it("reports an inline read failure without claiming that the run is waiting for input", () => {
+    render(
+      <CodingWorkbenchQuestionsSurface
+        variant="inline"
+        result={hookResult({ status: "error", questions: [] })}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Questions could not be refreshed.");
+    expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  it("submits a single listed choice with its button", async () => {
+    const user = userEvent.setup();
+    const request = requests[0];
+    const result = renderQuestions(
+      hookResult({ questions: [{ ...request, questions: [request.questions[0]] }] }),
+    );
+
+    const choices = screen.getByRole("group", { name: "Choose one" });
+    await user.click(within(choices).getByRole("button", { name: /Proceed/u }));
+
+    expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Proceed"]]);
+    expect(screen.queryByRole("button", { name: "Send answer" })).not.toBeInTheDocument();
+  });
+
+  // Review of #4923: the question took focus mid-word, so the next typed digit answered it.
+  describe("a question that arrives while a field has focus", () => {
+    const [first] = requests[0].questions;
+    const workbench = (
+      result: UseCodingWorkbenchQuestionsResult,
+      asked: boolean,
+      outside?: ReactElement,
+    ): ReactElement => (
+      <>
+        {outside}
+        <section data-state="running">
+          <textarea id="coding-workbench-task-intent" aria-label="Task" />
+          <input aria-label="Find" />
+          {asked ? <CodingWorkbenchQuestionsSurface variant="inline" result={result} /> : null}
+        </section>
+      </>
+    );
+
+    it.each(["Task", "Find"])("leaves focus and digits with text typed in %s", async (name) => {
+      const user = userEvent.setup();
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const { rerender } = render(workbench(result, false));
+      const field = screen.getByRole("textbox", { name });
+      await user.type(field, "use ");
+      rerender(workbench(result, true));
+      await user.keyboard("2 spaces");
+
+      expect(field).toHaveValue("use 2 spaces");
+      expect(result.answer).not.toHaveBeenCalled();
+    });
+
+    // Monaco's native edit context is a focused div, neither an input nor contenteditable.
+    it("leaves focus with an editor in another window", async () => {
+      const user = userEvent.setup();
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const editor = <div role="textbox" aria-label="Code" tabIndex={0} />;
+      const { rerender } = render(workbench(result, false, editor));
+      screen.getByRole("textbox", { name: "Code" }).focus();
+      rerender(workbench(result, true, editor));
+      await user.keyboard("2");
+
+      expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
+      expect(result.answer).not.toHaveBeenCalled();
+    });
+
+    it("leaves focus with an editor the person moved to while the answer was sent", async () => {
+      const user = userEvent.setup();
+      let accept: (accepted: boolean) => void = () => undefined;
+      const answer = vi.fn(() => new Promise<boolean>((resolve) => (accept = resolve)));
+      const frame = createRef<HTMLHeadingElement>();
+      render(
+        <>
+          <div role="textbox" aria-label="Code" tabIndex={0} />
+          <section data-state="running">
+            <h2 ref={frame} tabIndex={-1}>
+              Activity
+            </h2>
+            <CodingWorkbenchQuestionsSurface
+              variant="inline"
+              result={hookResult({ questions: [{ id: "que_1", questions: [first] }], answer })}
+              restoreFocusRef={frame}
+            />
+          </section>
+        </>,
+      );
+      await user.click(screen.getByRole("button", { name: /Proceed/u }));
+      act(() => screen.getByRole("textbox", { name: "Code" }).focus());
+      await act(async () => accept(true));
+
+      expect(answer).toHaveBeenCalledOnce();
+      expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
+    });
+
+    // Review of #4923: an empty search field gave its focus up, and the digit meant for it answered.
+    it("leaves focus and digits with an empty field that is not the composer", async () => {
+      const user = userEvent.setup();
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const { rerender } = render(workbench(result, false));
+      const find = screen.getByRole("textbox", { name: "Find" });
+      await user.click(find);
+      rerender(workbench(result, true));
+      await user.keyboard("2");
+
+      expect(find).toHaveValue("2");
+      expect(result.answer).not.toHaveBeenCalled();
+    });
+
+    it("takes focus from the empty composer, so a digit answers", async () => {
+      const user = userEvent.setup();
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const { rerender } = render(workbench(result, false));
+      await user.click(screen.getByRole("textbox", { name: "Task" }));
+      rerender(workbench(result, true));
+      await user.keyboard("2");
+
+      expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Stop"]]);
+    });
+  });
+
+  it("keeps Send for a question that also takes free text", async () => {
+    const user = userEvent.setup();
+    const [first] = requests[0].questions;
+    const result = renderQuestions(
+      hookResult({ questions: [{ id: "que_1", questions: [{ ...first, custom: true }] }] }),
+    );
+    expect(document.querySelector("kbd")).toBeNull();
+    screen.getByRole("heading", { name: first.question }).focus();
+    await user.keyboard("1");
+    expect(result.answer).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("radio", { name: /Proceed/u }));
+    await user.keyboard("2");
+    expect(result.answer).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Proceed"]]);
+  });
 
   it("renders a labelled section and submits single, multiple, and custom answers", async () => {
     const user = userEvent.setup();
@@ -198,7 +345,7 @@ describe("CodingWorkbenchQuestions", () => {
       }),
     );
 
-    const alert = screen.getByRole("alert");
+    const alert = screen.getByRole("status");
     expect(alert).toHaveTextContent(
       "Rejecting the question was not accepted (CODING_RUNTIME_QUESTION_REVISION). The question is still open — try again.",
     );
@@ -220,7 +367,7 @@ describe("CodingWorkbenchQuestions", () => {
       }),
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(screen.getByRole("status")).toHaveTextContent(
       "Choose from the listed options for every question. Enter free text only when a Custom option is available. The question is still open (CODING_RUNTIME_QUESTION_ANSWER_REJECTED).",
     );
   });

@@ -16,6 +16,7 @@ import {
 } from "./CodingTaskSessionBar";
 import { CodingWorkbenchProgress } from "./CodingWorkbenchProgress";
 import type { ShownRun } from "./codingWorkbenchRestoredRun";
+import { TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import * as historyApi from "@/lib/coding-history-api";
 import * as inputApi from "@/lib/jira-human-input-api";
@@ -114,7 +115,7 @@ function LiveTaskTranscript({
   return (
     <CodingTaskTranscript
       session={current}
-      shownRun={{ runId: "run-7", overflowMessageIds: new Set() }}
+      shownRun={{ runId: "run-7", carriedMessageIds: new Set(["native-input"]) }}
     />
   );
 }
@@ -264,7 +265,7 @@ describe("CodingTaskTranscript", () => {
     historyMessage("m-4", "run-7", "Answer without text"),
     historyMessage("m-5", undefined, "Loose message"),
   ];
-  const overflowOnly: ShownRun = { runId: "run-7", overflowMessageIds: new Set(["m-2"]) };
+  const overflowOnly: ShownRun = { runId: "run-7", carriedMessageIds: new Set(["m-3", "m-4"]) };
 
   it("shows every message when the timeline shows no run", () => {
     render(<CodingTaskTranscript session={sessionWith(messages)} shownRun={undefined} />);
@@ -278,6 +279,127 @@ describe("CodingTaskTranscript", () => {
     ]) {
       expect(transcript).toHaveTextContent(text);
     }
+  });
+
+  it("loads an earlier stored page and forks using the original user message id", async () => {
+    const recent = sessionWith([historyMessage("m-201", undefined, "Latest request")], true);
+    if (recent.detail === null) throw new Error("Missing recent transcript.");
+    const earlier = historyMessage("m-1", undefined, "First request");
+    vi.mocked(historyApi.fetchCodingTask).mockResolvedValueOnce({
+      task: recent.detail.task,
+      messages: [earlier],
+      truncated: false,
+    });
+    const onFork = vi.fn();
+    render(
+      <CodingTaskTranscript
+        session={{ ...recent, detail: { ...recent.detail, before: "m-201" } }}
+        shownRun={undefined}
+        onFork={onFork}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    const first = await screen.findByText("First request");
+    const message = first.closest("article");
+    if (message === null) throw new Error("Missing earlier message card.");
+    fireEvent.click(within(message).getByRole("button", { name: "Fork from here" }));
+    expect(onFork).toHaveBeenCalledExactlyOnceWith(earlier);
+    expect(historyApi.fetchCodingTask).toHaveBeenCalledWith(
+      "task-7",
+      undefined,
+      "m-201",
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("keeps earlier rows and focus when the newest page's cursor moves", async () => {
+    const m201 = historyMessage("m-201", "run-7", "Original newest request");
+    const current = sessionWith([m201], true);
+    if (current.detail === null) throw new Error("Missing current task.");
+    vi.mocked(historyApi.fetchCodingTask).mockResolvedValueOnce({
+      task: current.detail.task,
+      messages: [historyMessage("m-1", "run-7", "Earlier saved request")],
+      truncated: false,
+    });
+    const { rerender } = render(
+      <CodingTaskTranscript
+        session={{ ...current, detail: { ...current.detail, before: m201.id } }}
+        shownRun={{ runId: "run-7", carriedMessageIds: new Set([m201.id]) }}
+        onFork={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    const article = (await screen.findByText("Earlier saved request")).closest("article");
+    if (article === null) throw new Error("Missing earlier article.");
+    const fork = within(article).getByRole("button", { name: "Fork from here" });
+    fork.focus();
+    const m202 = historyMessage("m-202", "run-7", "Appended request");
+    rerender(
+      <CodingTaskTranscript
+        session={{
+          ...current,
+          detail: {
+            ...current.detail,
+            before: m202.id,
+            messages: [m201, m202],
+          },
+        }}
+        shownRun={undefined}
+        onFork={vi.fn()}
+      />,
+    );
+    expect(fork).toHaveFocus();
+    expect(screen.getAllByText("Original newest request")).toHaveLength(1);
+    expect(screen.getByText("Appended request")).toBeVisible();
+  });
+
+  it("uses the page anchor to insert a missing range whose timestamps tie", async () => {
+    const make = (id: string, timestamp: number): HistoryMessage => ({
+      ...historyMessage(id, undefined, `Saved turn ${id}`),
+      timestamp,
+    });
+    const initial = sessionWith([make("C", 3), make("D", 4)], true);
+    if (initial.detail === null) throw new Error("Missing current task.");
+    const task = initial.detail.task;
+    vi.mocked(historyApi.fetchCodingTask)
+      .mockResolvedValueOnce({ task, messages: [make("A", 1), make("B", 2)], truncated: false })
+      .mockResolvedValueOnce({
+        task,
+        messages: [make("E", 4), make("F", 5)],
+        before: "E",
+        truncated: true,
+      });
+
+    const { rerender } = render(
+      <CodingTaskTranscript
+        session={{ ...initial, detail: { ...initial.detail, before: "C" } }}
+        shownRun={undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    await screen.findByText("Saved turn A");
+    rerender(
+      <CodingTaskTranscript
+        session={{
+          ...initial,
+          detail: {
+            task,
+            messages: [make("G", 6), make("H", 7)],
+            before: "G",
+            truncated: true,
+          },
+        }}
+        shownRun={undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    await screen.findByText("Saved turn F");
+    expect(
+      screen
+        .getAllByText(/Saved turn /u)
+        .map((part) => part.textContent?.at(-1))
+        .join(""),
+    ).toBe("ABCDEFGH");
   });
 
   it("shows the shown run's overflow, every other run's messages, and nothing else of the run", () => {
@@ -328,8 +450,27 @@ describe("CodingTaskTranscript", () => {
     expect(note?.querySelector("button")).toBeNull();
   });
 
+  it("opens Keiko's note while a search lists it", () => {
+    const keiko: HistoryMessage = {
+      ...historyMessage("m-k", undefined, "Rerun the failed check."),
+      taskType: "keiko-continuation",
+    };
+    const searched = (search: string): ReactNode => (
+      <TranscriptSearch search={search}>
+        <CodingTaskTranscript session={sessionWith([keiko])} shownRun={undefined} />
+      </TranscriptSearch>
+    );
+    const view = render(searched("failed"));
+    expect(view.container.querySelector("details")).toHaveAttribute("open");
+    view.rerender(searched(""));
+    expect(view.container.querySelector("details")).not.toHaveAttribute("open");
+  });
+
   it("shows nothing of a run whose feed carries the whole conversation, other runs excepted", () => {
-    const wholeRun: ShownRun = { runId: "run-7", overflowMessageIds: new Set() };
+    const wholeRun: ShownRun = {
+      runId: "run-7",
+      carriedMessageIds: new Set(["m-2", "m-3", "m-4"]),
+    };
     render(<CodingTaskTranscript session={sessionWith(messages)} shownRun={wholeRun} />);
     const transcript = screen.getByRole("region", { name: "Previous conversation" });
     expect(transcript).toHaveTextContent("Earlier request");
@@ -368,7 +509,10 @@ describe("CodingTaskTranscript", () => {
 
   it("renders no region when the timeline carries every message, and says history was cut", () => {
     const own = [historyMessage("m-2", "run-7", "First prompt of the run")];
-    const wholeRun: ShownRun = { runId: "run-7", overflowMessageIds: new Set() };
+    const wholeRun: ShownRun = {
+      runId: "run-7",
+      carriedMessageIds: new Set(["m-2", "m-3", "m-4"]),
+    };
     const { container, rerender } = render(
       <CodingTaskTranscript session={sessionWith(own)} shownRun={wholeRun} />,
     );
@@ -442,7 +586,10 @@ function jiraHistoryMessage(): HistoryMessage {
 }
 
 describe.each(["en", "de"] as const)("stored Coding Jira results in %s", (locale) => {
-  const wholeRun: ShownRun = { runId: "run-7", overflowMessageIds: new Set() };
+  const wholeRun: ShownRun = {
+    runId: "run-7",
+    carriedMessageIds: new Set(["jira-turn", "read-turn", "unsafe-turn"]),
+  };
   const labels =
     locale === "en"
       ? {
@@ -614,12 +761,18 @@ describe.each(["en", "de"] as const)("stored Coding Jira results in %s", (locale
 
 // S03 (#3904): forking is the person's own request, from a settled task or from one of its user
 // messages. Nothing offers it while a run is active, and it never changes the task it forks.
+function taskAction(name: string): HTMLElement {
+  const button = screen.getByRole("button", { name: "Task actions" });
+  if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
+  return screen.getByRole("menuitem", { name });
+}
+
 describe("forking from the task chrome", () => {
   it("forks the loaded task as it ended", () => {
     const forked = sessionWith([historyMessage("m-1", "run-6", "Earlier request")]);
     render(<CodingTaskSessionBar session={forked} active={false} onHistory={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Fork task" }));
+    fireEvent.click(taskAction("Fork task"));
 
     expect(forked.beginFork).toHaveBeenCalledOnce();
     expect(forked.beginFork).toHaveBeenCalledWith();
@@ -636,7 +789,7 @@ describe("forking from the task chrome", () => {
   ])("cannot fork while %s", (_name, current, active) => {
     render(<CodingTaskSessionBar session={current} active={active} onHistory={vi.fn()} />);
 
-    expect(screen.getByRole("button", { name: "Fork task" })).toBeDisabled();
+    expect(taskAction("Fork task")).toHaveAttribute("aria-disabled", "true");
   });
 
   // #3903 AC4: a workspace provisioned from the task's own is offered for the task to continue in.
@@ -647,11 +800,11 @@ describe("forking from the task chrome", () => {
       <CodingTaskSessionBar session={offered} active={false} onHistory={vi.fn()} />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Continue in “feature-x”" }));
+    fireEvent.click(taskAction("Continue in “feature-x”"));
 
     expect(offered.continueIn).toHaveBeenCalledWith(target);
     rerender(<CodingTaskSessionBar session={offered} active onHistory={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Continue in “feature-x”" })).toBeDisabled();
+    expect(taskAction("Continue in “feature-x”")).toHaveAttribute("aria-disabled", "true");
   });
 
   // #3904 AC4: an imported task's implicit fork does not hold continuing it in another workspace.
@@ -666,11 +819,11 @@ describe("forking from the task chrome", () => {
       <CodingTaskSessionBar session={imported} active={false} onHistory={vi.fn()} />,
     );
 
-    expect(screen.getByRole("button", { name: "Fork task" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Continue in “feature-x”" })).toBeEnabled();
+    expect(taskAction("Fork task")).toHaveAttribute("aria-disabled", "true");
+    expect(taskAction("Continue in “feature-x”")).not.toHaveAttribute("aria-disabled");
     const requested = { ...imported, fork: { taskId: "task-7", title: "t" } };
     rerender(<CodingTaskSessionBar session={requested} active={false} onHistory={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Continue in “feature-x”" })).toBeDisabled();
+    expect(taskAction("Continue in “feature-x”")).toHaveAttribute("aria-disabled", "true");
   });
 
   // A completed task opened from Coding History is complete already; New task still leaves it.
@@ -684,13 +837,13 @@ describe("forking from the task chrome", () => {
     const { rerender } = render(
       <CodingTaskSessionBar session={open} active={false} onHistory={vi.fn()} />,
     );
-    expect(screen.getByRole("button", { name: "Complete task" })).toBeEnabled();
+    expect(taskAction("Complete task")).not.toHaveAttribute("aria-disabled");
 
     rerender(<CodingTaskSessionBar session={done} active={false} onHistory={vi.fn()} />);
 
-    expect(screen.queryByRole("button", { name: "Complete task" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Complete task" })).toBeNull();
     expect(screen.getByRole("button", { name: "New task" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Fork task" })).toBeEnabled();
+    expect(taskAction("Fork task")).not.toHaveAttribute("aria-disabled");
   });
 
   it("offers a fork before each user message, and only to a caller that can fork", () => {
@@ -707,7 +860,7 @@ describe("forking from the task chrome", () => {
     const forks = screen.getAllByRole("button", { name: "Fork from here" });
     expect(forks).toHaveLength(1);
     fireEvent.click(forks[0] as HTMLElement);
-    expect(onFork).toHaveBeenCalledExactlyOnceWith("m-1");
+    expect(onFork).toHaveBeenCalledExactlyOnceWith(current.detail?.messages[0]);
 
     rerender(<CodingTaskTranscript session={current} shownRun={undefined} />);
     expect(screen.queryByRole("button", { name: "Fork from here" })).toBeNull();
@@ -715,14 +868,17 @@ describe("forking from the task chrome", () => {
 });
 
 describe("quiet coding task chrome", () => {
-  it("leaves the empty composer free of redundant task actions and idle banners", () => {
-    const { container } = render(
+  it("shows task navigation in the empty Workbench without an idle banner", () => {
+    render(
       <>
         <CodingTaskSessionBar session={session()} active={false} onHistory={vi.fn()} />
         <CodingWorkbenchProgress state={undefined} review={false} questions={0} starting={false} />
       </>,
     );
-    expect(container).toBeEmptyDOMElement();
+    expect(screen.getByRole("button", { name: "Coding History" })).toHaveTextContent("History");
+    expect(screen.getByRole("button", { name: "New task" })).toHaveTextContent("New task");
+    expect(screen.getByRole("button", { name: "Changes" })).toBeDisabled();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("keeps loading and failure feedback visible without a selected task", () => {
@@ -786,7 +942,8 @@ describe("keyboard focus after Complete task and New task", () => {
 
   it.each(["Complete task", "New task"])("moves focus to the composer after %s", async (name) => {
     render(<Harness fails={false} />);
-    const button = screen.getByRole("button", { name });
+    const button =
+      name === "Complete task" ? taskAction(name) : screen.getByRole("button", { name });
     button.focus();
     fireEvent.click(button);
     await waitFor(() => {
@@ -837,7 +994,7 @@ describe("keyboard focus after Complete task and New task", () => {
 
   it("keeps focus on a visible control when Complete task failed", async () => {
     render(<Harness fails />);
-    fireEvent.click(screen.getByRole("button", { name: "Complete task" }));
+    fireEvent.click(taskAction("Complete task"));
     const retry = await screen.findByRole("button", { name: "Try again" });
     await waitFor(() => {
       expect(document.activeElement).toBe(retry);
@@ -874,7 +1031,7 @@ describe("a successful Try again", () => {
       );
     }
     render(<Retrying />);
-    fireEvent.click(screen.getByRole("button", { name: "Complete task" }));
+    fireEvent.click(taskAction("Complete task"));
     const retry = await screen.findByRole("button", { name: "Try again" });
     await waitFor(() => {
       expect(document.activeElement).toBe(retry);
@@ -899,8 +1056,8 @@ describe("a failed task read", () => {
     expect(failed.newTask).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(failed.retry).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("button", { name: "Fork task" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Complete task" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Fork task" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Complete task" })).toBeNull();
   });
 });
 

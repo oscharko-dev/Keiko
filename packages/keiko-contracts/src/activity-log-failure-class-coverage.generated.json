@@ -12151,6 +12151,12 @@
               "required": false
             },
             {
+              "name": "earlierPage",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "errorClass",
               "type": "string",
               "dataClass": "error-kind",
@@ -12208,6 +12214,12 @@
               "name": "status",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "taskCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {

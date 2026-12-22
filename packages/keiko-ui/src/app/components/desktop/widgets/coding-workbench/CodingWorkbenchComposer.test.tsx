@@ -146,11 +146,16 @@ describe("Coding Workbench composer", () => {
     resetClientDiagnosticWriter();
   });
 
-  it("uses the dedicated governed-coding glyph for the run-authority mode label (#2694)", () => {
-    renderComposer("idle", composerActions());
+  it.each([
+    ["governed-assist", "M16.4 6.5"],
+    ["supervised-coding", "M2.5 12S6 5.5"],
+    ["autonomous-delivery", "M8 10V7a4 4 0 0 1 8 0"],
+  ] as const)("gives %s its authority glyph", (requestedMode, path) => {
+    renderComposerWithOverrides({ requestedMode });
     const authority = screen.getByRole("combobox", { name: "Run authority" });
-    expect(authority.querySelector('path[d*="M16.4 6.5"]')).toBeInTheDocument();
-    expect(authority.querySelector('path[d*="M13.5 5.5"]')).not.toBeInTheDocument();
+    expect(
+      authority.querySelector(`svg[aria-hidden="true"] path[d^="${path}"]`),
+    ).toBeInTheDocument();
   });
 
   // Repository and branch selection belong to the window above the composer. This pin keeps the
@@ -502,15 +507,19 @@ describe("Coding Workbench composer", () => {
 
     it("cannot be changed while a run is active", async () => {
       const user = userEvent.setup();
+      const locked = connectors({ boundPodId: POD.id });
       render(
-        <TaskStartSection
-          {...composerProps("running", composerActions())}
-          connectors={connectors({ boundPodId: POD.id })}
-        />,
+        <TaskStartSection {...composerProps("running", composerActions())} connectors={locked} />,
       );
 
       const panel = await openMenu(user);
-      for (const row of within(panel).getAllByRole("switch")) expect(row).toBeDisabled();
+      // The rows stay focusable, so the keyboard is not thrown out of the menu; a press does nothing.
+      for (const row of within(panel).getAllByRole("switch")) {
+        expect(row).toHaveAttribute("aria-disabled", "true");
+        await user.click(row);
+      }
+      expect(locked.onServersChange).not.toHaveBeenCalled();
+      expect(locked.onPodChange).not.toHaveBeenCalled();
     });
 
     it.each(["running", "paused", "awaiting-approval"] as const)(
@@ -531,7 +540,7 @@ describe("Coding Workbench composer", () => {
         const panel = await openMenu(user);
         const toggle = within(panel).getByRole("switch", { name: "Administer the Jira instance" });
         expect(toggle).toBeChecked();
-        expect(toggle).toBeDisabled();
+        expect(toggle).toHaveAttribute("aria-disabled", "true");
         await user.click(toggle);
         expect(onJiraAdministrationChange).not.toHaveBeenCalled();
         expect(toggle).toBeChecked();
@@ -730,9 +739,11 @@ describe("Coding Workbench composer", () => {
     const start = screen.getByRole("button", { name: "Start coding run" });
     await user.click(start);
 
-    const notice = screen.getByRole("alert");
-    expect(notice).toHaveTextContent("This browser session is not paired.");
-    expect(start).toHaveAttribute("aria-describedby", notice.id);
+    const notice = screen
+      .getByText("This browser session is not paired.")
+      .closest("output:not([role])");
+    expect(notice).toHaveAttribute("data-tone", "hint");
+    expect(start).toHaveAttribute("aria-describedby", notice?.id);
     expect(actions.onStart).not.toHaveBeenCalled();
   });
 
@@ -749,9 +760,13 @@ describe("Coding Workbench composer", () => {
       key: "Enter",
     });
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "This paused run is waiting for a required decision.",
-    );
+    expect(
+      screen
+        .getByText(
+          "This paused run is waiting for a required decision. Use the decision action shown above.",
+        )
+        .closest("output:not([role])"),
+    ).toHaveAttribute("data-tone", "hint");
     expect(actions.onSend).not.toHaveBeenCalled();
   });
 
@@ -791,7 +806,7 @@ describe("Coding Workbench composer", () => {
     );
   });
 
-  it("marks only confirmed full access on the authority control", () => {
+  it("describes confirmed full access while keeping the authority chip neutral", () => {
     renderComposerWithOverrides({
       autonomyMode: "autonomous-delivery",
       autonomyLabel: "Full access",
@@ -799,8 +814,8 @@ describe("Coding Workbench composer", () => {
     });
 
     const authority = screen.getByRole("combobox", { name: "Run authority" });
-    expect(authority).toHaveAttribute("aria-describedby");
-    expect(authority.closest("[data-full-access='true']")).not.toBeNull();
+    expect(authority).toHaveAccessibleDescription("Full access");
+    expect(authority.closest("[data-full-access]")).toBeNull();
   });
 
   describe("primary agent switch (#3897)", () => {

@@ -91,7 +91,7 @@ const PREPARATION = [
 
 // Windows PowerShell drops a dot or white space at the end of a name and reads a colon as a stream, Node
 // does not: the two would look at different objects.
-const SAME_FOR_NODE_AND_WINDOWS = /^[A-Za-z]:\\(?:[^\\:]*[^\\:.\s\u0085](?:\\|$))*$/u;
+const SAME_FOR_NODE_AND_WINDOWS = /^[A-Za-z]:\\(?:[^\\:]*[^\\:.\s](?<!\u0085)(?:\\|$))*$/u;
 
 /** What Node could establish about one path before the program ran. */
 type Target =
@@ -158,7 +158,9 @@ type PathReading = PathFacts | WindowsUnavailableCause;
 function parsePathFacts(lines: readonly string[], index: number): PathReading {
   const last = lines.at(-1);
   if (last === `E|${String(index)}` && lines.length === 1) return "permissions-unreadable";
-  const attributes = new RegExp(`^F\\|${String(index)}\\|(\\d{1,10})$`, "u").exec(last ?? "")?.[1];
+  const attributes = new RegExp(String.raw`^F\|${String(index)}\|(\d{1,10})$`, "u").exec(
+    last ?? "",
+  )?.[1];
   const prefix = `S|${String(index)}|`;
   const parts = lines.slice(0, -1);
   if (attributes === undefined || !parts.every((part) => part.startsWith(prefix))) {

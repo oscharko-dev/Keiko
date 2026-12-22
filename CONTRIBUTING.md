@@ -39,10 +39,11 @@ the code and update the affected ADR sections together. Do not preserve a defect
 ADR recorded it, and do not create a new ADR merely to correct existing text.
 
 No change is pushed before a reviewer who did not write it has checked it against the whole system,
-not only the diff. Hard blockers are fixed before the push; every other finding goes, with a
-severity, into the day's `Review follow-ups YYYY-MM-DD` issue, and each push gets a review note on
-its pull request. Development sprints alternate with consolidation periods in which the team works
-off those follow-ups. [AGENTS.md §11](AGENTS.md) is the authoritative text of these rules.
+not only the diff. Hard blockers and every confirmed defect the change itself introduces are fixed
+before the push; every other finding goes, with a severity, into the day's `Review follow-ups
+YYYY-MM-DD` issue, and each push gets a review note on its pull request. Development sprints
+alternate with consolidation periods in which the team works off those follow-ups. [AGENTS.md
+§11](AGENTS.md) is the authoritative text of these rules.
 
 ## Small, verifiable changes
 
@@ -57,6 +58,16 @@ Repository traps are in [AGENTS.md §9](AGENTS.md). Review follows the existing
 [settlement rules](docs/qa/review-settlement.md). Risk determines investigation depth, never
 permission to skip required checks or the owner's integration authorization. Use deeper boundary
 analysis for authorization, persistence, migrations, updater, supply-chain and workflow changes.
+
+## Dependency updates
+
+Dependabot opens pull requests for security updates only; routine version updates are switched off in
+[`.github/dependabot.yml`](.github/dependabot.yml). About once a month a maintainer collects the
+version updates of npm packages and pinned GitHub Actions in one pull request, which passes the same
+checks as every other change. GitHub raises no Dependabot alert for an action pinned to a commit SHA,
+so its security pull requests cover npm packages only and a fixed action arrives through this
+collection. The `ignore` entries of that file name what stays held back and why, and
+`github/codeql-action/init` and `/analyze` always move together.
 
 ## Local development and feature contracts
 
@@ -152,10 +163,14 @@ analysis is never reused on `dev`: it runs after every green CI run of a `dev` p
 gates no release (ADR-0131, amended 2026-12-19). Editing a workflow
 changes the tree, so CI changes always measure themselves.
 
-The candidate matrix admits PR events only while their payload state is `open`. Open metadata
-edits and base retargets retain fresh strict verdicts. Closed/merged metadata edits are rejected
-before candidate checkout, including by the aggregate; they do not judge the signed squash commit
-using the obsolete PR base/head. Merge groups, protected pushes and manual dispatch retain their
+The candidate matrix admits PR events only while their payload state is `open`. Editing the title or
+the description does not start it: `workflow hygiene` judges the text in under a minute, and the
+other required checks keep their results. After a change of the base branch to one these gates
+protect, `workflow hygiene` stays red until CI has measured the new base: push, or close and reopen
+the PR. Going back to the measured base clears it too. Marking a draft ready starts no CI: a draft is
+measured like every other PR (ADR-0178 D6).
+Closed/merged metadata edits judge nothing, because GitHub would check out the signed squash commit
+with the obsolete PR base/head. Merge groups, protected pushes and manual dispatch retain their
 existing paths (ADR-0139 D4).
 
 Only the repository owner account `oscharko` and the integrator account `HendrikD2005` may authorize

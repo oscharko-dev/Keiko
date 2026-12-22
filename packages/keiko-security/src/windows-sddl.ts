@@ -84,7 +84,7 @@ const DACL_PRESENT = 0x0004;
 const SID_TEXT = String.raw`S-1-(?:\d{1,10}|0x[0-9A-Fa-f]{12})(?:-\d{1,10}){1,15}|[A-Z]{2}`;
 const ACCOUNT = new RegExp(`^(?:${SID_TEXT})$`, "u");
 const DESCRIPTOR = new RegExp(
-  `^O:(${SID_TEXT})(?:G:(?:${SID_TEXT}))?(?:D:([A-Z_]*)((?:\\([^()]*\\))*))?$`,
+  String.raw`^O:(${SID_TEXT})(?:G:(?:${SID_TEXT}))?(?:D:([A-Z_]*)((?:\([^()]*\))*))?$`,
   "u",
 );
 
@@ -95,8 +95,8 @@ function sidBytes(text: string): readonly number[] | undefined {
   const bytes = new Uint8Array(8 + 4 * parts.length);
   const view = new DataView(bytes.buffer);
   bytes.set([1, parts.length]);
-  view.setUint16(2, Math.floor(authority / 0x1_0000_0000));
-  view.setUint32(4, authority % 0x1_0000_0000);
+  view.setUint16(2, Math.floor(authority / 2 ** 32));
+  view.setUint32(4, authority % 2 ** 32);
   parts.forEach((part, index) => {
     view.setUint32(8 + 4 * index, part, true);
   });

@@ -311,8 +311,8 @@ the policy allows, it belongs to another account, it is still marked as a link, 
 read. The phase `inspect` is about a file itself: `replaced`, `path-unsupported`, `permissions-unreadable`,
 `account-ambiguous`, or Node's own error code, also when Node could not resolve a folder above it. Without a
 usable answer from `whoami` the whole inspection fails with one `error` line: `account-unknown`, with
-Windows' code in `causeKind` where the start failed, or `WINDOWS_SYSTEM_BINARY_MISSING` where Windows has no
-`whoami.exe`.
+the code in `causeKind` where it did not start or did not finish in time, or
+`WINDOWS_SYSTEM_BINARY_MISSING` where Windows has no `whoami.exe`.
 
 **Local volume.** Windows names the kind of the drive letter first, so no folder on a network drive is
 opened. Then it names the attributes of the nearest existing folder, and a folder that is itself a link

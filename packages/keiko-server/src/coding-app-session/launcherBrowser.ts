@@ -223,18 +223,22 @@ function spawnLinuxBrowser(command: NativeBrowserCommand, env: NodeJS.ProcessEnv
  */
 function runOpener(command: NativeBrowserCommand, env: NodeJS.ProcessEnv): Promise<void> {
   return new Promise((resolve, reject) => {
-    const options = {
-      shell: false,
-      timeout: command.timeoutMs ?? 5_000,
-      maxBuffer: OPENER_OUTPUT_MAX_BYTES,
-      env,
-      windowsHide: true,
-    };
     const child = startBrowserOpener(() =>
-      execFile(command.command, command.args, options, (error) => {
-        if (error === null) resolve();
-        else reject(nativeOpenerError(error));
-      }),
+      execFile(
+        command.command,
+        command.args,
+        {
+          shell: false,
+          timeout: command.timeoutMs ?? 5_000,
+          maxBuffer: OPENER_OUTPUT_MAX_BYTES,
+          env,
+          windowsHide: true,
+        },
+        (error) => {
+          if (error === null) resolve();
+          else reject(nativeOpenerError(error));
+        },
+      ),
     );
     // An opener that exits before reading reports its own failure through the callback above.
     child.stdin?.on("error", () => undefined);

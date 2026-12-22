@@ -232,6 +232,51 @@ describe("CodingWorkbenchRunStatus", () => {
     expect(screen.getByRole("button", { name: "Review now" })).toBeInTheDocument();
   });
 
+  it("rests while a running model is waiting for the person to answer", () => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={RUNNING}
+        researchGrant={null}
+        phase="decision"
+        questionPending
+      />,
+    );
+    expect(screen.getByTestId("coding-runtime-status")).toHaveAttribute("data-working", "false");
+  });
+
+  it("keeps a failed run's severity while a previous decision is clearing", () => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={runState(snapshot("failed"), [])}
+        researchGrant={null}
+        phase="decision"
+        awaitingApproval
+        questionPending
+      />,
+    );
+    const line = screen.getByTestId("coding-runtime-status");
+    expect(line).toHaveAttribute("data-run-state", "failed");
+    expect(line).toHaveAttribute("data-attention", "false");
+    expect(line).toHaveAttribute("data-working", "false");
+    expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
+  });
+
+  it("uses the new start's state while the previous run's unverified verdict is still present", () => {
+    const failed = snapshot("failed", {
+      failureCode: "verification-not-evidenced",
+      verificationGap: "check-not-started",
+    });
+    const state = runState(failed, []);
+    const { rerender } = render(
+      <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />,
+    );
+    const line = screen.getByTestId("coding-runtime-status");
+    expect(line).toHaveAttribute("data-unverified", "true");
+    rerender(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} starting />);
+    expect(line).toHaveAttribute("data-unverified", "false");
+    expect(line).toHaveAttribute("data-run-state", "starting");
+  });
+
   it("leads with the run state, elapsed time, revision and phase before readiness", async () => {
     const { container } = render(
       <CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase="model" />,
@@ -346,7 +391,6 @@ describe("CodingWorkbenchRunStatus", () => {
     ["model", "Waiting for the model"],
     ["tool", "Running a tool"],
     ["verifier", "Running a verifier"],
-    ["decision", "Waiting for your decision"],
   ] as const)(
     "keeps the %s phase out of the live sentence and shows it beside it",
     (phase, text) => {
@@ -358,6 +402,20 @@ describe("CodingWorkbenchRunStatus", () => {
       expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent(text);
     },
   );
+
+  it("leaves pending decision wording to the decision card", () => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={RUNNING}
+        researchGrant={null}
+        phase="decision"
+        questionPending
+      />,
+    );
+
+    expect(screen.getByTestId("coding-runtime-status")).toHaveAttribute("data-attention", "true");
+    expect(screen.queryByTestId("coding-runtime-phase")).not.toBeInTheDocument();
+  });
 
   it("ticks once a second while the run lives and stops at settlement", () => {
     const { rerender } = render(

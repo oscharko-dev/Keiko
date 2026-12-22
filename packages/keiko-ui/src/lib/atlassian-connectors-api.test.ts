@@ -129,6 +129,16 @@ describe("atlassian-connectors-api — routes and methods", () => {
     expect(calls[0]?.method).toBe("GET");
   });
 
+  it.each([{}, { credentials: [{}] }])(
+    "reads %j as a failure, not as an empty list",
+    async (body) => {
+      stubFetch(200, body);
+      await expect(listAtlassianConnectors()).rejects.toMatchObject({
+        code: "CONTRACT_VALIDATION_FAILED",
+      });
+    },
+  );
+
   it("verifies with the closed status union and encodes the authRef", async () => {
     const calls = stubFetch(200, { authRef: METADATA.authRef, status: "auth-failed" });
     const result = await verifyAtlassianConnector(METADATA.authRef);

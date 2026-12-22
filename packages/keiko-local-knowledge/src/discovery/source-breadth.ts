@@ -2,8 +2,8 @@
 // dialog, the typed path, a rebind, the API). A wrong click in a macOS or Windows folder dialog
 // returns the folder it shows, so "Open" with nothing selected can hand Keiko a person's whole
 // Desktop. A broad folder is therefore added only after the person saw how many files it holds:
-// it is the home folder, a folder directly inside it (Desktop, Documents, Downloads, …), a
-// filesystem or volume root, or it holds more files than a pod usually needs.
+// it is a home folder or one of its top-level folders (including cloud redirects), a filesystem
+// or volume root, or it holds more files than a pod usually needs.
 //
 // The count reuses the indexing walk (same filters, same containment) and stops one past the bound,
 // so assessing a home folder reads only as far as it must. Directories cost work too, even empty
@@ -11,7 +11,7 @@
 // (that budget, a directory with too many entries, the depth limit) never counts as complete: the
 // folder then asks first, with "more than" the files seen so far.
 
-import { dirname, parse, resolve } from "node:path";
+import { posix, win32 } from "node:path";
 import type { KnowledgeSourceScope } from "@oscharko-dev/keiko-contracts";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import { DEFAULT_DISCOVERY_OPTIONS } from "./types.js";
@@ -51,22 +51,72 @@ function sourceRoot(scope: KnowledgeSourceScope): string | undefined {
 
 /** macOS and Windows file systems ignore case by default, so `~/desktop` is the Desktop. */
 function pathKey(path: string, platform: NodeJS.Platform): string {
-  const resolved = resolve(path);
+  const resolved = (platform === "win32" ? win32 : posix).resolve(path);
   return platform === "darwin" || platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-/** The home folder, a folder directly inside it, or a filesystem or volume root. */
+function macCloudLocation(parts: readonly string[]): boolean {
+  const [first, second, third] = parts;
+  if (first === "icloud drive") return parts.length <= 2;
+  if (first !== "library" || parts.length > 4) return false;
+  if (second === "cloudstorage") return true;
+  return second === "mobile documents" && (third === undefined || third === "com~apple~clouddocs");
+}
+
+// A redirected Desktop or Documents can have a localised name, so apply the home rule to
+// the sync root and its immediate children only.
+function cloudLocation(parts: readonly string[], platform: NodeJS.Platform): boolean {
+  const [first] = parts;
+  const drive = platform === "darwin" || platform === "win32" ? "onedrive" : "OneDrive";
+  if (first === drive || first?.startsWith(`${drive} - `)) return parts.length <= 2;
+  return platform === "darwin" && macCloudLocation(parts);
+}
+
+function homeLocation(root: string, home: string, platform: NodeJS.Platform): boolean {
+  const path = platform === "win32" ? win32 : posix;
+  const parent = path.dirname(root);
+  if (root === home || parent === home) return true;
+  // The account may have a custom home or run from /root. Include the usual profile
+  // directory too, but never treat every child of a drive root as a sibling home.
+  const profiles = platform === "linux" ? "home" : "Users";
+  const standard = pathKey(path.join(path.parse(root).root, profiles), platform);
+  const homes = path.dirname(home);
+  return (
+    root === standard ||
+    parent === standard ||
+    root === homes ||
+    (homes !== path.dirname(homes) && parent === homes)
+  );
+}
+
+function mountLocation(root: string, home: string, platform: NodeJS.Platform): boolean {
+  const path = platform === "win32" ? win32 : posix;
+  const containers = ["/Volumes"];
+  if (platform !== "win32") {
+    const user = path.basename(home);
+    containers.push("/mnt", "/media", "/run/media", `/media/${user}`, `/run/media/${user}`);
+  }
+  return containers.some((base) => {
+    const mount = pathKey(base, platform);
+    return root === mount || path.dirname(root) === mount;
+  });
+}
+
+/** User profiles, personal and cloud folders, filesystem roots and mount points. */
 export function isBroadSourceLocation(
   rootPath: string,
   homeDir: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
+  const path = platform === "win32" ? win32 : posix;
   const root = pathKey(rootPath, platform);
   const home = pathKey(homeDir, platform);
-  if (root === pathKey(parse(resolve(rootPath)).root, platform)) return true;
-  if (root === home || dirname(root) === home) return true;
-  // macOS volumes and the folder that holds every home folder.
-  return dirname(root) === pathKey("/Volumes", platform) || root === dirname(home);
+  return (
+    root === path.dirname(root) ||
+    homeLocation(root, home, platform) ||
+    mountLocation(root, home, platform) ||
+    cloudLocation(path.relative(home, root).split(path.sep), platform)
+  );
 }
 
 interface FileCount {

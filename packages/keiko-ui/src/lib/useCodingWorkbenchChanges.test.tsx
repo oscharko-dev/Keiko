@@ -448,6 +448,25 @@ describe("useCodingWorkbenchChanges", () => {
     expect(view.result.current.diff?.files[0]?.path).toBe("src/file-000.ts");
   });
 
+  it("keeps a selected file retryable when the diff deadline expires during root resolution", async () => {
+    const stub = client();
+    stub.getDiff.mockResolvedValueOnce({
+      ...diffFixture(),
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+      diff: "",
+    });
+    const view = renderHook(() => useCodingWorkbenchChanges({ ...baseInput(), client: stub }));
+    await flush();
+    expect(view.result.current.status).toBe("ready");
+    expect(view.result.current.diffStatus).toBe("error");
+    act(() => view.result.current.retryDiff());
+    await flush();
+    expect(view.result.current.diffStatus).toBe("ready");
+    expect(stub.getDiff.mock.calls[1]).toEqual(stub.getDiff.mock.calls[0]);
+  });
+
   // #3635: a transient diff-read failure left the panel `status` "ready" (files and history both
   // succeeded), so the whole-panel `retry` control never renders, and reselecting the already
   // selected file is a no-op (`selectPath` short-circuits on an unchanged path). `retryDiff` is the

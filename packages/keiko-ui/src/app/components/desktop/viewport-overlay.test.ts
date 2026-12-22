@@ -39,4 +39,18 @@ describe("viewport overlay geometry", () => {
       viewportOverlayPosition({ ...input, anchor: { left: 50, top: 30, bottom: 70 } }).openUp,
     ).toBe(false);
   });
+
+  it("uses the lower side when it alone can show the full reading", () => {
+    const result = viewportOverlayPosition({
+      anchor: { left: 50, top: 120, bottom: 148 },
+      width: 260,
+      height: 120,
+      viewportWidth: 390,
+      viewportHeight: 320,
+      gap: 8,
+      preferUp: true,
+      minimumHeightAbove: 120,
+    });
+    expect(result).toMatchObject({ openUp: false, top: 156, maxHeight: 120 });
+  });
 });

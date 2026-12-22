@@ -26,6 +26,7 @@ const {
   healthyDevServer,
   maybeOpenPairedBrowser,
   reopenDevBrowser,
+  reopenPairedBrowser,
   npmCommand,
   pairedDevBrowserUrl,
   prepareRunnerCriticalSection,
@@ -690,7 +691,10 @@ describe("dev-start app-session pairing launcher", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(await pending).toMatchObject({
         log: [],
-        error: [`${FAILED} did not finish in time; its window may still appear`],
+        error: [
+          "[dev:start] the browser opener did not finish in time; its window may still appear. " +
+            "If it does not, run dev:start again.",
+        ],
       });
       expect(kill).toHaveBeenCalledOnce();
     } finally {
@@ -961,6 +965,23 @@ describe("reopening the running dev browser", () => {
     expect(
       await reopenDevBrowser(1983, async () => ({ ok: true, json: async () => ({ state }) })),
     ).toBe(answer);
+  });
+  it.each([
+    ["opened", "opened a connected browser"],
+    [
+      "busy",
+      "is still busy with an earlier request; if no window appears, try again in two minutes",
+    ],
+    ["failed", "browser connection unavailable; restart Keiko"],
+  ])("tells the developer what %s means", async (state, sentence) => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const fetchFn = async () => ({ ok: true, json: async () => ({ state }) });
+      await reopenPairedBrowser(1983, { requested: true, fetchFn });
+      expect(log.mock.calls).toEqual([[expect.stringContaining(sentence)]]);
+    } finally {
+      log.mockRestore();
+    }
   });
   it.each([
     ["a refused request", async () => ({ ok: false, json: async () => ({ state: "opened" }) })],

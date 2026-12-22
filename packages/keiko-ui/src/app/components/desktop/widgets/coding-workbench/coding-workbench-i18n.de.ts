@@ -32,6 +32,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.attach.rejected.unreadable":
     "Die Datei konnte nicht gelesen werden. Füge sie erneut hinzu.",
   "codingWorkbench.schedules.title": "Geplante Fortsetzungen",
+  "codingWorkbench.schedules.loading": "Geplante Fortsetzungen werden gelesen…",
+  "codingWorkbench.schedules.empty": "Für diese Aufgabe sind keine Fortsetzungen geplant.",
+  "codingWorkbench.schedules.retry": "Erneut versuchen",
+  "codingWorkbench.schedules.close": "Geplante Fortsetzungen schließen",
   "codingWorkbench.schedules.unnamed": "Geplante Fortsetzung",
   "codingWorkbench.schedules.next": "{label} · nächste {time}",
   "codingWorkbench.schedules.dueNow": "{label} · jetzt fällig",
@@ -50,15 +54,68 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.waitsFor.undo":
     "Die Änderung wurde zurückgehalten, solange der letzte Durchgang rückgängig gemacht werden konnte. Versuche es erneut, sobald „Letzten Durchgang rückgängig machen“ nicht mehr angeboten wird, zum Beispiel wenn der nächste Lauf startet.",
   "codingWorkbench.schedules.error":
-    "Die Zeitpläne konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
+    "Die geplanten Fortsetzungen konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
   "codingWorkbench.history.title": "Coding History",
+  "codingWorkbench.history.action": "Verlauf",
+  "codingWorkbench.history.taskMenu": "Aufgabenaktionen",
+  "codingWorkbench.attention": "Eine Workbench braucht deine Aufmerksamkeit",
+  "codingWorkbench.find.label": "Im Gespräch suchen",
+  "codingWorkbench.find.close": "Gesprächssuche schließen",
+  "codingWorkbench.find.scope":
+    "Durchsucht geladene Nachrichten. Lade frühere Nachrichten, um weiter zurück zu suchen.",
+  "codingWorkbench.find.noMatches": "Keine passenden Nachrichten.",
+  "codingWorkbench.currentRequest": "Aktuelle Anfrage",
+  "codingWorkbench.shortcuts.label": "Tastenkürzel",
+  "codingWorkbench.shortcuts.close": "Tastenkürzel schließen",
+  "codingWorkbench.shortcuts.review": "Änderungen prüfen",
+  "codingWorkbench.shortcuts.send": "Nachricht senden oder Lauf starten",
+  "codingWorkbench.shortcuts.queue": "Nachricht einreihen, während ein Lauf arbeitet",
+  "codingWorkbench.shortcuts.answer":
+    "Eine Frage mit Einzelauswahl beantworten, außerhalb von Textfeldern",
+  "codingWorkbench.shortcuts.decide":
+    "Genehmigen oder ablehnen, solange die Freigabe den Fokus hat",
+  "codingWorkbench.shortcuts.line": "Zeilenumbruch einfügen",
+  "codingWorkbench.shortcuts.confirmStop":
+    "Dateien werden möglicherweise gerade geändert. Diesen Lauf anhalten?",
+  "codingWorkbench.shortcuts.cancelStop": "Weiterlaufen lassen",
+  "codingWorkbench.history.actionLabel": "Verlauf (Coding History)",
+  "codingWorkbench.turnSummary.title": "Zusammenfassung",
+  "codingWorkbench.turnSummary.review": "Änderungen prüfen",
+  "codingWorkbench.turnSummary.files.one": "1 geänderte Datei · +{additions} −{deletions}",
+  "codingWorkbench.turnSummary.files": "{count} geänderte Dateien · +{additions} −{deletions}",
+  "codingWorkbench.turnSummary.files.undone":
+    "Die Änderungen dieses Durchgangs sind rückgängig gemacht.",
+  "codingWorkbench.turnSummary.prepareCommit": "Commit vorbereiten",
+  "codingWorkbench.turnSummary.prepareCommitPrompt":
+    "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
+  "codingWorkbench.turnSummary.temporaryDraft":
+    "Diese Anfrage gehört zu diesem Repository und Branch. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
+  "codingWorkbench.turnSummary.draftBlocked": "Sende oder leere zuerst den Text im Eingabefeld.",
+  "codingWorkbench.turnSummary.check": "Prüfung",
+  "codingWorkbench.turnSummary.checkPassed": "bestanden",
+  "codingWorkbench.turnSummary.checkFailed": "fehlgeschlagen",
+  "codingWorkbench.turnSummary.checks":
+    "{passed} bestanden · {failed} fehlgeschlagen · {unchecked} nicht geprüft",
+  "codingWorkbench.verification.incomplete": "Fertig, nicht vollständig geprüft",
+  "codingWorkbench.verification.notChecked":
+    "Nicht geprüft: {verifier} – diese Änderung ist nicht verifiziert",
+  "codingWorkbench.verification.recheckPrompt":
+    "Führe die Prüfung „{verifier}“ für diese Änderungen erneut aus.",
+  "codingWorkbench.verification.recheckDraft": "Prüfauftrag in das Eingabefeld übernehmen",
+  "codingWorkbench.verification.recheck": "Erneut prüfen",
+  "codingWorkbench.verification.details": "Details",
+  "codingWorkbench.activity.technicalDetails": "Technische Details",
+  "codingWorkbench.activity.expandAnswer": "Alle anzeigen ({count} Zeilen)",
+  "codingWorkbench.activity.foldAnswer": "Weniger Zeilen anzeigen",
   "codingWorkbench.history.new": "Neue Aufgabe",
   "codingWorkbench.newWorkbench": "Weitere Workbench öffnen",
   "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} ist nicht verfügbar",
   "codingWorkbench.slotUnavailable.body":
     "Keiko erlaubt gerade weniger Coding Workbenches gleichzeitig, als dieses Layout enthält. Schließe dieses Fenster und arbeite in einer anderen Workbench weiter.",
   "codingWorkbench.history.retry": "Erneut versuchen",
+  "codingWorkbench.history.draftHeld":
+    "Öffne die ursprüngliche Aufgabe im Verlauf, um den gespeicherten Entwurf fortzusetzen, oder wähle Neue Aufgabe.",
   "codingWorkbench.history.noBranch": "Ordner",
   "codingWorkbench.history.search": "Coding-Aufgaben suchen",
   "codingWorkbench.history.filter": "Aufgabenstatus",
@@ -73,7 +130,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Aufgabe konnte nicht umbenannt werden. Versuche es erneut.",
   "codingWorkbench.history.listLoading": "Aufgaben werden geladen…",
   "codingWorkbench.history.refresh": "Aktualisieren",
-  "codingWorkbench.history.empty": "Keine passenden Aufgaben. Starte eine neue Aufgabe.",
+  "codingWorkbench.history.empty":
+    "Noch keine gespeicherten Aufgaben. Starte oder importiere eine Aufgabe.",
+  "codingWorkbench.history.emptyView":
+    "Keine Aufgaben in dieser Ansicht. Wechsle den Tab, um andere Aufgaben zu sehen.",
+  "codingWorkbench.history.noMatches": "Keine Aufgaben passen zu deiner Suche in dieser Ansicht.",
+  "codingWorkbench.history.clearSearch": "Suche zurücksetzen",
   "codingWorkbench.history.taskTitle": "Aufgabentitel",
   "codingWorkbench.history.save": "Speichern",
   "codingWorkbench.history.cancel": "Abbrechen",
@@ -143,6 +205,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.finish": "Aufgabe abschließen",
   "codingWorkbench.history.fork": "Aufgabe verzweigen",
   "codingWorkbench.history.showEarlier": "Frühere Nachrichten anzeigen ({count} ausgeblendet)",
+  "codingWorkbench.history.loadEarlier": "Frühere Nachrichten laden",
+  "codingWorkbench.history.earlierFailed":
+    "Frühere Nachrichten konnten nicht geladen werden. Erneut versuchen.",
   "codingWorkbench.history.forkFrom": "Ab hier verzweigen",
   "codingWorkbench.history.forkNotice":
     "Deine nächste Nachricht startet eine neue Aufgabe, die von „{title}“ abzweigt. Die neue Aufgabe behält diesen Verlauf bis zum Verzweigungspunkt und verändert „{title}“ nicht.",
@@ -444,9 +509,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.eyebrow": "Aufgabe",
   "codingWorkbench.task.title": "Begrenzte Coding-Aufgabe beschreiben",
   "codingWorkbench.task.instructions": "Aufgabenanweisungen",
-  "codingWorkbench.task.placeholder":
-    "Bitte Keiko, etwas in diesem Projekt zu prüfen, zu erklären, umzusetzen, zu testen oder zu reparieren…",
-  "codingWorkbench.task.placeholder.followUp": "Antworte Keiko oder bitte um die nächste Änderung…",
+  "codingWorkbench.task.placeholder": "Was soll Keiko hier tun?",
+  "codingWorkbench.task.placeholder.followUp": "Antwort oder nächste Änderung…",
   "codingWorkbench.task.help":
     "Aufgabentext ist eine flüchtige Absicht. Start wird erst freigeschaltet, wenn alle Bereitschaftsprüfungen bestätigt sind.",
   "codingWorkbench.task.starting": "Wird gestartet…",
@@ -820,6 +884,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ungeprüfte Evaluations-Runtime — ohne Plattformsignatur",
   "codingWorkbench.readiness.runtime.unavailable": "Coding-Runtime nicht verfügbar",
   "codingWorkbench.timeline.details": "Laufdetails",
+  "codingWorkbench.timeline.technicalEvents": "Technische Ereignisse",
+  "codingWorkbench.timeline.closeTechnicalEvents": "Technische Ereignisse schließen",
   "codingWorkbench.activity.group.read": "{count} Dateien gelesen",
   "codingWorkbench.activity.group.read.one": "1 Datei gelesen",
   "codingWorkbench.activity.group.search": "{count} Suchen ausgeführt",
@@ -877,6 +943,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.timeline.tool.git_branch": "Aufgaben-Branch anlegen",
   "codingWorkbench.timeline.tool.ci_status": "CI-Status",
   "codingWorkbench.changes.title": "Änderungen",
+  "codingWorkbench.changes.filePicker": "Geänderte Dateien",
+  "codingWorkbench.changes.goToFile": "Zur Datei",
+  "codingWorkbench.changes.viewed": "Angesehen",
+  "codingWorkbench.changes.addReferences": "Zum Entwurf hinzufügen ({count})",
+  "codingWorkbench.changes.clearReferences": "Auswahl leeren",
+  "codingWorkbench.changes.diff.fileRegion": "Diff für {path}",
   "codingWorkbench.changes.idle": "Starte einen Lauf, um seine Workspace-Änderungen zu prüfen.",
   "codingWorkbench.changes.loading": "Neueste begrenzte Änderungen werden geladen…",
   "codingWorkbench.changes.bindingLost":
@@ -906,6 +978,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.fileState.unstaged": "Nicht vorgemerkt",
   "codingWorkbench.changes.resize": "Breite der Dateiliste anpassen",
   "codingWorkbench.changes.diff.title": "Diff der ausgewählten Datei",
+  "codingWorkbench.changes.diff.open": "Datei-Diff öffnen",
+  "codingWorkbench.changes.diff.close": "Änderungen schließen",
   "codingWorkbench.changes.diff.region": "Laufbezogenes Datei-Diff",
   "codingWorkbench.changes.diff.loading": "Diff der ausgewählten Datei wird geladen…",
   "codingWorkbench.changes.diff.empty": "Für diese geänderte Datei ist kein Text-Diff verfügbar.",
@@ -2184,6 +2258,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.index.unavailable":
     "Der Git-Index ließ sich nicht lesen oder ändern, Dateien können daher noch vorgemerkt sein. Prüfe das Git-Fenster, bevor du committest.",
   "codingWorkbench.inbox.region": "Nachrichten, die auf diese Aufgabe warten",
+  "codingWorkbench.inbox.title": "Posteingang",
+  "codingWorkbench.inbox.empty": "Für diese Aufgabe warten keine Nachrichten.",
+  "codingWorkbench.inbox.loading": "Wartende Nachrichten werden gelesen…",
+  "codingWorkbench.inbox.inactive":
+    "Wartende Nachrichten sind während eines laufenden Schritts verfügbar.",
+  "codingWorkbench.inbox.close": "Posteingang schließen",
   "codingWorkbench.inbox.summary": "{count} Nachrichten warten auf die laufende Aufgabe.",
   "codingWorkbench.inbox.summary.one": "1 Nachricht wartet auf die laufende Aufgabe.",
   "codingWorkbench.inbox.delivery.steer": "Jetzt senden",

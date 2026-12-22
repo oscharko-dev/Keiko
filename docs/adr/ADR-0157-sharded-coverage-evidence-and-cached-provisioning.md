@@ -11,9 +11,8 @@
   code-head and metadata runs, because SonarCloud refuses the older of two overlapping reports and
   a body edit right after a push left the required `SonarCloud Code Analysis` check `cancelled` on
   an unchanged, clean head (PR #3679). The rest of D5 is unchanged.
-- D5 amended 2026-11-21: a pull request has one workflow-level concurrency group. A push or a base
-  retarget cancels the run in flight; a title or body edit cancels nothing and waits as the pending
-  run, then reuses the evidence of an unchanged candidate merge tree
+- D5 amended 2026-11-21 and 2026-12-22: a pull request has one workflow-level concurrency group. A
+  push cancels the run in flight; an edit of the title, the description or the base starts no CI run
   ([ADR-0178](ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md) D6).
 - Amends: [ADR-0131](ADR-0131-ci-based-sonarcloud-analysis-and-banking-grade-gate.md) (D1, the
   topology of the `coverage-sonar` job; every other ADR-0131 decision stands)
@@ -132,8 +131,15 @@ signing-relevant permissions — `build-scan-sbom-smoke` and `ui`, both `attesta
 consumer. This is the same reasoning `.github/zizmor.yml` records for the `cache-poisoning` rule.
 
 **D5 — Superseded pull-request runs are cancelled; integration runs are never grouped at all.**
-For live pull requests, the workflow runs for code-head actions (`opened`, `reopened`, `synchronize`, and
-`ready_for_review`) and for `edited` events. An edit is not executable evidence, but it can change
+For live pull requests, the workflow runs for code-head actions (`opened`, `reopened` and
+`synchronize`).
+
+**Amendment (2026-12-22, #4931) — an edit starts no CI run.** The title, the description and the base
+branch are judged by `workflow hygiene` (ADR-0178 D6), so `ci-pr-<number>` holds code-head runs only
+and every newer one cancels the older. The rest of this section up to the paragraph on cancellation
+records the rules this replaced.
+
+Until 2026-12-22 the workflow also ran for `edited` events. An edit is not executable evidence, but it can change
 merge-relevant metadata: `check:review-bot-suppression` reads the title and body, and a base retarget
 changes the candidate boundary. Reusing the preceding green `ci` result would therefore let changed
 metadata bypass the required verdict. The complete pipeline reruns because publishing a lightweight
@@ -180,7 +186,8 @@ another, which is the property this needs — a cancelled required check on `dev
 from a real defect, and that evidence binds an integration commit nothing else re-measures.
 
 **Amendment (2026-10-03) — one SonarCloud analysis per pull request at a time.** Each job above
-measures inside its own run except the scanner, which writes to state both classes share: it files
+measures inside its own run except the scanner, which writes to state every run of the pull request
+shares: it files
 its report under the SonarCloud pull request, and SonarCloud refuses a report whose analysis is
 older than one it has already processed for that pull request. The refused analysis fails its run's
 `Coverage and SonarCloud` job and leaves the head a `SonarCloud Code Analysis` check that ends
@@ -197,10 +204,8 @@ their analysis dates and none is refused for being older. The key is the pull re
 head: a superseded run's scan files under the same SonarCloud pull request and could get the current
 head's report refused just as well. Nothing is cancelled by this group, because the waiting run
 still owes its own complete verdict — the property the first paragraph of this decision exists to
-keep. GitHub's default single pending slot is enough by construction: each workflow-level group
-holds one live run per pull request, so at most two of these jobs ever compete. A third
-workflow-level class would let GitHub cancel the older of two pending jobs, and it fails the pin in
-`scripts/__tests__/dev-quality-workflows.test.mjs`. A run that is not a pull request keeps a group
+keep. GitHub's default single pending slot is enough by construction: the workflow-level group
+holds one live run per pull request, so at most two of these jobs ever compete. A run that is not a pull request keeps a group
 of one, `ci-sonar-<run_id>`, for the reason the previous paragraph gives.
 
 ## Consequences
@@ -244,9 +249,9 @@ workflow is scheduled to be edited by two further children of the same epic, so 
 need re-verifying — which is the documented, intended failure mode, not a regression.
 
 Serializing the scan (D5, 2026-10-03) costs waiting, not evidence. The run whose `coverage-sonar`
-queues second reports up to one scan (about ten minutes) later, and a metadata run on a superseded
-head can hold the slot that long ahead of the new head's code-head run. A body edit still scans the
-unchanged bytes a second time; that scan can no longer get the first one refused.
+queues second reports up to one scan (about ten minutes) later. Since 2026-12-22 an edit starts no CI
+run and no scan, so two scans meet here only when a push, a reopen,
+marking a draft ready or a manual re-run of an older run replaces a run that is scanning.
 
 ## Alternatives rejected
 

@@ -81,47 +81,6 @@
       ]
     },
     {
-      "source": "packages/keiko-ui/src/app/components/desktop/widgets/cards/BrowserWidget.module.css",
-      "globalSelectors": [
-        ".browser",
-        ".bw-actions",
-        ".bw-bar",
-        ".bw-btn",
-        ".bw-btn",
-        ".bw-btn",
-        ".bw-btn",
-        ".bw-btn",
-        ".bw-btn-danger",
-        ".bw-btn-danger",
-        ".bw-btn-danger[aria-disabled=\"true\"]",
-        ".bw-btn-primary",
-        ".bw-btn-primary",
-        ".bw-btn-primary[aria-disabled=\"true\"]",
-        ".bw-btn[aria-disabled=\"true\"]",
-        ".bw-btn[aria-disabled=\"true\"]",
-        ".bw-dot",
-        ".bw-error",
-        ".bw-field",
-        ".bw-field-label",
-        ".bw-field-url",
-        ".bw-input",
-        ".bw-input",
-        ".bw-input",
-        ".bw-input-url",
-        ".bw-log",
-        ".bw-log-detail",
-        ".bw-log-item",
-        ".bw-log-kind",
-        ".bw-log-list",
-        ".bw-overlay",
-        ".bw-screenshot",
-        ".bw-status",
-        ".bw-url",
-        ".bw-view"
-      ],
-      "unprefixedLocalClasses": ["lazyWidgetScope"]
-    },
-    {
       "source": "packages/keiko-ui/src/app/components/desktop/widgets/cards/ConnectorPickerWidget.module.css",
       "globalSelectors": [
         ".connector-node",
@@ -370,7 +329,6 @@
       "source": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css",
       "globalSelectors": [
         ".cmp-model-select",
-        ".ksel-trigger",
         ".sm-h",
         ".sm-inline-code",
         ".sm-p",
@@ -411,7 +369,6 @@
         "changesPath",
         "changesRevision",
         "changesSpacer",
-        "composerConfiguration",
         "composerContext",
         "composerDock",
         "contextBar",
@@ -665,21 +622,6 @@
         "state",
         "title"
       ]
-    },
-    {
-      "source": "packages/keiko-ui/src/app/components/desktop/widgets/panels/MobilePanel.module.css",
-      "globalSelectors": [".mob", ".mob-qr", ".mob-sub", ".mob-title"],
-      "unprefixedLocalClasses": ["lazyWidgetScope"]
-    },
-    {
-      "source": "packages/keiko-ui/src/app/components/desktop/widgets/panels/NotificationsPanel.module.css",
-      "globalSelectors": [".nt-empty"],
-      "unprefixedLocalClasses": ["lazyWidgetScope"]
-    },
-    {
-      "source": "packages/keiko-ui/src/app/components/desktop/widgets/panels/PluginsPanel.module.css",
-      "globalSelectors": [],
-      "unprefixedLocalClasses": ["brandOnLight"]
     },
     {
       "source": "packages/keiko-ui/src/app/components/desktop/widgets/panels/SearchPanel.module.css",

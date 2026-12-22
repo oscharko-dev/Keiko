@@ -2,7 +2,7 @@ import dynamic from "next/dynamic";
 import { clientOnlyComponent } from "@/lib/client-only-component";
 import { isManagedTaskWorktreePath } from "../windows/managedTaskWorktreePath";
 import { gitObjectId } from "./gitObjectId";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ComponentType, type ReactNode } from "react";
 import type { Chat } from "@/lib/types";
 import { registerWindowRender } from "../windows/WindowsRegistry";
 import type { WindowRenderContext } from "../windows/WindowsRegistry";
@@ -19,189 +19,101 @@ import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 
 const windowChunkFallback = createWindowChunkFallback("window chunk"); // i18n-exempt: diagnostic stage id, never rendered
-const BoundRootTarget = dynamic(
-  () => import("./BoundRootTarget").then((mod) => mod.BoundRootTarget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ChatWindowSessionHost = dynamic(
-  () => import("./SelectionAwareWorkspaceHosts").then((mod) => mod.ChatWindowSessionHost),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ProjectPanel = dynamic(
-  () => import("./panels/ProjectPanel").then((mod) => mod.ProjectPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ChatHistoryPanel = dynamic(
-  () => import("./panels/ChatHistoryPanel").then((mod) => mod.ChatHistoryPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const SearchPanel = dynamic(() => import("./panels/SearchPanel").then((mod) => mod.SearchPanel), {
-  ssr: false,
-  loading: windowChunkFallback,
+type WindowLoaders = Readonly<Record<string, () => Promise<object>>>;
+
+type WindowSources<Loaders extends WindowLoaders> = {
+  readonly [Name in keyof Loaders]: () => Promise<Record<Name, ComponentType<never>>>;
+};
+
+type LazyWindows<Loaders extends WindowLoaders> = {
+  readonly [Name in keyof Loaders]: Awaited<ReturnType<Loaders[Name]>> extends Record<
+    Name,
+    infer Window
+  >
+    ? Window
+    : never;
+};
+
+// Literal imports keep the individual windows in their own on-demand chunks.
+function windowChunks<const Loaders extends WindowLoaders>(
+  sources: Loaders & WindowSources<Loaders>,
+): LazyWindows<Loaders> {
+  const validatedSources: WindowSources<Loaders> = sources;
+  const names = Object.keys(sources) as (keyof Loaders)[];
+  const entries = names.map((name) => {
+    const component = dynamic<never>(
+      () => validatedSources[name]().then((module) => module[name]),
+      { ssr: false, loading: windowChunkFallback },
+    );
+    return [name, component] as const;
+  });
+  // Each loader is checked against its own key, which Object.fromEntries cannot express.
+  return Object.fromEntries(entries) as LazyWindows<Loaders>;
+}
+
+const {
+  BoundRootTarget,
+  ChatWindowSessionHost,
+  ChatHistoryPanel,
+  SearchPanel,
+  ProblemsPanel,
+  DebugPanelSessionHost,
+  PromptEnhancerPanel,
+  InspectorPanel,
+  TimelinePanel,
+  SettingsPanel,
+  UpdateWindow,
+  FilesWindowSessionHost,
+  CodingWorkbenchWindowHost: CodingWorkbenchWindow,
+  WorkspaceTrustPanel,
+  GitClientWindow,
+  GovernedPullRequestCard,
+  AgentRunWidget,
+  AtlassianConnectorsPanel,
+  ConnectorPickerWidget,
+  PdfCitationPreviewWindow,
+  FigmaSnapshotWindow,
+  FigmaJsonSourceWindow,
+  FigmaImageSourceWindow,
+  QiHubWindowHost,
+  QiRunWindowHost,
+  RelationshipsView,
+  MemoriaVivaWindow,
+  ConnectorGraph,
+} = windowChunks({
+  BoundRootTarget: () => import("./BoundRootTarget"),
+  ChatWindowSessionHost: () => import("./SelectionAwareWorkspaceHosts"),
+  ChatHistoryPanel: () => import("./panels/ChatHistoryPanel"),
+  SearchPanel: () => import("./panels/SearchPanel"),
+  ProblemsPanel: () => import("./panels/ProblemsPanel"),
+  DebugPanelSessionHost: () => import("./DebugPanelSessionHost"),
+  PromptEnhancerPanel: () => import("./panels/PromptEnhancerPanel"),
+  InspectorPanel: () => import("./panels/InspectorPanel"),
+  TimelinePanel: () => import("./panels/TimelinePanel"),
+  SettingsPanel: () => import("./panels/SettingsPanel"),
+  UpdateWindow: () => import("../update/UpdateWindow"),
+  FilesWindowSessionHost: () => import("./SelectionAwareWorkspaceHosts"),
+  CodingWorkbenchWindowHost: () => import("./coding-workbench/CodingWorkbenchWindowHost"),
+  WorkspaceTrustPanel: () => import("../workspace-trust/WorkspaceTrustPanel"),
+  GitClientWindow: () => import("./cards/git-client/GitClientWindow"),
+  GovernedPullRequestCard: () => import("./cards/GovernedPullRequestCard"),
+  AgentRunWidget: () => import("./cards/AgentRunWidget"),
+  AtlassianConnectorsPanel: () => import("./connectors/AtlassianConnectorsPanel"),
+  ConnectorPickerWidget: () => import("./cards/ConnectorPickerWidget"),
+  PdfCitationPreviewWindow: () => import("./cards/PdfCitationPreviewWindow"),
+  FigmaSnapshotWindow: () => import("./figma/FigmaSnapshotWindow"),
+  FigmaJsonSourceWindow: () => import("./figma/FigmaJsonSourceWindow"),
+  FigmaImageSourceWindow: () => import("./figma/FigmaImageSourceWindow"),
+  QiHubWindowHost: () => import("./quality-intelligence/QiHubWindowHost"),
+  QiRunWindowHost: () => import("./quality-intelligence/QiRunWindowHost"),
+  RelationshipsView: () => import("../../../relationships/RelationshipsView"),
+  MemoriaVivaWindow: () => import("../../../memoriaviva/components/MemoriaVivaWindow"),
+  ConnectorGraph: () => import("../../../local-knowledge/connector-graph"),
 });
-const ProblemsPanel = dynamic(
-  () => import("./panels/ProblemsPanel").then((mod) => mod.ProblemsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const DebugPanelSessionHost = dynamic(
-  () => import("./DebugPanelSessionHost").then((mod) => mod.DebugPanelSessionHost),
-  {
-    ssr: false,
-    loading: windowChunkFallback,
-  },
-);
-const PromptEnhancerPanel = dynamic(
-  () => import("./panels/PromptEnhancerPanel").then((mod) => mod.PromptEnhancerPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const PluginsPanel = dynamic(
-  () => import("./panels/PluginsPanel").then((mod) => mod.PluginsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const AutomationsPanel = dynamic(
-  () => import("./panels/AutomationsPanel").then((mod) => mod.AutomationsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const MobilePanel = dynamic(() => import("./panels/MobilePanel").then((mod) => mod.MobilePanel), {
-  ssr: false,
-  loading: windowChunkFallback,
-});
-const InspectorPanel = dynamic(
-  () => import("./panels/InspectorPanel").then((mod) => mod.InspectorPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const NotificationsPanel = dynamic(
-  () => import("./panels/NotificationsPanel").then((mod) => mod.NotificationsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ResourcesPanel = dynamic(
-  () => import("./panels/ResourcesPanel").then((mod) => mod.ResourcesPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-type TimelinePanelModule = typeof import("./panels/TimelinePanel");
-const TimelinePanel = dynamic(
-  (): Promise<TimelinePanelModule["TimelinePanel"]> =>
-    import("./panels/TimelinePanel").then(
-      (mod): TimelinePanelModule["TimelinePanel"] => mod.TimelinePanel,
-    ),
-  {
-    ssr: false,
-    loading: windowChunkFallback,
-  },
-);
-const SettingsPanel = dynamic(
-  () => import("./panels/SettingsPanel").then((mod) => mod.SettingsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const UpdateWindow = dynamic(
-  () => import("../update/UpdateWindow").then((mod) => mod.UpdateWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const FilesWindowSessionHost = dynamic(
-  () => import("./SelectionAwareWorkspaceHosts").then((mod) => mod.FilesWindowSessionHost),
-  { ssr: false, loading: windowChunkFallback },
-);
-const BrowserWidget = dynamic(
-  () => import("./cards/BrowserWidget").then((mod) => mod.BrowserWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const TerminalWidget = dynamic(
-  () => import("./cards/TerminalWidget").then((mod) => mod.TerminalWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const CommandsWidget = dynamic(
-  () => import("./cards/CommandsWidget").then((mod) => mod.CommandsWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const RuntimeHubWidget = dynamic(
-  () => import("./cards/RuntimeHubWidget").then((mod) => mod.RuntimeHubWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
+
 const CodingHistoryWindowHost = dynamic(
   () => import("./coding-workbench/CodingHistoryPanel").then((mod) => mod.CodingHistoryWindowHost),
   { ssr: false },
-);
-const CodingWorkbenchWindow = dynamic(
-  () =>
-    import("./coding-workbench/CodingWorkbenchWindowHost").then(
-      (mod) => mod.CodingWorkbenchWindowHost,
-    ),
-  { ssr: false, loading: windowChunkFallback },
-);
-const WorkspaceTrustPanel = dynamic(
-  () => import("../workspace-trust/WorkspaceTrustPanel").then((mod) => mod.WorkspaceTrustPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const GitClientWindow = dynamic(
-  () => import("./cards/git-client/GitClientWindow").then((mod) => mod.GitClientWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const GovernedPullRequestCard = dynamic(
-  () => import("./cards/GovernedPullRequestCard").then((mod) => mod.GovernedPullRequestCard),
-  { ssr: false, loading: windowChunkFallback },
-);
-const GovernedMergeCard = dynamic(
-  () => import("./cards/GovernedMergeCard").then((mod) => mod.GovernedMergeCard),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ContainerStatusWidget = dynamic(
-  () => import("./cards/ContainerStatusWidget").then((mod) => mod.ContainerStatusWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ReviewWidget = dynamic(() => import("./cards/ReviewWidget").then((mod) => mod.ReviewWidget), {
-  ssr: false,
-  loading: windowChunkFallback,
-});
-const AgentRunWidget = dynamic(
-  () => import("./cards/AgentRunWidget").then((mod) => mod.AgentRunWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const AtlassianConnectorsPanel = dynamic(
-  () => import("./connectors/AtlassianConnectorsPanel").then((mod) => mod.AtlassianConnectorsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ConnectorPickerWidget = dynamic(
-  () => import("./cards/ConnectorPickerWidget").then((mod) => mod.ConnectorPickerWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const PdfCitationPreviewWindow = dynamic(
-  () => import("./cards/PdfCitationPreviewWindow").then((mod) => mod.PdfCitationPreviewWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const FigmaSnapshotWindow = dynamic(
-  () => import("./figma/FigmaSnapshotWindow").then((mod) => mod.FigmaSnapshotWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const FigmaJsonSourceWindow = dynamic(
-  () => import("./figma/FigmaJsonSourceWindow").then((mod) => mod.FigmaJsonSourceWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const FigmaImageSourceWindow = dynamic(
-  () => import("./figma/FigmaImageSourceWindow").then((mod) => mod.FigmaImageSourceWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const QiHubWindowHost = dynamic(
-  () => import("./quality-intelligence/QiHubWindowHost").then((mod) => mod.QiHubWindowHost),
-  { ssr: false, loading: windowChunkFallback },
-);
-const QiRunWindowHost = dynamic(
-  () => import("./quality-intelligence/QiRunWindowHost").then((mod) => mod.QiRunWindowHost),
-  { ssr: false, loading: windowChunkFallback },
-);
-const RelationshipsView = dynamic(
-  () => import("../../../relationships/RelationshipsView").then((mod) => mod.RelationshipsView),
-  { ssr: false, loading: windowChunkFallback },
-);
-const MemoriaVivaWindow = dynamic(
-  () =>
-    import("../../../memoriaviva/components/MemoriaVivaWindow").then(
-      (mod) => mod.MemoriaVivaWindow,
-    ),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ConnectorGraph = dynamic(
-  () => import("../../../local-knowledge/connector-graph").then((mod) => mod.ConnectorGraph),
-  { ssr: false, loading: windowChunkFallback },
 );
 
 // The editor open path renders without Suspense so an opening file never waits out React's
@@ -447,17 +359,6 @@ registerWindowRender("chatHistory", (_cfg, ctx) => (
     }}
   />
 ));
-registerWindowRender("project", (_cfg, ctx) => (
-  <ProjectPanel
-    openChatWindow={(chat: Chat): void => {
-      ctx.openWindow("chat", {
-        chatId: chat.id,
-        projectPath: chat.projectPath,
-        title: chat.title,
-      });
-    }}
-  />
-));
 registerWindowRender("promptEnhancer", (_cfg, ctx) => (
   <PromptEnhancerPanel
     connectedRoot={ctx.linkedRoot}
@@ -482,12 +383,7 @@ function SearchPanelSessionHost({
 }
 
 registerWindowRender("search", (cfg, ctx) => <SearchPanelSessionHost cfg={cfg} ctx={ctx} />);
-registerWindowRender("plugins", () => <PluginsPanel />);
-registerWindowRender("automations", () => <AutomationsPanel />);
-registerWindowRender("mobile", () => <MobilePanel />);
 registerWindowRender("inspector", () => <InspectorPanel />);
-registerWindowRender("notifications", () => <NotificationsPanel />);
-registerWindowRender("resources", () => <ResourcesPanel />);
 registerWindowRender("activity", () => <TimelinePanel />);
 function SettingsPanelSessionHost({
   ctx,
@@ -600,93 +496,12 @@ registerWindowRender("editor", (cfg, ctx) => {
     </>
   );
 });
-registerWindowRender("browser", (cfg) => {
-  const url = str(cfg, "url");
-  return url !== undefined && url !== "" ? <BrowserWidget url={url} /> : <BrowserWidget />;
-});
-registerWindowRender("terminal", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath");
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={configuredRoot}
-      surface="terminal"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root, cwd: root })}
-    >
-      {(root) => {
-        const cwd = root ?? str(cfg, "cwd");
-        const props: { cwd?: string; projectPath?: string } = {};
-        if (cwd !== undefined) props.cwd = cwd;
-        if (root !== undefined) props.projectPath = root;
-        return <TerminalWidget {...props} />;
-      }}
-    </BoundRootSurface>
-  );
-});
-registerWindowRender("commands", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath");
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={configuredRoot}
-      surface="commands"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root })}
-    >
-      {(root) => (
-        <CommandsWidget
-          {...(root === undefined ? {} : { projectPath: root })}
-          onOpenWorkspaceTrust={() => ctx.openWindow("workspaceTrust")}
-        />
-      )}
-    </BoundRootSurface>
-  );
-});
-registerWindowRender("runtime", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath");
-  const openWithProject = (
-    type: "commands" | "governedGit" | "governedPullRequest" | "governedMerge",
-    root: string,
-  ): void => {
-    ctx.openWindow(type, { projectPath: root });
-  };
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={configuredRoot}
-      surface="runtime"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root })}
-    >
-      {(projectPath) => (
-        <RuntimeHubWidget
-          projectPath={projectPath}
-          onProjectPathChange={(nextProjectPath: string) =>
-            ctx.updateCfg({ projectPath: nextProjectPath })
-          }
-          onOpenFiles={(root: string | undefined) => {
-            ctx.openWindow("files", root !== undefined ? { root } : undefined);
-          }}
-          onOpenCommands={(root: string) => openWithProject("commands", root)}
-          onOpenContainers={(root: string | undefined) => {
-            ctx.openWindow(
-              "containerStatus",
-              root !== undefined ? { projectPath: root } : undefined,
-            );
-          }}
-          onOpenGovernedGit={(root: string) => openWithProject("governedGit", root)}
-          onOpenPullRequest={(root: string) => openWithProject("governedPullRequest", root)}
-          onOpenMerge={(root: string) => openWithProject("governedMerge", root)}
-        />
-      )}
-    </BoundRootSurface>
-  );
-});
 registerWindowRender("codingHistory", (_cfg, ctx) => <CodingHistoryWindowHost context={ctx} />);
 registerWindowRender("coding", (cfg, ctx) => <CodingWorkbenchWindow cfg={cfg} context={ctx} />);
 // Epic #1571, Issue #1574 — Git client window shell. The selected repository root acts as the
 // projectId. Read it from cfg (projectPath / workspaceRoot) and fall back to the global selected
 // repository; an empty state renders when none is available. The shell persists the selected
-// repository via ctx.updateCfg and opens the reused governed Pull Request / Merge windows via
-// ctx.openWindow.
+// repository via ctx.updateCfg and presents the governed Pull Request and Merge controls.
 registerWindowRender("governedGit", (cfg, ctx) => {
   const configuredRoot = str(cfg, "projectPath") ?? str(cfg, "workspaceRoot");
   // Product rule (2026-09-15): Git is the repository's central control surface. A concrete
@@ -777,52 +592,6 @@ registerWindowRender("governedPullRequest", (cfg, ctx) => {
         />
       )}
     </BoundRootSurface>
-  );
-});
-// Epic #470, Issue #478 — Governed merge command center. The active project root acts as the projectId;
-// the head branch under review is carried in cfg from the Pull Request section.
-registerWindowRender("governedMerge", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath") ?? str(cfg, "workspaceRoot");
-  const headBranchName = str(cfg, "headBranchName") ?? undefined;
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={configuredRoot}
-      surface="governedMerge"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root })}
-    >
-      {(projectId) => <GovernedMergeCard projectId={projectId} headBranchName={headBranchName} />}
-    </BoundRootSurface>
-  );
-});
-// Issue #1388 (ADR-0070) — container engine status surface. Always renders: the unavailable state
-// degrades gracefully and never blocks. An optional project path scopes the allowlisted catalog.
-registerWindowRender("containerStatus", (cfg, ctx) => {
-  const configuredRoot = str(cfg, "projectPath");
-  return (
-    <BoundRootSurface
-      ctx={ctx}
-      configuredRoot={configuredRoot}
-      surface="containerStatus"
-      onSelect={(root) => ctx.updateCfg({ projectPath: root })}
-    >
-      {(projectPath) => (
-        <ContainerStatusWidget {...(projectPath === undefined ? {} : { projectPath })} />
-      )}
-    </BoundRootSurface>
-  );
-});
-// uiux-fix F018 C110: a review window without a run ID was a dead end — the empty
-// state now offers an inline run-ID form, persisted via updateCfg like files/figma.
-registerWindowRender("review", (cfg, ctx) => {
-  const runId = str(cfg, "runId");
-  const onRunIdSubmit = (nextRunId: string): void => {
-    ctx.updateCfg({ runId: nextRunId });
-  };
-  return runId !== undefined && runId !== "" ? (
-    <ReviewWidget runId={runId} onRunIdSubmit={onRunIdSubmit} />
-  ) : (
-    <ReviewWidget onRunIdSubmit={onRunIdSubmit} />
   );
 });
 registerWindowRender("agents", (cfg, ctx) => (

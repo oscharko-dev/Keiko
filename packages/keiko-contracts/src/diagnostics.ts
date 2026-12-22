@@ -1942,7 +1942,7 @@ export function isClientSessionRepairIngestRequest(
 //
 // A Git-client dialog or manual retry can settle after the surface that asked for it is already
 // gone: the Add-repository dialog can be closed while its clone/register request is still in
-// flight, and a manual retry of the status/branches/summary reads can recover or fail after its own
+// flight, and a manual retry of the status/branches/summary/remotes reads can recover or fail after its own
 // panel unmounted. Reporting only a generic failure-shaped message collapses every one of these
 // into one indistinguishable warn-level digest — it cannot show that a repository was created but
 // deliberately not activated, tell a discarded clone from a discarded register, or tell a recovered
@@ -1956,6 +1956,7 @@ export const CLIENT_GIT_CLIENT_OPERATION_KINDS = [
   "status-read",
   "branches-read",
   "summary-read",
+  "remotes-read",
 ] as const;
 export type ClientGitClientOperationKind = (typeof CLIENT_GIT_CLIENT_OPERATION_KINDS)[number];
 
@@ -2142,9 +2143,9 @@ export function isClientDiagnosticGitClientOperation(
 
 // Narrower than `ClientGitClientOperationKind`: only the three reads a manual Retry control ever
 // attempts (an add-repository clone/register has no retry concept). Typing the field itself this
-// way — rather than the full 5-value kind and a runtime-only restriction — keeps a consumer that
+// way — rather than the full kind and a runtime-only restriction — keeps a consumer that
 // narrows on `isClientGitRetryAttemptIngestRequest` assignable directly into a registration whose
-// own field is declared over just these three values, with no further cast.
+// own field is declared over just these values, with no further cast.
 export type ClientGitRetryOperation = Exclude<
   ClientGitClientOperationKind,
   "repository-clone" | "repository-register" | "checkout-selection"
@@ -2158,6 +2159,7 @@ const GIT_RETRY_OPERATIONS: ReadonlySet<string> = new Set<ClientGitRetryOperatio
   "status-read",
   "branches-read",
   "summary-read",
+  "remotes-read",
 ]);
 
 export interface ClientGitRetryAttemptIngestRequest {
@@ -2431,11 +2433,11 @@ export function isClientDiagnosticAnswerSpeech(
 // After a reload the Coding Workbench rebuilds a settled run's conversation from Coding History and
 // shows the newest part of it in the timeline, within the safe-activity contract's own bounds. What
 // the feed cannot carry stays in the transcript above it, so the only text shown nowhere is a
-// message cut to the per-message bound and what Coding History itself never listed — and those two
+// message cut to the per-message bound and what Coding History itself could not read — and those two
 // alone make the page say the activity is truncated. Counts only — never a message, a path or a
 // run name — so the log tells where every message of the run went and whether the page said so.
 
-/** Bounds the message and turn counts: Coding History lists at most 200 messages per task. */
+/** Bounds the message and turn counts: Coding History reads a task page by page, 200 rows a page. */
 export const CLIENT_CODING_RUN_RESTORE_COUNT_MAX = 100_000;
 /**
  * Bounds the sizes: the feed's bytes, and the transcript's characters — 200 messages of 65,536

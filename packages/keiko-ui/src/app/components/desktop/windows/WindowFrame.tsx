@@ -43,6 +43,7 @@ import {
   CHAT_MINI_W,
   localizedWindowInstanceTitle,
   localizedWindowTitle,
+  WINDOW_FRAME_BORDER_PX,
   WIN_TYPES,
   type WindowCfgByType,
   type WindowRenderContext,
@@ -85,8 +86,6 @@ const HEADER_ZOOM_MIN_WIDTH_PX = 340;
 // 97 layout px.
 const HEADER_ZOOM_RESET_MIN_LAYOUT_PX = 100;
 const AUTO_GROW_EPSILON_PX = 8;
-// .window uses border-box geometry; content zoom must fit its bordered inner frame.
-const WINDOW_FRAME_BORDER_PX = 2;
 
 // The traffic-light cluster is a native <fieldset> (implicit role="group") rather than a div with
 // role="group" (S6819). `.win-traffic` already sets display/gap/padding, but not the UA fieldset

@@ -11,7 +11,7 @@ import { GlobalSupportReportAction, preloadSupportReport } from "./SupportReport
 export function ShellFailureNotices({
   health,
 }: Parameters<typeof DiagnosticReadinessNotice>[0]): ReactNode {
-  // Again whenever Keiko's reachability changes, so a load that failed is made up for on return.
+  // Again whenever Keiko's reachability changes: the bounded retries of a failed load may be over.
   useEffect(() => {
     preloadSupportReport();
   }, [health.state]);

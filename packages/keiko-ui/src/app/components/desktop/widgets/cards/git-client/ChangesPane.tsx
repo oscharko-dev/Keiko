@@ -17,7 +17,7 @@ import {
 import { Icons } from "../../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 import type { GitMutationOutcome } from "./git-client-seam";
-import { hasRepositoryConflicts, MutationOutcome } from "./git-client-ui";
+import { hasRepositoryConflicts, MutationOutcome, type BranchReadFailure } from "./git-client-ui";
 import { HistoryPane } from "./HistoryPane";
 import {
   CHANGES_COUNT_STYLE,
@@ -96,7 +96,7 @@ interface ChangesPaneProps {
   readonly onTabChange: (tab: ChangesTab) => void;
   readonly status: GitRepositoryStatusResponse | null;
   readonly statusLoading: boolean;
-  readonly statusError: string | null;
+  readonly statusFailure: BranchReadFailure | null;
   readonly onRetryStatus: () => void;
   /** Offered in place of the list while the selected folder is not a Git repository. */
   readonly initializeAction: ReactNode;
@@ -109,11 +109,11 @@ interface ChangesPaneProps {
   readonly stagingBusy: boolean;
   readonly stagingOutcome: GitMutationOutcome | null;
   readonly stagingError: string | null;
-  readonly history: GitHistoryResponse | null;
+  readonly history: { readonly response: GitHistoryResponse | null; readonly retry: () => void };
   readonly historyLoading: boolean;
   readonly historyError: string | null;
   readonly historyLoadingMore: boolean;
-  readonly historyLoadMoreError: string | null;
+  readonly historyLoadMoreError: "timeout" | "failed" | null;
   // #3650: the server bounds how far history can page; once a Load-more request comes back
   // clamped to that ceiling, further clicks would only replay the same final page forever.
   readonly historyLimitReached: boolean;
@@ -134,7 +134,7 @@ export function ChangesPane({
   onTabChange,
   status,
   statusLoading,
-  statusError,
+  statusFailure,
   onRetryStatus,
   initializeAction,
   selectedChangePath,
@@ -230,7 +230,7 @@ export function ChangesPane({
         <ChangesList
           status={status}
           statusLoading={statusLoading}
-          statusError={statusError}
+          statusFailure={statusFailure}
           onRetryStatus={onRetryStatus}
           initializeAction={initializeAction}
           selectedChangePath={selectedChangePath}
@@ -258,13 +258,14 @@ export function ChangesPane({
         }}
       >
         <HistoryPane
-          history={history}
+          history={history.response}
           loading={historyLoading}
           error={historyError}
           loadingMore={historyLoadingMore}
           loadMoreError={historyLoadMoreError}
           limitReached={historyLimitReached}
           onLoadMore={onLoadMoreHistory}
+          onRetry={history.retry}
           selectedSha={selectedCommitSha}
           onSelect={onSelectCommit}
         />
@@ -276,7 +277,7 @@ export function ChangesPane({
 function ChangesList({
   status,
   statusLoading,
-  statusError,
+  statusFailure,
   onRetryStatus,
   initializeAction,
   selectedChangePath,
@@ -291,7 +292,7 @@ function ChangesList({
 }: {
   readonly status: GitRepositoryStatusResponse | null;
   readonly statusLoading: boolean;
-  readonly statusError: string | null;
+  readonly statusFailure: BranchReadFailure | null;
   readonly onRetryStatus: () => void;
   readonly initializeAction: ReactNode;
   readonly selectedChangePath: string | null;
@@ -309,7 +310,7 @@ function ChangesList({
   const unavailableState = changesListUnavailableState(
     status,
     statusLoading,
-    statusError,
+    statusFailure,
     onRetryStatus,
     initializeAction,
     optionalT,
@@ -429,10 +430,12 @@ function ChangesList({
 // #3653: a rejected status read used to render as a plain, dead-end error paragraph with no way
 // to retry. Extracted so `changesListUnavailableState` stays under the repo's line budget.
 function StatusErrorState({
+  timedOut,
   statusError,
   onRetryStatus,
   t,
 }: {
+  readonly timedOut: boolean;
   readonly statusError: string;
   readonly onRetryStatus: () => void;
   readonly t: ReturnType<typeof useOptionalWidgetTranslate>;
@@ -442,9 +445,9 @@ function StatusErrorState({
       className="rv-empty"
       style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}
     >
-      <p role="alert" style={{ margin: 0 }}>
+      <output role={timedOut ? undefined : "alert"} style={{ margin: 0 }}>
         {statusError}
-      </p>
+      </output>
       <button
         type="button"
         style={{ ...SECONDARY_BTN, alignSelf: "flex-start" }}
@@ -511,13 +514,20 @@ function headStateMessage(
 function changesListUnavailableState(
   status: GitRepositoryStatusResponse | null,
   statusLoading: boolean,
-  statusError: string | null,
+  statusFailure: BranchReadFailure | null,
   onRetryStatus: () => void,
   initializeAction: ReactNode,
   t: ReturnType<typeof useOptionalWidgetTranslate>,
 ): ReactNode | null {
-  if (statusError !== null) {
-    return <StatusErrorState statusError={statusError} onRetryStatus={onRetryStatus} t={t} />;
+  if (statusFailure !== null) {
+    return (
+      <StatusErrorState
+        timedOut={statusFailure.timedOut}
+        statusError={statusFailure.message}
+        onRetryStatus={onRetryStatus}
+        t={t}
+      />
+    );
   }
   if (statusLoading && status === null) {
     return (

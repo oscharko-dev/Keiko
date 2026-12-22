@@ -318,7 +318,7 @@
       }
     },
     "keiko-ui": {
-      "files": 922,
+      "files": 925,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,
@@ -678,11 +678,6 @@
       "lines": 0
     },
     "packages/keiko-ui/src/lib/commands-api.ts": {
-      "governance": "ratcheted",
-      "tolerance": 0.5,
-      "lines": 0
-    },
-    "packages/keiko-ui/src/lib/container-api.ts": {
       "governance": "ratcheted",
       "tolerance": 0.5,
       "lines": 0

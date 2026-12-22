@@ -125,6 +125,14 @@ async function openPairedDevUrl(url) {
   });
 }
 
+function unopenedMessage(error) {
+  const reason = error instanceof Error ? error.message : String(error);
+  // As in `keiko start`: nothing confirmed the window, and nothing says that it stayed away.
+  return error?.failure === "timeout"
+    ? `${reason}; its window may still appear. If it does not, run dev:start again.`
+    : `could not open a paired browser window: ${reason}`;
+}
+
 export async function maybeOpenPairedBrowser(pairingSecret, seams = {}) {
   const requested = seams.requested ?? openBrowserRequested;
   const buildUrl = seams.buildUrl ?? pairedDevBrowserUrl;
@@ -138,11 +146,7 @@ export async function maybeOpenPairedBrowser(pairingSecret, seams = {}) {
         : "[dev:start] opened a paired browser window (single-use app-session pairing).",
     );
   } catch (error) {
-    console.error(
-      `[dev:start] could not open a paired browser window: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
+    console.error(`[dev:start] ${unopenedMessage(error)}`);
   }
 }
 
@@ -529,13 +533,16 @@ export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
 
 const REOPEN_MESSAGES = {
   opened: "opened a connected browser through the running launcher.",
-  busy: "the running launcher is already opening a browser for an earlier request.",
+  // The launcher answers so while an opener runs and for ten seconds after an
+  // accepted request, also a failed one.
+  busy: "the running launcher is still busy with an earlier request; if no window appears, try again in two minutes.",
   unavailable: "browser connection unavailable; restart Keiko to open a connected browser.",
 };
 
-async function reopenPairedBrowser(runningPort) {
-  if (!openBrowserRequested) return;
-  console.log(`[dev:start] ${REOPEN_MESSAGES[await reopenDevBrowser(runningPort)]}`);
+export async function reopenPairedBrowser(runningPort, seams = {}) {
+  if (!(seams.requested ?? openBrowserRequested)) return;
+  const state = await reopenDevBrowser(runningPort, seams.fetchFn);
+  console.log(`[dev:start] ${REOPEN_MESSAGES[state]}`);
 }
 
 /** The port of a healthy runner that already serves, or `false` when a new one has to start. */

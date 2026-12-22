@@ -581,12 +581,12 @@ drive path consistently for the duration of the session.
 | Field             | Value                                                                             |
 | ----------------- | --------------------------------------------------------------------------------- |
 | Severity          | Medium                                                                            |
-| Surface           | Terminal widget, `keiko verify`, run engine                                       |
+| Surface           | Coding Workbench checks, `keiko verify`, run engine                               |
 | Stable identifier | `COMMAND_DENIED` / `CWD_OUTSIDE_PROJECT` / `TIMEOUT` / `EXECUTION_LIMIT_EXCEEDED` |
 
 **Symptom**
 
-A command executed from the Terminal widget or from a workflow returns
+A command that Keiko runs for a check or a workflow returns
 one of:
 
 - `COMMAND_DENIED` — the requested binary or argument shape is not in
@@ -973,7 +973,7 @@ answer, and then every such file is refused. Mostly Windows PowerShell or `whoam
 blocked by application control; the check may also have needed too long. The phase `inspect` with the
 level `warn` concerns single files that Keiko or Windows could not read or judge. In both cases
 `failureKind` names the cause, for example `EPERM` or `work-timeout`; for `account-unknown`, where `whoami.exe`
-gave no usable answer, `causeKind` adds Windows' code if it did not start.
+gave no usable answer, `causeKind` adds the code if it did not start or did not finish in time.
 
 Where application control enforces PowerShell script rules (Constrained Language Mode), versions up to
 1.7.2 refused every such file. Later versions check the file and every folder above it. There a file is
