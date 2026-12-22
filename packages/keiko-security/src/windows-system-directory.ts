@@ -26,10 +26,21 @@
 
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { win32 as win32Path } from "node:path";
-import {
-  windowsHostResourcesExhausted,
-  type WindowsHostResourceCode,
-} from "./windows-process-creation.js";
+
+// Provisioning imports this module directly before the workspace or its compiled packages exist.
+export type WindowsHostResourceCode = "ENOMEM" | "EMFILE" | "EAGAIN" | "ENFILE";
+
+/** Startup and process creation both distinguish host resource pressure from policy refusal. */
+export function windowsHostResourcesExhausted(
+  error: unknown,
+): error is Error & { readonly code: WindowsHostResourceCode } {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    ["ENOMEM", "EMFILE", "EAGAIN", "ENFILE"].includes(error.code)
+  );
+}
 
 /** Thrown when `SystemRoot`/`WINDIR` — or a requested binary name — fails canonical validation. */
 export class WindowsSystemDirectoryError extends Error {
@@ -42,10 +53,12 @@ export class WindowsSystemDirectoryError extends Error {
 /** Thrown when a resolved System32 binary cannot be proven available as a regular file. */
 export class WindowsSystemBinaryMissingError extends Error {
   public readonly code = "WINDOWS_SYSTEM_BINARY_MISSING" as const;
+  public readonly inspectionResourceCode?: WindowsHostResourceCode | undefined;
 
-  public constructor(public readonly inspectionResourceCode?: WindowsHostResourceCode) {
+  public constructor(inspectionResourceCode?: WindowsHostResourceCode) {
     super("resolved Windows system binary is unavailable as a regular file");
     this.name = "WindowsSystemBinaryMissingError";
+    this.inspectionResourceCode = inspectionResourceCode;
   }
 }
 

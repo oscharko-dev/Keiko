@@ -207,7 +207,10 @@ class WorkbenchSupervisor implements WindowsStepSupervisor {
   readonly packets: Buffer[][] = [];
   readonly select = vi.fn<NonNullable<VerificationDeps["windowsWorkbenchFallback"]>["select"]>();
 
-  constructor(readonly kind: StepCase) {
+  readonly kind: StepCase;
+
+  constructor(kind: StepCase) {
+    this.kind = kind;
     if (kind === "nested") {
       const child = JDK + "\\more";
       this.readRoots.push(child);

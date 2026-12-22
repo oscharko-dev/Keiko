@@ -178,13 +178,13 @@ export function windowsLocalVolumeVerdict(error: unknown): WindowsLocalVolumeVer
 class WindowsLocalVolumeQueryNotRunError extends Error {
   public override readonly name = "WindowsLocalVolumeQueryNotRunError";
   public readonly code = "query-not-run";
-  public constructor(
-    cause: unknown,
-    public readonly started: boolean,
-  ) {
+  public readonly started: boolean;
+
+  public constructor(cause: unknown, started: boolean) {
     super("Windows managed root could not be verified as a local volume: the check did not run", {
       cause,
     });
+    this.started = started;
   }
 }
 

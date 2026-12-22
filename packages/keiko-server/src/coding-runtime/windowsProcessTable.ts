@@ -187,11 +187,19 @@ export class WindowsProcessTable {
   private denied = false;
   private boot: string | undefined;
 
+  private readonly startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams;
+  private readonly includeBootTime: boolean;
+  private readonly context: RuntimeCleanupContext | undefined;
+
   public constructor(
-    private readonly startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams,
-    private readonly includeBootTime: boolean,
-    private readonly context?: RuntimeCleanupContext,
-  ) {}
+    startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams,
+    includeBootTime: boolean,
+    context?: RuntimeCleanupContext,
+  ) {
+    this.startReader = startReader;
+    this.includeBootTime = includeBootTime;
+    this.context = context;
+  }
 
   public get bootTime(): string | undefined {
     return this.boot;

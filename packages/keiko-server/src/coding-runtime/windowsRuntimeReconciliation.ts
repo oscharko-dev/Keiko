@@ -234,11 +234,16 @@ export class WindowsJobObservation {
   private captureFailed = false;
   private checking = false;
 
+  private readonly host: UnguardedProcessHost;
+  private readonly context: RuntimeCleanupContext | undefined;
+
   public constructor(
     child: NativeRuntimeHelperProcess,
-    private readonly host: UnguardedProcessHost,
-    private readonly context?: RuntimeCleanupContext,
+    host: UnguardedProcessHost,
+    context?: RuntimeCleanupContext,
   ) {
+    this.host = host;
+    this.context = context;
     child.onExit(() => {
       this.exited = true;
       clearInterval(this.poll);

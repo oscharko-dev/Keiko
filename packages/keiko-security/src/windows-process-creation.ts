@@ -1,16 +1,8 @@
-export type WindowsHostResourceCode = "ENOMEM" | "EMFILE" | "EAGAIN" | "ENFILE";
-
-/** Host exhaustion must stop work even if the operating system never returned a PID. */
-export function windowsHostResourcesExhausted(
-  error: unknown,
-): error is Error & { readonly code: WindowsHostResourceCode } {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    ["ENOMEM", "EMFILE", "EAGAIN", "ENFILE"].includes(error.code)
-  );
-}
+import { windowsHostResourcesExhausted } from "./windows-system-directory.js";
+export {
+  windowsHostResourcesExhausted,
+  type WindowsHostResourceCode,
+} from "./windows-system-directory.js";
 
 /** A launch adapter can throw after creating a child. Require the system call
  * unless the caller observed the failed creation directly. A code alone never
