@@ -41,6 +41,8 @@ const HELPER_PROBE_TIMEOUT_MS = 15_000;
 const HELPER_PROBE_ANSWER = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
 const DESCENDANT_POLL_MS = 10_000;
 const ROOT_EXIT_GRACE_MS = 5_000;
+// Bound only the extra observation on escalation, within the existing force window.
+const FORCE_OBSERVATION_MS = 1_000;
 
 /** Runs the verified helper copy once in its harmless probe mode: can Windows start it at all? */
 export const probeWindowsHelperLaunch: HelperLaunchProbe = async (helperPath, signal) => {
@@ -173,6 +175,9 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private polling: Promise<void> | undefined;
   private rootReused = false;
   private rootStopRequested = false;
+  private rootListing: Promise<readonly UnguardedProcessEntry[] | undefined> | undefined;
+  private forceObservation: Promise<boolean> | undefined;
+  private sweeping = false;
   private rootExit: { readonly code: number | null } | undefined;
   private proof: Promise<boolean> | undefined;
 
@@ -240,8 +245,42 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   /** Force remains available while a blocked process-table query or taskkill is pending. */
   public terminate(signal: RuntimeTreeSignal): void {
-    if (signal === "force" && this.proof) this.stopRootByHandle();
+    if (signal === "force" && this.proof && !this.rootExit && !this.rootStopRequested) {
+      // A stalled poll or the sweep already owns the single reader. Never overlap its request.
+      if (this.polling || this.sweeping) this.stopRootByHandle();
+      else this.forceObservation ??= this.observeBeforeForce();
+    }
     void this.endTree();
+  }
+
+  // A concurrent graceful stop may already be asking for the same live root.
+  private listBeforeStop(): Promise<readonly UnguardedProcessEntry[] | undefined> {
+    this.rootListing ??= this.host
+      .listProcesses()
+      .catch(() => undefined)
+      .finally(() => {
+        this.rootListing = undefined;
+      });
+    return this.rootListing;
+  }
+
+  private async observeBeforeForce(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(undefined);
+        this.host.releaseProcessTable?.();
+      }, FORCE_OBSERVATION_MS).unref();
+    });
+    try {
+      const table = await Promise.race([this.listBeforeStop(), expired]);
+      if (table === undefined) return false;
+      this.observe(table);
+      return true;
+    } finally {
+      clearTimeout(timer);
+      this.stopRootByHandle();
+    }
   }
 
   private stopRootByHandle(): void {
@@ -276,7 +315,10 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   // Concurrent callers share one attempt; a proven end is kept, an unproven one may be retried.
   private endTree(): Promise<boolean> {
     this.proof ??= this.reap()
-      .finally(() => this.host.releaseProcessTable?.())
+      .finally(() => {
+        this.forceObservation = undefined;
+        this.host.releaseProcessTable?.();
+      })
       .then((proven) => {
         if (!proven) this.proof = undefined;
         return proven;
@@ -286,9 +328,12 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   private async reap(): Promise<boolean> {
     clearInterval(this.poll);
+    this.sweeping = false;
     await this.polling;
     const rootChecked = await this.stopTree();
     const rootEnded = await this.waitForRootExit();
+    this.sweeping = true;
+    const observed = this.forceObservation === undefined || (await this.forceObservation);
     const signalled = await this.sweepDescendants();
     const remaining = await this.liveDescendants(true);
     const killed =
@@ -296,7 +341,11 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     // Proof needs the root's identity seen while it ran and a readable table now: an empty list
     // that was never read is not an absence.
     const proven =
-      rootChecked && rootEnded && this.rootCreatedAt !== undefined && remaining?.length === 0;
+      rootChecked &&
+      rootEnded &&
+      observed &&
+      this.rootCreatedAt !== undefined &&
+      remaining?.length === 0;
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
@@ -312,7 +361,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   }
 
   private async stopTree(): Promise<boolean> {
-    const table = await this.host.listProcesses().catch(() => undefined);
+    const table = await this.listBeforeStop();
     if (table) this.observe(table);
     if (this.rootExit) return table !== undefined;
     const root = this.child.pid;

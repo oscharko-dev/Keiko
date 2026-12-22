@@ -654,6 +654,81 @@ describe("a Windows run whose supervisor is blocked", () => {
     },
   );
 
+  it("refreshes the process list once before force stops a root with a newly spawned child", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const entered = deferred<undefined>();
+    const release = deferred<undefined>();
+    const setup = windowsSetup("spawn-refused", {
+      ...os.host,
+      killTree: () => {
+        entered.resolve(undefined);
+        return release.promise;
+      },
+    });
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("expected fallback");
+    const observations: string[] = [];
+    os.child().stopRoot.mockImplementation(() => {
+      observations.push("stop");
+      os.table.shift();
+      os.child().emit("exit", null);
+      release.resolve(undefined);
+    });
+    setup.backend.signalTree(result.tree, "graceful");
+    await entered.promise;
+    os.table.push({ pid: 400, parentPid: 100, createdAt: "400" });
+    os.setListing(() => {
+      observations.push("query");
+      return [...os.table];
+    });
+    setup.backend.signalTree(result.tree, "force");
+    setup.backend.signalTree(result.tree, "force");
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+    expect(observations).toEqual(["query", "stop", "query", "query"]);
+    expect(os.killed).toEqual([400]);
+    expect(os.table).toEqual([]);
+  });
+
+  it("bounds a stalled force observation and never treats late rows as proof", async () => {
+    vi.useFakeTimers();
+    try {
+      const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+      const inKill = deferred<undefined>();
+      const done = deferred<undefined>();
+      const stalled = deferred<readonly UnguardedProcessEntry[]>();
+      const host = {
+        ...os.host,
+        killTree: (): Promise<undefined> => {
+          inKill.resolve(undefined);
+          return done.promise;
+        },
+        listProcesses: vi.fn(() => os.host.listProcesses()),
+      };
+      const tree = WindowsUnguardedRuntimeTree.start(
+        { runId: "run-4931", executable: "opencode.exe", args: [], cwd: "workspace", env: {} },
+        host,
+        createBufferedServerLogSink(),
+      );
+      os.child().stopRoot.mockImplementation(() => {
+        os.table.length = 0;
+        os.child().emit("exit", null);
+        done.resolve(undefined);
+      });
+      const result = tree.reconcile();
+      await inKill.promise;
+      host.listProcesses.mockImplementationOnce(() => stalled.promise);
+      tree.terminate("force");
+      expect(os.child().stopRoot).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(os.child().stopRoot).toHaveBeenCalledOnce();
+      await expect(result).resolves.toBe(false);
+      stalled.resolve([{ pid: 200, parentPid: 100, createdAt: "200" }]);
+      expect(os.killed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("force stops the owned child during a stalled initial poll and withholds proof", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
     let release!: (value: readonly UnguardedProcessEntry[]) => void;
