@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3fd1775a889d31c3b15d6959a15742397789b9d1d7375b28bfedd1baba616a8f",
+    "catalogDigest": "9d236b895499e2d5704b9355384b03b607a97516b82983ffae116cf5d29d2c86",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -32620,7 +32620,7 @@
         "proofIds": ["gateway.tool-catalog.call-bound.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/toolCatalogBridge.ts:195",
-        "emitterSites": ["packages/keiko-model-gateway/src/toolCatalogBridge.ts:817"]
+        "emitterSites": ["packages/keiko-model-gateway/src/toolCatalogBridge.ts:834"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32665,8 +32665,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/toolCatalogBridge.ts:174",
         "emitterSites": [
-          "packages/keiko-model-gateway/src/toolCatalogBridge.ts:737",
-          "packages/keiko-model-gateway/src/toolCatalogBridge.ts:754"
+          "packages/keiko-model-gateway/src/toolCatalogBridge.ts:753",
+          "packages/keiko-model-gateway/src/toolCatalogBridge.ts:770"
         ]
       },
       {
@@ -32718,8 +32718,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/toolCatalogBridge.ts:222",
         "emitterSites": [
-          "packages/keiko-model-gateway/src/toolCatalogBridge.ts:1028",
-          "packages/keiko-model-gateway/src/toolCatalogBridge.ts:1060"
+          "packages/keiko-model-gateway/src/toolCatalogBridge.ts:1050",
+          "packages/keiko-model-gateway/src/toolCatalogBridge.ts:1082"
         ]
       },
       {

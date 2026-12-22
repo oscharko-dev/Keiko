@@ -1427,3 +1427,10 @@ The captures were not kept; the committed captures stay.
 new Windows answer. No updater text or layout changed. All nine Chromium cases passed on Linux x64 with
 Node 26.13.1, and the three records bind the new sources. The captures were not kept; the committed
 captures stay.
+
+## Workbench windows, coding history name and PDF preview — 2026-12-22 (#4931, #4905)
+
+The message catalogs name the coding history the same way in every German text and carry the Workbench
+texts of 1.8.0. No updater text or layout changed. All nine Chromium cases passed on Linux x64 with Node
+26.15.1, and the three records bind the new sources. The captures were not kept; the committed captures
+stay.
