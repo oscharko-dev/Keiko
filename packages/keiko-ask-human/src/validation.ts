@@ -46,6 +46,9 @@ export function codePointCount(value: string): number {
   return count;
 }
 
+/** Never a control character; stands in for a position past the end, which the loop never reads. */
+const SPACE = 0x20;
+
 function isControlCode(code: number): boolean {
   if (code < 0x20) return code !== 0x09 && code !== 0x0a && code !== 0x0d;
   // DEL and the C1 controls; then the bidi embedding, override and isolate controls, which can make
@@ -60,7 +63,7 @@ function isControlCode(code: number): boolean {
 /** C0 controls other than tab and line breaks, DEL, C1 controls and bidi formatting controls. */
 export function hasControlCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
-    if (isControlCode(value.charCodeAt(index))) return true;
+    if (isControlCode(value.codePointAt(index) ?? SPACE)) return true;
   }
   return false;
 }

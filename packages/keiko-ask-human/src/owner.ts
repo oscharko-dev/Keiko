@@ -793,12 +793,13 @@ async function closeRun(
   state: "stopped_asking" | "ended",
   matched: { scope: AskHumanLogScope },
 ): Promise<Attempt<RunClosure>> {
+  // Each try starts from the call's own scope until it has read the open request again.
+  matched.scope = callScope(context);
   const run = (await deps.store.readRun(runKey(context))) ?? freshRun(context);
   if (run.state === "ended" || run.state === state) return { changed: false };
   const settled = await readUnsettledOpen(deps, run);
-  // A failure after the open request was read is logged on that request's lines; each try
-  // starts again from what it read.
-  matched.scope = settled === undefined ? callScope(context) : recordScope(settled, context);
+  // A failure after the open request was read is logged on that request's lines.
+  if (settled !== undefined) matched.scope = recordScope(settled, context);
   const settlement = closingSettlement(state, deps.clock.now());
   const { openRequestId: _closed, ...closedRun } = run;
   const outcome = await deps.store.commit({

@@ -21,9 +21,8 @@ import {
   type RecordedAskHumanLine,
   type RecordingHumanChannel,
 } from "./testing.js";
-import { ASK_HUMAN_SCENARIOS } from "./scenario-table.js";
 
-export { ASK_HUMAN_SCENARIOS };
+export { ASK_HUMAN_SCENARIOS } from "./scenario-table.js";
 
 /**
  * What a composition provides. Every owner it creates must share one durable state. The scenarios
@@ -297,9 +296,10 @@ export async function runAskHumanScenario(
   const state: RunState = { ...partial, owners: { first }, current: "first", step: 0 };
   for (const [index, step] of scenario.steps.entries()) {
     state.step = index;
-    if (await runControl(state, step)) continue;
+    // Steps run one after another: each one checks the state the previous one left.
+    if (await runControl(state, step)) continue; // NOSONAR typescript:S9382 -- sequential by design
     const from = { lines: log.lines.length, withdrawn: channel.withdrawn.length };
-    const result = await runCall(state, step);
+    const result = await runCall(state, step); // NOSONAR typescript:S9382 -- sequential by design
     checkStep(state, step, result, from);
   }
 }

@@ -68,21 +68,21 @@ export const ASK_HUMAN_INPUT_SCHEMA = {
     question: {
       type: "string",
       minLength: 1,
-      pattern: "\\S",
+      pattern: String.raw`\S`,
       maxLength: ASK_HUMAN_LIMITS.questionMaxChars,
       description: "One specific thing you need from the person.",
     },
     why: {
       type: "string",
       minLength: 1,
-      pattern: "\\S",
+      pattern: String.raw`\S`,
       maxLength: ASK_HUMAN_LIMITS.whyMaxChars,
       description: "What you tried and why you cannot continue without it.",
     },
     reference: {
       type: "string",
       minLength: 1,
-      pattern: "\\S",
+      pattern: String.raw`\S`,
       maxLength: ASK_HUMAN_LIMITS.referenceMaxChars,
       description: "Optional: package and version, URL, file or error the person should look up.",
     },
@@ -93,7 +93,7 @@ export const ASK_HUMAN_INPUT_SCHEMA = {
       items: {
         type: "string",
         minLength: 1,
-        pattern: "\\S",
+        pattern: String.raw`\S`,
         maxLength: ASK_HUMAN_LIMITS.optionMaxChars,
       },
       description:

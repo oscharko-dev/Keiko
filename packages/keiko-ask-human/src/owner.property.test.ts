@@ -171,22 +171,26 @@ async function replayConcurrently(batches: readonly (readonly Step[])[]): Promis
 
 describe("ask-human owner property", () => {
   it("keeps one open request and the limit for every interleaving", async () => {
-    await checkProperty<Step[]>({
-      name: "ask-human one open request and limit",
-      generate: arrayOf(step, 1, 60),
-      shrink: (steps) => shrinkArray(steps),
-      property: replay,
-      runs: 150,
-    });
+    await expect(
+      checkProperty<Step[]>({
+        name: "ask-human one open request and limit",
+        generate: arrayOf(step, 1, 60),
+        shrink: (steps) => shrinkArray(steps),
+        property: replay,
+        runs: 150,
+      }),
+    ).resolves.toBeUndefined();
   });
 
   it("keeps one open request and the limit when calls race", async () => {
-    await checkProperty<Step[][]>({
-      name: "ask-human one open request and limit under races",
-      generate: arrayOf(arrayOf(step, 1, 4), 1, 30),
-      shrink: (batches) => shrinkArray(batches),
-      property: replayConcurrently,
-      runs: 150,
-    });
+    await expect(
+      checkProperty<Step[][]>({
+        name: "ask-human one open request and limit under races",
+        generate: arrayOf(arrayOf(step, 1, 4), 1, 30),
+        shrink: (batches) => shrinkArray(batches),
+        property: replayConcurrently,
+        runs: 150,
+      }),
+    ).resolves.toBeUndefined();
   });
 });

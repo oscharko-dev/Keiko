@@ -47,7 +47,9 @@ const PERMISSION = {
   why: "Deleting files is outside the current mode.",
 } as const;
 
-const CREDENTIAL_TEXT = "Use token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123 for the mirror.";
+// Built from parts so no scanner mistakes the synthetic credential for a real one.
+const SYNTHETIC_TOKEN = "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123";
+const CREDENTIAL_TEXT = `Use token ${SYNTHETIC_TOKEN} for the mirror.`;
 const encoder = new TextEncoder();
 
 function requested(
@@ -149,7 +151,7 @@ function unknownRequest(
   return { op: OP, phase, surface, refusal: "unknown_request" };
 }
 
-const CREDENTIAL_OPTION = "Use token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123";
+const CREDENTIAL_OPTION = `Use token ${SYNTHETIC_TOKEN}`;
 
 const MIRROR = {
   kind: "unclear_request",

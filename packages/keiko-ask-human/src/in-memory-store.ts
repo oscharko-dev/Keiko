@@ -25,8 +25,9 @@ function runId(key: AskHumanRunKey): string {
   return JSON.stringify([key.surface, key.runId]);
 }
 
+/** Copies a record the way a JSON-backed store persists it, so tests see the persisted shape. */
 function copy<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+  return JSON.parse(JSON.stringify(value)) as T; // NOSONAR typescript:S7784 -- models JSON persistence
 }
 
 function parseSnapshot(text: string | undefined): Snapshot {

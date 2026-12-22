@@ -300,6 +300,54 @@ describe("ask-human.request.failed lines", () => {
     });
   });
 
+  it("store-write: a throwing clock while closing a run with an open request joins that request", async () => {
+    let broken = false;
+    const clock = {
+      now: (): number => {
+        if (broken) throw new SyntheticOutage("clock gone");
+        return Date.UTC(2026, 11, 22, 12, 0, 0);
+      },
+    };
+    const { owner, log } = ownerFixture({ clock });
+    await owner.ask(RUN, GUIDE);
+    broken = true;
+    await expect(
+      owner.stopAsking({ ...RUN, correlationId: "corr-stop-0002" }),
+    ).rejects.toBeInstanceOf(AskHumanUnavailableError);
+    const line = failureLine(log.lines, "store-write");
+    expect(line).toMatchObject({
+      correlationId: "corr-stop-0002",
+      parentCorrelationId: RUN.correlationId,
+    });
+    expect(line.extra?.requestId).toBe("ask-request-1");
+  });
+
+  it("store-read: a retry that cannot read again does not name the request of an earlier try", async () => {
+    const inner = createInMemoryAskHumanStore();
+    let conflicted = false;
+    const store: AskHumanStore = {
+      ...inner,
+      commit: (change) => {
+        if (change.run?.next.state === "ended" && !conflicted) {
+          conflicted = true;
+          return Promise.resolve("conflict");
+        }
+        return inner.commit(change);
+      },
+      readRun: (key) =>
+        conflicted ? Promise.reject(new SyntheticOutage("table locked")) : inner.readRun(key),
+    };
+    const { owner, log } = ownerFixture({ store });
+    await owner.ask(RUN, GUIDE);
+    await expect(owner.endRun({ ...RUN, correlationId: "corr-end-0003" })).rejects.toBeInstanceOf(
+      AskHumanUnavailableError,
+    );
+    const line = failureLine(log.lines, "store-read");
+    expect(line).toMatchObject({ correlationId: "corr-end-0003" });
+    expect(line.parentCorrelationId).toBeUndefined();
+    expect(line.extra?.requestId).toBeUndefined();
+  });
+
   it("material-rejected: a too-large material keeps the request open and logs only counts", async () => {
     const { owner, log } = ownerFixture({ limits: { materialMaxItems: 1 } });
     await owner.ask(RUN, GUIDE);
