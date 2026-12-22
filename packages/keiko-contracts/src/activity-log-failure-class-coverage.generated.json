@@ -54586,6 +54586,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
+            },
+            {
+              "name": "windowsStartupReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": [

@@ -52284,9 +52284,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "git-attestation",
           "sandbox-plan",
           "process-spawn",
+          "supervisor-start-proof",
           "launcher-diagnostics",
           "tree-ownership",
         ],
+      },
+      windowsStartupReason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["probe-timeout", "probe-silent-exit", "probe-mismatch"],
       },
       backend: {
         type: "string",

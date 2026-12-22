@@ -517,6 +517,85 @@ describe("a Windows run whose supervisor is blocked", () => {
     await setup.backend.reconcileTreeExit(next.tree);
   });
 
+  it("waits for the real supervisor's launch record even after the harmless probe passed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const { controlOutput, packet, setup } = actualWindowsStart();
+      let returned = false;
+      const starting = setup.supervisor
+        .spawnOwnedTreeAsync?.(setup.request, admission)
+        .then((result) => {
+          returned = true;
+          return result;
+        });
+      await packet;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(returned).toBe(false);
+      controlOutput.write(jobReply(1));
+      expect(await starting).toMatchObject({ ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps ownership of an actual silent start with no reap proof and ends neither foreign PID nor workspace", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const { controlInput, kill, packet, setup, os } = actualWindowsStart();
+      const starting = setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      await packet;
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS + 2_000);
+      const result = await starting;
+      if (!result?.ok) throw new Error("expected recovery to retain the unconfirmed tree");
+      expect(result.tree.windowsStartupUnconfirmed?.()).toBe(true);
+      expect(controlInput.writableEnded).toBe(true);
+      expect(os.spawned).toHaveLength(0);
+      expect(kill).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { output: "", reason: "probe-silent-exit" },
+    { output: "x", reason: "probe-mismatch" },
+  ])(
+    "retains a real supervisor that exits with $reason until cleanup can be proved",
+    async ({ output, reason }) => {
+      const { child, controlOutput, packet, setup, os } = actualWindowsStart();
+      const starting = setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      await packet;
+      controlOutput.end(output);
+      child.emit("exit", 0);
+      const result = await starting;
+      if (!result?.ok) throw new Error("expected recovery to retain the unconfirmed tree");
+      expect(result.tree.windowsStartupUnconfirmed?.()).toBe(true);
+      expect(os.spawned).toHaveLength(0);
+      expect(proofOf(setup, "runtime.confinement.failed").line).toContain(reason);
+    },
+  );
+
+  it("falls back only after a late real launch is reaped, and remembers that failed start", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const { child, controlInput, controlOutput, packet, setup, os } = actualWindowsStart();
+      const starting = setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      await packet;
+      controlInput.once("finish", () => {
+        controlOutput.write(jobReply(1));
+        controlOutput.end(jobReply(2));
+        child.emit("exit", 0);
+      });
+      expect(os.spawned).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      expect(await starting).toMatchObject({ ok: true, processGuardUnavailable: true });
+      expect(os.spawned).toHaveLength(1);
+      expect(createProcess).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never treats an admission error or a resource error as a refusal to create the process", async () => {
     const os = fakeHost([]);
     const setup = windowsSetup("started", os.host, true);
@@ -1090,6 +1169,31 @@ function jobReply(kind: 1 | 2, count = 0): Buffer {
   packet.writeUInt32LE(size, 8);
   packet.writeUInt32LE(count, 16);
   return packet;
+}
+
+function actualWindowsStart(): {
+  readonly setup: WindowsSetup;
+  readonly os: ReturnType<typeof fakeHost>;
+  readonly child: EventEmitter;
+  readonly controlInput: PassThrough;
+  readonly controlOutput: PassThrough;
+  readonly packet: Promise<unknown>;
+  readonly kill: ReturnType<typeof vi.fn>;
+} {
+  const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+  const setup = windowsSetup("started", os.host, true);
+  const controlInput = new PassThrough();
+  const controlOutput = new PassThrough();
+  const kill = vi.fn();
+  const child = Object.assign(new EventEmitter(), {
+    pid: 151,
+    stdio: [new PassThrough(), new PassThrough(), new PassThrough(), controlInput, controlOutput],
+    kill,
+    unref: vi.fn(),
+  });
+  const packet = once(controlInput, "data");
+  createProcess.mockReturnValueOnce(child);
+  return { setup, os, child, controlInput, controlOutput, packet, kill };
 }
 
 describe("loss of the Windows supervisor after launch", () => {

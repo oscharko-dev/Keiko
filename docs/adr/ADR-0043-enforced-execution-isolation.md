@@ -165,6 +165,13 @@ and ends under the identity and cleanup checks in D21. Its sandbox attestation c
 "process-guard-unavailable"`, and `runtime.process-guard.unavailable` and
 `runtime.process-guard.unguarded-reap` record the reason and the reap.
 
+The probe proves availability of the file only. The real Windows supervisor must return its
+first valid response on its private control pipe within the same startup bound before Keiko
+uses the runtime's output. A supervisor's explicit protocol refusal keeps its own reason. On
+unconfirmed startup Keiko closes its input pipes. It may fall back within the same request only
+after clean native reaping is proven, or if Windows denied process creation. Unproven cleanup
+leaves the run in recovery. A process ID alone grants no permission to signal the process.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a

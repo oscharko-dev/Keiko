@@ -77,8 +77,12 @@ function helperProbeKey(source: HelperProbeSource): string {
   return JSON.stringify([source.path, source.identity]);
 }
 
-export function rememberWindowsHelperCreationRefusal(source: HelperProbeSource): void {
-  helperProbes.set(helperProbeKey(source), Promise.resolve("spawn-refused"));
+export function rememberWindowsHelperCreationRefusal(
+  source: HelperProbeSource,
+  reason:
+    "spawn-refused" | "probe-timeout" | "probe-silent-exit" | "probe-mismatch" = "spawn-refused",
+): void {
+  helperProbes.set(helperProbeKey(source), Promise.resolve(reason));
 }
 
 export const probeWindowsHelperLaunch: HelperLaunchProbe = async (helperPath, signal, source) => {

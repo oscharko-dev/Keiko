@@ -296,6 +296,7 @@ function testAsyncSupervisor(
   prepare: (signal: AbortSignal) => Promise<void>,
   planSandbox = testSandboxPlanner,
   tracking = false,
+  unconfirmed = false,
 ): RuntimeProcessSupervisor {
   const backend = new TestRuntimeProcessBackend(
     spawn,
@@ -312,6 +313,7 @@ function testAsyncSupervisor(
         await prepare(admission.signal);
         admission.beforeSpawn();
         const tree = backend.spawnOwnedTree(request);
+        if (unconfirmed) return Object.assign(tree, { windowsStartupUnconfirmed: () => true });
         return tracking
           ? Object.assign(tree, {
               isolation: (): "process-guard-unavailable" => "process-guard-unavailable",
@@ -7261,6 +7263,34 @@ describe("portable attestation post-await spawn controls", () => {
 });
 
 describe("asynchronous native custody startup", () => {
+  it("tears down an unconfirmed supervisor before using its startup output", async () => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const handshake = vi.fn(() => Promise.resolve({ ok: true as const }));
+    const spawn: CodingRuntimeSpawnFn = () => ({
+      ...child.handle,
+      kill: (): void => {
+        child.exit(0);
+      },
+    });
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      supervisor: testAsyncSupervisor(spawn, () => Promise.resolve(), undefined, false, true),
+      openCodeLifecycleAdapter: { handshake },
+    });
+    const request = launchRequest(
+      fixture.workspaceRoot,
+      fixture.managedRoot,
+      fixture.executablePath,
+    );
+    await expect(manager.start(request)).resolves.toMatchObject({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+    });
+    expect(handshake).not.toHaveBeenCalled();
+    expect(manager.health()).toMatchObject({ status: "recovery-required" });
+  });
+
   it("keeps Stop responsive and refuses a second start while the supervisor prepares", async () => {
     const fixture = createManagedFixture();
     const harness = createSpawnHarness();
