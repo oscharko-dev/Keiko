@@ -117,8 +117,10 @@ Ten values of `customer_profile` measure instead of qualifying a release and are
   it while idle and five while overloaded. It starts no Keiko server.
 - `large-project` works in a project with 50,000 and one with 200,000 installed files on Windows, with
   Microsoft Defender on and no other policy. Before the runtime starts, the process guard gives the
-  sandbox rights on every file. The job reports how long that takes for the first task, the second one
-  and one after a restart of Keiko, and each task has to run the project's tests with the guard.
+  sandbox rights on every file. The job reports how long that takes for the first task, the second one,
+  one after a stopped start and one after a restart of Keiko, and each task has to run the project's
+  tests with the guard. A start that Keiko gives up has no such time and fails the job with the state
+  of its task. In between, a task is stopped while the guard still prepares the project: it has to end.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured

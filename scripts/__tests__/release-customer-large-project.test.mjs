@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   addInstalledPackages,
+  earlyStopDefect,
   largeTaskDefect,
 } from "../testing/release-lab/customer-large-project.mjs";
 
@@ -23,7 +24,7 @@ describe("the first tasks in a very large project", () => {
   });
 
   it("accepts only a finished task whose guard was there and whose tests ran", () => {
-    const good = { state: "succeeded", guarded: true };
+    const good = { state: "succeeded", guarded: true, guardToRuntimeMs: 900 };
     expect(largeTaskDefect(good)).toBeUndefined();
     expect(largeTaskDefect({ ...good, state: undefined })).toBe("task-without-an-end");
     expect(largeTaskDefect({ ...good, state: "failed" })).toBe("task-failed");
@@ -31,5 +32,17 @@ describe("the first tasks in a very large project", () => {
     expect(largeTaskDefect({ ...good, check: "reported-as-failed" })).toBe(
       "check-reported-as-failed",
     );
+    expect(largeTaskDefect({ ...good, guardToRuntimeMs: undefined })).toBe(
+      "guard-time-not-measured",
+    );
+  });
+
+  it("measures a stop only while the guard ran and the runtime did not", () => {
+    const good = { guardSeen: true, runtimeSeen: false, status: 200, state: "cancelled" };
+    expect(earlyStopDefect(good)).toBeUndefined();
+    expect(earlyStopDefect({ ...good, guardSeen: false })).toBe("stop-not-measured");
+    expect(earlyStopDefect({ ...good, runtimeSeen: true })).toBe("stop-not-measured");
+    expect(earlyStopDefect({ ...good, status: 409 })).toBe("stop-refused");
+    expect(earlyStopDefect({ ...good, state: undefined })).toBe("stop-without-an-end");
   });
 });

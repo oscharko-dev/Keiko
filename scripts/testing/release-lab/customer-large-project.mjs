@@ -24,6 +24,7 @@ import {
   observeRun,
   pairCustomerProduct,
   prepareWorkbench,
+  RUNS,
   startWorkbench,
   until,
 } from "./customer-workbench.mjs";
@@ -33,6 +34,7 @@ const RUNTIME = "opencode.exe";
 const FILES_PER_PACKAGE = 50;
 // Longer than any limit of Keiko itself, so the lab never cuts a measurement off.
 const TASK_MS = 600_000;
+const STOP_MS = 120_000;
 
 /** As package managers leave it: many small folders, and Git does not look into any of them. */
 export function addInstalledPackages(root, files) {
@@ -47,11 +49,19 @@ export function addInstalledPackages(root, files) {
   }
 }
 
-/** What keeps a task from counting as one that a person could work with. */
-export function largeTaskDefect({ state, guarded, check }) {
+/** What keeps a task from counting as one that a person could work with, or as measured at all. */
+export function largeTaskDefect({ state, guarded, check, guardToRuntimeMs }) {
   if (state !== "succeeded") return `task-${state ?? "without-an-end"}`;
   if (!guarded) return "without-the-process-guard";
-  return check === undefined ? undefined : `check-${check}`;
+  if (check !== undefined) return `check-${check}`;
+  return guardToRuntimeMs === undefined ? "guard-time-not-measured" : undefined;
+}
+
+/** A person stops the task while the guard still prepares the project; the task has to end then. */
+export function earlyStopDefect({ guardSeen, runtimeSeen, status, state }) {
+  if (!guardSeen || runtimeSeen) return "stop-not-measured";
+  if (status >= 300) return "stop-refused";
+  return state === undefined ? "stop-without-an-end" : undefined;
 }
 
 /** The process table of the machine, and the processes of the task that runs now. */
@@ -78,67 +88,126 @@ class Table {
     }
   }
 
+  /** Forgets the server before a restart, so that nothing is followed below its old number. */
+  async ready() {
+    this.task = undefined;
+    this.rows = [];
+    await until(() => this.rows.length > 0, 60_000, "the process table stayed unreadable");
+  }
+
   follow() {
     this.task = new RunProcesses(this.server, this.rows);
     return this.task;
   }
 }
 
-async function ended(session, runId, task) {
+const requestTests = (session, { repository }) =>
+  startWorkbench(session, repository, "Run the tests.", CUSTOMER_SHAPE_MODEL, FULL_ACCESS);
+
+const requestStop = (session, runId) =>
+  session.request("POST", `${RUNS}/${runId}/stop`, { requestId: runId });
+
+/** The last reading of a task when it ended, or undefined when it did not end in time. */
+async function ended(session, runId, budgetMs) {
   let last;
-  await until(
-    async () => {
-      last = await observeRun(session, runId);
-      return TERMINAL_STATES.includes(last.state);
-    },
-    TASK_MS,
-    `the ${task} did not end`,
-  ).catch(() => undefined);
-  return last;
+  const isOver = async () => {
+    last = await observeRun(session, runId);
+    return TERMINAL_STATES.includes(last.state);
+  };
+  return until(isOver, budgetMs, "the task did not end").then(
+    () => last,
+    () => undefined,
+  );
 }
 
+function report(name, facts, defect) {
+  process.stdout.write(`large project ${JSON.stringify({ task: name, ...facts, defect })}\n`);
+  return defect;
+}
+
+const secondsSince = (began) => Math.round((Date.now() - began) / 1_000);
+
 /** One task that only runs the project's tests, which pass; measured from the message to its end. */
-async function measuredTask({ context, table, name }, session) {
+async function measuredTask({ context, table, session }, name) {
   const plan = singleCheckPlan(name);
   context.twin.planToolSequence(plan);
   const processes = table.follow();
   const began = Date.now();
-  const facts = { task: name };
+  let last;
+  let failure;
   try {
-    const { runId } = admitted(
-      await startWorkbench(
-        session,
-        context.repository,
-        "Run the tests.",
-        CUSTOMER_SHAPE_MODEL,
-        FULL_ACCESS,
-      ),
-    );
-    const last = await ended(session, runId, name);
-    facts.state = last?.state;
-    facts.failure = last?.failureCode;
-    facts.guarded = last?.processGuardUnavailable !== true;
+    const { runId } = admitted(await requestTests(session, context));
+    last = await ended(session, runId, TASK_MS);
+    // A task that never ends would refuse the next one, which then looks like another defect.
+    if (last === undefined) {
+      await requestStop(session, runId);
+      await ended(session, runId, STOP_MS);
+    }
+    failure = last?.failureCode;
   } catch (error) {
-    facts.state = "not-admitted";
+    last = { state: "broke" };
+    failure = error.message.slice(0, 200);
+  }
+  const facts = {
+    state: last?.state,
+    failure,
+    guarded: last !== undefined && last.processGuardUnavailable !== true,
+    seconds: secondsSince(began),
+    guardToRuntimeMs: processes.startedAfterMs(GUARD, RUNTIME),
+    check: singleCheckDefect(plan.answer),
+  };
+  return report(name, facts, largeTaskDefect(facts));
+}
+
+/** The run that the window shows as its present one, also while its start has not answered yet. */
+async function presentRun(session) {
+  const { json } = await session.request("GET", "/api/coding-workbench/runtime/status");
+  const { runId, state } = json.snapshot ?? json;
+  return runId === undefined || TERMINAL_STATES.includes(state) ? undefined : runId;
+}
+
+async function stoppedEarly({ context, table, session }, name) {
+  context.twin.planToolSequence(singleCheckPlan(name));
+  const processes = table.follow();
+  const started = requestTests(session, context).catch(() => undefined);
+  const facts = { guardSeen: false, runtimeSeen: false };
+  try {
+    let runId;
+    await until(
+      async () => {
+        facts.guardSeen = processes.named(table.rows, GUARD) !== undefined;
+        runId = await presentRun(session);
+        return facts.guardSeen && runId !== undefined;
+      },
+      60_000,
+      "the guard did not start",
+    );
+    facts.runtimeSeen = processes.named(table.rows, RUNTIME) !== undefined;
+    const began = Date.now();
+    facts.status = (await requestStop(session, runId)).status;
+    facts.state = (await ended(session, runId, TASK_MS))?.state;
+    facts.secondsToEnd = secondsSince(began);
+  } catch (error) {
     facts.failure = error.message.slice(0, 200);
   }
-  facts.seconds = Math.round((Date.now() - began) / 1_000);
-  facts.guardToRuntimeMs = processes.startedAfterMs(GUARD, RUNTIME);
-  facts.check = singleCheckDefect(plan.answer);
-  facts.defect = largeTaskDefect(facts);
-  process.stdout.write(`large project ${JSON.stringify(facts)}\n`);
-  return facts.defect;
+  await started;
+  return report(name, facts, earlyStopDefect(facts));
 }
 
 async function exercise(context, table) {
-  let session = await prepareWorkbench(context);
-  await until(() => table.rows.length > 0, 30_000, "the process table stayed unreadable");
-  const run = (name) => measuredTask({ context, table, name }, session);
-  const defects = [await run("first task"), await run("second task")];
+  const lab = { context, table, session: await prepareWorkbench(context) };
+  await table.ready();
+  const defects = [
+    await measuredTask(lab, "first task"),
+    await measuredTask(lab, "second task"),
+    await stoppedEarly(lab, "stopped while the guard prepares"),
+    await measuredTask(lab, "task after the stop"),
+  ];
   context.stop();
   context.start();
-  session = await pairCustomerProduct(context);
-  defects.push(await run("task after a restart"));
+  lab.session = await pairCustomerProduct(context);
+  await table.ready();
+  defects.push(await measuredTask(lab, "task after a restart"));
   return defects.filter((defect) => defect !== undefined);
 }
 

@@ -28,7 +28,7 @@ param(
     # policy allows them. The value names the state of the machine for their very first start.
     [ValidateSet('idle', 'busy', 'throttled')][string]$ColdStart,
     # A measurement without AppLocker: the first tasks in a project with this many installed files.
-    [ValidateRange(0, 1000000)][int]$LargeProject
+    [ValidateRange(1, 1000000)][int]$LargeProject
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
@@ -123,15 +123,19 @@ public static class MessageProgram {
 }
 
 function Enable-FileScanner {
-    # The hosted image leaves its drives out of Microsoft Defender; a person's machine does not. The
-    # measurement prints what was really on, because every file it writes and visits is scanned then.
-    try {
-        $left = @((Get-MpPreference).ExclusionPath | Where-Object { $_ })
-        if ($left) { Remove-MpPreference -ExclusionPath $left -ErrorAction Stop }
-        Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
-        Start-Sleep -Seconds 10
-        Write-Host "Microsoft Defender scans files: $((Get-MpComputerStatus).RealTimeProtectionEnabled), exclusions: $(@((Get-MpPreference).ExclusionPath | Where-Object { $_ }).Count)"
-    } catch { Write-Host "Microsoft Defender could not be turned on: $($_.Exception.Message)" }
+    # The hosted image leaves its drives out of Microsoft Defender; a person's machine does not. Times
+    # without the scanner would look better than any customer's, so they are not measured at all.
+    $left = @((Get-MpPreference).ExclusionPath | Where-Object { $_ })
+    if ($left) { Remove-MpPreference -ExclusionPath $left }
+    Set-MpPreference -DisableRealtimeMonitoring $false
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $scans = (Get-MpComputerStatus).RealTimeProtectionEnabled
+        $excluded = @((Get-MpPreference).ExclusionPath | Where-Object { $_ }).Count
+        if ($scans -and !$excluded) { break }
+        Start-Sleep -Seconds 2
+    }
+    Write-Host "Microsoft Defender scans files: $scans, exclusions: $excluded"
+    if (!$scans -or $excluded) { throw 'not measured: Microsoft Defender does not scan every file' }
 }
 
 function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password) {

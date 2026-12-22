@@ -28,6 +28,7 @@
     ".github/workflows/coding-workbench-customer-shape.yml:measure-cold-starts",
     ".github/workflows/coding-workbench-customer-shape.yml:measure-guard",
     ".github/workflows/coding-workbench-customer-shape.yml:measure-host-facts",
+    ".github/workflows/coding-workbench-customer-shape.yml:measure-large-project",
     ".github/workflows/coding-workbench-customer-shape.yml:measure-replaced-programs",
     ".github/workflows/coding-workbench-customer-shape.yml:published-install",
     ".github/workflows/coding-workbench-customer-shape.yml:qualify",
