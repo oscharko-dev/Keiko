@@ -139,7 +139,10 @@ import {
   createDevLaneRuntimeProcessBackend,
   type DevLaneRuntimeProcessBackendOptions,
 } from "./devLaneRuntimeProcessBackend.js";
-import { createNativeRuntimeProcessBackend } from "./nativeRuntimeProcessBackend.js";
+import {
+  createNativeRuntimeProcessBackend,
+  WINDOWS_SUPERVISOR_LAUNCH_MS,
+} from "./nativeRuntimeProcessBackend.js";
 import { pathIsContained } from "./nativeRuntimeProcessPaths.js";
 import type { WindowsFilesystemGrant } from "./nativeRuntimeProcessProtocol.js";
 import type { McpOAuthCredentialStore } from "../mcp/mcpOAuthCredentialStore.js";
@@ -2164,6 +2167,7 @@ function openCodeLaunchMaterial(
     shutdownTimeoutMs: 5_000,
     startTimeoutMs:
       OPEN_CODE_START_TIMEOUT_MS +
+      (windowsGatewayHelperPin(input.portable) === undefined ? 0 : WINDOWS_SUPERVISOR_LAUNCH_MS) +
       (servesMappedMcp(input, run.request) ? OPENCODE_MCP_READINESS_MAX_MS : 0),
     confinement: input.portable.qualification,
   };

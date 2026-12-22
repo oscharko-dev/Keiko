@@ -30,6 +30,7 @@ import {
   type BufferedServerLogSink,
 } from "../../../../tests/support/buffered-server-log.js";
 import {
+  WINDOWS_SUPERVISOR_LAUNCH_MS,
   createNativeRuntimeProcessBackend,
   type NativeRuntimeHelperProcess,
 } from "./nativeRuntimeProcessBackend.js";
@@ -517,7 +518,7 @@ describe("a Windows run whose supervisor is blocked", () => {
     await setup.backend.reconcileTreeExit(next.tree);
   });
 
-  it("waits for the real supervisor's launch record even after the harmless probe passed", async () => {
+  it("waits for the real supervisor's launch record through a slow first folder grant", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       const { controlOutput, packet, setup } = actualWindowsStart();
@@ -529,7 +530,7 @@ describe("a Windows run whose supervisor is blocked", () => {
           return result;
         });
       await packet;
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS + 2_500);
       expect(returned).toBe(false);
       controlOutput.write(jobReply(1));
       expect(await starting).toMatchObject({ ok: true });
@@ -544,11 +545,11 @@ describe("a Windows run whose supervisor is blocked", () => {
       const { controlInput, kill, packet, setup, os } = actualWindowsStart();
       const starting = setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
       await packet;
-      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS + 2_000);
+      await vi.advanceTimersByTimeAsync(WINDOWS_SUPERVISOR_LAUNCH_MS + 2_000);
       const result = await starting;
       if (!result?.ok) throw new Error("expected recovery to retain the unconfirmed tree");
       expect(result.tree.windowsStartupUnconfirmed?.()).toBe(true);
-      expect(controlInput.writableEnded).toBe(true);
+      expect(controlInput.writableEnded).toBe(false);
       expect(os.spawned).toHaveLength(0);
       expect(kill).not.toHaveBeenCalled();
     } finally {
@@ -575,26 +576,48 @@ describe("a Windows run whose supervisor is blocked", () => {
     },
   );
 
-  it("falls back only after a late real launch is reaped, and remembers that failed start", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    try {
-      const { child, controlInput, controlOutput, packet, setup, os } = actualWindowsStart();
-      const starting = setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
-      await packet;
-      controlInput.once("finish", () => {
-        controlOutput.write(jobReply(1));
+  it.each(["stop-before-launch", "stop-after-launch", "timeout"] as const)(
+    "reaps the real job without fallback after %s",
+    async (scenario) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const { child, controlInput, controlOutput, packet, setup, os } = actualWindowsStart();
+        const abort = new AbortController();
+        const starting = setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+          ...admission,
+          signal: abort.signal,
+        });
+        await packet;
+        const stopped = once(controlInput, "data");
+        if (scenario === "stop-after-launch") {
+          controlOutput.write(jobReply(1));
+          const result = await starting;
+          if (!result?.ok) throw new Error("expected an admitted tree");
+          setup.backend.signalTree(result.tree, "force");
+        } else if (scenario === "timeout") {
+          await vi.advanceTimersByTimeAsync(WINDOWS_SUPERVISOR_LAUNCH_MS);
+        } else {
+          abort.abort();
+        }
+        const control: unknown = (await stopped)[0];
+        if (!Buffer.isBuffer(control)) throw new Error("expected a binary control packet");
+        expect(Buffer.from(control)).toEqual(Buffer.from("4b5243310100030000000000", "hex"));
+        expect(controlInput.writableEnded).toBe(false);
+        if (scenario !== "stop-after-launch") controlOutput.write(jobReply(1));
         controlOutput.end(jobReply(2));
         child.emit("exit", 0);
-      });
-      expect(os.spawned).toHaveLength(0);
-      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
-      expect(await starting).toMatchObject({ ok: true, processGuardUnavailable: true });
-      expect(os.spawned).toHaveLength(1);
-      expect(createProcess).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        const result = await starting;
+        if (!result?.ok) throw new Error("expected the original tree");
+        expect(await setup.backend.waitForCompleteTreeExit(result.tree, 1_000)).toBe(true);
+        expect(result.tree.windowsStartupUnconfirmed?.()).toBe(scenario !== "stop-after-launch");
+        expect(result.processGuardUnavailable).toBeUndefined();
+        expect(os.spawned).toHaveLength(0);
+        expect(createProcess).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("never treats an admission error or a resource error as a refusal to create the process", async () => {
     const os = fakeHost([]);

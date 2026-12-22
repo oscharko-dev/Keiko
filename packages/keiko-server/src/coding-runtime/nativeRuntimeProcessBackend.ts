@@ -1,5 +1,4 @@
 import {
-  WINDOWS_PROGRAM_START_MS,
   windowsCreationUnavailable,
   windowsHostResourcesExhausted,
 } from "@oscharko-dev/keiko-security";
@@ -142,6 +141,8 @@ export type NativeRuntimeHelperSpawn = (
   options: NativeRuntimeHelperSpawnOptions,
 ) => NativeRuntimeHelperProcess;
 
+export const WINDOWS_SUPERVISOR_LAUNCH_MS = 120_000;
+
 export interface NativeRuntimeProcessBackendOptions {
   readonly useWindowsRelayConfinement?: boolean;
   readonly helperPath: string | undefined;
@@ -281,7 +282,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     prepared: PreparedNativeHelper,
     admission: RuntimeSpawnAdmission,
   ): Promise<RuntimeProcessTree> {
-    const deadlineAtMs = performance.now() + WINDOWS_PROGRAM_START_MS;
+    const deadlineAtMs = performance.now() + WINDOWS_SUPERVISOR_LAUNCH_MS;
     let tree: RuntimeProcessTree;
     try {
       tree = this.spawnConfined(request, sandbox, prepared);
@@ -313,13 +314,16 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   ): Promise<RuntimeProcessTree> {
     const verdict = await native.awaitWindowsLaunch(deadlineAtMs, admission.signal);
     if (verdict === "identified") return native;
-    const reaped = await native.closeUnconfirmedWindowsStart();
+    await native.terminateUnconfirmedWindowsStart(deadlineAtMs);
     if (verdict === "cancelled" || admission.signal.aborted) return native;
     recordWindowsStartupRefusal(this.options.activityLog, request.runId, verdict);
-    if (!reaped) return native;
-    if (prepared.copy !== undefined)
+    if (
+      prepared.copy !== undefined &&
+      native.windowsStartEndedWithoutProof() &&
+      verdict !== "probe-timeout"
+    )
       rememberWindowsHelperCreationRefusal(prepared.copy.source, verdict);
-    return this.unguardedFallback(request, verdict, admission);
+    return native;
   }
 
   // #4931 (ADR-0043 D21): application control that blocks the supervisor copy must not block the
