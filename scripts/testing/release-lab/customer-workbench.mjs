@@ -27,12 +27,15 @@ import {
   codingTaskVerdict,
   reportMavenWithoutKeiko,
   singleCheckPlan,
+  withoutPaths,
 } from "./customer-coding-task.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
 export const RUNS = "/api/coding-workbench/runtime/runs";
 const RUN_BUDGET_MS = 180_000;
+// A printed answer must not cost a case its own time.
+const REPORT_BUDGET_MS = 60_000;
 
 export async function until(observe, durationMs, failure) {
   const end = Date.now() + durationMs;
@@ -89,10 +92,10 @@ export async function observeRun(session, runId) {
   return snapshot;
 }
 
-export async function watchRun(session, runId, approve = "none") {
+export async function watchRun(session, runId, approve = "none", budgetMs = RUN_BUDGET_MS) {
   const snapshot = await watchRunWithCleanup(session, runId, {
     approve,
-    deadline: Date.now() + RUN_BUDGET_MS,
+    deadline: Date.now() + budgetMs,
   });
   // The closed code tells a refused sandbox from a refused program; without it both read "failed".
   if (snapshot?.failureCode !== undefined) {
@@ -261,9 +264,12 @@ function assertGuardedRun(context, runId) {
 
 /** The second run in the same window does real work; the first only proves that a run can start. */
 async function qualifyWindowsBoundary(context, session, first) {
-  const task =
-    first?.state === "succeeded" ? await completeCodingTask(context, session) : undefined;
-  if (context.condition === "programs-allowed") await reportSingleChecks(context, session);
+  let task;
+  try {
+    if (first?.state === "succeeded") task = await completeCodingTask(context, session);
+  } finally {
+    if (context.condition === "programs-allowed") await reportSingleChecks(context, session);
+  }
   context.stop();
   const boundary = windowsBoundaryVerdict(context, first);
   if (task === undefined) return boundary;
@@ -279,10 +285,16 @@ async function qualifyWindowsBoundary(context, session, first) {
  */
 async function reportSingleChecks(context, session) {
   await reportSingleCheck(context, session, "npm check", addFinishedProject);
-  await reportSingleCheck(context, session, "maven check", (root) => {
-    addMavenProject(root);
-    reportMavenWithoutKeiko(root);
-  });
+  await reportSingleCheck(context, session, "maven check", addMavenProject);
+  // Afterwards and in a copy of its own, so it cannot change what Keiko's step finds.
+  try {
+    const copy = join(dirname(context.repository), "maven-without-keiko");
+    createRepository(copy, "https://code.example.invalid/team/maven-without-keiko.git");
+    addMavenProject(copy);
+    reportMavenWithoutKeiko(copy);
+  } catch (error) {
+    process.stdout.write(`maven without Keiko: not measured, ${error.name}\n`);
+  }
 }
 
 async function reportSingleCheck(context, session, label, addProject) {
@@ -300,10 +312,12 @@ async function reportSingleCheck(context, session, label, addProject) {
       onlyExpectedApprovals(person.session, plan),
       started.runId,
       "all",
+      REPORT_BUDGET_MS,
     );
     process.stdout.write(`${label}: answered ${plan.answered}, run ${finished?.state}\n`);
   } catch (error) {
-    process.stdout.write(`${label}: not measured, ${error.name} ${error.code ?? ""}\n`);
+    const reason = withoutPaths(`${error.name} ${error.code ?? ""} ${error.message}`).slice(0, 200);
+    process.stdout.write(`${label}: not measured, ${reason}\n`);
   }
 }
 

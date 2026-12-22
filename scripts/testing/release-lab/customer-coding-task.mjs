@@ -335,8 +335,8 @@ function usableResult(proves, result, reason) {
   return result?.status === "completed";
 }
 
-const withoutPaths = (text) =>
-  text.replaceAll(/[A-Z]:[^"\r\n]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>");
+export const withoutPaths = (text) =>
+  text.replaceAll(/[A-Za-z]:(?=[\\/])[^"\r\n]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>");
 
 /** What the product told its model about a step; the project behind it is synthetic. */
 function reportAnswer(result, label = "refused step") {
@@ -424,14 +424,18 @@ export function singleCheckPlan(label) {
 
 /** The Maven call of a step, started by the same account without Keiko: it tells lab from product. */
 export function reportMavenWithoutKeiko(root) {
-  const { status, error, stdout, stderr } = spawnSync("mvn.cmd -B -o test", {
+  // Its own repository folder, as Keiko names one too: the account's own stays untouched.
+  const command = "mvn.cmd -B -o -Dmaven.repo.local=.keiko-maven-repository test";
+  const { status, error, stdout, stderr } = spawnSync(command, {
     cwd: root,
     shell: true,
     encoding: "utf8",
-    timeout: 60_000,
+    timeout: 45_000,
   });
-  const said = withoutPaths(`${stdout ?? ""}${stderr ?? ""}`)
-    .replaceAll(/\s+/gu, " ")
-    .slice(0, 800);
-  process.stderr.write(`maven without Keiko: ${status ?? error?.code ?? "no exit"} ${said}\n`);
+  const lines = `${stdout ?? ""}\n${stderr ?? ""}`.split(/\r?\n/u).filter((line) => line.trim());
+  const reasons = lines.filter((line) => /ERROR|denied|JAVA_HOME/u.test(line));
+  const said = (reasons.length > 0 ? reasons : lines.slice(-6)).map(withoutPaths).join(" ");
+  process.stderr.write(
+    `maven without Keiko: ${status ?? error?.code ?? "no exit"} ${said.slice(0, 800)}\n`,
+  );
 }
