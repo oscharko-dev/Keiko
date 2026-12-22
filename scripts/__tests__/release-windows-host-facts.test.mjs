@@ -7,7 +7,7 @@ import {
   processQuery,
   startAnswer,
 } from "../testing/release-lab/windows-host-facts.mjs";
-import { replacementFacts } from "../testing/release-lab/windows-file-identity.mjs";
+import { holdScript, replacementFacts } from "../testing/release-lab/windows-file-identity.mjs";
 
 const STAMP = "20261222084225.123456+000";
 const list = (...rows) => `snapshot 1 ${rows.length}|${rows.join("|")}|done 1 ${rows.length}\r\n`;
@@ -62,6 +62,15 @@ describe("what Windows answers a program", () => {
       }
     },
   );
+
+  it("ends at a refused open before it says that the file is held", () => {
+    const steps = holdScript("file.txt", "ReadWrite").split("; ");
+    expect(steps.slice(0, 3)).toEqual([
+      "$ErrorActionPreference = 'Stop'",
+      "$f = [IO.File]::Open('file.txt', 'Open', 'Read', 'ReadWrite')",
+      "'held'",
+    ]);
+  });
 
   it("says that nothing was measured when no other program could hold the file", async () => {
     const folder = mkdtempSync(join(tmpdir(), "keiko-file-identity-"));
