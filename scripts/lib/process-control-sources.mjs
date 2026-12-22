@@ -12,6 +12,8 @@ import {
 import { api } from "../report-ci-health.mjs";
 
 const PAGE_SIZE = 100;
+/** GitHub refuses more than a hundred requests at once; a long window would reach that. */
+const PARALLEL_REQUESTS = 16;
 /** GitHub answers at most this many runs per query, however many pages are asked for. */
 const RUN_QUERY_CEILING = 1000;
 const DAY_MS = 86_400_000;
@@ -43,9 +45,32 @@ function pageEntries(body, key, path) {
   return batch;
 }
 
+/** `task` with at most `width` calls at a time; the others wait for their turn. */
+function atMost(width, task) {
+  const waiting = [];
+  let active = 0;
+  return async (...args) => {
+    if (active === width) await new Promise((resolve) => waiting.push(resolve));
+    else active += 1;
+    try {
+      return await task(...args);
+    } finally {
+      if (waiting.length > 0) waiting.shift()();
+      else active -= 1;
+    }
+  };
+}
+
 /** A reader bound to one repository; every list is checked before anything is counted. */
 export function githubReader(repo, token, options = {}) {
-  const get = (path) => api(`/repos/${repo}/${path}`, token, options);
+  const { fetch = globalThis.fetch } = options;
+  let sent = 0;
+  const counted = (...request) => {
+    sent += 1;
+    return fetch(...request);
+  };
+  const ask = atMost(PARALLEL_REQUESTS, (path) => api(path, token, { ...options, fetch: counted }));
+  const get = (path) => ask(`/repos/${repo}/${path}`);
   async function pages(path, key, until = () => false, page = 1, found = []) {
     const separator = path.includes("?") ? "&" : "?";
     const body = await get(`${path}${separator}per_page=${PAGE_SIZE}&page=${page}`);
@@ -54,13 +79,29 @@ export function githubReader(repo, token, options = {}) {
     if (batch.length < PAGE_SIZE || batch.some(until)) return found;
     return pages(path, key, until, page + 1, found);
   }
-  return { get, pages };
+  /** How many pull requests were merged into `dev` after `start` and not after `end`. */
+  async function mergesBetween(start, end) {
+    const range = `${wholeSecond(Date.parse(start) + 1000)}..${wholeSecond(Date.parse(end))}`;
+    const query = `repo:${repo} is:pr is:merged base:${DEV} merged:${range}`;
+    const body = await ask(`/search/issues?q=${encodeURIComponent(query)}&per_page=1`);
+    if (!Number.isSafeInteger(body?.total_count) || body.incomplete_results !== false) {
+      throw new TypeError("GitHub answered the search for merged pull requests incompletely");
+    }
+    return body.total_count;
+  }
+  return { get, pages, mergesBetween, requests: () => sent };
 }
 
-/** Short windows, because one run query answers at most a thousand runs. */
+const wholeSecond = (time) => new Date(Math.floor(time / 1000) * 1000).toISOString();
+
+/**
+ * Short windows, because one run query answers at most a thousand runs. They start at a whole
+ * second, as GitHub's own times do: between two windows with a fraction one second would be lost.
+ */
 async function runsSince(reader, path, from, now) {
   const slices = [];
-  for (let start = Date.parse(from); start < now.getTime(); start += RUN_SLICE_DAYS * DAY_MS) {
+  const first = Date.parse(wholeSecond(Date.parse(from)));
+  for (let start = first; start < now.getTime(); start += RUN_SLICE_DAYS * DAY_MS) {
     const end = Math.min(start + RUN_SLICE_DAYS * DAY_MS - 1000, now.getTime());
     slices.push(`${new Date(start).toISOString()}..${new Date(end).toISOString()}`);
   }
@@ -76,11 +117,11 @@ async function mergedPulls(reader, from) {
   const pulls = await reader.pages(
     `pulls?state=closed&base=${DEV}&sort=updated&direction=desc`,
     null,
-    (pull) => pull.updated_at < from,
+    (pull) => Date.parse(pull.updated_at) < Date.parse(from),
   );
   // A pull request updated while the pages are read can appear on two of them.
   return [...new Map(pulls.map((pull) => [pull.number, pull])).values()]
-    .filter((pull) => pull.merged_at !== null && pull.merged_at > from)
+    .filter(({ merged_at: at }) => at !== null && Date.parse(at) > Date.parse(from))
     .sort((left, right) => Date.parse(left.merged_at) - Date.parse(right.merged_at));
 }
 
@@ -120,32 +161,46 @@ async function lackedRunner(reader, run, attempt) {
   return verdict.classification === CLASSIFICATION.infra;
 }
 
+const attemptOf = (reader, run, attempt) =>
+  reader.get(`actions/runs/${String(run.id)}/attempts/${String(attempt)}`);
+
 /** Whether an attempt before the newest one judged the commit red. */
 async function wasRedBefore(reader, run) {
   const attempts = await Promise.all(
     Array.from({ length: run.run_attempt - 1 }, async (_, index) => {
-      const attempt = index + 1;
-      const seen = await reader.get(`actions/runs/${String(run.id)}/attempts/${String(attempt)}`);
-      return isRed(seen) && !(await lackedRunner(reader, run, attempt));
+      const seen = await attemptOf(reader, run, index + 1);
+      return isRed(seen) && !(await lackedRunner(reader, run, index + 1));
     }),
   );
   return attempts.includes(true);
 }
 
-/** A red run is without a verdict only when none of its attempts judged the commit. */
-async function wasNeverJudged(reader, run) {
-  return (await lackedRunner(reader, run, run.run_attempt)) && !(await wasRedBefore(reader, run));
+/** The newest attempt, from `attempt` down, that judged the commit; null when none did. */
+async function lastVerdict(reader, run, attempt) {
+  if (attempt < 1) return null;
+  const { conclusion, updated_at } = await attemptOf(reader, run, attempt);
+  const judges =
+    DECIDED.has(conclusion) &&
+    (conclusion === "success" || !(await lackedRunner(reader, run, attempt)));
+  return judges ? { conclusion, updated_at } : lastVerdict(reader, run, attempt - 1);
 }
 
-async function withoutUnjudged(reader, runs, isChecked = () => true) {
-  return Promise.all(
-    runs.map(async (run) =>
-      isRed(run) && isChecked(run) && (await wasNeverJudged(reader, run))
-        ? { ...run, conclusion: NOT_JUDGED }
-        : run,
-    ),
-  );
+/**
+ * The run with the verdict that stands. An attempt that is still running, was cancelled or got no
+ * runner judged nothing, so the one before it still counts: starting a red run again must not make
+ * it disappear. `isChecked` says for which red runs GitHub is asked whether it had a runner.
+ */
+async function withVerdict(reader, run, isChecked) {
+  if (run.conclusion === "success") return run;
+  const { run_attempt: newest } = run;
+  if (isRed(run) && !(isChecked(run) && (await lackedRunner(reader, run, newest)))) return run;
+  const verdict = await lastVerdict(reader, run, newest - 1);
+  if (verdict !== null) return { ...run, status: "completed", ...verdict };
+  return isRed(run) ? { ...run, conclusion: NOT_JUDGED } : run;
 }
+
+const withVerdicts = (reader, runs, isChecked = () => true) =>
+  Promise.all(runs.map((run) => withVerdict(reader, run, isChecked)));
 
 /** Runs that judged the commit red before they judged it green: same commit, other verdict. */
 async function recoveredRuns(reader, runs) {
@@ -154,16 +209,29 @@ async function recoveredRuns(reader, runs) {
   return new Set(candidates.filter((_, index) => before[index]).map(({ id }) => id));
 }
 
-/** The decided runs; of the full control only those that judged the commit. */
-async function scheduledRuns(reader, workflow, mustJudge) {
+/**
+ * Whether a run did the work its monitor watches. Only a run by hand can be asked for something
+ * else, and GitHub does not say what it was asked for; its jobs do.
+ */
+async function didItsWork(reader, run, job) {
+  if (job === undefined || run.event !== "workflow_dispatch") return true;
+  const path = `actions/runs/${String(run.id)}/attempts/${String(run.run_attempt)}/jobs`;
+  const jobs = pageEntries(await reader.get(`${path}?per_page=${PAGE_SIZE}`), "jobs", path);
+  return jobs.some(({ name, conclusion }) => name.startsWith(job) && conclusion !== "skipped");
+}
+
+/** The decided runs of a monitored workflow; of the full control only those that judged. */
+async function scheduledRuns(reader, { workflow, job }, mustJudge) {
   const body = await reader.get(
-    `actions/workflows/${workflow}/runs?branch=${DEV}&status=completed&per_page=${PAGE_SIZE}`,
+    `actions/workflows/${workflow}/runs?branch=${DEV}&per_page=${PAGE_SIZE}`,
   );
   if (!Array.isArray(body?.workflow_runs)) {
     throw new TypeError(`GitHub answered ${workflow} without a run list`);
   }
-  const runs = body.workflow_runs.filter((run) => run.event !== "pull_request" && isDecided(run));
-  return mustJudge ? (await withoutUnjudged(reader, runs)).filter(isDecided) : runs;
+  const own = body.workflow_runs.filter((run) => run.event !== "pull_request");
+  const decided = (await withVerdicts(reader, own, () => mustJudge)).filter(isDecided);
+  const worked = await Promise.all(decided.map((run) => didItsWork(reader, run, job)));
+  return decided.filter((_, index) => worked[index]);
 }
 
 /** A pull request merged in the window may have opened, run and been reviewed before it. */
@@ -176,14 +244,14 @@ function earliest(pulls, from) {
 export async function readProcess(reader, plan, from, now) {
   const pulls = await mergedPulls(reader, from);
   const opened = earliest(pulls, from);
-  const [devRuns, pullRuns, comments, findings, releases, monitors] = await Promise.all([
+  const [devRuns, pullRuns, comments, findings, releases, monitors, before] = await Promise.all([
     runsSince(reader, `actions/runs?branch=${DEV}&event=push`, from, now).then((runs) =>
-      withoutUnjudged(reader, runs),
+      withVerdicts(reader, runs),
     ),
     // Only a run that was started again: a pull-request run without a runner is, and asking about
     // every red one would spend most of the hourly request limit.
     runsSince(reader, "actions/workflows/ci.yml/runs?event=pull_request", opened, now).then(
-      (runs) => withoutUnjudged(reader, runs, (run) => run.run_attempt > 1),
+      (runs) => withVerdicts(reader, runs, (run) => run.run_attempt > 1),
     ),
     reader.pages(`pulls/comments?since=${opened}`, null),
     reader.pages(
@@ -192,10 +260,11 @@ export async function readProcess(reader, plan, from, now) {
     ),
     reader.get("releases?per_page=100"),
     Promise.all(
-      plan.monitors.map(({ workflow }) =>
-        scheduledRuns(reader, workflow, workflow === plan.fullControl),
+      plan.monitors.map((monitor) =>
+        scheduledRuns(reader, monitor, monitor.workflow === plan.fullControl),
       ),
     ),
+    Date.parse(from) > Date.parse(plan.start) ? reader.mergesBetween(plan.start, from) : 0,
   ]);
   const byWorkflow = new Map(
     plan.monitors.map(({ workflow }, index) => [workflow, monitors[index]]),
@@ -211,6 +280,7 @@ export async function readProcess(reader, plan, from, now) {
   ];
   return {
     pulls,
+    pullsBefore: before,
     ciRuns,
     devRuns: devRuns.filter((run) => run.path !== OWN_WORKFLOW),
     pullRuns,
@@ -266,7 +336,7 @@ function redPushEvents(devRuns, pull) {
 /**
  * One opportunity per merged pull request. A dev run counts at the merge it judged; everything
  * dated (a user finding, a hotfix release, a red full control) counts at the next merge, and what
- * happened after the newest merge opens the next opportunity.
+ * happened after the newest merge is counted already, at a merge that is still to come (`pending`).
  */
 export function escapeOpportunities({ pulls, devRuns, findings, releases, controlRuns }, from) {
   const dated = [
@@ -294,35 +364,45 @@ export function escapeOpportunities({ pulls, devRuns, findings, releases, contro
   const at = new Date(Math.max(...open.map((entry) => Date.parse(entry.at)))).toISOString();
   return [
     ...opportunities,
-    { at, label: "since the last merge", events: open.map(({ event }) => event) },
+    { at, label: "since the last merge", events: open.map(({ event }) => event), pending: true },
   ];
 }
 
+/**
+ * Whether the run belongs to the pull request: same branch, and started while it was open. Two forks
+ * can use the same branch name, so the owner must match too; a deleted fork no longer names its own.
+ */
+function belongsTo({ head, ...pull }, run) {
+  const at = Date.parse(run.created_at);
+  const owner = run.head_repository?.owner?.login ?? head.user?.login;
+  return (
+    head.ref === run.head_branch &&
+    (head.user?.login ?? owner) === owner &&
+    at >= Date.parse(pull.created_at) &&
+    at <= Date.parse(pull.merged_at)
+  );
+}
+
 /** The pull request of a run: GitHub names it while it is open, the merged branch afterwards. */
-function pullLabel(run, merged) {
-  const number = run.pull_requests?.[0]?.number ?? merged.get(run.head_branch);
+function pullLabel(run, pulls) {
+  const number =
+    run.pull_requests?.[0]?.number ?? pulls.find((pull) => belongsTo(pull, run))?.number;
   return Number.isInteger(number) ? `#${String(number)}` : `run ${String(run.id)}`;
 }
 
 /** One opportunity per decided run of `runs`; `isEvent` says which of them count. */
 export function runOpportunities({ runs, pulls }, from, isEvent, describe) {
-  const merged = new Map(pulls.map((pull) => [pull.head.ref, pull.number]));
   return runs
     .filter((run) => isDecided(run) && Date.parse(run.created_at) > Date.parse(from))
     .map((run) => ({
       at: run.created_at,
-      label: pullLabel(run, merged),
+      label: pullLabel(run, pulls),
       events: isEvent(run) ? [`${describe} ${String(run.id)}`] : [],
     }));
 }
 
 function flowReadings(pull, pullRuns, threads) {
-  const runs = pullRuns.filter(
-    (run) =>
-      run.head_branch === pull.head.ref &&
-      run.created_at >= pull.created_at &&
-      run.created_at <= pull.merged_at,
-  );
+  const runs = pullRuns.filter((run) => belongsTo(pull, run));
   const final = runs.filter((run) => run.head_sha === pull.head.sha);
   return {
     "lead-hours": (Date.parse(pull.merged_at) - Date.parse(pull.created_at)) / HOUR_MS,

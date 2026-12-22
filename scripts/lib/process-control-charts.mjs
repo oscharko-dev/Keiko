@@ -14,7 +14,13 @@ const A2 = 0.577;
 const RUN_LENGTH = 7;
 const TREND_LENGTH = 6;
 const FLOW_START = 20;
-const FLOW_FREEZE = 50;
+export const FLOW_FREEZE = 50;
+/**
+ * Runs, findings and attempts are counted, and one more of them moves a mean of five by a fifth. The
+ * warning limit, two thirds of the spread out, stays just beyond that. Without a floor there would be
+ * no spread at all after twenty groups without any difference, and every single step would alarm.
+ */
+const LEAST_SPREAD = 1.5 / FLOW_SUBGROUP + 1e-9;
 
 /**
  * The CUSUM reference value: the likelihood-ratio midpoint between the accepted event rate and the
@@ -76,7 +82,8 @@ export function walkCusum(characteristic, opportunities, marks = []) {
 }
 
 /**
- * Events and opportunities per phase, so before and after a gate change stand side by side. The
+ * Events and opportunities per phase, so before and after a gate change stand side by side. A
+ * `pending` opportunity (events since the newest merge) brings its events, but it is no merge yet. The
  * verdict says only what the interval supports: `worse` when even its lower end is above the
  * accepted rate, `holds` when its upper end stays below the rate to detect, else `too-few`.
  */
@@ -87,10 +94,11 @@ export function phaseRates(characteristic, opportunities, gateChanges, start) {
     const to = index + 1 < starts.length ? Date.parse(starts[index + 1].at) : Infinity;
     const inside = opportunities.filter(({ at }) => Date.parse(at) > from && Date.parse(at) <= to);
     const events = inside.reduce((sum, { events: list }) => sum + list.length, 0);
-    const interval = rateInterval(characteristic.model, events, inside.length);
+    const passed = inside.filter(({ pending }) => pending !== true).length;
+    const interval = rateInterval(characteristic.model, events, passed);
     return {
       at: phase.at,
-      opportunities: inside.length,
+      opportunities: passed,
       events,
       interval,
       verdict: verdictOf(characteristic, interval),
@@ -151,17 +159,18 @@ function mean(values) {
 
 function flowLimits(subgroups) {
   const centre = mean(subgroups.map(({ mean: value }) => value));
-  const spread = A2 * mean(subgroups.map(({ range }) => range));
+  const spread = Math.max(A2 * mean(subgroups.map(({ range }) => range)), LEAST_SPREAD);
   return { centre, warning: centre + (2 / 3) * spread, action: centre + spread };
 }
 
-/** The upper-side X-bar rules at the newest point. */
+/** The upper-side X-bar rules at the newest point: each needs that point itself to be high. */
 export function flowSignals(means, limits) {
   const newest = means.length - 1;
   const recent = (count) => (means.length >= count ? means.slice(-count) : null);
   const signals = [];
   if (means[newest] > limits.action) signals.push("above the action limit");
-  if (recent(3)?.filter((value) => value > limits.warning).length >= 2) {
+  const aboveWarning = (value) => value > limits.warning;
+  if (aboveWarning(means[newest]) && recent(3)?.filter(aboveWarning).length >= 2) {
     signals.push("two of three above the warning limit");
   }
   if (recent(RUN_LENGTH)?.every((value) => value > limits.centre)) {
@@ -185,24 +194,28 @@ function nextFlowLimits(active, clean, count) {
 }
 
 /**
- * The X-bar chart of one flow measure over consecutive pull requests. Its limits start at the
- * accepted history, follow the own means from the twentieth on, but only ever to tighten, and freeze
- * at the fiftieth. A subgroup without any reading is no point; it never shifts its neighbours.
+ * The X-bar chart of one flow measure over consecutive pull requests. Its limits start at the plan
+ * and, with `ownLimits`, follow the own means from the twentieth on, but only ever to tighten, and
+ * freeze at the fiftieth. A subgroup with a missing
+ * reading has no mean and raises nothing; it never shifts its neighbours.
  */
-export function walkFlow(limits, values) {
+export function walkFlow(limits, values, { ownLimits = true } = {}) {
   let active = { ...limits };
   const clean = [];
   const means = [];
   const points = [];
   for (let start = 0; start + FLOW_SUBGROUP <= values.length; start += FLOW_SUBGROUP) {
-    const readings = values.slice(start, start + FLOW_SUBGROUP).filter((value) => value !== null);
-    if (readings.length === 0) continue;
+    const readings = values.slice(start, start + FLOW_SUBGROUP);
+    if (readings.includes(null)) {
+      points.push({ mean: null, signals: [] });
+      continue;
+    }
     const subgroup = { mean: mean(readings), range: Math.max(...readings) - Math.min(...readings) };
     means.push(subgroup.mean);
     const signals = flowSignals(means, active);
     if (signals.length === 0) clean.push(subgroup);
     points.push({ mean: subgroup.mean, signals });
-    active = nextFlowLimits(active, clean, means.length);
+    if (ownLimits) active = nextFlowLimits(active, clean, means.length);
   }
   return { limits: active, points, signals: points.at(-1)?.signals ?? [] };
 }

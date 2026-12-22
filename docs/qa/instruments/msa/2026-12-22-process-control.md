@@ -82,7 +82,13 @@ then green on the same commit. Nine of the fifteen such runs of the calm Decembe
 for a runner. The control now asks the classifier of ADR-0161 about every red attempt, and the history
 was read again with that rule. The accepted rate fell from 6 % to 2 %, the rate to detect from 15 % to
 6 % and the limit from 3.5 to 3: with the old values a rise to three times the true rate would have been
-invisible.
+invisible. The new values were chosen when the three unstable runs since the phase start were already
+known, so the alarm they raise is no independent finding.
+
+**What a second review found.** Two reviewers who had not written the control read it in small parts.
+They found that a red run vanished while a new attempt was running or cancelled, that groups of five
+shifted when the window moved, that a normal group could alarm because of the two before it, and that an
+answer could close events its author had not seen. Each is repaired with a test that failed before.
 
 ## Limits of this study
 

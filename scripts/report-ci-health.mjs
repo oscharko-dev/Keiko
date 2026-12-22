@@ -28,11 +28,11 @@ const MAX_PAGES = 10;
  * 82 minutes (the hand measurement's 71 came from a smaller sample and is superseded). The target
  * state of section 2 is stricter; these only stop the gates from getting worse unseen. Heads run
  * more than once are reported but hold no ceiling: run metadata cannot tell a reopened pull request
- * or an evidence-reusing run from a second full matrix.
+ * from a second full matrix.
  *
- * The failed share is reported here and judged by the process control (docs/qa/process-control.md),
- * after every run and with the same accepted 0.53. As a weekly ceiling that average was crossed by
- * chance every second week, so its alarm said nothing.
+ * This report counts the failed runs. The process control (docs/qa/process-control.md) judges their
+ * share, with the same accepted 0.53, after every merge and every six hours. As
+ * a weekly ceiling that average was crossed by chance every second week, so its alarm said nothing.
  */
 export const CEILINGS = Object.freeze({
   /** Median minutes from creation to verdict of a successful pull-request run. */

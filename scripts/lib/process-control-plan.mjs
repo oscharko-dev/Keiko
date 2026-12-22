@@ -3,6 +3,7 @@
 // rate or a phase boundary never moves without a pull request that says so.
 
 import {
+  FLOW_FREEZE,
   FLOW_SUBGROUP,
   phaseRates,
   referenceValue,
@@ -22,9 +23,12 @@ export const DISAGREEMENT_KEY = "proof-disagreement";
 export const CONTROL_KEY = "full-control";
 /** Posted by the workflow itself when this program could not measure at all. */
 export const MEASUREMENT_KEY = "measurement";
+export const FLOW_LIMITS_KEY = "flow-limits";
 const HISTORY_DAYS = 60;
 const DAY_MS = 86_400_000;
-/** GitHub refuses a longer comment; whatever is not listed simply stays counted. */
+/** The flow limits must stand in the plan before the window leaves the start of the phase behind. */
+const SETTLE_DAYS = HISTORY_DAYS - 14;
+/** GitHub refuses a longer comment. Whatever is not listed is announced and stays counted. */
 const LISTED = 300;
 const CHARTS = ["escaped-defects", "red-pull-request-runs", "unstable-tests"];
 const FLOWS = ["lead-hours", "ci-runs", "review-threads", "final-head-attempts"];
@@ -63,8 +67,16 @@ export function validatePlan(plan) {
   );
   plan.characteristics.forEach(validateCharacteristic);
   validateFlow(plan.flow);
+  requirePlan(
+    typeof plan.flowLimitsSettled === "boolean",
+    "flowLimitsSettled must be true or false",
+  );
   for (const monitor of plan.monitors) {
     requirePlan(monitor.maxHours > 0, `${monitor.workflow} needs maxHours above zero`);
+    requirePlan(
+      monitor.job === undefined || isText(monitor.job),
+      `${monitor.workflow} names an empty job`,
+    );
   }
   requirePlan(
     plan.monitors.some(({ workflow }) => workflow === plan.fullControl),
@@ -113,12 +125,18 @@ function chart(plan, characteristic, opportunities, { from, now, handled }) {
   };
 }
 
-/** Every event the account holds. The answer closes exactly these, so none may be left out. */
+/** The events the account holds. The answer closes exactly the listed ones, so a cut is said. */
 function chartEvidence({ value, limit, points, contributors, detect, accepted, opportunity }) {
   const highest = Math.max(...points.map((point) => point.value));
+  const cut = Math.max(0, contributors.length - LISTED);
   return [
     `The account reached ${highest.toFixed(1)}, the limit is ${String(limit)}; now it stands at ${value.toFixed(1)}. Accepted: ${String(accepted)} per ${opportunity}, to be detected: ${String(detect)}.`,
-    ...contributors.slice(-LISTED).map(({ label, events }) => `${label}: ${events.join(", ")}`),
+    ...contributors.slice(cut).map(({ label, events }) => `${label}: ${events.join(", ")}`),
+    ...(cut === 0
+      ? []
+      : [
+          `Not listed, because a comment has no room for them: ${String(cut)} older entries. An answer does not close them, they stay counted.`,
+        ]),
   ];
 }
 
@@ -146,12 +164,25 @@ function chartAlarms(plan, charts, now) {
     }));
 }
 
-function flowChart([id, { title, ...limits }], rows, handled) {
-  const values = rows.map((row) => row[id]);
-  const walked = walkFlow(limits, values);
-  const judged = rows.slice(0, rows.length - (rows.length % FLOW_SUBGROUP));
-  const newest = judged.at(-1)?.at;
-  const answered = handled(`flow-${id}`).some(({ at }) => Date.parse(at) >= Date.parse(newest));
+/**
+ * The pull requests in groups of five that stay the same when the window moves: counted from the
+ * start of the phase, so the first ones of the window may belong to a group that began before it.
+ */
+function wholeGroups(rows, before) {
+  const started = (FLOW_SUBGROUP - (before % FLOW_SUBGROUP)) % FLOW_SUBGROUP;
+  const own = rows.slice(started);
+  return own.slice(0, own.length - (own.length % FLOW_SUBGROUP));
+}
+
+function flowChart([id, { title, ...limits }], judged, { ownLimits, handled }) {
+  const walked = walkFlow(
+    limits,
+    judged.map((row) => row[id]),
+    { ownLimits },
+  );
+  // An answer covers the five pull requests its alarm listed, not five others merged before it.
+  const newest = judged.at(-1)?.label;
+  const answered = handled(`flow-${id}`).some(({ events }) => events.includes(newest));
   return {
     id,
     title,
@@ -159,6 +190,39 @@ function flowChart([id, { title, ...limits }], rows, handled) {
     signals: answered ? [] : walked.signals,
     pulls: judged.slice(-FLOW_SUBGROUP).map(({ label }) => label),
   };
+}
+
+function flowCharts(plan, data, handled) {
+  const judged = wholeGroups(flowRows(data), data.pullsBefore);
+  // Own limits come from the first groups of the phase. Without those they would be other limits.
+  const ownLimits = !plan.flowLimitsSettled && data.pullsBefore === 0;
+  return Object.entries(plan.flow).map((entry) => flowChart(entry, judged, { ownLimits, handled }));
+}
+
+/** Own limits live only as long as the window reaches back to the start: the plan must take them. */
+function flowLimitAlarms(plan, flow, { pullsBefore }, now) {
+  const age = (now.getTime() - Date.parse(plan.start)) / DAY_MS;
+  const settled = Math.max(...flow.map(({ points }) => points.length)) >= FLOW_FREEZE;
+  if (plan.flowLimitsSettled || !(settled || age >= SETTLE_DAYS)) return [];
+  const listed = flow.map(({ id, limits: { centre, warning, action } }) => {
+    const [middle, high, highest] = [centre, warning, action].map((limit) => limit.toFixed(2));
+    return `${id}: centre ${middle}, warning ${high}, action ${highest}`;
+  });
+  return [
+    {
+      key: FLOW_LIMITS_KEY,
+      title: "The flow limits must be written into the plan",
+      stopsReuse: false,
+      evidence:
+        pullsBefore === 0
+          ? listed
+          : [
+              "The pull requests that set the own limits have left the window. Until the plan has them, its older and wider limits judge. If this comment is older than that, its edit history has the last values.",
+            ],
+      reaction: `Write these limits into ${PLAN_PATH} where they are lower, and set flowLimitsSettled to true.`,
+      clears: "by itself",
+    },
+  ];
 }
 
 function flowAlarms(flow) {
@@ -260,8 +324,7 @@ export function evaluate(plan, data, { now, answers = new Map(), proofs = [] }) 
       handled,
     }),
   );
-  const rows = flowRows(data);
-  const flow = Object.entries(plan.flow).map((entry) => flowChart(entry, rows, handled));
+  const flow = flowCharts(plan, data, handled);
   const monitors = plan.monitors.map((monitor) =>
     monitorState(monitor, data.monitors.get(monitor.workflow), now),
   );
@@ -282,6 +345,7 @@ export function evaluate(plan, data, { now, answers = new Map(), proofs = [] }) 
       ...controlAlarms(plan, control, now),
       ...monitorAlarms(monitors),
       ...flowAlarms(flow),
+      ...flowLimitAlarms(plan, flow, data, now),
     ],
   };
 }

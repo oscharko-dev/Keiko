@@ -238,12 +238,38 @@ describe("flow charts", () => {
     expect(flowSignals([9, 8, 7, 6, 5, 4, 3], limits)).toEqual([]);
   });
 
-  it("averages five pull requests, skips missing readings and leaves a rest waiting", () => {
-    const { points, signals } = walkFlow(limits, [10, null, 12, 8, 10, 20, 20, 20, 20, 20, 99]);
-    expect(points.map(({ mean }) => mean)).toEqual([10, 20]);
+  it("raises nothing at a normal newest group, whatever came before it", () => {
+    expect(flowSignals([15, 15, 2], limits)).toEqual([]);
+    expect(flowSignals([15, 15, 14], limits)).toEqual([]);
+    expect(flowSignals([15, 2, 15], limits)).toEqual(["two of three above the warning limit"]);
+  });
+
+  it("does not take a single step for an alarm after groups without any difference", () => {
+    const attempts = { centre: 1.22, warning: 1.56, action: 1.74 };
+    const steady = Array(100).fill(1);
+    expect(walkFlow(attempts, [...steady, 1, 1, 2, 1, 1]).signals).toEqual([]);
+    const [step, none] = [[1, 1, 2, 1, 1], Array(5).fill(1)];
+    expect(walkFlow(attempts, [...steady, ...step, ...none, ...step]).signals).toEqual([]);
+    expect(walkFlow(attempts, [...steady, 1, 2, 2, 1, 1]).signals).toEqual([
+      "above the action limit",
+    ]);
+    // A centre of zero, where two thirds of the floor is rounded to just below one step.
+    const threads = { centre: 30, warning: 61, action: 77 };
+    const silent = Array(100).fill(0);
+    const single = [0, 0, 0, 0, 1];
+    expect(
+      walkFlow(threads, [...silent, ...single, ...silent.slice(95), ...single]).signals,
+    ).toEqual([]);
+    expect(walkFlow(attempts, steady, { ownLimits: false }).limits).toEqual(attempts);
+  });
+
+  it("averages five pull requests, judges none with a missing reading and leaves a rest waiting", () => {
+    const [missing, high] = [[90, null, 90, 90, 90], Array(5).fill(20)];
+    const { points, signals } = walkFlow(limits, [...missing, 10, 8, 12, 10, 10, ...high, 99]);
+    expect(points.map(({ mean }) => mean)).toEqual([null, 10, 20]);
     expect(signals).toEqual(["above the action limit"]);
-    const gap = walkFlow(limits, [...Array(5).fill(null), ...Array(5).fill(10)]);
-    expect(gap.points).toHaveLength(1);
+    // The signal belongs to the five before; the newest five say nothing.
+    expect(walkFlow(limits, [...high, ...missing]).signals).toEqual([]);
     expect(walkFlow(limits, [1, 2])).toMatchObject({ points: [], signals: [] });
   });
 

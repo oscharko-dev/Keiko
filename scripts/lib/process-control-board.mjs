@@ -2,18 +2,25 @@
 // comments carry one alarm each. An alarm that is still open is updated, never repeated, and it is
 // handled only by a maintainer's comment that names the cause and the countermeasure.
 
-import { CONTROL_KEY, DISAGREEMENT_KEY, MEASUREMENT_KEY } from "./process-control-plan.mjs";
+import {
+  CONTROL_KEY,
+  DISAGREEMENT_KEY,
+  FLOW_LIMITS_KEY,
+  MEASUREMENT_KEY,
+} from "./process-control-plan.mjs";
 
 const REPOSITORY_URL = "https://github.com/oscharko-dev/Keiko";
 
 const BOT = "github-actions[bot]";
-const MAINTAINERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const ALARM = /^<!-- process-control-alarm:([a-z0-9-]+)(:resolved)? -->/u;
 const HANDLED = /^Handled:[ \t]*`?([a-z0-9-]+)`?[ \t]*$/mu;
 // The unfilled placeholder of the template starts with `<` and answers nothing.
 const CAUSE = /^Cause:[ \t]*[^\s<].{9,}$/mu;
 const COUNTERMEASURE = /^Countermeasure:[ \t]*[^\s<].{9,}$/mu;
-const EVIDENCE = /^- (?:#\d+|run \d+|since the last merge): (.+)$/gmu;
+const EVIDENCE = /^- (?:#\d+|run \d+|since the last merge|Pull requests): (.+)$/gmu;
+const GREW = /^<!-- process-control-grew:(\S+) -->$/mu;
+/** Nobody reads a longer list and answers it within a minute, so an earlier answer did not see it. */
+const READING_MS = 60_000;
 
 const marker = (key, resolved) =>
   `<!-- process-control-alarm:${key}${resolved ? ":resolved" : ""} -->`;
@@ -28,15 +35,41 @@ function listedEvents(body) {
   return [...unlinked(body).matchAll(EVIDENCE)].flatMap(([, events]) => events.split(", "));
 }
 
+/** The alarm a comment answers, whoever wrote it. A quoted or copied alarm is no answer. */
 function handledKey(comment) {
-  // Only an alarm that waits for an answer has one. A quoted or copied alarm is no answer either.
-  if (!MAINTAINERS.has(comment.author_association) || ALARM.test(comment.body)) return null;
+  if (ALARM.test(comment.body)) return null;
   const body = comment.body.replaceAll("\r\n", "\n");
   return CAUSE.test(body) && COUNTERMEASURE.test(body) ? (HANDLED.exec(body)?.[1] ?? null) : null;
 }
 
-/** Every alarm on the board, oldest first, each with the answer that closed it or null. */
-export function readBoard(comments) {
+/** Everyone who wrote an answer. Whether it counts depends on what they may do in the repository. */
+export function answerAuthors(comments) {
+  const people = comments.filter(
+    (comment) => comment.user?.type !== "Bot" && handledKey(comment) !== null,
+  );
+  return [...new Set(people.map(({ user }) => user?.login).filter(Boolean))];
+}
+
+/** When the list of an alarm last got longer. Any other change of its text leaves this alone. */
+const grewAt = ({ body, at }) => GREW.exec(body)?.[1] ?? at;
+
+/**
+ * Closes the open alarm that `answer` names. An alarm that grew after the answer was written lists
+ * events its author never saw, so that answer closes nothing.
+ */
+function closeAnswered(alarms, answer) {
+  const key = handledKey(answer);
+  if (key === null || clearsItself(key)) return;
+  const open = alarms.findLast((alarm) => alarm.key === key && isOpen(alarm));
+  if (open === undefined || Date.parse(grewAt(open)) > Date.parse(answer.created_at)) return;
+  open.handledAt = answer.created_at;
+}
+
+/**
+ * Every alarm on the board, oldest first, each with the answer that closed it or null.
+ * `maintainers` are the logins that may write to the repository; nobody else can close an alarm.
+ */
+export function readBoard(comments, maintainers) {
   const ordered = [...comments].sort(
     (left, right) =>
       Date.parse(left.created_at) - Date.parse(right.created_at) || left.id - right.id,
@@ -55,10 +88,7 @@ export function readBoard(comments) {
       });
       continue;
     }
-    const key = handledKey(comment);
-    if (key === null || clearsItself(key)) continue;
-    const open = alarms.findLast((alarm) => alarm.key === key && isOpen(alarm));
-    if (open !== undefined) open.handledAt = comment.created_at;
+    if (maintainers.has(comment.user?.login)) closeAnswered(alarms, comment);
   }
   return alarms;
 }
@@ -76,6 +106,21 @@ export function answeredAlarms(board) {
     answers.set(key, [...(answers.get(key) ?? []), answer]);
   }
   return answers;
+}
+
+/** The mark of an updated alarm: now, when it lists something new, else the one it already had. */
+function growthMark(existing, body, writtenAt) {
+  const known = new Set(listedEvents(existing.body));
+  if (listedEvents(body).some((event) => !known.has(event))) {
+    return `<!-- process-control-grew:${new Date(writtenAt.getTime() + READING_MS).toISOString()} -->`;
+  }
+  return GREW.exec(existing.body)?.[0] ?? null;
+}
+
+/** The same alarm, updated. The mark stands behind the first line, by which an alarm is known. */
+function updatedBody(existing, body, writtenAt) {
+  const mark = growthMark(existing, body, writtenAt);
+  return mark === null ? body : body.replace("\n", `\n${mark}\n`);
 }
 
 function alarmBody(alarm) {
@@ -108,24 +153,29 @@ function resolvedBody(alarm, at) {
   return `${alarm.body.replace(marker(alarm.key, false), marker(alarm.key, true))}\n**Closed by itself on ${at.slice(0, 16)}Z: the condition is gone.**\n`;
 }
 
-/** An alarm that ends with its condition: a missing or red run, or a failed measurement. */
+/** An alarm that ends with its condition, such as a missing run or a failed measurement. */
 function clearsItself(key) {
   return (
-    [CONTROL_KEY, MEASUREMENT_KEY, DISAGREEMENT_KEY].includes(key) || key.startsWith("missing-")
+    [CONTROL_KEY, MEASUREMENT_KEY, DISAGREEMENT_KEY, FLOW_LIMITS_KEY].includes(key) ||
+    key.startsWith("missing-")
   );
 }
 
 /** What must change on the board: comments to add, to update and to mark as resolved. */
-export function boardChanges(board, evaluation) {
+export function boardChanges(board, evaluation, writtenAt) {
   const open = new Map(board.filter(isOpen).map((alarm) => [alarm.key, alarm]));
   const signalling = new Set(evaluation.alarms.map(({ key }) => key));
   const changes = [];
   for (const alarm of evaluation.alarms) {
     const body = alarmBody(alarm);
     const existing = open.get(alarm.key);
-    if (existing === undefined) changes.push({ kind: "create", key: alarm.key, body });
-    else if (existing.body.trim() !== body.trim()) {
-      changes.push({ kind: "update", key: alarm.key, id: existing.id, body });
+    if (existing === undefined) {
+      changes.push({ kind: "create", key: alarm.key, body });
+      continue;
+    }
+    const updated = updatedBody(existing, body, writtenAt);
+    if (existing.body.trim() !== updated.trim()) {
+      changes.push({ kind: "update", key: alarm.key, id: existing.id, body: updated });
     }
   }
   for (const alarm of open.values()) {
@@ -157,8 +207,10 @@ const VERDICTS = {
   "too-few": "too few data for a verdict",
 };
 
-function rate({ events, opportunities, interval, verdict }) {
-  if (interval === null) return "no data yet";
+function rate({ events, opportunities, interval, verdict }, opportunity) {
+  if (interval === null) {
+    return events === 0 ? "no data yet" : `${String(events)} before the first ${opportunity}`;
+  }
   const range = `${interval.lower.toFixed(2)} to ${interval.upper.toFixed(2)}`;
   return `${String(events)} in ${String(opportunities)} (${(events / opportunities).toFixed(2)}, 95 %: ${range}), ${VERDICTS[verdict]}`;
 }
@@ -166,7 +218,7 @@ function rate({ events, opportunities, interval, verdict }) {
 function chartRows({ charts }) {
   return charts.map(
     ({ title, value, limit, phases, opportunity }) =>
-      `| ${title} | ${value.toFixed(1)} of ${String(limit)} | ${rate(phases.at(-1))} | ${opportunity} |`,
+      `| ${title} | ${value.toFixed(1)} of ${String(limit)} | ${rate(phases.at(-1), opportunity)} | ${opportunity} |`,
   );
 }
 
@@ -182,7 +234,7 @@ function phaseRows({ charts, gateChanges }) {
     const change = gateChanges.find(({ at }) => at === phase.at);
     const name =
       change === undefined ? "Start" : `#${String(change.pullRequest)}: ${change.change}`;
-    return `| ${phase.at.slice(0, 16)}Z | ${name} | ${charts.map((entry) => rate(entry.phases[index])).join(" | ")} |`;
+    return `| ${phase.at.slice(0, 16)}Z | ${name} | ${charts.map((entry) => rate(entry.phases[index], entry.opportunity)).join(" | ")} |`;
   });
 }
 
@@ -201,13 +253,13 @@ function openRows(open, comments, issue) {
  */
 export function boardBody(evaluation, open, { issue, comments = new Map() }) {
   return [
-    "The statistical process control of Keiko's delivery writes this page when the checks of a merge into `dev` have finished, and every six hours. How to read it: [`docs/qa/process-control.md`](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/process-control.md).",
+    "The statistical process control of Keiko's delivery writes this page when CodeQL, usually the last check of a merge into `dev`, has finished, after the nightly full control, and every six hours. How to read it: [`docs/qa/process-control.md`](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/process-control.md).",
     "",
     "## Open alarms",
     "",
     ...openRows(open, comments, issue),
     "",
-    `Last measured: ${evaluation.measuredAt.slice(0, 16)}Z, ${String(evaluation.pulls)} merged pull requests since ${evaluation.from.slice(0, 16)}Z. If this time is more than 36 hours old, the control itself has stopped.`,
+    `Last measured: ${evaluation.measuredAt.slice(0, 16)}Z, ${String(evaluation.pulls)} merged pull requests since ${evaluation.from.slice(0, 16)}Z. Reading took ${String(evaluation.requests)} of the 1,000 requests an hour that GitHub allows all workflows together. If this time is more than 36 hours old, the control itself has stopped.`,
     "",
     "## Quality",
     "",

@@ -99,10 +99,12 @@ function calm(count = 12, now = hour(count * 3 + 4)) {
 }
 
 function inWindow(url, runs) {
+  if (!url.searchParams.has("created")) return runs;
+  // GitHub's own times are whole seconds, and both ends belong to the range.
   const [from, to] = url.searchParams.get("created").split("..").map(Date.parse);
   return runs.filter((entry) => {
-    const created = Date.parse(entry.created_at);
-    return created >= from && created <= to + 999;
+    const created = Math.floor(Date.parse(entry.created_at) / 1000) * 1000;
+    return created >= from && created <= to;
   });
 }
 
@@ -114,6 +116,17 @@ function attempt(world, { id }, number, conclusion, jobs = defect) {
 }
 
 const jobList = ({ jobs, total = jobs.length }) => ({ total_count: total, jobs });
+
+/** GitHub's search counts merges the list of the window no longer holds. */
+function mergedCount(world, url) {
+  const query = url.searchParams.get("q");
+  expect(query).toContain("repo:o/r is:pr is:merged base:dev merged:");
+  const [from, to] = query.split("merged:").at(-1).split("..").map(Date.parse);
+  const inside = world.pulls.filter(({ merged_at: at }) => {
+    return Date.parse(at) >= from && Date.parse(at) <= to;
+  });
+  return { total_count: inside.length, incomplete_results: false };
+}
 
 /** Path pattern to answer, in the order they are tried. */
 const ROUTES = [
@@ -134,6 +147,11 @@ const ROUTES = [
   [/\/actions\/runs$/u, (world, url) => runList(inWindow(url, world.devRuns))],
   [/\/pulls\/comments$/u, (world) => world.reviewComments],
   [/\/pulls$/u, (world) => [...world.pulls].reverse()],
+  [
+    /\/collaborators\/([^/]+)\/permission$/u,
+    (_, __, [, login]) => ({ permission: login === "maintainer" ? "write" : "read" }),
+  ],
+  [/^\/search\/issues$/u, mergedCount],
   [/\/releases$/u, (world) => world.releases],
   [/\/issues\/\d+\/comments$/u, (world) => world.comments],
   [/\/issues$/u, (world) => world.findings],
@@ -157,9 +175,15 @@ function paged(url, body) {
 function writeTo(world, method, url, { body }) {
   world.writes.push(`${method} ${url.pathname}`);
   const comment = /\/issues\/comments\/(\d+)$/u.exec(url.pathname);
-  if (comment !== null) world.comments.find(({ id }) => id === +comment[1]).body = body;
-  else if (method === "POST") {
-    world.comments.push({ id: (ids += 1), user: { login: BOT }, created_at: world.now, body });
+  const at = world.wroteAt ?? world.now;
+  const dates = { created_at: at, updated_at: at };
+  if (comment !== null) {
+    Object.assign(
+      world.comments.find(({ id }) => id === +comment[1]),
+      { body, updated_at: at },
+    );
+  } else if (method === "POST") {
+    world.comments.push({ id: (ids += 1), user: { login: BOT }, ...dates, body });
     return { id: ids };
   } else world.issueBody = body;
   return { id: comment === null ? 0 : +comment[1] };
@@ -177,13 +201,14 @@ function github(world) {
   };
 }
 
-async function measure(world, argv = ["--publish"], chosen = plan) {
+async function measure(world, argv = ["--publish"], chosen = plan, env = {}) {
   const lines = [];
   const code = await main([...argv, "--json"], {
-    env: { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r", GITHUB_ACTIONS: "true" },
+    env: { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r", GITHUB_ACTIONS: "true", ...env },
     log: (line) => lines.push(line),
     fetch: github(world),
     now: new Date(world.now),
+    clock: () => new Date(world.wroteAt ?? world.now),
     plan: chosen,
   });
   const result = JSON.parse(lines[0]);
@@ -193,11 +218,10 @@ async function measure(world, argv = ["--publish"], chosen = plan) {
 
 const alarmComments = (world) => world.comments.filter(({ user }) => user.login === BOT);
 
-function answer(world, key, at, association = "OWNER") {
+function answer(world, key, at, login = "maintainer") {
   world.comments.push({
     id: (ids += 1),
-    user: { login: "someone" },
-    author_association: association,
+    user: { login },
     created_at: at,
     body: `Handled: ${key}\r\nCause: the selection skipped one workspace\r\nCountermeasure: it reads the graph now`,
   });
@@ -310,6 +334,28 @@ describe("where an escaped defect is counted", () => {
     ]);
     expect(result.keys).toEqual(["full-control"]);
     expect(result.code).toBe(3);
+  });
+
+  it("counts a control that turned red as the first one of the window", async () => {
+    const world = calm(3);
+    world.monitors.set(plan.fullControl, [
+      run({ event: "schedule", conclusion: "failure", created_at: hour(1), updated_at: hour(2) }),
+      run({ event: "schedule", created_at: hour(-22), updated_at: hour(-21) }),
+    ]);
+    expect(eventsOf(await measure(world, []))[0]).toEqual(["#1", 1]);
+  });
+
+  it("does not call the time since the last merge a merged pull request", async () => {
+    const world = calm(2);
+    world.findings = [{ number: 51, created_at: hour(9) }];
+    const phase = async (chosen) =>
+      (await measure(world, [], chosen)).chart("escaped-defects").phases.at(-1);
+    expect(await phase(plan)).toMatchObject({ events: 1, opportunities: 2 });
+    const [change] = plan.gateChanges;
+    const late = { ...plan, gateChanges: [{ ...change, at: hour(8) }] };
+    expect(await phase(late)).toMatchObject({ events: 1, opportunities: 0, verdict: "too-few" });
+    await measure(world, ["--publish"], late);
+    expect(world.issueBody).toContain("| 1 before the first merged pull request |");
   });
 
   it("takes the first full control ever as the baseline, but still calls it red", async () => {
@@ -488,6 +534,144 @@ describe("red and unstable runs", () => {
     });
   });
 
+  describe("a red run that is started again by hand", () => {
+    const states = [
+      ["is still running", { status: "in_progress", conclusion: null }],
+      ["was cancelled", { conclusion: "cancelled" }],
+    ];
+    const events = (result, id) => result.chart(id).points.flatMap((point) => point.events);
+
+    it.each(states)("stays red while the new attempt %s", async (_, state) => {
+      const world = calm();
+      const again = { ...state, run_attempt: 3 };
+      const request = run(again);
+      const push = run({ ...again, event: "push", head_sha: "merge-1" });
+      const night = run({ ...again, event: "schedule", created_at: world.now });
+      world.pullRuns.push(request);
+      world.devRuns = [push];
+      world.monitors.get(plan.fullControl)[0].created_at = hour(20);
+      world.monitors.get(plan.fullControl).push(night);
+      for (const entry of [request, push, night]) {
+        attempt(world, entry, 1, "failure");
+        attempt(world, entry, 2, "cancelled");
+      }
+      const result = await measure(world, []);
+      expect(events(result, "red-pull-request-runs")).toEqual([`red run ${String(request.id)}`]);
+      expect(events(result, "escaped-defects")).toContain("dev red at merge-1");
+      expect(result).toMatchObject({ code: 3, keys: ["full-control"] });
+    });
+
+    it.each(states)("keeps a green night fresh while its new attempt %s", async (_, state) => {
+      const world = calm();
+      const night = run({ ...state, event: "schedule", run_attempt: 2, created_at: world.now });
+      world.monitors.set("test-stability.yml", [night]);
+      attempt(world, night, 1, "success");
+      expect((await measure(world, [])).keys).toEqual([]);
+    });
+
+    it("takes the newest attempt that judged, not any red one before it", async () => {
+      const world = calm(2);
+      const push = run({
+        event: "push",
+        conclusion: "failure",
+        run_attempt: 3,
+        head_sha: "merge-1",
+      });
+      world.devRuns = [push];
+      attempt(world, push, 1, "failure");
+      attempt(world, push, 2, "success");
+      attempt(world, push, 3, "failure", shortage.jobs);
+      const result = await measure(world, []);
+      expect(events(result, "escaped-defects")).toEqual([]);
+      expect(events(result, "unstable-tests")).toEqual([`recovered run ${String(push.id)}`]);
+    });
+
+    it("has no verdict before its first attempt ends", async () => {
+      const world = calm(2);
+      world.pullRuns = [run({ status: "in_progress", conclusion: null })];
+      expect((await measure(world, [])).chart("red-pull-request-runs").points).toEqual([]);
+    });
+
+    it("is unstable when a cancelled attempt came first and a red one second", async () => {
+      const world = calm(2);
+      const recovered = run({ run_attempt: 3 });
+      world.pullRuns = [recovered];
+      attempt(world, recovered, 1, "cancelled");
+      attempt(world, recovered, 2, "failure");
+      const result = await measure(world, []);
+      expect(events(result, "unstable-tests")).toEqual([`recovered run ${String(recovered.id)}`]);
+    });
+  });
+
+  it("knows two forks with the same branch name and one branch used twice apart", async () => {
+    const world = calm(2);
+    const owned = (login) => ({ head_repository: { owner: { login } } });
+    const fork = (number, login) => ({
+      ref: "fix",
+      sha: `head-${String(number)}`,
+      user: { login },
+    });
+    world.pulls = [
+      pull(1, 4, { head: fork(1, "ada") }),
+      pull(2, 5, { head: fork(2, "bob") }),
+      pull(3, 9, { head: fork(3, "ada") }),
+    ];
+    const red = { conclusion: "failure", head_branch: "fix", pull_requests: [] };
+    world.pullRuns = [
+      run({ ...red, ...owned("bob"), created_at: hour(3) }),
+      run({ ...red, ...owned("ada"), created_at: hour(3) }),
+      run({ ...red, ...owned("ada"), created_at: hour(8) }),
+      // A deleted fork: only the pull request still says whose branch it was.
+      run({ ...red, head_repository: null, created_at: hour(6.5) }),
+    ];
+    const result = await measure(world, []);
+    const labels = result.chart("red-pull-request-runs").points.map(({ label }) => label);
+    expect(labels.sort()).toEqual(["#1", "#2", "#3", "#3"]);
+  });
+
+  it("loses no run between two of the windows it asks for", async () => {
+    const world = calm(2, hour(24 * 7));
+    // The start of a phase may carry a fraction of a second; GitHub's times never do.
+    const chosen = { ...plan, start: "2027-01-04T00:00:00.500Z" };
+    world.pullRuns = [1, 24 * 3, 24 * 3 + 1 / 3600, 24 * 6].map((at) =>
+      run({ created_at: hour(at) }),
+    );
+    const result = await measure(world, [], chosen);
+    expect(result.chart("red-pull-request-runs").points).toHaveLength(4);
+  });
+
+  it("never asks GitHub for more than sixteen answers at once", async () => {
+    const world = calm(2);
+    world.pullRuns = Array.from({ length: 150 }, () => run({ run_attempt: 2 }));
+    for (const entry of world.pullRuns) attempt(world, entry, 1, "failure");
+    let [active, most, sent] = [0, 0, 0];
+    const answers = github(world);
+    const counting = async (...request) => {
+      [active, sent] = [active + 1, sent + 1];
+      most = Math.max(most, active);
+      await Promise.resolve();
+      try {
+        return await answers(...request);
+      } finally {
+        active -= 1;
+      }
+    };
+    const lines = [];
+    await main(["--json"], {
+      env: { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" },
+      log: (line) => lines.push(line),
+      fetch: counting,
+      now: new Date(world.now),
+      plan,
+    });
+    const result = JSON.parse(lines[0]);
+    expect(most).toBe(16);
+    expect(result.requests).toBe(sent);
+    expect(
+      result.charts.at(-1).points.filter(({ events: list }) => list.length === 1),
+    ).toHaveLength(150);
+  });
+
   it("reads every page of a busy window", async () => {
     const world = calm(2);
     world.pullRuns = Array.from({ length: 230 }, () => run({ conclusion: "failure" }));
@@ -539,11 +723,10 @@ describe("a rise in escaped defects", () => {
     const world = worsening(12);
     await measure(world);
     world.now = hour(42);
-    answer(world, "escaped-defects", hour(41), "NONE");
+    answer(world, "escaped-defects", hour(41), "stranger");
     world.comments.push({
       id: (ids += 1),
-      user: { login: "someone" },
-      author_association: "OWNER",
+      user: { login: "maintainer" },
       created_at: hour(41),
       body: "Handled: escaped-defects\nCause: x\nCountermeasure:",
     });
@@ -552,8 +735,7 @@ describe("a rise in escaped defects", () => {
     for (const body of [/```text\n([^`]+)```/u.exec(alarm.body)[1], alarm.body]) {
       world.comments.push({
         id: (ids += 1),
-        user: { login: "someone" },
-        author_association: "OWNER",
+        user: { login: "maintainer" },
         created_at: hour(41),
         body,
       });
@@ -647,7 +829,186 @@ describe("the answer to an alarm", () => {
   });
 });
 
+describe("an alarm that changes while it is answered", () => {
+  function broken(count) {
+    const world = calm(count);
+    world.devRuns = world.pulls
+      .slice(4)
+      .map(({ merge_commit_sha: sha }) =>
+        run({ event: "push", conclusion: "failure", head_sha: sha }),
+      );
+    return world;
+  }
+
+  const seconds = (at, count) => new Date(Date.parse(at) + count * 1000).toISOString();
+
+  it("is not closed by an answer to its shorter list", async () => {
+    const world = broken(12);
+    await measure(world);
+    const grown = { ...broken(14), comments: world.comments };
+    // Written while a measurement was running: its author saw twelve merges, not fourteen.
+    const written = seconds(grown.now, 30);
+    grown.wroteAt = seconds(grown.now, 20);
+    await measure(grown);
+    expect(alarmComments(grown)[0].body).toContain("- #14: ");
+    answer(grown, "escaped-defects", written);
+    grown.now = hour(60);
+    expect(await measure(grown)).toMatchObject({ code: 3, open: ["escaped-defects"] });
+    answer(grown, "escaped-defects", grown.now);
+    expect(await measure(grown)).toMatchObject({ code: 0, open: [] });
+  });
+
+  it("stays answered when only its wording changed meanwhile, or somebody edits it later", async () => {
+    const world = broken(12);
+    await measure(world);
+    const [alarm] = alarmComments(world);
+    // One more merge, a clean one: the account in the text falls, the list stays.
+    const calmer = { ...broken(13), comments: world.comments };
+    calmer.devRuns.pop();
+    const before = alarm.body;
+    await measure(calmer);
+    expect(alarm.body).not.toBe(before);
+    answer(calmer, "escaped-defects", seconds(world.now, 1));
+    expect(await measure(calmer)).toMatchObject({ code: 0, open: [] });
+    Object.assign(alarm, { body: `${alarm.body}\nA note.`, updated_at: hour(90) });
+    expect(await measure(calmer)).toMatchObject({ code: 0, open: [] });
+  });
+
+  it("keeps the time its list grew through every later change of its wording", async () => {
+    const world = broken(12);
+    await measure(world);
+    const grown = { ...broken(14), comments: world.comments };
+    await measure(grown);
+    const calmer = { ...broken(15), comments: world.comments };
+    calmer.devRuns.pop();
+    await measure(calmer);
+    answer(calmer, "escaped-defects", seconds(world.now, 1));
+    expect(await measure(calmer)).toMatchObject({ code: 3, open: ["escaped-defects"] });
+  });
+
+  it("needs a new answer for five other slow pull requests", async () => {
+    const slow = (count) => {
+      const world = calm(count);
+      world.pulls = world.pulls.map((entry) => ({ ...entry, created_at: hour(-90) }));
+      return world;
+    };
+    const world = slow(5);
+    await measure(world);
+    const next = { ...slow(10), comments: world.comments, now: hour(60) };
+    await measure(next);
+    expect(alarmComments(next)[0].body).toContain("Pull requests: #6, #7, #8, #9, #10");
+    // After the newest merge, but before the alarm named these five.
+    answer(next, "flow-lead-hours", hour(50));
+    expect((await measure(next)).open).toEqual(["flow-lead-hours"]);
+    answer(next, "flow-lead-hours", hour(61));
+    expect((await measure(next)).open).toEqual([]);
+  });
+
+  it("does not cover five slow pull requests that its alarm never listed", async () => {
+    const slow = (count) => {
+      const world = calm(count);
+      world.pulls = world.pulls.map((entry) => ({ ...entry, created_at: hour(-90) }));
+      return world;
+    };
+    const world = slow(5);
+    await measure(world);
+    // Five more were merged and nobody has measured since; the answer speaks of the first five.
+    const next = { ...slow(10), comments: world.comments, now: hour(60) };
+    answer(next, "flow-lead-hours", hour(50));
+    expect((await measure(next)).open).toEqual(["flow-lead-hours"]);
+    expect(alarmComments(next)).toHaveLength(2);
+    expect(alarmComments(next)[1].body).toContain("Pull requests: #6, #7, #8, #9, #10");
+  });
+
+  it("asks nobody's rights for the comment of a bot", async () => {
+    const world = calm();
+    answer(world, "escaped-defects", hour(1), "reviewer[bot]");
+    world.comments[0].user.type = "Bot";
+    const answers = github(world);
+    const asked = [];
+    const watching = (address, init) => {
+      asked.push(new URL(address).pathname);
+      return answers(address, init);
+    };
+    const env = { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" };
+    await main([], { env, log: () => undefined, fetch: watching, now: new Date(world.now), plan });
+    expect(asked.filter((path) => path.includes("collaborators"))).toEqual([]);
+  });
+
+  it("is read after the process, so an answer that just arrived counts", async () => {
+    const world = broken(12);
+    await measure(world);
+    const answers = github(world);
+    let answered = false;
+    const during = async (address, init) => {
+      if (!answered && new URL(address).pathname.endsWith("/releases")) {
+        answered = true;
+        answer(world, "escaped-defects", world.now);
+      }
+      if (new URL(address).pathname.endsWith("/comments") && !address.includes("/pulls/")) {
+        expect(answered).toBe(true);
+      }
+      return answers(address, init);
+    };
+    const code = await main(["--publish"], {
+      env: { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r", GITHUB_ACTIONS: "true" },
+      log: () => undefined,
+      fetch: during,
+      now: new Date(world.now),
+      plan,
+    });
+    expect(code).toBe(0);
+  });
+
+  it("says when its list was cut, and the rest comes back after the answer", async () => {
+    const world = calm(2);
+    world.pullRuns = Array.from({ length: 340 }, (_, index) =>
+      run({ conclusion: "failure", created_at: hour(1 + index / 1000) }),
+    );
+    await measure(world);
+    const [alarm] = alarmComments(world);
+    expect(alarm.body.match(/^- run /gmu)).toHaveLength(300);
+    expect(alarm.body).toContain("- Not listed, because a comment has no room for them: 40 older");
+    answer(world, "red-pull-request-runs", world.now);
+    await measure(world);
+    expect(alarmComments(world)).toHaveLength(2);
+    expect(alarmComments(world)[1].body.match(/^- run /gmu)).toHaveLength(40);
+    expect(alarmComments(world)[1].body).not.toContain("Not listed");
+  });
+});
+
 describe("scheduled quality runs", () => {
+  it("does not take a run by hand that skipped the watched work for a fresh one", async () => {
+    const world = calm();
+    const byHand = run({ event: "workflow_dispatch", created_at: world.now });
+    world.monitors.set("e2e-extended.yml", [
+      byHand,
+      run({ event: "schedule", created_at: hour(-20) }),
+    ]);
+    const job = (name, conclusion) => ({ id: 1, name, conclusion, steps: [] });
+    const real = job("code-task-real-binary / Milestone 1", "success");
+    attempt(world, byHand, 1, "success", [
+      real,
+      job("extended e2e (${{ matrix.suite }})", "skipped"),
+    ]);
+    expect((await measure(world, [])).keys).toEqual(["missing-e2e-extended"]);
+    attempt(world, byHand, 1, "success", [job("extended e2e (test:e2e:editor)", "success")]);
+    expect((await measure(world, [])).keys).toEqual([]);
+  });
+
+  it("names a job of its workflow wherever a run by hand can do something else", () => {
+    for (const { workflow, job } of committed.monitors) {
+      const { on, jobs } = parse(readText(`.github/workflows/${workflow}`));
+      const choices = Object.keys(on.workflow_dispatch?.inputs ?? {});
+      expect(job === undefined, workflow).toBe(choices.length === 0);
+      if (job === undefined) continue;
+      expect(
+        Object.values(jobs).some(({ name }) => name?.startsWith(job)),
+        workflow,
+      ).toBe(true);
+    }
+  });
+
   it("counts a cancelled run as missing and closes the alarm with the next finished one", async () => {
     const world = calm();
     world.monitors.set(plan.fullControl, [run({ event: "schedule", conclusion: "cancelled" })]);
@@ -713,6 +1074,98 @@ describe("flow of the pull requests", () => {
     expect(threads.points[0].mean).toBe(0.2);
     answer(world, "flow-lead-hours", world.now);
     expect((await measure(world)).open).toEqual([]);
+  });
+});
+
+describe("the flow charts after sixty days", () => {
+  const day = 24;
+  /** Four merges a day; `slow` ones were open for ten days. */
+  function year(days, slow = () => false) {
+    const world = calm(2, hour(days * day));
+    world.pulls = Array.from({ length: days * 4 }, (_, index) => {
+      const at = 1 + index * 6;
+      return pull(index + 1, at, slow(index) ? { created_at: hour(at - 10 * day) } : {});
+    });
+    world.pullRuns = [];
+    for (const runs of world.monitors.values()) runs[0].created_at = world.now;
+    return world;
+  }
+  const lead = ({ flow }) => flow.find(({ id }) => id === "lead-hours");
+  const settled = { ...plan, flowLimitsSettled: true };
+
+  it("keeps every group of five while the window moves on without a merge", async () => {
+    const world = year(61, (index) => index >= 235 && index < 240);
+    const before = lead(await measure(world, [], settled));
+    // Six hours later one more old merge has left the window.
+    for (const later of [6, 12, 18, 24]) {
+      world.now = hour(61 * day + later);
+      const after = lead(await measure(world, [], settled));
+      expect(after.pulls).toEqual(before.pulls);
+      expect(after.limits).toEqual(before.limits);
+      expect(after.signals).toEqual(before.signals);
+      expect(after.points.at(-1)).toEqual(before.points.at(-1));
+    }
+    expect(before.pulls).toEqual(["#236", "#237", "#238", "#239", "#240"]);
+    expect(before.signals).toEqual(["above the action limit"]);
+  });
+
+  it("asks for its own limits in the plan before they leave the window, and then uses the plan", async () => {
+    const early = await measure(year(45), []);
+    expect(early.keys).not.toContain("flow-limits");
+    const world = year(47);
+    const due = await measure(world);
+    const { limits } = lead(due);
+    expect(limits.action).toBeLessThan(plan.flow["lead-hours"].action);
+    expect(due.keys).toContain("flow-limits");
+    const [alarm] = alarmComments(world);
+    expect(alarm.body).toContain(
+      `- lead-hours: centre ${limits.centre.toFixed(2)}, warning ${limits.warning.toFixed(2)}, action ${limits.action.toFixed(2)}`,
+    );
+    const { centre, warning, action } = plan.flow["lead-hours"];
+    expect(lead(await measure(year(47), [], settled)).limits).toEqual({ centre, warning, action });
+    // The alarm ends with the plan, not with an answer.
+    answer(world, "flow-limits", world.now);
+    expect((await measure(world)).open).toContain("flow-limits");
+    expect((await measure(world, ["--publish"], settled)).open).not.toContain("flow-limits");
+
+    const late = await measure(year(62), []);
+    expect(lead(late).limits).toEqual({ centre, warning, action });
+    expect(late.alarms.find(({ key }) => key === "flow-limits").evidence).toEqual([
+      expect.stringContaining("have left the window"),
+    ]);
+  });
+
+  it("asks for them as soon as the fiftieth mean has settled them", async () => {
+    const busy = (count) => {
+      const world = calm(count);
+      for (const runs of world.monitors.values()) runs[0].created_at = world.now;
+      return world;
+    };
+    expect((await measure(busy(249), [])).keys).not.toContain("flow-limits");
+    expect((await measure(busy(250), [])).keys).toContain("flow-limits");
+  });
+
+  it("does not count a merge at the start of the phase, as the window does not either", async () => {
+    const world = year(61, (index) => index >= 235 && index < 240);
+    const groups = lead(await measure(world, [], settled)).pulls;
+    world.pulls.unshift(pull(9999, 0, { merged_at: plan.start }));
+    expect(lead(await measure(world, [], settled)).pulls).toEqual(groups);
+  });
+
+  it("fails when GitHub counts the older merges incompletely", async () => {
+    const world = year(61);
+    const answers = github(world);
+    const broken = async (address, init) =>
+      address.includes("/search/")
+        ? {
+            ok: true,
+            status: 200,
+            json: async () => ({ total_count: 3, incomplete_results: true }),
+          }
+        : answers(address, init);
+    const env = { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" };
+    const deps = { env, fetch: broken, now: new Date(world.now), plan, error: () => undefined };
+    expect(await cli([], deps)).toBe(2);
   });
 });
 
@@ -852,11 +1305,10 @@ describe("the notice board", () => {
     const forged = {
       id: 1,
       user: { login: "stranger" },
-      author_association: "NONE",
       created_at: hour(1),
       body: "<!-- process-control-alarm:escaped-defects -->",
     };
-    expect(readBoard([forged])).toEqual([]);
+    expect(readBoard([forged], new Set(["maintainer"]))).toEqual([]);
   });
 
   it("answers only the alarm it names, and only after it was raised", () => {
@@ -866,11 +1318,12 @@ describe("the notice board", () => {
       id: (ids += 1),
       user: { login: BOT },
       created_at: hour(2),
+      updated_at: hour(2),
       body: `<!-- process-control-alarm:${key} -->\n### Alarm`,
     });
     world.comments.push(alarm("escaped-defects"), alarm("unstable-tests"));
-    answer(world, "unstable-tests", hour(3), "MEMBER");
-    const board = readBoard(world.comments);
+    answer(world, "unstable-tests", hour(3));
+    const board = readBoard(world.comments, new Set(["maintainer"]));
     expect(board.filter(isOpen).map(({ key }) => key)).toEqual(["escaped-defects"]);
     expect(answeredAlarms(board)).toEqual(
       new Map([["unstable-tests", [{ at: hour(3), events: [] }]]]),
@@ -886,7 +1339,7 @@ describe("the notice board", () => {
       body: "<!-- process-control-alarm:measurement -->\n### Alarm",
     });
     answer(world, "measurement", hour(3));
-    expect(readBoard(world.comments).filter(isOpen)).toHaveLength(1);
+    expect(readBoard(world.comments, new Set(["maintainer"])).filter(isOpen)).toHaveLength(1);
   });
 });
 
@@ -963,6 +1416,8 @@ describe("the committed plan", () => {
     ["a missing chart", { characteristics: committed.characteristics.slice(1) }],
     ["a missing flow chart", { flow: {} }],
     ["an unmonitored full control", { fullControl: "other.yml" }],
+    ["a monitor with an empty job", { monitors: [{ ...committed.monitors[0], job: " " }] }],
+    ["no word on the flow limits", { flowLimitsSettled: undefined }],
     ["a monitor without a limit", { monitors: [{ workflow: "a.yml", maxHours: 0 }] }],
     ["a gate change without the way back", { gateChanges: [{ at: hour(1), change: "x" }] }],
     ["a gate change without a time", { gateChanges: [{ change: "x", switchBack: "y" }] }],
@@ -991,6 +1446,7 @@ describe("the committed plan", () => {
         id: (ids += 1),
         user: { login: BOT },
         created_at: hour(-9),
+        updated_at: hour(-9),
         body: "<!-- process-control-alarm:escaped-defects -->\n",
       },
     ];
@@ -1008,7 +1464,7 @@ describe("the workflow", () => {
   it("runs when the checks of a merge have finished, on a clock and by hand", () => {
     const { workflows, types, branches } = source.on.workflow_run;
     expect({ types, branches }).toEqual({ types: ["completed"], branches: ["dev"] });
-    const names = ["ci", "codeql", "portable-assets", "nightly-test-control"].map(
+    const names = ["codeql", "nightly-test-control"].map(
       (file) => parse(readText(`.github/workflows/${file}.yml`)).name,
     );
     expect(workflows).toEqual(names);
@@ -1030,7 +1486,7 @@ describe("the workflow", () => {
   });
 
   /** Runs a step's own shell with stub `node` and `gh`, so the YAML itself is what is proven. */
-  function shell(name, { nodeExit = 0, board = "[]", args = [] }) {
+  function shell(name, { nodeExit = 0, board = "[]", page = "", args = [] }) {
     const directory = mkdtempSync(join(tmpdir(), "keiko-process-control-"));
     try {
       const bin = join(directory, "bin");
@@ -1041,7 +1497,10 @@ describe("the workflow", () => {
         chmodSync(join(bin, tool), 0o755);
       };
       stub("node", `echo "node $*" >> "${calls}"; exit ${String(nodeExit)}`);
-      stub("gh", `case "$*" in *POST*) echo "$*" >> "${calls}";; *) printf '%s' '${board}';; esac`);
+      stub(
+        "gh",
+        `case "$*" in *POST*|*PATCH*) echo "$*" >> "${calls}";; *comments*) printf '%s' '${board}';; *) printf '%s' '${page}';; esac`,
+      );
       const output = join(directory, "output");
       const result = spawnSync("bash", [...args, "-c", step(name).run], {
         cwd: root,
@@ -1051,6 +1510,7 @@ describe("the workflow", () => {
           GITHUB_OUTPUT: output,
           GITHUB_REPOSITORY: "o/r",
           RUN_URL: "https://example.invalid/runs/1",
+          issue: step(name).env.issue,
         },
       });
       const text = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
@@ -1078,13 +1538,45 @@ describe("the workflow", () => {
       const raised = shell(name, {});
       expect(raised.status).toBe(0);
       expect(raised.calls).toContain(`issues/${String(committed.noticeBoardIssue)}/comments`);
-      const body = raised.calls.slice(raised.calls.indexOf("body=") + 5);
+      const [body, page] = raised.calls.split(" -f body=").slice(1);
       const comment = (text) => ({ id: 1, user: { login: BOT }, created_at: hour(1), body: text });
-      expect(readBoard([comment(body)])).toMatchObject([{ key: "measurement", resolved: false }]);
+      expect(readBoard([comment(body)], new Set())).toMatchObject([
+        { key: "measurement", resolved: false },
+      ]);
+      expect(page).toContain("**The newest measurement failed.** Everything below is older.");
       const board = JSON.stringify([comment("<!-- process-control-alarm:measurement -->")]);
-      expect(shell(name, { board }).calls).toBe("");
+      const [note] = page.split("https:");
+      const older = `${note}https://example.invalid/runs/0`;
+      for (const [old, rest] of [
+        [`${older}\n\n## Open alarms\n\nNone.`, "\n\n## Open alarms\n\nNone."],
+        // Edited by hand on the web page; and a page that was empty before the first failure.
+        [`${older}\r\n\r\n## Open alarms\r\n\r\nNone.`, "\n\n## Open alarms\n\nNone."],
+        [older, ""],
+      ]) {
+        const { calls: again } = shell(name, { board, page: old });
+        expect(again).not.toContain("-X POST");
+        expect(again).toContain(`-f body=${note}https://example.invalid/runs/1${rest} --silent`);
+        expect(again).not.toMatch(/runs\/0|\n{3}/u);
+      }
     },
   );
+
+  it.skipIf(process.platform === "win32")(
+    "says on the page that the newest measurement failed, above the old state",
+    () => {
+      const page = "## Open alarms\n\nNone.";
+      const { calls } = shell("Raise an alarm when nothing was measured", { page });
+      const patched = calls.slice(calls.indexOf("-X PATCH"));
+      expect(patched).toContain(`repos/o/r/issues/${String(committed.noticeBoardIssue)} `);
+      expect(patched).toMatch(/newest measurement failed[^#]+runs\/1\n\n## Open alarms/u);
+    },
+  );
+
+  it("can raise that alarm without a checkout", () => {
+    const { run: script, env } = step("Raise an alarm when nothing was measured");
+    expect(env.issue).toBe(String(committed.noticeBoardIssue));
+    expect(script).not.toMatch(/docs\/|scripts\//u);
+  });
 
   it("closes a measurement alarm with the next successful measurement", async () => {
     const world = calm();

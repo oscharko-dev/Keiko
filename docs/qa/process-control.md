@@ -5,13 +5,13 @@ move from GitHub to a developer machine. Every such change can let more defects 
 anything turning red. This control answers one question at every merge: **do more defects escape
 than before?** It is part of [#4858](https://github.com/oscharko-dev/Keiko/issues/4858).
 
-| Part                                                                         | Role                                                                                      |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [`process-control.yml`](../../.github/workflows/process-control.yml)         | Measures when the checks of a merge into `dev` have finished, every six hours and by hand |
-| [`report-process-control.mjs`](../../scripts/report-process-control.mjs)     | The measurement; reads GitHub metadata only                                               |
-| [`process-control.json`](instruments/process-control.json)                   | The plan: accepted rates, limits, gate changes, monitored runs                            |
-| [Issue #4951](https://github.com/oscharko-dev/Keiko/issues/4951)             | The notice board: the current state in its text, one comment per alarm                    |
-| [Measurement system analysis](instruments/msa/2026-12-22-process-control.md) | What the charts can and cannot see                                                        |
+| Part                                                                         | Role                                                                                     |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [`process-control.yml`](../../.github/workflows/process-control.yml)         | Measures after CodeQL and the nightly full control on `dev`, every six hours and by hand |
+| [`report-process-control.mjs`](../../scripts/report-process-control.mjs)     | The measurement; reads GitHub metadata only                                              |
+| [`process-control.json`](instruments/process-control.json)                   | The plan: accepted rates, limits, gate changes, monitored runs                           |
+| [Issue #4951](https://github.com/oscharko-dev/Keiko/issues/4951)             | The notice board: the current state in its text, one comment per alarm                   |
+| [Measurement system analysis](instruments/msa/2026-12-22-process-control.md) | What the charts can and cannot see                                                       |
 
 ```bash
 GH_TOKEN=… node scripts/report-process-control.mjs          # print the board, change nothing
@@ -42,12 +42,15 @@ node scripts/instrument-msa.mjs process-control             # reproduce the dete
 although nothing was judged, and [ADR-0161](../adr/ADR-0161-bounded-re-run-for-infrastructure-signature-failures.md)
 starts it again. The control applies that same rule to every attempt: such a red is neither an escaped
 defect nor an unstable test, and a full control that got no runner counts as missing. A run that was
-started again is still one run, so a restart never adds a second red, and a real red stays one when
-its restart gets no runner. Whatever the rule does not recognise stays red. One gap remains: a pull-request run without a runner that was never started again
+started again is still one run, so a restart never adds a second red. The newest attempt that judged
+the commit gives the verdict: a real red stays one while its new attempt is running, when that attempt
+is cancelled, and when it gets no runner. Whatever the rule does not recognise stays red. One gap remains: a pull-request run without a runner that was never started again
 counts as red, because asking about every red run would spend most of the hourly request limit.
 
 Four **flow** charts (hours to merge, CI runs, review findings, attempts on the merged head) use
-means of five pull requests with X̄-R limits. They alarm, but never stop anything.
+means of five pull requests with X̄-R limits. They alarm, but never stop anything. The groups of five
+are counted from the start of the phase, so they stay the same when older merges leave the window of
+sixty days. A chart skips a group with a missing reading, and its rules look at the groups that it judged.
 
 Not measured, on purpose: findings of the local review before a push leave no trace on GitHub, and
 automated review comments cover only part of the pull requests and grow with their size. A chart of
@@ -100,9 +103,12 @@ account that already stands higher stays where it is: a change cannot hide what 
 it. The board shows the rates before and after side by side.
 
 Accepted rates and limits only tighten. A test pins them, together with the start, the watched runs
-and what stops proof reuse; relaxing one is an owner decision. The flow limits also follow the last
-sixty days from the twentieth mean on, but never above the plan. Once they have settled lower, write
-the lower limit into the plan.
+and what stops proof reuse; relaxing one is an owner decision. The flow limits also follow their own
+means from the twentieth to the fiftieth, but never above the plan and never closer to the centre than
+one step of one pull request in a group, warning limit included. That works only while the window still reaches back to the
+start of the phase. When the fiftieth mean is reached, and at the latest two weeks before the window
+moves on, the alarm `flow-limits` lists the values: write the lower ones into the plan and set
+`flowLimitsSettled` to `true`. From then on the plan alone judges.
 
 ## When it alarms
 
@@ -122,9 +128,10 @@ Cause: the selection skipped the workspaces that import the changed package
 Countermeasure: the selection reads the import graph, #1234
 ```
 
-An alarm that is still open is updated in place, never posted twice. The answer closes exactly the
-defects that the alarm lists. Whatever it did not list stays counted, also a result that arrives
-late, and the account continues at half its limit or higher, so a countermeasure that does not work
+Only people who may write to the repository can answer. An alarm that is still open is updated in
+place, never posted twice. The answer closes exactly the defects that the alarm lists. If the list grew
+after the answer was written, the answer closes nothing and the alarm stays open: read the longer list
+and post a new answer. A list longer than 300 entries says how many are missing. Whatever an answer did not cover stays counted, also a result that arrives late, and the account continues at half its limit or higher, so a countermeasure that does not work
 alarms again soon. Alarms about a missing run, a red full control or a failed measurement close by
 themselves when the condition ends.
 
@@ -133,11 +140,21 @@ themselves when the condition ends.
 A control that stops working must not look like a calm process:
 
 - **A scheduled quality run is missing.** Daily runs are overdue after 36 hours, weekly ones after 8
-  days, counted from their start. A cancelled run counts as missing, and re-running an old night
-  does not make it fresh. For `codeql.yml` a run after a merge is as good as the weekly one.
+  days, counted from their start. The longest distance between two starts of a daily run from
+  2026-10-22 to 2026-12-22 was 32.4 hours, so the usual delay raises no alarm. A cancelled run counts as
+  missing, and re-running an old night does not make it fresh. A run by hand counts only if it did the
+  watched work: `e2e-extended.yml` can also be started for another proof alone. For `codeql.yml` a run
+  after a merge is as good as the weekly one.
 - **The measurement fails.** Exit 0 means no stopping alarm, exit 3 a stopping alarm, anything else
   not measured. A program that crashes ends with 1, so that is never a verdict. A separate shell
-  step posts the alarm, because the program itself may be broken.
+  step posts the alarm and says on the board that everything below is older, because the program itself
+  or the checkout may be broken.
+- **GitHub refuses the requests.** All workflows of the repository share 1,000 requests an hour. One
+  measurement takes about 50 at the start of a phase, 230 for 20 days, 450 for 45 and 570 for the full
+  window of sixty. The board shows the number of the last one. A merge therefore starts only one
+  measurement. Two merges within the same hour can still exceed the limit once the window is full. That
+  run ends red, so it permits nothing; if GitHub refuses the alarm as well, the board is simply not
+  updated. The next measurement judges both merges.
 - **The workflow does not run at all.** The board says when it was last measured, and a local proof
   may count only after a recent success (below).
 
@@ -148,7 +165,9 @@ a proof from a developer machine counts only while the newest finished `process-
 `dev` ended `success` and is at most 36 hours old, and its verifier reads that rule from the base
 revision, not from the pull request. An open stopping alarm, a failed measurement and a silent
 control then all lead to the same safe state: every check runs on GitHub. After a merge the previous
-verdict stands until the checks of that merge have finished, usually within 40 minutes.
+verdict stands until CodeQL has finished, usually within 40 minutes. It was the last check of 15 of the
+20 merges before 2026-12-22. A check that ends later is judged by the next measurement, at the latest
+after the next six-hourly one.
 
 While local proofs are only compared with GitHub and replace nothing yet, `--proofs <file.jsonl>`
 adds those comparisons to a run by hand: one local green that GitHub calls red ends it with exit 3.

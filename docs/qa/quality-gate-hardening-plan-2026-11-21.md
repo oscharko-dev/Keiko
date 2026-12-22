@@ -236,15 +236,15 @@ additional SonarCloud project, paid runner or required context is introduced.
   failed verdict median 67 / p90 596 min. Every count matches the hand measurement within the few
   runs the window moved. The successful verdict measured 82 / 180 min, not 71 / 116: the hand value
   came from a smaller sample, and the scripted value replaces it as the reference.
-- Since 2026-12-22 the failed share is judged by [`process-control.md`](process-control.md) after every
-  run, with the same accepted 0.53. As a weekly ceiling that average was crossed by chance every second
-  week. The report still shows the share; the ceiling on the verdict time stays here.
-- Ceilings, at that scripted baseline: failed share of decided runs ≤ 0.53, successful verdict
-  median ≤ 85 min. Heads run more than once carry no ceiling, because an ADR-0178 D6 edit run on
+- Ceiling, at that scripted baseline: successful verdict median ≤ 85 min. Until 2026-12-22 the failed
+  share of decided runs was a second one, at ≤ 0.53. As a weekly ceiling that average was crossed by
+  chance every second week. [`process-control.md`](process-control.md) now judges the share, with the
+  same accepted 0.53, after every merge and every six hours. This report still
+  counts the failed runs. Heads run more than once carry no ceiling, because an ADR-0178 D6 edit run on
   the same head was intended and run metadata cannot tell it from a second matrix (since #4931 an
   edit starts none). The seven days
-  before this change measured 84 of 149 decided runs failed, which crosses the first ceiling: the
-  report is red on the state this plan exists to fix **(M)**.
+  before this change measured 84 of 149 decided runs failed, which crossed the ceiling of that time: the
+  report was red on the state this plan exists to fix **(M)**.
 
 ## 4. Proof per package
 

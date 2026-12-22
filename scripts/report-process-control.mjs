@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 
 import { isMainModule } from "./lib/is-main-module.mjs";
 import {
+  answerAuthors,
   answeredAlarms,
   boardBody,
   boardChanges,
@@ -26,13 +27,22 @@ import {
   openKeys,
   readBoard,
 } from "./lib/process-control-board.mjs";
-import { evaluate, PLAN_PATH, validatePlan, windowStart } from "./lib/process-control-plan.mjs";
+import {
+  CONTROL_KEY,
+  DISAGREEMENT_KEY,
+  evaluate,
+  MEASUREMENT_KEY,
+  PLAN_PATH,
+  validatePlan,
+  windowStart,
+} from "./lib/process-control-plan.mjs";
 import { githubReader, readProcess } from "./lib/process-control-sources.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOCAL = new Set(["success", "failure", "partial", "not-run"]);
 const GITHUB = new Set(["success", "failure", "not-run"]);
 const ALARM_EXIT = 3;
+const WRITERS = new Set(["admin", "write"]);
 
 /** The comparisons of the local CI, one JSON line each; the last line per tree and job counts. */
 export function parseProofs(text) {
@@ -97,14 +107,26 @@ function connection(env) {
   return { token, repo: env.GITHUB_REPOSITORY || "oscharko-dev/Keiko" };
 }
 
+/** Who of the given people may write to the repository. A private member looks like a stranger. */
+async function maintainersAmong(reader, logins) {
+  const roles = await Promise.all(
+    logins.map((login) => reader.get(`collaborators/${encodeURIComponent(login)}/permission`)),
+  );
+  return new Set(logins.filter((_, index) => WRITERS.has(roles[index].permission)));
+}
+
+async function currentBoard(reader, issue) {
+  if (issue <= 0) return [];
+  const comments = await reader.pages(`issues/${String(issue)}/comments`, null);
+  return readBoard(comments, await maintainersAmong(reader, answerAuthors(comments)));
+}
+
 async function measure(reader, plan, { now, proofs }) {
-  const issue = plan.noticeBoardIssue;
-  const [data, comments] = await Promise.all([
-    readProcess(reader, plan, windowStart(plan, now), now),
-    issue > 0 ? reader.pages(`issues/${String(issue)}/comments`, null) : [],
-  ]);
-  const board = readBoard(comments);
-  const evaluation = evaluate(plan, data, { now, answers: answeredAlarms(board), proofs });
+  const data = await readProcess(reader, plan, windowStart(plan, now), now);
+  // Last, because reading the process takes minutes and an answer may arrive meanwhile.
+  const board = await currentBoard(reader, plan.noticeBoardIssue);
+  const judged = evaluate(plan, data, { now, answers: answeredAlarms(board), proofs });
+  const evaluation = { ...judged, requests: reader.requests() };
   return { board, evaluation, open: openKeys(board, evaluation) };
 }
 
@@ -115,9 +137,14 @@ function mayPublish(argv, env) {
 }
 
 /** The issue text of this measurement; with a writer, alarms and text also go to GitHub. */
-async function updateBoard(write, issue, { board, evaluation, open }) {
+async function updateBoard(write, issue, { board, evaluation, open }, clock) {
   if (write === null) return boardBody(evaluation, open, { issue });
-  const comments = await publishAlarms(write, issue, board, boardChanges(board, evaluation));
+  const comments = await publishAlarms(
+    write,
+    issue,
+    board,
+    boardChanges(board, evaluation, clock()),
+  );
   const body = boardBody(evaluation, open, { issue, comments });
   await write("PATCH", `issues/${String(issue)}`, body);
   return body;
@@ -140,7 +167,14 @@ function print(argv, result, body, { env, log }) {
 /** Measures, prints and, with `--publish`, writes the board. The options are seams for the tests. */
 export async function main(
   argv,
-  { env = process.env, log = console.log, fetch = globalThis.fetch, now = new Date(), plan } = {},
+  {
+    env = process.env,
+    log = console.log,
+    fetch = globalThis.fetch,
+    now = new Date(),
+    clock = () => new Date(),
+    plan,
+  } = {},
 ) {
   const { token, repo } = connection(env);
   const publish = mayPublish(argv, env);
@@ -149,7 +183,12 @@ export async function main(
   const reader = githubReader(repo, token, { fetch });
   const { board, evaluation, open } = await measure(reader, chosen, { now, proofs });
   const write = publish ? githubWriter(repo, token, fetch) : null;
-  const body = await updateBoard(write, chosen.noticeBoardIssue, { board, evaluation, open });
+  const body = await updateBoard(
+    write,
+    chosen.noticeBoardIssue,
+    { board, evaluation, open },
+    clock,
+  );
   print(argv, { ...evaluation, open }, body, { env, log });
   return stopsReuse(chosen, open) ? ALARM_EXIT : 0;
 }
@@ -157,8 +196,9 @@ export async function main(
 /** Whether one of the open alarms means that a local proof must not replace a GitHub check. */
 export function stopsReuse(plan, open) {
   const stopping = new Set([
-    "full-control",
-    "proof-disagreement",
+    CONTROL_KEY,
+    DISAGREEMENT_KEY,
+    MEASUREMENT_KEY,
     ...plan.characteristics.filter((entry) => entry.stopsReuse).map(({ id }) => id),
     ...plan.monitors
       .filter((entry) => entry.stopsReuse)

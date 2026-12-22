@@ -34,7 +34,8 @@
       "detect": 0.06,
       "limit": 3,
       "stopsReuse": false,
-      "reaction": "Repair the named test at its cause. No retry and no wider threshold."
+      "reaction": "Repair the named test at its cause. No retry and no wider threshold.",
+      "basis": "Tightened on 2026-12-22 from 0.06, 0.15 and 3.5, after runs that only lacked a runner were no longer counted. The new values were chosen when the 3 unstable runs in 47 since the start were already known, so the first alarm of this chart is no independent finding."
     }
   ],
   "fullControl": "nightly-test-control.yml",
@@ -51,6 +52,7 @@
     },
     {
       "workflow": "e2e-extended.yml",
+      "job": "extended e2e",
       "maxHours": 36,
       "stopsReuse": false
     },
@@ -114,6 +116,7 @@
       "switchBack": "Let the dev push run every job again (revert the reuse of #4945 in ci.yml)."
     }
   ],
+  "flowLimitsSettled": false,
   "flow": {
     "lead-hours": {
       "title": "Hours from opening to merge",

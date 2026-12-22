@@ -1,13 +1,15 @@
-# Statistical process control of the delivery (#4858, docs/qa/process-control.md). When the checks of a
-# merge into `dev` have finished, and every six hours, it measures whether escaped defects, red
+# Statistical process control of the delivery (#4858, docs/qa/process-control.md). After CodeQL and the
+# nightly full control on `dev`, and every six hours, it measures whether escaped defects, red
 # pull-request runs or unstable tests rise, and whether a scheduled quality run is missing. Alarms go
 # to one permanent issue, one comment each.
 #
 # A run that concludes `success` is meant as the permission for local proofs to replace a check: an
 # open stopping alarm, a failed measurement and a run that never happened all lack it.
 #
-# `workflow_run` is the only trigger GitHub offers for "the checks of this merge have finished"; on the
-# push itself their result does not exist yet, and the measurement would call an unjudged merge calm.
+# `workflow_run` is the only trigger GitHub offers for "this check has finished"; on the push itself no
+# result exists yet. CodeQL was the last check of 15 of the 20 merges before 2026-12-22 04:48Z. One
+# start per merge keeps the requests below the hourly limit; a check that ends later is judged by the
+# next measurement, so until then a success says nothing about that check.
 # Nothing of the triggering run is read or executed: the checkout is always `dev`.
 #
 # It reads metadata only, never a log, an artifact or a pull request's code. No `npm ci`: the report
@@ -17,9 +19,7 @@ name: Process control
 on:
   workflow_run:
     workflows:
-      - CI
       - CodeQL
-      - Portable assets
       - Nightly test control
     types:
       - completed
@@ -81,9 +81,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # `noticeBoardIssue` of the plan, repeated because the checkout itself may have failed.
+          issue: "4951"
         run: |
           set -eo pipefail
-          issue="$(jq -er '.noticeBoardIssue' docs/qa/instruments/process-control.json)"
           marker='<!-- process-control-alarm:measurement -->'
           open="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments?per_page=100" \
             | jq -r --arg marker "${marker}" \
@@ -93,3 +94,12 @@ jobs:
               "${marker}" "${RUN_URL}")"
             gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments" -f body="${body}" --silent
           fi
+          # The page still shows the last good measurement; the next one replaces this first line.
+          note='**The newest measurement failed.** Everything below is older. '
+          page="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${issue}" --jq '.body // ""')"
+          page="${page//$'\r'/}"
+          case "${page}" in
+            "${note}"*) page="$(printf '%s\n' "${page}" | sed '1d' | sed '/./,$!d')" ;;
+          esac
+          page="$(printf '%s%s\n\n%s\n' "${note}" "${RUN_URL}" "${page}")"
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${issue}" -f body="${page}" --silent
