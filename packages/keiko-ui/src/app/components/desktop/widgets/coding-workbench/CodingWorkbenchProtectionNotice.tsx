@@ -11,7 +11,7 @@ import styles from "./CodingWorkbenchRunStatus.module.css";
 
 // #4931: a run without its process guard works, with less protection than usual. That is worth
 // knowing and asks for nothing, so it is the closable notice of design-system/messages.html#notices.
-// The run's details keep the same words after the person closed it.
+// The run's details explain it in full, also after the person closed it.
 
 const InfoIcon = Icons.info;
 const SECURITY_PAGE =
@@ -23,11 +23,13 @@ const COPY = {
   windows: {
     title: "codingWorkbench.protection.windows.title",
     body: "codingWorkbench.protection.windows.body",
+    detail: "codingWorkbench.protection.windows.detail",
     href: `${SECURITY_PAGE}#without-the-windows-sandbox`,
   },
   macos: {
     title: "codingWorkbench.protection.macos.title",
     body: "codingWorkbench.protection.macos.body",
+    detail: "codingWorkbench.protection.macos.body",
     href: `${SECURITY_PAGE}#coding-run-confinement`,
   },
 } as const;
@@ -90,7 +92,7 @@ export function CodingWorkbenchProtectionNotice({
   );
 }
 
-/** The same words inside the run's details, where they stay for as long as the run is shown. */
+/** The full explanation inside the run's details, where it stays for as long as the run is shown. */
 export function RunProtectionFact({
   protection,
 }: {
@@ -99,7 +101,7 @@ export function RunProtectionFact({
   const t = useCodingWorkbenchTranslate();
   return (
     <p data-testid="coding-runtime-protection">
-      {`${t(COPY[protection].title)}. ${t(COPY[protection].body)} `}
+      {`${t(COPY[protection].title)}. ${t(COPY[protection].detail)} `}
       <ProtectionLink protection={protection} t={t} />
     </p>
   );

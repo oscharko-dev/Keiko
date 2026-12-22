@@ -300,9 +300,10 @@
           person can close: <b>This run works without the Windows sandbox</b> on Windows,
           <b>The macOS sandbox confines this run</b> on macOS. It appears in the run status, belongs
           to the displayed run and waits while a new Start is pending. Closing it closes it in every
-          window, task and tab until Keiko is started again. The <b>information panel</b> keeps its
-          words and its link, and the status line of the run takes the focus when the notice closes.
-          The run retains its own progress and Stop control.
+          window, task and tab until Keiko is started again. The notice stays at two short
+          sentences. <b>Readiness details</b> give the full explanation with the same link. When the
+          notice closes, they take the focus, or the status line of the run while they sit in the
+          closed information panel. The run retains its own progress and Stop control.
         </p>
         <p>
           When the runtime offers Build alone, the information panel names the agent and explains
@@ -513,6 +514,25 @@
           gelesen.“ At the top level, or where the page cannot show the folder, the place is “this
           project” / „in diesem Projekt“.
         </p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          When Keiko can’t put a file back after a failed edit, it keeps the person’s original under
+          a temporary name. This row keeps the red “Tool error” / „Werkzeug-Fehler“ label, because
+          the person’s file has changed. It says that the kept file is the original, names its
+          folder and what to do, and never calls it a leftover. Without a kept original the row only
+          asks for a review of the workspace:
+        </p>
+        <ul style="color: var(--fg-muted); max-width: 66ch">
+          <li lang="en">
+            “Some files could not be restored. Keiko kept your original file as {name} in the folder
+            {folder}. Copy back what is missing before you delete it. Other files named
+            “.keiko-remove…” can be originals too.”
+          </li>
+          <li lang="de">
+            „Einige Dateien konnten nicht wiederhergestellt werden. Keiko hat deine ursprüngliche
+            Datei als {name} im Ordner {folder} behalten. Übernimm daraus, was fehlt, bevor du sie
+            löschst. Auch andere Dateien mit dem Namen ‚.keiko-remove…‘ können Originale sein.“
+          </li>
+        </ul>
         <p style="color: var(--fg-muted); max-width: 66ch">
           When a run ends, each window that still showed its approval, file change or build-file
           trust request replaces the controls with a calm message saying that the request expired. A

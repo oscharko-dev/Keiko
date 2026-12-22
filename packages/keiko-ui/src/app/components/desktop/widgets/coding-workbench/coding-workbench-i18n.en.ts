@@ -1620,6 +1620,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
   "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
   "codingWorkbench.protection.windows.body":
+    "It has your account’s file and network access, and the mode you chose still applies. If Keiko’s helper is blocked, your IT team can allow it.",
+  "codingWorkbench.protection.windows.detail":
     "Keiko’s sandbox helper isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. If your organization blocks the helper, your IT team can allow it.",
   "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
   "codingWorkbench.protection.macos.body":
@@ -1886,6 +1888,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The final check rejected the edit. Review the current files.",
   "codingWorkbench.activity.editOpenFile":
     "Keiko changed no files. The file is open in another program. Close it there before retrying.",
+  "codingWorkbench.activity.retained.inFolder":
+    "Some files could not be restored. Keiko kept your original file as {name} in the folder {folder}. Copy back what is missing before you delete it. Other files named “.keiko-remove…” can be originals too.",
+  "codingWorkbench.activity.retained.inProject":
+    "Some files could not be restored. Keiko kept your original file as {name} in this project. Copy back what is missing before you delete it. Other files named “.keiko-remove…” can be originals too.",
   "codingWorkbench.activity.leftover.edit": "Keiko changed no files.",
   "codingWorkbench.activity.leftover.read": "Keiko didn’t read the file.",
   "codingWorkbench.activity.leftover.inFolder":

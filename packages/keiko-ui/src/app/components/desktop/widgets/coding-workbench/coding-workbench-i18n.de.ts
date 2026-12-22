@@ -1679,6 +1679,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
   "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
   "codingWorkbench.protection.windows.body":
+    "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist Keikos Hilfsprogramm blockiert, kann deine IT es freigeben.",
+  "codingWorkbench.protection.windows.detail":
     "Keikos Hilfsprogramm für die Sandbox ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Falls deine Organisation das Programm blockiert, kann deine IT es freigeben.",
   "codingWorkbench.protection.macos.title": "Die macOS-Sandbox grenzt diesen Lauf ein",
   "codingWorkbench.protection.macos.body":
@@ -1950,6 +1952,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die letzte Prüfung hat die Änderung abgelehnt. Prüfe die aktuellen Dateien.",
   "codingWorkbench.activity.editOpenFile":
     "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
+  "codingWorkbench.activity.retained.inFolder":
+    "Einige Dateien konnten nicht wiederhergestellt werden. Keiko hat deine ursprüngliche Datei als {name} im Ordner {folder} behalten. Übernimm daraus, was fehlt, bevor du sie löschst. Auch andere Dateien mit dem Namen „.keiko-remove…“ können Originale sein.",
+  "codingWorkbench.activity.retained.inProject":
+    "Einige Dateien konnten nicht wiederhergestellt werden. Keiko hat deine ursprüngliche Datei als {name} in diesem Projekt behalten. Übernimm daraus, was fehlt, bevor du sie löschst. Auch andere Dateien mit dem Namen „.keiko-remove…“ können Originale sein.",
   "codingWorkbench.activity.leftover.edit": "Keiko hat keine Datei geändert.",
   "codingWorkbench.activity.leftover.read": "Keiko hat die Datei nicht gelesen.",
   "codingWorkbench.activity.leftover.inFolder":

@@ -489,7 +489,28 @@ describe("Coding Workbench translations", () => {
   });
 
   it("says what a run without the Windows sandbox lacks, what holds and who can change it", () => {
-    const key = "codingWorkbench.protection.windows.body";
+    // The closable notice stays at two short sentences; the run's details give the full explanation.
+    const short = "codingWorkbench.protection.windows.body";
+    for (const [locale, rights, still, who] of [
+      [
+        "en",
+        "your account’s file and network access",
+        "the mode you chose still applies",
+        "your IT team",
+      ],
+      [
+        "de",
+        "Datei- und Netzwerkrechte deines Kontos",
+        "der gewählte Modus gilt weiter",
+        "deine IT",
+      ],
+    ] as const) {
+      const notice = translateCodingWorkbench(locale, short);
+      for (const part of [rights, still, who]) expect(notice).toContain(part);
+      expect(notice.match(/[.!?](?:\s|$)/gu)).toHaveLength(2);
+      expect(notice.length).toBeLessThan(160);
+    }
+    const key = "codingWorkbench.protection.windows.detail";
     const en = translateCodingWorkbench("en", key);
     const de = translateCodingWorkbench("de", key);
     expect(en).toContain("the file and network access of your account");

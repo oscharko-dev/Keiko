@@ -152,7 +152,7 @@ export function ToolFailureExplanation({
  * The temporary file of an earlier edit that holds this read or edit up. The server names it only when
  * Keiko itself refused the step; a file another program has open is the tool's error instead.
  */
-export function leftoverFile(tool: CodingSafeActivityTool): string | undefined {
+function leftoverFile(tool: CodingSafeActivityTool): string | undefined {
   const facts = tool.presentation;
   if (facts?.failureOrigin !== "keiko-refused") return undefined;
   const heldUp =
@@ -165,21 +165,44 @@ export function heldUpByLeftover(tool: CodingSafeActivityTool): true | undefined
   return leftoverFile(tool) === undefined ? undefined : true;
 }
 
-function leftoverLead(
+/** The person's own content that an edit could neither publish nor put back; Keiko kept it aside. */
+function retainedOriginal(tool: CodingSafeActivityTool): string | undefined {
+  const facts = tool.presentation;
+  return facts?.refusalReason === "EDIT_ROLLBACK_INCOMPLETE"
+    ? facts.affectedRelativePath
+    : undefined;
+}
+
+/** The outcome sentence already names this row's file, so no second line repeats it. */
+export function namesItsFile(tool: CodingSafeActivityTool): boolean {
+  return (leftoverFile(tool) ?? retainedOriginal(tool)) !== undefined;
+}
+
+// A bare name is a file at the top level, or one whose folder the server does not show.
+function filePlace(
+  key: "leftover" | "retained",
+  path: string,
+  t: CodingWorkbenchTranslate,
+): string {
+  const cut = path.lastIndexOf("/");
+  const name = path.slice(cut + 1);
+  return cut === -1
+    ? t(`codingWorkbench.activity.${key}.inProject`, { name })
+    : t(`codingWorkbench.activity.${key}.inFolder`, { name, folder: path.slice(0, cut) });
+}
+
+function namedFileLead(
   tool: CodingSafeActivityTool,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
+  const original = retainedOriginal(tool);
+  if (original !== undefined) return filePlace("retained", original, t);
   const path = leftoverFile(tool);
   if (path === undefined) return undefined;
-  // A bare name is a file at the top level, or one whose folder the server does not show.
-  const cut = path.lastIndexOf("/");
-  const name = path.slice(cut + 1);
   const step = tool.presentation?.refusalReason === undefined ? "read" : "edit";
   return [
     t(`codingWorkbench.activity.leftover.${step}`),
-    cut === -1
-      ? t("codingWorkbench.activity.leftover.inProject", { name })
-      : t("codingWorkbench.activity.leftover.inFolder", { name, folder: path.slice(0, cut) }),
+    filePlace("leftover", path, t),
     t("codingWorkbench.activity.leftover.next"),
   ].join(" ");
 }
@@ -194,7 +217,7 @@ function editFailureLead(
     return t(`codingWorkbench.activity.editRead.${facts.editReadReason}`);
   if (facts.editPrepareCause !== undefined)
     return t(`codingWorkbench.activity.editPrepare.${facts.editPrepareCause}`);
-  // `leftoverLead` answered for a leftover already, so a path here is a file another program holds.
+  // `namedFileLead` answered for a leftover already, so a path here is a file another program holds.
   if (facts.affectedRelativePath !== undefined) {
     if (facts.refusalReason === "EDIT_WRITE_NOT_APPLIED")
       return t("codingWorkbench.activity.editOpenFile");
@@ -211,8 +234,8 @@ function failureLead(
   origin: CodingSafeActivityToolFailureOrigin,
   t: CodingWorkbenchTranslate,
 ): string {
-  const leftover = leftoverLead(tool, t);
-  if (leftover !== undefined) return leftover;
+  const named = namedFileLead(tool, t);
+  if (named !== undefined) return named;
   const edit = tool.presentation === undefined ? undefined : editFailureLead(tool.presentation, t);
   if (edit !== undefined) return edit;
   if (origin === "keiko-refused" && tool.presentation?.refusalCause !== undefined) {

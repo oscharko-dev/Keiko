@@ -6135,7 +6135,7 @@
         "Improved: when the Coding Workbench cannot change a file, it says why, whether the files were put back and what you can do. #4931",
         "Improved: a Coding Workbench run that has less protection than usual says so in a notice you can close. #4931 #4941",
         "Improved: when neither a container nor Keiko's own helper can run project checks on Windows, you can allow them on a copy of the project, with your account's file and network access. #4931",
-        "Improved: Drafts, attachments and answers in the Coding Workbench stay with the task they belong to. #4923",
+        "Improved: drafts, attachments and answers in the Coding Workbench stay with the task they belong to. #4923",
         "Improved: an approval in the Coding Workbench counts once and only while its request is open. #4931",
         "Improved: Keiko reads your npm settings the same way for updates, project checks and Coding Workbench runs, including global settings and redirected folders on Windows. #4931",
         "Improved: the connector menus in Chat and the Coding Workbench say whether a list is loading, could not be loaded or is empty, and Retry keeps your place. #4959",

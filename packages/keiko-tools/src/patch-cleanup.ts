@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { PatchApplyResult } from "./types.js";
 import type { CommittedOriginal, RetainedChange, WorkspaceWriter } from "./writer.js";
@@ -46,12 +46,15 @@ export interface PatchCleanupStore {
 
 type Counts = NonNullable<PatchApplyResult["cleanup"]>;
 // The optional basename is private UI detail for the exact authorized target. Never log it.
+// Only "original" names the person's own content that no restoration put back, by its path in the
+// workspace; every other name is a leftover beside an intact file.
 export type PatchCleanupReporter = (
   counts: Counts,
   error: unknown,
   reservedName?: string,
-  reason?: "held" | "unproven",
+  reason?: CleanupNameReason,
 ) => void;
+export type CleanupNameReason = "held" | "unproven" | "original";
 
 interface CommittedWrite {
   readonly plan: { readonly absolute: string; readonly original: string | undefined };
@@ -63,7 +66,7 @@ interface Progress {
   firstError?: unknown;
   reservedName?: string;
   blockingName?: string;
-  reason?: "held" | "unproven";
+  reason?: CleanupNameReason;
 }
 
 function recordFailure(
@@ -228,7 +231,7 @@ export function reportPendingAliases(
       recordPendingCreation(progress, owner);
       const pending = owner?.pendingAlias?.();
       if (!pending) {
-        if (incomplete) reportRetainedOriginal(progress, owner);
+        if (incomplete) reportRetainedOriginal(progress, root, done[index]);
         continue;
       }
       recordFailure(progress, "pendingCount", pending.cause);
@@ -251,12 +254,21 @@ function rememberPendingAlias(
   store.remember([receipt]);
 }
 
-function reportRetainedOriginal(progress: Progress, owner?: RetainedChange): void {
-  if (owner?.staging === undefined) return;
-  const { token } = owner.staging();
+function reportRetainedOriginal(progress: Progress, root: string, write?: CommittedWrite): void {
+  const kept = write?.retained?.kept?.();
+  // Every other file of the batch is back under its own name; only this one still needs the person.
+  if (write === undefined || kept === undefined) return;
+  if (kept.restored) {
+    const cause = new Error("temporary name left beside a restored original");
+    recordFailure(progress, "pendingCount", cause);
+    setPendingName(progress, basename(kept.path), cause);
+    return;
+  }
   recordFailure(progress, "pendingCount", new Error("original retained after incomplete rollback"));
-  progress.reservedName = ".keiko-remove." + token + ".tmp";
-  progress.reason = "unproven";
+  // The writer works below the real path of a linked root; the person knows the planned one.
+  const path = join(dirname(write.plan.absolute), basename(kept.path));
+  progress.reservedName = relative(root, path).split(sep).join("/");
+  progress.reason = "original";
 }
 
 function setPendingName(progress: Progress, name: string, cause: unknown): void {

@@ -46,7 +46,7 @@ program, outside this confinement, under that person's configuration.
 
 When a Windows run starts without the supervisor, the Coding Workbench says so once: “This run
 works without the Windows sandbox”. Closing the notice closes it in every window, task and browser
-tab until Keiko is started again. The details of the run keep the same words.
+tab until Keiko is started again. The details of the run keep the full explanation.
 
 - **What is missing.** The run has no AppContainer and no Job Object. OpenCode runs with the file
   permissions of the signed-in account, and the network policy of the computer applies.
