@@ -116,6 +116,7 @@ import {
   findGroundedPreviewCitations as sqlFindGroundedPreviewCitations,
   discardLegacyTurnUserMessage as sqlDiscardLegacyTurnUserMessage,
   insertMessage as sqlInsertMessage,
+  messageInserter as sqlMessageInserter,
   isLatestChatMessage as sqlIsLatestChatMessage,
   listMessages as sqlListMessages,
   listGatewayMessagesLimited as sqlListGatewayMessagesLimited,
@@ -849,18 +850,40 @@ function createMessageBatch(
   if (messages.length === 0) {
     throw invalidRequest("At least one message is required.");
   }
-  db.exec("BEGIN");
-  try {
-    const created = messages.map((msg) => createMessageRecord(db, options, msg));
+  return withImmediateTransaction(db, () => {
+    const created = messages.map(messageBatchWriter(db, options));
     for (const chatId of new Set(messages.map((msg) => msg.chatId))) {
       sqlTouchChat(db, chatId, options.now());
     }
-    db.exec("COMMIT");
     return created;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  });
+}
+
+/**
+ * Writes the messages of one transaction like `createMessageRecord`, with the statements and each
+ * chat's skill selection read once: a long batch costs its rows, not a set-up per row.
+ */
+function messageBatchWriter(
+  db: DatabaseSync,
+  options: ResolvedFactoryOptions,
+): (msg: NewChatMessage) => ChatMessage {
+  const library = createMarkdownSkillStore(db, options.now);
+  const insert = sqlMessageInserter(db, options);
+  const skills = new Map<string, ReturnType<typeof library.selection>["skill"]>();
+  const skillOf = (chatId: string): ReturnType<typeof library.selection>["skill"] => {
+    const known = skills.get(chatId);
+    if (known !== undefined) return known;
+    const { skill } = library.selection(chatId);
+    if (skill !== null) library.resolve(skill);
+    skills.set(chatId, skill);
+    return skill;
+  };
+  return (msg) => {
+    const selected = msg.role === "user" ? skillOf(msg.chatId) : null;
+    const message = insert(options.newId(), msg);
+    bindMarkdownSkillTurn(db, message.id, selected);
+    return message;
+  };
 }
 
 // Flat UiStore factory: one thin arrow per store method delegating to a sql* helper. No

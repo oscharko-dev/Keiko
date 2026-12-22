@@ -11,17 +11,51 @@ import {
 } from "react";
 import type { ComposerKeyEvent } from "./composer-editor-types";
 import { clipboardFiles } from "./clipboardFiles";
+import { Icons } from "../Icons";
 import styles from "./composerParts.module.css";
 
 export const COMPOSER_WRAP_CLASS = styles.cmpComposerWrap ?? "";
+export const COMPOSER_BOX_CLASS = styles.cmpComposerBox ?? "";
+export const COMPOSER_SEND_CLASS = styles.cmpComposerSend ?? "";
+export const COMPOSER_CANCEL_CLASS = styles.cmpComposerCancel ?? "";
+
+const NOTICE_MARKS = {
+  info: Icons.info,
+  hint: Icons.info,
+  warning: Icons.warning,
+  error: Icons.error,
+} as const;
+
+export function ComposerNotice({
+  tone,
+  children,
+  id,
+}: {
+  readonly tone: keyof typeof NOTICE_MARKS;
+  readonly children: ReactNode;
+  readonly id?: string;
+}): ReactNode {
+  const Mark = NOTICE_MARKS[tone];
+  return (
+    <output
+      className={styles.cmpComposerNotice}
+      data-tone={tone}
+      id={id}
+      role={tone === "error" ? "alert" : undefined}
+    >
+      <Mark size={16} aria-hidden="true" />
+      <span>{children}</span>
+    </output>
+  );
+}
 
 /**
  * The one composer shell every conversational surface renders: the input stack (optional content
  * above the textarea, the textarea itself, optional content below it) and the footer row. The
- * desktop chat and the Coding Workbench share this markup, the auto-grow behaviour and the
- * Enter-submits rule, so the two cannot drift apart (AGENTS.md §5). Everything a surface does with
- * the draft — mention pickers, attachments, model choice, voice, run controls — lives in the
- * surface and is passed in as slots or handlers.
+ * desktop chat and the Coding Workbench share this markup and the Enter-submits rule, so the two
+ * cannot drift apart (AGENTS.md §5). Everything a surface does with the draft — mention pickers,
+ * attachments, model choice, voice, run controls — lives in the surface and is passed in as slots or
+ * handlers.
  */
 export interface ComposerShellProps {
   readonly value: string;
@@ -49,9 +83,6 @@ export interface ComposerShellProps {
   readonly onPasteFiles?: ((files: readonly File[]) => void) | undefined;
 }
 
-/** uiux-fix F009 C089 — grow with the content up to ~8–9 lines, then scroll. */
-const COMPOSER_MAX_HEIGHT_PX = 220;
-
 /**
  * Enter submits, Shift+Enter inserts a newline, and Enter during an IME composition (Japanese,
  * Chinese, Korean, …) confirms the composition and must never submit (uiux-fix F041 C206).
@@ -71,9 +102,26 @@ export function useComposerAutoGrow(
   useEffect(() => {
     const textarea = textareaRef.current;
     if (textarea === null) return;
+    const release = holdHeight(textarea.parentElement);
     textarea.style.height = "auto";
-    textarea.style.height = `${String(Math.min(textarea.scrollHeight, COMPOSER_MAX_HEIGHT_PX))}px`;
+    // Let rows and the shared input styles size an empty draft. Scroll height includes the
+    // placeholder when it wraps, but only draft text should grow the composer.
+    if (value.length > 0) textarea.style.height = `${String(textarea.scrollHeight)}px`;
+    release();
   }, [textareaRef, value]);
+}
+
+/**
+ * Keeps an element's height while something inside it is measured at another size. The input is one
+ * line high for that moment; a scrolling region around it would lose its place on every keystroke.
+ */
+function holdHeight(element: HTMLElement | null): () => void {
+  if (element === null) return () => undefined;
+  const { minHeight } = element.style;
+  element.style.minHeight = `${String(element.offsetHeight)}px`;
+  return (): void => {
+    element.style.minHeight = minHeight;
+  };
 }
 
 type ComposerTextareaProps = Omit<
@@ -99,9 +147,9 @@ function ComposerTextarea({
   return (
     <textarea
       id={id}
-      className="cmp-input"
+      className={`cmp-input ${styles.cmpComposerTextarea ?? ""}`}
       ref={textareaRef}
-      rows={2}
+      rows={1}
       value={value}
       aria-label={ariaLabel}
       aria-controls={ariaControls}
@@ -152,7 +200,7 @@ export function ComposerShell({
     <>
       {/* Only a supplied input (the rich editor) pastes Markdown; the fallback textarea does not. */}
       <div
-        className="cmp-input-stack"
+        className={`cmp-input-stack ${styles.cmpComposerInputStack ?? ""}`}
         onPaste={pastedFilesHandler(onPasteFiles, input !== undefined && input !== null)}
       >
         {aboveInput}

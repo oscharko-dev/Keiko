@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 import {
+  CODING_TASK_EXPORT_SCHEMA_VERSION,
   CODING_TASK_IMPORT_MAX_BYTES,
   type CodingTaskExportDocument,
   type CodingTaskImportResponse,
@@ -182,6 +183,41 @@ describe("paired coding history routes", () => {
     expect(readCodingHistory(context("{}", "unknown"), deps).status).toBe(404);
     expect(readCodingHistory({ ...context(), params: {} }, deps).status).toBe(404);
     expect((await updateCodingHistory({ ...context(), params: {} }, deps)).status).toBe(404);
+  });
+
+  it("uses the earlier page cursor and records only counts under the read correlation", () => {
+    const sink = createBufferedServerLogSink();
+    const loggingDeps = withHistory(deps, "operator", sink);
+    const saved = store.codingHistory;
+    if (saved === undefined) throw new Error("Missing history store.");
+    saved.bindRun(id, "paging-run");
+    for (let index = 0; index < 201; index += 1) {
+      saved.append(id, "paging-run", `m-${String(index)}`, "user", `saved note ${String(index)}`);
+    }
+
+    expect(listCodingHistory(context(), loggingDeps).status).toBe(200);
+    const recent = loggingDeps.codingHistory?.detail(id, "recent-history");
+    if (recent?.before === undefined) throw new Error("Missing earlier page cursor.");
+    const read = context();
+    read.url.searchParams.set("before", recent.before);
+    expect(readCodingHistory(read, loggingDeps)).toMatchObject({
+      status: 200,
+      body: { truncated: false, messages: [expect.objectContaining({ content: "saved note 0" })] },
+    });
+
+    const lines = sink.events
+      .filter((event) => event.correlationId === "history-route-test")
+      .map(formatActivityLogProofLine);
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({ taskCount: 1 });
+    expect(JSON.parse(lines[1] ?? "")).toMatchObject({
+      earlierPage: true,
+      messageCount: 1,
+      completeness: "complete",
+      loss: "none",
+    });
+    expect(lines.join("\n")).not.toContain("saved note");
+    expect(lines.join("\n")).not.toContain(recent.before);
   });
 
   it("logs each history refusal under the request's correlation id with a closed kind", async () => {
@@ -527,7 +563,7 @@ describe("paired coding history export", () => {
   }
 
   it("answers unpaired callers and unknown tasks exactly like an unavailable task", () => {
-    const detail = store.codingHistory ? vi.spyOn(store.codingHistory, "detail") : undefined;
+    const detail = store.codingHistory ? vi.spyOn(store.codingHistory, "detailReader") : undefined;
     const unpaired = exportCodingHistory(exportContext("json", id, false), deps);
     const unknown = exportCodingHistory(exportContext("json", "unknown"), deps);
     const noRuntime = exportCodingHistory(exportContext("json"), {
@@ -562,7 +598,7 @@ describe("paired coding history export", () => {
     const document = JSON.parse(content) as CodingTaskExportDocument;
     expect(document).toMatchObject({
       schema: "keiko-coding-task-export",
-      schemaVersion: 1,
+      schemaVersion: CODING_TASK_EXPORT_SCHEMA_VERSION,
       generator: {
         keikoVersion: SDK_VERSION,
         opencodeRuntimePinnedVersion: OPENCODE_PINNED_VERSION,
@@ -589,7 +625,7 @@ describe("paired coding history export", () => {
   });
 
   it("refuses an unknown format before reading any history", () => {
-    const detail = store.codingHistory ? vi.spyOn(store.codingHistory, "detail") : undefined;
+    const detail = store.codingHistory ? vi.spyOn(store.codingHistory, "detailReader") : undefined;
     expect(exported("docx")).toMatchObject({
       status: 400,
       body: { error: { code: "INVALID_REQUEST", correlationId: "history-route-test" } },
@@ -600,7 +636,7 @@ describe("paired coding history export", () => {
   it("turns an unexpected storage failure into an opaque, correlated 500", () => {
     seed();
     if (store.codingHistory === undefined) throw new Error("Missing history fixture");
-    vi.spyOn(store.codingHistory, "detail").mockImplementation(() => {
+    vi.spyOn(store.codingHistory, "detailReader").mockImplementation(() => {
       throw new Error(`database said no at ${root}`);
     });
     const result = exported("json");
@@ -776,7 +812,10 @@ describe("paired coding history import", () => {
     ["another document", '{"kind":"unrelated"}', 400, "CODING_HISTORY_IMPORT_INVALID"],
     [
       "a newer export",
-      JSON.stringify({ schema: "keiko-coding-task-export", schemaVersion: 2 }),
+      JSON.stringify({
+        schema: "keiko-coding-task-export",
+        schemaVersion: CODING_TASK_EXPORT_SCHEMA_VERSION + 1,
+      }),
       400,
       "CODING_HISTORY_IMPORT_UNSUPPORTED_VERSION",
     ],

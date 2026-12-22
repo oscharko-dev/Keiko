@@ -155,9 +155,9 @@ npm run gates:sonar      # every pull request with code: the real SonarJS analyz
 ```
 
 `npm run gates:sonar` is mandatory because the `ci` plugin step lacks many analyzer rules
-([`docs/qa/local-sonar.md`](docs/qa/local-sonar.md)). `npm run gates:local` runs common failure
-classes in CI's Linux userland ([`docs/qa/local-gates.md`](docs/qa/local-gates.md)). There is no
-aggregate pre-PR wrapper (ADR-0145).
+([`docs/qa/local-sonar.md`](docs/qa/local-sonar.md)). `npm run ci:local` runs the pull
+request's own workflow jobs on your machine before a push and names what only GitHub can check
+([`docs/qa/local-ci.md`](docs/qa/local-ci.md)).
 
 When a required CI gate goes red, reproduce that exact failure locally before pushing a fix: rerun
 only that gate, also when it is a heavy one. Report
@@ -173,6 +173,7 @@ Once at the end of the pull request, like the full suites; a light one may run e
 | Anything under `packages/keiko-ui/`             | `npm run typecheck --workspace @oscharko-dev/keiko-ui`, `npm run lint --workspace @oscharko-dev/keiko-ui`, `npm run test:coverage:ui`, `npm run check:editor-release-evidence`, and `npm run check:update-ui-evidence` when a source it declares changed |
 | A package's **public exports** / a new package  | `npm run check:package-surface:assembled` (read §9 first)                                                                                                                                                                                                |
 | Retrieval / RAG / grounding                     | `check:retrieval-quality`, `check:grounded-retrieval-quality`, `check:grounded-faithfulness`                                                                                                                                                             |
+| Workspace pattern or symbol-line grounding      | `npm run gates:local:performance` on an idle machine; no hosted run judges these time limits                                                                                                                                                             |
 | Context lanes / compaction                      | `check:context-quality`                                                                                                                                                                                                                                  |
 | Server error handling / diagnostics             | `check:error-observability`                                                                                                                                                                                                                              |
 | A new or changed activity-log line or `op`      | `npm run generate:op-catalog`, then `npm run check:activity-log` (§8)                                                                                                                                                                                    |

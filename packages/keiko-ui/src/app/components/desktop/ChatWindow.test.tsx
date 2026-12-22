@@ -3357,6 +3357,33 @@ function chatModelCapability(id: string): ModelCapability {
 }
 
 describe("ChatWindow conversation model dropdown (Issue #144)", () => {
+  it.each([
+    [true, "Checking example-chat-model…", "hint", "status"],
+    [false, "example-chat-model is not ready.", "error", "alert"],
+  ] as const)(
+    "uses the shared composer notice for model readiness when pending is %s",
+    async (conversationCheckPending, text, tone, role) => {
+      await act(() =>
+        renderWindow(
+          makeSession({
+            activeChat: makeChat(),
+            models: [
+              {
+                ...chatModelCapability("example-chat-model"),
+                conversationCheckPending: conversationCheckPending ? true : undefined,
+                conversationReady: false,
+              },
+            ],
+          }),
+        ),
+      );
+      const sentence = screen.getByText(text, { exact: false });
+      const notice = screen.getAllByRole(role).find((status) => status.contains(sentence));
+      expect(notice).toHaveAttribute("data-tone", tone);
+      expect(notice?.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+    },
+  );
+
   it.each([undefined, chatModelCapability("example-chat-model")])(
     "shows GitHub tool limitations only after the selected model loads (%s)",
     async (model) => {
@@ -3377,7 +3404,11 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
       );
       const notice = OPTIONAL_WIDGET_EN_MESSAGES["chat.connectors.githubModelUnavailable"];
       if (model === undefined) expect(screen.queryByText(notice)).toBeNull();
-      else expect(screen.getByText(notice)).toBeVisible();
+      else {
+        const hint = screen.getByText(notice).closest("output:not([role])");
+        expect(hint).toBeVisible();
+        expect(hint).toHaveAttribute("data-tone", "hint");
+      }
     },
   );
 
@@ -3466,7 +3497,9 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         );
         // #4848: a setup step, said in the calm setup hint (a polite status), never the alert.
         const sentence = await screen.findByText(notice);
-        expect(sentence.closest("[role='status']")).not.toBeNull();
+        expect(screen.getAllByRole("status").some((status) => status.contains(sentence))).toBe(
+          true,
+        );
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       } finally {
         window.localStorage.removeItem(I18N_STORAGE_KEY);

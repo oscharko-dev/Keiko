@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e58273e0895d7ec5d9b8e52d5a5cb860c43176ab3d55d62d090ca7e387203ee3"
+    "catalogDigest": "221bfaec5c53380081809331bccc01ec6b513bd014a5a15de99237be7bda2bde"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 857,
-    "proofCount": 883,
-    "resolvedProofCount": 883,
+    "operationCount": 858,
+    "proofCount": 884,
+    "resolvedProofCount": 884,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -618,6 +618,7 @@
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped",
         "runtime.confinement.unavailable",
+        "runtime.process-guard.notice-closed",
         "runtime.process-guard.seatbelt-fallback",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
@@ -3617,6 +3618,9 @@
     ],
     "runtime.confinement.unavailable.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
+    ],
+    "runtime.process-guard.notice-closed.line": [
+      "packages/keiko-server/src/protection-notice.test.ts"
     ],
     "runtime.process-guard.seatbelt-fallback.emitted-line": [
       "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.test.ts"

@@ -1,5 +1,5 @@
 import { workspaceStorageArgs } from "./workspace-storage.js";
-import { expect, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { createRequire } from "node:module";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import { pairBrowserPage } from "./browser-pairing.js";
@@ -47,6 +47,25 @@ export async function openCodingIssueWorkbench(
   await page.goto("/");
   await expect(page.locator('section[aria-label="Coding Workbench"][data-state]')).toBeVisible();
 }
+
+export async function expectUnpairedApprovalReview(
+  request: APIRequestContext,
+  runId: string | undefined,
+): Promise<void> {
+  if (!runId) throw new Error("Expected a run id for the approval review refusal");
+  const response = await request.get(`/api/coding-workbench/runtime/runs/${runId}/approval-review`);
+  const correlationId = response.headers()["x-keiko-correlation-id"];
+  expect(response.status()).toBe(401);
+  expect(correlationId).toBeTruthy();
+  expect(await response.json()).toEqual({
+    error: {
+      code: "BROWSER_SESSION_REQUIRED",
+      message: "Connect a browser to use this route.",
+      correlationId,
+    },
+  });
+}
+
 export async function selectCodingIssueMode(page: Page, mode: CodingWorkbenchMode): Promise<void> {
   const names = {
     "governed-assist": /Ask for approval/u,

@@ -29,15 +29,17 @@ describe("LocationBindingNotices", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("says the checkout is being prepared while it binds", () => {
-    render(<LocationBindingNotices locationState={state({ pending: true })} />);
-    expect(screen.getByText(PREPARING)).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  it("keeps the dock quiet during the first checkout read", () => {
+    const { container } = render(
+      <LocationBindingNotices locationState={state({ pending: true })} />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("shows the error and Retry alone while a reload runs (#4349 Firefox reflow)", () => {
     const retry = vi.fn();
     render(<LocationBindingNotices locationState={state({ pending: true, error: true, retry })} />);
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "danger");
     expect(screen.getByRole("alert")).toHaveTextContent(FAILED);
     expect(screen.queryByText(PREPARING)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -50,7 +52,6 @@ describe("LocationBindingNotices", () => {
     render(
       <LocationBindingNotices
         locationState={state({ error: true, reason: "run-active", retry, retrySelection })}
-        runHold="retained-undo"
       />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent(/A Coding run is still active/u);
@@ -88,6 +89,8 @@ describe("a checkout failure the server named", () => {
   ] as const)("says the %s cause with Retry and without the branch guess", (reason, text) => {
     render(<LocationBindingNotices locationState={state({ error: true, reason })} />);
     expect(screen.getByRole("alert")).toHaveTextContent(text);
+    // Something the person can settle is information, never the red of a failure.
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "info");
     expect(screen.queryByText(/Choose a branch in Git/u)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(locationBlockerKey({ error: true, denied: false, reason })).not.toBe(

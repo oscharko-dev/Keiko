@@ -1,4 +1,8 @@
-import { openCodingIssueWorkbench, selectCodingIssueMode } from "./support/coding-issue-browser.js";
+import {
+  expectUnpairedApprovalReview,
+  openCodingIssueWorkbench,
+  selectCodingIssueMode,
+} from "./support/coding-issue-browser.js";
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -357,10 +361,7 @@ for (const mode of ["autonomous-delivery", "supervised-coding", "governed-assist
         : undefined,
     );
     expect(proposed.result?.verifiedCommit?.status).toBe("approval-required");
-    const unpaired = await request.get(
-      `/api/coding-workbench/runtime/runs/${proposed.runId ?? ""}/approval-review`,
-    );
-    expect(await unpaired.json()).toEqual({ session: "unpaired" });
+    await expectUnpairedApprovalReview(request, proposed.runId);
     expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
     expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
     const executed = await control("execute", proposalId);

@@ -1153,6 +1153,10 @@ run's receipt is stored. The line carries the run identifier and no conversation
 unavailable receipt write records the body-free persistence failure. The Workbench then keeps
 its Coding History wording until the run has a confirmed receipt.
 
+`coding-runtime.history` reads record `taskCount` for the operator's task list. Transcript reads
+record the message count and whether the caller chose an earlier page. A navigable page carries
+its own complete read. The cursor stays in the response.
+
 `coding-runtime.history` also records a refused history request as `event=refused` under the
 request's correlation id, with the closed `errorKind` `unavailable` (404), `conflict` (409) or
 `invalid-request` (400). A status or title update checks that the task exists without reading its
@@ -1321,7 +1325,8 @@ JSON or Export Markdown; the browser saves the file, nothing is uploaded): `requ
 `completed` or `refused` under the request's correlation. A refusal carries one closed reason
 (`unauthenticated`, `unavailable`, `invalid-format`, `too-large`, `failed`; a failure also its error
 class, frames and cause chain), a completion the format, message, omitted and redacted-message
-counts and the byte size. Message text is stored as the runtime produced it, so the export redacts
+counts and the byte size. Exports follow the same history cursor as the Workbench until the
+transcript ends or the export reaches its byte bound. Message text is stored as the runtime produced it, so the export redacts
 every string again with the evidence redactor and masks absolute host paths; no text, title, branch
 or path ever enters the line (ADR-0137 D4).
 

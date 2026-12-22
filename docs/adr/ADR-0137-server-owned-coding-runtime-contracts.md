@@ -101,11 +101,9 @@ or call of an over-bound turn, or the contents of a turn the feed bound evicts) 
 with the closed reason `capacity-rejected` (designed truncation, no error diagnostic); the timeline
 shows "Activity truncated." and the omitted-update count. Trimming content inside a kept message or
 row (segments, reasoning, tool detail) only sets that item's `truncated` flag. The live feed is a
-bounded view, not the record: the whole conversation stays in Coding History, which the
-"Previous conversation" transcript renders for a task that is reopened or reloaded (Coding History
-itself keeps up to 65,536 characters per message and lists up to 200 messages per task, and says so
-when it cuts). While the run is still live in the same window, rows the byte bound evicted are not
-shown there.
+bounded view. Coding History keeps the conversation in storage chunks of up to 65,536 UTF-16
+units and reads it in cursor pages. The "Previous conversation" transcript opens earlier pages
+on demand, including messages from the same run that the timeline does not carry.
 The combined prompt retains the existing byte ceiling. The Codex control port currently accepts
 only text, so its adapter composes the same labelled context after explicit-skill tracking; it never
 feeds that composed string back into skill authorization. Follow-up turns carry no implicit context.
@@ -1115,8 +1113,8 @@ already captured history. Task creation, run binding and the initial intent comm
 a failed continuation preserves the existing task and messages. Dedicated relation tables associate
 conversation, task workspace, operator and run. Generic chat routes exclude these records; dedicated
 History routes authenticate the paired app session and scope access to the operator. Tool arguments,
-results, hidden context, reasoning and authority credentials are not captured. Reads and model
-context restoration remain bounded and report truncation explicitly. The existing body-free History
+results, hidden context, reasoning and authority credentials are not captured. Reads page across saved messages. Model context reads the same
+pages until its existing size bound and reports truncation explicitly. The existing body-free History
 operation records capture source, counts and persistence failures; it never contains conversation text.
 After a reload the Workbench rebuilds a settled run's timeline from this History (#3876 review): it
 carries the newest messages that the safe-activity contract's bounds admit — per message, per turn,
@@ -1124,8 +1122,8 @@ per turn count and for the whole feed, each measured as the contract measures it
 many turns as they need, and the transcript above it shows every older message of the run whole, so
 no message is shown in neither place. The rebuild reads the run's messages from the newest end and
 only as far as the feed can still hold them: nothing older is stripped, dated or measured, it is
-named for the transcript by position. Only a prompt cut to its own bound and the older messages
-Coding History itself cut make the activity read as truncated. The body-free
+left for the transcript. A prompt cut to its own bound makes the activity read as truncated.
+Earlier saved pages remain available in the transcript. The body-free
 `client.coding-run.restored` line records the counts of this split (ADR-0173).
 
 A model's answer is never cut to a display bound (owner decision "Work-ending limits", 2026-11-24).
@@ -1208,10 +1206,11 @@ produced it, so every string of the export (messages, title, branch) is redacted
 boundary with the product's evidence redactor (built-in secret shapes plus the live configured
 literals). Paths under the task's workspace become workspace-relative, any other absolute path is
 masked with the shared `redactAbsolutePaths` (over-redacting path-like text is accepted), and the
-repository appears as its folder name only. The `keiko-coding-task-export` document (schema version 1)
+repository appears as its folder name only. The `keiko-coding-task-export` document (schema version 2)
 carries the Keiko version, the OpenCode version this build pins as a build fact (not an observation
 of a running runtime), the task's title, status, branch, timestamps and run ids, and the stored
-messages in order with role, text and time. Neither the run's mode nor its changed files are in
+messages in order with role, text and time. Keiko and scheduled continuations retain their
+closed author marker in JSON and their named author in Markdown. Neither the run's mode nor its changed files are in
 Coding History, so neither is exported. A file stays within 8 MiB: the newest messages that fit are
 kept, the older ones are counted as omitted, and only a file that cannot hold its own header is
 refused (413 `CODING_HISTORY_EXPORT_TOO_LARGE`). An unknown `format` is a 400. A saved export is data:
@@ -1229,15 +1228,19 @@ admitted behind a paired app session (an unpaired caller answers like an unavail
 file is never read), and the server stores its conversation as a new task of this operator in the
 active workspace (409 `CODING_HISTORY_IMPORT_NO_WORKSPACE` without one, or while its identity cannot
 be proven). Nothing is fetched or sent anywhere else. Two documents are read: a
-`keiko-coding-task-export` of schema version 1 (closed keys; a newer version is 400
+`keiko-coding-task-export` of schema version 1 or 2 (closed keys; a newer version is 400
 `CODING_HISTORY_IMPORT_UNSUPPORTED_VERSION`), and an OpenCode session transcript, of which only the
 visible text parts are kept. Anything else is 400 `CODING_HISTORY_IMPORT_INVALID`, a file without
-conversation text 400 `CODING_HISTORY_IMPORT_EMPTY`, and a file above 16 MiB 413
-`CODING_HISTORY_IMPORT_TOO_LARGE`; a refused file stores nothing. The file's text is as untrusted
+conversation text 400 `CODING_HISTORY_IMPORT_EMPTY`, and a file above 16 MiB or 131,072 messages 413
+`CODING_HISTORY_IMPORT_TOO_LARGE`; a refused file stores nothing. The message bound is what an 8 MiB
+export cannot exceed, so a file Keiko exported can always be imported again. Messages an export had
+already left out are counted in the import's answer only: exporting the imported task again reports
+the omissions of that new export alone. The file's text is as untrusted
 as any input, so every title and message is redacted again with the evidence redactor, absolute
 paths are masked and unsafe format characters stripped; the title is one line of at most 100
-characters, times are kept in order and never in the future, and only the newest 200 messages are
-kept. The task is marked `origin: "imported"` and has no run of its own, so it is never continued
+characters, times are kept in order and never in the future, and each conversation message
+is retained within the file size bound. Version 2 preserves the closed automatic author markers
+when the task is reopened or forked. The task is marked `origin: "imported"` and has no run of its own, so it is never continued
 in place: the Workbench forks it as it ended (D10's fork, without a cancel), and the person may fork
 before one of its messages instead. The runtime's own session import stays unreachable. The
 body-free `coding-runtime.history.import` operation records `requested`, then `completed` (source,
@@ -3460,7 +3463,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     database that the audit would not also have refused.
   - **Fork.** A start request may carry `fork: { taskId, beforeMessageId? }` and no conversation id.
     The orchestrator refuses it with `invalid-intent` before any run exists when the source is not a
-    task of the active workspace or the named message is not one of its user turns. Coding History
+    task of the active workspace or the named message is not one the person wrote (a turn Keiko or a
+    schedule dispatched is no fork point). Coding History
     creates a new task whose first run is the synthetic `inherit-<runId>`, copying the inherited
     messages with their original timestamps and recording the provenance (`coding-runtime.history`
     `forked`). The composition checks the source's entry out for the new run, forks it with
@@ -3499,8 +3503,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     `failed`), the closed reason, byte and message counts and digests of the task and its fork source;
     never a path, a message or a session id. A refused or failed line keeps its diagnostic frames
     and cause chain under the run's correlation id.
-  - **The Workbench.** Fork task (on the loaded task) and Fork from here (on each user message of the
-    previous conversation) are the person's own requests: a notice announces the pending fork and
+  - **The Workbench.** Fork task (on the loaded task) and Fork from here (on each message the person
+    wrote in the previous conversation) are the person's own requests: a notice announces the pending fork and
     can cancel it, it ends with the run or task it was made against, it is not offered while a run is
     active, and the next start carries the fork instead of the conversation id.
   - **Terminal retention.** After its process is reaped, a failed or cancelled native run may retain

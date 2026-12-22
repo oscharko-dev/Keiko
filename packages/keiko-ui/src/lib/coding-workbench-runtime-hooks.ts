@@ -49,6 +49,7 @@ import {
   type CodingWorkbenchFollowUpInputs,
   type CodingWorkbenchMutationCommand,
   type CodingWorkbenchRecoveryTarget,
+  type CodingWorkbenchRevertTarget,
   type CodingWorkbenchRetryTarget,
 } from "./coding-workbench-runtime-mutations";
 import { requestGatewayModelCatalogRefresh } from "@/app/components/desktop/widgets/shared/gatewaySetupBus";
@@ -108,7 +109,10 @@ export interface RuntimeMutationActions {
     inputs?: CodingWorkbenchFollowUpInputs,
   ) => Promise<void>;
   /** Undo the run's newest turn or restore an undo (B3, S04). */
-  readonly revert: (action: CodingWorkbenchRuntimeRevertAction) => Promise<void>;
+  readonly revert: (
+    action: CodingWorkbenchRuntimeRevertAction,
+    target: CodingWorkbenchRevertTarget,
+  ) => Promise<void>;
   /** Withdraw a message waiting for the running turn, or change a queued one to Send now (S07). */
   readonly inboxAction: (
     action: CodingWorkbenchRuntimeInboxAction,
@@ -926,8 +930,11 @@ export function useCodingWorkbenchRuntimeMutations(
     [enqueueMutation],
   );
   const revert = useCallback(
-    (action: CodingWorkbenchRuntimeRevertAction): Promise<void> =>
-      enqueueMutation("revert", (current) => createRevertMutation(action, current)),
+    (
+      action: CodingWorkbenchRuntimeRevertAction,
+      target: CodingWorkbenchRevertTarget,
+    ): Promise<void> =>
+      enqueueMutation("revert", (current) => createRevertMutation(action, current, target)),
     [enqueueMutation],
   );
   const inboxAction = useCallback(

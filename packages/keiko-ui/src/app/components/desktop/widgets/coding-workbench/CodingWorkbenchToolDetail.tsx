@@ -11,6 +11,7 @@ import type {
   CodingSafeActivityToolText,
 } from "@oscharko-dev/keiko-contracts";
 import { codingSafeActivityStateFailureOrigin } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { Icons } from "../../Icons";
 
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { completeDiffText } from "./codingWorkbenchToolSubject";
@@ -58,7 +59,11 @@ export function ToolFailureLabel({
           {t("codingWorkbench.activity.failedTimes", { count: repeated })}
         </span>
       ) : null}
-      <span className={styles.cmpToolFailureOrigin} data-origin={origin}>
+      <span
+        className={styles.cmpToolFailureOrigin}
+        data-origin={origin}
+        data-held-up={heldUpByLeftover(tool)}
+      >
         <span className={styles.cmpToolFailureIcon} aria-hidden="true" />
         {t(`codingWorkbench.activity.failureOrigin.${failureOriginLabel(tool, origin)}`)}
       </span>
@@ -155,6 +160,11 @@ export function leftoverFile(tool: CodingSafeActivityTool): string | undefined {
   return heldUp ? facts.affectedRelativePath : undefined;
 }
 
+/** Marks a refused step the person can free now; absent on every other row. */
+export function heldUpByLeftover(tool: CodingSafeActivityTool): true | undefined {
+  return leftoverFile(tool) === undefined ? undefined : true;
+}
+
 function leftoverLead(
   tool: CodingSafeActivityTool,
   t: CodingWorkbenchTranslate,
@@ -233,6 +243,7 @@ export function ToolTextDetail({
     return <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.detailOmitted")}</p>;
   }
   if (facts === undefined) return null;
+  const outputInDetails = isStructuredOutput(facts.output);
   return (
     <>
       {facts.taskPrompt === undefined ? null : (
@@ -240,14 +251,6 @@ export function ToolTextDetail({
           label={t("codingWorkbench.activity.prompt")}
           text={facts.taskPrompt.text}
           truncated={facts.taskPrompt.truncated}
-          t={t}
-        />
-      )}
-      {facts.input === undefined ? null : (
-        <ToolTextBlock
-          label={t("codingWorkbench.activity.input")}
-          text={facts.input.text}
-          truncated={facts.input.truncated}
           t={t}
         />
       )}
@@ -259,13 +262,65 @@ export function ToolTextDetail({
           t={t}
         />
       )}
-      {facts.output === undefined ? null : (
+      {facts.output === undefined || outputInDetails ? null : (
         <ToolOutputBlock tool={tool} output={facts.output} t={t} />
       )}
+      <TechnicalToolDetails tool={tool} t={t} structuredOutput={outputInDetails} />
       {facts.outputShortened === undefined ? null : (
         <ToolOutputShortenedHint shortened={facts.outputShortened} t={t} />
       )}
     </>
+  );
+}
+
+// Only the start of a cut output is there. A log line may open with a bracket too ("[12:00:01]",
+// "[1/3] Building"), so a number or literal counts only where an array would go on after it.
+const STRUCTURED_STARTS: readonly RegExp[] = [
+  /^\{\s*(?:["}]|$)/u,
+  /^\[\s*(?:["[\]{]|$)/u,
+  /^\[\s*(?:-?\d[\d.eE+-]*|true|false|null)\s*(?:,|$|\]\s*$)/u,
+];
+
+function isStructuredOutput(output: CodingSafeActivityToolOutput | undefined): boolean {
+  const start = output?.head.trimStart();
+  if (output === undefined || start === undefined || !/^[[{]/u.test(start)) return false;
+  if (output.truncated || output.hiddenLineCount > 0) {
+    return STRUCTURED_STARTS.some((pattern) => pattern.test(start));
+  }
+  try {
+    const value: unknown = JSON.parse(output.tail === "" ? start : `${start}\n${output.tail}`);
+    return typeof value === "object" && value !== null;
+  } catch {
+    return false;
+  }
+}
+
+function TechnicalToolDetails({
+  tool,
+  t,
+  structuredOutput,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly t: CodingWorkbenchTranslate;
+  readonly structuredOutput: boolean;
+}): ReactNode {
+  const { input, output } = tool.presentation ?? {};
+  if (input === undefined && !structuredOutput) return null;
+  return (
+    <details className={styles.cmpToolDetails}>
+      <summary>{t("codingWorkbench.activity.technicalDetails")}</summary>
+      {input === undefined ? null : (
+        <ToolTextBlock
+          label={t("codingWorkbench.activity.input")}
+          text={input.text}
+          truncated={input.truncated}
+          t={t}
+        />
+      )}
+      {structuredOutput && output !== undefined ? (
+        <ToolOutputBlock tool={tool} output={output} t={t} />
+      ) : null}
+    </details>
   );
 }
 
@@ -383,7 +438,7 @@ export function CommandOutput({
       </>
     );
   }
-  return (
+  const disclosure = (
     <figure className={styles.cmpCmdOutput} aria-label={t("codingWorkbench.activity.output")}>
       <pre className={styles.cmpCmdOutputText} translate="no">
         {output.head}
@@ -402,6 +457,14 @@ export function CommandOutput({
       )}
       <CommandOutputFooter output={output} shortened={shortened} t={t} />
     </figure>
+  );
+  return isStructuredOutput(output) ? (
+    <details className={styles.cmpToolDetails}>
+      <summary>{t("codingWorkbench.activity.technicalDetails")}</summary>
+      {disclosure}
+    </details>
+  ) : (
+    disclosure
   );
 }
 
@@ -436,7 +499,9 @@ function CommandOutputFooter({
   );
 }
 
-/** The error message a failed shell call handed the agent, set apart as the error it is. */
+const CommandMessageMark = Icons.info;
+
+/** The message a command handed the agent. The run status separately reports terminal failure. */
 export function CommandError({
   text,
   t,
@@ -449,6 +514,7 @@ export function CommandError({
   return (
     <figure className={styles.cmpCmdError} aria-labelledby={captionId}>
       <figcaption id={captionId} className={styles.cmpCmdErrorLabel}>
+        <CommandMessageMark size={16} aria-hidden="true" />
         {t("codingWorkbench.activity.commandRow.error")}
       </figcaption>
       <pre className={styles.cmpCmdOutputText} translate="no">

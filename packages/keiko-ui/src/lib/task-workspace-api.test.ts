@@ -1,4 +1,4 @@
-// Unit tests for the task-workspace-api fetch wrapper (Issue #446). Same shape as terminal-api.test:
+// Unit tests for the task-workspace-api fetch wrapper (Issue #446). Exercises the shared HTTP boundary:
 // asserts CSRF/Content-Type header injection per method, the request shapes, and error mapping.
 
 import { afterEach, describe, expect, it, vi } from "vitest";

@@ -320,7 +320,10 @@ async function expectDraftRecoveryUsable(chat: ReturnType<Page["getByRole"]>): P
   await expect(composer).toBeEditable();
   await expect(composer).toHaveText("");
   // The window without a session already explains its private Skills refusal; no draft is dirty yet.
-  await expect(chat.getByRole("alert")).toHaveText([SKILLS_CONNECTION_NOTICE]);
+  // A connection that is missing is a calm hint, announced politely (messages.html#mapping).
+  const skillsNotice = chat.getByRole("status").filter({ hasText: SKILLS_CONNECTION_NOTICE });
+  await expect(skillsNotice).toHaveText([SKILLS_CONNECTION_NOTICE]);
+  await expect(chat.getByRole("alert")).toHaveCount(0);
   // Only a real local edit adds the separate draft recovery warning.
   const draft = "Review this selected scope.";
   await composer.fill(draft);
@@ -355,8 +358,8 @@ async function expectDraftRecoveryUsable(chat: ReturnType<Page["getByRole"]>): P
   await retryUnpairedDraft(chat);
   await expect(warning).toBeVisible();
   await expect(composer).toHaveText(draft);
-  await expect(chat.getByRole("alert").filter({ hasText: SKILLS_CONNECTION_NOTICE })).toBeVisible();
-  await expect(chat.getByRole("alert")).toHaveCount(2);
+  await expect(skillsNotice).toBeVisible();
+  await expect(chat.getByRole("alert")).toHaveCount(1);
 }
 
 interface ChatGeometry {

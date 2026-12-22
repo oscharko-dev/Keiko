@@ -29,10 +29,12 @@ const MAX_PAGES = 10;
  * state of section 2 is stricter; these only stop the gates from getting worse unseen. Heads run
  * more than once are reported but hold no ceiling: run metadata cannot tell a reopened pull request
  * from a second full matrix.
+ *
+ * This report counts the failed runs. The process control (docs/qa/process-control.md) judges their
+ * share, with the same accepted 0.53, after every merge and every six hours. As
+ * a weekly ceiling that average was crossed by chance every second week, so its alarm said nothing.
  */
 export const CEILINGS = Object.freeze({
-  /** Failed share of decided (failed or successful) pull-request runs. */
-  failedShareOfDecided: 0.53,
   /** Median minutes from creation to verdict of a successful pull-request run. */
   successVerdictMedianMinutes: 85,
 });
@@ -108,12 +110,6 @@ export function topFailingJobs(jobsByRun, limit = 10) {
 /** Every ceiling the measures cross, as a sentence naming the measure, its value and its ceiling. */
 export function ceilingViolations(health, ceilings = CEILINGS) {
   const violations = [];
-  const decided = health.failed + health.succeeded;
-  if (decided > 0 && health.failed / decided > ceilings.failedShareOfDecided) {
-    violations.push(
-      `failed share of decided runs ${health.failed}/${decided} is above ${ceilings.failedShareOfDecided}`,
-    );
-  }
   const median = health.successVerdictMinutes.median;
   if (median !== null && median > ceilings.successVerdictMedianMinutes) {
     violations.push(

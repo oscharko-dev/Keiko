@@ -35,12 +35,12 @@ rules:
       # before removal: `zizmor` reports zero cache-poisoning findings for the pre-#2704 ci.yml with
       # no ignore list at all.
       # USearch runtime: coverage-packages, coverage-ui, coverage-scripts
-      - ci.yml:791
-      - ci.yml:909
-      - ci.yml:996
+      - ci.yml:846
+      - ci.yml:964
+      - ci.yml:1051
       # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
-      - ci.yml:1198
-      - ci.yml:1403
+      - ci.yml:1253
+      - ci.yml:1458
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and
@@ -75,3 +75,9 @@ rules:
       # the merged LCOV coverage, which the scanner parses as data. Its one secret, SONAR_TOKEN,
       # reaches only the pinned, digest-verified scanner and the quality-gate reader.
       - sonar-dev-analysis.yml:17
+      # #4858: process-control.yml must see that the checks of a merge into `dev` have finished, and
+      # `workflow_run` is the only trigger GitHub offers for that. It is not the classic misuse: it
+      # checks out `dev` explicitly (never the triggering run's head), reads no value of the
+      # triggering run, runs only committed repository code and holds no secret. Its only write grant
+      # is `issues: write`, used for one fixed issue, and nothing a stranger can write reaches it.
+      - process-control.yml:19

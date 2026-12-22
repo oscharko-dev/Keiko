@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { validateCodingWorkbenchCodexSubscriptionProfile } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-codex-auth";
@@ -315,6 +316,7 @@ function readinessDisclosure(surface: Locator): Locator {
 }
 
 async function expectReadinessDisclosure(surface: Locator): Promise<void> {
+  await selectWorkbenchAction(surface, "information");
   const disclosure = readinessDisclosure(surface);
   const facts = readinessFacts(surface);
   await expect(disclosure).toBeVisible();
@@ -329,6 +331,7 @@ async function expectReadinessDisclosure(surface: Locator): Promise<void> {
   // Collapsed again: every capture of this matrix shows the Workbench as a reader first meets it.
   await disclosure.getByText(READINESS_SUMMARY, { exact: true }).click();
   await expect(disclosure).not.toHaveAttribute("open", "");
+  await surface.page().keyboard.press("Escape");
 }
 
 async function expectUnapprovedProfile(page: Page): Promise<void> {

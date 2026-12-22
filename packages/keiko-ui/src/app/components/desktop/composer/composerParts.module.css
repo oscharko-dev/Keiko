@@ -8,24 +8,134 @@
   max-inline-size: 100%;
 }
 
+/* ComposerShell sits directly inside the Workbench card and inside Chat's normal layer. */
+div:has(> .cmpComposerInputStack):not([data-composer-layer]),
+div:has(> [data-composer-layer="normal"]:not([aria-hidden="true"]) > .cmpComposerInputStack) {
+  padding: var(--space-3);
+}
+
+div:has(> .cmpComposerInputStack) {
+  gap: var(--space-4);
+}
+
+.cmpComposerInputStack,
+.cmpComposerFooter {
+  color: var(--text-primary);
+}
+
+/* The text composer uses the same edge and focus ring in both windows. The voice dialog has its
+   own layers and aura. */
+.cmpComposerBox:not([data-voice-aura="on"]):has(
+    > .cmpComposerInputStack,
+    > [data-composer-layer="normal"]:not([aria-hidden="true"]) > .cmpComposerInputStack
+  ) {
+  border-color: var(--text-tertiary);
+  border-radius: var(--radius-floating);
+  background: var(--card-surface);
+  box-shadow: var(--card-shadow);
+}
+
+:root[data-input-modality="keyboard"]
+  .cmpComposerBox:not([data-voice-aura="on"]):has(.cmpComposerInputStack :focus-visible) {
+  border-color: var(--input-border-focus);
+  box-shadow:
+    0 0 0 var(--focus-w) var(--input-ring-focus),
+    var(--card-shadow);
+}
+
+@media (forced-colors: active) {
+  :root[data-input-modality="keyboard"]
+    .cmpComposerBox:not([data-voice-aura="on"]):has(.cmpComposerInputStack :focus-visible) {
+    outline: var(--focus-w) solid Highlight;
+    outline-offset: var(--space-1);
+  }
+}
+
+.cmpComposerFooter.cmpComposerFooter {
+  padding-block-start: var(--space-1);
+}
+
+.cmpComposerFooter .cmpComposerSend {
+  inline-size: var(--control-height);
+  block-size: var(--control-height);
+  border-radius: var(--radius-control);
+}
+
+.cmpComposerFooter .cmpComposerSend[data-on="true"]:not(.cmpComposerCancel) {
+  color: var(--button-primary-text);
+  background: var(--button-primary-surface);
+  box-shadow: none;
+}
+
+.cmpComposerFooter .cmpComposerSend[data-on="true"]:not(.cmpComposerCancel):hover {
+  background: var(--button-primary-surface-hover);
+  transform: none;
+}
+
+.cmpComposerFooter .cmpComposerCancel[data-on]:hover {
+  border-color: var(--border-strong);
+  color: var(--button-secondary-text);
+  background: var(--button-secondary-surface-hover);
+  transform: none;
+}
+
+/* Both composers start from one visible line and grow with their content. */
+.cmpComposerInputStack {
+  --composer-input-min-height: calc(1lh + var(--space-2));
+  /* The draft limit of the design system's shared composer. */
+  --composer-limit: min(220px, var(--composer-draft-room, 220px));
+}
+
+.cmpComposerTextarea {
+  min-block-size: var(--composer-input-min-height, calc(1lh + var(--space-2)));
+  max-block-size: var(--composer-limit, 220px);
+}
+
+.cmpComposerTextarea:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Keep wrapped attachments from pushing the action row out of either composer. */
+.cmpComposerAttachments {
+  min-inline-size: 0;
+  max-block-size: var(
+    --composer-attachments-max,
+    calc(var(--space-10) + var(--space-10) + var(--space-8))
+  );
+  overflow-y: auto;
+}
+
 /* One quiet line under the input for anything the composer has to say: a model check, a refused
    send, a skill that needs a connection. It stays separate from the control bar. */
 .cmpComposerNotice {
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   margin: var(--space-2) 0 0;
   /* Starts where the input's text starts. */
-  padding-inline: 4px;
-  color: var(--text-tertiary);
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
   font-size: var(--text-caption);
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
 }
 
-.cmpComposerNotice[data-state="failed"] {
+.cmpComposerNotice > svg {
+  flex: none;
+  color: var(--feedback-info);
+}
+
+.cmpComposerNotice[data-tone="hint"] > svg {
+  color: var(--text-tertiary);
+}
+
+.cmpComposerNotice[data-tone="warning"] > svg {
   color: var(--feedback-warning);
 }
 
-.cmpComposerNotice[data-state="danger"] {
+.cmpComposerNotice[data-tone="error"] > svg {
   color: var(--feedback-danger);
 }
 

@@ -67,6 +67,10 @@ describe("coding history navigation", () => {
     expect(screen.getByText("Refactor FAQ")).toBeVisible();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "unmatched" } });
     expect(screen.getByText(/No tasks match/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+    expect(screen.getByText("Refactor FAQ")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(create).toHaveBeenCalledOnce();
   });
@@ -95,7 +99,8 @@ describe("coding history navigation", () => {
     await screen.findByText(task.title);
     vi.mocked(fetchCodingHistory).mockResolvedValue([]);
     act(() => window.dispatchEvent(new Event(CODING_HISTORY_CHANGED)));
-    expect(await screen.findByText(/No tasks match/)).toBeVisible();
+    expect(await screen.findByText(/No saved tasks yet/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
     expect(fetchCodingHistory).toHaveBeenCalledTimes(2);
     unmount();
     window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));

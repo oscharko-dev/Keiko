@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { ClientCodingWorkbenchDiffSurface } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { GitEditorDiffFile } from "@oscharko-dev/keiko-contracts";
 
@@ -16,6 +24,7 @@ import {
 } from "../cards/shared/diffView";
 import { useCodingWorkbenchLineComment } from "./codingWorkbenchLineComment";
 import { useCodingWorkbenchOpenFile } from "./codingWorkbenchOpenFile";
+import { WorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import {
   DIFF_WINDOW_PAGE_ROWS,
   diffFileMetrics,
@@ -64,6 +73,7 @@ export function CodingWorkbenchDiffFiles({
   idPrefix,
   labels,
   unnamed,
+  readOnly = false,
 }: {
   /** Which Workbench surface shows the diff, for the one-time windowing report. */
   readonly surface: ClientCodingWorkbenchDiffSurface;
@@ -72,9 +82,11 @@ export function CodingWorkbenchDiffFiles({
   readonly labels: DiffViewLabels;
   /** Files shown under a display label because the diff named no path. */
   readonly unnamed?: ReadonlySet<GitEditorDiffFile>;
+  readonly readOnly?: boolean;
 }): ReactNode {
   const windowed = useMemo(() => isWindowedDiff(files), [files]);
-  const targets = useDiffTargets(surface);
+  const contextualTargets = useDiffTargets(surface);
+  const targets = readOnly ? NO_DIFF_TARGETS : contextualTargets;
   return (
     <DiffLineKeyboardScope>
       {windowed ? (
@@ -84,6 +96,7 @@ export function CodingWorkbenchDiffFiles({
           idPrefix={idPrefix}
           labels={labels}
           unnamed={unnamed}
+          targets={targets}
         />
       ) : (
         files.map((file, index) => (
@@ -162,9 +175,19 @@ function useReportWindowed(
 
 /** Where a diff's file headers and changed line numbers lead on this surface. */
 function useDiffTargets(surface: ClientCodingWorkbenchDiffSurface): DiffTargets {
+  const handoff = useContext(WorkbenchReviewHandoff);
+  const openFile = useCodingWorkbenchOpenFile(surface);
+  const commentLine = useCodingWorkbenchLineComment(surface);
+  if (handoff === null) return { openFile, commentLine };
   return {
-    openFile: useCodingWorkbenchOpenFile(surface),
-    commentLine: useCodingWorkbenchLineComment(surface),
+    openFile:
+      openFile === undefined
+        ? undefined
+        : {
+            ...openFile,
+            open: (path, line) => handoff(() => openFile.open(path, line)),
+          },
+    commentLine,
   };
 }
 
@@ -174,11 +197,18 @@ interface WindowedDiffProps {
   readonly idPrefix: string;
   readonly labels: DiffViewLabels;
   readonly unnamed: ReadonlySet<GitEditorDiffFile> | undefined;
+  readonly targets: DiffTargets;
 }
 
-function WindowedDiff({ surface, files, idPrefix, labels, unnamed }: WindowedDiffProps): ReactNode {
+function WindowedDiff({
+  surface,
+  files,
+  idPrefix,
+  labels,
+  unnamed,
+  targets,
+}: WindowedDiffProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const targets = useDiffTargets(surface);
   const formatNumber = useNumberFormat();
   const { fileIndex, file, view, selectFile, selectPage } = useDiffWindowState(surface, files);
   if (file === undefined || view === null) return null;

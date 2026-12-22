@@ -199,7 +199,11 @@ export function FileReferencePopover({ picker, t }: PickerViewProps): ReactNode 
 }
 
 /** The files the message references, each removable; removing one removes its `@path` token. */
-export function FileReferenceChips({ picker, t }: PickerViewProps): ReactNode {
+export function FileReferenceChips({
+  picker,
+  locked = false,
+  t,
+}: PickerViewProps & { readonly locked?: boolean }): ReactNode {
   if (picker.references.length === 0) return null;
   return (
     <ul className={styles.cmpChips} aria-label={t("codingWorkbench.composer.references.label")}>
@@ -209,14 +213,16 @@ export function FileReferenceChips({ picker, t }: PickerViewProps): ReactNode {
           <span className={styles.cmpChipPath} title={reference.path}>
             {reference.path}
           </span>
-          <button
-            type="button"
-            className={styles.cmpChipRemove}
-            aria-label={t("codingWorkbench.composer.references.remove", { path: reference.path })}
-            onClick={(): void => picker.remove(reference.path)}
-          >
-            <CloseIcon size={12} />
-          </button>
+          {locked ? null : (
+            <button
+              type="button"
+              className={styles.cmpChipRemove}
+              aria-label={t("codingWorkbench.composer.references.remove", { path: reference.path })}
+              onClick={(): void => picker.remove(reference.path)}
+            >
+              <CloseIcon size={12} />
+            </button>
+          )}
         </li>
       ))}
     </ul>

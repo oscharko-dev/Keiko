@@ -67,6 +67,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release-candidate.mjs --plan
 
+      # A re-run exists to measure what an earlier attempt could not. If the plan no longer gives this
+      # run the build, every build job would be skipped and the run would turn green unmeasured.
+      - name: Fail a re-run that no longer owns a build
+        if: ${{ github.run_attempt != '1' && steps.plan.outputs.portable-build != 'dev-rehearsal' }}
+        run: |
+          echo "This re-run owns no portable build, so it cannot measure this commit." >&2
+          exit 1
+
   stage:
     name: Stage and smoke portable asset (${{ matrix.platform_target }})
     needs: rehearsal-readiness

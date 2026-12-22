@@ -39,6 +39,25 @@ describe("ActionsMenu", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it.each([
+    ["the end", 40, "end"],
+    ["the start when the list would reach past the window", -30, "start"],
+  ])("hangs the list from %s of its trigger", (_name, left, side) => {
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return new DOMRect(this.getAttribute("role") === "menu" ? left : 0, 0, 200, 100);
+      });
+    render(
+      <div className="window">
+        <ActionsMenu label="More" items={items(vi.fn())} disabled={false} />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByRole("menu")).toHaveAttribute("data-side", side);
+    measured.mockRestore();
+  });
+
   it("uses a shared Button for an opted-in visible trigger and restores keyboard focus", async () => {
     const { container } = render(
       <ActionsMenu

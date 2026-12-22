@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 // Issue #2385 — Code Task OpenCode tracer: the first full browser journey over the REAL coding
 // runtime composition. The webServer entry (tests/e2e/servers/coding-runtime-2385-server.mts) boots
 // the real buildUiHandlerDeps/createUiServer wiring with the scripted OpenCode harness injected at
@@ -199,11 +200,10 @@ test("#2385 tracer: bind, run, observe live SSE activity, and settle against the
 
   await expect(workbench(page)).toHaveAttribute("data-state", "running");
   const runId = await currentRunId(page);
-  const timeline = page.getByRole("list", { name: "Coding run event timeline" });
-  // #3561: run lifecycle events are listed under the collapsed "Run details" disclosure.
-  const runDetails = workbench(page).getByRole("button", { name: "Run details" });
-  await runDetails.click();
-  await expect(runDetails).toHaveAttribute("aria-expanded", "true");
+  await selectWorkbenchAction(workbench(page), "technical");
+  const timeline = page
+    .getByRole("dialog", { name: "Technical events" })
+    .getByRole("list", { name: "Coding run event timeline" });
   await expect(timeline.getByText("Runtime started", { exact: true })).toBeVisible({
     timeout: 90_000,
   });
@@ -211,6 +211,7 @@ test("#2385 tracer: bind, run, observe live SSE activity, and settle against the
     timeout: 90_000,
   });
   expect(await timeline.locator('li:not([aria-hidden="true"])').count()).toBeGreaterThanOrEqual(2);
+  await page.keyboard.press("Escape");
 
   const edited = findManagedTargetFiles(managedRoot, 4);
   expect(edited).toHaveLength(1);

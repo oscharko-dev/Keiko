@@ -210,6 +210,7 @@ it.each(["en", "de"] as const)(
       const entry = row(container, index);
       expect(entry.dataset.failureOrigin).toBe(facts.failureOrigin);
       expect(entry).toHaveTextContent(locale === "en" ? en : de);
+      expect(entry).not.toHaveAttribute("data-held-up");
       expect(entry).not.toHaveTextContent(facts.refusalReason);
       if ("affectedRelativePath" in facts)
         expect(entry).toHaveTextContent(facts.affectedRelativePath);
@@ -259,6 +260,7 @@ it.each(["en", "de"] as const)(
       const entry = row(container, index);
       expect(entry).toHaveTextContent(lead);
       expect(entry).toHaveTextContent(words.next);
+      expect(entry).toHaveAttribute("data-held-up", "true");
       expect(entry).not.toHaveTextContent(words.wrong);
     }
   },
@@ -638,6 +640,34 @@ describe("a failed command's row", () => {
     expect(row(container, 2)).toHaveTextContent("Ungültige Argumente");
     expect(row(container, 0)).not.toHaveTextContent("dem Modell gemeldet");
   });
+});
+
+// Review of #4923: a shortened log whose first line opens with a bracket was taken for JSON and went
+// behind "Technical details".
+describe("a shortened output that opens with a bracket", () => {
+  const structured = (head: string): boolean => {
+    const container = renderTools([
+      shell("call-bracket", "failed", {
+        exitCode: 1,
+        command: { text: "npm run build", truncated: false },
+        output: { head, tail: "", lineCount: 400, hiddenLineCount: 380, truncated: true },
+      }),
+    ]);
+    const output = within(row(container, 0)).getByRole("figure", { name: "Output", hidden: true });
+    const inDetails = output.closest("details") !== row(container, 0);
+    cleanup();
+    return inDetails;
+  };
+
+  it.each(["[12:00:01] Building", "[1/3] Compiling", "[2026-12-22] start", "[7] done"])(
+    "shows %s as the log it is",
+    (head) => expect(structured(head)).toBe(false),
+  );
+
+  it.each(['[{"id": 1', '{"items": [', "[1, 2, 3", "[true, false", "[", '["a"'])(
+    "keeps %s with the technical details",
+    (head) => expect(structured(head)).toBe(true),
+  );
 });
 
 describe("a successful command's row", () => {

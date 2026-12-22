@@ -89,13 +89,13 @@ describe("applyShellUndoAction — AppShell undo wiring (epic #518 #527 / ADR-00
     const api = fakeApi();
     const action: WorkspaceUiAction = {
       kind: "ui.panel.toggle",
-      panel: "project",
+      panel: "inspector",
       before: false,
       after: true,
     };
     applyShellUndoAction(target(false, api), action);
     expect(api.setToolOpen).toHaveBeenCalledTimes(1);
-    expect(api.setToolOpen).toHaveBeenCalledWith("project", true);
+    expect(api.setToolOpen).toHaveBeenCalledWith("inspector", true);
     expect(api.toggleTool).not.toHaveBeenCalled();
   });
 
@@ -226,7 +226,7 @@ describe("applyShellUndoAction — AppShell undo wiring (epic #518 #527 / ADR-00
     const api = fakeApi();
     const inverseOfOpen: WorkspaceUiAction = {
       kind: "ui.panel.toggle",
-      panel: "project",
+      panel: "inspector",
       before: true,
       after: false,
     };
@@ -243,7 +243,7 @@ describe("applyShellUndoAction — AppShell undo wiring (epic #518 #527 / ADR-00
     const api = fakeApi();
     const redoOfOpen: WorkspaceUiAction = {
       kind: "ui.panel.toggle",
-      panel: "project",
+      panel: "inspector",
       before: false,
       after: true,
     };
@@ -274,7 +274,7 @@ describe("applyShellUndoAction — AppShell undo wiring (epic #518 #527 / ADR-00
     const api = fakeApi();
     const action: WorkspaceUiAction = {
       kind: "ui.panel.toggle",
-      panel: "project",
+      panel: "inspector",
       before: true,
       after: false,
     };
@@ -282,7 +282,7 @@ describe("applyShellUndoAction — AppShell undo wiring (epic #518 #527 / ADR-00
     applyShellUndoAction(target(true, api), action);
 
     expect(api.setToolOpen).toHaveBeenCalledTimes(1);
-    expect(api.setToolOpen).toHaveBeenCalledWith("project", false);
+    expect(api.setToolOpen).toHaveBeenCalledWith("inspector", false);
     expect(api.toggleTool).not.toHaveBeenCalled();
   });
 
@@ -313,22 +313,24 @@ describe("applyShellUndoAction — AppShell undo wiring (epic #518 #527 / ADR-00
 
 describe("shellPanelIsOpen — the one openness rule both sides of undo read", () => {
   it("reports open for a present, non-minimized panel window", () => {
-    expect(shellPanelIsOpen([panelWindow({ id: "project", type: "project" })], "project")).toBe(
-      true,
-    );
+    expect(
+      shellPanelIsOpen([panelWindow({ id: "inspector", type: "inspector" })], "inspector"),
+    ).toBe(true);
   });
 
   it("reports closed for a minimized panel window (the tool seam restores it)", () => {
     expect(
       shellPanelIsOpen(
-        [panelWindow({ id: "project", type: "project", minimized: true })],
-        "project",
+        [panelWindow({ id: "inspector", type: "inspector", minimized: true })],
+        "inspector",
       ),
     ).toBe(false);
   });
 
   it("reports closed when no window of that type exists, and for an unhydrated workspace", () => {
-    expect(shellPanelIsOpen([panelWindow({ id: "chat-1", type: "chat" })], "project")).toBe(false);
-    expect(shellPanelIsOpen(null, "project")).toBe(false);
+    expect(shellPanelIsOpen([panelWindow({ id: "chat-1", type: "chat" })], "inspector")).toBe(
+      false,
+    );
+    expect(shellPanelIsOpen(null, "inspector")).toBe(false);
   });
 });

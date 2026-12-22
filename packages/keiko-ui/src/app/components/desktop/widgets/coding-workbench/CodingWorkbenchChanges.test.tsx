@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
-import type { ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   GitChangedFile,
@@ -22,7 +22,11 @@ import {
   type CodingWorkbenchChangesClient,
   type UseCodingWorkbenchChangesInput,
 } from "@/lib/useCodingWorkbenchChanges";
-import { CodingWorkbenchChangesView } from "./CodingWorkbenchChanges";
+import { CodingWorkbenchChangesView, WorkbenchReviewLayer } from "./CodingWorkbenchChanges";
+import { useModalInteractionLockState } from "../../hooks/useModalInteractionLock";
+import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
+import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import { resetRememberedChangesSplits } from "./useChangesSplit";
 
 // The window reads the run's changes once and hands the result to the view; this panel is that
@@ -151,6 +155,251 @@ function renderChanges(
   );
 }
 
+function ReviewPanelWithComposer({
+  changesClient,
+  addReference,
+  changeSignal = null,
+  scope = ROOT,
+}: {
+  readonly changesClient: CodingWorkbenchChangesClient;
+  readonly addReference: ((references: string) => void) | null;
+  readonly changeSignal?: string | null;
+  readonly scope?: string;
+}): ReactNode {
+  const [open, setOpen] = useState(false);
+  const locked = useModalInteractionLockState();
+  const close = (): void => setOpen(false);
+  const handoff = useWorkbenchReviewHandoff(scope, open, close);
+  const changes = useCodingWorkbenchChanges({
+    root: ROOT,
+    runRoot: ROOT,
+    runId: "run-2482",
+    changeSignal,
+    bindingPending: false,
+    client: changesClient,
+  });
+  return (
+    <div inert={locked} data-testid="workspace">
+      <button type="button" onClick={() => setOpen(true)}>
+        Review changes
+      </button>
+      <textarea aria-label="Task instructions" />
+      <WorkbenchReviewLayer
+        scope={scope}
+        open={open}
+        changes={changes}
+        pairing="paired"
+        close={close}
+        returnFocus={() => null}
+        addLineReference={addReference}
+        handoff={handoff}
+      />
+      <CodingWorkbenchChangesView changes={changes} pairing="paired" hidden={open} />
+    </div>
+  );
+}
+
+it("releases the workspace before handing a reviewed line to the composer", async () => {
+  const addReference = vi.fn((_references: string) => {
+    expect(screen.getByTestId("workspace")).not.toHaveAttribute("inert");
+    screen.getByRole("textbox", { name: "Task instructions" }).focus();
+  });
+  render(<ReviewPanelWithComposer changesClient={client()} addReference={addReference} />);
+  const trigger = screen.getByRole("button", { name: "Review changes" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const review = screen.getByRole("dialog", { name: "Changes" });
+  expect(screen.getByTestId("workspace")).toHaveAttribute("inert");
+  fireEvent.click(await within(review).findByRole("button", { name: /Comment on line 1 of/u }));
+  expect(addReference).not.toHaveBeenCalled();
+  fireEvent.click(within(review).getByRole("button", { name: "Add to draft (1)" }));
+  await waitFor(() => expect(addReference).toHaveBeenCalledOnce());
+  expect(review).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Task instructions" })).toHaveFocus();
+});
+
+it("jumps from the compact file selector to a named diff, keeping viewed markers", async () => {
+  const changesClient = client({
+    getStatus: vi.fn(async () => status([changedFile(0), changedFile(1)])),
+  });
+  render(<ReviewPanelWithComposer changesClient={changesClient} addReference={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const review = within(screen.getByRole("dialog", { name: "Changes" }));
+  const picker = await review.findByRole("combobox", { name: "Changed files" });
+  await review.findByText("Viewed");
+  const second = within(picker).getByRole<HTMLOptionElement>("option", { name: "src/file-001.ts" });
+  fireEvent.change(picker, { target: { value: second.value } });
+  expect(review.getByRole("region", { name: "Diff for src/file-000.ts" })).toBeVisible();
+  fireEvent.click(review.getByRole("button", { name: "Go to file" }));
+  await waitFor(() =>
+    expect(review.getByRole("region", { name: "Diff for src/file-001.ts" })).toHaveFocus(),
+  );
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(2));
+  fireEvent.click(review.getByRole("button", { name: /src\/file-000\.ts/u }));
+  await waitFor(() =>
+    expect(review.getByRole("region", { name: "Diff for src/file-000.ts" })).toHaveFocus(),
+  );
+  expect(review.getAllByRole("combobox", { name: "Changed files" })).toHaveLength(1);
+  expect(review.getByRole("combobox", { name: "Changed files" })).toHaveDisplayValue(
+    "src/file-000.ts",
+  );
+  expect(review.getAllByRole("button", { name: "Go to file" })).toHaveLength(1);
+});
+
+async function openReview(): Promise<ReturnType<typeof within>> {
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const review = within(screen.getByRole("dialog", { name: "Changes" }));
+  await review.findByRole("button", { name: /Comment on line 1 of/u });
+  return review;
+}
+
+it("keeps marked lines when the review closes, and drops them for other work", async () => {
+  const changesClient = client();
+  const addReference = vi.fn();
+  const view = render(
+    <ReviewPanelWithComposer changesClient={changesClient} addReference={addReference} />,
+  );
+  const review = await openReview();
+  fireEvent.click(review.getByRole("button", { name: /Comment on line 1 of/u }));
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  expect((await openReview()).getByRole("button", { name: "Add to draft (1)" })).toBeVisible();
+
+  view.rerender(
+    <ReviewPanelWithComposer
+      changesClient={changesClient}
+      addReference={addReference}
+      scope="another task"
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Add to draft (1)" })).toBeNull();
+  expect(addReference).not.toHaveBeenCalled();
+});
+
+it("keeps marked lines that the composer could not take when the review closed", async () => {
+  const changesClient = client();
+  const addReference = vi.fn();
+  const view = render(
+    <ReviewPanelWithComposer changesClient={changesClient} addReference={addReference} />,
+  );
+  const review = await openReview();
+  fireEvent.click(review.getByRole("button", { name: /Comment on line 1 of/u }));
+  fireEvent.click(review.getByRole("button", { name: "Add to draft (1)" }));
+  view.rerender(<ReviewPanelWithComposer changesClient={changesClient} addReference={null} />);
+  await act(async () => {
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
+  });
+  expect(addReference).not.toHaveBeenCalled();
+
+  view.rerender(
+    <ReviewPanelWithComposer changesClient={changesClient} addReference={addReference} />,
+  );
+  const again = await openReview();
+  fireEvent.click(again.getByRole("button", { name: "Add to draft (1)" }));
+  await waitFor(() => expect(addReference).toHaveBeenCalledOnce());
+
+  expect((await openReview()).queryByRole("button", { name: /Add to draft/u })).toBeNull();
+});
+
+it("drops the viewed marks when the worktree was read again", async () => {
+  const changesClient = client({
+    getStatus: vi.fn(async () => status([changedFile(0), changedFile(1)])),
+  });
+  const panel = (changeSignal: string | null): ReactElement => (
+    <ReviewPanelWithComposer
+      changesClient={changesClient}
+      addReference={vi.fn()}
+      changeSignal={changeSignal}
+    />
+  );
+  const view = render(panel(null));
+  const review = await openReview();
+  fireEvent.click(review.getByRole("button", { name: /^src\/file-001\.ts/u }));
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(2));
+
+  view.rerender(panel("an edit settled"));
+  // The file on screen is the only one the person is looking at now.
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(1));
+  expect(
+    within(review.getByRole("button", { name: /^src\/file-001\.ts/u })).getByText("Viewed"),
+  ).toBeInTheDocument();
+});
+
+// Review of #4923: the old diff stays on screen while it is read again, and counted as seen.
+it("marks a file as viewed only once its new diff is on screen", async () => {
+  const getDiff = vi.fn(client().getDiff);
+  const getStatus = vi.fn(async () => status([changedFile(0)]));
+  const changesClient = client({ getStatus, getDiff });
+  const panel = (changeSignal: string | null): ReactElement => (
+    <ReviewPanelWithComposer
+      changesClient={changesClient}
+      addReference={vi.fn()}
+      changeSignal={changeSignal}
+    />
+  );
+  const view = render(panel(null));
+  const review = await openReview();
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(1));
+  const settled = getDiff.mock.results.at(-1)?.value as ReturnType<typeof getDiff>;
+  let land = (): void => undefined;
+  getDiff.mockReturnValueOnce(
+    new Promise((resolve) => {
+      land = (): void => resolve(settled);
+    }),
+  );
+  getStatus.mockImplementation(async () => status([changedFile(0), changedFile(1)]));
+  view.rerender(panel("an edit settled"));
+  await review.findByRole("button", { name: /^src\/file-001\.ts/u });
+  await act(async () => Promise.resolve());
+  expect(review.queryAllByText("Viewed")).toHaveLength(0);
+  await act(async () => land());
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(1));
+});
+
+it("follows the shown file to its new place in a re-read list", async () => {
+  const getStatus = vi
+    .fn(async () => status([changedFile(0), changedFile(1)]))
+    .mockResolvedValueOnce(status([changedFile(1)]));
+  const changesClient = client({ getStatus });
+  const panel = (changeSignal: string | null): ReactElement => (
+    <ReviewPanelWithComposer
+      changesClient={changesClient}
+      addReference={vi.fn()}
+      changeSignal={changeSignal}
+    />
+  );
+  const view = render(panel(null));
+  const review = await openReview();
+  const picker = review.getByRole("combobox", { name: "Changed files" });
+  expect(picker).toHaveDisplayValue("src/file-001.ts");
+  picker.focus();
+  view.rerender(panel("an edit settled"));
+  await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(2));
+  expect(picker).toHaveDisplayValue("src/file-001.ts");
+  expect(picker).toHaveFocus();
+});
+
+it("says in the compact file selector that a bounded list is not complete", async () => {
+  const changesClient = client({ getStatus: vi.fn().mockResolvedValue(boundedStatus(3, 7)) });
+  render(<ReviewPanelWithComposer changesClient={changesClient} addReference={vi.fn()} />);
+  const review = await openReview();
+  expect(
+    review.getByRole("combobox", { name: "Showing 3 of 7 changed files" }),
+  ).toBeInTheDocument();
+});
+
+it("brings the Changes card back as it was left when the review closes", async () => {
+  render(<ReviewPanelWithComposer changesClient={client()} addReference={vi.fn()} />);
+  await expandChanges();
+  await screen.findByRole("button", { name: "Open file diff" });
+  await waitFor(() => expect(document.querySelector("details")).toHaveAttribute("open"));
+  await openReview();
+  expect(document.querySelector("details")).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(document.querySelector("details")).toHaveAttribute("open"));
+});
+
 async function expandChanges(): Promise<void> {
   const summary = await screen.findByText(/^(?:\d+ changed files?|Showing \d+ of .*|Changes)$/u, {
     selector: "summary",
@@ -207,6 +456,71 @@ describe("CodingWorkbenchChanges", () => {
     expect(changesClient.getHistory).toHaveBeenCalledWith(ROOT);
     expect(changesClient.getDiff).toHaveBeenCalledWith(ROOT, "src/file-000.ts");
     expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("keeps edit and draft actions in the inline diff and the shared viewer read-only", async () => {
+    const changesClient = client();
+    render(
+      <CodingWorkbenchOpenFileProvider root={ROOT} openEditorFile={vi.fn()}>
+        <CodingWorkbenchLineCommentProvider value={vi.fn()}>
+          <ChangesPanel
+            root={ROOT}
+            runRoot={ROOT}
+            runId="run-2482"
+            changeSignal={null}
+            bindingPending={false}
+            pairing="paired"
+            client={changesClient}
+          />
+        </CodingWorkbenchLineCommentProvider>
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await expandChanges();
+
+    const view = await screen.findByRole("button", { name: "Open file diff" });
+    expect(screen.getByRole("button", { name: /in the Editor/u })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Comment on line 1 of/u })).toBeVisible();
+    view.focus();
+    fireEvent.click(view);
+    const dialog = screen.getByRole("dialog", { name: "src/file-000.ts" });
+    expect(dialog).toHaveTextContent("export const value = 'old';");
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /in the Editor/u })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /Comment on line 1 of/u })).toBeNull();
+    expect(changesClient.getDiff).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(view).toHaveFocus());
+  });
+
+  it("returns focus to Changes when the review loses its workspace binding", async () => {
+    const changesClient = client();
+    const view = renderChanges(changesClient);
+    await expandChanges();
+    const trigger = await screen.findByRole("button", { name: "Open file diff" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const viewer = screen.getByRole("dialog", { name: "src/file-000.ts" });
+    await waitFor(() => expect(viewer.contains(document.activeElement)).toBe(true));
+
+    view.rerender(
+      <ChangesPanel
+        root="/managed/other/workspace"
+        runRoot={ROOT}
+        runId="run-2482"
+        changeSignal="workspace-changed"
+        bindingPending={false}
+        pairing="paired"
+        client={changesClient}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "task-workspace binding is no longer available",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const summary = screen.getByText("Changes", { selector: "summary" });
+    await waitFor(() => expect(summary).toHaveFocus());
+    expect(changesClient.getDiff).toHaveBeenCalledTimes(1);
   });
 
   // #4586 (owner): a "0 changed files" disclosure that opens to say nothing was noise. An unchanged

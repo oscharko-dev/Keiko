@@ -61,7 +61,12 @@ export function readCodingHistory(ctx: RouteContext, deps: UiHandlerDeps): Route
   const history = deps.codingHistory;
   // Before pairing a 404 is routine (#4068 W9) and writes no history line.
   if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) return unavailable(ctx);
-  const detail = history?.detail(ctx.params.id ?? "", ctx.correlationId ?? UNKNOWN_CORRELATION_ID);
+  const before = ctx.url.searchParams.get("before") ?? undefined;
+  const detail = history?.detail(
+    ctx.params.id ?? "",
+    ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+    before,
+  );
   return detail === undefined
     ? unavailable(ctx, history, ctx.params.id)
     : {

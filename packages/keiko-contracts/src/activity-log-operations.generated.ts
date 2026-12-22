@@ -12781,6 +12781,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      taskCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      earlierPage: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       truncated: {
         type: "boolean",
         dataClass: "closed-enum",

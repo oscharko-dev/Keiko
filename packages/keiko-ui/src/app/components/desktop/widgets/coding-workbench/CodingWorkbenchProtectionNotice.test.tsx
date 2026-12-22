@@ -378,6 +378,16 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     await settled();
   });
 
+  it("hands the focus to the status line where the information panel keeps the details", async () => {
+    render(status(WINDOWS, { showReadiness: false }));
+    await screen.findByTestId(NOTICE);
+    closeButton().focus();
+    fireEvent.click(closeButton());
+    expect(screen.queryByText("Readiness details")).toBeNull();
+    expect(screen.getByTestId("coding-runtime-status")).toHaveFocus();
+    await settled();
+  });
+
   it("waits while a new Start is pending and returns with the displayed run", async () => {
     const failed = { ...WINDOWS, state: "failed" } as const;
     const { rerender } = render(status(failed));

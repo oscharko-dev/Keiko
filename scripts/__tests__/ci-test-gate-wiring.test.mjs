@@ -549,16 +549,20 @@ describe("CI test/gate wiring guard", () => {
       (step) => step.run === "npm run typecheck",
     );
     expect(coreTypecheck).toHaveLength(1);
-    // #4855: the typecheck runs once per OS, on the full leg only.
-    const smokeTypecheck = parse(ci).jobs["cross-platform-smoke"].steps.filter(
-      (step) => step.run === "npm run typecheck",
-    );
-    expect(smokeTypecheck).toHaveLength(1);
-    expect(smokeTypecheck[0].if).toBe("matrix.leg == 'full'");
+    // #4855: the typecheck runs once per OS. #4931: the macOS one runs in the macos-arm64 leg of
+    // portable-secure-read, a job that never leaves that leg out.
+    const typecheckOf = (id) =>
+      parse(ci).jobs[id].steps.filter((step) => step.run === "npm run typecheck");
+    expect(typecheckOf("cross-platform-smoke").map((step) => step.if)).toEqual([WINDOWS_FULL_LEG]);
+    expect(typecheckOf("portable-secure-read").map((step) => step.if)).toEqual([
+      "matrix.platform_target == 'macos-arm64'",
+    ]);
+    const secureRead = parse(ci).jobs["portable-secure-read"];
+    expect(secureRead["continue-on-error"]).toBeUndefined();
+    for (const step of secureRead.steps) expect(step["continue-on-error"]).toBeUndefined();
     expect(crossPlatform).toContain("- name: Build");
     expect(crossPlatform).toContain("Installable-package smoke with native optional dependencies");
     expect(crossPlatform).toContain("Verify productive native sources on macOS");
-    expect(crossPlatform).toContain("Verify productive native sources on Windows");
     expect(crossPlatform).not.toContain("npm test");
   });
 
@@ -573,8 +577,19 @@ describe("CI test/gate wiring guard", () => {
     expect(crossPlatform).toContain("npm run prepare:bin");
     expect(crossPlatform).toContain("npm run build:ui");
     expect(crossPlatform).toContain("npm run smoke:install");
-    expect(crossPlatform).toContain("Verify productive native sources on Windows");
     expect(crossPlatform).toContain("Smoke the Windows setup bootstrap");
+  });
+
+  // #4931: the Windows `full` leg runs no install smoke, so it builds nothing only a smoke reads.
+  it("prepares the install smokes in exactly the legs that run one", () => {
+    const { steps } = parse(ci).jobs["cross-platform-smoke"];
+    for (const command of ["build:ui", "provision:smoke"]) {
+      const prepared = steps.filter((step) => step.run === `npm run ${command}`);
+      expect(
+        prepared.map((step) => step.if),
+        command,
+      ).toEqual(["runner.os != 'Windows' || matrix.leg != 'full'"]);
+    }
   });
 
   // #4855: Windows runs its two installable smokes as parallel legs. Each OS keeps exactly one

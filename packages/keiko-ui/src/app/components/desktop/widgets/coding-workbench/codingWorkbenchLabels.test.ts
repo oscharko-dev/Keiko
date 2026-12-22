@@ -38,7 +38,7 @@ import {
   runStatusAnnouncement,
   startBlockedReason,
   visibleAlert,
-  visibleAlertFailure,
+  visibleWorkbenchNotice,
   runtimeUnavailableMessageKey,
 } from "./codingWorkbenchLabels";
 import type { CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
@@ -1225,11 +1225,17 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       ...state,
       runtime: { ...state.runtime, status: "error" as const, error: resourceError },
     };
-    expect(visibleAlertFailure(concurrent)).toBe(state.mutation.error);
+    expect(visibleWorkbenchNotice(concurrent, tv, false)?.failure).toBe(state.mutation.error);
     expect(
-      visibleAlertFailure({ ...concurrent, mutation: { ...state.mutation, error: null } }),
+      visibleWorkbenchNotice(
+        { ...concurrent, mutation: { ...state.mutation, error: null } },
+        tv,
+        false,
+      )?.failure,
     ).toBe(resourceError);
-    expect(visibleAlertFailure(createInitialCodingWorkbenchRuntimeState())).toBeNull();
+    expect(
+      visibleWorkbenchNotice(createInitialCodingWorkbenchRuntimeState(), tv, false),
+    ).toBeNull();
   });
 
   it("names the machine error code for any failed mutation", () => {
@@ -1245,10 +1251,10 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   it("shows no runtime-failure alert for the authority refusal of an unpaired window", () => {
     const unpaired = { ...failedMutationState("ui-correlation-9"), pairing: "unpaired" as const };
     expect(visibleAlert(unpaired, tv, false)).toBeNull();
-    expect(visibleAlertFailure(unpaired)).toBeNull();
+    expect(visibleWorkbenchNotice(unpaired, tv, false)).toBeNull();
     const paired = { ...unpaired, pairing: "paired" as const };
     expect(visibleAlert(paired, tv, false)).toContain("CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED");
-    expect(visibleAlertFailure(paired)).not.toBeNull();
+    expect(visibleWorkbenchNotice(paired, tv, false)?.failure).toBe(paired.mutation.error);
   });
 
   it("also keeps a refused read of an unpaired window out of the alerts", () => {
@@ -1526,6 +1532,53 @@ describe("app-session pairing truth (release-audit F-08/RG-12)", () => {
   it("uses the composer blocker for a direct start attempt from an unpaired window", () => {
     expect(startBlockedReason(unpairedState(), t, false)).toBe(
       "codingWorkbench.composer.blocked.unpaired",
+    );
+  });
+
+  // Review of #4923: a runtime the operator switched off read as "Keiko is still checking".
+  it("names a runtime the operator switched off as the composer blocker", () => {
+    const initial = createInitialCodingWorkbenchRuntimeState();
+    const state = {
+      ...initial,
+      pairing: "paired",
+      source: {
+        status: "ready",
+        error: null,
+        value: {
+          runtimePreference: initial.runtimePreference,
+          available: true,
+          verification: "verified",
+        },
+      },
+      workspace: { status: "ready", error: null, value: { health: "healthy" } },
+      runtime: {
+        status: "ready",
+        error: null,
+        value: {
+          requestedMode: initial.requestedMode,
+          runtimeAvailable: false,
+          runtimeUnavailableReason: "runtime-disabled",
+        },
+      },
+    } as unknown as CodingWorkbenchRuntimeState;
+    expect(startBlockedReason(state, t, true)).toBe("codingWorkbench.runtime.disabled");
+  });
+
+  it("names a model that is too small instead of a missing one", () => {
+    const initial = createInitialCodingWorkbenchRuntimeState();
+    const state = {
+      ...initial,
+      source: {
+        status: "ready",
+        error: null,
+        value: { available: false, unavailableReason: "model-context-window-insufficient" },
+      },
+    } as unknown as CodingWorkbenchRuntimeState;
+    const setup = { kind: "setup-needed", steps: ["choose-model"] } as Parameters<
+      typeof startBlockedReason
+    >[5];
+    expect(startBlockedReason(state, t, true, null, null, setup)).toBe(
+      "codingWorkbench.source.unavailableReason.model-context-window-insufficient",
     );
   });
 
