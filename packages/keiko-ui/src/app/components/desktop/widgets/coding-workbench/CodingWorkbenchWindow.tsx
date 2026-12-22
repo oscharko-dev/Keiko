@@ -3006,9 +3006,14 @@ function WorkbenchColumns(
   const t = useCodingWorkbenchTranslate();
   const composerHandle = useRef<ComposerHandle | null>(null);
   const draftSettlement = useDraftSettlement(state.mutation);
+  const podTools = offeredCodingWorkbenchPodTools(state);
   const connectors = withPodTools(
-    useCodingWorkbenchConnectors(undefined, offeredCodingWorkbenchMcpSelection(state)),
-    offeredCodingWorkbenchPodTools(state),
+    useCodingWorkbenchConnectors(
+      undefined,
+      offeredCodingWorkbenchMcpSelection(state),
+      podTools === true,
+    ),
+    podTools,
   );
   const issueIntake = useCodingWorkbenchIssueIntake(
     repositoryRoot ?? "",

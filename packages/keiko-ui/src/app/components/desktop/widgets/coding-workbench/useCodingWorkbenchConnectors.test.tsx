@@ -481,6 +481,25 @@ describe("a Jira or GitHub Pod pick from a list that cannot admit it", () => {
 
 // #4698 review: a runtime that cannot serve Pods never gets one sent, and the menu says why.
 describe("the runtime's Pod capability", () => {
+  it("does not read hidden Jira or GitHub lists on the Knowledge-only chooser", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result, rerender } = renderHook(
+      (enabled: boolean) => useCodingWorkbenchConnectors(list, "explicit", enabled),
+      { initialProps: false },
+    );
+    act(() => result.current.menu.onOpen?.());
+    expect(list).not.toHaveBeenCalled();
+    expect(github.list).not.toHaveBeenCalled();
+    rerender(true);
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(github.list).toHaveBeenCalledTimes(1);
+    rerender(false);
+    act(() => result.current.menu.onOpen?.());
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(github.list).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps only Knowledge scopes on the mapped relay alongside explicit server choices", async () => {
     const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list, "explicit"));

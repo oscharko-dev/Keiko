@@ -40,6 +40,7 @@ function useRefreshOnChange(active: { readonly current: boolean }, reload: () =>
 export function useGitHubPodsCatalog(
   initiallyActive: boolean,
   list = listGitHubPods,
+  enabled = true,
 ): GitHubPodsCatalog {
   const [pods, setPods] = useState<readonly GitHubPodView[]>([]);
   const [loading, setLoading] = useState(initiallyActive);
@@ -56,11 +57,11 @@ export function useGitHubPodsCatalog(
     setRevision((value) => value + 1);
   }, []);
   useRefreshOnChange(active, reload);
-  // Only a new revision reads again. The reader is an effect event, so a reader that is a new
+  // Re-enabling the list or requesting a new revision reads again. The reader is an effect event, so a reader that is a new
   // function on every render, as a production bundle may make of the default, never loops.
   const read = useEffectEvent((signal: AbortSignal) => list(signal));
   useEffect(() => {
-    if (revision === 0) return;
+    if (!enabled || revision === 0) return;
     const controller = new AbortController();
     void read(controller.signal)
       .then((items) => {
@@ -82,6 +83,6 @@ export function useGitHubPodsCatalog(
         if (!controller.signal.aborted) setLoading(false);
       });
     return (): void => controller.abort();
-  }, [revision]);
+  }, [enabled, revision]);
   return { pods, loading, failed, reload };
 }

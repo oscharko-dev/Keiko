@@ -45,6 +45,7 @@ interface JiraCatalogRead extends JiraCatalog {
 export function usePodChoices(
   list: typeof listAtlassianConnectors,
   initiallyBound: boolean,
+  enabled = true,
 ): JiraCatalog & {
   readonly reload: () => void;
   readonly admitPick: (podId: string | null) => boolean;
@@ -69,7 +70,7 @@ export function usePodChoices(
   // A reader that is a new function on each render never reads again by itself.
   const read = useEffectEvent(() => list());
   useEffect(() => {
-    if (generation === 0) return;
+    if (!enabled || generation === 0) return;
     let active = true;
     const finish = (result: JiraCatalog): void => {
       if (active && latest.current.generation === generation) publish({ generation, ...result });
@@ -80,7 +81,7 @@ export function usePodChoices(
     return (): void => {
       active = false;
     };
-  }, [generation, publish]);
+  }, [enabled, generation, publish]);
   useConnectorRefresh(reload);
   return {
     pods,
