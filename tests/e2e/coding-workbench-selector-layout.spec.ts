@@ -59,6 +59,21 @@ async function installRepositoryCatalog(page: Page): Promise<void> {
   );
 }
 
+// The dock follows its end before the browser paints. A box read between two frames, such as right
+// after a draft was filled in, would measure a layout nobody sees.
+async function framePainted(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            resolve();
+          }),
+        );
+      }),
+  );
+}
+
 // How far the region that scrolls around a control is from its end. One that holds everything without
 // scrolling would prove nothing, so it is an error.
 function distanceFromScrollEnd(control: Element): number {
@@ -370,6 +385,7 @@ for (const mode of MODES) {
           pairing.release();
           await expect(announcement).toContainText(mode.attention);
         }
+        await framePainted(page);
         const before = await trigger.boundingBox();
         if (before === null) throw new Error("Repository trigger has no geometry");
         await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
@@ -378,18 +394,8 @@ for (const mode of MODES) {
           pairing.release();
           await expect(announcement).toContainText(mode.attention);
         }
-        // The dock follows its end before the browser paints. A box read between two frames would
-        // measure a layout nobody sees, so the pointer is still down and one frame is painted first.
-        await page.evaluate(
-          () =>
-            new Promise<void>((resolve) => {
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => {
-                  resolve();
-                }),
-              );
-            }),
-        );
+        // The pointer is still down.
+        await framePainted(page);
         const after = await trigger.boundingBox();
         await page.mouse.up();
         const frame = await region.boundingBox();
