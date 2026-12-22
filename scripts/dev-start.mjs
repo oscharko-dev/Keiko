@@ -122,21 +122,39 @@ export function resolveExternalOpener(url, platform = process.platform) {
   return { command: "xdg-open", args: [url] };
 }
 
-function openExternal(url) {
-  const opener = resolveExternalOpener(url);
+// How long `dev:start` waits for the opener's answer. An opener may live as long as the browser it
+// started, so one that still runs then is reported as such, neither as opened nor as failed.
+const OPENER_ANSWER_LIMIT_MS = 15_000;
+
+/** Resolves to "opened" or "running"; rejects when the opener does not start or fails. */
+export function openExternal(url, seams = {}) {
+  const platform = seams.platform ?? process.platform;
+  const opener = resolveExternalOpener(url, platform);
   const readsStdin = opener.stdin !== undefined;
-  const child = spawn(opener.command, [...opener.args], {
-    detached: true,
-    stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
+  return new Promise((resolveOpened, reject) => {
+    const child = (seams.spawnImpl ?? spawn)(opener.command, [...opener.args], {
+      // A detached PowerShell host owns no console and opens no window (#4358).
+      detached: platform !== "win32",
+      windowsHide: true,
+      stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
+    });
+    const timer = globalThis.setTimeout(() => resolveOpened("running"), OPENER_ANSWER_LIMIT_MS);
+    child.once("error", (error) => {
+      globalThis.clearTimeout(timer);
+      reject(new Error(`the browser opener could not start (${error.code ?? "unknown"})`));
+    });
+    child.once("close", (code, signal) => {
+      globalThis.clearTimeout(timer);
+      if (code === 0) resolveOpened("opened");
+      else reject(new Error(`the browser opener ended with ${String(signal ?? code)}`));
+    });
+    if (readsStdin) {
+      // An opener that ends before reading reports itself through its exit code.
+      child.stdin.on("error", () => undefined);
+      child.stdin.end(opener.stdin);
+    }
+    child.unref();
   });
-  child.once("error", (error) => {
-    console.error(`[dev:start] the browser opener could not start (${error.code ?? "unknown"}).`);
-  });
-  if (readsStdin) {
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(opener.stdin);
-  }
-  child.unref();
 }
 
 // A pairing URL never goes into an opener's argument list. What the opener gets instead is decided
@@ -164,8 +182,12 @@ export async function maybeOpenPairedBrowser(pairingSecret, seams = {}) {
   const open = seams.open ?? openExternal;
   if (!requested) return;
   try {
-    open(await handoff(await buildUrl(pairingSecret)));
-    console.log("[dev:start] opened a paired browser window (single-use app-session pairing).");
+    const answer = await open(await handoff(await buildUrl(pairingSecret)));
+    console.log(
+      answer === "running"
+        ? "[dev:start] asked for a paired browser window; the browser opener is still running."
+        : "[dev:start] opened a paired browser window (single-use app-session pairing).",
+    );
   } catch (error) {
     console.error(
       `[dev:start] could not open a paired browser window: ${

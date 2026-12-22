@@ -4,12 +4,14 @@
 //
 // `cmd /c start` percent-expands its argument and would corrupt a pairing fragment (#2478), and an
 // argument list is readable by every process of the user: the fixed program reads the URL from
-// standard input instead.
+// standard input instead. It calls no .NET method, because PowerShell refuses those where application
+// control enforces script rules.
 import { Buffer } from "node:buffer";
 
 const PROGRAM = [
-  "$keikoUrl = [Console]::In.ReadLine()",
-  "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+  "$keikoUrl = ''",
+  "foreach ($line in $input) { $keikoUrl = $line; break }",
+  "if ($keikoUrl -eq '') { exit 3 }",
   "Start-Process -FilePath $keikoUrl",
 ].join("\n");
 

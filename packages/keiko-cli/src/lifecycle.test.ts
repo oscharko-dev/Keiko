@@ -1091,11 +1091,14 @@ describe("runLifecycleCli", () => {
     expect(Buffer.from(win.args.at(-1) ?? "", "base64").toString("utf16le")).toBe(
       [
         "Import-Module Microsoft.PowerShell.Management -ErrorAction Stop",
+        "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {",
         "[Console]::Out.Write('KEIKO_PROGRAM_STARTED' + [char]10); [Console]::Out.Flush()",
         "$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)",
         "$null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action], [Diagnostics.Process]::GetCurrentProcess(), 'Kill'))",
-        "$keikoUrl = [Console]::In.ReadLine()",
-        "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+        "}",
+        "$keikoUrl = ''",
+        "foreach ($line in $input) { $keikoUrl = $line; break }",
+        "if ($keikoUrl -eq '') { exit 3 }",
         "Start-Process -FilePath $keikoUrl",
       ].join("\n"),
     );

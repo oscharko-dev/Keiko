@@ -315,6 +315,43 @@ describe("browser notice authentication lifecycle", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each(["fails", "opens"] as const)(
+    "does not apply the late answer of an earlier attempt that %s to the running one",
+    async (late) => {
+      active = false;
+      const answers: { resolve: () => void; reject: (error: Error) => void }[] = [];
+      vi.mocked(openLauncherBrowser).mockImplementation(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            answers.push({ resolve, reject });
+          }),
+      );
+      render(<BrowserApprovalNotice compact />);
+      fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+      // Connected another way, then lost again, then a second attempt.
+      active = true;
+      fireEvent.focus(window);
+      await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+      active = false;
+      fireEvent.focus(window);
+      fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+      await waitFor(() => expect(answers).toHaveLength(2));
+      vi.useFakeTimers();
+      await act(async () => {
+        if (late === "fails") answers[0]?.reject(new TypeError("late"));
+        else answers[0]?.resolve();
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+      // The second attempt's own answer still counts.
+      await act(async () => {
+        answers[1]?.reject(new TypeError("unavailable"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent("reopen Keiko from its launcher");
+    },
+  );
+
   it("keeps the launcher text when the opener itself failed, and names no browser", async () => {
     active = false;
     vi.mocked(openLauncherBrowser).mockRejectedValueOnce(new TypeError("unavailable"));

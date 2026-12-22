@@ -380,7 +380,7 @@ describe("browserOpener", () => {
     expect(opener.input).toBe(`${url}\n`);
     const program = Buffer.from(opener.args.at(-1) ?? "", "base64").toString("utf16le");
     expect(`${opener.args.join(" ")} ${program}`).not.toContain("keiko-app-session");
-    expect(program).toContain("[Console]::In.ReadLine()");
+    expect(program).toContain("foreach ($line in $input)");
   });
 
   it("passes the URL as the only argument elsewhere", () => {

@@ -10,9 +10,13 @@
 // appears in the PowerShell host's command line (ADR-0141). The program is framed like every other
 // fixed program: `Start-Process` keeps its own limit, counted from the program's first statement,
 // and the host start is bounded separately.
+//
+// Application control with script rules (AppLocker, WDAC) runs PowerShell in Constrained Language
+// Mode, which refuses every .NET method call. The program therefore uses only what that mode allows:
+// it reads its input through PowerShell's own `$input`, never through `[Console]::In`.
 import { isLoopbackBrowserUrl } from "./loopback-browser-url.js";
 import {
-  boundedPowerShellProgram,
+  boundedConstrainedPowerShellProgram,
   boundedPowerShellTimeoutMs,
   encodePowerShellProgram,
 } from "./windows-powershell-program.js";
@@ -48,8 +52,9 @@ function openerSource(app: WindowsBrowserApp | undefined): string {
     app === undefined
       ? "Start-Process -FilePath $keikoUrl"
       : `Start-Process -FilePath '${app}' -ArgumentList $keikoUrl`;
-  return `$keikoUrl = [Console]::In.ReadLine()
-if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }
+  return `$keikoUrl = ''
+foreach ($line in $input) { $keikoUrl = $line; break }
+if ($keikoUrl -eq '') { exit 3 }
 ${start}`;
 }
 
@@ -71,7 +76,11 @@ export function resolveWindowsUrlOpener(
       "-NonInteractive",
       "-EncodedCommand",
       encodePowerShellProgram(
-        boundedPowerShellProgram(openerSource(app), WINDOWS_URL_OPENER_TIMEOUT_MS, PREPARATION),
+        boundedConstrainedPowerShellProgram(
+          openerSource(app),
+          WINDOWS_URL_OPENER_TIMEOUT_MS,
+          PREPARATION,
+        ),
       ),
     ],
     stdin: `${url}\n`,

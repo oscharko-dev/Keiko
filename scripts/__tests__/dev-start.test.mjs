@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -24,6 +25,7 @@ const {
   maybeOpenPairedBrowser,
   reopenDevBrowser,
   npmCommand,
+  openExternal,
   pairedDevBrowserUrl,
   prepareRunnerCriticalSection,
   resolveOpenBrowserRequested,
@@ -477,8 +479,9 @@ describe("dev-start npm process wrapper", () => {
     const program = Buffer.from(encoded, "base64").toString("utf16le");
     expect(`${win.args.join(" ")} ${program}`).not.toContain("keiko-app-session");
     expect(program.split("\n")).toEqual([
-      "$keikoUrl = [Console]::In.ReadLine()",
-      "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+      "$keikoUrl = ''",
+      "foreach ($line in $input) { $keikoUrl = $line; break }",
+      "if ($keikoUrl -eq '') { exit 3 }",
       "Start-Process -FilePath $keikoUrl",
     ]);
     const mac = resolveExternalOpener(url, "darwin");
@@ -654,6 +657,82 @@ describe("dev-start app-session pairing launcher", () => {
     expect(error).toHaveBeenCalledWith(
       "[dev:start] could not open a paired browser window: dist missing",
     );
+  });
+
+  // The opener answers through events; what the terminal says has to follow them.
+  function openerProcess(answer) {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: Object.assign(new EventEmitter(), { end: vi.fn() }),
+      unref: vi.fn(),
+    });
+    if (answer !== undefined) process.nextTick(() => child.emit(...answer));
+    return child;
+  }
+
+  async function reported(answer, platform) {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    log.mockClear();
+    error.mockClear();
+    const spawnImpl = vi.fn(() => openerProcess(answer));
+    await maybeOpenPairedBrowser("secret", {
+      requested: true,
+      buildUrl: () => Promise.resolve("http://localhost:1983/#keiko-app-session=x"),
+      handoff: (url) => Promise.resolve(url),
+      open: (url) => openExternal(url, { platform, spawnImpl }),
+    });
+    return {
+      log: log.mock.calls.flat(),
+      error: error.mock.calls.flat(),
+      options: spawnImpl.mock.calls[0]?.[2],
+    };
+  }
+
+  const OPENED = "[dev:start] opened a paired browser window (single-use app-session pairing).";
+  const FAILED = "[dev:start] could not open a paired browser window: the browser opener";
+
+  it.each(["darwin", "win32", "linux"])(
+    "says that a window opened only after the opener succeeded (%s)",
+    async (platform) => {
+      expect(await reported(["close", 0, null], platform)).toMatchObject({
+        log: [OPENED],
+        error: [],
+      });
+      expect(await reported(["close", 3, null], platform)).toMatchObject({
+        log: [],
+        error: [`${FAILED} ended with 3`],
+      });
+      expect(await reported(["close", null, "SIGKILL"], platform)).toMatchObject({
+        log: [],
+        error: [`${FAILED} ended with SIGKILL`],
+      });
+      const refused = Object.assign(new Error("spawn"), { code: "ENOENT" });
+      expect(await reported(["error", refused], platform)).toMatchObject({
+        log: [],
+        error: [`${FAILED} could not start (ENOENT)`],
+      });
+    },
+  );
+
+  it("keeps a console for the Windows opener and detaches the others", async () => {
+    expect((await reported(["close", 0, null], "win32")).options.detached).toBe(false);
+    expect((await reported(["close", 0, null], "darwin")).options.detached).toBe(true);
+  });
+
+  it("claims neither success nor failure while the opener is still running", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = reported(undefined, "linux");
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await pending).toMatchObject({
+        log: [
+          "[dev:start] asked for a paired browser window; the browser opener is still running.",
+        ],
+        error: [],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

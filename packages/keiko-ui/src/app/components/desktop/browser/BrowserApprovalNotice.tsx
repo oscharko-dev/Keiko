@@ -45,17 +45,23 @@ function useBrowserConnection(): BrowserConnection {
       setLaunchFailed(false);
     }
   }, [inventory.result?.state, launchFailed]);
+  // An opener may answer long after its connection came and went; only the last click may be answered.
+  const lastAttempt = useRef(0);
   const connect = async (): Promise<void> => {
+    lastAttempt.current += 1;
+    const attempt = lastAttempt.current;
     setWorking(true);
     setLaunchFailed(false);
     setLaunchOpened(false);
     try {
       await openLauncherBrowser();
-      setLaunchOpened(true);
+      if (attempt === lastAttempt.current) setLaunchOpened(true);
       inventory.refresh();
     } catch (error) {
-      setWorking(false);
-      setLaunchFailed(true);
+      if (attempt === lastAttempt.current) {
+        setWorking(false);
+        setLaunchFailed(true);
+      }
       reportClientDiagnostic("Native browser connection failed.", {
         errorKind: bffRequestErrorKind(error),
         errorEvidence: clientErrorEvidence(error),

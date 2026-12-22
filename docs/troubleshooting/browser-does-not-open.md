@@ -10,7 +10,8 @@
 
 `keiko start` reports that Keiko runs, then prints
 `keiko start: failed to open <url> in the default browser.`, or **Connect browser** answers with
-**Retry** and no window opens.
+**Retry** and no window opens. A second `keiko start` while Keiko already runs passes the request to the
+running Keiko and prints no failure: the outcome is only in the Activity Log.
 
 **Root Cause**
 
@@ -48,7 +49,16 @@ On macOS a `security.browser-handoff.delivery` line with `handoff-page-fallback`
 2. If the failure is `EPERM` or `EACCES`, ask your administrator to allow the program named above
    for your account. `osascript`, `/usr/bin/open` and PowerShell are part of the operating system.
 3. If the failure is `ENOENT`, install the missing program: `xdg-open` or the browser itself.
-4. On macOS make sure that a browser is installed and set as the default browser.
+4. If the failure is `browser-opener-exit` or `browser-opener-signal`, make sure that a browser is
+   installed and set as the default browser, then try again. If it repeats, security software ended
+   the program or refused what it does: ask your administrator to look for a blocked `osascript`,
+   PowerShell or browser start at the time of the failure.
+5. If a second `keiko start` opened no window, select **Connect browser** in an open Keiko window, or
+   run `keiko stop` and then `keiko start`: a fresh start prints the failure.
+
+Application control that enforces PowerShell script rules (Constrained Language Mode) also refused the
+opener itself in versions up to 1.7.2, reported as `browser-opener-exit`. Later versions open the
+browser there; update Keiko on such a computer.
 
 Do not weaken a browser or application-control policy for this, and do not copy Keiko's one-time
 pages: each is valid once and for two minutes.
