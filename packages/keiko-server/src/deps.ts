@@ -552,6 +552,7 @@ import {
   withLocalControl,
   type CodingRunWindowView,
 } from "./coding-runtime/codingRunWindowView.js";
+import { retiredWorkspaceRecovery } from "./coding-runtime/retiredWorkspaceRecovery.js";
 import {
   createCodingRunControlDirectory,
   type CodingRunControlDirectory,
@@ -6480,23 +6481,6 @@ function buildWorkbenchWindow(
   };
 }
 
-/** An interrupted window above the new limit has no view of its own. Only offer
- * its recovery on the exact checkout selected in this otherwise idle window. */
-function retiredWorkspaceRecovery(
-  args: UiHandlerRuntimeAssemblyArgs,
-): CodingRuntimeSnapshot | undefined {
-  const runs = args.bundle.codingRuntimeRunStore;
-  const active = args.bundle.workspaceLifecycle?.getActive();
-  if (!runs || !active) return undefined;
-  const recovery = runs.workspaceRecovery(
-    createHash("sha256").update(active.binding.activeRoot, "utf8").digest("hex"),
-  );
-  if (!recovery) return undefined;
-  const slot = runs.workbenchSlotOf(recovery.runId);
-  const limit = parseParallelSessionLimit(args.options.env[PARALLEL_SESSION_LIMIT_ENV]);
-  return slot !== undefined && slot >= limit ? recovery : undefined;
-}
-
 function createWorkbenchView(
   args: UiHandlerRuntimeAssemblyArgs,
   bootstrap: WorkbenchSlotServices["codingRuntimeControlPlane"],
@@ -6508,7 +6492,12 @@ function createWorkbenchView(
   const hostView = shared.runtimeHost?.forView();
   const runView: CodingRunWindowView = createCodingRunWindowView({
     fallback: bootstrap.orchestrator,
-    retiredRecovery: () => retiredWorkspaceRecovery(args),
+    retiredRecovery: () =>
+      retiredWorkspaceRecovery(
+        args.bundle.codingRuntimeRunStore,
+        () => args.bundle.workspaceLifecycle?.getActive(),
+        parseParallelSessionLimit(args.options.env[PARALLEL_SESSION_LIMIT_ENV]),
+      ),
     snapshots,
     projection: hostView?.projection,
     createActor: (durable) => {

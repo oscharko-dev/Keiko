@@ -399,6 +399,8 @@ export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
   readonly hasBlockingWorkspaceRun: (workspaceDigest: string, exceptRunId?: string) => boolean;
   /** Healthy parallel runs can share a checkout, but an unacknowledged recovery holds it. */
   readonly workspaceRecovery: (workspaceDigest: string) => CodingRuntimeSnapshot | undefined;
+  /** Whether an interrupted run is left in a window from `limit` on, whatever its checkout is. */
+  readonly hasRecoveryFromSlot: (limit: number) => boolean;
   /** Retains the Workbench's status and admission semantics using the same ledger. */
   readonly forWorkbench: (workbenchSlot: number) => CodingRuntimeSnapshotStore;
 }
@@ -693,6 +695,9 @@ export function createCodingRuntimeRunStore(
     "UPDATE coding_runtime_snapshots SET terminal_at = ?, updated_at = ?, revision = revision + 1 WHERE run_id = ? AND state = 'recovery-required' AND recovery_acknowledged_at IS NOT NULL AND terminal_at IS NULL",
   );
   const remove = db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id = ?");
+  const recoveryFromSlot = db.prepare(
+    "SELECT 1 FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND state = 'recovery-required' AND workbench_slot >= ? LIMIT 1",
+  );
   const slotOf = db.prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?");
   // While a run is ending, its pending transition owns the next revision. A late first
   // receipt on a settled run advances the revision itself without changing the ending time.
@@ -916,6 +921,7 @@ export function createCodingRuntimeRunStore(
       workspaceHolders(workspaceDigest, exceptRunId).length > 0,
     workspaceRecovery: (workspaceDigest) =>
       workspaceHolders(workspaceDigest).find((row) => row.state === "recovery-required"),
+    hasRecoveryFromSlot: (limit): boolean => recoveryFromSlot.get(limit) !== undefined,
     listRecentActive: (limit = 100): readonly CodingRuntimeSnapshot[] =>
       rows(listActive.all(null, null, assertLimit(limit)) as unknown as Row[]),
     listAll: (limit = 100): readonly CodingRuntimeSnapshot[] =>
