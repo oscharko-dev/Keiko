@@ -95,7 +95,7 @@ export type EditorAgentQueueOutcome =
 
 interface QueueOptions {
   readonly runtimeOwned?: boolean | undefined;
-  readonly onExpire?: (() => void) | undefined;
+  readonly onExpire?: ((result: EditorAgentActionResult) => void) | undefined;
 }
 
 type PendingIdentity = Pick<EditorAgentAction, "actionId" | "sessionId" | "idempotencyKey">;
@@ -152,6 +152,7 @@ export interface EditorAgentRegistry {
 }
 
 interface PendingAction {
+  readonly onExpire: QueueOptions["onExpire"];
   readonly action: EditorAgentAction;
   readonly timer: unknown;
   readonly runtimeOwned: boolean;
@@ -346,7 +347,9 @@ function cancelPendingByAuthorityRunImpl(
       state.clearTimer(entry.timer);
       inner.delete(actionId);
       cancelled += 1;
-      emit(state, { type: "result", result: cancelledRuntimeResult(entry.action) });
+      const result = cancelledRuntimeResult(entry.action);
+      entry.onExpire?.(result);
+      emit(state, { type: "result", result });
     }
     if (inner.size === 0) state.pending.delete(sessionId);
   }
@@ -369,31 +372,22 @@ function isRuntimeActionForRun(
 }
 
 function cancelledRuntimeResult(action: EditorAgentAction): EditorAgentActionResult {
-  return {
-    schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-    actionId: action.actionId,
-    sessionId: action.sessionId,
-    ...resultRootAttribution(action),
-    status: "failed",
-    message: "The runtime action was cancelled.",
-  };
+  return lifecycleFailure(action, "CANCELLED", "The review expired before the edit was applied.");
 }
 
-function onTimeout(state: RegistryState, action: EditorAgentAction, onExpire?: () => void): void {
+function onTimeout(state: RegistryState, action: EditorAgentAction): void {
   const inner = state.pending.get(action.sessionId);
-  // A stale timer must never evict a newer action reusing the same key.
-  if (inner?.get(action.actionId)?.action !== action) return;
+  const entry = inner?.get(action.actionId);
+  if (!inner || entry?.action !== action) return;
   inner.delete(action.actionId);
   if (inner.size === 0) state.pending.delete(action.sessionId);
-  onExpire?.();
-  emit(state, {
-    type: "result",
-    result: lifecycleFailure(
-      action,
-      "TIMED_OUT",
-      "The browser bridge did not report a result before the deadline.",
-    ),
-  });
+  const result = lifecycleFailure(
+    action,
+    "TIMED_OUT",
+    "The browser bridge did not report a result before the deadline.",
+  );
+  entry.onExpire?.(result);
+  emit(state, { type: "result", result });
 }
 
 function connectImpl(
@@ -460,11 +454,12 @@ function queueActionImpl(
   if (inner === undefined) state.pending.set(action.sessionId, slots);
   const timer = state.setTimer(
     () => {
-      onTimeout(state, action, options?.onExpire);
+      onTimeout(state, action);
     },
     actionTimeoutMs(state, action),
   );
   slots.set(action.actionId, {
+    onExpire: options?.onExpire,
     action,
     timer,
     runtimeOwned: options?.runtimeOwned === true,

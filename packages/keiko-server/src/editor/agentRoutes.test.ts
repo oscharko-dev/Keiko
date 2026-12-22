@@ -1,3 +1,4 @@
+import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { privateWorkspaceId } from "../coding-runtime/runtimeIdentifiers.js";
 import { createCodingRuntimeEditorMutationLeaseCoordinator } from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
 import type { EditIdentity } from "../coding-runtime/runtimeEditIdentity.js";
@@ -535,10 +536,13 @@ async function registerChangesetSnapshot(
   activeFile: string,
   openFiles: readonly string[],
   dirtyFiles: readonly string[] = [],
+  sessionId = "session-1",
 ): Promise<ReturnType<typeof connectBridge>> {
   const content = readWorkspaceFile(root, activeFile);
   const stats = statSync(join(root, activeFile));
   await registerSnapshotOnly({
+    sessionId,
+    windowId: sessionId === "session-1" ? "window-1" : "window-2",
     workspaceRoot: root,
     activeFile,
     panes: [{ paneId: "pane-1", activeFile, openFiles }],
@@ -550,7 +554,7 @@ async function registerChangesetSnapshot(
     },
     activeFileContentHash: sha256(content),
   });
-  return connectBridge("session-1");
+  return connectBridge(sessionId);
 }
 
 async function postActionResult(
@@ -4857,6 +4861,41 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     }
   });
 
+  it.each(["withdrawn", "preflight", "occupied"] as const)(
+    "leaves local authority unbound after the %s refusal in another window",
+    async (reason) => {
+      const { action: edit } = arrangeTwoFiles();
+      const sessionId =
+        reason === "withdrawn" ? workbenchEditSessionId("different-run") : "session-2";
+      const files = ["src/a.txt", "src/b.txt"];
+      await registerChangesetSnapshot(workspaceRoot, "src/a.txt", files, [], sessionId);
+      await registerChangesetSnapshot(workspaceRoot, "src/a.txt", files);
+      expect(editorAgentRegistry.hasLiveBridge(sessionId)).toBe(true);
+      expect(editorAgentRegistry.hasLiveBridge("session-1")).toBe(true);
+      const authorityRef = agentAuthorityRef;
+      if (!authorityRef) throw new Error("Missing editor authority");
+      const proposed = { ...edit, sessionId, authorityRef };
+      if (reason === "preflight") writeWorkspaceFile(workspaceRoot, "src/a.txt", "unrelated\n");
+      if (reason === "occupied") {
+        const occupied = { ...proposed, actionId: "other", idempotencyKey: "other" };
+        expect(editorAgentRegistry.queueAction(occupied, occupied).kind).toBe("queued");
+      }
+      const admitted = await handleEditorAgentActions(context(proposed));
+      expect(admitted.status).toBe(reason === "withdrawn" ? 403 : 409);
+      expect(editorAgentRegistry.pendingCount(sessionId)).toBe(reason === "occupied" ? 1 : 0);
+      if (reason === "preflight") writeWorkspaceFile(workspaceRoot, "src/a.txt", "A0\n");
+      expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");
+      const local = { ...edit, authorityRef, actionId: "local-next", idempotencyKey: "local-next" };
+      expect((await handleEditorAgentActions(context(local))).status).toBe(202);
+      const foreign = { ...proposed, actionId: "foreign", idempotencyKey: "foreign" };
+      expect((await handleEditorAgentActions(context(foreign))).status).toBe(403);
+      expect(actionResultStatus((await postActionResult(local, "succeeded")).body)).toBe(
+        "succeeded",
+      );
+      expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+    },
+  );
+
   it("keeps a local changeset with an authority reference on the established audit path", async () => {
     const arranged = arrangeTwoFiles();
     await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
@@ -4890,6 +4929,8 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     );
 
     expect(actionResultStatus(committed.body)).toBe("succeeded");
+    expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+    expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B1\n");
     expect(runtimeMutationLease.matches).toHaveBeenCalledTimes(2);
     expect(runtimeMutationLease.claim).not.toHaveBeenCalled();
     expect(auditRecords().at(-2)).toMatchObject({ targetPath: "src/a.txt" });

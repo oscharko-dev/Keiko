@@ -1,3 +1,7 @@
+import {
+  EditorAgentHttpClient,
+  type EditorAgentHttpTransportResponse,
+} from "@oscharko-dev/keiko-tools";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { deferred } from "../_support.js";
 import {
@@ -443,6 +447,9 @@ interface EditRun {
   readonly idle: () => Promise<string>;
   readonly log: ReturnType<typeof createBufferedServerLogSink>;
   readonly review: WorkbenchReview | undefined;
+  readonly secondWindow: () => string;
+  readonly leases: EditRoutes["leases"];
+  readonly authority: CodingRuntimeAuthorityService;
   readonly root: string;
   readonly repo: string;
   readonly other: string;
@@ -455,6 +462,7 @@ async function setup(
   mode: CodingWorkbenchMode,
   fault?: Fault,
   runId = RUN,
+  createClient?: Parameters<typeof connectWorkbenchReview>[5],
 ): Promise<EditRun> {
   const s = services(kind);
   if (fault === "sibling-root") addSiblingRoot(s);
@@ -472,10 +480,11 @@ async function setup(
   } = route(s, info, selected, fault);
   const log = createBufferedServerLogSink();
   const reviewAccess = vi.fn(workspaceRootAccessResolver);
+  const browser = createPairedBrowserFixture();
   const review =
     mode === "governed-assist"
       ? await connectWorkbenchReview(
-          createPairedBrowserFixture(),
+          browser,
           root,
           runId,
           {
@@ -487,6 +496,7 @@ async function setup(
           (close) => {
             cleanups.push(close);
           },
+          createClient,
         )
       : undefined;
   const discarded = deferred<undefined>();
@@ -541,6 +551,9 @@ async function setup(
   };
   return {
     review,
+    authority,
+    leases,
+    secondWindow: browser.mintCookie,
     log,
     discarded: discarded.promise,
     outcomes,
@@ -1010,7 +1023,215 @@ describe.each(["governed-assist", "supervised-coding"] as const)("a committed %s
   });
 });
 
+// Pause the HTTP request or its reply at the transport boundary. A request already
+// sent can still reach the BFF after the real client's signal or deadline has fired.
+function pauseEditTransport(phase: "request" | "reply"): {
+  readonly createClient: NonNullable<Parameters<typeof connectWorkbenchReview>[5]>;
+  readonly ready: Promise<() => void>;
+  readonly resume: () => void;
+  readonly delivered: Promise<number>;
+} {
+  const ready = deferred<() => void>();
+  const resume = deferred<undefined>();
+  const delivered = deferred<number>();
+  const createClient = (
+    options: ConstructorParameters<typeof EditorAgentHttpClient>[0],
+  ): EditorAgentHttpClient => {
+    let deadline: () => void;
+    return new EditorAgentHttpClient({
+      ...options,
+      scheduler: { set: (expire) => (deadline = expire), clear: vi.fn() },
+      transport: {
+        async request(input): Promise<EditorAgentHttpTransportResponse> {
+          if (!input.url.endsWith("/api/editor/agent/actions"))
+            return options.transport.request(input);
+          if (phase === "request") {
+            ready.resolve(deadline);
+            await resume.promise;
+          }
+          const response = await options.transport.request({
+            ...input,
+            signal: new AbortController().signal,
+          });
+          delivered.resolve(response.status);
+          if (phase === "reply") {
+            ready.resolve(deadline);
+            await resume.promise;
+          }
+          return response;
+        },
+      },
+    });
+  };
+  return {
+    createClient,
+    ready: ready.promise,
+    resume: (): void => {
+      resume.resolve(undefined);
+    },
+    delivered: delivered.promise,
+  };
+}
+
 describe("Workbench review settlement over HTTP", () => {
+  it("denies runtime authority without a lease even on a regular editor session", async () => {
+    const f = await setup("folder", "governed-assist");
+    if (!f.review) throw new Error("Missing browser review channel");
+    const sent = vi.spyOn(f.review.client, "action");
+    const edit = f.edit(forms.replace[0]);
+    const ask = await f.review.nextAction();
+    const request = sent.mock.calls[0]?.[0];
+    const snapshot = editorAgentRegistry.snapshotFor(ask.sessionId);
+    if (!request || !snapshot) throw new Error("Missing review request");
+    const sessionId = "regular-editor";
+    const local = { ...snapshot, sessionId, windowId: "editor" };
+    expect(editorAgentRegistry.registerSnapshot(local)).toBe(true);
+    const disconnect = editorAgentRegistry.connect(sessionId, vi.fn());
+    try {
+      const result = await f.review.client.action(
+        { ...request, sessionId, actionId: "other", idempotencyKey: "other" },
+        new AbortController().signal,
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        value: { result: { status: "conflict", conflict: { code: "POLICY_DENIED" } } },
+      });
+      expect(editorAgentRegistry.pendingCount(sessionId)).toBe(0);
+      expect((await f.review.decide(ask, false)).status).toBe(200);
+      expect((await edit).status).toBe("denied");
+      expectUnchanged(f.root);
+    } finally {
+      disconnect();
+    }
+  });
+  it.each(["cancel", "timeout"] as const)(
+    "never publishes a review delivered after %s",
+    async (cause) => {
+      const paused = pauseEditTransport("request");
+      const f = await setup("folder", "governed-assist", undefined, RUN, paused.createClient);
+      if (!f.review) throw new Error("Missing browser review channel");
+      const queued = vi.spyOn(editorAgentRegistry, "queueAction");
+      const controller = new AbortController();
+      try {
+        const edit = f.edit(forms.replace[0], controller.signal);
+        const expire = await paused.ready;
+        if (cause === "cancel") controller.abort();
+        else expire();
+        const result = await edit;
+        expect(result.status).toBe(cause === "cancel" ? "cancelled" : "failed");
+        if (cause === "timeout")
+          expect(codingToolEditPresentation(result).refusalReason).toBe("TIMED_OUT");
+        expect(await f.idle()).toBe("idle-succeeded");
+        paused.resume();
+        const status = await paused.delivered;
+        if (status === 202) await f.review.decide(await f.review.nextAction(), true);
+        expectUnchanged(f.root);
+        expect(queued).not.toHaveBeenCalled();
+        expect(status).toBe(403);
+        expect(f.effort.verificationRevision(RUN)).toBe(0);
+      } finally {
+        paused.resume();
+        queued.mockRestore();
+      }
+    },
+  );
+
+  it.each(["cancel", "timeout"] as const)(
+    "withdraws a visible card on %s in both windows",
+    async (cause) => {
+      const paused = pauseEditTransport("reply");
+      const f = await setup("folder", "governed-assist", undefined, RUN, paused.createClient);
+      if (!f.review) throw new Error("Missing browser review channel");
+      const controller = new AbortController();
+      const sent = vi.spyOn(f.review.client, "action");
+      const events = vi.fn();
+      const disconnect = editorAgentRegistry.connect(undefined, events);
+      const cookie = f.secondWindow();
+      try {
+        const edit = f.edit(forms.replace[0], controller.signal);
+        const expire = await paused.ready;
+        const ask = await f.review.nextAction();
+        expect(editorAgentRegistry.pendingCount(ask.sessionId)).toBe(1);
+        if (cause === "cancel") controller.abort();
+        else expire();
+        expect((await edit).status).toBe(cause === "cancel" ? "cancelled" : "failed");
+        expect(await f.idle()).toBe("idle-succeeded");
+        expect(editorAgentRegistry.pendingCount(ask.sessionId)).toBe(0);
+        expect(events.mock.calls.at(-1)?.[0]).toMatchObject({
+          type: "result",
+          result: { actionId: ask.actionId, sessionId: ask.sessionId, status: "failed" },
+        });
+        expect((await f.review.decide(ask, true, cookie)).status).toBe(409);
+        expect((await f.review.decide(ask, true)).status).toBe(409);
+        paused.resume();
+        const original = sent.mock.calls[0]?.[0];
+        if (!original) throw new Error("Missing editor action");
+        const replay = await f.review.client.action(original, new AbortController().signal);
+        expect(replay).toMatchObject({ ok: true, value: { result: { status: "failed" } } });
+        expectUnchanged(f.root);
+        expect(f.effort.verificationRevision(RUN)).toBe(0);
+      } finally {
+        paused.resume();
+        disconnect();
+      }
+    },
+  );
+
+  it.each(["stop", "end", "restart"] as const)("declines an old decision after %s", async (end) => {
+    const f = await setup("folder", "governed-assist");
+    if (!f.review) throw new Error("Missing browser review channel");
+    const edit = f.edit(forms.replace[0]);
+    const ask = await f.review.nextAction();
+    if (end === "stop") {
+      f.leases.revokeRun(RUN);
+      f.authority.revokeBeforeTerminate(RUN);
+    } else {
+      f.leases.dispose();
+      if (end === "restart") _resetEditorAgentStateForTests();
+    }
+    expect((await edit).status).not.toBe("completed");
+    expect(editorAgentRegistry.pendingCount(ask.sessionId)).toBe(0);
+    expect((await f.review.decide(ask, true)).status).not.toBe(200);
+    expect(f.effort.verificationRevision(RUN)).toBe(0);
+    expectUnchanged(f.root);
+  });
+
+  it.each(["cancel", "approve"] as const)(
+    "records exactly one effect when %s wins at review dispatch",
+    async (winner) => {
+      const f = await setup("folder", "governed-assist");
+      if (!f.review) throw new Error("Missing browser review channel");
+      const controller = new AbortController();
+      const edit = f.edit(forms.replace[0], controller.signal);
+      const ask = await f.review.nextAction();
+      const take = editorAgentRegistry.takePendingAction.bind(editorAgentRegistry);
+      const spy = vi
+        .spyOn(editorAgentRegistry, "takePendingAction")
+        .mockImplementationOnce((...args) => {
+          if (winner === "cancel") controller.abort();
+          else
+            queueMicrotask(() => {
+              controller.abort();
+            });
+          return take(...args);
+        });
+      try {
+        const decision = await f.review.decide(ask, true);
+        await edit;
+        expect(spy).toHaveBeenCalledOnce();
+        expect(decision.status).toBe(winner === "approve" ? 200 : 409);
+        expect((await f.review.decide(ask, true)).status).toBe(409);
+        expect(await f.idle()).toBe("idle-succeeded");
+        const applied = f.outcomes.filter((outcome) => outcome.kind === "applied");
+        expect(applied).toHaveLength(winner === "approve" ? 1 : 0);
+        expect(f.effort.verificationRevision(RUN)).toBe(applied.length);
+        expect(read(f.root, "src/a.ts")).toBe(winner === "approve" ? "one\nTWO\n" : A);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
   it.each(["pending", "approved", "rejected"] as const)(
     "recovers a lost POST response while %s",
     async (state) => {
@@ -1061,6 +1282,7 @@ describe("Workbench review settlement over HTTP", () => {
   it("settles the exact lease when the unanswered review expires", async () => {
     const f = await setup("folder", "governed-assist");
     if (!f.review) throw new Error("Missing browser review channel");
+    const sent = vi.spyOn(f.review.client, "action");
     const ready = deferred<undefined>();
     const timer = vi.fn<(handler: () => void, ms: number) => unknown>(() => {
       ready.resolve(undefined);
@@ -1102,6 +1324,14 @@ describe("Workbench review settlement over HTTP", () => {
     });
     expect(await f.idle()).toBe("idle-succeeded");
     expectUnchanged(f.root);
+    const [submission] = sent.mock.calls;
+    if (!submission) throw new Error("Missing review request");
+    const [submitted] = submission;
+    const replay = await f.review.client.action(submitted, new AbortController().signal);
+    expect(replay).toMatchObject({
+      ok: true,
+      value: { result: { status: "failed", failure: { code: "TIMED_OUT" } } },
+    });
     const again = f.edit(forms.replace[0]);
     const ask = await f.review.nextAction();
     expect(ask.actionId).not.toBe(original?.actionId);

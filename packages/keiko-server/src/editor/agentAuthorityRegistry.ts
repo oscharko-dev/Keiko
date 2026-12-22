@@ -97,6 +97,8 @@ interface ChatAuthorityRecord extends RetainedAuthorityRecord<ChatToolAuthorityE
 interface AuthorityRecord extends RetainedAuthorityRecord<CodingWorkbenchAuthorityEnvelope> {
   readonly kind: "coding";
   sessionId?: string | undefined;
+  sessionReservations?: number;
+  snapshotBound?: boolean;
   readonly runtimeEnvelope?: CodingWorkbenchRuntimeAuthorityEnvelope | undefined;
   readonly runtimeDelegations?: Map<string, RuntimeDelegationReservation> | undefined;
   readonly runtimeIdempotencyKeys?: Set<string> | undefined;
@@ -515,6 +517,19 @@ export class EditorAgentAuthorityRegistry {
     return registration;
   }
 
+  /** Origin survives loss of a lease. Neither a different editor window nor
+   * an ordinary authority can turn a Workbench review into a local edit. */
+  public requiresMutationLease(
+    sessionId: string,
+    reference: EditorAgentGovernedAuthorityReference | undefined,
+  ): boolean {
+    return (
+      sessionId.startsWith(workbenchEditSessionId("")) ||
+      (reference !== undefined &&
+        this.codingRecord(recordKey(reference))?.runtimeEnvelope !== undefined)
+    );
+  }
+
   /** Only a live runtime registration can identify the owner of a headless review bridge. */
   public resolveReviewOwner(
     sessionId: string,
@@ -702,11 +717,8 @@ export class EditorAgentAuthorityRegistry {
     if (!resolved.ok) return resolved;
     const record = this.codingRecord(recordKey(reference));
     if (record === undefined) return { ok: false, reason: "invalid" };
-    if (record.sessionId === undefined) {
-      record.sessionId = action.sessionId;
-      return resolved;
-    }
-    return safeEqual(record.sessionId, action.sessionId)
+    // Policy inspection must never claim a session on behalf of a refused request.
+    return record.sessionId === undefined || safeEqual(record.sessionId, action.sessionId)
       ? resolved
       : { ok: false, reason: "invalid" };
   }
@@ -738,8 +750,9 @@ export class EditorAgentAuthorityRegistry {
     deploymentCeiling: CodingWorkbenchMode,
     patchBytes: number,
     nowIso: string,
+    purpose: "action" | "snapshot" = "action",
   ): EditorAgentAuthorityResolution {
-    if (!Number.isSafeInteger(patchBytes) || patchBytes < 0) {
+    if (!validUsageCount(patchBytes)) {
       return { ok: false, reason: "invalid" };
     }
     const resolved = this.resolveForAction(
@@ -752,9 +765,16 @@ export class EditorAgentAuthorityRegistry {
     if (!resolved.ok) return resolved;
     const record = this.codingRecord(recordKey(reference));
     if (record === undefined) return { ok: false, reason: "invalid" };
+    if (purpose === "snapshot") {
+      record.sessionId ??= action.sessionId;
+      record.snapshotBound = true;
+      return resolved;
+    }
     if (!reserveUsage(record, { toolCalls: 1, patchBytes })) {
       return { ok: false, reason: "budget-exceeded" };
     }
+    record.sessionId ??= action.sessionId;
+    record.sessionReservations = (record.sessionReservations ?? 0) + 1;
     return resolved;
   }
 
@@ -769,12 +789,14 @@ export class EditorAgentAuthorityRegistry {
     if (!Number.isSafeInteger(patchBytes) || patchBytes < 0) return false;
     const record = this.codingRecord(recordKey(reference));
     if (
-      record === undefined ||
+      !record?.sessionReservations ||
       record.usage.toolCalls < 1 ||
       record.usage.patchBytes < patchBytes
     ) {
       return false;
     }
+    record.sessionReservations -= 1;
+    if (record.sessionReservations === 0 && !record.snapshotBound) record.sessionId = undefined;
     record.usage.toolCalls -= 1;
     record.usage.patchBytes -= patchBytes;
     return true;

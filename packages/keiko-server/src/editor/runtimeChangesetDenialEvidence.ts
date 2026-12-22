@@ -7,11 +7,7 @@ import {
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 
-/**
- * Why a runtime changeset was refused with "The runtime mutation authority is no longer valid."
- * Every refusal site names its own reason, so one Activity Log line separates a lost lease from a
- * root the workspace authority no longer proves (EDIT_MUTATION_FAILED carried none of this).
- */
+/** Closed reasons distinguish a lost lease from a lost project binding. */
 export const RUNTIME_CHANGESET_DENIAL_REASONS = [
   "aborted",
   "identity-mismatch",

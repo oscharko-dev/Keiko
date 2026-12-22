@@ -277,6 +277,26 @@ describe("editor agent session registry", () => {
     expect(registry.takePendingAction("session-1", "action-1", CAPABILITY_DIGEST)).toBeUndefined();
   });
 
+  it("ignores an already scheduled expiry after another request owns the same action id", () => {
+    const timers: (() => void)[] = [];
+    const registry = createEditorAgentRegistry({
+      setTimer: (handler) => timers.push(handler),
+      clearTimer: () => undefined,
+    });
+    registry.registerSnapshot(snapshot(), CAPABILITY_DIGEST);
+    registry.connectAuthenticated("session-1", CAPABILITY_DIGEST, () => undefined);
+    const first = action();
+    const next = action({ idempotencyKey: "next" });
+    expect(registry.queueAction(first, first).kind).toBe("queued");
+    expect(registry.takePendingAction(first.sessionId, first.actionId, CAPABILITY_DIGEST)).toBe(
+      first,
+    );
+    expect(registry.queueAction(next, next).kind).toBe("queued");
+    expect(timers.length).toBe(2);
+    timers[0]?.();
+    expect(registry.takePendingAction(next.sessionId, next.actionId, CAPABILITY_DIGEST)).toBe(next);
+  });
+
   it("times out an unacknowledged action and cleans up the queue (AC2)", () => {
     const scheduler = fakeScheduler();
     const registry = createEditorAgentRegistry(scheduler);

@@ -1594,7 +1594,7 @@ function authorizeSnapshotRead(
   // Non-consuming validation: bound-session snapshot reads must not increment
   // the authority envelope's toolCalls counter, or repeated polls silently
   // burn maxToolCalls before the first real edit ever runs.
-  const authorityRejection = validateActionAuthority(action, snapshot, decision, deps);
+  const authorityRejection = reserveActionAuthority(action, snapshot, decision, deps, "snapshot");
   return authorityRejection === null
     ? null
     : {
@@ -1881,7 +1881,9 @@ function decideActionPolicy(
   if (action.approvalRef !== undefined) {
     return denyByAuthority(baseline, "approval-reference-invalid");
   }
-  if (runtimeMutation?.kind === "runtime") return baseline;
+  const mutationKind = runtimeMutation?.kind;
+  if (mutationKind === "denied") return denyByAuthority(baseline, "authority-invalid");
+  if (mutationKind === "runtime") return baseline;
   if (EDITOR_AGENT_WORKBENCH_ACTION_CLASS[baseline.effectClass] === null) return baseline;
   if (action.authorityRef === undefined) {
     return denyByAuthority(baseline, "authority-missing");
@@ -1908,6 +1910,7 @@ function reserveActionAuthority(
   snapshot: EditorAgentSessionSnapshot | undefined,
   decision: EditorAgentActionPolicyDecision,
   deps?: EditorAgentRouteDeps,
+  purpose: "action" | "snapshot" = "action",
 ): EditorAgentActionPolicyDecision | null {
   if (EDITOR_AGENT_WORKBENCH_ACTION_CLASS[decision.effectClass] === null) return null;
   if (snapshot === undefined) return denyByAuthority(decision, "authority-invalid");
@@ -1930,47 +1933,9 @@ function reserveActionAuthority(
     editorAgentDeploymentCeiling(deps),
     actionPatchByteLength(action) ?? 0,
     new Date().toISOString(),
+    purpose,
   );
   return reservation.ok ? null : denyByAuthority(decision, authorityDenyReason(reservation));
-}
-
-// Non-consuming twin of `reserveActionAuthority`: mirrors every guard but
-// calls `resolveForAction` instead of `reserveForAction`, so a bound-session
-// poll (snapshot read) validates its authority without incrementing the
-// `toolCalls` usage counter. Without this a governed session that polls N
-// times before its first real edit burns N of maxToolCalls and then hits
-// budget-exceeded on the very first mutation.
-function validateActionAuthority(
-  action: EditorAgentAction,
-  // Bound-session snapshot reads (the only caller — `authorizeSnapshotRead`)
-  // always have a resolved snapshot, so the parameter narrows from the
-  // `reserveActionAuthority` shape here and the snapshot-undefined guard
-  // becomes provably unreachable and is removed.
-  snapshot: EditorAgentSessionSnapshot,
-  decision: EditorAgentActionPolicyDecision,
-  deps?: EditorAgentRouteDeps,
-): EditorAgentActionPolicyDecision | null {
-  if (EDITOR_AGENT_WORKBENCH_ACTION_CLASS[decision.effectClass] === null) return null;
-  if (action.authorityRef === undefined) {
-    return denyByAuthority(decision, "authority-missing");
-  }
-  const rooted = resolveEditorAgentActionRoot(snapshot, action.rootBinding, deps?.store);
-  if (!rooted.ok) return denyByAuthority(decision, rooted.reason);
-  const pathReason = editorAgentRootContainmentReason(
-    rooted.root,
-    actionRootPaths(action, snapshot),
-    deps,
-    actionCorrelationId(action),
-  );
-  if (pathReason !== null) return denyByAuthority(decision, pathReason);
-  const resolution = editorAgentAuthorityRegistry.resolveForAction(
-    action.authorityRef,
-    action,
-    snapshot.workspaceRoot,
-    editorAgentDeploymentCeiling(deps),
-    new Date().toISOString(),
-  );
-  return resolution.ok ? null : denyByAuthority(decision, authorityDenyReason(resolution));
 }
 
 // Issue #1395 (AC1) — record one content-free audit entry for this action at its admission decision.
@@ -2380,7 +2345,12 @@ function classifyRuntimeMutation(
   if (editorAgentRegistry.isRuntimeOwnedAction(action)) {
     return runtimeMutationRequest(action, snapshot);
   }
-  if (deps?.runtimeMutationLease === undefined) return { kind: "local" };
+  if (!isEditorAgentWriteActionType(action.type)) return { kind: "local" };
+  const unleased: RuntimeMutationClassification =
+    editorAgentAuthorityRegistry.requiresMutationLease(action.sessionId, action.authorityRef)
+      ? { kind: "denied" }
+      : { kind: "local" };
+  if (!deps?.runtimeMutationLease) return unleased;
   const request = runtimeMutationRequest(action, snapshot);
   if (request.kind !== "runtime") return request;
   const matched = matchesRuntimeMutationLease(
@@ -2389,17 +2359,7 @@ function classifyRuntimeMutation(
     action,
     deps.diagnostics,
   );
-  if (matched.kind !== "local") return matched;
-  const authorityRef = action.authorityRef;
-  if (authorityRef === undefined || snapshot === undefined) return { kind: "denied" };
-  const resolution = editorAgentAuthorityRegistry.resolve(
-    authorityRef,
-    snapshot.workspaceRoot,
-    editorAgentDeploymentCeiling(deps),
-    new Date().toISOString(),
-  );
-  if (!resolution.ok) return { kind: "denied" };
-  return { kind: "local" };
+  return matched.kind === "local" ? unleased : matched;
 }
 
 function matchesRuntimeMutationLease(
@@ -4202,7 +4162,29 @@ function admissionInspectionFs(
   return port.ok ? { ok: true, fs: port.fs } : { ok: false, reason: "root-containment" };
 }
 
-function admitAndReserveAction(
+function rejectUnleasedEdit(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot | undefined,
+  decision: EditorAgentActionPolicyDecision,
+  requestHash: string,
+  deps: EditorAgentActionRouteDeps | undefined,
+): RouteResult {
+  recordRuntimeChangesetDenial(
+    deps?.runtimeMutationLease ? "lease-mismatch" : "lease-port-missing",
+    actionCorrelationId(action),
+  );
+  return rejectActionRequest(
+    action,
+    snapshot,
+    denyByAuthority(decision, "authority-invalid"),
+    conflict(action, "POLICY_DENIED", "The edit approval is no longer active."),
+    requestHash,
+    403,
+    deps,
+  );
+}
+
+function inspectActionAdmission(
   action: EditorAgentAction,
   snapshot: EditorAgentSessionSnapshot | undefined,
   decision: EditorAgentActionPolicyDecision,
@@ -4210,6 +4192,8 @@ function admitAndReserveAction(
   requestHash: string,
   deps: EditorAgentActionRouteDeps | undefined,
 ): { readonly ok: true; readonly inspection: AdmissionInspection } | RouteResult {
+  if (runtimeMutation.kind === "denied")
+    return rejectUnleasedEdit(action, snapshot, decision, requestHash, deps);
   const workspace = admissionInspectionFs(action, snapshot, runtimeMutation, deps);
   if (!workspace.ok) {
     return rejectActionRequest(
@@ -4236,14 +4220,6 @@ function admitAndReserveAction(
   const policyConflict = policyAdmissionConflict(action, decision);
   if (policyConflict !== null) {
     return rejectActionRequest(action, snapshot, decision, policyConflict, requestHash, 403);
-  }
-  const reservationDenial =
-    runtimeMutation.kind === "runtime"
-      ? null
-      : reserveActionAuthority(action, snapshot, decision, deps);
-  if (reservationDenial !== null) {
-    const result = conflict(action, "POLICY_DENIED", "The action authority budget is exhausted.");
-    return rejectActionRequest(action, snapshot, reservationDenial, result, requestHash, 403);
   }
   return { ok: true, inspection: admission.inspection };
 }
@@ -4306,7 +4282,7 @@ async function admitEditorAction(
   if (isServerResolvedAction(action)) {
     return resolveOrRejectServerAction(action, snapshot, decision, requestHash, deps, signal);
   }
-  const admitted = admitAndReserveAction(
+  const admitted = inspectActionAdmission(
     action,
     snapshot,
     decision,
@@ -4390,6 +4366,34 @@ function failedResult(action: EditorAgentAction, message: string): EditorAgentAc
   };
 }
 
+// No await or notification separates a rejected enqueue from its rollback.
+function rollbackQueueReservation(
+  action: EditorAgentAction,
+  decision: EditorAgentActionPolicyDecision,
+): void {
+  if (EDITOR_AGENT_WORKBENCH_ACTION_CLASS[decision.effectClass] === null || !action.authorityRef)
+    return;
+  editorAgentAuthorityRegistry.rollbackActionReservation(
+    action.authorityRef,
+    actionPatchByteLength(action) ?? 0,
+  );
+}
+
+function expireRuntimeAction(
+  action: EditorAgentAction,
+  requestHash: string,
+  runtimeMutation: RuntimeMutationClassification,
+  deps: EditorAgentRouteDeps | undefined,
+  result: EditorAgentActionResult,
+): void {
+  if (runtimeMutation.kind !== "runtime") return;
+  const prior = idempotency.get(action.idempotencyKey);
+  if (prior?.requestHash === requestHash && prior.result.status === "queued")
+    rememberIdempotency(action.idempotencyKey, requestHash, result);
+  if (result.failure?.code === "TIMED_OUT")
+    completeRuntimeMutation(action, runtimeMutation, deps, { refused: "TIMED_OUT" });
+}
+
 function queueAndEmitAction(
   action: EditorAgentAction,
   requestHash: string,
@@ -4416,12 +4420,41 @@ function queueAndEmitAction(
     return { status: 409, body: { result } };
   }
   const runtimeOwned = runtimeMutation.kind === "runtime";
-  const outcome = editorAgentRegistry.queueAction(boundAction, emitAction, {
+  const denial = runtimeOwned ? null : reserveActionAuthority(action, snapshot, decision, deps);
+  if (denial !== null) {
+    const result = conflict(action, "POLICY_DENIED", "The action authority could not be reserved.");
+    return rejectActionRequest(action, snapshot, denial, result, requestHash, 403, deps);
+  }
+  return queuePreparedAction(
+    boundAction,
+    emitAction,
+    decision,
+    requestHash,
+    snapshot,
+    runtimeMutation,
+    deps,
+    correlationId,
+  );
+}
+
+function queuePreparedAction(
+  action: EditorAgentAction,
+  emitAction: EditorAgentAction,
+  decision: EditorAgentActionPolicyDecision,
+  requestHash: string,
+  snapshot: EditorAgentSessionSnapshot | undefined,
+  runtimeMutation: RuntimeMutationClassification,
+  deps: EditorAgentRouteDeps | undefined,
+  correlationId: string | undefined,
+): RouteResult {
+  const runtimeOwned = runtimeMutation.kind === "runtime";
+  const outcome = editorAgentRegistry.queueAction(action, emitAction, {
     runtimeOwned,
-    onExpire: (): void => {
-      completeRuntimeMutation(action, runtimeMutation, deps, { refused: "TIMED_OUT" });
+    onExpire: (result) => {
+      expireRuntimeAction(action, requestHash, runtimeMutation, deps, result);
     },
   });
+  if (outcome.kind === "rejected" && !runtimeOwned) rollbackQueueReservation(action, decision);
   rememberIdempotency(action.idempotencyKey, requestHash, outcome.result);
   auditAction(action, snapshot, decision, outcome.result, undefined, runtimeOwned);
   if (outcome.kind === "rejected") return rejectedQueueResult(outcome, correlationId);

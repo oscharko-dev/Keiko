@@ -63,7 +63,7 @@ export interface CodingRuntimeEditorMutationLeaseRegistration extends Registered
 export type CodingRuntimeMutationIdleOutcome = "idle-succeeded" | "idle-failed" | "not-idle";
 export type CodingRuntimeMutationOutcome = CodingRuntimeMutationCompletion | "cancelled";
 
-// How the editor route ended a mutation: applied, failed, or rejected in its review.
+// A refusal before a claim records its cause without claiming a file was changed.
 export interface EditRefusal {
   readonly refused:
     | EditorAgentConflictCode
@@ -322,11 +322,21 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
       waitForMutation(deps, records, idleWaiters, outcome, locate(request), signal, waitFor),
     dispose: (): void => {
       disposed = true;
-      for (const record of records.values()) settleMutation(record, "cancelled");
-      records.clear();
+      withdrawReviews(deps, records);
       settleIdleWaiters(idleWaiters, "not-idle");
     },
   };
+}
+
+function withdrawReviews(
+  deps: CodingRuntimeEditorMutationLeaseCoordinatorDeps,
+  records: Map<string, LeaseRecord>,
+): void {
+  for (const record of records.values()) {
+    settleMutation(record, "cancelled");
+    deps.cancelPendingByAuthorityRun(record.runId, record);
+  }
+  records.clear();
 }
 
 function registerRecord(
@@ -502,11 +512,8 @@ function waitForMutation(
   });
 }
 
-// Settling the lease is not enough: the editor action for this run may ALREADY sit in the agent
-// registry's bounded queue, where only a browser result or the review timeout removes it. Leaving it
-// there blocks every later mutating action for the session with `MUTATION_IN_FLIGHT` until that
-// timeout elapses -- a cancelled edit silently costing the run its remaining edits. `revokeRun` has
-// always evicted the run's queued actions; this path must do the same.
+// Withdraw only the review that owned this lease. Another edit may already
+// be waiting in the same window when the old call receives its late reply.
 function cancelUnclaimedMutation(
   deps: CodingRuntimeEditorMutationLeaseCoordinatorDeps,
   records: Map<string, LeaseRecord>,

@@ -299,7 +299,7 @@ describe("EditorAgentAuthorityRegistry", () => {
     expect(
       registry.reserveForAction(
         registered.authorityRef,
-        action(),
+        action({ sessionId: "accepted-window" }),
         ROOT,
         "autonomous-delivery",
         3,
@@ -322,9 +322,19 @@ describe("EditorAgentAuthorityRegistry", () => {
     expect(
       registry.resolveForAction(
         registered.authorityRef,
+        secondSession,
+        ROOT,
+        "autonomous-delivery",
+        NOW,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(
+      registry.reserveForAction(
+        registered.authorityRef,
         firstSession,
         ROOT,
         "autonomous-delivery",
+        0,
         NOW,
       ),
     ).toMatchObject({ ok: true });

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f82facbec9c4796856853d1e0ba40508d68627ecba578cd2361b169015c1afb0",
+    "catalogDigest": "96bb25ec178e5f3860483ced2eebfb7e989124730b6fb6cac67e1e6744277cb7",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -24641,8 +24641,8 @@
         "failureClasses": ["coding-editor-mutation"],
         "proofIds": ["editor.runtime-changeset.denied.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:34",
-        "emitterSites": ["packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:67"]
+        "registrationSite": "packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:30",
+        "emitterSites": ["packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:63"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -146524,14 +146524,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3698",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3658",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3796",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3756",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149385,7 +149385,7 @@
     {
       "op": "editor.agent.applyChangeset",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:2092",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:2057",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149481,7 +149481,7 @@
     {
       "op": "editor.runtime-changeset.denied",
       "category": "security",
-      "site": "packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:37",
+      "site": "packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:33",
       "package": "keiko-server"
     },
     {

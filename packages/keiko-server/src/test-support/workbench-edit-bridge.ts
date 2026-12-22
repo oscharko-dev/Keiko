@@ -30,7 +30,11 @@ export interface WorkbenchReview {
   readonly register: (root: string, runId: string) => Promise<Response>;
   readonly client: EditorAgentHttpClient;
   readonly nextAction: () => Promise<EditorAgentAction>;
-  readonly decide: (pending: EditorAgentAction, accept: boolean) => Promise<Response>;
+  readonly decide: (
+    pending: EditorAgentAction,
+    accept: boolean,
+    cookie?: string,
+  ) => Promise<Response>;
 }
 function closeServer(server: Server): Promise<void> {
   server.closeAllConnections();
@@ -65,6 +69,9 @@ export async function connectWorkbenchReview(
   runId: string,
   deps: Partial<UiHandlerDeps>,
   onClose: (close: () => Promise<void>) => void,
+  createClient: (
+    options: ConstructorParameters<typeof EditorAgentHttpClient>[0],
+  ) => EditorAgentHttpClient = (options) => new EditorAgentHttpClient(options),
 ): Promise<WorkbenchReview> {
   const handlerDeps = {
     autonomousDeliveryDeploymentCeiling: "autonomous-delivery",
@@ -80,15 +87,19 @@ export async function connectWorkbenchReview(
   return {
     register: (path, id) =>
       postSnapshot(origin, headlessSnapshot(workbenchEditSessionId(id), path), pairedBrowser),
-    client: new EditorAgentHttpClient({
+    client: createClient({
       baseUrl: origin,
       transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch(origin)),
     }),
     nextAction: editor.nextAction,
-    decide: (pending, accept) =>
+    decide: (pending, accept, cookie) =>
       pairedBrowser.fetch(`${origin}/api/editor/agent/actions`, {
         method: "POST",
-        headers: { "content-type": "application/json", "X-Keiko-CSRF": "1" },
+        headers: {
+          "content-type": "application/json",
+          "X-Keiko-CSRF": "1",
+          ...(cookie && { Cookie: cookie }),
+        },
         body: JSON.stringify({
           schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
           kind: "result",
