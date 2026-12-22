@@ -1,3 +1,7 @@
+import {
+  connectWorkbenchReview,
+  type WorkbenchReview,
+} from "../test-support/workbench-edit-bridge.js";
 import { createWorkspaceReconciliationService } from "../task-workspace/reconciliation.js";
 import type { CodingRuntimeMintResult } from "./runtimeAuthorityService.js";
 import type { Mock } from "vitest";
@@ -72,10 +76,10 @@ const RUN = "run-4931";
 const A = "one\ntwo\n";
 const B = "bee\n";
 type Location = "folder" | "git" | "managed";
-const cleanups: (() => void)[] = [];
-afterEach(() => {
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
   _resetEditorAgentStateForTests();
-  for (const dispose of cleanups.splice(0).reverse()) dispose();
+  for (const dispose of cleanups.splice(0).reverse()) await dispose();
 });
 
 function project(base: string, name: string, kind: Location): string {
@@ -227,26 +231,24 @@ function record(
   { mode, context, minted, now }: Admission,
   selected: BoundWorkspaceView,
 ): void {
-  s.ledger
-    .forWorkbench(2)
-    .create({
-      schemaVersion: "1",
-      runId: RUN,
-      state: "running",
-      revision: 0,
-      requestedMode: mode,
-      runtimeSource: context.runtimeSource,
-      modelSource: context.modelProfile.source,
-      createdAt: now,
-      updatedAt: now,
-      taskDigest: digest("task"),
-      operatorDigest: digest("operator"),
-      authorityDigest: minted.authorityRef.envelopeDigest,
-      provenanceDigest: digest("fixture"),
-      patchByteCount: 0,
-      modelRequestCount: 0,
-      ...runtimeWorkspaceBindingFacts(selected),
-    });
+  s.ledger.forWorkbench(2).create({
+    schemaVersion: "1",
+    runId: RUN,
+    state: "running",
+    revision: 0,
+    requestedMode: mode,
+    runtimeSource: context.runtimeSource,
+    modelSource: context.modelProfile.source,
+    createdAt: now,
+    updatedAt: now,
+    taskDigest: digest("task"),
+    operatorDigest: digest("operator"),
+    authorityDigest: minted.authorityRef.envelopeDigest,
+    provenanceDigest: digest("fixture"),
+    patchByteCount: 0,
+    modelRequestCount: 0,
+    ...runtimeWorkspaceBindingFacts(selected),
+  });
   expect(s.ledger.workbenchSlotOf(RUN)).toBe(2);
 }
 
@@ -352,6 +354,7 @@ function route(
 }
 
 interface EditRun {
+  readonly review: WorkbenchReview | undefined;
   readonly root: string;
   readonly repo: string;
   readonly other: string;
@@ -365,8 +368,26 @@ async function setup(kind: Location, mode: CodingWorkbenchMode, fault?: Fault): 
   const info = admission(s, selected, mode);
   const { root, ws, authority, minted, context } = info;
   if (fault !== "missing") record(s, info, fault === "other-project" ? s.foreign : selected);
-  const { invocationRegistry, leases, workspaceRootAccessResolver, materializedPatches, apply } =
-    route(s, info, selected, fault);
+  const {
+    invocationRegistry,
+    leases,
+    workspaceRootAccessResolver,
+    materializedPatches,
+    apply,
+    deps,
+  } = route(s, info, selected, fault);
+  const review =
+    mode === "governed-assist"
+      ? await connectWorkbenchReview(
+          root,
+          RUN,
+          "src/a.ts",
+          { ...deps, workspaceLifecycle: s.lifecycle, store: s.store },
+          (close) => {
+            cleanups.push(close);
+          },
+        )
+      : undefined;
   const facade = createProductionManagedWorktreeToolFacade({
     toolProfile: "direct",
     workspaceKind: context.workspaceKind,
@@ -381,7 +402,7 @@ async function setup(kind: Location, mode: CodingWorkbenchMode, fault?: Fault): 
     deploymentCeiling: ws.deploymentCeiling,
     liveFacts: () => productionRuntimeAuthorityFacts(ws, context),
     secureWorkspaceTextRead: diskReader(root),
-    editorAgentClient: { action: vi.fn() },
+    editorAgentClient: review?.client ?? { action: vi.fn() },
     mutationLeaseCoordinator: leases,
     materializedPatches,
     serverRuntimeChangeset: apply,
@@ -402,7 +423,15 @@ async function setup(kind: Location, mode: CodingWorkbenchMode, fault?: Fault): 
       }),
     });
   };
-  return { root, repo: s.repo, other: s.other, raw: selected.instance.workspaceId, edit, apply };
+  return {
+    review,
+    root,
+    repo: s.repo,
+    other: s.other,
+    raw: selected.instance.workspaceId,
+    edit,
+    apply,
+  };
 }
 
 function read(root: string, path: string): string | undefined {
@@ -563,4 +592,37 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
     expect(f.apply).not.toHaveBeenCalled();
     expect(read(f.other, "x.ts")).toBeUndefined();
   });
+});
+
+describe.each(["git", "folder", "managed"] as const)("Ask for approval in %s", (kind) => {
+  it.each([true, false])(
+    "keeps disk unchanged until a paired review, accepted %s",
+    async (accepted) => {
+      const f = await setup(kind, "governed-assist");
+      if (!f.review) throw new Error("Missing browser review channel");
+      const result = f.edit(forms.several[0]);
+      const action = await Promise.race([
+        f.review.nextAction(),
+        result.then((early): never => {
+          throw new Error("Edit settled before the decision: " + JSON.stringify(early));
+        }),
+      ]);
+      expect(action).toMatchObject({ type: "applyChangeset", requiresReview: true });
+      const readProject = (): Record<string, string | undefined> =>
+        Object.fromEntries(Object.keys(forms.several[1]).map((path) => [path, read(f.root, path)]));
+      const initial = {
+        "src/a.ts": A,
+        "src/b.ts": B,
+        "src/c.ts": undefined,
+        "src/n.ts": undefined,
+      };
+      expect(readProject()).toEqual(initial);
+      expect((await f.review.decide(action, accepted)).status).toBe(200);
+      const answer = await result;
+      expect(answer.status).toBe(accepted ? "completed" : "denied");
+      expect(readProject()).toEqual(accepted ? forms.several[1] : initial);
+      expect(f.apply).not.toHaveBeenCalled();
+      if (kind === "managed") expect(read(f.repo, "src/a.ts")).toBe(A);
+    },
+  );
 });
