@@ -246,6 +246,12 @@ The browser may later request grant or revocation for a bounded root reference w
 idempotency data. It never supplies `trusted`, canonical paths, identity/manifest/source digests,
 policy effects, modes, expiry, or an Authority Envelope. The server resolves every live fact.
 
+Every Workbench verification step that executes repository code on the Windows host requires the
+person's current script trust, in all three modes. This includes npm scripts, Maven or Gradle
+launchers and targeted tests. The same check applies when the host is chosen initially and when a
+supervisor could not start. If trust is missing before admission, the Workbench offers its normal
+trust decision and keeps the step unstarted. It rechecks authority and trust at dispatch.
+
 A package-script consumer projects `trusted` only when canonical trust is trusted and every expected
 binding dimension and current trust-basis digest matches. Every other cell projects to today's
 `CommandTaskTrustState = "approval-required"`. A digest/root mismatch immediately persists a

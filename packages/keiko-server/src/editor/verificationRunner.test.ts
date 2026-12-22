@@ -1328,6 +1328,103 @@ describe("targeted Workbench tests on the Windows host", () => {
     },
   );
 
+  it.each(
+    (["governed-assist", "supervised-coding", "autonomous-delivery"] as const).flatMap((mode) =>
+      (["test", "lint", "typecheck", "build"] as const).flatMap((kind) =>
+        (["initial", "late"] as const).map((stage) => [mode, kind, stage] as const),
+      ),
+    ),
+  )(
+    "waits for human trust for %s %s at the %s host selection",
+    async (autonomyMode, kind, stage) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const command = vi
+        .spyOn(tools, "runCommand")
+        .mockRejectedValue(new WindowsStepUnavailableError("npm", "spawn-refused"));
+      writeFileSync(
+        join(workspaceRoot, "package.json"),
+        JSON.stringify({
+          name: "fixture",
+          scripts: { [kind]: "node --version" },
+        }),
+      );
+      let trusted = true;
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: () => trusted,
+        execute: (args) => {
+          trusted = false;
+          return executeVerificationEnforced({ ...args, dependencyBootstrap: "off" });
+        },
+        probeIsolation: () => Promise.resolve(targetIsolation(stage)),
+      });
+      try {
+        await expect(
+          manager.runToReport(
+            target({ kinds: [kind], targetPath: undefined, autonomyMode }),
+            new AbortController().signal,
+          ),
+        ).rejects.toMatchObject({
+          code: "WORKSPACE_TRUST_REQUIRED",
+          trustRefusal: "root-not-trusted",
+        });
+        expect(command).toHaveBeenCalledTimes(stage === "initial" ? 0 : 1);
+        expect(command.mock.calls.some(([, deps]) => deps.windowsWorkbenchHost)).toBe(false);
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
+
+  it.each(["mvn", "gradlew.bat"] as const)(
+    "asks again before a Windows host verification can run %s",
+    async (launcher) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      if (launcher === "mvn") {
+        rmSync(join(workspaceRoot, "package.json"));
+        writeFileSync(join(workspaceRoot, "pom.xml"), "<project/>");
+      } else {
+        writeFileSync(
+          join(workspaceRoot, "package.json"),
+          JSON.stringify({
+            name: "fixture",
+            scripts: { test: "./gradlew.bat test" },
+          }),
+        );
+      }
+      const command = vi
+        .spyOn(tools, "runCommand")
+        .mockRejectedValue(new WindowsStepUnavailableError(launcher, "spawn-refused"));
+      let trusted = true;
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: () => trusted,
+        execute: (args) => {
+          expect(args.plan.steps).toMatchObject([
+            { kind: "test", command: launcher === "mvn" ? "mvn" : "npm" },
+          ]);
+          trusted = false;
+          return executeVerificationEnforced({ ...args, dependencyBootstrap: "off" });
+        },
+        probeIsolation: () => Promise.resolve(targetIsolation("initial")),
+      });
+      try {
+        await expect(
+          manager.runToReport(
+            target({ kinds: ["test"], targetPath: undefined }),
+            new AbortController().signal,
+          ),
+        ).rejects.toMatchObject({
+          code: "WORKSPACE_TRUST_REQUIRED",
+          trustRefusal: "root-not-trusted",
+        });
+        expect(command).not.toHaveBeenCalled();
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
+
   function targetIsolation(stage: "initial" | "late"): TimedNetworkIsolationProbe {
     return {
       probe: { available: true, backend: "windows-appcontainer" },

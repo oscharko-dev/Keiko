@@ -1036,6 +1036,11 @@ counts. For it a governed check whose every unrun step is `isolation-unavailable
 failing shell check still gets its one fact-based repair continuation instead of settling as blocked
 (#4519, 2026-11-22; #4491). Every other unrun step keeps the default `blocks-repair` scope.
 
+On Windows, a Workbench verification step using the host checks the same human script grant as
+a targeted test. The mode cannot substitute for that grant. npm test, lint, typecheck, build,
+Maven and Gradle wrapper steps use the same wait-for-trust decision before execution, including
+after a supervisor non-start. The grant and the run's authority are checked again at dispatch.
+
 The same projection carries a governed Git step's closed outcome (`gitOutcome`: `completed`,
 `waiting-for-approval`, `prepared`, `verification-failed`, `verification-missing`, `not-staged`,
 `unsaved-changes`, `blocked`, `changed`, `not-done`; lab T37, #4271). The facade answers a refused
