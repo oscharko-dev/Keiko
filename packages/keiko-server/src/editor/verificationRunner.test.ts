@@ -1483,7 +1483,7 @@ describe("targeted Workbench tests on the Windows host", () => {
   function adminJavaIsolation(helper: "refused" | "working"): TimedNetworkIsolationProbe {
     const timed = targetIsolation("late");
     const step = timed.windowsStep;
-    if (step === undefined) throw new Error("Missing step fixture");
+    if (step?.supervisor === undefined) throw new Error("Missing step fixture");
     return {
       ...timed,
       windowsStep: {

@@ -640,7 +640,7 @@ describe("Windows Workbench reader identification before the request", () => {
       ["alias", "denied"],
       ["bounded", "too-large"],
       ["deep/".repeat(SECURE_WORKSPACE_NATIVE_MAX_PATH_COMPONENTS) + "tail", "denied"],
-    ])
+    ] as const)
       await expect(port.nativeFileIO?.list({ relativePath })).resolves.toEqual({
         ok: false,
         reason,

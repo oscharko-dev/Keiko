@@ -341,7 +341,7 @@ describe("runBoundedPowerShellProgram", () => {
   const failureOf = (code: string): Error =>
     Object.assign(new Error(`spawnSync ${code}`), { code });
   const refusedStart = failureOf("UNKNOWN");
-  it.each([
+  it.each<[label: string, result: Partial<RunnerResult>, code: string]>([
     ["an answer without the start marker", { stdout: "ANSWER" }, "host-ended"],
     ["a blocked host that exits at once", { status: 1, stderr: "blocked" }, "host-ended"],
     ["a start Windows refuses", { status: null, error: refusedStart }, "UNKNOWN"],

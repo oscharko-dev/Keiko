@@ -67,6 +67,7 @@ const binding = {
 };
 const probeCopy = {
   path: "C:\\WindowsTemp\\probe\\owner.exe",
+  source: { path: binding.nativeHelperPath, identity: "owner-identity" },
   cleanup: (): Promise<void> => Promise.resolve(),
 };
 const npmRuntime = {
