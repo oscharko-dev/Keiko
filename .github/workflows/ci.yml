@@ -1556,8 +1556,9 @@ jobs:
           - platform_target: macos-x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
-    # A cold install of the pinned Windows toolchain gets its own 30 minutes.
-    timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 40 || 10 }}
+    # A cold install of the pinned Windows toolchain gets its own 30 minutes. The proofs that moved
+    # here bring their own time: native quality took 9 minutes at most, the macOS typecheck 6.
+    timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 60 || matrix.platform_target == 'macos-arm64' && 25 || 10 }}
     permissions:
       contents: read
     steps:
@@ -1585,6 +1586,24 @@ jobs:
         run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Compile and functionally qualify the real secure-read helper
         run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
+      # Two proofs moved here from the `full` legs of cross-platform-smoke (#4931). This job installs
+      # the same toolchain anyway and ended long before that matrix, whose longest steps they were:
+      # 7.6 of 21 minutes on Windows, 5.3 of 19 on macOS.
+      - name: Typecheck the complete package graph
+        if: matrix.platform_target == 'macos-arm64'
+        run: npm run typecheck
+      # Native quality keeps the condition of the Windows `full` leg it left: a change the trusted
+      # classifier calls not relevant for Windows, and an admitted hotfix, run without it.
+      - name: Build the packages the native quality gate loads
+        if: runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '["macos-latest"]'
+        run: npm run build:packages
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '["macos-latest"]'
+        with:
+          dotnet-version: "8.0.x"
+      - name: Verify productive native sources on Windows
+        if: runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '["macos-latest"]'
+        run: npm run check:native:windows
 
   # docs/qa/hotfix-lane.md: the lean proof of an admitted hotfix. It lints the changed files in
   # place of the Repository lint job and runs the tests related to them in place of the
@@ -2114,9 +2133,10 @@ jobs:
         if: runner.os == 'macOS'
         run: npm run check:native:macos
       # macOS and Windows install their own optional native packages, so this typecheck is a
-      # different proof than Core quality's Linux one and stays (#4810).
+      # different proof than Core quality's Linux one and stays (#4810). The macOS one runs in the
+      # short macos-arm64 leg of portable-secure-read instead (#4931).
       - name: Typecheck the complete package graph
-        if: matrix.leg == 'full'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         run: npm run typecheck
       - name: Provision the approved USearch native runtime
         run: npm run provision:usearch
@@ -2145,6 +2165,8 @@ jobs:
       - name: Prepare packaged CLI
         run: npm run prepare:bin
       - name: Build UI (static export)
+        # Only the install smokes read the export, and on Windows they are legs of their own.
+        if: runner.os != 'Windows' || matrix.leg != 'full'
         run: npm run build:ui
       - name: Prepare trusted Corepack from the locked dependency tree
         shell: bash
@@ -2160,6 +2182,7 @@ jobs:
       - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)
         # The only step in the smoke flow that may reach the package-manager host. The child call
         # is already bounded inside the script; this bounds anything outside it.
+        if: runner.os != 'Windows' || matrix.leg != 'full'
         timeout-minutes: 10
         run: npm run provision:smoke
       - name: Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)
@@ -2176,10 +2199,6 @@ jobs:
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:optional
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        if: runner.os == 'Windows' && matrix.leg == 'full'
-        with:
-          dotnet-version: "8.0.x"
       - name: Verify the Windows portable handoff protocol fixture
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # KHP v3 uses Windows path semantics. Run the full plan suite on a genuine Windows host so
@@ -2257,9 +2276,6 @@ jobs:
         if: runner.os == 'Windows' && matrix.leg == 'full'
         timeout-minutes: 30
         run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
-      - name: Verify productive native sources on Windows
-        if: runner.os == 'Windows' && matrix.leg == 'full'
-        run: npm run check:native:windows
       - name: Smoke the Windows setup bootstrap
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # #2992: build the real Keiko-owned native setup bootstrap and exercise fresh install,
