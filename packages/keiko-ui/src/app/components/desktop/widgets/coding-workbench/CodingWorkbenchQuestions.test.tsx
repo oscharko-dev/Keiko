@@ -106,6 +106,66 @@ describe("CodingWorkbenchQuestions", () => {
     expect(screen.queryByRole("button", { name: "Send answer" })).not.toBeInTheDocument();
   });
 
+  // Review of #4923: the question took focus mid-word, so the next typed digit answered it.
+  it.each(["textarea", "input"] as const)(
+    "leaves focus and digits with a %s the person is typing in",
+    async (field) => {
+      const user = userEvent.setup();
+      const [first] = requests[0].questions;
+      const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+      const Field = field;
+      const view = (asked: boolean): ReactElement => (
+        <>
+          <Field aria-label="Task" />
+          {asked ? <CodingWorkbenchQuestionsSurface variant="inline" result={result} /> : null}
+        </>
+      );
+      const { rerender } = render(view(false));
+      const task = screen.getByRole("textbox", { name: "Task" });
+      await user.type(task, "use ");
+      rerender(view(true));
+      await user.keyboard("2 spaces");
+
+      expect(task).toHaveValue("use 2 spaces");
+      expect(result.answer).not.toHaveBeenCalled();
+    },
+  );
+
+  it("takes focus from an empty field, so a digit answers the displayed question", async () => {
+    const user = userEvent.setup();
+    const [first] = requests[0].questions;
+    const result = hookResult({ questions: [{ id: "que_1", questions: [first] }] });
+    const view = (asked: boolean): ReactElement => (
+      <>
+        <textarea aria-label="Task" />
+        {asked ? <CodingWorkbenchQuestionsSurface variant="inline" result={result} /> : null}
+      </>
+    );
+    const { rerender } = render(view(false));
+    await user.click(screen.getByRole("textbox", { name: "Task" }));
+    rerender(view(true));
+    await user.keyboard("2");
+
+    expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Stop"]]);
+  });
+
+  it("keeps Send for a question that also takes free text", async () => {
+    const user = userEvent.setup();
+    const [first] = requests[0].questions;
+    const result = renderQuestions(
+      hookResult({ questions: [{ id: "que_1", questions: [{ ...first, custom: true }] }] }),
+    );
+    screen.getByRole("heading", { name: first.question }).focus();
+    await user.keyboard("1");
+    expect(result.answer).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("radio", { name: /Proceed/u }));
+    await user.keyboard("2");
+    expect(result.answer).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Proceed"]]);
+  });
+
   it("renders a labelled section and submits single, multiple, and custom answers", async () => {
     const user = userEvent.setup();
     const result = renderQuestions();

@@ -1297,6 +1297,72 @@ describe("leaving the shown task for another existing one", () => {
     expect(result.current.conversationId).toBe("chat-two");
   });
 
+  // Review of #4923: the slot's settled run stayed the draft's owner after the window had left it,
+  // so opening a task from Coding History wiped the new task being written.
+  describe("a draft that belongs to no task", () => {
+    const openHistory = (): {
+      readonly onDraftReset: ReturnType<typeof vi.fn<() => void>>;
+      readonly onDraftHeld: ReturnType<typeof vi.fn<(taskId: string) => void>>;
+      readonly hook: ReturnType<
+        typeof renderHook<
+          ReturnType<typeof useCodingTaskSession>,
+          { readonly selection: string | undefined; readonly root: string }
+        >
+      >;
+    } => {
+      read.mockImplementation((id: string) =>
+        Promise.resolve({ ...detail, task: { ...detail.task, id } }),
+      );
+      const workspace = activeWorkspace();
+      const onDraftReset = vi.fn<() => void>();
+      const onDraftHeld = vi.fn<(taskId: string) => void>();
+      const hook = renderHook(
+        ({ selection, root }: { readonly selection: string | undefined; readonly root: string }) =>
+          useCodingTaskSession({
+            snapshot: snapshot("chat-one"),
+            active: false,
+            root,
+            workspace,
+            selection,
+            onDraftReset,
+            onDraftHeld,
+          }),
+        { initialProps: { selection: undefined as string | undefined, root: "/repo" } },
+      );
+      return { onDraftReset, onDraftHeld, hook };
+    };
+
+    it("survives opening a task from Coding History after New task", async () => {
+      const { onDraftReset, onDraftHeld, hook } = openHistory();
+      const { result, rerender } = hook;
+      await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+      await act(async () => {
+        await result.current.newTask();
+      });
+      expect(onDraftReset).toHaveBeenCalledOnce();
+
+      rerender({ selection: "chat-two", root: "/repo" });
+      await waitFor(() => expect(result.current.conversationId).toBe("chat-two"));
+      expect(onDraftReset).toHaveBeenCalledOnce();
+      expect(onDraftHeld).not.toHaveBeenCalled();
+      expect(result.current.draftHeld).toBe(false);
+    });
+
+    it("survives opening a task after a repository switch already left the shown one", async () => {
+      const { onDraftReset, onDraftHeld, hook } = openHistory();
+      const { result, rerender } = hook;
+      await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+      rerender({ selection: undefined, root: "/other" });
+      await waitFor(() => expect(onDraftReset).toHaveBeenCalledOnce());
+
+      rerender({ selection: "chat-two", root: "/other" });
+      await waitFor(() => expect(read).toHaveBeenLastCalledWith("chat-two", expect.anything()));
+      await waitFor(() => expect(result.current.pending).toBe(false));
+      expect(onDraftReset).toHaveBeenCalledOnce();
+      expect(onDraftHeld).not.toHaveBeenCalled();
+    });
+  });
+
   // Review 2026-11-29: only New task reset the draft, so a file added to one task rode along into
   // another task picked from Coding History.
   it("resets the draft when Coding History opens another task, never for the shown one", async () => {

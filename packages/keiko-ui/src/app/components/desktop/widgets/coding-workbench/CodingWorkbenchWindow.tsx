@@ -1621,7 +1621,9 @@ export function CodingWorkbenchWindow({
   const onDraftReset = useCallback((): void => {
     setTaskIntentEmpty();
     setDraftOwner((owner) => owner + 1);
-  }, [setTaskIntentEmpty]);
+    // Text typed before the emptied draft is saved must not inherit the left task as its owner.
+    onDraftHoldChange?.(undefined);
+  }, [onDraftHoldChange, setTaskIntentEmpty]);
   // New task leaves the previous task's refused or failed action behind with the task (U-42).
   const { dismissRefusal } = actions;
   const leaveRun = useCallback(

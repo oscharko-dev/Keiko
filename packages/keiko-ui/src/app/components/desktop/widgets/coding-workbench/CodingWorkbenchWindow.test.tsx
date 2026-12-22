@@ -1661,12 +1661,21 @@ describe("CodingWorkbenchWindow", () => {
       }),
       actions: liveActions,
     });
-    render(<CodingWorkbenchWindow selectedRoot="/repo" selectedLocation="local" />);
+    const onDraftHoldChange = vi.fn();
+    render(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        selectedLocation="local"
+        onDraftHoldChange={onDraftHoldChange}
+      />,
+    );
     const taskInput = screen.getByRole("textbox", { name: "Task instructions" });
     await screen.findByRole("button", { name: "New task" });
     await user.type(taskInput, "Old unsent instruction{Shift>}{Enter}{/Shift}Old second line");
     await user.click(screen.getByRole("button", { name: "New task" }));
     expect(taskInput).toHaveValue("");
+    // The owner goes with the text: a new draft typed before the empty one is saved is its own.
+    expect(onDraftHoldChange).toHaveBeenLastCalledWith(undefined);
     await user.type(taskInput, "Create one focused test");
     await user.click(screen.getByRole("button", { name: "Start coding run" }));
     expect(liveActions.start).toHaveBeenCalledWith("Create one focused test", {

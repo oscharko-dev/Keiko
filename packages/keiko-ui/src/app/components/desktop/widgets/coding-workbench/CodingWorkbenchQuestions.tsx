@@ -29,6 +29,7 @@ import {
 } from "@/lib/useCodingWorkbenchQuestions";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { Icons } from "../../Icons";
+import { isTextInputTarget } from "../../interactionGuards";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCodingWorkbenchTranslate,
@@ -76,6 +77,20 @@ export interface CodingWorkbenchQuestionsSurfaceProps {
   readonly restoreFocusRef?: RefObject<HTMLElement | null>;
 }
 
+/**
+ * Whether the person is in the middle of typing. Moving focus then would send the rest of their
+ * words to the question's number keys, which answer at once.
+ */
+function typingInProgress(): boolean {
+  const focused = document.activeElement;
+  if (!isTextInputTarget(focused)) return false;
+  const text =
+    focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement
+      ? focused.value
+      : focused?.textContent;
+  return text !== undefined && text !== "";
+}
+
 export function CodingWorkbenchQuestionsSurface({
   result,
   variant,
@@ -92,6 +107,7 @@ export function CodingWorkbenchQuestionsSurface({
   useEffect(() => {
     if (firstRequestId === undefined || focusedRequestRef.current === firstRequestId) return;
     focusedRequestRef.current = firstRequestId;
+    if (typingInProgress()) return;
     headingRef.current?.focus({ preventScroll: true });
   }, [firstRequestId]);
 
@@ -235,22 +251,12 @@ interface QuestionRequestFormProps {
   readonly t: CodingWorkbenchTranslate;
 }
 
-function numberedAnswer(
-  event: KeyboardEvent<HTMLFormElement>,
+/** The question whose listed choices answer it at once; every other form keeps Send. */
+function directQuestion(
   request: CodingWorkbenchRuntimeQuestionRequest,
-): string | undefined {
-  const target = event.target;
-  if (
-    !unmodifiedDecisionKey(event) ||
-    (target instanceof HTMLElement &&
-      target.closest("input:not([type=radio]), textarea, [contenteditable=true]"))
-  )
-    return undefined;
+): CodingWorkbenchRuntimeQuestion | undefined {
   const question = request.questions.length === 1 ? request.questions[0] : undefined;
-  if (question === undefined || question.multiple === true) {
-    return undefined;
-  }
-  return question.options[Number(event.key) - 1]?.label;
+  return question?.multiple === true || question?.custom === true ? undefined : question;
 }
 
 function QuestionRequestForm({
@@ -271,8 +277,7 @@ function QuestionRequestForm({
   );
   const valid = answers.every((answer) => answer.length > 0);
   const singleQuestion = request.questions.length === 1;
-  const firstQuestion = singleQuestion ? request.questions[0] : undefined;
-  const direct = firstQuestion !== undefined && !firstQuestion.multiple && !firstQuestion.custom;
+  const direct = directQuestion(request);
   const choose = (option: string): void => {
     if (!busy) void onAnswer(request.id, [[option]]);
   };
@@ -282,8 +287,8 @@ function QuestionRequestForm({
     if (valid && !busy) void onAnswer(request.id, answers);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
-    if (busy) return;
-    const option = numberedAnswer(event, request);
+    if (busy || !unmodifiedDecisionKey(event)) return;
+    const option = direct?.options[Number(event.key) - 1]?.label;
     if (option === undefined) return;
     event.preventDefault();
     choose(option);
@@ -315,13 +320,13 @@ function QuestionRequestForm({
           disabled={busy}
           setSelections={setSelections}
           setCustomValues={setCustomValues}
-          choose={direct ? choose : undefined}
+          choose={direct === undefined ? undefined : choose}
           t={t}
         />
       ))}
       {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
       <div className={styles.controls}>
-        {direct ? null : (
+        {direct !== undefined ? null : (
           <button className={styles.button} type="submit" disabled={busy}>
             {t("codingWorkbench.questions.answer")}
           </button>
