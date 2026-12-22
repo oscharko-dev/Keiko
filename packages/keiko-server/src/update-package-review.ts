@@ -106,6 +106,12 @@ async function availableBytes(path: string): Promise<number> {
   return volume.bavail * volume.bsize;
 }
 
+/** A folder of the installation that could not be written, in the person's terms. */
+function writeRefusal(error: unknown): ReviewRefusal {
+  const full = error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOSPC";
+  return new ReviewRefusal(full ? "disk-space-low" : "folder-not-writable");
+}
+
 /** Writing is tried, not asked for: on Windows no permission bit answers it. */
 async function assertWritable(folder: string): Promise<void> {
   const probe = join(folder, `.keiko-probe-${randomUUID().slice(0, 8)}`);
@@ -113,8 +119,17 @@ async function assertWritable(folder: string): Promise<void> {
     await mkdir(probe);
     await rmdir(probe);
   } catch (error) {
-    const full = error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOSPC";
-    throw new ReviewRefusal(full ? "disk-space-low" : "folder-not-writable");
+    throw writeRefusal(error);
+  }
+}
+
+/** One folder per review: another Keiko of this installation may be reading a package right now. */
+async function reviewFolder(work: string): Promise<string> {
+  try {
+    await mkdir(work, { recursive: true });
+    return await mkdtemp(join(work, "review-"));
+  } catch (error) {
+    throw writeRefusal(error);
   }
 }
 
@@ -227,9 +242,7 @@ async function fetchCatalog(
   options: PackageReviewerOptions,
 ): Promise<ReleaseImpactCatalog> {
   await assertInstallable(request.installation, options.freeBytes ?? availableBytes);
-  await mkdir(request.installation.work, { recursive: true });
-  // One folder per review: another Keiko of this installation may be reading a package right now.
-  const folder = await mkdtemp(join(request.installation.work, "review-"));
+  const folder = await reviewFolder(request.installation.work);
   try {
     const archive = await packPackage(request, options.runNpm, folder);
     return await readCatalog(archive, request.targetVersion);

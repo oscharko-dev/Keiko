@@ -53,7 +53,7 @@ export function createPackageUpdates(options: {
   const readable = (mode: UpdateInstallMode): PackageInstallation | undefined =>
     resolveUpdateMutationPolicy(env).enabled ? npmInstallationOf(mode) : undefined;
   const reviewer = createPackageReviewer({
-    runNpm: createNpmRunner({ env, runCommandImpl: options.runCommandImpl }),
+    runNpm: createNpmRunner({ env, runCommandImpl: options.runCommandImpl, diagnostics }),
     activityLog,
     diagnostics,
   });

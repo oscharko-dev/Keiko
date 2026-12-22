@@ -2477,6 +2477,42 @@ describe("update preflight service", () => {
     };
   }
 
+  // A later check that finds the disk full is newer truth; one that read nothing is only a gap.
+  it.each([
+    ["package-disk-space-low", false],
+    ["package-folder-not-writable", false],
+    ["package-manager-unavailable", false],
+    ["package-download-failed", true],
+    ["package-sign-in-required", true],
+  ] as const)("after %s an earlier offer stands: %s", async (code, stands) => {
+    const review = vi
+      .fn<PackageImpactSource["review"]>()
+      .mockResolvedValueOnce({ status: "reviewed", catalog: baseCatalog() })
+      .mockResolvedValue({ status: "refused", code });
+    const { deps, service } = npmService({ known: () => "not-loaded", review });
+    const offered = await service.runManualCheck(deps);
+    const refused = await service.runManualCheck(deps);
+    expect(await service.getStartupReport(deps)).toBe(stands ? offered : refused);
+    deps.store.close();
+  });
+
+  it("replaces an earlier check that read nothing by any later one", async () => {
+    const served: { version?: string } = {};
+    const { deps, service } = npmService(
+      {
+        known: () => "not-loaded",
+        review: () => Promise.resolve({ status: "refused", code: "package-sign-in-required" }),
+      },
+      {},
+      () => served.version,
+    );
+    expect((await service.getStartupReport(deps)).registryStatus).toBe("unavailable");
+    served.version = "0.2.11";
+    const asked = await service.runManualCheck(deps);
+    expect(await service.getStartupReport(deps)).toBe(asked);
+    deps.store.close();
+  });
+
   const REVIEWED: PackageImpactSource = {
     known: () => ({ status: "reviewed", catalog: baseCatalog() }),
     review: () => Promise.resolve({ status: "reviewed", catalog: baseCatalog() }),

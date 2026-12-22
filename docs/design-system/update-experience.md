@@ -69,7 +69,8 @@ Supported state variants:
 Keiko`; the command for a terminal stays available beside it.
 - Restarting, then either "Keiko has restarted" for the window that stays behind, or, after one minute
   with the old version still answering or three minutes without an answer, the command for a terminal.
-  Another running Keiko of the same installation is named instead, because only the person can stop it.
+  While another Keiko of the same installation runs, the window says so instead, because only the
+  person can stop it; `keiko start` in a terminal also names its port.
 - Remediation pending/completed/deferred.
 - Failed, cancelled, and succeeded session outcomes.
 

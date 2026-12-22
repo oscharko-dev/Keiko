@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import type { UpdateInstallMode } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_WORK_FOLDER } from "./update-package-activator.js";
@@ -53,6 +54,32 @@ export function packageInstallationAt(
     binDir: windows ? prefix : api.join(prefix, "bin"),
     work: api.join(nodeModules, UPDATE_WORK_FOLDER),
   };
+}
+
+/**
+ * On Windows npm's global folder is `<prefix>\\node_modules` with any prefix: `%APPDATA%\\npm` by
+ * default, a Node version manager's folder or a folder the company chose otherwise. npm writes the
+ * command file into the prefix, which a project's own `node_modules` never has beside it.
+ */
+export function isWindowsGlobalInstallation(
+  { binDir, prefix }: PackageInstallation,
+  exists: (path: string) => boolean = existsSync,
+): boolean {
+  return exists(win32.join(binDir, "keiko.cmd")) && !exists(win32.join(prefix, "package.json"));
+}
+
+/**
+ * The global installation a running Keiko belongs to, however it was started: npm's own hints in the
+ * environment decide whether it may update itself, not whether its folder may be moved.
+ */
+export function globalInstallationAt(
+  packageRoot: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): PackageInstallation | undefined {
+  if (packageRoot === undefined) return undefined;
+  const installation = packageInstallationAt(packageRoot, platform);
+  if (installation === undefined || platform !== "win32") return installation;
+  return isWindowsGlobalInstallation(installation) ? installation : undefined;
 }
 
 /** The npm installation behind an install mode; undefined for every other kind of installation. */

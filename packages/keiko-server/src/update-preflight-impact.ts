@@ -275,7 +275,7 @@ const PACKAGE_REVIEW_MESSAGES = {
   "release-impact-missing":
     "Reviewed release-impact metadata is not available for the target version.",
   "one-click-ineligible":
-    "The new version changes how Keiko is installed, so it cannot replace this installation itself.",
+    "The downloaded package is not the expected one or changes how Keiko is installed, so it cannot replace this installation itself.",
   "package-manager-unavailable":
     "npm could not be started on this computer, so Keiko cannot fetch the new version itself.",
   "package-folder-not-writable":

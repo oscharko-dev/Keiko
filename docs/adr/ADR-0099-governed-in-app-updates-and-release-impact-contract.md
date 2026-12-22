@@ -30,7 +30,8 @@ This issue closes four gaps:
    only.
 4. Update state, evidence, and recovery artifacts must stay in Keiko-owned local runtime state and
    must not become a general backup or a shared package cache. An npm update keeps the staged version
-   and its npm cache beside the installed package for as long as that update takes (below).
+   and its npm cache beside the installed package (below). What is left of an update that ended, or of
+   a version that was only read, is removed by a start of Keiko a day later.
 
 This ADR reuses existing boundaries rather than creating a parallel release system:
 
@@ -203,14 +204,20 @@ An npm update therefore has three steps, each of which can be interrupted at any
 The folder is moved only while no other Keiko runs from it. Every Keiko that listens writes its
 process number and port to `.keiko-update/running/`, whatever its state directory is, and counts as
 running while that process lives and answers on that port. While another one runs, the old version
-starts, the update stays prepared, and the person is told which port to stop. A Keiko older than this
-rule writes no such file and is not seen. Preparing and switching each hold a lock file whose holder
+starts, the update stays prepared, and the person is told which port to stop. This holds for every Keiko that runs from npm's
+global folder, also for one that pnpm or yarn started and that cannot update itself. Two kinds are not
+seen: a Keiko older than this rule, and one whose account may not write to the installation. Preparing and switching each hold a lock file whose holder
 touches it every two seconds, so two Keikos never prepare or switch at once and a lock left by a power
 loss is recognised after about 20 seconds, although its process number may belong to another program by then.
 
 A new version that does not start is stopped and replaced by the old one. The new version stays, and
 Keiko says why, in three cases: its start changed the schema of a store, which an older Keiko then
-refuses to open; it could not be stopped; or its folder could not be moved away. The schema versions of
+refuses to open; it could not be stopped; or its folder could not be moved away. After the last two the
+next `keiko start` tries the new version and the way back again. A start that launched nothing for a
+reason of its own (another start is running, the port is taken) says nothing about the version: `keiko
+start` answers the switching process with exit code 75 then, and the next start proves the new version.
+Options the old version read and handed over have to be read by the new one too; if they are not, Keiko
+goes back. An account that may not write to the installation starts the version that is there. The schema versions of
 all SQLite stores are recorded before the first start (`stores.json`), so a first start that was
 interrupted after a migration still counts. A conversion that changes the content of a store but not its
 schema is not recognised; a release that makes one has to say so in its reviewed catalog entry.
@@ -397,7 +404,7 @@ Implementation work under this ADR must satisfy these gates before it is conside
 - ADR-0025: keeps release behavior forward-only.
 - ADR-0027: keeps state ownership local.
 - ADR-0030: keeps command execution governed.
-- ADR-0038: reuses the existing egress, proxy, and CA configuration for anonymous metadata checks.
+- ADR-0038: reuses the existing egress, proxy, and CA configuration for metadata checks.
 - ADR-0047 and ADR-0048: keep local state and evidence confidential and local.
 - ADR-0080, ADR-0083, ADR-0085: preserve the governed mutation, evidence, and publish patterns.
 - ADR-0091 and ADR-0093: reuse the startup reconciliation and failure-recovery posture.

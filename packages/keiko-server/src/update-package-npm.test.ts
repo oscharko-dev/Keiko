@@ -49,6 +49,7 @@ describe("npmFailureOf", () => {
     ["UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "network"],
     ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "network"],
     ["ERR_TLS_CERT_ALTNAME_INVALID", "network"],
+    ["ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE", "network"],
     ["E503", "network"],
     ["E407", "network"],
     ["ECONNREFUSED", "network"],
@@ -180,6 +181,12 @@ describe("homeCertificateFiles", () => {
 
   it("leaves a file named in full to npm", () => {
     expect(homeCertificateFiles("/home/sample", posix, ["cafile=/etc/corp/ca.pem"])).toEqual({});
+    // The later text wins, so a home-relative one of the installation does not come back.
+    const both = ["cafile=~/shared.pem", "cafile=/etc/mine.pem"];
+    expect(homeCertificateFiles("/home/sample", posix, both)).toEqual({});
+    expect(homeCertificateFiles("/home/sample", posix, [...both].reverse())).toEqual({
+      npm_config_cafile: "/home/sample/shared.pem",
+    });
   });
 });
 

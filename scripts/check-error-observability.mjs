@@ -389,38 +389,6 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
       "zlib rejects data that is not one bounded zlib stream; the catch returns undefined, the content policy refuses the file as unscannable, and jira.attachment.source records refusal=unscannable under the request correlation (#4176).",
     "packages/keiko-local-knowledge/src/parsers/pptx-parser.ts:asyncParse":
       "The catch returns the closed classifyOoxmlZipError parser diagnostic (cancelled, budget, inflate bound or malformed archive) as the parser result; the indexing owner records it on indexing.document.extraction-failed with its failureKind. This is the same parser boundary docx and xlsx hold in the legacy register (#4180).",
-    "packages/keiko-server/src/update-package-activator.ts:readRecord":
-      'A missing or cut-off record means "no such record"; every caller handles that as the state on disk (ADR-0099, npm updates). The switch it decides about ends in result.json, which the next Keiko writes as update.package.activation.',
-    "packages/keiko-server/src/update-package-activator.ts:isLink":
-      "An unreadable command file is classified as no link; readShim then reads it as a file or finds none.",
-    "packages/keiko-server/src/update-package-activator.ts:readShim":
-      "A command file this platform does not have, or one that cannot be read, is not Keiko's to repoint and is left alone.",
-    "packages/keiko-server/src/update-package-activator.ts:readText":
-      "A lock file that vanished while it was read belongs to a switch or a preparation that just ended.",
-    "packages/keiko-server/src/update-package-activator.ts:lockSign":
-      "A lock file that vanished while it was read belongs to a switch or a preparation that just ended.",
-    "packages/keiko-server/src/update-package-activator.ts:removeAbandoned":
-      "Another start took the abandoned lock aside first; the caller tries again to take the lock.",
-    "packages/keiko-server/src/update-package-activator.ts:heldBy":
-      "One missed sign of life of a held lock; the next one follows two seconds later, and a lock counts as abandoned only after about 20 seconds without any.",
-    "packages/keiko-server/src/update-package-activator.ts:restoreShims":
-      "The `keiko` command still leads through the activator and works. The person is told on the terminal, and the next command, or the next update, restores the file.",
-    "packages/keiko-server/src/update-package-activator.ts:isMissing":
-      "ENOENT is the question asked; every other failure means that something is installed, which the caller then classifies as installation-changed in result.json.",
-    "packages/keiko-server/src/update-package-activator.ts:switchFolders":
-      "The failure ends the switch with the old version in place; its closed file system code is carried as failureCode in result.json, which the next Keiko writes as update.package.activation with the update's correlation id.",
-    "packages/keiko-server/src/update-package-activator.ts:databasesBelow":
-      'A folder that cannot be listed holds no store to compare; a store that exists but cannot be read is compared as "unreadable".',
-    "packages/keiko-server/src/update-package-activator.ts:removeLeftovers":
-      "Files still in use are left behind, told to the person on the terminal, and removed by the next Keiko after a day, which reports a failed removal as update.package.stage.",
-    "packages/keiko-server/src/update-package-activator.ts:goBack":
-      "The failure keeps the new version; its closed file system code is carried as failureCode in result.json, which the next Keiko writes as update.package.activation with the update's correlation id.",
-    "packages/keiko-server/src/update-package-activator.ts:processAlive":
-      "The catch maps the closed ESRCH result while conservatively treating EPERM as alive.",
-    "packages/keiko-server/src/update-package-activator.ts:sqliteStoreVersion":
-      'A store that cannot be opened is compared as "unreadable"; becoming unreadable counts as migrated, so Keiko never goes back over it.',
-    "packages/keiko-server/src/update-package-activator.ts:<anonymous>":
-      "The switching process runs outside Keiko and has no log port. It prints the closed file system code and exits with 1; the pending record stays, so the next start repairs the installation and its outcome is logged.",
     "packages/keiko-server/src/update-package-review.ts:parsed":
       "Pure JSON validation of untrusted package content; the caller refuses the package and records package-mismatch or impact-missing on update.package.review.",
     "packages/keiko-server/src/update-package-review.ts:measured":
@@ -428,7 +396,7 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
     "packages/keiko-server/src/update-package-review.ts:removeReviewFolder":
       "refusalOf reports the failure through emitServerDiagnostic as update.package.review; what was read stays valid, and a later start removes the folder.",
     "packages/keiko-server/src/update-package-stage.ts:jsonFile":
-      "A missing or cut-off file is absent data; publish then refuses the stage and records the closed reason on update.package.stage.",
+      "A missing or cut-off file is absent data. For the staged package publish then refuses the stage and records the closed reason on update.package.stage; a cut-off result.json, which is only ever written by a rename, ends the update as not switched in on update.session.lifecycle.",
   }),
 );
 
@@ -441,6 +409,52 @@ REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
   `${EVIDENCE_MANIFEST_LOCK_OWNER}:warnPendingManifestLockRelease`,
   "A throwing terminal Node warning channel must preserve the already settled write or transform refusal. The exact owner stamp is already retained and queued before the warning. The locking test forces this warning failure and proves original-outcome preservation and exact recovery.",
 );
+const PACKAGE_ACTIVATOR_EXEMPTIONS = {
+  readRecord:
+    'A missing or cut-off record means "no such record"; every caller handles that as the state on disk (ADR-0099, npm updates). The switch it decides about ends in result.json, which the next Keiko writes as update.package.activation.',
+  isLink:
+    "An unreadable command file is classified as no link; readShim then reads it as a file or finds none.",
+  readShim:
+    "A command file this platform does not have, or one that cannot be read, is not Keiko's to repoint and is left alone.",
+  readText:
+    "A lock file that vanished while it was read belongs to a switch or a preparation that just ended.",
+  lockSign:
+    "A lock file that vanished while it was read belongs to a switch or a preparation that just ended.",
+  removeAbandoned:
+    "ENOENT only: another start took the abandoned lock aside first, and the caller tries again. Every other failure is thrown on.",
+  heldBy:
+    "One missed sign of life of a held lock; the next one follows two seconds later, and a lock counts as abandoned only after about 20 seconds without any. A lock file that cannot be removed when the work is done counts as abandoned after the same time.",
+  restoreShims:
+    "The `keiko` command still leads through the activator and works. The person is told on the terminal, and the next command, or the next update, restores the file.",
+  isMissing:
+    "ENOENT is the question asked; a folder that cannot be listed counts as installed, which the caller then classifies as installation-changed in result.json. An empty folder that is still held is removed again before every try to move a version there, and that move reports its failure.",
+  switchFolders:
+    "The failure ends the switch with the old version in place; its closed file system code is carried as failureCode in result.json, which the next Keiko writes as update.package.activation with the update's correlation id.",
+  databasesBelow:
+    'A missing folder holds no store, and in a folder this account cannot list the start, which runs under the same account, cannot convert one either; a store that exists but cannot be read is compared as "unreadable".',
+  forgetPending:
+    "Only the two records that name a finished stage are left behind, so Keiko starts instead of stopping; the person is told on the terminal. A refused removal of the pending record itself is thrown on, and the outcome stands in result.json, which the next Keiko writes as update.package.activation.",
+  removeLeftovers:
+    "Files still in use are left behind, told to the person on the terminal, and removed by the next Keiko after a day, which reports a failed removal as update.package.stage.",
+  goBack:
+    "The failure keeps the new version; its closed file system code is carried as failureCode in result.json, which the next Keiko writes as update.package.activation with the update's correlation id.",
+  processAlive:
+    "The catch maps the closed ESRCH result while conservatively treating EPERM as alive.",
+  sqliteStoreVersion:
+    'A store that cannot be opened is compared as "unreadable"; becoming unreadable counts as migrated, so Keiko never goes back over it.',
+  "<anonymous>":
+    "The switching process runs outside Keiko and has no log port. It prints the closed file system code and exits with 1; the pending record stays, so the next start repairs the installation and its outcome is logged.",
+  noteInterruption:
+    "The note about an interrupted switch could not be written either. The caller rethrows the interruption itself, which is printed with its closed code; the pending record stays, so the next start repairs the installation.",
+  runPackageActivation:
+    "Only an account that may not write to the installation is answered here, on the terminal and with the installed version; every other failure is thrown on. The update stays prepared, and its activation is recorded once an account that may write starts Keiko.",
+};
+for (const [owner, reason] of Object.entries(PACKAGE_ACTIVATOR_EXEMPTIONS)) {
+  REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+    `packages/keiko-server/src/update-package-activator.ts:${owner}`,
+    reason,
+  );
+}
 
 function isReviewedFailurePath(path, owner) {
   return REVIEWED_FAILURE_PATH_EXEMPTIONS.has(`${path}:${owner}`);

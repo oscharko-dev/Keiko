@@ -12,7 +12,7 @@ import type {
   UpdateMutationPolicy,
 } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_SESSION_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/update-session";
-import { packageInstallationAt } from "./update-package-layout.js";
+import { isWindowsGlobalInstallation, packageInstallationAt } from "./update-package-layout.js";
 import {
   detectPortableUpdateInstallMode,
   externallyManagedInstallMode,
@@ -243,19 +243,11 @@ function resolvePackageManager(
   return resolved;
 }
 
-/**
- * On Windows npm's global folder is `<prefix>\\node_modules` with any prefix: `%APPDATA%\\npm` by
- * default, a Node version manager's folder or a folder the company chose otherwise. npm writes the
- * command file into the prefix, which a project's own `node_modules` never has beside it.
- */
 function isWindowsNpmGlobalRoot(root: string | undefined, fs: DetectorFs): boolean {
   if (root === undefined || pathApiFor(root) !== win32) return false;
   const installation = packageInstallationAt(root, "win32");
   if (installation === undefined) return false;
-  return (
-    fs.existsSync(win32.join(installation.binDir, "keiko.cmd")) &&
-    !fs.existsSync(win32.join(installation.prefix, "package.json"))
-  );
+  return isWindowsGlobalInstallation(installation, (path) => fs.existsSync(path));
 }
 
 function inferScope(

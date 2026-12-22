@@ -62176,6 +62176,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "package-preparation-failed",
           "package-update-elsewhere",
           "package-activation-failed",
+          "package-files-in-use",
+          "package-replaced-meanwhile",
         ],
       },
     },

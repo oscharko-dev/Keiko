@@ -339,7 +339,9 @@ export type UpdateSessionFailureReason =
   | "package-verification-failed"
   | "package-preparation-failed"
   | "package-update-elsewhere"
-  | "package-activation-failed";
+  | "package-activation-failed"
+  | "package-files-in-use"
+  | "package-replaced-meanwhile";
 
 export const UPDATE_SESSION_FAILURE_REASONS: readonly UpdateSessionFailureReason[] = Object.freeze([
   "none",
@@ -363,6 +365,8 @@ export const UPDATE_SESSION_FAILURE_REASONS: readonly UpdateSessionFailureReason
   "package-preparation-failed",
   "package-update-elsewhere",
   "package-activation-failed",
+  "package-files-in-use",
+  "package-replaced-meanwhile",
 ] as const satisfies readonly UpdateSessionFailureReason[]);
 
 export interface UpdateSessionLogPreview {

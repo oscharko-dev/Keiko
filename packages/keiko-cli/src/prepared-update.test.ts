@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACTIVATION_ENV,
   ACTIVATION_STATE_DIR_ENV,
+  NOTHING_LAUNCHED_CODE,
 } from "@oscharko-dev/keiko-server/runtime/update-package-activator";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 import { runLifecycleCli } from "./lifecycle.js";
 import {
   finishedOrSwitched,
+  NOTHING_LAUNCHED_EXIT_CODE,
   PACKAGE_ACTIVATION_ENV,
   preparedUpdateFor,
   type PreparedUpdateRun,
@@ -78,6 +80,7 @@ function spawning(
 describe("preparedUpdateFor", () => {
   it("uses the same mark as the process that switches the version", () => {
     expect(PACKAGE_ACTIVATION_ENV).toBe(ACTIVATION_ENV);
+    expect(NOTHING_LAUNCHED_EXIT_CODE).toBe(NOTHING_LAUNCHED_CODE);
   });
 
   it("finds the update of its own installation and never that of another one", async () => {
@@ -105,11 +108,13 @@ describe("preparedUpdateFor", () => {
 });
 
 describe("finishedOrSwitched", () => {
+  const err = vi.fn();
   const run = (spawnFn: PreparedUpdateRun["spawnFn"]): PreparedUpdateRun => ({
     args: ["--port", "4100"],
     env: { KEPT: "yes" },
     stateDir: "/home/sample/.keiko",
     cwd: root,
+    err,
     spawnFn,
   });
 
@@ -139,7 +144,9 @@ describe("finishedOrSwitched", () => {
     ["a failure after a signal", { exit: null } as const, 1],
     ["a failure when it could not start", "error" as const, 1],
   ])("ends with %s", async (_name, end, code) => {
+    err.mockClear();
     expect(await finishedOrSwitched({ activator: "a" }, run(spawning(end)))).toBe(code);
+    expect(err).toHaveBeenCalledTimes(end === "error" ? 1 : 0);
   });
 });
 
@@ -212,6 +219,17 @@ describe("keiko start with a prepared update", () => {
     expect(calls[0]?.args).toContain("ui");
     // Inherited, the mark would make every later restart from inside Keiko skip its update.
     expect(calls[0]?.options.env).not.toHaveProperty(PACKAGE_ACTIVATION_ENV);
+  });
+
+  it("tells the switch when nothing was launched, and only the switch", async () => {
+    const { cli } = installation("one", true);
+    const taken = { isPortAvailable: (): Promise<boolean> => Promise.resolve(false) };
+    const marked = { KEIKO_CLI_BIN_PATH: cli, [PACKAGE_ACTIVATION_ENV]: "1" };
+    expect(await start([], taken, marked)).toBe(NOTHING_LAUNCHED_EXIT_CODE);
+    expect(await start([], taken, { KEIKO_CLI_BIN_PATH: cli })).toBe(1);
+    // A version that was launched and did not answer is a failed start.
+    const silent = { fetchImpl: (): Promise<Response> => Promise.reject(new Error("not up")) };
+    expect(await start([], silent, marked)).toBe(1);
   });
 
   it("leaves a Keiko that already runs alone", async () => {

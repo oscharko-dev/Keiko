@@ -19,7 +19,11 @@ import type { ServerLogEvent } from "./observability/index.js";
 import { impactCatalog, impactEntry } from "./test-support/npm-registry.js";
 import { digestUpdateCandidate } from "./update-candidate-authority.js";
 import { detectUpdateInstallMode } from "./update-install-mode.js";
-import { readPendingActivation, stagedPackageRoot } from "./update-package-activator.js";
+import {
+  readPendingActivation,
+  stagedPackageRoot,
+  type PackageActivationResult,
+} from "./update-package-activator.js";
 import { packageInstallationAt, type PackageInstallation } from "./update-package-layout.js";
 import {
   createPackageUpdateStager,
@@ -103,6 +107,16 @@ function installInto(
   return staged;
 }
 
+function taken(
+  subject: PackageUpdateStager,
+  sessionId: string | undefined,
+): PackageActivationResult | undefined {
+  const settle = vi.fn<(result: PackageActivationResult | undefined) => void>();
+  subject.takeResult(mode, sessionId, settle);
+  expect(settle).toHaveBeenCalledTimes(1);
+  return settle.mock.calls[0]?.[0];
+}
+
 function stageLines(): readonly unknown[] {
   return events
     .filter(({ op }) => op === "update.package.stage")
@@ -112,6 +126,15 @@ function stageLines(): readonly unknown[] {
       correlationId,
       errorKind,
     ]);
+}
+
+/** A person who gives up after the lock was looked at four times. */
+function afterFourLooks(): () => boolean {
+  let looks = 0;
+  return () => {
+    looks += 1;
+    return looks > 4;
+  };
 }
 
 const inWork = (name: string): string => join(installation.work, name);
@@ -271,19 +294,36 @@ describe("preparing and publishing", () => {
   it("waits while another Keiko prepares an update of the same installation", async () => {
     const first = await prepared(stager());
     installInto(first);
-    let secondIsIn = false;
-    const second = prepared(stager(), { ...REQUEST, sessionId: "session-2" }).then((stage) => {
-      secondIsIn = true;
-      return stage;
-    });
-    await new Promise((resolveTurn) => {
-      setImmediate(resolveTurn);
-    });
-    // The second one must not remove the folder the first one is installing into.
-    expect(secondIsIn).toBe(false);
+    // Without the first one's lock it would be in after the first look instead of asking on.
+    const second = { ...REQUEST, sessionId: "session-2", cancelled: afterFourLooks() };
+    await expect(stager().prepare(mode, second)).rejects.toMatchObject({ reason: "cancelled" });
     expect(folders()).toHaveLength(1);
     await first.publish(never);
-    await (await second).discard("cancelled");
+    expect(folders()).toHaveLength(1);
+  });
+
+  it("does not touch an update a start is switching to right now", async () => {
+    const first = await prepared(stager());
+    installInto(first);
+    await first.publish(never);
+    writeFileSync(inWork("activate.lock"), `${String(process.pid)} switching`);
+    const second = { ...REQUEST, cancelled: afterFourLooks() };
+    await expect(stager().prepare(mode, second)).rejects.toMatchObject({ reason: "cancelled" });
+    expect(readPendingActivation(installation.work)?.sessionId).toBe(REQUEST.sessionId);
+    expect(folders()).toHaveLength(1);
+    // How long it waited is in the line, and its own lock is given back.
+    expect(events.at(-1)?.extra?.durationMs).toBeGreaterThan(0);
+    expect(existsSync(inWork("stage.lock"))).toBe(false);
+  });
+
+  it("keeps a published version whatever fails after it", async () => {
+    const stage = await prepared(stager());
+    installInto(stage);
+    await stage.publish(never);
+    await stage.discard("npm-failed");
+    expect(folders()).toHaveLength(1);
+    expect(readPendingActivation(installation.work)).toBeDefined();
+    expect(stageLines()).toHaveLength(1);
   });
 
   it("covers no installation but one of npm", async () => {
@@ -293,7 +333,9 @@ describe("preparing and publishing", () => {
     expect(subject.covers(yarn)).toBe(false);
     expect(await subject.prepare(yarn, REQUEST)).toBeUndefined();
     expect(await subject.otherPorts(yarn)).toEqual([]);
-    subject.announce(yarn, 1);
+    // Below no global folder of npm there is no installation whose folder could be moved.
+    await subject.announce(join(root, "project", "node_modules", "@oscharko-dev", "keiko"), 1);
+    await subject.announce(undefined, 1);
     expect(existsSync(installation.work)).toBe(false);
   });
 
@@ -313,20 +355,22 @@ describe("the Keikos of one installation", () => {
     const subject = stager();
     const ended = inWork("running/2147483000.json");
     writeJson(ended, { pid: 2_147_483_000, port: 1 });
-    subject.announce(mode, 4100);
+    // A crashed Keiko's number belongs to another live program now, but its port is this one's.
+    const reused = inWork(`running/${String(process.ppid)}.json`);
+    writeJson(reused, { pid: process.ppid, port: 4100 });
+    await subject.announce(installation.packageRoot, 4100);
     expect(JSON.parse(readFileSync(inWork(`running/${String(process.pid)}.json`), "utf8"))).toEqual(
       { pid: process.pid, port: 4100 },
     );
     expect(existsSync(ended)).toBe(false);
+    expect(existsSync(reused)).toBe(false);
     expect(await subject.otherPorts(mode)).toEqual([]);
   });
 
-  it("reports what keeps it from doing so, and goes on", () => {
+  it("reports what keeps it from doing so, and goes on", async () => {
     mkdirSync(installation.work, { recursive: true });
     writeFileSync(inWork("running"), "");
-    expect(() => {
-      stager().announce(mode, 4100);
-    }).not.toThrow();
+    await expect(stager().announce(installation.packageRoot, 4100)).resolves.toBeUndefined();
     expect(diagnostics).toHaveLength(1);
     expect(JSON.stringify(diagnostics)).not.toContain(root);
   });
@@ -348,11 +392,16 @@ describe("the result of a switch", () => {
   it("is reported once, only to the Keiko that prepared the update, and logged with its cause", () => {
     writeJson(inWork("result.json"), RESULT);
     const subject = stager();
-    expect(subject.takeResult(mode, "session-2")).toBeUndefined();
-    expect(subject.takeResult(mode, undefined)).toBeUndefined();
+    expect(taken(subject, "session-2")).toBeUndefined();
+    expect(taken(subject, undefined)).toBeUndefined();
+    expect(() => {
+      subject.takeResult(mode, "session-1", () => {
+        throw new Error("the session could not be saved");
+      });
+    }).toThrow();
     expect(events).toEqual([]);
-    expect(subject.takeResult(mode, "session-1")).toEqual(RESULT);
-    expect(subject.takeResult(mode, "session-1")).toBeUndefined();
+    expect(taken(subject, "session-1")).toEqual(RESULT);
+    expect(taken(subject, "session-1")).toBeUndefined();
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       op: "update.package.activation",
@@ -371,7 +420,7 @@ describe("the result of a switch", () => {
     ["no duration", { durationMs: undefined }],
   ])("is not believed with %s", (_name, patch) => {
     writeJson(inWork("result.json"), { ...RESULT, ...patch });
-    expect(stager().takeResult(mode, "session-1")).toBeUndefined();
+    expect(taken(stager(), "session-1")).toBeUndefined();
     expect(events).toEqual([]);
   });
 });

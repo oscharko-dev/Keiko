@@ -5956,6 +5956,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The update to Keiko {version} did not finish. The current version is unchanged; you can try again.",
   "updates.package.failed.activation":
     "Keiko {version} could not be started or switched in. The installed version stays in use and nothing was lost.",
+  "updates.package.failed.filesInUse":
+    "Another program was using Keiko's files, so the switch to {version} did not happen. The installed version stays in use and nothing was lost. Close other Keiko windows and terminals, then try again.",
+  "updates.package.failed.replaced":
+    "Another version of Keiko was installed meanwhile and stays in use, so the prepared {version} was dropped. Check again to see whether an update is available.",
   "updates.package.issue.npmUnavailable":
     "npm could not be started on this computer. Ask your IT whether npm is allowed for this account, then check again.",
   "updates.package.issue.folderNotWritable":

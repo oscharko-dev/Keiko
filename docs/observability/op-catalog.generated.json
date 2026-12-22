@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c0b31ab411e5c5509862448d8b22ab84123029beee3eb5f76f79d31f6303b134",
+    "catalogDigest": "d43f1517a25eeb8826e27fe65d5ece0632dd946ead105ac9714c1d568efea4cb",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -64475,7 +64475,9 @@
               "package-verification-failed",
               "package-preparation-failed",
               "package-update-elsewhere",
-              "package-activation-failed"
+              "package-activation-failed",
+              "package-files-in-use",
+              "package-replaced-meanwhile"
             ]
           }
         },
@@ -64486,7 +64488,7 @@
         "proofIds": ["update.session.lifecycle.transition"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/update-session.ts:108",
-        "emitterSites": ["packages/keiko-server/src/update-session.ts:1124"]
+        "emitterSites": ["packages/keiko-server/src/update-session.ts:1173"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -152049,7 +152051,7 @@
     {
       "op": "update.package.review",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-package-review.ts:216",
+      "site": "packages/keiko-server/src/update-package-review.ts:231",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152062,7 +152064,7 @@
     {
       "op": "update.package.stage",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-package-stage.ts:281",
+      "site": "packages/keiko-server/src/update-package-stage.ts:298",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152137,7 +152139,7 @@
     {
       "op": "update.session.activity-log",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1153",
+      "site": "packages/keiko-server/src/update-session.ts:1202",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152150,7 +152152,7 @@
     {
       "op": "update.session.portable-handoff-shutdown",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1391",
+      "site": "packages/keiko-server/src/update-session.ts:1440",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152164,14 +152166,14 @@
     {
       "op": "update.session.settle-restart",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:673",
+      "site": "packages/keiko-server/src/update-session.ts:718",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "update.session.working-directory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1584",
+      "site": "packages/keiko-server/src/update-session.ts:1634",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

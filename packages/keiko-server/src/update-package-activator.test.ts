@@ -28,6 +28,7 @@ import {
   ACTIVATOR_FILE,
   commandsPointHere,
   installedVersion,
+  NOTHING_LAUNCHED_CODE,
   packageLocations,
   productionActivatorPorts,
   readPendingActivation,
@@ -40,6 +41,23 @@ import {
   UPDATE_WORK_FOLDER,
   type ActivatorPorts,
 } from "./update-package-activator.js";
+
+/** How many files of the work folder can still be removed before the process ends. */
+const removals = vi.hoisted(() => ({ left: Infinity, held: "" }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...original,
+    rm: (...args: Parameters<typeof original.rm>): Promise<void> => {
+      if (removals.held !== "" && String(args[0]).endsWith(removals.held))
+        return Promise.reject(Object.assign(new Error("held"), { code: "EPERM" }));
+      const counted = String(args[0]).endsWith(".json");
+      if (counted && removals.left <= 0) return Promise.reject(new Error("cut off"));
+      if (counted) removals.left -= 1;
+      return original.rm(...args);
+    },
+  };
+});
 
 const OLD = "1.7.2";
 const NEW = "1.7.3";
@@ -438,7 +456,7 @@ describe("package activation", () => {
       outcome: "kept-after-failed-start",
       reason: "stores-migrated",
     });
-    expect(run.printed.join(" ")).toContain("already converted");
+    expect(run.printed.join(" ")).toContain("may already be converted");
   });
 
   it("finds stores outside the state directory and leaves logs, evidence and repositories out", () => {
@@ -498,6 +516,171 @@ describe("package activation", () => {
     ]);
     expect(installed(installation)).toBe(NEW);
     expect(result(installation)).toMatchObject({ reason: "stop-failed" });
+    // "Run `keiko start` again" is only true while the way back is still known.
+    expect(readPendingActivation(installation.work)).toBeDefined();
+    const run2 = ports(installation, {}, (version) => (version === NEW ? 1 : 0));
+    expect(await runPackageActivation(installation.work, ["start"], run2)).toBe(0);
+    expect(installed(installation)).toBe(OLD);
+  });
+
+  it.each([
+    ["another start held the guard", NOTHING_LAUNCHED_CODE, 1, ACTIVATION_STATE_DIR_ENV],
+    ["the person typed a wrong option", 2, 2, "KEIKO_STATE_DIR"],
+  ])("does not take the new version back because %s", async (_name, refused, shown, variable) => {
+    const installation = install();
+    const env = { [variable]: installation.stateDir };
+    const run = ports(installation, { env }, () => refused);
+    expect(await runPackageActivation(installation.work, ["start"], run)).toBe(shown);
+    expect(run.runs).toEqual([{ version: NEW, args: ["start"] }]);
+    expect(run.printed.join(" ")).toContain("was not started");
+    // No Keiko ran, so nothing says that the update succeeded or failed.
+    expect(existsSync(join(installation.work, "result.json"))).toBe(false);
+    expect(installedVersion(join(installation.work, "previous"))).toBe(OLD);
+    expect(await runPackageActivation(installation.work, ["start"], ports(installation))).toBe(0);
+    expect(result(installation)).toMatchObject({ outcome: "activated" });
+  });
+
+  it("goes back from a version that refuses the options the old one handed over", async () => {
+    const installation = install();
+    const run = ports(installation, {}, (version, args) =>
+      version === NEW && args[0] === "start" ? 2 : 0,
+    );
+    expect(await runPackageActivation(installation.work, ["start"], run)).toBe(0);
+    expect(installed(installation)).toBe(OLD);
+  });
+
+  it("never goes back over converted data when the end of the update was cut off", async () => {
+    const installation = install();
+    const store = join(installation.stateDir, "ui", "keiko-ui.db");
+    storeWith(store, "CREATE TABLE a (id INTEGER)");
+    const run = ports(installation, {
+      runKeiko: () => {
+        storeWith(store, "PRAGMA user_version = 20");
+        return Promise.resolve(1);
+      },
+    });
+    removals.left = 1;
+    try {
+      await runPackageActivation(installation.work, ["start"], run);
+    } finally {
+      removals.left = Infinity;
+    }
+    expect(readPendingActivation(installation.work)).toBeUndefined();
+    expect(existsSync(join(installation.work, "stores.json"))).toBe(true);
+    const failing = ports(installation, {}, (version) => (version === NEW ? 1 : 0));
+    expect(await runPackageActivation(installation.work, ["start"], failing)).toBe(1);
+    expect(installed(installation)).toBe(NEW);
+  });
+
+  it.each(["--help", "-h"])("does not take `keiko start %s` for a start", async (flag) => {
+    const installation = install();
+    await runPackageActivation(
+      installation.work,
+      ["start"],
+      ports(installation, {}, () => undefined),
+    );
+    await runPackageActivation(installation.work, ["start", flag], ports(installation));
+    expect(readPendingActivation(installation.work)).toBeDefined();
+    expect(installedVersion(join(installation.work, "previous"))).toBe(OLD);
+  });
+
+  it("records the way back when it was cut off after the old version was in place", async () => {
+    const installation = install();
+    const { failed } = packageLocations(installation.work, "linux");
+    rmSync(join(installation.work, STAGE), { recursive: true });
+    writePackage(failed, NEW);
+    await runPackageActivation(installation.work, ["start"], ports(installation));
+    expect(installed(installation)).toBe(OLD);
+    expect(result(installation)).toMatchObject({ outcome: "rolled-back", reason: "start-failed" });
+  });
+
+  it("writes its small files again while another program holds them", async () => {
+    const installation = install();
+    const held = new Map<string, number>();
+    const run = ports(installation, {
+      rename: (from, to) => {
+        const tries = held.get(to) ?? 0;
+        held.set(to, tries + 1);
+        if (to.endsWith(".json") && tries < 2) failWith("EPERM");
+        renameSync(from, to);
+      },
+    });
+    expect(await runPackageActivation(installation.work, ["start"], run)).toBe(0);
+    expect(result(installation)).toMatchObject({ outcome: "activated" });
+    expect(held.get(join(installation.work, "stores.json"))).toBe(3);
+  });
+
+  it("carries the cause of an interrupted run into the next result", async () => {
+    const installation = install();
+    const stores = join(installation.work, "stores.json");
+    const run = ports(installation, {
+      rename: (from, to) => {
+        if (to === stores) failWith("ENOSPC");
+        renameSync(from, to);
+      },
+    });
+    await expect(runPackageActivation(installation.work, ["start"], run)).rejects.toThrow();
+    expect(existsSync(join(installation.work, "activate.lock"))).toBe(false);
+    expect(await runPackageActivation(installation.work, ["start"], ports(installation))).toBe(0);
+    expect(result(installation)).toMatchObject({ outcome: "activated", failureCode: "ENOSPC" });
+    expect(existsSync(join(installation.work, "interrupted.json"))).toBe(false);
+  });
+
+  // Root ignores permission bits and Windows has none, so an over-long lock name cannot stand in:
+  // the real refusal is exercised where the test runs as an ordinary account.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "starts the installed version where this account may not write",
+    async () => {
+      const installation = install();
+      chmodSync(installation.work, 0o555);
+      try {
+        const run = ports(installation);
+        expect(await runPackageActivation(installation.work, ["start"], run)).toBe(0);
+        expect(run.runs).toEqual([{ version: OLD, args: ["start"] }]);
+        expect(run.environments[0]?.[ACTIVATION_ENV]).toBe("1");
+        expect(run.printed.join(" ")).toContain("may not write");
+      } finally {
+        chmodSync(installation.work, 0o755);
+      }
+    },
+  );
+
+  it.each(["stores.json", "interrupted.json"])(
+    "goes on although %s stays held after the pending record is gone",
+    async (name) => {
+      const installation = install();
+      const run = ports(installation, {}, (version) => (version === NEW ? 1 : 0));
+      removals.held = name;
+      try {
+        expect(await runPackageActivation(installation.work, ["start"], run)).toBe(0);
+      } finally {
+        removals.held = "";
+      }
+      expect(run.runs.at(-1)).toEqual({ version: OLD, args: ["start"] });
+      expect(readPendingActivation(installation.work)).toBeUndefined();
+      expect(run.printed.join(" ")).toContain("still in use");
+    },
+  );
+
+  it("never removes the only version that can start", async () => {
+    const installation = install();
+    const { installed: folder, previous } = packageLocations(installation.work, "linux");
+    writePackage(previous, OLD);
+    rmSync(join(folder, "dist"), { recursive: true });
+    await runPackageActivation(installation.work, ["start"], ports(installation));
+    expect(installedVersion(previous)).toBe(OLD);
+  });
+
+  it("goes back although a store was removed during the failed start", async () => {
+    const installation = install();
+    const store = join(installation.stateDir, "ui", "cache.db");
+    storeWith(store, "CREATE TABLE a (id INTEGER)");
+    const run = ports(installation, {}, (version, args) => {
+      if (version === NEW && args[0] === "start") rmSync(store, { force: true });
+      return version === NEW && args[0] === "start" ? 1 : 0;
+    });
+    expect(await runPackageActivation(installation.work, ["start"], run)).toBe(0);
+    expect(installed(installation)).toBe(OLD);
   });
 
   it("goes back from a version that cannot even load, stopping with the previous one", async () => {
@@ -772,7 +955,10 @@ describe("package activation", () => {
     });
     expect(await runPackageActivation(installation.work, ["start"], blocked)).toBe(1);
     expect(blocked.runs).toEqual([]);
-    expect(blocked.printed.join(" ")).toContain("finishing an update");
+    expect(blocked.printed).toEqual([
+      "Another Keiko start is finishing an update. Waiting for it.",
+      "Another Keiko start is finishing an update. Try again in a moment.",
+    ]);
     expect(installed(installation)).toBe(OLD);
     expect(readFileSync(lock, "utf8")).toBe("4242 live");
   });
@@ -841,6 +1027,14 @@ describe("takeLock", () => {
     writeFileSync(path, "99 somebody else");
     release?.();
     expect(readFileSync(path, "utf8")).toBe("99 somebody else");
+  });
+
+  it("ends the wait when the person gives up", async () => {
+    const path = lockPath("4242 live");
+    const cancelled = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const taken = await takeLock(path, { ...waiting, isProcessAlive: () => true, cancelled });
+    expect(taken).toBeUndefined();
+    expect(cancelled).toHaveBeenCalledTimes(2);
   });
 
   it("lets exactly one of many starts take over an abandoned lock at a time", async () => {

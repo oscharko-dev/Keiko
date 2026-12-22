@@ -5,7 +5,7 @@ import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { ServerLogEvent } from "./observability/index.js";
 import { updateCandidateInstallIdentity } from "./update-candidate-authority.js";
 import { KEIKO_UI_LAUNCH_ID_ENV } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
-import { detectUpdateInstallMode } from "./update-install-mode.js";
+import { detectUpdateInstallMode, type UpdateRuntimeFacts } from "./update-install-mode.js";
 import type {
   PackageActivationOutcome,
   PackageActivationReason,
@@ -68,23 +68,26 @@ function stagerFor(situation: Situation): PackageUpdateStager {
   return {
     prepare: () => Promise.resolve(stage),
     covers: () => true,
-    announce: vi.fn(),
+    announce: vi.fn(() => Promise.resolve()),
     otherPorts: () => Promise.resolve(situation.others ?? []),
     isPending: () => situation.pending,
     // Like production: only the Keiko that prepared the update learns how it ended.
-    takeResult: (_mode, sessionId) =>
-      situation.reason === undefined || sessionId === undefined
-        ? undefined
-        : {
-            schemaVersion: 1,
-            sessionId,
-            correlationId: "update-correlation",
-            fromVersion: OLD,
-            targetVersion: NEW,
-            outcome: situation.outcome ?? "rolled-back",
-            reason: situation.reason,
-            durationMs: 1,
-          },
+    takeResult: (_mode, sessionId, settle): void => {
+      settle(
+        situation.reason === undefined || sessionId === undefined
+          ? undefined
+          : {
+              schemaVersion: 1,
+              sessionId,
+              correlationId: "update-correlation",
+              fromVersion: OLD,
+              targetVersion: NEW,
+              outcome: situation.outcome ?? "rolled-back",
+              reason: situation.reason,
+              durationMs: 1,
+            },
+      );
+    },
     removeLeftovers: vi.fn(() => Promise.resolve()),
   };
 }
@@ -162,17 +165,17 @@ describe("settleAfterRestart", () => {
   });
 
   it.each([
-    ["start-failed", "did not start"],
-    ["files-in-use", "Another program"],
-    ["stage-missing", "was not switched in"],
-    ["installation-changed", "Another version of Keiko was installed"],
-    [undefined, "was not switched in"],
-  ] as const)("says that the old version stays after %s", async (reason, text) => {
+    ["start-failed", "package-activation-failed", "did not start"],
+    ["files-in-use", "package-files-in-use", "Another program"],
+    ["stage-missing", "package-activation-failed", "was not switched in"],
+    ["installation-changed", "package-replaced-meanwhile", "Another version of Keiko"],
+    [undefined, "package-activation-failed", "was not switched in"],
+  ] as const)("says that the old version stays after %s", async (reason, failureReason, text) => {
     const manager = await preparedUpdate({ version: OLD, pending: false, reason });
     manager.settleAfterRestart?.(PORT);
     expect(lastSession(manager)).toMatchObject({
       phase: "failed",
-      failureReason: "package-activation-failed",
+      failureReason,
       retryable: true,
       restartRequired: false,
     });
@@ -182,9 +185,14 @@ describe("settleAfterRestart", () => {
   it("makes this Keiko known to the other starts of its installation, on the port it listens on", async () => {
     const situation: Situation = { version: OLD, pending: true, reason: undefined };
     const packageStager = stagerFor(situation);
-    const manager = await preparedUpdate(situation, { packageStager });
+    // Started through pnpm or yarn it cannot update itself, but its folder can still be moved.
+    const facts = (): UpdateRuntimeFacts => ({ packageRoot: "/opt/lib/node_modules/keiko" });
+    const manager = await preparedUpdate(situation, { packageStager, facts });
     manager.settleAfterRestart?.(4555);
-    expect(packageStager.announce).toHaveBeenCalledExactlyOnceWith(MODE, 4555);
+    expect(packageStager.announce).toHaveBeenCalledExactlyOnceWith(
+      "/opt/lib/node_modules/keiko",
+      4555,
+    );
   });
 
   it("offers the restart again after a start that could not switch yet", async () => {
@@ -213,6 +221,24 @@ describe("settleAfterRestart", () => {
     });
     expect(lastSession(manager)?.message).toContain("went back");
   });
+
+  // A power loss between handing the version over and noting it: counted as interrupted, then switched.
+  it.each([
+    ["activated", NEW, "succeeded"],
+    ["activated", OLD, "failed"],
+    ["not-activated", NEW, "failed"],
+  ] as const)(
+    "corrects an interrupted update that was %s (now %s)",
+    async (outcome, version, phase) => {
+      const situation: Situation = { version: OLD, pending: false, reason: undefined };
+      const manager = await preparedUpdate(situation);
+      manager.settleAfterRestart?.(PORT);
+      expect(lastSession(manager)?.phase).toBe("failed");
+      Object.assign(situation, { version, reason: "none", outcome });
+      manager.settleAfterRestart?.(PORT);
+      expect(lastSession(manager)).toMatchObject({ phase, lifecycle: { phase } });
+    },
+  );
 
   it("leaves a success alone that was not undone", async () => {
     const situation: Situation = { version: OLD, pending: true, reason: undefined };

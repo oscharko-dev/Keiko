@@ -178,6 +178,8 @@ const UPDATE_SESSION_LIFECYCLE_OPERATION = defineActivityLogOperation({
         "package-preparation-failed",
         "package-update-elsewhere",
         "package-activation-failed",
+        "package-files-in-use",
+        "package-replaced-meanwhile",
       ],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -234,12 +236,27 @@ const UPDATE_FAILURE_REASON_ERROR_KIND: Readonly<
   "package-preparation-failed": "write-failed",
   "package-update-elsewhere": "conflict",
   "package-activation-failed": "unavailable",
+  "package-files-in-use": "conflict",
+  "package-replaced-meanwhile": "conflict",
 };
 
 function updateFailureReasonErrorKind(
   reason: UpdateSessionFailureReason,
 ): ActivityLogErrorKind | undefined {
   return UPDATE_FAILURE_REASON_ERROR_KIND[reason];
+}
+
+const ACTIVATION_FAILURES: Partial<Record<PackageActivationReason, UpdateSessionFailureReason>> = {
+  "files-in-use": "package-files-in-use",
+  "installation-changed": "package-replaced-meanwhile",
+};
+
+/** Why the prepared version was not switched in, where the person can do something about it. */
+function activationFailure(
+  reason: PackageActivationReason | undefined,
+): UpdateSessionFailureReason {
+  const known = reason === undefined ? undefined : ACTIVATION_FAILURES[reason];
+  return known ?? "package-activation-failed";
 }
 
 function activationFailureMessage(
@@ -253,6 +270,34 @@ function activationFailureMessage(
   if (reason === "installation-changed")
     return `Another version of Keiko was installed meanwhile and stays in use, so the prepared ${targetVersion} was dropped.`;
   return `Keiko ${targetVersion} was not switched in. The previous version stays in use and nothing was lost.`;
+}
+
+type SessionCorrection = Pick<
+  UpdateSession,
+  "phase" | "failureReason" | "retryable" | "message"
+> & { readonly phase: "failed" | "succeeded" };
+
+/** What the switch says about an ended update that was closed with another outcome. */
+function correctionOf(
+  { phase, targetVersion }: UpdateSession,
+  { outcome, reason }: PackageActivationResult,
+  currentVersion: string,
+): SessionCorrection | undefined {
+  if (outcome === "rolled-back" && phase === "succeeded")
+    return {
+      phase: "failed",
+      failureReason: activationFailure(reason),
+      retryable: true,
+      message: activationFailureMessage(reason, targetVersion),
+    };
+  if (outcome === "activated" && phase === "failed" && currentVersion === targetVersion)
+    return {
+      phase: "succeeded",
+      failureReason: "none",
+      retryable: false,
+      message: `Keiko is now running ${targetVersion}.`,
+    };
+  return undefined;
 }
 
 function validPort(value: string | undefined): value is string {
@@ -662,7 +707,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
   public readonly settleAfterRestart = (port: number): void => {
     if (this.packageStager === undefined) return;
     try {
-      this.packageStager.announce(this.detector(), port);
+      void this.packageStager.announce(this.facts().packageRoot, port);
       this.settlePackageRestart(this.packageStager);
     } catch (error) {
       // The update stays open and the person can still confirm it; a start never fails over this.
@@ -682,12 +727,13 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
   private settlePackageRestart(stager: PackageUpdateStager): void {
     const mode = this.detector();
     const session = this.active;
-    const result = stager.takeResult(mode, (session ?? this.last)?.sessionId);
-    if (session?.phase === "restart-required" && session.packageManager !== undefined) {
-      this.settleWaitingUpdate(stager, mode, session, result);
-    } else if (session === undefined && result?.outcome === "rolled-back") {
-      this.reopenRolledBack(result);
-    }
+    stager.takeResult(mode, (session ?? this.last)?.sessionId, (result) => {
+      if (session?.phase === "restart-required" && session.packageManager !== undefined) {
+        this.settleWaitingUpdate(stager, mode, session, result);
+      } else if (session === undefined && result !== undefined) {
+        this.correctEnded(result);
+      }
+    });
     void stager.removeLeftovers(mode);
   }
 
@@ -708,7 +754,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
       if (preview !== undefined) this.active = { ...session, restartCommandPreview: preview };
     } else {
       this.finishTransition(session, "failed", {
-        failureReason: "package-activation-failed",
+        failureReason: activationFailure(result?.reason),
         cancelable: false,
         retryable: true,
         restartRequired: false,
@@ -717,18 +763,21 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     }
   }
 
-  /** The new version listened and closed the update, but its start failed and Keiko went back. */
-  private reopenRolledBack(result: PackageActivationResult): void {
+  /**
+   * Corrects an ended update the switch says something else about. The new version listened and
+   * closed the update, but its start failed and Keiko went back; or Keiko was ended between handing
+   * the prepared version over and noting that, so the update counted as interrupted.
+   */
+  private correctEnded(result: PackageActivationResult): void {
     const last = this.last;
-    if (last?.sessionId !== result.sessionId || last.phase !== "succeeded") return;
+    if (last === undefined) return;
+    const corrected = correctionOf(last, result, this.currentVersion());
+    if (corrected === undefined) return;
     this.last = {
       ...last,
-      phase: "failed",
-      lifecycle: { ...last.lifecycle, phase: "failed" },
-      failureReason: "package-activation-failed",
-      retryable: true,
+      ...corrected,
+      lifecycle: { ...last.lifecycle, phase: corrected.phase },
       restartRequired: false,
-      message: activationFailureMessage(result.reason, last.targetVersion),
       updatedAt: nowIso(this.now),
     };
     this.persistDurableState();
@@ -1513,6 +1562,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
         currentVersion: candidate.currentVersion,
         targetVersion: candidate.targetVersion,
         releaseImpactDigest: candidate.releaseImpactDigest,
+        cancelled: () => controller.signal.aborted,
       });
       const result = await this.runCommandImpl(
         {

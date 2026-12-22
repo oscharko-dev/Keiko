@@ -40,6 +40,7 @@ import { fileURLToPath } from "node:url";
  * | old       | -        | new    | nothing switched yet             | switch                     |
  * | -         | old      | new    | ended between the two renames    | finish the switch          |
  * | -         | old      | -      | ended while going back           | put the old version back   |
+ * | old       | -        | -      | went back, not yet recorded      | record it, start the old   |
  * | old       | -        | new    | another Keiko still runs from it | wait, start the old one    |
  * | new       | old      | -      | switched, first start unproven   | start and prove it         |
  * | other     | any      | any    | somebody installed another build | drop the prepared update   |
@@ -58,10 +59,21 @@ export const ACTIVATION_ENV = "KEIKO_UPDATE_ACTIVATION";
 /** The state directory of the start being handed over; the activator reads store versions there. */
 export const ACTIVATION_STATE_DIR_ENV = "KEIKO_UPDATE_STATE_DIR";
 
+/**
+ * What the `keiko start` of the new version answers when it launched nothing for a reason that says
+ * nothing about the version: another start is running, the port is taken. Part of the agreement
+ * between two versions of Keiko, so it never changes.
+ */
+export const NOTHING_LAUNCHED_CODE = 75;
+/** A wrong command line, which launches nothing either. */
+const USAGE_CODE = 2;
+
 export const ACTIVATION_LOCK_FILE = "activate.lock";
 /** One small file per running Keiko of this installation, named by its process. */
 export const RUNNING_FOLDER = "running";
 const STORES_FILE = "stores.json";
+/** Why an earlier run of this update ended in the middle; reported with the update's result. */
+const INTERRUPTED_FILE = "interrupted.json";
 const SHIM_FOLDER = "shims";
 const FAILED_FOLDER = "failed";
 const STAGE_ID = /^[a-z0-9]{1,16}$/u;
@@ -76,10 +88,13 @@ const LOCK_BEAT_MS = 2_000;
 const LOCK_SILENT_POLLS = 80;
 /** About 2 min. */
 const LOCK_WAIT_POLLS = 480;
+/** About 2 s. Windows refuses a file name for a moment after the file was removed. */
+const LOCK_REFUSED_POLLS = 8;
 const PORT_ANSWER_MS = 1_000;
 // Protection software and the search indexer hold a file for moments, not minutes. About 20 s.
 const RENAME_BACKOFF_MS = [0, 50, 100, 200, 400, 800, 1_600, 3_000, 5_000, 8_000] as const;
 const RENAME_RETRY_CODES: ReadonlySet<string> = new Set(["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"]);
+const NOT_WRITABLE_CODES: ReadonlySet<string> = new Set(["EBUSY", "EPERM", "EACCES", "EROFS"]);
 
 export type PackageActivationOutcome =
   "activated" | "not-activated" | "rolled-back" | "kept-after-failed-start";
@@ -223,11 +238,11 @@ export function readPendingActivation(work: string): PendingPackageActivation | 
 }
 
 /** Writes a small file so that a later reader sees the old content or the new one, never half. */
-export function writeDurably(
+export async function writeDurably(
   path: string,
-  content: string | Buffer,
-  rename: ActivatorPorts["rename"] = renameSync,
-): void {
+  content: string,
+  ports: RenamePorts,
+): Promise<void> {
   const temporary = `${path}.tmp`;
   rmSync(temporary, { force: true });
   const handle = openSync(temporary, "wx", 0o600);
@@ -237,7 +252,7 @@ export function writeDurably(
   } finally {
     closeSync(handle);
   }
-  rename(temporary, path);
+  await renamePatiently(temporary, path, ports);
 }
 
 /** The version of a package folder that can be started; undefined when it is absent or partial. */
@@ -255,7 +270,9 @@ function failureCodeOf(error: unknown): PackageActivationFailureCode {
   return ACTIVATION_FAILURE_CODES.find((code) => code === errorCode(error)) ?? "other";
 }
 
-async function renamePatiently(from: string, to: string, ports: ActivatorPorts): Promise<void> {
+export type RenamePorts = Pick<ActivatorPorts, "rename" | "sleep">;
+
+async function renamePatiently(from: string, to: string, ports: RenamePorts): Promise<void> {
   const attempt = async (index: number): Promise<void> => {
     try {
       ports.rename(from, to);
@@ -337,7 +354,7 @@ async function repointShims(at: PackageLocations, ports: ActivatorPorts): Promis
     const shim = readShim(name, at);
     // A command file that does not start this installation (a wrapper, another tool) is left alone.
     if (shim === undefined || repointed(shim.content) === shim.content) continue;
-    writeDurably(shim.backup, shim.content, ports.rename);
+    await writeDurably(shim.backup, shim.content, ports);
     await writeShim(shim, repointed(shim.content), ports);
   }
 }
@@ -364,7 +381,12 @@ async function restoreShims(at: PackageLocations, ports: ActivatorPorts): Promis
 
 // ─── One switch at a time ───────────────────────────────────────────────────────────────────────
 
-export type LockPorts = Pick<ActivatorPorts, "isProcessAlive" | "sleep">;
+export type LockPorts = Pick<ActivatorPorts, "isProcessAlive" | "sleep"> & {
+  /** Called once when somebody else holds the lock for longer than a moment. */
+  readonly waiting?: (() => void) | undefined;
+  /** Whether the person gave up meanwhile. */
+  readonly cancelled?: (() => boolean) | undefined;
+};
 
 function readText(path: string): string | undefined {
   try {
@@ -406,9 +428,10 @@ function removeAbandoned(path: string, seen: string): void {
   const aside = `${path}.${randomUUID().slice(0, 8)}`;
   try {
     renameSync(path, aside);
-  } catch {
+  } catch (error) {
     // Another start removed it first.
-    return;
+    if (errorCode(error) === "ENOENT") return;
+    throw error;
   }
   const taken = readText(aside);
   if (taken !== undefined && !seen.startsWith(`${taken}@`)) writeNew(path, taken);
@@ -427,14 +450,53 @@ function heldBy(path: string, token: string): () => void {
   beat.unref();
   return () => {
     clearInterval(beat);
-    if (readText(path) === token) rmSync(path, { force: true });
+    try {
+      if (readText(path) === token) rmSync(path, { force: true });
+    } catch {
+      // Without a sign of life it counts as abandoned, so the work it protected is not undone here.
+    }
   };
+}
+
+interface LockWatch {
+  seen: string | undefined;
+  silent: number;
+  refused: number;
+}
+
+/** Whether the file system refused the lock file only for the moment. */
+function mayRetryRefusal(error: unknown, watch: LockWatch): boolean {
+  watch.refused += 1;
+  return NOT_WRITABLE_CODES.has(errorCode(error)) && watch.refused < LOCK_REFUSED_POLLS;
+}
+
+/** One try. False when somebody else holds the lock, or gave it up just now and it may be free. */
+async function tryLock(
+  path: string,
+  token: string,
+  ports: LockPorts,
+  watch: LockWatch,
+): Promise<boolean> {
+  if (writeNew(path, token)) {
+    // Whoever removed an abandoned lock in this very moment may have moved this one aside.
+    await ports.sleep(LOCK_CONFIRM_MS);
+    if (readText(path) === token) return true;
+  }
+  const sign = lockSign(path);
+  watch.silent = sign === watch.seen ? watch.silent + 1 : 0;
+  watch.seen = sign;
+  if (sign !== undefined && (holderEnded(sign, ports) || watch.silent >= LOCK_SILENT_POLLS))
+    removeAbandoned(path, sign);
+  else await ports.sleep(LOCK_POLL_MS);
+  watch.refused = 0;
+  return false;
 }
 
 /**
  * Takes a lock file and returns how to give it back; undefined when somebody else keeps it. The
  * holder touches the file while it works, so a lock left by a power loss is recognised even when
- * its process number was given to another program since.
+ * its process number was given to another program since. Throws the file system's own error where
+ * this account may not write.
  */
 export async function takeLock(
   path: string,
@@ -442,20 +504,15 @@ export async function takeLock(
   waitPolls: number = LOCK_WAIT_POLLS,
 ): Promise<(() => void) | undefined> {
   const token = `${String(process.pid)} ${randomUUID()}`;
-  let seen: string | undefined;
-  let silent = 0;
-  for (let poll = 0; poll <= waitPolls; poll += 1) {
-    if (writeNew(path, token)) {
-      // Whoever removed an abandoned lock in this very moment may have moved this one aside.
-      await ports.sleep(LOCK_CONFIRM_MS);
-      if (readText(path) === token) return heldBy(path, token);
+  const watch: LockWatch = { seen: undefined, silent: 0, refused: 0 };
+  for (let poll = 0; poll <= waitPolls && ports.cancelled?.() !== true; poll += 1) {
+    if (poll === LOCK_REFUSED_POLLS) ports.waiting?.();
+    try {
+      if (await tryLock(path, token, ports, watch)) return heldBy(path, token);
+    } catch (error) {
+      if (!mayRetryRefusal(error, watch)) throw error;
+      await ports.sleep(LOCK_POLL_MS);
     }
-    const sign = lockSign(path);
-    silent = sign === seen ? silent + 1 : 0;
-    seen = sign;
-    if (sign !== undefined && (holderEnded(sign, ports) || silent >= LOCK_SILENT_POLLS))
-      removeAbandoned(path, sign);
-    else await ports.sleep(LOCK_POLL_MS);
   }
   return undefined;
 }
@@ -516,16 +573,28 @@ function isMissing(folder: string): boolean {
   try {
     // A link (`npm link`) is somebody's installation; Windows would remove it like an empty folder.
     if (!lstatSync(folder).isDirectory() || readdirSync(folder).length > 0) return false;
-    rmdirSync(folder);
-    return true;
   } catch (error) {
     return errorCode(error) === "ENOENT";
   }
+  try {
+    rmdirSync(folder);
+  } catch {
+    // Still held by a program: whoever moves a version here tries to remove it again.
+  }
+  return true;
 }
 
 async function moveInto(activation: Activation, from: string): Promise<void> {
-  mkdirSync(dirname(activation.at.installed), { recursive: true });
-  await renamePatiently(from, activation.at.installed, activation.ports);
+  const { at, ports } = activation;
+  mkdirSync(dirname(at.installed), { recursive: true });
+  await renamePatiently(from, at.installed, {
+    sleep: ports.sleep,
+    rename: (source, target): void => {
+      // Windows moves nothing onto an existing folder, not even onto an empty one.
+      isMissing(target);
+      ports.rename(source, target);
+    },
+  });
 }
 
 /** The installation folder is missing: whichever complete version exists goes there. */
@@ -538,19 +607,25 @@ async function repairMissing(activation: Activation): Promise<SwitchState> {
   if (installedVersion(at.previous) === undefined)
     return { kind: "ended", reason: "stage-missing" };
   await moveInto(activation, at.previous);
+  return withoutStage(activation);
+}
+
+/** The old version is in place. The new one lies beside it when it was started and moved away. */
+function withoutStage({ at, pending }: Activation): SwitchState {
   return installedVersion(at.failed) === pending.targetVersion
     ? { kind: "went-back" }
     : { kind: "ended", reason: "stage-missing" };
 }
 
-function removeFolder(folder: string): Promise<void> {
-  return rm(folder, { recursive: true, force: true, maxRetries: 3 });
+/** A folder or a file; Windows may hold either for a moment. */
+function removePath(path: string): Promise<void> {
+  return rm(path, { recursive: true, force: true, maxRetries: 5 });
 }
 
 async function switchFolders(activation: Activation): Promise<SwitchState> {
   const { at, ports, staged } = activation;
   try {
-    await removeFolder(at.previous);
+    await removePath(at.previous);
     await repointShims(at, ports);
     await renamePatiently(at.installed, at.previous, ports);
   } catch (error) {
@@ -583,8 +658,7 @@ async function settleFolders(activation: Activation, mayStart: boolean): Promise
       : { kind: "ended", reason: "none" };
   }
   if (installed !== pending.fromVersion) return { kind: "ended", reason: "installation-changed" };
-  if (installedVersion(staged) !== pending.targetVersion)
-    return { kind: "ended", reason: "stage-missing" };
+  if (installedVersion(staged) !== pending.targetVersion) return withoutStage(activation);
   return mayStart ? switchWhenAlone(activation) : { kind: "untouched" };
 }
 
@@ -686,7 +760,7 @@ async function storesBeforeFirstStart(
     ...recordedStores(at.work, pending.stageId),
   ]);
   const content = { stageId: pending.stageId, versions: Object.fromEntries(before) };
-  writeDurably(join(at.work, STORES_FILE), `${JSON.stringify(content)}\n`, ports.rename);
+  await writeDurably(join(at.work, STORES_FILE), `${JSON.stringify(content)}\n`, ports);
   return before;
 }
 
@@ -712,13 +786,37 @@ function runInstalled(
   return activation.ports.runKeiko(cli, args, childEnvironment(activation.ports));
 }
 
-function writeResult(
+/** Why an earlier run of the same update ended in the middle. */
+function interruptedBy(work: string, stageId: string): PackageActivationFailureCode | undefined {
+  const noted = readRecord(join(work, INTERRUPTED_FILE));
+  if (noted?.stageId !== stageId) return undefined;
+  return ACTIVATION_FAILURE_CODES.find((code) => code === noted.failureCode);
+}
+
+/** The run that ends here has no log of its own; the next result carries the cause into it. */
+async function noteInterruption(
+  work: string,
+  ports: ActivatorPorts,
+  error: unknown,
+): Promise<void> {
+  const stageId = readPendingActivation(work)?.stageId;
+  if (stageId === undefined) return;
+  const note = JSON.stringify({ stageId, failureCode: failureCodeOf(error) });
+  try {
+    await writeDurably(join(work, INTERRUPTED_FILE), `${note}\n`, ports);
+  } catch {
+    // The same disk refused the update's own step: that error is the one to show.
+  }
+}
+
+async function writeResult(
   activation: Activation,
   outcome: PackageActivationOutcome,
   reason: PackageActivationReason,
-  failureCode?: PackageActivationFailureCode,
-): void {
+  code?: PackageActivationFailureCode,
+): Promise<void> {
   const { at, pending, ports } = activation;
+  const failureCode = code ?? interruptedBy(at.work, pending.stageId);
   const result: PackageActivationResult = {
     schemaVersion: 1,
     sessionId: pending.sessionId,
@@ -730,22 +828,31 @@ function writeResult(
     ...(failureCode === undefined ? {} : { failureCode }),
     durationMs: Math.max(0, Math.round(ports.now() - activation.startedAt)),
   };
-  writeDurably(join(at.work, RESULT_FILE), `${JSON.stringify(result)}\n`, ports.rename);
+  await writeDurably(join(at.work, RESULT_FILE), `${JSON.stringify(result)}\n`, ports);
 }
 
-function forgetPending(activation: Activation): void {
-  rmSync(join(activation.at.work, PENDING_FILE), { force: true });
-  rmSync(join(activation.at.work, STORES_FILE), { force: true });
+async function forgetPending({ at, ports }: Activation): Promise<void> {
+  // The pending record first: with it but without the stores' versions, a later failed start would
+  // go back over converted data.
+  await removePath(join(at.work, PENDING_FILE));
+  // The others name their stage, so what is left of them says nothing and must not stop Keiko.
+  for (const name of [STORES_FILE, INTERRUPTED_FILE]) {
+    try {
+      await removePath(join(at.work, name));
+    } catch {
+      ports.print("Some files of the update are still in use. Keiko leaves them there.");
+    }
+  }
 }
 
-function finish(
+async function finish(
   activation: Activation,
   outcome: PackageActivationOutcome,
   reason: PackageActivationReason,
   failureCode?: PackageActivationFailureCode,
-): void {
-  writeResult(activation, outcome, reason, failureCode);
-  forgetPending(activation);
+): Promise<void> {
+  await writeResult(activation, outcome, reason, failureCode);
+  await forgetPending(activation);
 }
 
 /** Frees the disk space of whatever is no longer needed; what is still held open is left behind. */
@@ -755,7 +862,7 @@ async function removeLeftovers(activation: Activation): Promise<void> {
   const previous = installedVersion(at.installed) === undefined ? [] : [at.previous];
   for (const folder of [...previous, at.failed, join(at.work, pending.stageId)]) {
     try {
-      await removeFolder(folder);
+      await removePath(folder);
     } catch {
       activation.ports.print(
         "Some files of the update are still in use. Keiko removes them later.",
@@ -791,7 +898,7 @@ async function goBack(
   const { at, ports } = activation;
   if (!(await stopNewVersion(activation, stopArgs))) return { reason: "stop-failed" };
   try {
-    await removeFolder(at.failed);
+    await removePath(at.failed);
     await repointShims(at, ports);
     await renamePatiently(at.installed, at.failed, ports);
   } catch (error) {
@@ -805,7 +912,7 @@ async function goBack(
 
 const KEPT_BECAUSE: Readonly<Record<KeptReason["reason"], string>> = {
   "stores-migrated":
-    "Your data was already converted for this version, so Keiko stays on it. Run `keiko start` again.",
+    "Your data may already be converted for this version, so Keiko stays on it. Run `keiko start` again.",
   "stop-failed": "It could not be stopped. Run `keiko stop`, then `keiko start`.",
   "switch-failed":
     "The previous version could not be put back, so Keiko stays on this one. Run `keiko start` again.",
@@ -813,10 +920,15 @@ const KEPT_BECAUSE: Readonly<Record<KeptReason["reason"], string>> = {
     "Another program is using its files, so the previous version could not be put back. Run `keiko start` again.",
 };
 
-function keepAfterFailedStart(activation: Activation, { reason, failureCode }: KeptReason): void {
-  finish(activation, "kept-after-failed-start", reason, failureCode);
+async function keepAfterFailedStart(
+  activation: Activation,
+  { reason, failureCode }: KeptReason,
+): Promise<void> {
+  // Only converted data rules the way back out. Otherwise the next start tries both again.
+  if (reason === "stores-migrated") await finish(activation, "kept-after-failed-start", reason);
+  else await writeResult(activation, "kept-after-failed-start", reason, failureCode);
   activation.ports.print(
-    `Keiko ${activation.pending.targetVersion} did not start in time. ${KEPT_BECAUSE[reason]}`,
+    `Keiko ${activation.pending.targetVersion} did not start. ${KEPT_BECAUSE[reason]}`,
   );
 }
 
@@ -827,17 +939,40 @@ function stateDirArgs(args: readonly string[], env: NodeJS.ProcessEnv): readonly
 /** The new version started; the previous one is no longer needed. */
 async function keepNewVersion(activation: Activation): Promise<void> {
   const { ports, pending } = activation;
-  forgetPending(activation);
+  await forgetPending(activation);
   await removeLeftovers(activation);
   ports.print(`Keiko was updated from ${pending.fromVersion} to ${pending.targetVersion}.`);
 }
 
 async function wentBack(activation: Activation): Promise<void> {
   const { ports, pending } = activation;
-  finish(activation, "rolled-back", "start-failed");
+  await finish(activation, "rolled-back", "start-failed");
   await removeLeftovers(activation);
   ports.print(
     `Keiko ${pending.targetVersion} did not start. Keiko went back to ${pending.fromVersion}; nothing was lost.`,
+  );
+}
+
+/** The exit code the person's shell sees; `NOTHING_LAUNCHED_CODE` is meant for this process only. */
+function ownCode(code: number | undefined): number {
+  if (code === NOTHING_LAUNCHED_CODE) return 1;
+  return code ?? 130;
+}
+
+/**
+ * A command line the old version read and handed over is one the new version has to read too: there
+ * a usage error speaks against the version, and in a command a person just typed it does not.
+ */
+function launchedNothing(code: number, env: NodeJS.ProcessEnv): boolean {
+  const handedOver = named(env[ACTIVATION_STATE_DIR_ENV]) !== undefined;
+  return code === NOTHING_LAUNCHED_CODE || (code === USAGE_CODE && !handedOver);
+}
+
+/** Nothing was launched, and not because of the version: the next start proves it. */
+async function leaveUnproven({ at, pending, ports }: Activation): Promise<void> {
+  await removePath(join(at.work, RESULT_FILE));
+  ports.print(
+    `Keiko ${pending.targetVersion} is in place but was not started. Run \`keiko start\` again to finish the update.`,
   );
 }
 
@@ -845,12 +980,12 @@ async function startAndProve(activation: Activation, args: readonly string[]): P
   const { at, ports } = activation;
   const before = await storesBeforeFirstStart(activation, args);
   // The started Keiko reads it and closes the update; a failed start replaces it below.
-  writeResult(activation, "activated", "none");
+  await writeResult(activation, "activated", "none");
   if ((await runningPorts(at.work, ports)).length > 0) {
     // An interrupted first start left the new version running: it has proven that it starts, and
     // its folder must not be moved. This start says nothing about the version any more.
     await keepNewVersion(activation);
-    return (await runInstalled(activation, args)) ?? 130;
+    return ownCode(await runInstalled(activation, args));
   }
   const code = await runInstalled(activation, args);
   // A person's Ctrl-C or a signal says nothing about the version: the next start proves it.
@@ -859,18 +994,34 @@ async function startAndProve(activation: Activation, args: readonly string[]): P
     await keepNewVersion(activation);
     return 0;
   }
+  if (launchedNothing(code, ports.env)) {
+    await leaveUnproven(activation);
+    return ownCode(code);
+  }
+  return settleFailedStart(activation, args, before, code);
+}
+
+async function settleFailedStart(
+  activation: Activation,
+  args: readonly string[],
+  before: ReadonlyMap<string, string>,
+  code: number,
+): Promise<number> {
+  const { ports } = activation;
   const kept: KeptReason | undefined = (await storesMigrated(before, ports))
     ? { reason: "stores-migrated" }
     : await goBack(activation, stateDirArgs(args, ports.env));
   if (kept !== undefined) {
-    keepAfterFailedStart(activation, kept);
+    await keepAfterFailedStart(activation, kept);
     return code;
   }
   await wentBack(activation);
-  return (await runInstalled(activation, args)) ?? 130;
+  return ownCode(await runInstalled(activation, args));
 }
 
+/** A command that launches Keiko; asking for its help launches nothing. */
 function isStart(args: readonly string[]): boolean {
+  if (args.includes("--help") || args.includes("-h")) return false;
   return args[0] === "start" || args[0] === "restart";
 }
 
@@ -891,9 +1042,9 @@ async function endWithoutSwitch(
 ): Promise<void> {
   const { ports, pending } = activation;
   if (reason === "none") {
-    finish(activation, "activated", reason);
+    await finish(activation, "activated", reason);
   } else {
-    finish(activation, "not-activated", reason, failureCode);
+    await finish(activation, "not-activated", reason, failureCode);
     ports.print(notSwitchedMessage(pending, reason));
   }
   await removeLeftovers(activation);
@@ -938,6 +1089,34 @@ async function settleLocked(
   return settle({ at, pending, staged, ports, startedAt: ports.now() }, args);
 }
 
+/** Runs without the lock: the command may live as long as the person wants it to. */
+async function runUnswitched(
+  at: PackageLocations,
+  args: readonly string[],
+  ports: ActivatorPorts,
+): Promise<number> {
+  // A start is marked, so it does not come back here for an update that still waits.
+  const env = isStart(args) ? childEnvironment(ports) : ports.env;
+  return ownCode(await ports.runKeiko(join(at.installed, ...CLI_PATH), args, env));
+}
+
+/** This account may not change the installation: the version that is there starts all the same. */
+function runWithoutWriting(
+  at: PackageLocations,
+  args: readonly string[],
+  ports: ActivatorPorts,
+  error: unknown,
+): Promise<number> {
+  const version = installedVersion(at.installed);
+  if (version === undefined || !NOT_WRITABLE_CODES.has(errorCode(error))) throw error;
+  const target = readPendingActivation(at.work)?.targetVersion;
+  if (target !== undefined && target !== version)
+    ports.print(
+      `Keiko ${target} is prepared, but this account may not write to the installation folder. Version ${version} is used for now.`,
+    );
+  return runUnswitched(at, args, ports);
+}
+
 /**
  * Settles a prepared update and then runs `keiko <args>` on whatever version is installed. Returns
  * that command's exit code.
@@ -948,7 +1127,17 @@ export async function runPackageActivation(
   ports: ActivatorPorts,
 ): Promise<number> {
   const at = packageLocations(work, ports.platform);
-  const release = await takeLock(join(work, ACTIVATION_LOCK_FILE), ports);
+  let release: (() => void) | undefined;
+  try {
+    release = await takeLock(join(work, ACTIVATION_LOCK_FILE), {
+      ...ports,
+      waiting: (): void => {
+        ports.print("Another Keiko start is finishing an update. Waiting for it.");
+      },
+    });
+  } catch (error) {
+    return runWithoutWriting(at, args, ports, error);
+  }
   if (release === undefined) {
     ports.print("Another Keiko start is finishing an update. Try again in a moment.");
     return 1;
@@ -956,14 +1145,13 @@ export async function runPackageActivation(
   let code: number | undefined;
   try {
     code = await settleLocked(at, args, ports);
+  } catch (error) {
+    await noteInterruption(work, ports, error);
+    throw error;
   } finally {
     release();
   }
-  if (code !== undefined) return code;
-  // Runs without the lock: it may live as long as the person wants it to. A start is marked, so it
-  // does not come back here for an update that still waits.
-  const env = isStart(args) ? childEnvironment(ports) : ports.env;
-  return (await ports.runKeiko(join(at.installed, ...CLI_PATH), args, env)) ?? 130;
+  return code ?? runUnswitched(at, args, ports);
 }
 
 // ─── Production ports ───────────────────────────────────────────────────────────────────────────

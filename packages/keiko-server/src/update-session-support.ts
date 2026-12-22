@@ -149,6 +149,8 @@ const RETRYABLE_FAILURES: ReadonlySet<UpdateSessionFailureReason> = new Set([
   "package-preparation-failed",
   "package-update-elsewhere",
   "package-activation-failed",
+  "package-files-in-use",
+  "package-replaced-meanwhile",
   "portable-download-failed",
   "portable-sidecar-verification-failed",
   "portable-staging-failed",

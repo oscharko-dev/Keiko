@@ -98,7 +98,8 @@ covered by focused tests-as-code:
 
 Security settlement:
 
-- Public metadata requests remain anonymous and server-side; browser UI calls only the local BFF
+- Metadata requests stay server-side and carry only the credential the person configured for that
+  registry; browser UI calls only the local BFF
   helper routes.
 - State-changing update routes use CSRF validation, request validation, no-store behavior, and
   route-level error mapping.

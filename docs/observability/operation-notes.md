@@ -2550,19 +2550,23 @@ the target version and a closed `reason`, never a path, a registry or npm's own 
 - `update.package.review`: Keiko read what the target version changes, or refused it. `sign-in`,
   `network`, `checksum`, `not-found`, `disk-full` and `permission` come from npm's own error code;
   `unavailable` means npm could not be started; `folder-not-writable` and `disk-space-low` were found
-  before any download. `packageBytes` is the archive's size.
+  before any download. `packageBytes` is the archive's size, on a refusal that was found in it.
 - `update.package.stage`: npm installed the target beside the running version (`staged`) or that
   folder was discarded. It carries the update session's `sessionId` and correlation id.
 - `update.package.activation`: how the switch at the restart ended: `activated`, `not-activated` (the
   old version was never moved or was put back), `rolled-back` (the new version did not start) or
   `kept-after-failed-start` (it did not start, but had already migrated a store or could not be stopped
-  or moved away). `failureCode` is the file system's own closed code when moving a folder failed. The process that
+  or moved away). `failureCode` is the file system's own closed code when moving a folder failed, or when
+  an earlier run of the same switch ended in the middle: `activated` with a code means that it took a
+  second start. The process that
   switches runs outside Keiko and writes no log. It leaves `result.json`, and the Keiko that starts
   next with the same state directory records it once under the update's own correlation id. A new
   version that listened and then failed leaves two lines, `activated` and then `rolled-back`. No line
-  after `staged` means one of three things: Keiko was not started since; it was started while another
-  Keiko of the installation still ran, or with `keiko ui`, so the update still waits; or another
-  Keiko or a person replaced the update. `update.session.lifecycle` then still shows no end of that update.
+  after `staged` has one of these causes: Keiko was not started since, or only with another state
+  directory; it was started while another Keiko of the installation still ran, by an account that may
+  not write to the installation, or with `keiko ui`, so the update still waits; the switch itself
+  ended with an error, which only the terminal showed; or another Keiko or a person replaced the
+  update. `update.session.lifecycle` then still shows no end of that update.
 - `update.session.lifecycle` with `eventKind` `restart-requested`: a person asked for the restart in the
   update window and it was handed over, which explains the end of the process that follows.
 

@@ -255,6 +255,7 @@ export function statusTitle(
   t: I18nTranslate,
 ): string {
   if (session?.phase === "failed") return t("updates.status.failed");
+  if (session !== undefined && awaitsFollowUp(session)) return t("updates.status.success");
   if (session?.phase === "restart-required") return t("updates.status.restart");
   if (session?.phase === "succeeded") return t("updates.status.success");
   if (session?.phase === "preparing" || session?.phase === "running") {
@@ -295,7 +296,13 @@ export function featureStateLabel(state: UpdateRemediationFeatureState, t: I18nT
   return t("updates.featureState.manualReview");
 }
 
+/** The new version already runs; only a follow-up action keeps the update open. */
+export function awaitsFollowUp(session: UpdateSession): boolean {
+  return session.phase === "restart-required" && session.lifecycle.phase === "remediation-required";
+}
+
 export function sessionPhaseLabel(session: UpdateSession, t: I18nTranslate): string {
+  if (awaitsFollowUp(session)) return t("updates.phase.succeeded");
   if (session.phase === "preparing") return t("updates.phase.preparing");
   if (session.phase === "running") return t("updates.phase.running");
   if (session.phase === "restart-required") return t("updates.phase.restartRequired");
@@ -308,6 +315,7 @@ export function sessionPhaseLabel(session: UpdateSession, t: I18nTranslate): str
 export function canRestartItself(session: UpdateSession): boolean {
   return (
     session.phase === "restart-required" &&
+    !awaitsFollowUp(session) &&
     session.packageManager !== undefined &&
     session.restartCommandPreview?.args[0] === "restart"
   );
@@ -341,6 +349,8 @@ const NPM_FAILURE_TEXTS = {
   "package-preparation-failed": "updates.package.failed.preparation",
   "package-update-elsewhere": "updates.package.failed.elsewhere",
   "package-activation-failed": "updates.package.failed.activation",
+  "package-files-in-use": "updates.package.failed.filesInUse",
+  "package-replaced-meanwhile": "updates.package.failed.replaced",
 } as const;
 
 function npmFailureText(session: UpdateSession, t: I18nTranslate): string {
@@ -352,7 +362,7 @@ function npmFailureText(session: UpdateSession, t: I18nTranslate): string {
 }
 
 /** npm changes the running installation itself where Keiko does not know its folder layout. */
-function replacesInPlace(session: UpdateSession): boolean {
+export function replacesInPlace(session: UpdateSession): boolean {
   return (
     session.lifecycle.phase === "activating" ||
     session.lifecycle.cancellationCutoff === "mutation-started"
@@ -360,6 +370,8 @@ function replacesInPlace(session: UpdateSession): boolean {
 }
 
 function openNpmSessionMessage(session: UpdateSession, t: I18nTranslate): string {
+  if (awaitsFollowUp(session))
+    return t("updates.versionInstalled", { version: session.targetVersion });
   if (session.phase === "restart-required") {
     return session.lifecycle.phase === "handoff-pending"
       ? t("updates.restart.ready", { version: session.targetVersion })

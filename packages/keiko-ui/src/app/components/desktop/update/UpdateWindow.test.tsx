@@ -3110,6 +3110,70 @@ describe("UpdateWindow for an npm installation", () => {
     expect(screen.getByRole("button", { name: "Install update" })).toBeEnabled();
   });
 
+  it("says it also when the update needs a follow-up action", async () => {
+    const report = preflight({ impact: changedStore });
+    const planned = remediation({
+      overallStatus: "pending",
+      actions: [
+        {
+          actionId: "ui-store:restart",
+          kind: "restart",
+          store: "server-runtime",
+          remediation: "restart-required",
+          status: "pending",
+          required: true,
+          canRun: false,
+          canDefer: false,
+          userApprovalRequired: false,
+          featureIds: [],
+          scopeCounts: { stores: 1, artifacts: 0, retainedEntries: 0 },
+          message: "Restart Keiko.",
+        },
+      ],
+    });
+    render(<UpdateWindow api={apiFor({ report, remediation: planned })} />);
+    expect(await screen.findByText("The change is forward-only.")).toBeInTheDocument();
+    expect(screen.getByText(/returns to the current one by itself/u)).toBeInTheDocument();
+    expect(screen.getByText("Restart Keiko.")).toBeInTheDocument();
+  });
+
+  it("asks for no restart once the new version runs and only a follow-up is open", async () => {
+    const open = session({
+      ...ready,
+      restartRequired: false,
+      lifecycle: { ...ready.lifecycle, phase: "remediation-required" },
+    });
+    render(<UpdateWindow api={apiFor({ status: sessionStatus({ activeSession: open }) })} />);
+    expect(await screen.findByRole("heading", { name: "Update installed" })).toBeInTheDocument();
+    expect(screen.getByText(/Run or defer the follow-up action/u)).toBeInTheDocument();
+    expect(screen.queryByText(/Finish with one restart/u)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Verify restart" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+  });
+
+  it("does not say that nothing changes while npm replaces the running installation", async () => {
+    const replacing = session({
+      packageManager: "npm",
+      phase: "running",
+      lifecycle: { ...session().lifecycle, phase: "activating" },
+    });
+    render(<UpdateWindow api={apiFor({ status: sessionStatus({ activeSession: replacing }) })} />);
+    expect(await screen.findByRole("heading", { name: "Installing update" })).toBeInTheDocument();
+    expect(screen.queryByText(/nothing changes for you/u)).toBeNull();
+  });
+
+  it("drops what the last check said when the installation starts", async () => {
+    const api = apiFor({ report: notRead });
+    vi.mocked(api.checkPreflight).mockResolvedValue(preflight());
+    render(<UpdateWindow api={api} />);
+    const install = await screen.findByRole("button", { name: "Install update" });
+    expect(await screen.findByText(/A newer update is available/u)).toBeInTheDocument();
+    fireEvent.click(install);
+    await waitFor(() => {
+      expect(screen.queryByText(/A newer update is available/u)).toBeNull();
+    });
+  });
+
   it.each([
     ["downloading", "running", "none", /installed beside the current one/u],
     ["staging", "running", "none", /new version is being checked/u],
@@ -3117,6 +3181,8 @@ describe("UpdateWindow for an npm installation", () => {
     ["failed", "failed", "non-zero-exit", /npm could not install Keiko 0\.2\.10/u],
     ["failed", "failed", "package-verification-failed", /not the version you reviewed/u],
     ["failed", "failed", "package-activation-failed", /installed version stays in use/u],
+    ["failed", "failed", "package-files-in-use", /Close other Keiko windows and terminals/u],
+    ["failed", "failed", "package-replaced-meanwhile", /Another version of Keiko was installed/u],
     ["failed", "failed", "package-preparation-failed", /could not write version 0\.2\.10/u],
     ["failed", "failed", "package-update-elsewhere", /Another Keiko from the same installation/u],
     ["failed", "failed", "timed-out", /npm could not install Keiko 0\.2\.10/u],

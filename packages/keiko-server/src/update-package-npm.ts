@@ -6,6 +6,12 @@ import type { CommandResult, SandboxPolicy } from "@oscharko-dev/keiko-tools";
 import { DEFAULT_SANDBOX_POLICY, runCommand } from "@oscharko-dev/keiko-tools";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import { correlationIdOrUnknown } from "./correlation.js";
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "./diagnostics-log.js";
 import { updateCommandEnvironment } from "./package-source-resolution.js";
 import {
   packageSourceEnvValue,
@@ -45,13 +51,24 @@ const NPM_FAILURES: Readonly<Record<string, NpmFailure>> = {
   EROFS: "permission",
 };
 
-const NETWORK_CODE =
-  /^(?:E5\d\d|E407|ECONN\w*|UNABLE_TO_\w+|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_SOCKET_TIMEOUT|EPROTO|\w*(?:CERT|SSL|TLS)\w*)$/u;
+const NETWORK_CODES: ReadonlySet<string> = new Set([
+  "E407",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ERR_SOCKET_TIMEOUT",
+  "EPROTO",
+]);
+/** Failures of the registry or proxy itself, of the connection, and of its certificate. */
+const NETWORK_CODE = /^(?:E5\d\d|ECONN\w*|UNABLE_TO_\w+)$|CERT|SSL|TLS/u;
 
 export function npmFailureOf(result: Pick<CommandResult, "stderr" | "stdout">): NpmFailure {
   const code = NPM_ERROR_CODE.exec(result.stderr)?.[1] ?? NPM_ERROR_CODE.exec(result.stdout)?.[1];
   if (code === undefined) return "other";
-  return NPM_FAILURES[code] ?? (NETWORK_CODE.test(code) ? "network" : "other");
+  const network = NETWORK_CODES.has(code) || NETWORK_CODE.test(code);
+  return NPM_FAILURES[code] ?? (network ? "network" : "other");
 }
 
 const ENVIRONMENT_REFERENCE = /\$\{([A-Za-z_]\w*)\??\}/gu;
@@ -79,23 +96,28 @@ export function referencedNpmEnvironment(
   return out;
 }
 
-const HOME_FILE_SETTING =
-  /^\s*((?:\/\/\S+:)?(?:cafile|certfile|keyfile))\s*=\s*"?(?:~|\$\{(?:HOME|USERPROFILE)\})[\\/]([^"\r\n]*?)"?\s*$/gmu;
+const FILE_SETTING = /^\s*((?:\/\/\S+:)?(?:cafile|certfile|keyfile))\s*=\s*"?([^"\r\n]*?)"?\s*$/gmu;
+const BELOW_HOME = /^(?:~|\$\{(?:HOME|USERPROFILE)\})[\\/](.*)$/u;
 
 /**
  * The certificate files the person's npm configuration names below their home folder. npm runs with
- * an empty home folder of its own, so it would look for them there and refuse the registry.
+ * an empty home folder of its own, so it would look for them there and refuse the registry. Of two
+ * texts that name the same setting the later one wins, whether its file lies below home or not.
  */
 export function homeCertificateFiles(
   realHome: string,
   api: Pick<typeof posix, "join">,
   texts: readonly (string | undefined)[],
 ): Readonly<Record<string, string>> {
-  const out: Record<string, string> = {};
+  const files = new Map<string, string>();
   for (const text of texts)
-    for (const [, setting, path] of (text ?? "").matchAll(HOME_FILE_SETTING))
-      if (setting !== undefined && path !== undefined)
-        out[`npm_config_${setting}`] = api.join(realHome, path);
+    for (const [, setting = "", path = ""] of (text ?? "").matchAll(FILE_SETTING))
+      files.set(setting, path);
+  const out: Record<string, string> = {};
+  for (const [setting, path] of files) {
+    const belowHome = BELOW_HOME.exec(path)?.[1];
+    if (belowHome !== undefined) out[`npm_config_${setting}`] = api.join(realHome, belowHome);
+  }
   return out;
 }
 
@@ -160,11 +182,30 @@ export interface NpmRunInput {
 
 export type NpmRunner = (input: NpmRunInput) => Promise<CommandResult>;
 
+/** What npm answered stands, also when Windows still holds its empty folder. */
+function removeRunFolder(root: string, diagnostics: ServerDiagnosticSink | undefined): void {
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    emitServerDiagnostic(
+      diagnostics,
+      serverDiagnosticFromError({
+        correlationId: correlationIdOrUnknown(undefined),
+        operation: "update.package.working-directory",
+        source: "update-package-npm",
+        error,
+        redact: (): string => "The temporary working folder of npm could not be removed.",
+      }),
+    );
+  }
+}
+
 /** Runs npm in a fresh, empty folder, so no project configuration reaches it. */
 export function createNpmRunner(options: {
   readonly env: NodeJS.ProcessEnv;
   readonly runCommandImpl?: UpdateRunCommandImpl | undefined;
   readonly policy?: SandboxPolicy | undefined;
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
 }): NpmRunner {
   const run = options.runCommandImpl ?? runCommand;
   const policy = options.policy ?? DEFAULT_SANDBOX_POLICY;
@@ -190,7 +231,7 @@ export function createNpmRunner(options: {
         },
       );
     } finally {
-      rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+      removeRunFolder(root, options.diagnostics);
     }
   };
 }

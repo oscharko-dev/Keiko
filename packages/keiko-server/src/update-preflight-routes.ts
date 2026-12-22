@@ -334,7 +334,15 @@ export async function runUpdatePreflight(
   return candidate === undefined ? report : { ...report, candidate };
 }
 
-/** A check that could not read something now; an earlier report is not worth less than it. */
+/** What the registry did not hand over now. A full disk or a locked folder is news, not a gap. */
+const UNREAD_PACKAGE: ReadonlySet<string> = new Set([
+  "package-sign-in-required",
+  "package-checksum-mismatch",
+  "package-unreadable",
+  "package-download-failed",
+]);
+
+/** A check that could not read something now; an earlier one that could is worth more than it. */
 function readingFailed(report: UpdatePreflightReport): boolean {
   // The portable kind reads its release from GitHub and does not use the registry.
   const source =
@@ -342,7 +350,7 @@ function readingFailed(report: UpdatePreflightReport): boolean {
   return (
     source === "unavailable" ||
     source === "malformed" ||
-    report.blockers.some(({ code }) => code.startsWith("package-"))
+    report.blockers.some(({ code }) => UNREAD_PACKAGE.has(code))
   );
 }
 
@@ -350,6 +358,7 @@ export function createUpdatePreflightService(
   options: UpdatePreflightRuntimeOptions = {},
 ): UpdatePreflightService {
   let latest: Promise<UpdatePreflightReport> | undefined;
+  let shown: UpdatePreflightReport | undefined;
   // A candidate is valid for minutes, the window may be opened again hours later.
   const withLiveCandidate = (
     deps: UiHandlerDeps,
@@ -369,11 +378,16 @@ export function createUpdatePreflightService(
       const cached = await latest;
       const report = withLiveCandidate(deps, cached, correlationId);
       if (report !== cached) latest = Promise.resolve(report);
+      shown = report;
       return report;
     },
     async runManualCheck(deps, correlationId): Promise<UpdatePreflightReport> {
       const report = await runUpdatePreflight(deps, options, correlationId);
-      if (latest === undefined || !readingFailed(report)) latest = Promise.resolve(report);
+      const gap = latest === undefined || (shown !== undefined && readingFailed(shown));
+      if (gap || !readingFailed(report)) {
+        latest = Promise.resolve(report);
+        shown = report;
+      }
       return report;
     },
     // Asks again before the update starts. It never loads a version the person has not seen.

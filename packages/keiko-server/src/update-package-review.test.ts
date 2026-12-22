@@ -133,6 +133,16 @@ describe("createPackageReviewer", () => {
     });
   });
 
+  it("does not blame the registry for a work folder it cannot create", async () => {
+    writeFileSync(installation.work, "a file of somebody else");
+    const runNpm = vi.fn<NpmRunner>();
+    expect(await review(reviewer(runNpm))).toEqual({
+      status: "refused",
+      code: "package-folder-not-writable",
+    });
+    expect(runNpm).not.toHaveBeenCalled();
+  });
+
   it("refuses before anything is downloaded when the command folder is missing", async () => {
     rmSync(join(root, "bin"), { recursive: true });
     const runNpm = vi.fn<NpmRunner>();

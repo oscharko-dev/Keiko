@@ -103,6 +103,7 @@ import {
 } from "./ui-process-identity.js";
 import {
   finishedOrSwitched,
+  NOTHING_LAUNCHED_EXIT_CODE,
   PACKAGE_ACTIVATION_ENV,
   preparedUpdateFor,
   type LifecycleResult,
@@ -2179,12 +2180,43 @@ function refusedAtParse(
   return 1;
 }
 
+/** Why a start launched nothing although the installed version may be perfectly fine. */
+const LAUNCHED_NOTHING: ReadonlySet<LaunchFailureReason> = new Set([
+  "port-in-use",
+  "stale-shutdown-request",
+  "invalid-launch-id",
+  "state-dir",
+  "state-dir-in-start-folder",
+  "stop-failed",
+  "lifecycle-busy",
+]);
+
 export async function runLifecycleCli(
   command: LifecycleCommand,
   args: readonly string[],
   io: CliIo,
   env: EnvSource,
   deps: LifecycleCliDeps = {},
+): Promise<number> {
+  if (env[PACKAGE_ACTIVATION_ENV] === undefined) return runLifecycle(command, args, io, env, deps);
+  // An update judges the new version by this start, so it has to know a start that never began.
+  const noted = { launchedNothing: false };
+  const code = await runLifecycle(command, args, io, env, {
+    ...deps,
+    recordFailure: (reason) => {
+      noted.launchedNothing = LAUNCHED_NOTHING.has(reason);
+      deps.recordFailure?.(reason);
+    },
+  });
+  return code !== 0 && noted.launchedNothing ? NOTHING_LAUNCHED_EXIT_CODE : code;
+}
+
+async function runLifecycle(
+  command: LifecycleCommand,
+  args: readonly string[],
+  io: CliIo,
+  env: EnvSource,
+  deps: LifecycleCliDeps,
 ): Promise<number> {
   const cwd = deps.cwd ?? process.cwd();
   const home = (deps.homedir ?? defaultHomedir)();
@@ -2222,8 +2254,14 @@ export async function runLifecycleCli(
     home,
     deps.recordFailure,
   );
-  const run = { args, env: childEnv(env), stateDir: options.stateDir, cwd, spawnFn: deps.spawnFn };
-  return finishedOrSwitched(result, run);
+  return finishedOrSwitched(result, {
+    args,
+    env: childEnv(env),
+    stateDir: options.stateDir,
+    cwd,
+    err: io.err,
+    spawnFn: deps.spawnFn,
+  });
 }
 
 function lifecycleHandlers(

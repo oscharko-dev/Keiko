@@ -11,6 +11,12 @@ import { loadPackageActivator } from "./lazy-modules.js";
 /** The activator's `ACTIVATION_ENV`, readable without loading that module. */
 export const PACKAGE_ACTIVATION_ENV = "KEIKO_UPDATE_ACTIVATION";
 
+/**
+ * The activator's `NOTHING_LAUNCHED_CODE`: this start launched nothing for a reason that says
+ * nothing about the version, so the update must not be taken back.
+ */
+export const NOTHING_LAUNCHED_EXIT_CODE = 75;
+
 /** A start that ends here because a prepared update has to be switched in first. */
 export interface PreparedUpdateStart {
   readonly activator: string;
@@ -42,6 +48,7 @@ export interface PreparedUpdateRun {
   readonly env: NodeJS.ProcessEnv;
   readonly stateDir: string;
   readonly cwd: string;
+  readonly err: (text: string) => void;
   readonly spawnFn?:
     ((command: string, args: readonly string[], options: SpawnOptions) => ChildProcess) | undefined;
 }
@@ -77,15 +84,19 @@ async function startWithPreparedUpdate(
   const waitForActivator = (): void => undefined;
   process.on("SIGINT", waitForActivator);
   try {
-    return await exitCodeOf(child);
+    return await exitCodeOf(child, run.err);
   } finally {
     process.removeListener("SIGINT", waitForActivator);
   }
 }
 
-function exitCodeOf(child: ChildProcess): Promise<number> {
+function exitCodeOf(child: ChildProcess, err: PreparedUpdateRun["err"]): Promise<number> {
   return new Promise((resolveExit) => {
-    child.once("error", () => {
+    child.once("error", (error: NodeJS.ErrnoException) => {
+      // The code only: the message carries the person's paths.
+      err(
+        `keiko start: the prepared update could not be started (${error.code ?? "unexpected"}). Try again.\n`,
+      );
       resolveExit(1);
     });
     child.once("exit", (code) => {
