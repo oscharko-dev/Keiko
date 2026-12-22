@@ -617,12 +617,14 @@ jobs:
     name: Measure the cleanup on macOS (${{ matrix.case }})
     needs: stage-customer-candidate
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup-macos' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 55
     permissions:
       contents: read
     strategy:
       fail-fast: false
+      # Hosted Macs are scarce, and pull requests need them first.
+      max-parallel: 1
       matrix:
         case: [finished, stopped, killed]
     steps:

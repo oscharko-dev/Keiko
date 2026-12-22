@@ -31,7 +31,7 @@ permissions: {}
 jobs:
   exercise:
     name: Customer case (${{ matrix.profile }})
-    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","macos-seatbelt":"macos-15","macos-daily-start":"macos-15","workbench-recovery":"macos-15","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
+    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","macos-seatbelt":"macos-26","macos-daily-start":"macos-26","workbench-recovery":"macos-26","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
     timeout-minutes: 55
     permissions:
       contents: read
@@ -95,9 +95,16 @@ jobs:
             sudo install -m 0444 "$RUNNER_TEMP/customer-release/keiko-root.tgz" /Users/keikoqa/customer.tgz
             args=(/Users/keikoqa/customer.tgz "$STAGED_SHA256")
           fi
-          ./scripts/testing/release-lab/run-as-macos-account.sh \
-            scripts/testing/release-lab/customer-environment.mjs "$CUSTOMER_PROFILE" /Users/keikoqa/customer-receipts ${args[@]+"${args[@]}"}
-          cp -R /Users/keikoqa/customer-receipts "$RUNNER_TEMP/customer-receipts"
+          account=()
+          receipts=/Users/keikoqa/customer-receipts
+          if [ "$CUSTOMER_PROFILE" = macos-daily-start ]; then
+            # Only the person at the desktop gets a browser page.
+            account=(--signed-in)
+            receipts="$RUNNER_TEMP/signed-in-receipts"
+          fi
+          ./scripts/testing/release-lab/run-as-macos-account.sh ${account[@]+"${account[@]}"} \
+            scripts/testing/release-lab/customer-environment.mjs "$CUSTOMER_PROFILE" "$receipts" ${args[@]+"${args[@]}"}
+          cp -R "$receipts" "$RUNNER_TEMP/customer-receipts"
       - name: Restore stock Windows sandbox prerequisites
         if: runner.os == 'Windows'
         shell: pwsh

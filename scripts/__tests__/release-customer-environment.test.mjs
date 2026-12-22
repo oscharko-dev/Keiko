@@ -654,9 +654,9 @@ describe("customer environment release workflow", () => {
     expect(Object.entries(JSON.parse(runners))).toEqual([
       ["windows-application-control", "windows-2025"],
       ["windows-daily-start", "windows-2025"],
-      ["macos-seatbelt", "macos-15"],
-      ["macos-daily-start", "macos-15"],
-      ["workbench-recovery", "macos-15"],
+      ["macos-seatbelt", "macos-26"],
+      ["macos-daily-start", "macos-26"],
+      ["workbench-recovery", "macos-26"],
       ["pod-turns", "ubuntu-24.04"],
       ["workbench-memory", "windows-2025"],
     ]);
