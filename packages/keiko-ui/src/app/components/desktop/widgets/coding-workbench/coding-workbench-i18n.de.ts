@@ -393,6 +393,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.agent": "Agent",
   "codingWorkbench.info.toolProfile": "Tool-Profil",
   "codingWorkbench.info.toolProfile.native": "Native OpenCode-Tools",
+  "codingWorkbench.info.toolProfile.mappedPlan":
+    "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Shell-Befehle anfordern. Prüfungen können unter deinem Konto laufen.",
   "codingWorkbench.info.toolProfile.mapped":
     "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt. Prüfungen brauchen eine geschützte Umgebung. Planen und Shell-Befehle sind nicht verfügbar.",
   "codingWorkbench.info.modelReadiness": "Modellbereitschaft",

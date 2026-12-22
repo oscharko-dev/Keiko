@@ -365,6 +365,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.agent": "Agent",
   "codingWorkbench.info.toolProfile": "Tool profile",
   "codingWorkbench.info.toolProfile.native": "OpenCode native tools",
+  "codingWorkbench.info.toolProfile.mappedPlan":
+    "Plan reads the project. In Build, the agent can edit files and request shell commands within the selected mode. Checks may run under your account.",
   "codingWorkbench.info.toolProfile.mapped":
     "The agent can edit files when the selected mode allows it. Checks require a protected runner. Plan and shell commands are unavailable.",
   "codingWorkbench.info.modelReadiness": "Model readiness",

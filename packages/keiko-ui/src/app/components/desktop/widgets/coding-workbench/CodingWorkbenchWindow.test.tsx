@@ -10096,6 +10096,56 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     expect(liveActions.setAgent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "en",
+      "Open Coding Workbench information",
+      "Plan",
+      "Plan reads the project. In Build, the agent can edit files and request shell commands within the selected mode. Checks may run under your account.",
+    ],
+    [
+      "de",
+      "Informationen zur Coding Workbench öffnen",
+      "Planen",
+      "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Shell-Befehle anfordern. Prüfungen können unter deinem Konto laufen.",
+    ],
+  ] as const)(
+    "explains mapped Plan and Build capabilities in %s",
+    async (locale, label, name, text) => {
+      const user = userEvent.setup();
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      try {
+        const state = planOffered({ agent: "plan", toolProfile: "mapped" });
+        runtimeHookMock.mockReturnValue({ state, actions: actions() });
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+        await user.click(screen.getByRole("button", { name: label }));
+        const panel = screen.getByRole("dialog");
+        expect(within(panel).getByText(text)).toBeVisible();
+        expect(panel).not.toHaveTextContent(/unavailable|nicht verfügbar/u);
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    },
+  );
+
+  it("does not list custom agents when paused on the mapped Plan profile", () => {
+    renderWorkbench(
+      planOffered({
+        toolProfile: "mapped",
+        run: runIn("paused"),
+        promptInputs: { delivery: false, references: false, commands: false, mentions: false },
+      }),
+    );
+    expect(commandsHookMock).not.toHaveBeenCalledWith(expect.objectContaining({ wanted: true }));
+  });
+
   it("selects the plan agent through the runtime and reports only the closed agent id", async () => {
     const user = userEvent.setup();
     const reports: unknown[] = [];

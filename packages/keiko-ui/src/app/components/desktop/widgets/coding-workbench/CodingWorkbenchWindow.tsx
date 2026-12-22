@@ -3725,9 +3725,9 @@ function runtimeIdentityFacts(
   t: CodingWorkbenchTranslate,
 ): readonly CodingWorkbenchInfoFact[] {
   const facts: CodingWorkbenchInfoFact[] = [];
-  // When the server offers no switch, explain the active profile before the operator starts.
+  const offersPlan = offeredCodingWorkbenchAgents(state).includes("plan");
   const mapped = state.runtimePreference === "managed-gateway" && state.toolProfile === "mapped";
-  if (mapped || offeredCodingWorkbenchAgents(state).length > 1) {
+  if (mapped || offersPlan) {
     facts.push({
       label: t("codingWorkbench.info.agent"),
       value: agentFactValue(agent, unstated, t),
@@ -3738,7 +3738,10 @@ function runtimeIdentityFacts(
   if (state.runtimePreference === "managed-gateway" && state.toolProfile !== null) {
     facts.push({
       label: t("codingWorkbench.info.toolProfile"),
-      value: t(`codingWorkbench.info.toolProfile.${state.toolProfile}`),
+      value:
+        mapped && offersPlan
+          ? t("codingWorkbench.info.toolProfile.mappedPlan")
+          : t(`codingWorkbench.info.toolProfile.${state.toolProfile}`),
       primary: mapped,
     });
   }

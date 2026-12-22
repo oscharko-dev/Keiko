@@ -769,16 +769,20 @@ export function offeredCodingWorkbenchMcpSelection(
 
 /**
  * Whether the browser may offer `agent` right now: a built-in the server lists, or a custom primary
- * agent (#3903 AC1) where the server's profile runs OpenCode's own agents, the one that offers
- * `plan`. Which custom agents exist is the run's own listing; the server confirms the one chosen.
+ * agent (#3903 AC1) from a native run's listing. The Windows Plan offer grants only the built-in.
  */
 export function isOfferedCodingWorkbenchAgent(
-  state: Pick<CodingWorkbenchRuntimeState, "runtimePreference" | "selectableAgents">,
+  state: Pick<
+    CodingWorkbenchRuntimeState,
+    "runtimePreference" | "selectableAgents" | "toolProfile"
+  >,
   agent: CodingWorkbenchAgent,
 ): boolean {
   const offered = offeredCodingWorkbenchAgents(state);
   if (isCodingWorkbenchBuiltInAgent(agent)) return offered.includes(agent);
-  return isCodingWorkbenchAgent(agent) && offered.includes("plan");
+  return (
+    state.toolProfile === "native" && isCodingWorkbenchAgent(agent) && offered.includes("plan")
+  );
 }
 
 // The selection never outlives its offer: whatever narrows the offer returns it to the default.

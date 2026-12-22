@@ -1028,6 +1028,7 @@ function useCustomPrimaryAgents(
   const wanted =
     input.runState === "paused" &&
     input.runId !== undefined &&
+    input.promptInputs?.commands === true &&
     input.offeredAgents.includes("plan");
   const listing = useCodingWorkbenchCommands({ runId: wanted ? input.runId : undefined, wanted });
   return wanted ? listing.primaryAgents : NO_CUSTOM_AGENTS;

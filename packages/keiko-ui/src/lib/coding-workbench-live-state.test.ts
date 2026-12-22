@@ -688,13 +688,29 @@ describe("primary agent selection (#3897)", () => {
     ).toBe("build");
   });
 
-  // #3903 AC1: a custom primary agent is selectable only where the server offers plan.
+  it("keeps mapped Plan selection separate from custom primary agents", () => {
+    const state = codingWorkbenchRuntimeReducer(readyState(), {
+      kind: "runtime-set",
+      readiness: { ...readiness(["build", "plan"]), toolProfile: "mapped" },
+    });
+    expect(codingWorkbenchRuntimeReducer(state, { kind: "select-agent", agent: "reviewer" })).toBe(
+      state,
+    );
+    expect(
+      codingWorkbenchRuntimeReducer(state, { kind: "select-agent", agent: "plan" }).agent,
+    ).toBe("plan");
+  });
+
+  // #3903 AC1: custom primary agents require the native profile.
   it("selects a custom primary agent only where the server runs OpenCode's own agents", () => {
     const initial = createInitialCodingWorkbenchRuntimeState();
     expect(
       codingWorkbenchRuntimeReducer(initial, { kind: "select-agent", agent: "reviewer" }),
     ).toBe(initial);
-    const offered = offering(readyState());
+    const offered = codingWorkbenchRuntimeReducer(readyState(), {
+      kind: "runtime-set",
+      readiness: { ...readiness(["build", "plan"]), toolProfile: "native" },
+    });
     const custom = codingWorkbenchRuntimeReducer(offered, {
       kind: "select-agent",
       agent: "reviewer",

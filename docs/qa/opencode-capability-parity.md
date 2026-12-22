@@ -359,9 +359,10 @@ own in the built-in plugin inventory of the same section.
 ### 3.4 Summary
 
 These counts classify the macOS capability rows. They do not measure Windows coverage,
-feature equivalence or successful end-to-end runs. On Windows the direct profile offers
-Build alone. It lacks general shell access, native prompt references, message delivery during
-a turn, snapshot undo and Pod tools. Selected MCP servers require separate qualification.
+feature equivalence or successful end-to-end runs. The Windows direct profile offers Plan
+and Build, a run-bound Build shell and selected Knowledge Pods. Native prompt references,
+message delivery during a turn, snapshot undo and Jira and GitHub Pods remain unavailable
+on Windows. Selected MCP servers require separate qualification.
 
 | Status     | Count |
 | ---------- | ----- |
