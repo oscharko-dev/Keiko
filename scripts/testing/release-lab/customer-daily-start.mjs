@@ -3,8 +3,9 @@
 // On Windows Keiko asks PowerShell several questions on that way, so the same journey also runs while
 // AppLocker controls scripts. Every step is judged, so one refusal hides no other.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import {
   activateCustomerModel,
@@ -24,17 +25,17 @@ export function dailyStartVerdict(steps) {
   return refused.length === 0 ? DAILY_START_COMPLETE : refused.join("+");
 }
 
-/** A command that ended with an error or not at all is an answer here, not a broken lab. */
-/** Keiko's last line without a place on this machine; the log is public. */
+/** Keiko's own last line, or that of its runtime, without a place on this machine: the log is public. */
 function closedReason(error) {
-  const last = String(error.stderr ?? "")
+  const lines = String(error.stderr ?? "")
     .trim()
-    .split("\n")
-    .at(-1);
+    .split("\n");
+  const last = lines.findLast((line) => line.startsWith("keiko")) ?? lines.at(-1);
   const closed = last.replaceAll(/[A-Z]:\\\S*|(?:https?:\/)?\/\S+/gu, "<place>").slice(0, 200);
   return closed || error.code || `exit ${error.status}`;
 }
 
+/** A command that ended with an error or not at all is an answer here, not a broken lab. */
 function attempt(context, action, open = false) {
   try {
     return { ok: true, output: context.command(action, open) };
@@ -86,15 +87,29 @@ function closeBrowser() {
 }
 
 /** Whether this machine opens an address for the account at all, asked without Keiko. */
-function machineOpensAddresses() {
+function machineOpensAddresses(context) {
   if (process.platform !== "darwin") return true; // The controlling Windows job asks this itself.
-  const direct = spawnSync("/usr/bin/open", ["http://127.0.0.1:9/keiko-lab-direct"], {
-    encoding: "utf8",
-    timeout: 60_000,
+  // Keiko hands over a page in its own state folder, so an address alone would prove too little.
+  const page = join(context.stateDir, "keiko-lab-direct.html");
+  writeFileSync(page, "<title>Keiko lab</title>", { mode: 0o600 });
+  const targets = {
+    address: "http://127.0.0.1:9/keiko-lab-direct",
+    page: pathToFileURL(page).href,
+  };
+  const opens = Object.entries(targets).map(([name, target]) => {
+    const began = Date.now();
+    const direct = spawnSync("/usr/bin/open", [target], { encoding: "utf8", timeout: 60_000 });
+    const reason = (direct.stderr ?? "")
+      .replaceAll(target, "<target>")
+      .replaceAll(page, "<target>")
+      .replaceAll(/\s+/gu, " ")
+      .slice(0, 300);
+    process.stdout.write(
+      `the system's own open of ${name} ended with ${direct.status} after ${Date.now() - began} ms ${reason}\n`,
+    );
+    return direct.status === 0;
   });
-  const reason = (direct.stderr ?? "").replaceAll(/\s+/gu, " ").slice(0, 300);
-  process.stdout.write(`the system's own open ended with ${direct.status} ${reason}\n`);
-  return direct.status === 0;
+  return opens.every(Boolean);
 }
 
 /**
@@ -157,7 +172,7 @@ export async function qualifyDailyStart(context) {
     // Two answers: whether Keiko could hand the address over, and whether it arrived whole.
     if (judge("browser-not-opened", opened(context, 1)())) {
       judge("browser-not-paired", await happened(paired(context), BROWSER_BUDGET_MS));
-    } else browserMeasured = machineOpensAddresses();
+    } else browserMeasured = machineOpensAddresses(context);
     await activateCustomerModel(await pairCustomerProduct(context));
     const before = handoffs(context).filter((outcome) => outcome === "requested").length;
     const second = attempt(context, "start", true);

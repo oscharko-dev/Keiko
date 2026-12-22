@@ -17,6 +17,7 @@ import {
 const RED = { status: "failed", reasonCode: "VERIFICATION_FAILED" };
 const GREEN = { status: "completed", verification: {} };
 const SOURCE = "src/sum.js";
+const READ_OR_EDITED = { status: "completed", read: { digest: "a".repeat(64) } };
 
 let root;
 beforeEach(() => {
@@ -142,6 +143,22 @@ describe("customer coding task", () => {
       verdict === "task-completed" ? 2 : 1,
     );
     expect(codingTaskVerdict(plan.results, root)).toBe(verdict);
+  });
+
+  it("asks no shell when Keiko names none", () => {
+    const { results } = drive((call) =>
+      applyCall(call, () => ({ status: "failed", reasonCode: "VERIFICATION_NOT_RUN" })),
+    );
+    expect(results.at(-1)).toMatchObject({ proves: "failing-test", usable: false });
+    const plan = codingTaskPlan(root);
+    const offered = new Set(["shell", "keiko_changeset_edit"]);
+    const silent = { status: "failed", reasonCode: "VERIFICATION_NOT_RUN", guidance: "Report it." };
+    let last;
+    for (let call = plan.next(undefined, { offered }); call !== undefined;) {
+      last = call.name;
+      call = plan.next(call.name === "keiko_verification" ? silent : READ_OR_EDITED, { offered });
+    }
+    expect(last).toBe("keiko_verification");
   });
 
   describe("with the runtime's own tools", () => {
