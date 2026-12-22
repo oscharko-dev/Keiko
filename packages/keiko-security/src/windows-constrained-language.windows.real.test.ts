@@ -1,7 +1,8 @@
 // ADR-0182 D8 on a real Windows host: the constrained programs, run by the inbox PowerShell in
-// Constrained Language Mode, against real folders. Full language mode is the reference. Only the mode switch ahead of the program is not production.
+// Constrained Language Mode, against real folders. Full language mode is the reference: the constrained
+// answer may refuse more, never accept more. Only the mode switch ahead of the program is not production.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +10,9 @@ import { nullSecurityLogSink } from "./log-port.js";
 import { assertWindowsLocalVolume } from "./windows-local-volume.js";
 import {
   inspectWindowsOwnerPrivateFiles,
+  protectWindowsOwnerPrivateFile,
+  windowsOwnerPrivateDirectoryVerdict,
+  windowsOwnerPrivateVerdict,
   WINDOWS_OWNER_PRIVATE_TIMEOUT_MS,
 } from "./windows-owner-private.js";
 import {
@@ -42,7 +46,42 @@ const timeoutFor = (checks: number): number =>
 
 describe.skipIf(process.platform !== "win32")("Windows checks under script rules", () => {
   const system = join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32");
+  const icacls = join(system, "icacls.exe");
   let root = "";
+
+  // An elevated process (a hosted runner) creates files owned by Administrators; the constrained check
+  // trusts only the user, so the fixture belongs to the user, as a standard user's would.
+  function owned(path: string): string {
+    protectWindowsOwnerPrivateFile(path, {
+      securityLogSink,
+      inheritToChildren: lstatSync(path).isDirectory(),
+    });
+    const { principal } = inspectWindowsOwnerPrivateFiles([path], {
+      securityLogSink,
+      runner: full,
+    });
+    execFileSync(icacls, [path, "/setowner", `*${principal.userSid}`], { stdio: "ignore" });
+    return path;
+  }
+
+  function file(...parts: readonly string[]): string {
+    const path = join(root, ...parts);
+    writeFileSync(path, "{}");
+    return owned(path);
+  }
+
+  function verdict(path: string, runner: WindowsProgramRunner): string {
+    const { principal, files } = inspectWindowsOwnerPrivateFiles([path], {
+      securityLogSink,
+      runner,
+    });
+    const answer = windowsOwnerPrivateVerdict(
+      files[0] ?? { kind: "unavailable" },
+      principal,
+      lstatSync(path, { bigint: true }),
+    );
+    return answer.kind === "refused" ? answer.reason : answer.kind;
+  }
 
   function locality(path: string, runner: WindowsProgramRunner): string {
     try {
@@ -54,21 +93,122 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
   }
 
   beforeAll(() => {
-    root = mkdtempSync(join(homedir(), "keiko-script-rules-ü-日本-"));
-  });
+    root = owned(mkdtempSync(join(homedir(), "keiko-script-rules-ü-日本-")));
+  }, timeoutFor(1));
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
   });
 
   it(
-    "refuses to judge ownership, which has no answer without .NET methods",
+    "accepts the user's own private file",
     () => {
-      const inspect = (runner: WindowsProgramRunner): unknown =>
-        inspectWindowsOwnerPrivateFiles([root], { securityLogSink, runner });
-      expect(inspect(full)).toMatchObject({ files: [{ kind: "facts" }] });
-      expect(() => inspect(constrained)).toThrow(
-        expect.objectContaining({ code: "constrained-language" }),
-      );
+      const path = file("private [1].json");
+      expect(verdict(path, full)).toBe("owner-private");
+      expect(verdict(path, constrained)).toBe("owner-private");
+    },
+    timeoutFor(2),
+  );
+
+  it(
+    "refuses a file others may write, as full language mode does",
+    () => {
+      const path = file("shared.json");
+      execFileSync(icacls, [path, "/grant", "*S-1-5-32-545:(M)"], { stdio: "ignore" });
+      expect(verdict(path, full)).toBe("foreign-write");
+      expect(verdict(path, constrained)).toBe("foreign-write");
+    },
+    timeoutFor(2),
+  );
+
+  it(
+    "refuses a private file in a folder from the moment others may replace its entries",
+    () => {
+      const folder = join(root, "open");
+      mkdirSync(folder);
+      const path = file("open", "private.json");
+      expect(verdict(path, constrained)).toBe("owner-private");
+      execFileSync(icacls, [folder, "/grant", "*S-1-5-32-545:(M)"], { stdio: "ignore" });
+      expect(verdict(path, constrained)).toBe("unavailable");
+    },
+    timeoutFor(2),
+  );
+
+  it(
+    "follows a junction above the file, and judges the folders behind it",
+    () => {
+      const folder = join(root, "real");
+      mkdirSync(folder);
+      file("real", "private.json");
+      const junction = join(root, "junction");
+      symlinkSync(folder, junction, "junction");
+      const path = join(junction, "private.json");
+      expect(verdict(path, constrained)).toBe(verdict(path, full));
+      expect(verdict(path, constrained)).toBe("owner-private");
+      execFileSync(icacls, [folder, "/grant", "*S-1-5-32-545:(M)"], { stdio: "ignore" });
+      expect(verdict(path, constrained)).toBe("unavailable");
+    },
+    timeoutFor(4),
+  );
+
+  // Node does not see the second kind, a junction by volume name, as a link.
+  it(
+    "judges a link itself, never what it leads to",
+    () => {
+      const folder = join(root, "behind");
+      mkdirSync(folder);
+      owned(folder);
+      const volume = execFileSync(join(system, "mountvol.exe"), [`${root.slice(0, 2)}\\`, "/L"], {
+        encoding: "utf8",
+      }).trim();
+      const links = [folder, `${volume}${folder.slice(3)}`].map((target, index) => {
+        const link = join(root, `link-${String(index)}`);
+        const made = spawnSync(
+          join(system, "cmd.exe"),
+          ["/d", "/s", "/c", `"mklink /J "${link}" "${target}""`],
+          { stdio: "ignore", windowsVerbatimArguments: true },
+        );
+        expect(made.status).toBe(0);
+        return link;
+      });
+      const { principal, files } = inspectWindowsOwnerPrivateFiles([...links, folder], {
+        securityLogSink,
+        runner: constrained,
+      });
+      const verdicts = [...links, folder].map((path, index) => {
+        const answer = windowsOwnerPrivateDirectoryVerdict(
+          files[index] ?? { kind: "unavailable" },
+          principal,
+          lstatSync(path, { bigint: true }),
+        );
+        return answer.kind === "refused" ? answer.reason : answer.kind;
+      });
+      expect(verdicts).toEqual(["not-directory", "not-directory", "owner-private"]);
+    },
+    timeoutFor(2),
+  );
+
+  it(
+    "answers for the folders of a stock Windows as full language mode does",
+    () => {
+      const chain = ["C:\\", String.raw`C:\Users`, homedir(), root];
+      const judge = (runner: WindowsProgramRunner): readonly string[] => {
+        const { principal, files } = inspectWindowsOwnerPrivateFiles(chain, {
+          securityLogSink,
+          runner,
+        });
+        return chain.map((path, index) => {
+          const answer = windowsOwnerPrivateDirectoryVerdict(
+            files[index] ?? { kind: "unavailable" },
+            principal,
+            lstatSync(path, { bigint: true }),
+            "directory-ancestor",
+          );
+          return answer.kind === "refused" ? answer.reason : answer.kind;
+        });
+      };
+      const accepted = chain.map(() => "owner-private");
+      expect(judge(full)).toEqual(accepted);
+      expect(judge(constrained)).toEqual(accepted);
     },
     timeoutFor(2),
   );
@@ -78,10 +218,12 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
     () => {
       const folder = join(root, "hidden");
       mkdirSync(folder);
+      const path = file("hidden", "private.json");
       execFileSync(join(system, "attrib.exe"), ["+h", folder], { stdio: "ignore" });
+      expect(verdict(path, constrained)).toBe("owner-private");
       expect(locality(folder, constrained)).toBe("local");
     },
-    timeoutFor(1),
+    timeoutFor(2),
   );
 
   it(

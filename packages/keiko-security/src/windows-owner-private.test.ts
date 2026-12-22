@@ -353,8 +353,9 @@ describe("protecting a file Keiko writes", () => {
         resolveSystemBinary: binaries,
         securityLogSink: sink,
       });
-    }).toThrow("windows-owner-private-protect-failed");
+    }).toThrow(expect.objectContaining({ code: "account-unknown" }));
     expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("account-unknown");
     expect(lines.join("\n")).not.toMatch(/mcp-servers|Zugriff|S-1-5-21/u);
   });
 

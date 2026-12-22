@@ -55724,6 +55724,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         values: [
           "none",
           "inspection-unavailable",
+          "untrusted-folder",
           "protect-failed",
           "unavailable",
           "replaced",
@@ -56318,7 +56319,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["input", "resolve", "inspect", "protect"],
+        values: ["input", "resolve", "inspect", "folder", "protect"],
       },
     },
     causal: "none",

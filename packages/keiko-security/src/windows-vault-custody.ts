@@ -20,9 +20,11 @@
 //               file itself was private, so the key was not readable.
 //   exposed     a key file was reachable by another principal. Keiko protected it, but the key may
 //               have been read: stored secrets should be replaced. Never reported as "all good".
-//   unattested  the inspection itself could not run (PowerShell blocked or unavailable). Nothing is
-//               known and nothing is claimed; the vault keeps working as it did before this
-//               attestation existed. It is never treated as attested.
+//   unattested  the inspection itself could not run (PowerShell blocked or unavailable) or, under
+//               PowerShell script rules, could not judge an object. Then nothing is known. Or a folder
+//               above the vault lets another account exchange its entries: what was seen open is
+//               repaired even so, but privacy is not claimed. The vault keeps working as it did before
+//               this attestation existed. It is never treated as attested.
 //   refused     an object is not private and could not be made private. Thrown, fail closed.
 import { lstatSync } from "node:fs";
 import {
@@ -36,6 +38,7 @@ import {
   protectWindowsOwnerPrivateFile,
   windowsOwnerPrivateDirectoryVerdict,
   windowsOwnerPrivateVerdict,
+  type WindowsObjectFacts,
   type WindowsOpenedFileIdentity,
   type WindowsOwnerPrivateFacts,
   type WindowsOwnerPrivateInspection,
@@ -46,11 +49,13 @@ export type WindowsVaultCustodyOutcome = "attested" | "protected" | "exposed" | 
 
 type CustodyTarget = "directory" | "keyfile";
 type CustodyRefusal = Extract<WindowsOwnerPrivateVerdict, { kind: "refused" }>["reason"];
-type CustodyReason = CustodyRefusal | "none" | "inspection-unavailable" | "protect-failed";
+type CustodyReason =
+  CustodyRefusal | "none" | "inspection-unavailable" | "untrusted-folder" | "protect-failed";
 
 const CUSTODY_REASONS = [
   "none",
   "inspection-unavailable",
+  "untrusted-folder",
   "protect-failed",
   "unavailable",
   "replaced",
@@ -164,7 +169,13 @@ export interface WindowsVaultCustodyPorts {
   readonly directoryIdentity?: ((path: string) => WindowsOpenedFileIdentity) | undefined;
 }
 
-type Verdicts = Readonly<Partial<Record<CustodyTarget, WindowsOwnerPrivateVerdict>>>;
+interface Verdicts extends Readonly<Partial<Record<CustodyTarget, WindowsOwnerPrivateVerdict>>> {
+  /**
+   * Whether every verdict is about the very object at its path. Without it (`untrusted-folder`) a
+   * refusal still counts, so what is seen open is repaired as always; an acceptance does not.
+   */
+  readonly bound: boolean;
+}
 
 interface Subject {
   readonly directory: string;
@@ -186,35 +197,36 @@ function defaultDirectoryIdentity(path: string): WindowsOpenedFileIdentity {
   return { dev: stat.dev, ino: stat.ino };
 }
 
-type OpenedFacts = Extract<WindowsOwnerPrivateFacts, { kind: "facts" }>;
+type ReadFacts = { readonly kind: "facts" } & WindowsObjectFacts;
 
-function opened(facts: WindowsOwnerPrivateFacts | undefined): OpenedFacts | undefined {
-  return facts?.kind === "facts" ? facts : undefined;
+/** The verdict of `judge` on what was read, or `undefined` when nothing was. */
+function verdictOf(
+  facts: WindowsOwnerPrivateFacts | undefined,
+  judge: (read: ReadFacts) => WindowsOwnerPrivateVerdict,
+): WindowsOwnerPrivateVerdict | undefined {
+  if (facts === undefined || facts.kind === "unavailable") return undefined;
+  if (facts.kind === "replaced") return { kind: "refused", reason: "replaced" };
+  return judge(facts.kind === "facts" ? facts : { kind: "facts", ...facts.facts });
 }
 
 function verdictsOf(
   subject: Subject,
-  inspection: WindowsOwnerPrivateInspection,
+  { files, principal }: WindowsOwnerPrivateInspection,
 ): Verdicts | undefined {
-  const directoryFacts = opened(inspection.files[0]);
-  if (directoryFacts === undefined) return undefined;
-  const identity = (subject.ports.directoryIdentity ?? defaultDirectoryIdentity)(subject.directory);
-  const directory = windowsOwnerPrivateDirectoryVerdict(
-    directoryFacts,
-    inspection.principal,
-    identity,
-    "none",
+  const directory = verdictOf(files[0], (read) => {
+    const identity = (subject.ports.directoryIdentity ?? defaultDirectoryIdentity)(
+      subject.directory,
+    );
+    return windowsOwnerPrivateDirectoryVerdict(read, principal, identity, "none");
+  });
+  if (directory === undefined) return undefined;
+  const bound = files.every(({ kind }) => kind === "facts");
+  const { keyfile: opened } = subject;
+  if (opened === undefined) return { directory, bound };
+  const keyfile = verdictOf(files[1], (read) =>
+    windowsOwnerPrivateVerdict(read, principal, opened.identity, "none"),
   );
-  if (subject.keyfile === undefined) return { directory };
-  const keyfileFacts = opened(inspection.files[1]);
-  if (keyfileFacts === undefined) return undefined;
-  const keyfile = windowsOwnerPrivateVerdict(
-    keyfileFacts,
-    inspection.principal,
-    subject.keyfile.identity,
-    "none",
-  );
-  return { directory, keyfile };
+  return keyfile === undefined ? undefined : { directory, keyfile, bound };
 }
 
 /**
@@ -340,28 +352,42 @@ function inspectAfterRepair(subject: Subject, repaired: CustodyTarget): Verdicts
   return reportCustodyRefused(subject.sink, repaired, "inspection-unavailable");
 }
 
-/** The look after a repair: an unverified repair proves nothing and is refused. */
-function verifyRepair(subject: Subject, repaired: CustodyTarget): void {
+/** The look after a repair: an unverified repair proves nothing and is refused. Returns `bound`. */
+function verifyRepair(subject: Subject, repaired: CustodyTarget): boolean {
   const verdicts = inspectAfterRepair(subject, repaired);
   const [stillRefused] = refusedTargets(verdicts);
   if (stillRefused !== undefined) {
     reportCustodyRefused(subject.sink, stillRefused, refusalOf(verdicts, stillRefused));
   }
+  return verdicts.bound;
 }
 
 function judge(subject: Subject): WindowsVaultCustodyOutcome {
   const look = firstLook(subject);
   if (look.kind === "unknown") return noteCustody("unattested");
   const targets = refusedTargets(look.verdicts);
-  if (targets.length === 0) return settle(subject, "attested", []);
+  if (targets.length === 0) return settlePrivate(subject, look.verdicts.bound, "attested", []);
   for (const target of targets) {
     const reason = refusalOf(look.verdicts, target);
     if (UNREPAIRABLE.has(reason)) reportCustodyRefused(subject.sink, target, reason);
   }
   protectTargets(subject, targets);
-  verifyRepair(subject, targets[0] ?? "directory");
+  const bound = verifyRepair(subject, targets[0] ?? "directory");
   // A key file another principal could reach may have been read before it was protected.
-  return settle(subject, targets.includes("keyfile") ? "exposed" : "protected", targets);
+  if (targets.includes("keyfile")) return settle(subject, "exposed", targets);
+  return settlePrivate(subject, bound, "protected", targets);
+}
+
+/** Everything seen is private; that is claimed only when it was seen of the objects themselves. */
+function settlePrivate(
+  subject: Subject,
+  bound: boolean,
+  outcome: "attested" | "protected",
+  targets: readonly CustodyTarget[],
+): WindowsVaultCustodyOutcome {
+  return bound
+    ? settle(subject, outcome, targets)
+    : settle(subject, "unattested", targets, "untrusted-folder");
 }
 
 /**

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ba28e1feeadf94be828c8152ce704a2597e1312b3c10d0f0e724b830e05ccf85",
+    "catalogDigest": "5b2237f886fb35777bf46e47d3980bae8f71b21a91b3e6fb351c556da7af6c78",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -57799,6 +57799,7 @@
             "values": [
               "none",
               "inspection-unavailable",
+              "untrusted-folder",
               "protect-failed",
               "unavailable",
               "replaced",
@@ -57819,8 +57820,8 @@
         "failureClasses": ["security-vault-key-resolution"],
         "proofIds": ["security.vault.custody.decision"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-vault-custody.ts:67",
-        "emitterSites": ["packages/keiko-security/src/windows-vault-custody.ts:268"]
+        "registrationSite": "packages/keiko-security/src/windows-vault-custody.ts:72",
+        "emitterSites": ["packages/keiko-security/src/windows-vault-custody.ts:280"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58421,7 +58422,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["input", "resolve", "inspect", "protect"]
+            "values": ["input", "resolve", "inspect", "folder", "protect"]
           }
         },
         "causal": "none",
@@ -58430,8 +58431,11 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.windows-owner-private.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:48",
-        "emitterSites": ["packages/keiko-security/src/windows-owner-private.ts:291"]
+        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:64",
+        "emitterSites": [
+          "packages/keiko-security/src/windows-owner-private.ts:267",
+          "packages/keiko-security/src/windows-owner-private.ts:371"
+        ]
       },
       {
         "contractKind": "activity-log-operation",
@@ -145582,7 +145586,7 @@
     {
       "op": "security.vault.custody",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-vault-custody.ts:70",
+      "site": "packages/keiko-security/src/windows-vault-custody.ts:75",
       "package": "keiko-security"
     },
     {
@@ -145642,7 +145646,7 @@
     {
       "op": "security.windows-owner-private.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-owner-private.ts:51",
+      "site": "packages/keiko-security/src/windows-owner-private.ts:67",
       "package": "keiko-security"
     },
     {
