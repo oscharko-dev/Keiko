@@ -814,6 +814,34 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("button", { name: /^New task$/u })).toBeEnabled();
   });
 
+  // Review of #4923: a draft held for another task locked the shown run's own controls and blamed "a
+  // runtime action" for it.
+  it("keeps Pause working while a draft is held for another task, and names the hold", async () => {
+    const user = userEvent.setup();
+    const callbacks = actions();
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), draftHeld: true });
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "running", runId: "run-1" }),
+        },
+      }),
+      callbacks,
+      undefined,
+      activeWorkspaceWithBinding("/repos/keiko", "/worktrees/task-1"),
+    );
+    await user.type(screen.getByLabelText("Task instructions"), "{Enter}");
+    const held =
+      "Open the original task from History to continue its saved draft, or choose New task.";
+    expect(screen.getAllByText(held).length).toBeGreaterThan(1);
+    expect(screen.queryByText("Keiko is already processing a runtime action.")).toBeNull();
+    expect(callbacks.pause).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Pause run" }));
+    expect(callbacks.pause).toHaveBeenCalledOnce();
+  });
+
   // The composer is the sole issue entry point after every terminal outcome. End-to-end issue
   // resolution/authority pins live in CodingWorkbenchSetup.issue-intake.test.tsx.
   it.each(["succeeded", "failed", "cancelled", "taken-over"] as const)(

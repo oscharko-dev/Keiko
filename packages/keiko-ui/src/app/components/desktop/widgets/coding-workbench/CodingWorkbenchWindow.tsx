@@ -29,6 +29,7 @@ import {
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
+import { useDockEnd } from "./useDockEnd";
 import { useBoundSummaryDraft, type SummaryDraft } from "./useBoundSummaryDraft";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
@@ -1473,15 +1474,9 @@ function reconciledDraft(persistence: ChatDraftPersistence | undefined): boolean
 function holdPreviousDraft(
   history: CodingTaskSession,
   owner: string | undefined,
-  draft: string,
-  persistence: ChatDraftPersistence | undefined,
+  draftEmpty: boolean,
 ): CodingTaskSession {
-  if (
-    owner === undefined ||
-    history.detail?.task.id === owner ||
-    (draft === "" && reconciledDraft(persistence))
-  )
-    return history;
+  if (owner === undefined || history.detail?.task.id === owner || draftEmpty) return history;
   return { ...history, draftHeld: true, handoff: "task" };
 }
 
@@ -1634,6 +1629,8 @@ export function CodingWorkbenchWindow({
     },
     [dismissRefusal, onLeftRun],
   );
+  const [composerHasFiles, setComposerHasFiles] = useState(false);
+  const draftEmpty = draftIntent === "" && !composerHasFiles && reconciledDraft(draftPersistence);
   const selectedHistory = useCodingTaskSession({
     snapshot: runtimeState.run.value,
     active: activeRunState(runtimeState.run.value?.state),
@@ -1652,6 +1649,7 @@ export function CodingWorkbenchWindow({
       heldDraftTaskId,
       awaitingDraftRun(runtimeState.run.status, draftIntent),
     ),
+    draftEmpty,
     onDraftHeld: onDraftHoldChange,
     onSelectionHandled: onHistorySelectionHandled,
     onDraftReset,
@@ -1665,12 +1663,7 @@ export function CodingWorkbenchWindow({
     draftPersistence,
     onDraftHoldChange,
   );
-  const history = holdPreviousDraft(
-    selectedHistory,
-    heldDraftTaskId,
-    draftIntent,
-    draftPersistence,
-  );
+  const history = holdPreviousDraft(selectedHistory, heldDraftTaskId, draftEmpty);
   useDismissRefusalOnTaskSwitch(actions.dismissRefusal, selectedRoot, history.detail);
   const taskSeedWaiting = useCodingWorkbenchTaskSeed(
     taskSeed,
@@ -1832,6 +1825,8 @@ export function CodingWorkbenchWindow({
             selectedBranch={selectedBranch}
             taskIntent={taskIntent}
             draftOwner={draftOwner}
+            composerHasFiles={composerHasFiles}
+            onComposerFiles={setComposerHasFiles}
             draftPersistence={draftPersistence}
             onTaskIntentChange={activeRunConflict.onTaskIntentChange}
             activeRunElsewhere={activeRunConflict.visible}
@@ -2175,6 +2170,9 @@ interface WorkbenchContentProps {
   readonly taskIntent: string;
   /** Who the draft belongs to; counted up each time the task is left and the draft reset. */
   readonly draftOwner: number;
+  /** Whether files are added to the composer, or being prepared for it. */
+  readonly composerHasFiles: boolean;
+  readonly onComposerFiles: (present: boolean) => void;
   /** The private draft's save state; a refused or failed save is shown above the composer. */
   readonly draftPersistence: ChatDraftPersistence | undefined;
   readonly onTaskIntentChange: (taskIntent: string) => void;
@@ -2997,7 +2995,8 @@ function summaryWorkspaceKey({
   if (!summaryTaskMatches(instance, task, snapshot, bound.workspaceId)) return undefined;
   if (!summarySelectionMatches(instance, location, selectedBranch)) return undefined;
   if (liveWorkspaceRootOf(activeWorkspace) !== bound.root) return undefined;
-  return JSON.stringify([snapshot.runId, instance.workspaceId, task.branch]);
+  // Not the run: a request the person edited returns with its checkout after a further run too.
+  return JSON.stringify([task.id, instance.workspaceId, task.branch]);
 }
 
 function summarySelectionMatches(
@@ -3214,7 +3213,6 @@ function useWorkbenchResumeSelection(snapshot: CodingWorkbenchRuntimeSnapshot | 
 
 interface WorkbenchColumnDraft {
   readonly composerHandle: RefObject<ComposerHandle | null>;
-  readonly setComposerHasAttachments: (present: boolean) => void;
   readonly draftSettlement: ReturnType<typeof useDraftSettlement>;
   readonly summaryTarget: ReturnType<typeof summaryWorkspaceKey>;
   readonly summaryDraft: ReturnType<typeof useBoundSummaryDraft>;
@@ -3238,7 +3236,6 @@ function useWorkbenchColumnDraft(
     onTaskIntentChange: setSavedTaskIntent,
   } = props;
   const composerHandle = useRef<ComposerHandle | null>(null);
-  const [composerHasAttachments, setComposerHasAttachments] = useState(false);
   const draftSettlement = useDraftSettlement(state.mutation);
   const summaryTarget = summaryWorkspaceKey(props);
   const summaryDraft = useBoundSummaryDraft(
@@ -3249,7 +3246,7 @@ function useWorkbenchColumnDraft(
   );
   const { text: taskIntent, change: onTaskIntentChange } = summaryDraft;
   const canOfferSummaryDraft =
-    savedTaskIntent.trim() === "" && !composerHasAttachments && !summaryDraft.active;
+    savedTaskIntent.trim() === "" && !props.composerHasFiles && !summaryDraft.active;
   useClearTaskIntentOnMutationSuccess(state.mutation, taskIntent, onTaskIntentChange);
   const draftOwned = history.draftHeld === true || composerDraftOwned(issuePending, state);
   const configurationLocked =
@@ -3262,7 +3259,6 @@ function useWorkbenchColumnDraft(
   );
   return {
     composerHandle,
-    setComposerHasAttachments,
     draftSettlement,
     summaryTarget,
     summaryDraft,
@@ -3281,6 +3277,7 @@ interface WorkbenchDecisionDock {
   readonly pendingDecision: boolean;
   readonly decisionKey: string;
   readonly dock: RefObject<HTMLDivElement | null>;
+  readonly dockEnd: ReturnType<typeof useDockEnd>;
 }
 
 function useWorkbenchDecisionDock({
@@ -3311,7 +3308,8 @@ function useWorkbenchDecisionDock({
     pendingReview?.actionId,
   ]);
   const dock = useDockScroll(dockResetIdentity(decisionKey, actionNotice));
-  return { pendingReview, questionCount, pendingDecision, decisionKey, dock };
+  const dockEnd = useDockEnd(pendingDecision ? decisionKey : undefined);
+  return { pendingReview, questionCount, pendingDecision, decisionKey, dock, dockEnd };
 }
 
 function useWorkbenchColumnStop({
@@ -3439,7 +3437,6 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const issuePending = issueIntake.state.kind === "loading";
   const {
     composerHandle,
-    setComposerHasAttachments,
     draftSettlement,
     summaryTarget,
     summaryDraft,
@@ -3489,7 +3486,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     active: activeRunState(state.run.value?.state),
     runRoot: runBoundRoot,
   });
-  const { pendingReview, questionCount, pendingDecision, decisionKey, dock } =
+  const { pendingReview, questionCount, pendingDecision, decisionKey, dock, dockEnd } =
     useWorkbenchDecisionDock({
       state,
       questions,
@@ -3584,7 +3581,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     <TaskStartSection
       workspaceControls={renderWorkbenchRepositoryControls(props, runIsActive, "composer")}
       temporaryDraft={summaryDraft.active}
-      onAttachmentsPresent={setComposerHasAttachments}
+      onAttachmentsPresent={props.onComposerFiles}
       taskIntent={taskIntent}
       onTaskIntentChange={onTaskIntentChange}
       actions={taskActions.composer}
@@ -3603,7 +3600,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       canStart={canStartAtLocation(state, locationState, taskBranchMove)}
       runState={state.run.value?.state}
       canResume={operatorResumeAvailable(resume.mode, resume.pauseReason)}
-      mutationPending={draftOwned}
+      mutationPending={composerDraftOwned(issuePending, state)}
+      draftHeld={history.draftHeld}
       stopPending={pendingMutation === "stop"}
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startCancellable={pendingMutation === "start"}
@@ -3866,7 +3864,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
             t={t}
           />
         </div>
-        <div className={styles.composerDock}>
+        <div ref={dockEnd} className={styles.composerDock}>
           <div ref={dock} className={styles.cmpDockNotices} data-decision={pendingDecision}>
             <WorkbenchAlert notice={props.actionNotice} />
             {questionCount > 0 ? (

@@ -8,7 +8,7 @@ export interface SummaryDraft {
 }
 
 /**
- * A request the turn summary offered, bound to the run and checkout it was offered for. Another
+ * A request the turn summary offered, bound to the task and checkout it was offered for. Another
  * checkout shows the saved draft instead and never this request, but the person may have edited it:
  * it is kept, and shown again with its own checkout, until it is sent or cleared.
  */

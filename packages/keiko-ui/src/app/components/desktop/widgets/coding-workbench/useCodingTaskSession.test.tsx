@@ -1234,6 +1234,99 @@ describe("leaving the shown task for another existing one", () => {
     expect(onDraftReset).not.toHaveBeenCalled();
   });
 
+  // Review of #4923: after a reload an empty composer stayed held by the task it once belonged to,
+  // with Start and the repository controls locked and nothing to continue.
+  it("does not hold an empty composer for the task it once belonged to", async () => {
+    const workspace = activeWorkspace();
+    const { result, rerender } = renderHook(
+      ({ draftEmpty }: { readonly draftEmpty: boolean }) =>
+        useCodingTaskSession({
+          snapshot: null,
+          active: false,
+          root: "/repo",
+          workspace,
+          selection: undefined,
+          heldDraftTaskId: "chat-one",
+          draftEmpty,
+        }),
+      { initialProps: { draftEmpty: false } },
+    );
+    expect(result.current.draftHeld).toBe(true);
+    rerender({ draftEmpty: true });
+    expect(result.current.draftHeld).toBe(false);
+    // What is typed from here on belongs to no task.
+    rerender({ draftEmpty: false });
+    expect(result.current.draftHeld).toBe(false);
+  });
+
+  it("ends the claim on the draft once a followed run shows its task again", async () => {
+    const other = {
+      ...detail,
+      task: { ...detail.task, id: "chat-two", projectPath: "/other", workspaceId: "ws-two" },
+    };
+    const first = activeWorkspace();
+    const second: ActiveWorkspaceApi = {
+      ...first,
+      activeInstance: first.activeInstance && {
+        ...first.activeInstance,
+        workspaceId: "ws-two",
+        repositoryRoot: "/other",
+      },
+    };
+    const onDraftReset = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ root, workspace, run }) =>
+        useCodingTaskSession({
+          snapshot: snapshot(run),
+          active: false,
+          root,
+          workspace,
+          selection: undefined,
+          heldDraftTaskId: "chat-one",
+          onDraftReset,
+        }),
+      { initialProps: { root: "/repo", workspace: first, run: "chat-one" } },
+    );
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    expect(result.current.draftHeld).toBe(false);
+    read.mockResolvedValue(other);
+    rerender({ root: "/other", workspace: second, run: "chat-one" });
+    await waitFor(() => expect(result.current.detail).toBeNull());
+    // Leaving the task is a new departure: its draft goes with it instead of staying held.
+    expect(onDraftReset).toHaveBeenCalledOnce();
+    expect(result.current.draftHeld).toBe(false);
+  });
+
+  it("keeps the text but releases the task of a removed repository", async () => {
+    const workspace = activeWorkspace();
+    const onDraftHeld = vi.fn();
+    const onDraftReset = vi.fn();
+    read.mockImplementation((id: string) =>
+      id === "chat-one" ? Promise.resolve(detail) : Promise.reject(new Error("Read failed")),
+    );
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection: string | undefined }) =>
+        useCodingTaskSession({
+          snapshot: null,
+          active: false,
+          root: "/repo",
+          workspace,
+          selection,
+          onDraftHeld,
+          onDraftReset,
+        }),
+      { initialProps: { selection: "chat-one" as string | undefined } },
+    );
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    rerender({ selection: "chat-two" });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.draftHeld).toBe(true);
+    act(() => notifyCodingHistoryRepositoryRemoved("/repo"));
+    await waitFor(() => expect(result.current.draftHeld).toBe(false));
+    expect(onDraftHeld).toHaveBeenLastCalledWith(undefined);
+    expect(onDraftReset).not.toHaveBeenCalled();
+  });
+
   it("reads a remounted draft before accepting the next task and resetting it", async () => {
     const reset = vi.fn();
     const handled = vi.fn();
@@ -1302,7 +1395,7 @@ describe("leaving the shown task for another existing one", () => {
   describe("a draft that belongs to no task", () => {
     const openHistory = (): {
       readonly onDraftReset: ReturnType<typeof vi.fn<() => void>>;
-      readonly onDraftHeld: ReturnType<typeof vi.fn<(taskId: string) => void>>;
+      readonly onDraftHeld: ReturnType<typeof vi.fn<(taskId: string | undefined) => void>>;
       readonly hook: ReturnType<
         typeof renderHook<
           ReturnType<typeof useCodingTaskSession>,
@@ -1315,7 +1408,7 @@ describe("leaving the shown task for another existing one", () => {
       );
       const workspace = activeWorkspace();
       const onDraftReset = vi.fn<() => void>();
-      const onDraftHeld = vi.fn<(taskId: string) => void>();
+      const onDraftHeld = vi.fn<(taskId: string | undefined) => void>();
       const hook = renderHook(
         ({ selection, root }: { readonly selection: string | undefined; readonly root: string }) =>
           useCodingTaskSession({
@@ -2208,6 +2301,30 @@ describe("completed tasks and the current task (#4491 audit)", () => {
     rerender({ ...first, snapshot: { ...snapshot("chat-three"), runId: "run-three" } });
     await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
     expect(result.current.conversationId).toBe("chat-one");
+  });
+
+  it("leaves the old task's draft when the remembered task was completed meanwhile", async () => {
+    let done = false;
+    read.mockImplementation((id: string) =>
+      Promise.resolve(id === "chat-two" ? other : done ? completed : detail),
+    );
+    const onDraftReset = vi.fn();
+    const { first, second } = switching();
+    const { result, rerender } = renderHook(
+      (props: typeof first) =>
+        useCodingTaskSession({ ...props, active: false, selection: undefined, onDraftReset }),
+      { initialProps: first },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    rerender(second);
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-two"));
+    done = true;
+    onDraftReset.mockClear();
+    rerender({ ...first, snapshot: second.snapshot });
+    await waitFor(() => expect(readsOf("chat-one")).toBe(2));
+    await waitFor(() => expect(result.current.draftHeld).toBe(false));
+    expect(result.current.detail).toBeNull();
+    expect(onDraftReset).toHaveBeenCalledOnce();
   });
 
   it("raises no error for a remembered task that is gone, on every switch back", async () => {

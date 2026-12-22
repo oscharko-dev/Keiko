@@ -3,6 +3,7 @@ import { recoveryBlocksNewTask } from "./codingWorkbenchRecovery";
 import {
   useCallback,
   useEffect,
+  useReducer,
   useRef,
   useState,
   type Dispatch,
@@ -98,7 +99,10 @@ interface SessionInput {
   readonly selection: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly waitingForDraft?: boolean | undefined;
-  readonly onDraftHeld?: ((taskId: string) => void) | undefined;
+  /** The composer holds neither text nor files and its saved draft is read: nothing to hold. */
+  readonly draftEmpty?: boolean | undefined;
+  /** Names the task a carried draft belongs to; undefined once it belongs to no task any more. */
+  readonly onDraftHeld?: ((taskId: string | undefined) => void) | undefined;
   readonly onSelectionHandled?: (() => void) | undefined;
   readonly onDraftReset?: (() => void) | undefined;
   /** The workspace a pending fork continues in, while it is the active one. */
@@ -136,7 +140,13 @@ type LoadTask = (
   activate: boolean,
   followed?: "initial" | "refresh",
   onAccepted?: () => void,
-) => Promise<void>;
+) => Promise<TaskReadOutcome>;
+
+/**
+ * How a task read ended. `refused`: the task was read but is not shown, such as a completed one that
+ * was only remembered. `superseded`: a later read or another scope took its place.
+ */
+type TaskReadOutcome = "accepted" | "refused" | "failed" | "superseded";
 
 /** A background read of the followed run's task. */
 interface QueuedRefresh {
@@ -179,9 +189,9 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const { detail, load } = controller;
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
-  useRemovedRepository(latest, controller, ignoredRun, scopeTasks);
   const slotTask = useRef<string | undefined>(undefined);
   const taskSwitch = useTaskSwitch(latest, controller, slotTask);
+  useRemovedRepository(latest, controller, ignoredRun, scopeTasks, taskSwitch.releaseDraftOf);
   const { switchTo, syncScope } = taskSwitch;
   const newTask = useNewTask(
     latest,
@@ -597,7 +607,7 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
         setError(false);
       }
       try {
-        await readTask(id, activate, operation, {
+        const accepted = await readTask(id, activate, operation, {
           latest,
           scopeRevision,
           setDetail,
@@ -606,9 +616,12 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
           followed,
           openedCompleted: isCompletedTask(shown.current, id),
         });
+        if (accepted) return "accepted";
+        return seq === sequence.current ? "refused" : "superseded";
       } catch (cause) {
-        if (seq === sequence.current)
-          reportLoadFailure(cause, operation, scopeRevision.current.scope, background, setError);
+        if (seq !== sequence.current) return "superseded";
+        reportLoadFailure(cause, operation, scopeRevision.current.scope, background, setError);
+        return operation.scope.id === scopeRevision.current.scope.id ? "failed" : "superseded";
       } finally {
         if (seq === sequence.current) {
           setPending(false);
@@ -641,11 +654,12 @@ async function readTask(
   activate: boolean,
   operation: HistoryLoad,
   context: TaskReadContext,
-): Promise<void> {
+): Promise<boolean> {
   const result = await fetchCodingTask(id, operation.correlationId);
   const accepted = await acceptTaskRead(result, activate, operation, context);
   if (accepted && context.followed !== undefined)
     window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
+  return accepted;
 }
 
 /** Shows a read task when it is still the current read of the current scope; says whether it did. */
@@ -870,6 +884,7 @@ interface RemovedRepositoryRefs {
   readonly ignoredRun: { current: string | undefined };
   readonly scopeTasks: ScopeTasks;
   readonly controller: TaskLoader;
+  readonly releaseDraftOf: TaskSwitch["releaseDraftOf"];
 }
 
 /**
@@ -895,6 +910,7 @@ function forgetRemovedRepository(removed: string, refs: RemovedRepositoryRefs): 
   const snapshot = latest.current.snapshot;
   if (snapshot?.conversationId !== undefined && gone.has(snapshot.conversationId))
     ignoredRun.current = snapshot.runId;
+  refs.releaseDraftOf(gone);
   if (shownGone || readGone) retireTaskRead(controller, shownGone);
 }
 
@@ -927,11 +943,13 @@ function useRemovedRepository(
   controller: TaskLoader,
   ignoredRun: { current: string | undefined },
   scopeTasks: ScopeTasks,
+  releaseDraftOf: TaskSwitch["releaseDraftOf"],
 ): void {
   const shown = useRef(controller.detail);
   shown.current = controller.detail;
-  const refs = useRef<RemovedRepositoryRefs>({ latest, shown, ignoredRun, scopeTasks, controller });
-  refs.current = { latest, shown, ignoredRun, scopeTasks, controller };
+  const current = { latest, shown, ignoredRun, scopeTasks, controller, releaseDraftOf };
+  const refs = useRef<RemovedRepositoryRefs>(current);
+  refs.current = current;
   useEffect(() => {
     const apply = (event: Event): void => {
       const removed = removedRepositoryOf(event);
@@ -1038,6 +1056,8 @@ interface TaskSwitch {
    */
   readonly syncScope: () => void;
   readonly forgetDraftOwner: () => void;
+  /** Keeps a carried draft for the next message when the task it belonged to no longer exists. */
+  readonly releaseDraftOf: (tasks: ReadonlySet<string | undefined>) => void;
   readonly draftHeld: boolean;
 }
 
@@ -1049,6 +1069,29 @@ function draftOffScreen(
 ): boolean {
   if (owner === undefined) return false;
   return detail?.task.id !== owner || !taskScopeMatches(detail, input, false);
+}
+
+/**
+ * Ends the claim of a task on the draft once there is nothing to hold (an empty composer whose read
+ * settled), or once that task is on display again, however it was read: the draft is its own then,
+ * and leaving it later is a new departure.
+ */
+function useSettledDraftOwner(
+  draftOwner: { readonly current: string | undefined },
+  forget: () => void,
+  controller: TaskLoader,
+  offScreen: boolean,
+  empty: boolean,
+): boolean {
+  const { detail, pending } = controller;
+  const nothingHeld = offScreen && empty && !pending;
+  useEffect(() => {
+    if (nothingHeld) forget();
+  }, [forget, nothingHeld]);
+  useEffect(() => {
+    if (detail !== null && detail.task.id === draftOwner.current) forget();
+  }, [draftOwner, forget, detail]);
+  return offScreen && !nothingHeld;
 }
 
 /** Clear a carried draft only after a different task was read and its workspace accepted. */
@@ -1065,8 +1108,11 @@ function useTaskSwitch(
   shown.current = controller.detail;
   // Once another task, or none, is on screen, a later display of the left task is a new one.
   if (left.current !== shown.current) left.current = null;
+  const [, showOwnerChange] = useReducer((changes: number) => changes + 1, 0);
   const forgetDraftOwner = useCallback((): void => {
+    if (draftOwner.current === undefined) return;
     draftOwner.current = undefined;
+    showOwnerChange();
   }, []);
   const leave = useCallback(
     (task: CodingHistoryDetail): void => {
@@ -1079,7 +1125,7 @@ function useTaskSwitch(
   );
   const { load } = controller;
   const switchTo = useCallback<LoadTask>(
-    (id, activate, followed) => {
+    async (id, activate, followed) => {
       const current = latest.current;
       // A task already left behind took its draft with it; what was typed since is not its own.
       const displayed = shown.current === left.current ? null : shown.current;
@@ -1088,13 +1134,29 @@ function useTaskSwitch(
         draftOwner.current = owner;
         current.onDraftHeld?.(owner);
       }
-      return load(id, activate, followed, () => {
+      const accept = (): void => {
         const owner = draftOwner.current;
         if (owner !== undefined && id !== owner) reportTaskLeft(latest.current);
         forgetDraftOwner();
-      });
+      };
+      const outcome = await load(id, activate, followed, accept);
+      // A remembered task that was completed meanwhile leaves the scope without a task, like a scope
+      // that remembers none: the old task's draft goes with it. After a read that failed the draft
+      // stays held, and the session bar says how to go on.
+      if (followed === "refresh" && outcome === "refused" && draftOwner.current !== undefined)
+        accept();
+      return outcome;
     },
     [forgetDraftOwner, latest, load, slotTask],
+  );
+  const releaseDraftOf = useCallback(
+    (tasks: ReadonlySet<string | undefined>): void => {
+      const owner = draftOwner.current ?? latest.current.heldDraftTaskId;
+      if (owner === undefined || !tasks.has(owner)) return;
+      forgetDraftOwner();
+      latest.current.onDraftHeld?.(undefined);
+    },
+    [forgetDraftOwner, latest],
   );
   const syncScope = useCallback((): void => {
     if (draftOwner.current !== undefined || latest.current.waitingForDraft === true) return;
@@ -1102,8 +1164,14 @@ function useTaskSwitch(
     if (!taskScopeMatches(shown.current, latest.current, false)) leave(shown.current);
     else if (shown.current === left.current) left.current = null;
   }, [latest, leave]);
-  const draftHeld = draftOffScreen(draftOwner.current, controller.detail, latest.current);
-  return { switchTo, syncScope, forgetDraftOwner, draftHeld };
+  const draftHeld = useSettledDraftOwner(
+    draftOwner,
+    forgetDraftOwner,
+    controller,
+    draftOffScreen(draftOwner.current, controller.detail, latest.current),
+    latest.current.draftEmpty === true,
+  );
+  return { switchTo, syncScope, forgetDraftOwner, releaseDraftOf, draftHeld };
 }
 
 // What leaving the displayed task records: a discarded draft and a recovery left behind.

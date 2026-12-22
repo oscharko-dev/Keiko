@@ -5,6 +5,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -44,6 +45,22 @@ function nextIndex(key: string, current: number, count: number): number | undefi
   if (key === "Home") return 0;
   if (key === "End") return count - 1;
   return undefined;
+}
+
+/**
+ * The list hangs from the trigger's end. A header that wraps on a narrow window can leave the trigger
+ * near the start edge, where the list would reach past the window and lie under the left rail: it
+ * then hangs from the trigger's start instead.
+ */
+function useListSide(menu: RefObject<HTMLDivElement | null>): "start" | "end" {
+  const [side, setSide] = useState<"start" | "end">("end");
+  useLayoutEffect(() => {
+    const list = menu.current;
+    if (list === null) return;
+    const frame = list.closest(".window")?.getBoundingClientRect().left ?? 0;
+    if (list.getBoundingClientRect().left < frame) setSide("start");
+  }, [menu]);
+  return side;
 }
 
 function useOutsideClose(
@@ -148,11 +165,13 @@ function MenuList({
   readonly close: () => void;
   readonly trigger: RefObject<HTMLButtonElement | null>;
 }): ReactNode {
+  const side = useListSide(menu);
   return (
     <div
       ref={menu}
       id={id}
       role="menu"
+      data-side={side}
       aria-label={label}
       tabIndex={-1}
       className={styles.cmpActionsMenuList}

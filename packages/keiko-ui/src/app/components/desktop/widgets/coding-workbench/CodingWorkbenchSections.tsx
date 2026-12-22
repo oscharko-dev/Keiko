@@ -213,6 +213,11 @@ interface TaskStartSectionProps {
   readonly runState: CodingWorkbenchRuntimeStateName | undefined;
   readonly mutationPending: boolean;
   /**
+   * The text and files belong to another task than the one shown: they are neither edited nor sent
+   * here, while the shown run's own controls (Pause, Resume, Stop) keep working.
+   */
+  readonly draftHeld?: boolean | undefined;
+  /**
    * True only while a Stop is itself pending. Any other pending mutation leaves Stop enabled: Stop
    * ends that mutation's client wait instead of queueing behind it (#4109).
    */
@@ -310,6 +315,7 @@ function submitBlockedReason(
   draftCommand: DraftCommand = ORDINARY_DRAFT,
 ): string | null {
   if (input.mutationPending) return t("codingWorkbench.composer.blocked.busy");
+  if (input.draftHeld === true) return t("codingWorkbench.history.draftHeld");
   if (input.runState === "running") {
     // Send now and Queue need a message; a plain submit while running still means "pause".
     return mode !== undefined && input.taskIntent.trim().length === 0
@@ -803,6 +809,7 @@ function useTaskComposerController(
   const attachmentsPresent = attachments.preparing || attachments.attachments.length > 0;
   useEffect(() => {
     reportAttachments?.(attachmentsPresent);
+    return (): void => reportAttachments?.(false);
   }, [reportAttachments, attachmentsPresent]);
   const lists: ComposerLists = { picker, menu, mentions, attachments };
   const { submit, submitBlocked, submitFeedback } = useComposerSubmit(input, t, textareaRef, lists);
@@ -822,7 +829,8 @@ function useTaskComposerController(
     menu,
     skillMenu: mentions.skillMenu,
     deliveryEnabled,
-    deliveryBlocked: input.mutationPending || taskIntent.trim().length === 0,
+    deliveryBlocked:
+      input.mutationPending || input.draftHeld === true || taskIntent.trim().length === 0,
     onKeyDown,
     attachments,
     model,
@@ -877,7 +885,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
         )}
         textareaRef={controller.textareaRef}
         maxLength={CODING_WORKBENCH_TASK_INTENT_MAX_CHARS}
-        readOnly={input.mutationPending}
+        readOnly={input.mutationPending || input.draftHeld === true}
         ariaControls={
           controller.picker.controls ?? controller.menu.controls ?? controller.skillMenu.controls
         }
