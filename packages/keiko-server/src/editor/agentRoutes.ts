@@ -2196,8 +2196,7 @@ function attributedCommitFailure(
   // The message also enters diagnostics. Only the private cause may carry the relative path.
   return [
     reason,
-    state +
-      " The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+    state + " The file is open in another program. Close it there before retrying.",
     error.path,
   ];
 }

@@ -1601,10 +1601,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Wartet auf deine Entscheidung",
   "codingWorkbench.runStatus.readiness": "Bereitschaftsdetails",
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
-  "codingWorkbench.runStatus.windowsProcessTracking":
-    "Der Windows-Prozesswächter ist nicht verfügbar. Ohne ihn gelten für Läufe oder Prüfungen die Datei- und Netzwerkrechte deines Kontos. Keiko erfasst Prozesse, soweit Windows es erlaubt. Falls Windows den Start blockiert, kann deine IT prüfen, ob sie Keikos geprüfte Kopie von keiko-runtime-supervisor.exe freigibt.",
-  "codingWorkbench.runStatus.processGuardUnavailable":
-    "Die macOS-Sandbox grenzt diesen Lauf ein. Keiko kann das Ende der Prozesse nicht unabhängig bestätigen. Du musst nichts tun.",
+  "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
+  "codingWorkbench.protection.windows.body":
+    "Keikos Hilfsprogramm für die Sandbox ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Falls deine Organisation das Programm blockiert, kann deine IT es freigeben.",
+  "codingWorkbench.protection.macos.title": "Die macOS-Sandbox grenzt diesen Lauf ein",
+  "codingWorkbench.protection.macos.body":
+    "Keiko kann nicht unabhängig bestätigen, wann die Prozesse des Laufs enden. Du musst nichts tun.",
+  "codingWorkbench.protection.link": "So schützt Keiko Läufe",
+  "codingWorkbench.protection.newTab": "(öffnet einen neuen Tab)",
+  "codingWorkbench.protection.close": "Hinweis schließen",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "Das Modell hat geantwortet, ohne Werkzeuge zu nutzen. Es wurden keine Dateien geändert und keine Befehle ausgeführt.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":
@@ -1868,9 +1873,17 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "Die letzte Prüfung hat die Änderung abgelehnt. Prüfe die aktuellen Dateien.",
   "codingWorkbench.activity.editOpenFile":
-    "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+    "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
+  "codingWorkbench.activity.leftover.edit": "Keiko hat keine Datei geändert.",
+  "codingWorkbench.activity.leftover.read": "Keiko hat die Datei nicht gelesen.",
+  "codingWorkbench.activity.leftover.inFolder":
+    "Eine frühere Änderung hat die temporäre Datei {name} im Ordner {folder} hinterlassen, und Keiko kann sie noch nicht entfernen.",
+  "codingWorkbench.activity.leftover.inProject":
+    "Eine frühere Änderung hat die temporäre Datei {name} in diesem Projekt hinterlassen, und Keiko kann sie noch nicht entfernen.",
+  "codingWorkbench.activity.leftover.next":
+    "Schließe andere Programme, die ihren Ordner verwenden, und bitte Keiko dann um einen neuen Versuch. Kommt die Meldung wieder, speichere eine Kopie der temporären Datei an einem anderen Ort und lösche dann die temporäre Datei.",
   "codingWorkbench.activity.editOpenFileRestored":
-    "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+    "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
     "Keiko hat keine Datei geändert. Prüfe den Ordnerzugriff und ob eine andere App eine Datei sperrt.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":

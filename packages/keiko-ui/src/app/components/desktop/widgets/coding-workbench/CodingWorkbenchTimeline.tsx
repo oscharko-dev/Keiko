@@ -98,6 +98,7 @@ import {
   opensWithFailure,
   ToolDuration,
   ToolFailureExplanation,
+  leftoverFile,
   ToolFailureLabel,
   ToolTextDetail,
   toolFailureOrigin,
@@ -2976,7 +2977,7 @@ function ToolPresentationDetails({
       {facts.memoryRecallCount === undefined ? null : (
         <MemoryRecallCount count={facts.memoryRecallCount} />
       )}
-      {facts.affectedRelativePath === undefined ? null : (
+      {facts.affectedRelativePath === undefined || leftoverFile(tool) !== undefined ? null : (
         <p>{t("codingWorkbench.activity.affectedFile", { path: facts.affectedRelativePath })}</p>
       )}
     </div>

@@ -1549,10 +1549,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Waiting for your decision",
   "codingWorkbench.runStatus.readiness": "Readiness details",
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
-  "codingWorkbench.runStatus.windowsProcessTracking":
-    "The Windows process supervisor is unavailable. Runs or checks without it use your account’s file permissions and network access. Keiko tracks processes when Windows allows it. If Windows blocks the supervisor, your IT team can review whether to allow Keiko’s verified copy of keiko-runtime-supervisor.exe.",
-  "codingWorkbench.runStatus.processGuardUnavailable":
-    "The macOS sandbox confines this run. Keiko cannot independently verify when its processes stop. No action is needed.",
+  "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
+  "codingWorkbench.protection.windows.body":
+    "Keiko’s sandbox helper isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. If your organization blocks the helper, your IT team can allow it.",
+  "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
+  "codingWorkbench.protection.macos.body":
+    "Keiko can’t independently confirm when the run’s processes end. You don’t need to do anything.",
+  "codingWorkbench.protection.link": "How Keiko protects runs",
+  "codingWorkbench.protection.newTab": "(opens in a new tab)",
+  "codingWorkbench.protection.close": "Close notice",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "The model answered without using any tools. No files were changed and no commands were run.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":
@@ -1811,9 +1816,17 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "The final check rejected the edit. Review the current files.",
   "codingWorkbench.activity.editOpenFile":
-    "Keiko changed no files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+    "Keiko changed no files. The file is open in another program. Close it there before retrying.",
+  "codingWorkbench.activity.leftover.edit": "Keiko changed no files.",
+  "codingWorkbench.activity.leftover.read": "Keiko didn’t read the file.",
+  "codingWorkbench.activity.leftover.inFolder":
+    "An earlier edit left the temporary file {name} in the folder {folder}, and Keiko can’t remove it yet.",
+  "codingWorkbench.activity.leftover.inProject":
+    "An earlier edit left the temporary file {name} in this project, and Keiko can’t remove it yet.",
+  "codingWorkbench.activity.leftover.next":
+    "Close other programs that use its folder, then ask Keiko to try again. If this comes back, save a copy of the temporary file elsewhere, then delete the temporary file.",
   "codingWorkbench.activity.editOpenFileRestored":
-    "Keiko restored the files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+    "Keiko restored the files. The file is open in another program. Close it there before retrying.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
     "Keiko changed no files. Check folder access and whether another app has a file open.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":

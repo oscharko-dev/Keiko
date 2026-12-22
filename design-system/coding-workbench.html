@@ -293,21 +293,13 @@
           <b>Run finished</b>. Starting the next run clears the previous results.
         </p>
         <p>
-          When the macOS process guard is unavailable, the run status shows a quiet information icon
-          and the notice
-          <b>
-            The macOS sandbox confines this run. Keiko cannot independently verify when its
-            processes stop. No action is needed.
-          </b>
-          When Windows uses process tracking, the same icon shows
-          <b>
-            The Windows process supervisor is unavailable. Runs or checks without it use your
-            account’s file permissions and network access. Keiko tracks processes when Windows
-            allows it. If Windows blocks the supervisor, your IT team can review whether to allow
-            Keiko’s verified copy of keiko-runtime-supervisor.exe.
-          </b>
-          The notice follows the displayed run and waits while a new Start is pending. The run
-          retains its own progress and Stop control.
+          A run without its process guard shows a <a href="messages.html#notices">notice</a> that a
+          person can close: <b>This run works without the Windows sandbox</b> on Windows,
+          <b>The macOS sandbox confines this run</b> on macOS. It appears in the run status, belongs
+          to the displayed run and waits while a new Start is pending. Closing it closes it in every
+          window, task and tab until Keiko is started again. <b>Readiness details</b> keep its words
+          and its link, and take the focus when the notice closes. The run retains its own progress
+          and Stop control.
         </p>
         <p>
           When the runtime offers Build alone, the information panel names the agent and explains
@@ -490,6 +482,33 @@
           A lost connection or an expired wait can leave the result unknown. Ask the person to check
           the files before continuing. Distinguish this from a change that never started or a write
           that Keiko restored. Only ask for a decision on an actual pending review.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          An earlier edit can leave a temporary file that Keiko may not remove yet. The read or edit
+          it holds up keeps the amber “Blocked by Keiko” label, because the person can act now. The
+          row names the temporary file, its folder and what to do, and never claims that another
+          program has the file open. Such a file is a second name of the person’s own file, so
+          moving it changes nothing:
+        </p>
+        <ul style="color: var(--fg-muted); max-width: 66ch">
+          <li lang="en">
+            “Keiko changed no files. An earlier edit left the temporary file {name} in the folder
+            {folder}, and Keiko can’t remove it yet. Close other programs that use its folder, then
+            ask Keiko to try again. If this comes back, save a copy of the temporary file elsewhere,
+            then delete the temporary file.”
+          </li>
+          <li lang="de">
+            „Keiko hat keine Datei geändert. Eine frühere Änderung hat die temporäre Datei {name} im
+            Ordner {folder} hinterlassen, und Keiko kann sie noch nicht entfernen. Schließe andere
+            Programme, die ihren Ordner verwenden, und bitte Keiko dann um einen neuen Versuch.
+            Kommt die Meldung wieder, speichere eine Kopie der temporären Datei an einem anderen Ort
+            und lösche dann die temporäre Datei.“
+          </li>
+        </ul>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          A blocked read starts with “Keiko didn’t read the file.” / „Keiko hat die Datei nicht
+          gelesen.“ At the top level, or where the page cannot show the folder, the place is “this
+          project” / „in diesem Projekt“.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch">
           When a run ends, each window that still showed its approval, file change or build-file

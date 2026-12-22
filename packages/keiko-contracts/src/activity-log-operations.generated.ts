@@ -52686,6 +52686,38 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "runtime.process-guard.notice-closed",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "protection-notice.close",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      outcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["closed", "already-closed"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["runtime-confinement-unavailable", "runtime-process-guard-unavailable"],
+    proofIds: ["runtime.process-guard.notice-closed.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "runtime.process-guard.seatbelt-fallback",
     category: "process",
     owner: "keiko-server",

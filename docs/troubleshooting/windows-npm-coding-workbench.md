@@ -6,7 +6,7 @@ Tracks [#3665](https://github.com/oscharko-dev/Keiko/issues/3665) and the earlie
 ## Symptom
 
 A Windows checkout cannot be selected, Start is unavailable, or the Workbench reports
-that Windows process tracking is limited.
+that a run works without the Windows sandbox.
 
 ## Root cause
 
@@ -74,7 +74,8 @@ not appear as error messages in the Workbench.
 Choose a regular project checkout. If the Workbench reports a missing or damaged runtime,
 restore the approved package using the installation method for that machine. In a managed
 installation, contact the team that supplies the package. Keep application control enabled.
-The process tracking notice alone needs no action.
+The notice about the missing Windows sandbox alone needs no action. A person can close it until
+Keiko is started again.
 
 Open the interrupted run in Coding History and check the saved work. While the workspace
 cannot switch, the saved conversation remains available read-only.

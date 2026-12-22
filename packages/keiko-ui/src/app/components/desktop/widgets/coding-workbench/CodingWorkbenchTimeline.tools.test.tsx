@@ -164,8 +164,8 @@ it.each(["en", "de"] as const)(
           failureOrigin: "tool-error",
           affectedRelativePath: "src/one.ts",
         },
-        "Keiko changed no files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
-        "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+        "Keiko changed no files. The file is open in another program. Close it there before retrying.",
+        "Keiko hat keine Datei geändert. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
       ],
       [
         {
@@ -173,8 +173,8 @@ it.each(["en", "de"] as const)(
           failureOrigin: "tool-error",
           affectedRelativePath: "src/two.ts",
         },
-        "Keiko restored the files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
-        "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch. Falls Keiko eine ausstehende Bereinigung meldet, lass zuerst den Ordner prüfen.",
+        "Keiko restored the files. The file is open in another program. Close it there before retrying.",
+        "Keiko hat die Dateien wiederhergestellt. Die Datei ist in einem anderen Programm geöffnet. Schließe sie dort vor einem neuen Versuch.",
       ],
       [
         { refusalReason: "EDIT_LEASE_ROLLED_BACK", failureOrigin: "keiko-refused" },
@@ -214,6 +214,53 @@ it.each(["en", "de"] as const)(
       if ("affectedRelativePath" in facts)
         expect(entry).toHaveTextContent(facts.affectedRelativePath);
     });
+  },
+);
+
+// Nothing holds the file here: Keiko refused the step because an earlier edit left a temporary file.
+it.each(["en", "de"] as const)(
+  "names a leftover file, its folder and the next step in %s",
+  async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const name = ".keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp";
+    const failed = (
+      tool: string,
+      presentation: NonNullable<CodingSafeActivityTool["presentation"]>,
+    ): CodingSafeActivityTool => ({
+      callId: tool,
+      tool,
+      state: "failed",
+      occurredAt: AT,
+      presentation: { ...presentation, failureOrigin: "keiko-refused" },
+    });
+    const container = renderTools([
+      failed("keiko_changeset_edit", {
+        refusalReason: "EDIT_WRITE_NOT_APPLIED",
+        affectedRelativePath: `src/deep/${name}`,
+      }),
+      failed("keiko_workspace_read", { affectedRelativePath: name }),
+    ]);
+    const words =
+      locale === "en"
+        ? {
+            edit: `Keiko changed no files. An earlier edit left the temporary file ${name} in the folder src/deep,`,
+            read: `Keiko didn’t read the file. An earlier edit left the temporary file ${name} in this project,`,
+            next: "save a copy of the temporary file elsewhere, then delete the temporary file",
+            wrong: /open in another program|did not allow|Affected file/u,
+          }
+        : {
+            edit: `Keiko hat keine Datei geändert. Eine frühere Änderung hat die temporäre Datei ${name} im Ordner src/deep hinterlassen,`,
+            read: `Keiko hat die Datei nicht gelesen. Eine frühere Änderung hat die temporäre Datei ${name} in diesem Projekt hinterlassen,`,
+            next: "speichere eine Kopie der temporären Datei an einem anderen Ort und lösche dann die temporäre Datei",
+            wrong: /anderen Programm geöffnet|nicht zugelassen|Betroffene Datei/u,
+          };
+    for (const [index, lead] of [words.edit, words.read].entries()) {
+      const entry = row(container, index);
+      expect(entry).toHaveTextContent(lead);
+      expect(entry).toHaveTextContent(words.next);
+      expect(entry).not.toHaveTextContent(words.wrong);
+    }
   },
 );
 

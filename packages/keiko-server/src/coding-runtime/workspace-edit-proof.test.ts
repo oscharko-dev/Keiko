@@ -886,7 +886,7 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
         reasonCode: "workspace-read-cleanup-pending",
       });
       expect(codingToolReadCleanupPresentation(refused)).toMatchObject({
-        affectedRelativePath: pending,
+        affectedRelativePath: `src/${pending}`,
         failureOrigin: "keiko-refused",
       });
       expect(JSON.stringify(refused)).not.toContain(pending);
@@ -1004,6 +1004,36 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
       expect(read(f.root, to)).toBe("created\n");
     } finally {
       platform.mockRestore();
+    }
+  });
+
+  // The Workbench gives the person exactly this step when the refusal comes back. A move would keep
+  // both names on the same file, so the read would stay refused.
+  it("reads the file again once the person saved a copy of the leftover and deleted it", async () => {
+    const f = await setup("folder", "governed-assist", undefined, RUN, undefined, true);
+    const dir = join(f.root, "src");
+    const pending = fs.readdirSync(dir).find((name) => name.startsWith(".keiko-remove."));
+    if (pending === undefined) throw new Error("Missing the recorded second name");
+    const unlink = fs.unlinkSync;
+    const held = vi.spyOn(fs, "unlinkSync").mockImplementation((path) => {
+      if (path === join(dir, pending))
+        throw Object.assign(new Error("cannot be removed"), { code: "EBUSY" });
+      unlink(path);
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(await f.readFile("src/a.ts")).toMatchObject({ status: "failed" });
+      const copy = join(f.root, "kept-by-the-person.txt");
+      fs.copyFileSync(join(dir, pending), copy);
+      unlink(join(dir, pending));
+      expect(await f.readFile("src/a.ts")).toMatchObject({
+        status: "completed",
+        read: { text: "latest\ntwo\n" },
+      });
+      expect(readFileSync(copy, "utf8")).toBe("latest\ntwo\n");
+    } finally {
+      held.mockRestore();
+      syncBuiltinESMExports();
     }
   });
 

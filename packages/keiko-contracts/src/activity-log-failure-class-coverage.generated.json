@@ -54886,6 +54886,7 @@
           "editor.verification.windows-step-supervisor",
           "editor.verification.windows-step-toolchain-roots",
           "runtime.confinement.unavailable",
+          "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap"
         ],
@@ -54919,6 +54920,10 @@
           "mode": "correlation"
         },
         {
+          "op": "runtime.process-guard.notice-closed",
+          "mode": "correlation"
+        },
+        {
           "op": "runtime.process-guard.unavailable",
           "mode": "correlation"
         },
@@ -54935,6 +54940,7 @@
         "editor.verification.windows-step-supervisor",
         "editor.verification.windows-step-toolchain-roots",
         "runtime.confinement.unavailable",
+        "runtime.process-guard.notice-closed",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap"
       ],
@@ -55198,6 +55204,30 @@
           "missingObligations": []
         },
         {
+          "op": "runtime.process-guard.notice-closed",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.process-guard.notice-closed.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "runtime.process-guard.unavailable",
           "owner": "keiko-server",
           "category": "process",
@@ -55348,21 +55378,52 @@
       "lifecycleTransitions": ["state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["runtime.process-guard.seatbelt-fallback"],
+        "state": ["runtime.process-guard.notice-closed", "runtime.process-guard.seatbelt-fallback"],
         "end": [],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
         {
+          "op": "runtime.process-guard.notice-closed",
+          "mode": "correlation"
+        },
+        {
           "op": "runtime.process-guard.seatbelt-fallback",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["runtime.process-guard.seatbelt-fallback"],
+      "resourceSignals": [
+        "runtime.process-guard.notice-closed",
+        "runtime.process-guard.seatbelt-fallback"
+      ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "runtime.process-guard.notice-closed",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.process-guard.notice-closed.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "runtime.process-guard.seatbelt-fallback",
           "owner": "keiko-server",

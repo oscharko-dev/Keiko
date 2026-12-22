@@ -143,6 +143,37 @@ export function ToolFailureExplanation({
   );
 }
 
+/**
+ * The temporary file of an earlier edit that holds this read or edit up. The server names it only when
+ * Keiko itself refused the step; a file another program has open is the tool's error instead.
+ */
+export function leftoverFile(tool: CodingSafeActivityTool): string | undefined {
+  const facts = tool.presentation;
+  if (facts?.failureOrigin !== "keiko-refused") return undefined;
+  const heldUp =
+    facts.refusalReason === undefined || facts.refusalReason === "EDIT_WRITE_NOT_APPLIED";
+  return heldUp ? facts.affectedRelativePath : undefined;
+}
+
+function leftoverLead(
+  tool: CodingSafeActivityTool,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  const path = leftoverFile(tool);
+  if (path === undefined) return undefined;
+  // A bare name is a file at the top level, or one whose folder the server does not show.
+  const cut = path.lastIndexOf("/");
+  const name = path.slice(cut + 1);
+  const step = tool.presentation?.refusalReason === undefined ? "read" : "edit";
+  return [
+    t(`codingWorkbench.activity.leftover.${step}`),
+    cut === -1
+      ? t("codingWorkbench.activity.leftover.inProject", { name })
+      : t("codingWorkbench.activity.leftover.inFolder", { name, folder: path.slice(0, cut) }),
+    t("codingWorkbench.activity.leftover.next"),
+  ].join(" ");
+}
+
 // Use the most specific closed fact first, including the read that an edit depended on.
 function editFailureLead(
   facts: NonNullable<CodingSafeActivityTool["presentation"]>,
@@ -153,7 +184,7 @@ function editFailureLead(
     return t(`codingWorkbench.activity.editRead.${facts.editReadReason}`);
   if (facts.editPrepareCause !== undefined)
     return t(`codingWorkbench.activity.editPrepare.${facts.editPrepareCause}`);
-  // A write carries a path only for a confirmed sharing refusal.
+  // `leftoverLead` answered for a leftover already, so a path here is a file another program holds.
   if (facts.affectedRelativePath !== undefined) {
     if (facts.refusalReason === "EDIT_WRITE_NOT_APPLIED")
       return t("codingWorkbench.activity.editOpenFile");
@@ -170,6 +201,8 @@ function failureLead(
   origin: CodingSafeActivityToolFailureOrigin,
   t: CodingWorkbenchTranslate,
 ): string {
+  const leftover = leftoverLead(tool, t);
+  if (leftover !== undefined) return leftover;
   const edit = tool.presentation === undefined ? undefined : editFailureLead(tool.presentation, t);
   if (edit !== undefined) return edit;
   if (origin === "keiko-refused" && tool.presentation?.refusalCause !== undefined) {
