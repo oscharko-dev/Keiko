@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
   type CodingWorkbenchRuntimeSnapshot,
@@ -152,8 +153,97 @@ describe("Workbench turn summary", () => {
       current,
     );
     expect(checks).toMatchObject([
-      { verifierId: "typecheck", unchecked: 1, failed: 0 },
+      { verifierId: "typecheck", unchecked: 1, failed: 0, reason: "isolation-unavailable" },
       { key: "tool-refused", reason: "waiting-for-trust", unchecked: 1 },
     ]);
+  });
+
+  // Review of #4923: every attempt was listed, so a check that failed and then passed still showed
+  // the failure at the end of the turn.
+  it("shows where each check ended, not its earlier attempts", () => {
+    const { checks } = turnFacts(
+      { ...baseSnapshot, state: "succeeded" },
+      [verification(latestAt, 2, false), verification(endedAt, 3, true)],
+      feed,
+    );
+    expect(checks).toEqual([
+      { key: "check-3", verifierId: "typecheck", passed: 1, failed: 0, unchecked: 0 },
+    ]);
+  });
+
+  it("keeps every targeted test, which may cover other files", () => {
+    const targeted = (at: string, sequence: number): CodingWorkbenchRuntimeSseEvent => {
+      const event = verification(at, sequence, true);
+      if (event.kind !== "runtime-event" || event.verificationSummary === undefined)
+        throw new Error("Expected a verification event.");
+      return {
+        ...event,
+        verificationSummary: { ...event.verificationSummary, verifierId: "targeted-test" },
+      };
+    };
+    const { checks } = turnFacts(baseSnapshot, [targeted(latestAt, 2), targeted(endedAt, 3)], feed);
+    expect(checks.map(({ key }) => key)).toEqual(["check-2", "check-3"]);
+  });
+
+  it("does not present a report without a single step as a pass", () => {
+    const event = verification(endedAt, 2, true);
+    if (event.kind !== "runtime-event" || event.verificationSummary === undefined)
+      throw new Error("Expected a verification event.");
+    const { checks } = turnFacts(
+      baseSnapshot,
+      [{ ...event, verificationSummary: { ...event.verificationSummary, passedCount: 0 } }],
+      feed,
+    );
+    expect(checks).toMatchObject([{ passed: 0, failed: 0, unchecked: 1 }]);
+  });
+
+  it("marks a real failure as one, with its counts", () => {
+    const event = verification(endedAt, 2, false);
+    if (event.kind !== "runtime-event" || event.verificationSummary === undefined)
+      throw new Error("Expected a verification event.");
+    render(
+      <CodingWorkbenchTurnSummary
+        facts={turnFacts(
+          baseSnapshot,
+          [{ ...event, verificationSummary: { ...event.verificationSummary, deniedCount: 0 } }],
+          feed,
+        )}
+        revert={null}
+        onReview={vi.fn()}
+        onPrepareCommit={undefined}
+        onRequestCheck={undefined}
+        actions={null}
+      />,
+    );
+    expect(screen.getByText(/0 passed · 1 failed · 0 not checked/u).closest("li")).toHaveAttribute(
+      "data-tone",
+      "failure",
+    );
+  });
+
+  it("measures only the shown run and its own feed", () => {
+    const foreign = { ...verification(endedAt, 2, true), runId: "run-other" };
+    expect(turnFacts(baseSnapshot, [foreign], feed).checks).toEqual([]);
+    expect(
+      turnFacts(baseSnapshot, [verification(endedAt, 2, true)], { ...feed, runId: "other" }),
+    ).toEqual({ durationMs: null, checks: [] });
+  });
+
+  it("says that an undone turn is undone instead of counting its changes", () => {
+    const summary = (staged: boolean): ReactElement => (
+      <CodingWorkbenchTurnSummary
+        facts={{ durationMs: null, checks: [] }}
+        revert={{ staged, fileCount: 2, additions: 5, deletions: 1 }}
+        onReview={vi.fn()}
+        onPrepareCommit={undefined}
+        onRequestCheck={undefined}
+        actions={null}
+      />
+    );
+    const { rerender } = render(summary(false));
+    expect(screen.getByText("2 changed files · +5 −1")).toBeVisible();
+    rerender(summary(true));
+    expect(screen.queryByText("2 changed files · +5 −1")).toBeNull();
+    expect(screen.getByText("The changes of this turn are undone.")).toBeVisible();
   });
 });

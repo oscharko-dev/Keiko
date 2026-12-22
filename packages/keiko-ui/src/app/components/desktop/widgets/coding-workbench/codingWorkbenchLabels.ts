@@ -871,6 +871,9 @@ function runtimeStartBlocker(
   const blocked = resourceStartBlocker("runtime", state.runtime.status, t);
   if (blocked !== null) return blocked;
   const runtime = state.runtime.value;
+  // Switched off by the operator: nothing is being checked, and waiting does not help.
+  if (runtime?.runtimeUnavailableReason === "runtime-disabled")
+    return t("codingWorkbench.runtime.disabled");
   return runtime?.runtimeAvailable === true && runtime.requestedMode === state.requestedMode
     ? null
     : t("codingWorkbench.composer.blocked.runtime");
@@ -1253,6 +1256,22 @@ export function visibleAlert(...args: Parameters<typeof visibleWorkbenchNotice>)
   return visibleWorkbenchNotice(...args)?.message ?? null;
 }
 
+// The same words as the setup hint: a model that is there but too small is not a missing model.
+function modelSetupStepText(
+  state: CodingWorkbenchRuntimeState,
+  step: NonNullable<ReturnType<typeof modelSetupStep>>,
+  t: CodingWorkbenchTranslate,
+): string {
+  const tooSmall =
+    step === "choose-model" &&
+    state.source.value?.unavailableReason === "model-context-window-insufficient";
+  return t(
+    tooSmall
+      ? "codingWorkbench.source.unavailableReason.model-context-window-insufficient"
+      : `codingWorkbench.setupHint.${step}.body`,
+  );
+}
+
 export function startBlockedReason(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
@@ -1266,7 +1285,7 @@ export function startBlockedReason(
   const alert = visibleAlert(state, t, setupVisible, authorityError, modelReadiness, null, setup);
   if (alert !== null) return alert;
   const step = modelSetupStep(setup);
-  if (step !== null) return t(`codingWorkbench.setupHint.${step}.body`);
+  if (step !== null) return modelSetupStepText(state, step, t);
   if (state.pairing === "unknown") return t("codingWorkbench.composer.blocked.pairing");
   if (state.pairing === "unpaired") return t("codingWorkbench.composer.blocked.unpaired");
   return readinessStartBlocker(state, t);

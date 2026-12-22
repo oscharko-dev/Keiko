@@ -210,11 +210,16 @@ export function ToolTextDetail({
   );
 }
 
+// Only the start of a cut output is there. A log line may open with a bracket too ("[12:00:01]",
+// "[1/3] Building"), so a number or literal counts only where an array would go on after it.
+const STRUCTURED_START =
+  /^(?:\{\s*(?:"|\}|$)|\[\s*(?:["[\]{]|$|(?:-?\d[\d.eE+-]*|true|false|null)\s*(?:,|$|\]\s*$)))/u;
+
 function isStructuredOutput(output: CodingSafeActivityToolOutput | undefined): boolean {
   const start = output?.head.trimStart();
   if (output === undefined || start === undefined || !/^[[{]/u.test(start)) return false;
   if (output.truncated || output.hiddenLineCount > 0) {
-    return /^(?:\{\s*(?:"|\}|$)|\[\s*(?:["[\]{}0-9-]|true\b|false\b|null\b|$))/u.test(start);
+    return STRUCTURED_START.test(start);
   }
   try {
     const value: unknown = JSON.parse(output.tail === "" ? start : `${start}\n${output.tail}`);

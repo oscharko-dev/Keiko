@@ -190,7 +190,6 @@ function useTaskSchedules(
     schedules,
     ...action,
     loading: settledReads === 0,
-    retry: reread,
     failed: listFailed || action.failed,
   };
 }
@@ -229,7 +228,7 @@ function useScheduleAction(
   runActive: boolean,
   { followRun, runReads }: RunFollow,
   reread: () => void,
-): Omit<ScheduleView, "schedules" | "loading" | "retry"> {
+): Omit<ScheduleView, "schedules" | "loading"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
   // `reads` is the count of shown run reads when the change was held: a later one settles it.
   const [heldFor, setHeldFor] = useState<
@@ -269,8 +268,14 @@ function useScheduleAction(
     if (runActive) setHeldFor(undefined);
     else setHeldFor((held) => (held?.hold === "run" && runReads > held.reads ? undefined : held));
   }, [runActive, runReads]);
+  // Reading the list again answers the failed change: it shows what the schedule is now.
+  const retry = useCallback((): void => {
+    setFailedFor(undefined);
+    reread();
+  }, [reread]);
   return {
     act,
+    retry,
     busy,
     failed: taskId !== undefined && failedFor === taskId,
     waiting: taskId !== undefined && heldFor?.taskId === taskId ? heldFor.hold : undefined,

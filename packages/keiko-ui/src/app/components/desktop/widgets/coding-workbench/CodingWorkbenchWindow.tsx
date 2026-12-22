@@ -3091,7 +3091,8 @@ function SettledTurnSummary({
   ...props
 }: ComponentProps<typeof CodingWorkbenchTurnSummary> & { readonly active: boolean }): ReactNode {
   const { facts, revert } = props;
-  const hasSummary = facts.durationMs !== null || facts.checks.length > 0 || revert !== null;
+  const hasSummary =
+    facts.durationMs !== null || facts.checks.length > 0 || (revert?.fileCount ?? 0) > 0;
   return !active && hasSummary ? <CodingWorkbenchTurnSummary {...props} /> : props.actions;
 }
 

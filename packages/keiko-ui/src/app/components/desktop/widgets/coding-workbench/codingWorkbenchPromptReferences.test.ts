@@ -73,6 +73,34 @@ describe("file mentions in the draft", () => {
     expect(draftMentionsPath("", "src/app.ts")).toBe(false);
   });
 
+  // Review of #4923: these spellings silently dropped the picked file from the prompt.
+  it.each([
+    "@src/app.ts:42 fails",
+    'he said "see @src/app.ts"',
+    'he said "see @src/app.ts."',
+    "`cat @src/app.ts`",
+    "„siehe @src/app.ts“",
+    "« @src/app.ts»",
+    "@src/app.ts…",
+  ])("keeps the picked file in %s", (draft) => {
+    expect(draftMentionsPath(draft, "src/app.ts")).toBe(true);
+  });
+
+  it("never reads a shorter name into a longer one", async () => {
+    await checkProperty({
+      name: "a mention ends only where the file name ends",
+      generate: (random) => ({
+        base: `file-${String(random.integer(1, 1000))}`,
+        rest: random.pick([".md", "-old", "/x.ts", ":ro", "_", "7"]),
+        after: random.pick(["", " ", ":12", '"', "`", ").", "…", "?"]),
+      }),
+      property: ({ base, rest, after }) => {
+        expect(draftMentionsPath(`see @${base}${after}`, base)).toBe(true);
+        expect(draftMentionsPath(`see @${base}${rest}${after}`, base)).toBe(false);
+      },
+    });
+  });
+
   it("removes only the named token and tidies the spacing", () => {
     expect(removeFileMention("look at @a.ts and @b.ts", "a.ts")).toBe("look at and @b.ts");
     expect(removeFileMention("@a.ts", "a.ts")).toBe("");

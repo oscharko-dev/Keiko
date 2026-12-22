@@ -79,6 +79,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.review": "Änderungen prüfen",
   "codingWorkbench.turnSummary.files.one": "1 geänderte Datei · +{additions} −{deletions}",
   "codingWorkbench.turnSummary.files": "{count} geänderte Dateien · +{additions} −{deletions}",
+  "codingWorkbench.turnSummary.files.undone":
+    "Die Änderungen dieses Durchgangs sind rückgängig gemacht.",
   "codingWorkbench.turnSummary.prepareCommit": "Commit vorbereiten",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",

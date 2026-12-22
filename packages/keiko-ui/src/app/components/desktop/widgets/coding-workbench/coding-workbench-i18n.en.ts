@@ -74,6 +74,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.review": "Review changes",
   "codingWorkbench.turnSummary.files.one": "1 changed file · +{additions} −{deletions}",
   "codingWorkbench.turnSummary.files": "{count} changed files · +{additions} −{deletions}",
+  "codingWorkbench.turnSummary.files.undone": "The changes of this turn are undone.",
   "codingWorkbench.turnSummary.prepareCommit": "Prepare commit",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Prepare a commit proposal for these changes. Stop for my review before committing.",
@@ -84,7 +85,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.verification.incomplete": "Done, not fully verified",
   "codingWorkbench.verification.notChecked":
     "Not checked: {verifier} – this change is not verified",
-  "codingWorkbench.verification.recheckPrompt": "Run the {verifier} check again for these changes.",
+  "codingWorkbench.verification.recheckPrompt":
+    "Run this check again for these changes: {verifier}.",
   "codingWorkbench.verification.recheckDraft": "Add the check request to the composer",
   "codingWorkbench.verification.recheck": "Check again",
   "codingWorkbench.verification.details": "Details",

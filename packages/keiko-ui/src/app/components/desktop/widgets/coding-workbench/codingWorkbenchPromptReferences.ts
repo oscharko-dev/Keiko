@@ -64,7 +64,10 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 }
 
-const FILE_MENTION_BOUNDARY = /^(?:[\s)\]}]|[.,;:!?]+(?=$|[\s)\]}]))/u;
+// What may follow a mention: a space, a closing bracket or quote, a line number ("@src/app.ts:42"),
+// or punctuation that ends there. "@README" is not named by "@README.md".
+const FILE_MENTION_BOUNDARY =
+  /^(?:[\s)\]}"'`\u00bb\u2019\u201c\u201d]|:\d|[.,;:!?\u2026]+(?=$|[\s)\]}"'`\u00bb\u2019\u201c\u201d]))/u;
 
 function mentionPattern(tokens: readonly string[]): RegExp {
   const choices = tokens

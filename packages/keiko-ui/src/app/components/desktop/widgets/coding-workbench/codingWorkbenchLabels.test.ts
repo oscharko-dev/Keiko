@@ -1395,6 +1395,49 @@ describe("app-session pairing truth (release-audit F-08/RG-12)", () => {
     );
   });
 
+  // Review of #4923: a runtime the operator switched off read as "Keiko is still checking".
+  it("names a runtime the operator switched off as the composer blocker", () => {
+    const initial = createInitialCodingWorkbenchRuntimeState();
+    const state = {
+      ...initial,
+      pairing: "paired",
+      source: {
+        status: "ready",
+        error: null,
+        value: {
+          runtimePreference: initial.runtimePreference,
+          available: true,
+          verification: "verified",
+        },
+      },
+      workspace: { status: "ready", error: null, value: { health: "healthy" } },
+      runtime: {
+        status: "ready",
+        error: null,
+        value: { runtimeAvailable: false, runtimeUnavailableReason: "runtime-disabled" },
+      },
+    } as unknown as CodingWorkbenchRuntimeState;
+    expect(startBlockedReason(state, t, true)).toBe("codingWorkbench.runtime.disabled");
+  });
+
+  it("names a model that is too small instead of a missing one", () => {
+    const initial = createInitialCodingWorkbenchRuntimeState();
+    const state = {
+      ...initial,
+      source: {
+        status: "ready",
+        error: null,
+        value: { available: false, unavailableReason: "model-context-window-insufficient" },
+      },
+    } as unknown as CodingWorkbenchRuntimeState;
+    const setup = { kind: "setup-needed", steps: ["choose-model"] } as Parameters<
+      typeof startBlockedReason
+    >[5];
+    expect(startBlockedReason(state, t, true, null, null, setup)).toBe(
+      "codingWorkbench.source.unavailableReason.model-context-window-insufficient",
+    );
+  });
+
   it("does not render a composer blocker once start is actually available", () => {
     expect(startBlockedReason({ ...unpairedState(), canStart: true }, t, false)).toBeNull();
   });

@@ -68,23 +68,67 @@ function uncheckedTool(tool: CodingSafeActivityTool): TurnVerification | undefin
   };
 }
 
+/** Why a reported check did not run: the cause its own tool call names, when it names one. */
+function reportedReason(
+  verifierId: Verification["verifierId"],
+  tools: readonly CodingSafeActivityTool[],
+): CodingSafeActivityVerificationOutcome | undefined {
+  const call = tools.findLast(
+    (tool) =>
+      tool.tool === "keiko_verification" &&
+      uncheckedTool(tool) === undefined &&
+      (toolArgumentSubject(tool) ?? verifierId) === verifierId,
+  );
+  const outcome = call?.presentation?.verificationOutcome;
+  return outcome === "passed" || outcome === "failed-check" ? undefined : outcome;
+}
+
+function reportedCheck(
+  event: SummaryEvent & { readonly verificationSummary: Verification },
+  tools: readonly CodingSafeActivityTool[],
+): TurnVerification {
+  const report = event.verificationSummary;
+  const { failed, unrun } = verificationCounts(report);
+  const unchecked = unrun + report.skippedCount;
+  const reason = unchecked > 0 ? reportedReason(report.verifierId, tools) : undefined;
+  return {
+    key: `check-${String(event.sequence)}`,
+    verifierId: report.verifierId,
+    ...(reason === undefined ? {} : { reason }),
+    passed: report.passedCount,
+    failed,
+    // A report that counted no step checked nothing: it is no pass.
+    unchecked: report.passedCount + failed + unchecked === 0 ? 1 : unchecked,
+  };
+}
+
+/**
+ * A later result of the same check replaces the earlier one: the row says where the turn ended, not
+ * every attempt. Targeted tests may each cover other files, so none of them replaces another.
+ */
+function supersedes(later: TurnVerification, earlier: TurnVerification): boolean {
+  return later.verifierId === undefined
+    ? earlier.verifierId === undefined && later.reason === earlier.reason
+    : later.verifierId === earlier.verifierId && later.verifierId !== "targeted-test";
+}
+
 function measuredChecks(
   events: readonly CodingWorkbenchRuntimeSseEvent[],
   tools: readonly CodingSafeActivityTool[],
 ): readonly TurnVerification[] {
-  const refusals = tools.map(uncheckedTool).filter((check) => check !== undefined);
-  const checks = events.filter(isVerificationSummary).map((event): TurnVerification => {
-    const report = event.verificationSummary;
-    const { failed, unrun } = verificationCounts(report);
-    return {
-      key: `check-${String(event.sequence)}`,
-      verifierId: report.verifierId,
-      passed: report.passedCount,
-      failed,
-      unchecked: unrun + report.skippedCount,
-    };
+  const refusals = tools.flatMap((tool) => {
+    const check = uncheckedTool(tool);
+    return check === undefined ? [] : [{ at: Date.parse(tool.occurredAt), check }];
   });
-  return [...checks, ...refusals];
+  const reports = events
+    .filter(isVerificationSummary)
+    .map((event) => ({ at: Date.parse(event.occurredAt), check: reportedCheck(event, tools) }));
+  const checks = [...reports, ...refusals]
+    .toSorted((a, b) => a.at - b.at)
+    .map(({ check }) => check);
+  return checks.filter(
+    (check, index) => !checks.slice(index + 1).some((later) => supersedes(later, check)),
+  );
 }
 
 function incompleteFacts(snapshot: CodingWorkbenchRuntimeSnapshot | null): TurnFacts {
@@ -156,7 +200,11 @@ function TurnFileCounts({
   readonly revert: CodingWorkbenchRuntimeRevertState;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const { fileCount, additions, deletions } = revert;
+  const { fileCount, additions, deletions, staged } = revert;
+  if (staged)
+    return (
+      <p className={styles.cmpTurnFileCounts}>{t("codingWorkbench.turnSummary.files.undone")}</p>
+    );
   const label =
     fileCount === 1 ? "codingWorkbench.turnSummary.files.one" : "codingWorkbench.turnSummary.files";
   return (
