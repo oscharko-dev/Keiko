@@ -31,6 +31,11 @@ The Workbench keeps its modes, approvals and audit trail.
    became unavailable. The secure text reader is a separate component. Its contained descriptor
    reads record `coding-runtime.workspace-read` without any file name or content.
 
+4. If Start still fails, check `runtime.confinement.failed` for the same run ID.
+   A `windowsRuntimeSpawn` value means Windows could not start OpenCode itself.
+   `unknown` alone does not identify a policy decision. Ask the team that manages the
+   machine to check application control events for the installed runtime at that time.
+
 ## Resolution
 
 Choose a regular project checkout. If the Workbench reports a missing or damaged runtime,

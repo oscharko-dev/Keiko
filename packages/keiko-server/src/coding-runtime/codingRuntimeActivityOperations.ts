@@ -150,6 +150,12 @@ const RUNTIME_CONFINEMENT_FAILED_BASE = {
 } as const;
 
 const RUNTIME_CONFINEMENT_FAILED_FIELDS = {
+  windowsRuntimeSpawn: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: ["missing", "access-denied", "resources-exhausted", "unknown", "other"],
+  },
   launchPhase: {
     type: "string",
     dataClass: "closed-enum",

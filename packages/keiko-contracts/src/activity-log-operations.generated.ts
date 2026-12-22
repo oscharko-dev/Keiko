@@ -52136,6 +52136,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      windowsRuntimeSpawn: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["missing", "access-denied", "resources-exhausted", "unknown", "other"],
+      },
       launchPhase: {
         type: "string",
         dataClass: "closed-enum",

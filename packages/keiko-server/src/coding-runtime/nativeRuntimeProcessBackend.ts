@@ -104,6 +104,7 @@ import {
   isCreationRefusal,
   recordProcessGuardUnavailable,
   windowsUnguardedProcessHost,
+  WindowsRuntimeCreationFailure,
   WindowsUnguardedRuntimeTree,
   type HelperLaunchProbe,
   type UnguardedProcessHost,
@@ -245,8 +246,15 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       return await this.launchProbedTree(request, sandbox, prepared, admission);
     } catch (error) {
       prepared?.discard();
-      const cause = error instanceof HelperNotCreated ? await error.creationError : error;
-      recordNativeConfinementFailure(this.options.activityLog, request.runId, cause);
+      const runtimeFailure = error instanceof WindowsRuntimeCreationFailure;
+      const original = runtimeFailure ? error.cause : error;
+      const cause = original instanceof HelperNotCreated ? await original.creationError : original;
+      recordNativeConfinementFailure(
+        this.options.activityLog,
+        request.runId,
+        cause,
+        runtimeFailure,
+      );
       throw cause;
     }
   };
@@ -907,6 +915,25 @@ function resolvedWindowsFilesystemGrants(
   return grants.map((grant) => ({ ...grant, path: safeRealDirectory(grant.path) }));
 }
 
+function windowsRuntimeSpawnReason(
+  error: unknown,
+): "missing" | "access-denied" | "resources-exhausted" | "unknown" | "other" {
+  switch (error instanceof Error && "code" in error ? error.code : undefined) {
+    case "ENOENT":
+      return "missing";
+    case "EPERM":
+    case "EACCES":
+      return "access-denied";
+    case "ENFILE":
+    case "EMFILE":
+      return "resources-exhausted";
+    case "UNKNOWN":
+      return "unknown";
+    default:
+      return "other";
+  }
+}
+
 /**
  * Body-free evidence for the closed native-lane gateway-confinement refusal (ADR-0043 D14, #2951):
  * the macOS dev-lane path already records `runtime.confinement.failed` for the same class of
@@ -916,13 +943,28 @@ function resolvedWindowsFilesystemGrants(
  */
 // The launch's own error is what the caller sees: a sink that throws here reports its loss on the
 // body-free stderr channel and never replaces that error.
-function recordNativeConfinementFailure(sink: ServerLogSink, runId: string, error: unknown): void {
+function recordNativeConfinementFailure(
+  sink: ServerLogSink,
+  runId: string,
+  error: unknown,
+  runtimeFailure = false,
+): void {
   try {
     sink.write(
       activityLogEvent(
         RUNTIME_CONFINEMENT_FAILED_OPERATION,
-        { level: "error", correlationId: runId, errorKind: nativeConfinementErrorKind(error) },
         {
+          level: "error",
+          correlationId: runId,
+          errorKind: runtimeFailure ? "unavailable" : nativeConfinementErrorKind(error),
+        },
+        {
+          ...(runtimeFailure
+            ? {
+                launchPhase: "process-spawn" as const,
+                windowsRuntimeSpawn: windowsRuntimeSpawnReason(error),
+              }
+            : {}),
           ...(error instanceof WindowsWorkspaceVolumeUnsupported
             ? { launchPhase: "workspace-path" as const }
             : {}),

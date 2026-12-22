@@ -1441,6 +1441,36 @@ describe("the helper launch probe", () => {
     },
   );
 
+  it.each([
+    ["UNKNOWN", "unknown"],
+    ["EACCES", "access-denied"],
+    ["ENOENT", "missing"],
+    ["private-creation-error", "other"],
+  ] as const)(
+    "separates a refused OpenCode start from the missing helper (%s)",
+    async (code, reason) => {
+      createProcess.mockImplementationOnce(() => {
+        throw Object.assign(new Error("private runtime path"), { code, syscall: "spawn" });
+      });
+      const setup = windowsSetup("spawn-refused", windowsUnguardedProcessHost());
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      expect(result?.ok).toBe(false);
+      expect(createProcess).toHaveBeenCalledOnce();
+      expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain("spawn-refused");
+      const failure = setup.activityLog.events.find(
+        (event) => event.op === "runtime.confinement.failed",
+      );
+      expect(failure).toMatchObject({
+        correlationId: setup.request.runId,
+        errorKind: "unavailable",
+        extra: { launchPhase: "process-spawn", windowsRuntimeSpawn: reason },
+      });
+      const line = proofOf(setup, "runtime.confinement.failed").line;
+      expect(line).not.toContain("private");
+      expect(line).toContain(reason);
+    },
+  );
+
   it("consumes a pending creation error when the runtime itself has no pid or pipes", async () => {
     const failure = Object.assign(new Error("out of files"), { code: "EMFILE" });
     const child = new EventEmitter();
@@ -1457,6 +1487,7 @@ describe("the helper launch probe", () => {
     expect(result?.ok).toBe(false);
     expect(observed).toBe(true);
     expect(createProcess).toHaveBeenCalledTimes(1);
+    expect(proofOf(setup, "runtime.confinement.failed").line).toContain("resources-exhausted");
   });
 
   it("never attempts a probe on a cancelled admission", async () => {

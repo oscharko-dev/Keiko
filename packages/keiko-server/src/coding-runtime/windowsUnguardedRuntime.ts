@@ -168,6 +168,12 @@ export interface UnguardedTreeLaunch {
   readonly env: Readonly<Record<string, string>>;
 }
 
+export class WindowsRuntimeCreationFailure extends Error {
+  public constructor(cause: unknown) {
+    super("windows-runtime-creation-failed", { cause });
+  }
+}
+
 export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   public readonly treeId: string;
   public readonly stdin: Writable;
@@ -200,10 +206,14 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     private readonly activityLog: ServerLogSink,
   ) {
     this.treeId = `unguarded:${launch.runId}`;
-    this.child = host.startProcess(launch.executable, launch.args, {
-      cwd: launch.cwd,
-      env: launch.env,
-    });
+    try {
+      this.child = host.startProcess(launch.executable, launch.args, {
+        cwd: launch.cwd,
+        env: launch.env,
+      });
+    } catch (error) {
+      throw new WindowsRuntimeCreationFailure(error);
+    }
     this.stdin = this.child.stdin;
     this.stdout = this.child.stdout;
     this.stderr = this.child.stderr;
