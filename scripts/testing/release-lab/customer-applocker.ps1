@@ -80,7 +80,7 @@ public static class MessageProgram {
     static void Note(string file, string what, string image) {
         for (int i = 0; i < 50; i++) {
             try { File.AppendAllText(file, DateTime.UtcNow.ToString("o") + " " + what + " " + Path.GetFileName(image) + "\r\n"); return; }
-            catch (IOException) { Thread.Sleep(20); }
+            catch (Exception) { Thread.Sleep(20); }
         }
     }
     public static int Main(string[] a) {
@@ -94,6 +94,10 @@ public static class MessageProgram {
 '@
     $seconds = @{ 'ends-at-once' = 0; 'runtime' = 0; 'waits-30' = 30; 'waits-120' = 120; 'never-ends' = -1 }[$Replaced]
     $attempts = Join-Path $labRoot 'results\attempts.log'
+    New-Item -ItemType File -Path $attempts | Out-Null
+    # The sandbox of a guarded run may start the stand-in as well.
+    & icacls.exe $attempts /grant '*S-1-15-2-1:(M)' '*S-1-15-2-2:(M)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not share the list of starts' }
     foreach ($image in $replacedImages) {
         New-Item -Path "$imageOptions\$image" -Force | Out-Null
         Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}"' -f $standIn, $seconds, $attempts)
@@ -108,7 +112,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 50 } elseif ($Case -like '*-programs-allowed') { 30 } else { 12 })
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced) { 65 } elseif ($Case -like '*-programs-allowed') { 30 } else { 12 })
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -367,8 +371,9 @@ try {
             Invoke-CustomerCase $(if ($Archive) { 'staged' } else { 'negative' }) $sid '' $password
         } finally {
             $attempts = Join-Path $labRoot 'results\attempts.log'
-            if (Test-Path $attempts) { Get-Content $attempts | ForEach-Object { Write-Host "stand-in $_" } } else { Write-Host 'the stand-in was never started' }
+            Get-Content $attempts | ForEach-Object { Write-Host "stand-in $_" }
         }
+        if (!(Get-Content $attempts)) { throw 'The stand-in never started, so nothing was replaced' }
         return
     }
     if ($WithoutPolicy) {
@@ -467,7 +472,7 @@ try {
                 Invoke-CustomerCase 'allowed' $sid '' $password
             }
             # A helper that is missing, allowed or not needed cannot be refused.
-            $refused = $CustomerProfile -eq 'windows-application-control' -and $case -notmatch '-(helper-missing|programs-allowed|reader-missing)$'
+            $refused = $CustomerProfile -ne 'windows-daily-start' -and $case -notmatch '-(helper-missing|programs-allowed|reader-missing)$'
             Invoke-CustomerCase $case $sid $(if ($refused) { 'keiko-runtime-supervisor.exe' }) $password
         } catch {
             Write-Host $_.Exception.Message

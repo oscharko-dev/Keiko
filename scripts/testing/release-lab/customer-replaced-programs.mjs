@@ -12,10 +12,13 @@ import {
   codingTaskVerdict,
   searchDefect,
   searchPlan,
+  singleCheckPlan,
   withoutPaths,
 } from "./customer-coding-task.mjs";
+import { watchProcesses } from "./customer-processes.mjs";
 import {
   admitted,
+  ASK_FIRST,
   FULL_ACCESS,
   observeRun,
   pairCustomerProduct,
@@ -26,11 +29,16 @@ import {
   startSimpleRun,
   startWorkbench,
   trustWhenAsked,
+  until,
   watchRun,
 } from "./customer-workbench.mjs";
 
-const FIRST_TASK_MS = 480_000;
-const CODING_TASK_MS = 900_000;
+// Together below the time of the whole account script, so a stalled phase hides no later one.
+const FIRST_TASK_MS = 240_000;
+const CODING_TASK_MS = 360_000;
+const SETTLE_MS = 30_000;
+const TERMINAL = new Set(["succeeded", "failed", "cancelled", "recovery-required"]);
+const NO_TOOL = { next: () => undefined };
 
 /** One line per start: time, program, and `started`, or `ended` when the stand-in left on its own. */
 export function attemptsIn(text) {
@@ -55,10 +63,38 @@ function readAttempts() {
   }
 }
 
+const RUNTIME = "opencode.exe";
+
+/** By which programs the coding runtime was started, outermost first, as the process table shows it. */
+export function runtimeChains(table) {
+  const byPid = new Map(table.map((entry) => [entry.pid, entry]));
+  return table
+    .filter(({ name }) => name.toLowerCase() === RUNTIME)
+    .map((runtime) => {
+      const chain = [];
+      for (let entry = runtime; entry !== undefined && chain.length < 4;) {
+        chain.unshift(entry.name.toLowerCase());
+        entry = byPid.get(entry.parent);
+      }
+      return chain.join(" > ");
+    });
+}
+
+/** What the process table showed during a phase: the ways to the runtime, and how many ran at once. */
+const seen = { chains: new Set(), atOnce: 0 };
+
+function noteRuntimes(table) {
+  const chains = runtimeChains(table);
+  for (const chain of chains) seen.chains.add(chain);
+  seen.atOnce = Math.max(seen.atOnce, chains.length);
+}
+
 /** Runs one phase and prints what it cost; the times also place the refusals Windows recorded. */
 async function phase(name, run) {
   const before = readAttempts().length;
   const from = new Date();
+  seen.chains.clear();
+  seen.atOnce = 0;
   let answer;
   try {
     answer = await run();
@@ -72,7 +108,10 @@ async function phase(name, run) {
     to: to.toISOString(),
     seconds: Math.round((to - from) / 1_000),
     attempts: countByProgram(readAttempts().slice(before)),
-    answer: answer?.told ?? answer?.broke ?? answer?.verdict,
+    runtime: [...seen.chains],
+    runtimesAtOnce: seen.atOnce,
+    verdict: answer?.verdict ?? answer?.defect,
+    answer: answer?.told ?? answer?.broke,
   };
   process.stdout.write(`${JSON.stringify(facts)}\n`);
   return answer;
@@ -85,11 +124,17 @@ function toldToPerson(snapshot) {
   return withoutPaths(JSON.stringify(told)).slice(0, 600);
 }
 
-async function finish(session, runId, budgetMs, watched = session) {
-  const finished = await watchRun(watched, runId, "all", budgetMs);
-  // A run that did not end in its budget was stopped; its state then says what a person would see.
-  const seen = finished ?? (await observeRun(session, runId).catch(() => undefined));
-  return { state: finished?.state ?? "no-end", told: toldToPerson(seen) };
+async function finish(session, runId, budgetMs, { watched = session, approve = "all" } = {}) {
+  const finished = await watchRun(watched, runId, approve, budgetMs);
+  if (TERMINAL.has(finished?.state)) return { state: finished.state, told: toldToPerson(finished) };
+  // It was stopped at the end of its budget. The next phase needs a free window, so wait for that.
+  let seen;
+  const settled = async () => {
+    seen = await observeRun(session, runId);
+    return TERMINAL.has(seen.state);
+  };
+  await until(settled, SETTLE_MS, "the stopped run did not end").catch(() => undefined);
+  return { state: "no-end", told: toldToPerson(seen) };
 }
 
 /** Where a person lets a task work, and how much it may do on its own. */
@@ -120,13 +165,28 @@ async function codingTask(context, session, way) {
     const started = admitted(
       await startWorkbench(session, root, CODING_TASK, CUSTOMER_SHAPE_MODEL, way.mode),
     );
-    const { state, told } = await finish(session, started.runId, CODING_TASK_MS, person.session);
+    const { state, told } = await finish(session, started.runId, CODING_TASK_MS, {
+      watched: person.session,
+    });
     reportEditPath(context, started.runId);
     return { state, told, verdict: codingTaskVerdict(plan.results, root) };
   } finally {
     process.stdout.write(`${plan.tools} tools: ${[...plan.offered].sort().join(" ")}\n`);
     for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
   }
+}
+
+/** In Ask for approval a person says no to the project's tests; they must not run then. */
+async function refusedApproval(context, session) {
+  const repository = await prepareWay(context, session, { name: "refused-approval" });
+  const plan = singleCheckPlan("refused approval");
+  context.twin.planToolSequence(plan);
+  const { runId } = admitted(
+    await startWorkbench(session, repository, "Run the tests.", CUSTOMER_SHAPE_MODEL, ASK_FIRST),
+  );
+  const { told } = await finish(session, runId, FIRST_TASK_MS, { approve: "none" });
+  const ran = plan.answer?.status === "completed";
+  return { told, defect: ran ? "ran-after-a-refused-approval" : undefined };
 }
 
 async function search(context, session) {
@@ -140,11 +200,23 @@ async function search(context, session) {
 
 const simple = async (context, session) => {
   await selectRepository(session, context.repository);
+  context.twin.planToolSequence(NO_TOOL);
   const { runId } = await startSimpleRun(session, context.repository);
   return finish(session, runId, FIRST_TASK_MS);
 };
 
 export async function qualifyReplacedPrograms(context) {
+  const watched = watchProcesses(noteRuntimes, () =>
+    process.stdout.write("the process table was not readable any more\n"),
+  );
+  try {
+    return await exerciseReplacedPrograms(context);
+  } finally {
+    watched.close();
+  }
+}
+
+async function exerciseReplacedPrograms(context) {
   let session;
   await phase("start", async () => {
     session = await prepareWorkbench(context);
@@ -156,6 +228,7 @@ export async function qualifyReplacedPrograms(context) {
   for (const way of WAYS) {
     coding.push(await phase(way.name, () => codingTask(context, session, way)));
   }
+  const refused = await phase("refused-approval", () => refusedApproval(context, session));
   const found = await phase("search", () => search(context, session));
   await phase("restart", async () => {
     context.stop();
@@ -163,7 +236,7 @@ export async function qualifyReplacedPrograms(context) {
     session = await pairCustomerProduct(context);
   });
   const later = await phase("task-after-restart", () => simple(context, session));
-  return replacedVerdict({ first, second, coding, found, later });
+  return replacedVerdict({ first, second, coding, refused, found, later });
 }
 
 const taskDefect = (name, answer) =>
@@ -176,11 +249,12 @@ function codingDefect(way, answer) {
 }
 
 /** The first thing a person could not do; `works-without-programs` when everything worked. */
-export function replacedVerdict({ first, second, coding, found, later }) {
+export function replacedVerdict({ first, second, coding, refused, found, later }) {
   const defects = [
     taskDefect("first-task", first),
     taskDefect("second-task", second),
     ...WAYS.map(({ name }, index) => codingDefect(name, coding[index])),
+    refused?.told === undefined ? "refused-approval-broke" : refused.defect,
     found?.told === undefined ? "search-broke" : found.defect,
     taskDefect("later-task", later),
   ];

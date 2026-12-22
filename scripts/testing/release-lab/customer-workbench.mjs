@@ -38,6 +38,7 @@ import { editHinderedFiles, editWithoutHardLinks } from "./customer-held-files.m
 import { withMemoryPressure } from "./customer-memory.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
+export const ASK_FIRST = { id: "governed-assist", label: "Ask for approval" };
 export const FULL_ACCESS = { id: "autonomous-delivery", label: "Full access" };
 export const RUNS = "/api/coding-workbench/runtime/runs";
 const RUN_BUDGET_MS = 180_000;

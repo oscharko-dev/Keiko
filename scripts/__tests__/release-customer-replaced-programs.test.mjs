@@ -5,6 +5,7 @@ import {
   attemptsIn,
   countByProgram,
   replacedVerdict,
+  runtimeChains,
 } from "../testing/release-lab/customer-replaced-programs.mjs";
 
 describe("programs that protection software replaces", () => {
@@ -23,11 +24,23 @@ describe("programs that protection software replaces", () => {
     });
   });
 
+  it("shows by which programs the runtime was started", () => {
+    const entry = (pid, parent, name) => ({ pid, parent, name, created: "1" });
+    const table = [entry(1, 0, "node.exe"), entry(2, 1, "keiko-runtime-supervisor.exe")];
+    expect(runtimeChains(table)).toEqual([]);
+    expect(
+      runtimeChains([...table, entry(3, 2, "OpenCode.exe"), entry(4, 1, "opencode.exe")]),
+    ).toEqual([
+      "node.exe > keiko-runtime-supervisor.exe > opencode.exe",
+      "node.exe > opencode.exe",
+    ]);
+  });
+
   it("names the first thing a person could not do", () => {
     const done = { state: "succeeded", told: "{}" };
     const coded = { ...done, verdict: "task-completed" };
     const all = {
-      ...{ first: done, second: done, found: done, later: done },
+      ...{ first: done, second: done, refused: done, found: done, later: done },
       coding: [coded, coded, coded, coded],
     };
     expect(replacedVerdict(all)).toBe("works-without-programs");
@@ -48,6 +61,7 @@ describe("programs that protection software replaces", () => {
       "search-without-the-hit",
     );
     expect(replacedVerdict({ ...all, found: { broke: "x" } })).toBe("search-broke");
+    expect(replacedVerdict({ ...all, refused: { broke: "x" } })).toBe("refused-approval-broke");
     expect(replacedVerdict({ ...all, later: { ...done, state: "no-end" } })).toBe(
       "later-task-no-end",
     );
