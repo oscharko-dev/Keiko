@@ -63,7 +63,7 @@ describe("a machine that takes programs away", () => {
     expect(judge({})).toBe("passed");
     expect(judge({ removed: 0 })).toBe("nothing-quarantined");
     expect(judge({ alive: false })).toBe("quarantine-ended-early");
-    expect(judge({}, ran)).toBe("started-despite-quarantine");
+    expect(judge({}, ran)).toBe("quarantine-not-proven");
     expect(judge({ alive: false, removed: 0 }, ran, "first-task-failed")).toBe("first-task-failed");
   });
 });

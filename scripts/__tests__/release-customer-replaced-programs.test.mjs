@@ -102,6 +102,8 @@ describe("programs that protection software replaces", () => {
     expect(verdict({ asked: false, answered: true })).toBe("consent-not-asked");
     expect(verdict({ asked: false })).toBe("open-consent-not-measured");
     expect(verdict({ seen: false, guarded: true })).toBe("open-consent-not-measured");
+    // A run that ended on its own proved nothing, although nothing says that it had no guard.
+    expect(verdict({ guarded: true, asked: false })).toBe("open-consent-not-measured");
     // In the sandbox the scripts may run without a question in Full access.
     expect(verdict({ guarded: true, ran: true, asked: false, answered: true })).toBeUndefined();
   });

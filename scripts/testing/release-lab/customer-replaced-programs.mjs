@@ -268,7 +268,8 @@ async function refusedApproval(context, session) {
  */
 export function openConsentDefect({ seen, guarded, ran, asked, answered }) {
   if (!seen) return "open-consent-not-measured";
-  if (guarded) return undefined;
+  // A run that ended before its tests says nothing about them, with a guard or without.
+  if (guarded) return ran || answered ? undefined : "open-consent-not-measured";
   if (ran) return "ran-without-consent";
   if (asked) return undefined;
   return answered ? "consent-not-asked" : "open-consent-not-measured";

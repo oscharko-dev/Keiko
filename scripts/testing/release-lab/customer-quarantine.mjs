@@ -61,13 +61,17 @@ export function startQuarantine(notes, folder = userInfo().homedir) {
   };
 }
 
-/** A failure stays what it is. A success counts only when no copy ever ran and some were taken. */
+/**
+ * A failure stays what it is. A success counts only when some copies were taken and Keiko never took
+ * its coding runtime for confined; it notes that also for a copy that vanished in that moment, so the
+ * answer blames nobody. The supervisor of a project check leaves no such line and is not judged here.
+ */
 export function quarantinedVerdict(verdict, passed, { alive, removed }, lines) {
   if (verdict !== passed) return verdict;
   if (!alive) return "quarantine-ended-early";
   if (removed === 0) return "nothing-quarantined";
   const ran = lines.some((line) => line.op === "runtime.confinement.spawned");
-  return ran ? "started-despite-quarantine" : verdict;
+  return ran ? "quarantine-not-proven" : verdict;
 }
 
 if (isMainModule(import.meta.url)) {
