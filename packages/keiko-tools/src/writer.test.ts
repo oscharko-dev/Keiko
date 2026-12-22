@@ -265,6 +265,32 @@ it.each(["untouched", "replaced", "modified"] as const)(
   },
 );
 
+it.each([false, true])(
+  "keeps the original cleanup counts when the observer mutates its copy (throws %s)",
+  (fails) => {
+    const { root, info } = makeWorkspace();
+    roots.push(root);
+    const target = join(root, "file.txt");
+    writeFileSync(target, "before\n");
+    io.failDiscard = 1;
+    const result = applyPatch(info, replaceFile("file.txt", "before", "after"), {
+      ...enabled,
+      onCleanup(counts): void {
+        Object.assign(counts, { pendingCount: 0, detail: "PRIVATE_observer" });
+        if (fails) throw new Error("PRIVATE_report");
+      },
+    });
+    expect(result.cleanup).toEqual({
+      pendingCount: 1,
+      recoveredCount: 0,
+      storeFailureCount: 0,
+      ...(fails ? { reportFailed: true } : {}),
+    });
+    expect(readFileSync(target, "utf8")).toBe("after\n");
+    expect(JSON.stringify(result)).not.toContain("PRIVATE_");
+  },
+);
+
 it("does not roll back a committed patch when the cleanup store or reporter fails", () => {
   const { root, info } = makeWorkspace();
   roots.push(root);

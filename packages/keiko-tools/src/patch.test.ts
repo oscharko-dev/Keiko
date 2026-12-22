@@ -1408,37 +1408,80 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
     expect(writes).toEqual(["a1\n", "b1\n", "b0\n", "a0\n"]);
   });
 
-  it("attempts every restoration and reports incomplete rollback without private messages", () => {
-    const diff = ["a", "b", "c"]
-      .map((file) => {
-        const path = "src/" + file + ".txt";
-        write(path, file + "0\n");
-        return modifyFirstLineDiff(path, file + "0", file + "1");
-      })
-      .join("");
-    const failure = new TypeError("PRIVATE_write");
-    const writer = {
-      ...recordingWriter("unused").writer,
-      writeFileUtf8: (path: string, content: string): void => {
-        if (content === "c1\n") throw failure;
-        if (content === "a0\n") throw new Error("PRIVATE_rollback");
-        writeFileSync(path, content);
-      },
+  it("preserves the write failure and reports an unreadable rollback receipt once", () => {
+    write("src/x.txt", "one\ntwo\n");
+    const writer = createContainedNodeWorkspaceWriter(root);
+    const cause = new TypeError("PRIVATE_write");
+    const outcomes: string[] = [];
+    const apply = (): void => {
+      applyPatch(info, MODIFY_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        writer: {
+          ...writer,
+          writeFileUtf8(path, text, retention): void {
+            if (!retention) throw new Error("Missing retention");
+            writer.writeFileUtf8(path, text, {
+              ...retention,
+              retain(change): void {
+                retention.retain({
+                  restore(): void {
+                    change.restore();
+                  },
+                  get verificationOnly(): true {
+                    throw new Error("PRIVATE_receipt");
+                  },
+                });
+              },
+            });
+            throw cause;
+          },
+        },
+        onRollback(outcome): void {
+          outcomes.push(outcome);
+        },
+      });
     };
-    const error = ((): unknown => {
-      try {
-        applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer });
-        return undefined;
-      } catch (caught) {
-        return caught;
-      }
-    })();
-    expect(read("src/b.txt")).toBe("b0\n");
-    expect(error).toBeInstanceOf(PatchApplyError);
-    expect(error).toMatchObject({ rollbackIncomplete: true, cause: failure });
-    expect(String(error)).not.toContain("PRIVATE_");
-    expect(JSON.stringify(error)).not.toContain("PRIVATE_");
+    expect(apply).toThrow(expect.objectContaining({ cause, rollbackIncomplete: true }));
+    expect(outcomes).toEqual(["incomplete"]);
+    expect(read("src/x.txt")).toBe("one\ntwo\n");
   });
+
+  it.each(["a", "b"])(
+    "attempts every restoration after %s fails without private messages",
+    (missing) => {
+      const diff = ["a", "b", "c"]
+        .map((file) => {
+          const path = "src/" + file + ".txt";
+          write(path, file + "0\n");
+          return modifyFirstLineDiff(path, file + "0", file + "1");
+        })
+        .join("");
+      const failure = new TypeError("PRIVATE_write");
+      const writer = {
+        ...recordingWriter("unused").writer,
+        writeFileUtf8: (path: string, content: string): void => {
+          if (content === "c1\n") throw failure;
+          if (content === missing + "0\n") throw new Error("PRIVATE_rollback");
+          writeFileSync(path, content);
+        },
+      };
+      const error = ((): unknown => {
+        try {
+          applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer });
+          return undefined;
+        } catch (caught) {
+          return caught;
+        }
+      })();
+      const restored = missing === "a" ? "b" : "a";
+      expect(read("src/" + restored + ".txt")).toBe(restored + "0\n");
+      expect(error).toBeInstanceOf(PatchApplyError);
+      expect(error).toMatchObject({ rollbackIncomplete: true, cause: failure });
+      expect(String(error)).not.toContain("PRIVATE_");
+      expect(JSON.stringify(error)).not.toContain("PRIVATE_");
+    },
+  );
 
   it("rolls back the first write when a later write fails", () => {
     write("src/a.txt", "A0\n");

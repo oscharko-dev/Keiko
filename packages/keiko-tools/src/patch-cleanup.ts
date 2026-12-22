@@ -19,19 +19,17 @@ interface CommittedWrite {
 }
 
 interface Progress {
-  pendingCount: number;
-  recoveredCount: number;
-  storeFailureCount: number;
-  renameFallbackCount?: number;
+  readonly counts: { -readonly [K in keyof Counts]: Counts[K] };
   firstError?: unknown;
 }
 
 function recordFailure(
   progress: Progress,
-  field: "pendingCount" | "storeFailureCount",
+  field: "pendingCount" | "storeFailureCount" | "reportFailed",
   error: unknown,
 ): void {
-  progress[field] += 1;
+  if (field === "reportFailed") progress.counts.reportFailed = true;
+  else progress.counts[field] += 1;
   progress.firstError ??= error;
 }
 
@@ -72,7 +70,7 @@ function discardBatch(
   for (const write of done) {
     try {
       if (write.retained?.renameFallback === true)
-        progress.renameFallbackCount = (progress.renameFallbackCount ?? 0) + 1;
+        progress.counts.renameFallbackCount = (progress.counts.renameFallbackCount ?? 0) + 1;
       write.retained?.discard?.();
       const receipt = receipts.get(write);
       if (receipt !== undefined) cleared.push(receipt.token);
@@ -105,7 +103,7 @@ function recoverPrior(
       try {
         requireEffect();
         const outcome = writer.discardCommitted(directory, receipt, requireEffect);
-        if (outcome === "removed") progress.recoveredCount += 1;
+        if (outcome === "removed") progress.counts.recoveredCount += 1;
         cleared.push(receipt.token);
       } catch (error) {
         recordFailure(progress, "pendingCount", error);
@@ -115,19 +113,20 @@ function recoverPrior(
 }
 
 function reportCleanup(progress: Progress, report?: PatchCleanupReporter): Counts | undefined {
-  const { firstError, ...counts } = progress;
+  const { firstError, counts } = progress;
   if (
     counts.renameFallbackCount === undefined &&
     counts.pendingCount + counts.storeFailureCount + counts.recoveredCount === 0
   )
     return undefined;
   try {
-    report?.(counts, firstError);
-    return counts;
-  } catch {
+    // Give the observer a copy so it cannot change the receipt or add private fields.
+    report?.({ ...counts }, firstError);
+  } catch (error) {
     // The edit is already durable. A failed observer is a separate loss of evidence.
-    return { ...counts, reportFailed: true };
+    recordFailure(progress, "reportFailed", error);
   }
+  return counts;
 }
 
 /** Record the whole committed batch before unlinking the first original. Never retry a lock
@@ -145,7 +144,9 @@ export function discardCommittedWrites(
     readonly onCleanup?: PatchCleanupReporter | undefined;
   },
 ): Counts | undefined {
-  const progress: Progress = { pendingCount: 0, recoveredCount: 0, storeFailureCount: 0 };
+  const progress: Progress = {
+    counts: { pendingCount: 0, recoveredCount: 0, storeFailureCount: 0 },
+  };
   const batch = describeBatch(root, store === undefined ? [] : done, progress);
   const cleared: string[] = [];
   try {

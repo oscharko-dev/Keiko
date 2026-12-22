@@ -1204,16 +1204,18 @@ function applyOne(
 }
 
 function rollback(done: readonly CompletedWrite[], error: unknown): RollbackOutcome {
+  // The stack runs every restoration in reverse order even if earlier attempts throw.
+  // Only after the last attempt may the caller report an incomplete restoration.
+  const undo = new DisposableStack();
   let complete = !(error instanceof IncompleteWriteError);
-  for (const { retained } of [...done].reverse()) {
-    try {
-      if (retained === undefined) complete = false;
-      else retained.restore();
-    } catch {
-      // Continue restoring independent files and report incomplete restoration to the caller.
-      complete = false;
-    }
+  for (const { retained } of done) {
+    if (retained === undefined) complete = false;
+    else
+      undo.defer(() => {
+        retained.restore();
+      });
   }
+  undo.dispose();
   if (!complete) return "incomplete";
   // Verify every retained snapshot above. Only published effects required restoration.
   const published = done.some(({ retained }) => retained?.verificationOnly !== true);
@@ -1238,16 +1240,30 @@ function commit(
     return done;
   } catch (error) {
     // Restoration must remain possible after authority expiry or cancellation.
-    const outcome = rollback(done, error);
-    const failed = rollbackError(error, path, outcome);
+    let outcome: RollbackOutcome;
     try {
-      onRollback?.(outcome);
+      outcome = rollback(done, error);
     } catch {
-      // Reporting runs last. Even a faulty observer cannot replace the original failure.
-      throw failed;
+      return reportRollback(error, path, "incomplete", onRollback);
     }
+    return reportRollback(error, path, outcome, onRollback);
+  }
+}
+
+function reportRollback(
+  error: unknown,
+  path: string,
+  outcome: RollbackOutcome,
+  onRollback: ApplyDeps["onRollback"],
+): never {
+  const failed = rollbackError(error, path, outcome);
+  try {
+    onRollback?.(outcome);
+  } catch {
+    // Reporting runs last. Even a faulty observer cannot replace the original failure.
     throw failed;
   }
+  throw failed;
 }
 
 function rollbackError(error: unknown, path: string, outcome: RollbackOutcome): Error {
