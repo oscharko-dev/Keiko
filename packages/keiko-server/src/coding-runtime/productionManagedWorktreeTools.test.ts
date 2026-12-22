@@ -5154,11 +5154,13 @@ function completedShell(
   command: string,
   exit: number,
   workdir?: string,
+  windows = false,
 ): CodingToolNativeSettlementInput {
   const projection = createOpenCodeV2HistoryProjection({
     runId: "run-verification-3",
     activityLog: undefined,
-    toolProfile: "native",
+    toolProfile: windows ? "direct" : "native",
+    windowsShell: windows,
   });
   const state = {
     status: "completed",
@@ -5188,7 +5190,7 @@ function completedShell(
   return { ...signal, messageId: signal.messageId, state: signal.state };
 }
 
-function nativeCheckSequence(): {
+function nativeCheckSequence(windows = false): {
   readonly ledger: CodingRuntimeRunEffortLedger;
   readonly runId: string;
   readonly start: (command: string, workdir?: string) => (exit: number) => void;
@@ -5199,7 +5201,8 @@ function nativeCheckSequence(): {
   ledger.edit(runId);
   const events: CodingWorkbenchRuntimeEvent[] = [];
   const { nativeSettlement } = verificationFacade({
-    toolProfile: "native",
+    toolProfile: windows ? "direct" : "native",
+    windowsMappedShell: windows,
     records: [],
     events,
     verificationRevision: () => ledger.verificationRevision(runId),
@@ -5211,12 +5214,14 @@ function nativeCheckSequence(): {
   let next = 0;
   const start = (command: string, workdir?: string): ((exit: number) => void) => {
     const callId = "call_shell_" + String(++next);
-    const kind = openCodeNativeVerificationKind([command]);
+    const kind = openCodeNativeVerificationKind([command], windows);
     if (kind === undefined) throw new Error("Expected an admitted check");
     admitted({ messageId: "msg_assistant", callId }, kind, [command]);
     return (exit) => {
       const cursor = events.length;
-      const result = nativeSettlement.settled(completedShell(callId, command, exit, workdir));
+      const result = nativeSettlement.settled(
+        completedShell(callId, command, exit, workdir, windows),
+      );
       expect(result).toBe("counted");
       expect(events.length).toBeGreaterThan(cursor);
       for (const event of events.slice(cursor)) {
@@ -5238,6 +5243,22 @@ function nativeCheckSequence(): {
 }
 
 describe("native check scope through history, settlement and the run ledger", () => {
+  it.each([
+    ["npm.cmd run test", true],
+    ["NPM.CMD run-script test", true],
+    ["npm.cmd t", true],
+    ["npm test", false],
+    ["npm.cmd test -- test/a.js", false],
+    ["npm.cmd run test:unit", false],
+    ["pnpm.cmd test", false],
+  ] as const)("tracks the full Windows npm.cmd test after %s", (command, replaces) => {
+    const { ledger, runId, start } = nativeCheckSequence(true);
+    start("npm.cmd test", "packages/web")(1);
+    expect(ledger.failedCheck(runId)).toBeDefined();
+    start(command, "packages/web")(0);
+    expect(ledger.failedCheck(runId) === undefined).toBe(replaces);
+  });
+
   it.each([
     ["npm test", "CI=1 npm test"],
     ["npm test", "CI=1 npm run test"],

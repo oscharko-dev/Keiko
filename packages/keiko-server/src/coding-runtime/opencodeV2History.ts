@@ -798,7 +798,7 @@ function shellExitEvidence(
   if (ownWorkdir && typeof input.workdir !== "string") return { exitCode };
   const checkScopeDigest = digest([
     ownWorkdir ? input.workdir : ".",
-    openCodeNativeVerificationScope(command),
+    openCodeNativeVerificationScope(command, windows),
   ]);
   return {
     exitCode,

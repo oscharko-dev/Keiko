@@ -358,8 +358,13 @@ const WINDOWS_CHECK_LAUNCHERS = new Map([
 function verificationTokens(segment: string, windows: boolean): readonly string[] {
   const tokens = commandTokens(segment);
   if (!windows || tokens[0] === undefined) return tokens;
-  const program = WINDOWS_CHECK_LAUNCHERS.get(tokens[0].toLowerCase());
-  return program === undefined ? tokens : [program, ...tokens.slice(1)];
+  const program = WINDOWS_CHECK_LAUNCHERS.get(tokens[0].toLowerCase()) ?? tokens[0];
+  const operand = tokens[1];
+  if (program === "node" && operand !== undefined && operand !== "--test") {
+    if (operand.includes(":")) return [];
+    return [program, operand.replaceAll("\\", "/"), ...tokens.slice(2)];
+  }
+  return [program, ...tokens.slice(1)];
 }
 
 /**
@@ -409,11 +414,16 @@ const DEFAULT_CHECK_LINES = new Set([
   "go build ./...",
 ]);
 
-function fullCheckLine(line: string): string | undefined {
+function fullCheckLine(line: string, windows: boolean): string | undefined {
   const words = line.split(/[ \t]+/u);
   const invocation = words.join(" ");
   if (DEFAULT_CHECK_LINES.has(invocation)) return invocation;
   const [runner, task] = words;
+  if (windows && runner?.toLowerCase() === "npm.cmd") {
+    const npm = ["npm", ...words.slice(1)];
+    const script = fullPackageCheck("npm", npm, npm.join(" "));
+    return script?.replace(/^npm /u, "npm.cmd ");
+  }
   if (runner === undefined) return undefined;
   if (words.length === 2 && BUILD_TOOL_VERIFICATION.get(runner)?.some(([name]) => name === task))
     return invocation;
@@ -443,7 +453,7 @@ function fullPackageCheck(
  * every environment setting except a single affirmative CI prefix on a known full invocation.
  * A selector, coverage option, wrapper or second check keeps the exact line as its identity.
  */
-export function openCodeNativeVerificationScope(command: string): string {
+export function openCodeNativeVerificationScope(command: string, windows = false): string {
   if (/[^A-Za-z0-9_=./& \t-]/u.test(command)) return command;
   const segments = statusPreservingSegments(command);
   const last = segments?.at(-1);
@@ -451,7 +461,7 @@ export function openCodeNativeVerificationScope(command: string): string {
   const directories = segments.slice(0, -1);
   if (!directories.every((part) => /^cd [A-Za-z0-9_./][A-Za-z0-9_./-]*$/u.test(part)))
     return command;
-  const check = fullCheckLine(last.replace(/^(?:env[ \t]+)?CI=(?:1|true)[ \t]+/u, ""));
+  const check = fullCheckLine(last.replace(/^(?:env[ \t]+)?CI=(?:1|true)[ \t]+/u, ""), windows);
   return check === undefined ? command : [...directories, check].join(" && ");
 }
 

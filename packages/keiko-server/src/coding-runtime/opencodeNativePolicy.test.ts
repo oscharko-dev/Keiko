@@ -1218,6 +1218,28 @@ describe("checks a passing line also proves (Keiko 1.3.1 qualification)", () => 
     (): ReadonlyMap<string, string> =>
       map;
 
+  it.each([
+    "node.exe .\\test\\sum.test.js",
+    "node .\\tests\\file.spec.ts",
+    "node.exe test\\nested/a.test.cjs",
+  ])("recognizes the relative Windows Node test %s only on Windows", (command) => {
+    expect(openCodeNativeVerificationKind([command], true)).toBe("test");
+    expect(openCodeNativeVerificationKind([command])).toBeUndefined();
+  });
+
+  it.each([
+    "\\test\\a.test.js",
+    "\\\\host\\share\\a.test.js",
+    "C:\\test\\a.test.js",
+    "C:test/a.test.js",
+    "C:/test/a.test.js",
+    "..\\test\\a.test.js",
+    "test/..\\a.test.js",
+    "test\\a.js",
+  ])("leaves %s outside Windows verification", (operand) => {
+    expect(openCodeNativeVerificationKind(["node.exe " + operand], true)).toBeUndefined();
+  });
+
   it("credits a Windows launcher inside a project check without granting other launchers", () => {
     const read = scripts(new Map([["check", "NPM.CMD run lint && npx.cmd tsc --noEmit"]]));
     expect(openCodeNativeCreditedKinds(["npm.cmd run check"], read, true)).toEqual([
