@@ -1,22 +1,37 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent, SecurityLogSink } from "./log-port.js";
 import {
+  encodePowerShellProgram,
   boundedPowerShellProgram,
   boundedPowerShellTimeoutMs,
+  constrainedInputLine,
+  constrainedPowerShellProgram,
+  boundedConstrainedPowerShellProgram,
+  guardedPowerShellProgram,
+  NO_POWERSHELL_MODULE_SEARCH,
   runBoundedPowerShellProgram,
+  runBoundedPowerShellProgramAsync,
+  windowsModuleImport,
   runWindowsProgramCommandAsync,
   WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS,
+  WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_SLOW_MS,
   WINDOWS_PROGRAM_STARTED_MARKER,
+  windowsProgramDidNotRun,
   WindowsProgramHostStartError,
+  WindowsProgramNotRunError,
   WindowsProgramWorkTimeoutError,
   type BoundedPowerShellRun,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
+import {
+  WindowsSystemBinaryMissingError,
+  WindowsSystemDirectoryError,
+} from "./windows-system-directory.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -84,6 +99,14 @@ describe("runWindowsProgramCommandAsync", () => {
     expect(result.error).toBeUndefined();
   });
 
+  it("answers for a program Windows refuses to start as spawnSync does, instead of throwing", async () => {
+    // An argument with a null byte makes `execFile` throw at once, as application control does.
+    const { signal } = new AbortController();
+    const result = await runWindowsProgramCommandAsync(process.execPath, ["\0"], options, signal);
+    expect(result).toMatchObject({ status: null, stdout: null });
+    expect(result.error).toBeInstanceOf(Error);
+  });
+
   it("kills a running command when the caller's budget is cancelled", async () => {
     const root = await mkdtemp(join(tmpdir(), "keiko-custody-command-"));
     const ready = join(root, "ready");
@@ -144,6 +167,23 @@ describe("boundedPowerShellProgram", () => {
   });
 });
 
+describe("encodePowerShellProgram", () => {
+  // Found on Windows: `function R` never ran, because PowerShell took R as Invoke-History.
+  it.each([
+    "function R($c) { $c }",
+    "FUNCTION\tGc { 1 }",
+    "'x'; filter sort { $_ }",
+    "function Global:gc { 1 }",
+  ])("refuses a function that PowerShell would resolve to an alias: %s", (source) => {
+    expect(() => encodePowerShellProgram(source)).toThrow("built-in alias");
+  });
+
+  it("accepts other function names and the aliases themselves", () => {
+    const source = "function decode($r) { $r | sort }; function New-R { gc x }";
+    expect(Buffer.from(encodePowerShellProgram(source), "base64").toString("utf16le")).toBe(source);
+  });
+});
+
 describe("runBoundedPowerShellProgram", () => {
   it("runs under the host start allowance plus the work limit, with the trusted environment", () => {
     let seen: Parameters<WindowsProgramRunner> | undefined;
@@ -161,6 +201,8 @@ describe("runBoundedPowerShellProgram", () => {
     );
     expect(result).toEqual({
       started: true,
+      languageMode: "full",
+      durationMs: expect.any(Number) as number,
       error: undefined,
       status: 0,
       stdout: "ANSWER",
@@ -175,7 +217,7 @@ describe("runBoundedPowerShellProgram", () => {
       "-EncodedCommand",
     ]);
     expect(Buffer.from(args?.[4] ?? "", "base64").toString("utf16le")).toBe(
-      boundedPowerShellProgram("exit 0", 10_000),
+      guardedPowerShellProgram("exit 0", 10_000),
     );
     expect(options).toEqual({
       encoding: "utf8",
@@ -207,12 +249,54 @@ describe("runBoundedPowerShellProgram", () => {
     expect(() => run(result)).toThrow(WindowsProgramWorkTimeoutError);
   });
 
+  const refusedStart = Object.assign(new Error("spawnSync UNKNOWN"), { code: "UNKNOWN" });
   it.each([
-    ["an answer without the start marker", { stdout: "ANSWER" }],
-    ["a blocked host that exits at once", { status: 1, stderr: "blocked" }],
-    ["a spawn failure", { status: null, error: new Error("spawn EACCES") }],
-  ])("returns %s as a run that never started, for the caller to refuse", (_label, result) => {
-    expect(run(result)).toMatchObject({ started: false, stdout: "" });
+    ["an answer without the start marker", { stdout: "ANSWER" }, "host-ended"],
+    ["a blocked host that exits at once", { status: 1, stderr: "blocked" }, "host-ended"],
+    ["a start Windows refuses", { status: null, error: refusedStart }, "UNKNOWN"],
+  ])("throws and records once that %s ran nothing", (_label, result, code) => {
+    const { sink, events } = recording();
+    let thrown: unknown;
+    try {
+      run(result, { securityLogSink: sink });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(WindowsProgramNotRunError);
+    expect(thrown).toMatchObject({ code });
+    expect(windowsProgramDidNotRun(thrown)).toBe(true);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      level: "warn",
+      errorKind: "unavailable",
+      extra: { program: "local-volume", outcome: "unavailable", failureKind: code },
+    });
+  });
+
+  it("returns a program that ran and refused, for the caller to judge", () => {
+    expect(run({ status: 1, stdout: STARTED })).toMatchObject({ started: true, status: 1 });
+  });
+
+  it("tells a question that was never asked from one that failed, through every cause", () => {
+    const wrapped = (cause: unknown): Error => new Error("refused", { cause });
+    for (const never of [
+      new WindowsProgramHostStartError(),
+      new WindowsSystemBinaryMissingError(),
+      new WindowsSystemDirectoryError("unavailable"),
+      wrapped(wrapped(new WindowsProgramNotRunError("host-ended"))),
+    ]) {
+      expect(windowsProgramDidNotRun(never)).toBe(true);
+    }
+    const loop = new Error("loop");
+    loop.cause = loop;
+    for (const other of [
+      new WindowsProgramWorkTimeoutError(),
+      wrapped(new Error("x")),
+      loop,
+      "text",
+    ]) {
+      expect(windowsProgramDidNotRun(other)).toBe(false);
+    }
   });
 
   it("stays silent for a quick program", () => {
@@ -238,7 +322,7 @@ describe("runBoundedPowerShellProgram", () => {
       category: "diagnostic",
       level: "info",
       op: "security.windows-program.run",
-      extra: { program: "owner-private", outcome: "completed" },
+      extra: { program: "owner-private", outcome: "completed", languageMode: "full" },
     });
     expect(events[0]?.durationMs).toBe(WINDOWS_PROGRAM_SLOW_MS + 500);
     expect(JSON.stringify(events)).not.toContain("private-answer");
@@ -263,5 +347,236 @@ describe("runBoundedPowerShellProgram", () => {
       op: "security.windows-program.run",
       extra: { program: "local-volume", outcome },
     });
+  });
+});
+
+describe("a host in Constrained Language Mode", () => {
+  const CONSTRAINED = {
+    preparation: "Import-Module Example",
+    source: "'ANSWER'",
+    input: constrainedInputLine("Mü"),
+    maxOutputBytes: 100,
+  };
+  const REFUSED: RunnerResult = { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" };
+  const answer = (body: string): RunnerResult => ({
+    status: 0,
+    stdout: `${WINDOWS_PROGRAM_STARTED_MARKER}\r\n${body}`,
+    // The host itself writes progress records here.
+    stderr: "#< CLIXML",
+  });
+  const FINISHED = `${WINDOWS_PROGRAM_FINISHED_MARKER}\r\n`;
+
+  function host(...answers: readonly RunnerResult[]): {
+    readonly runner: WindowsProgramRunner;
+    readonly calls: { readonly program: string; readonly input: string }[];
+  } {
+    const calls: { program: string; input: string }[] = [];
+    const runner: WindowsProgramRunner = (_command, args, options) => {
+      calls.push({
+        program: Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le"),
+        input: options.input,
+      });
+      return answers[Math.min(calls.length, answers.length) - 1] ?? REFUSED;
+    };
+    return { runner, calls };
+  }
+
+  it("asks the host for its language before any .NET call, and says so when it is refused", () => {
+    const [search, guard = "", ...rest] = guardedPowerShellProgram(
+      "exit 0",
+      3_000,
+      "PREPARE",
+    ).split("\n");
+    expect(search).toBe(NO_POWERSHELL_MODULE_SEARCH);
+    expect(guard).not.toContain("::");
+    expect(guard).toContain("'KEIKO_CONSTRAINED_LANGUAGE'; exit 0");
+    expect(rest.join("\n")).toBe(boundedPowerShellProgram("exit 0", 3_000, "PREPARE"));
+  });
+
+  it("runs the constrained program instead, and at once the next time", () => {
+    const { runner, calls } = host(REFUSED, answer(`ANSWER\r\n${FINISHED}`));
+    const first = run({}, { runner, constrained: () => CONSTRAINED, input: "full-input\n" });
+    expect(first).toMatchObject({ started: true, languageMode: "constrained", stdout: "ANSWER\n" });
+    run({}, { runner, constrained: () => CONSTRAINED });
+    expect(calls.map(({ input }) => input)).toEqual(["full-input\n", "77,252\n", "77,252\n"]);
+    expect(calls[1]?.program).toBe(constrainedPowerShellProgram(CONSTRAINED));
+  });
+
+  it("builds the constrained program only for a host that needs it, right before it is asked", () => {
+    const build = vi.fn(() => CONSTRAINED);
+    run({ stdout: `${STARTED}ANSWER` }, { constrained: build });
+    expect(build).not.toHaveBeenCalled();
+    const { runner, calls } = host(REFUSED, answer(FINISHED));
+    run({}, { runner, constrained: () => (expect(calls).toHaveLength(1), build()) });
+    expect(build).toHaveBeenCalledOnce();
+  });
+
+  it("allows for both markers and their Windows line ends beside the program's own output", () => {
+    const bounds: number[] = [];
+    const { runner } = host(REFUSED, answer(FINISHED));
+    run(
+      {},
+      {
+        runner: (command, args, options) => {
+          bounds.push(options.maxBuffer);
+          return runner(command, args, options);
+        },
+        constrained: () => CONSTRAINED,
+      },
+    );
+    const markers = `${WINDOWS_PROGRAM_STARTED_MARKER}\r\n${FINISHED}`;
+    expect(bounds[1]).toBe(CONSTRAINED.maxOutputBytes + markers.length);
+  });
+
+  it("never searches for a module: every program turns the search off first", () => {
+    for (const program of [
+      guardedPowerShellProgram("exit 0", 3_000),
+      constrainedPowerShellProgram(CONSTRAINED),
+      boundedConstrainedPowerShellProgram("exit 0", 3_000, "PREPARE"),
+    ]) {
+      expect(program.split("\n")[0]).toBe("$PSModuleAutoLoadingPreference = 'None'");
+    }
+    // Only a full path below PowerShell's own folder: a bare name also looks in the person's folders.
+    expect(windowsModuleImport("Microsoft.PowerShell.Security")).toBe(
+      String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop`,
+    );
+  });
+
+  it("stops at the first error and keeps the host's progress out of the way", () => {
+    const lines = constrainedPowerShellProgram(CONSTRAINED).split("\n");
+    expect(lines.slice(1, 3)).toEqual([
+      "$ProgressPreference = 'SilentlyContinue'",
+      "$ErrorActionPreference = 'Stop'",
+    ]);
+  });
+
+  it("uses no method of a refused type in the framing", () => {
+    const program = constrainedPowerShellProgram(CONSTRAINED);
+    expect(program).not.toMatch(/::|New-Object|Add-Type/u);
+    expect(program.indexOf(CONSTRAINED.preparation)).toBeLessThan(
+      program.indexOf(WINDOWS_PROGRAM_STARTED_MARKER),
+    );
+    expect(program.endsWith(`'${WINDOWS_PROGRAM_FINISHED_MARKER}'`)).toBe(true);
+  });
+
+  it("learns nothing from a constrained program that ends before its end marker", () => {
+    const { runner } = host(REFUSED, answer("ANSWER\r\n"));
+    expect(run({}, { runner, constrained: () => CONSTRAINED })).toMatchObject({
+      started: false,
+      stdout: "",
+    });
+  });
+
+  it("says that a constrained program did not run", () => {
+    const { runner } = host(REFUSED, { status: 1, stdout: "", stderr: "blocked" });
+    expect(() => run({}, { runner, constrained: () => CONSTRAINED })).toThrow(
+      WindowsProgramNotRunError,
+    );
+  });
+
+  it("says that a program without a constrained alternative did not run, and why", () => {
+    const { sink, events } = recording();
+    const { runner, calls } = host(REFUSED);
+    expect(() => run({}, { runner, securityLogSink: sink })).toThrow(
+      expect.objectContaining({ code: "constrained-language" }),
+    );
+    expect(calls).toHaveLength(1);
+    expect(events.map(({ extra }) => extra)).toMatchObject([
+      { languageMode: "constrained", failureKind: "constrained-language" },
+    ]);
+  });
+
+  it.each([
+    ["exits with an error", { ...REFUSED, status: 1 }],
+    ["prints more than the marker", { ...REFUSED, stdout: `${String(REFUSED.stdout)}more` }],
+  ])("does not take a host that %s for a constrained one", (_label, result) => {
+    const { runner, calls } = host(result);
+    expect(() => run({}, { runner, constrained: () => CONSTRAINED })).toThrow(
+      expect.objectContaining({ code: "host-ended" }),
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    [answer(""), WindowsProgramWorkTimeoutError],
+    [{ status: null, stdout: "", stderr: "" }, WindowsProgramHostStartError],
+  ])("tells a stalled constrained program from a host that never came up", (result, expected) => {
+    const { sink, events } = recording();
+    const { runner } = host(REFUSED, { ...result, status: null, error: timedOut() });
+    expect(() =>
+      run({}, { runner, constrained: () => CONSTRAINED, securityLogSink: sink }),
+    ).toThrow(expected);
+    expect(events[0]?.extra).toMatchObject({ languageMode: "constrained" });
+  });
+
+  it("writes text as code units a console code page cannot change", () => {
+    expect(constrainedInputLine("日本 [1]")).toBe("26085,26412,32,91,49,93\n");
+  });
+});
+
+// A program on disk stands in for PowerShell: the asynchronous path starts a real process.
+describe.skipIf(process.platform === "win32")("a constrained host asked asynchronously", () => {
+  const CONSTRAINED = {
+    preparation: "Import-Module Example",
+    source: "'ANSWER'",
+    input: "77\n",
+    maxOutputBytes: 100,
+  };
+
+  // Each start adds one line to `calls`; the answer to a constrained program is its input.
+  const HOST = `#!${process.execPath}
+const fs = require("node:fs");
+const program = Buffer.from(process.argv.at(-1), "base64").toString("utf16le");
+const input = fs.readFileSync(0, "utf8").trim();
+const guarded = program.includes("KEIKO_CONSTRAINED_LANGUAGE");
+fs.appendFileSync(__dirname + "/calls", (guarded ? "guarded " : "constrained ") + input + "\\n");
+console.log(guarded ? "KEIKO_CONSTRAINED_LANGUAGE" : "${WINDOWS_PROGRAM_STARTED_MARKER}\\n" + input + "\\n${WINDOWS_PROGRAM_FINISHED_MARKER}");
+`;
+
+  async function withHost(
+    use: (
+      ask: (
+        constrained: () => typeof CONSTRAINED,
+        signal: AbortSignal,
+      ) => ReturnType<typeof runBoundedPowerShellProgramAsync>,
+    ) => Promise<void>,
+  ): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "keiko-constrained-host-"));
+    try {
+      const executable = join(root, "powershell.cjs");
+      await writeFile(executable, HOST, { mode: 0o700 });
+      await use((constrained, signal) =>
+        runBoundedPowerShellProgramAsync(
+          {
+            program: "local-volume",
+            executable,
+            source: "exit 0",
+            input: "full",
+            workTimeoutMs: 3_000,
+            maxOutputBytes: 64,
+            constrained,
+          },
+          signal,
+        ),
+      );
+      return await readFile(join(root, "calls"), "utf8");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it("asks the constrained program next, and at once from then on; a cancelled one ends there", async () => {
+    const calls = await withHost(async (ask) => {
+      const controller = new AbortController();
+      const cancelled = ask(() => {
+        controller.abort(new Error("cancelled"));
+        return CONSTRAINED;
+      }, controller.signal);
+      await expect(cancelled).rejects.toThrow("cancelled");
+      const { signal } = new AbortController();
+      const answer = { started: true, languageMode: "constrained", stdout: "77\n" };
+      await expect(ask(() => CONSTRAINED, signal)).resolves.toMatchObject(answer);
+    });
+    expect(calls).toBe("guarded full\nconstrained 77\n");
   });
 });
