@@ -1,5 +1,5 @@
 import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
@@ -72,6 +72,12 @@ async function framePainted(page: Page): Promise<void> {
         );
       }),
   );
+}
+
+// A dock that scrolls snaps to whole pixels, so half a pixel is not a movement.
+async function expectUnmoved(control: Locator, y: number): Promise<void> {
+  const box = await control.boundingBox();
+  expect(Math.abs((box?.y ?? Number.NaN) - y)).toBeLessThanOrEqual(0.5);
 }
 
 // How far the region that scrolls around a control is from its end. One that holds everything without
@@ -424,6 +430,9 @@ for (const mode of MODES) {
         const menu = page.getByRole("listbox", { name: mode.choose });
         await expect(menu).toBeVisible();
         await expect(menu.getByRole("option", { name: "fixture-repo" })).toBeVisible();
+        // Opening the list changes the dock once more. The selector stays where it was pressed.
+        await framePainted(page);
+        await expectUnmoved(trigger, before.y);
         await page.keyboard.press("Escape");
         await expect(menu).toBeHidden();
       } finally {
