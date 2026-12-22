@@ -7,9 +7,13 @@ import type { SecurityLogEvent, SecurityLogSink } from "./log-port.js";
 import {
   boundedPowerShellProgram,
   boundedPowerShellTimeoutMs,
+  constrainedInputLine,
+  constrainedPowerShellProgram,
+  guardedPowerShellProgram,
   runBoundedPowerShellProgram,
   runWindowsProgramCommandAsync,
   WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS,
+  WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_SLOW_MS,
   WINDOWS_PROGRAM_STARTED_MARKER,
   WindowsProgramHostStartError,
@@ -161,6 +165,7 @@ describe("runBoundedPowerShellProgram", () => {
     );
     expect(result).toEqual({
       started: true,
+      languageMode: "full",
       error: undefined,
       status: 0,
       stdout: "ANSWER",
@@ -175,7 +180,7 @@ describe("runBoundedPowerShellProgram", () => {
       "-EncodedCommand",
     ]);
     expect(Buffer.from(args?.[4] ?? "", "base64").toString("utf16le")).toBe(
-      boundedPowerShellProgram("exit 0", 10_000),
+      guardedPowerShellProgram("exit 0", 10_000),
     );
     expect(options).toEqual({
       encoding: "utf8",
@@ -238,7 +243,7 @@ describe("runBoundedPowerShellProgram", () => {
       category: "diagnostic",
       level: "info",
       op: "security.windows-program.run",
-      extra: { program: "owner-private", outcome: "completed" },
+      extra: { program: "owner-private", outcome: "completed", languageMode: "full" },
     });
     expect(events[0]?.durationMs).toBe(WINDOWS_PROGRAM_SLOW_MS + 500);
     expect(JSON.stringify(events)).not.toContain("private-answer");
@@ -263,5 +268,104 @@ describe("runBoundedPowerShellProgram", () => {
       op: "security.windows-program.run",
       extra: { program: "local-volume", outcome },
     });
+  });
+});
+
+describe("a host in Constrained Language Mode", () => {
+  const CONSTRAINED = {
+    preparation: "Import-Module Example",
+    source: "'ANSWER'",
+    input: constrainedInputLine("Mü"),
+    maxOutputBytes: 100,
+  };
+  const REFUSED: RunnerResult = { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" };
+  const answer = (body: string): RunnerResult => ({
+    status: 0,
+    stdout: `${WINDOWS_PROGRAM_STARTED_MARKER}\r\n${body}`,
+    // The host itself writes progress records here.
+    stderr: "#< CLIXML",
+  });
+  const FINISHED = `${WINDOWS_PROGRAM_FINISHED_MARKER}\r\n`;
+
+  function host(...answers: readonly RunnerResult[]): {
+    readonly runner: WindowsProgramRunner;
+    readonly calls: { readonly program: string; readonly input: string }[];
+  } {
+    const calls: { program: string; input: string }[] = [];
+    const runner: WindowsProgramRunner = (_command, args, options) => {
+      calls.push({
+        program: Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le"),
+        input: options.input,
+      });
+      return answers[Math.min(calls.length, answers.length) - 1] ?? REFUSED;
+    };
+    return { runner, calls };
+  }
+
+  it("asks the host for its language before any .NET call, and says so when it is refused", () => {
+    const [guard = "", ...rest] = guardedPowerShellProgram("exit 0", 3_000, "PREPARE").split("\n");
+    expect(guard).not.toContain("::");
+    expect(guard).toContain("'KEIKO_CONSTRAINED_LANGUAGE'; exit 0");
+    expect(rest.join("\n")).toBe(boundedPowerShellProgram("exit 0", 3_000, "PREPARE"));
+  });
+
+  it("runs the constrained program instead, and at once the next time", () => {
+    const { runner, calls } = host(REFUSED, answer(`ANSWER\r\n${FINISHED}`));
+    const first = run({}, { runner, constrained: CONSTRAINED, input: "full-input\n" });
+    expect(first).toMatchObject({ started: true, languageMode: "constrained", stdout: "ANSWER\n" });
+    run({}, { runner, constrained: CONSTRAINED });
+    expect(calls.map(({ input }) => input)).toEqual(["full-input\n", "77,252\n", "77,252\n"]);
+    expect(calls[1]?.program).toBe(constrainedPowerShellProgram(CONSTRAINED));
+  });
+
+  it("uses no method of a refused type in the framing", () => {
+    const program = constrainedPowerShellProgram(CONSTRAINED);
+    expect(program).not.toMatch(/::|New-Object|Add-Type/u);
+    expect(program.indexOf(CONSTRAINED.preparation)).toBeLessThan(
+      program.indexOf(WINDOWS_PROGRAM_STARTED_MARKER),
+    );
+    expect(program.endsWith(`'${WINDOWS_PROGRAM_FINISHED_MARKER}'`)).toBe(true);
+  });
+
+  it.each([
+    ["ends before its end marker", answer("ANSWER\r\n")],
+    ["never starts", { status: 1, stdout: "", stderr: "blocked" }],
+  ])("learns nothing from a constrained program that %s", (_label, result) => {
+    const { runner } = host(REFUSED, result);
+    expect(run({}, { runner, constrained: CONSTRAINED })).toMatchObject({
+      started: false,
+      stdout: "",
+    });
+  });
+
+  it("learns nothing when a program has no constrained alternative", () => {
+    const { runner, calls } = host(REFUSED);
+    expect(run({}, { runner })).toMatchObject({ started: false, languageMode: "full" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["exits with an error", { ...REFUSED, status: 1 }],
+    ["prints more than the marker", { ...REFUSED, stdout: `${String(REFUSED.stdout)}more` }],
+  ])("does not take a host that %s for a constrained one", (_label, result) => {
+    const { runner, calls } = host(result);
+    expect(run({}, { runner, constrained: CONSTRAINED })).toMatchObject({ started: false });
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    [answer(""), WindowsProgramWorkTimeoutError],
+    [{ status: null, stdout: "", stderr: "" }, WindowsProgramHostStartError],
+  ])("tells a stalled constrained program from a host that never came up", (result, expected) => {
+    const { sink, events } = recording();
+    const { runner } = host(REFUSED, { ...result, status: null, error: timedOut() });
+    expect(() => run({}, { runner, constrained: CONSTRAINED, securityLogSink: sink })).toThrow(
+      expected,
+    );
+    expect(events[0]?.extra).toMatchObject({ languageMode: "constrained" });
+  });
+
+  it("writes text as code units a console code page cannot change", () => {
+    expect(constrainedInputLine("日本 [1]")).toBe("26085,26412,32,91,49,93\n");
   });
 });

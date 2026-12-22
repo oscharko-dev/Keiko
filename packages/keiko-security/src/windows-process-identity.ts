@@ -13,6 +13,7 @@ import {
   runBoundedPowerShellProgram,
   WindowsProgramHostStartError,
   WindowsProgramWorkTimeoutError,
+  type BoundedPowerShellResult,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
 import { resolveWindowsPowerShellExecutable } from "./windows-system-directory.js";
@@ -41,6 +42,32 @@ try {
   if ($null -ne $process -and $null -ne $process.CommandLine) { [Console]::Out.Write($process.CommandLine) }
 } catch { exit 1 }`;
 
+// The same question where the host refuses .NET methods. The answer is written as code units: a
+// command line may hold any character, and the console's own code page would change it.
+const CONSTRAINED = {
+  preparation: String.raw`Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1"`,
+  source: String.raw`foreach ($line in $input) {
+  if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }
+  $process = CimCmdlets\Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $line) -ErrorAction Stop
+  if ($process.CommandLine) { emit 'C' (([int[]][char[]]$process.CommandLine) -join ',') }
+}`,
+  // Up to six characters for each unit, and a few more for each short line.
+  maxOutputBytes: 7 * 32_768,
+};
+
+function commandLineOf(result: BoundedPowerShellResult): string | undefined {
+  if (result.stdout === "") return undefined;
+  if (result.languageMode === "full") return result.stdout;
+  const lines = result.stdout.trimEnd().split("\n");
+  if (!lines.every((line) => line.startsWith("C|"))) return undefined;
+  const units = lines.map((line) => line.slice("C|".length)).join("");
+  if (!/^\d{1,5}(?:,\d{1,5})*$/u.test(units)) return undefined;
+  return units
+    .split(",")
+    .map((unit) => String.fromCharCode(Number(unit)))
+    .join("");
+}
+
 /** Hermetic seams, plus the one sink every caller must name. */
 export interface WindowsProcessIdentityOptions {
   readonly runner?: WindowsProgramRunner | undefined;
@@ -58,11 +85,12 @@ function queryCommandLine(pid: number, options: WindowsProcessIdentityOptions): 
     input: `${String(pid)}\n`,
     workTimeoutMs: WINDOWS_PROCESS_IDENTITY_TIMEOUT_MS,
     maxOutputBytes: WINDOWS_PROCESS_IDENTITY_MAX_OUTPUT_BYTES,
+    constrained: { ...CONSTRAINED, input: `${String(pid)}\n` },
     runner: options.runner ?? spawnSync,
     securityLogSink: options.securityLogSink,
   });
   const answered = result.started && result.error === undefined && result.status === 0;
-  return answered && result.stdout !== "" ? result.stdout : undefined;
+  return answered ? commandLineOf(result) : undefined;
 }
 
 /**

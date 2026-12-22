@@ -270,7 +270,7 @@
       }
     },
     "keiko-security": {
-      "files": 64,
+      "files": 65,
       "uncoveredFiles": 2,
       "uncoveredLines": 260,
       "totalLines": 4923,

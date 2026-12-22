@@ -966,8 +966,13 @@ On Windows this is decided from the file's ACL. Only the user, SYSTEM and Admini
 write, delete or permission rights. A directory with a broad inherited ACL — a non-system drive,
 where Authenticated Users have Modify by default, or a profile directory to which other local
 accounts were added — makes every file inside it fail this check. A `resolve` or `inspect` phase
-means the check itself could not run (Windows PowerShell missing or blocked by AppLocker or
-Constrained Language Mode); then every such file is refused.
+means the check itself could not run (Windows PowerShell missing or blocked by application control);
+then every such file is refused.
+
+Where application control enforces PowerShell script rules (Constrained Language Mode), versions up to
+1.7.2 refused every such file. Later versions check the file and every folder above it. There a
+file is also refused, with the phase `folder`, when other accounts may rename or delete entries
+of one of those folders, or when one of them is a link.
 
 **Diagnostic Steps**
 
@@ -995,8 +1000,10 @@ icacls '<path-to-file>' /inheritance:r /grant:r "*${me}:(F)" '*S-1-5-18:(F)' '*S
 ```
 
 For a plugin package directory, apply the same command to the directory with `(OI)(CI)(F)` grants
-and `/T`. Keiko itself writes its private state files with this ACL. If the phase is `resolve` or
-`inspect`, ask your administrator to allow inbox Windows PowerShell 5.1 for Keiko; Keiko does not
+and `/T`. Keiko itself writes its private state files with this ACL. If the phase is `folder`,
+apply it to the folder that other accounts can change, or move the file below your own profile. If the
+phase is `resolve` or `inspect`, ask your administrator to allow inbox Windows PowerShell 5.1 for
+Keiko; Keiko does not
 fall back to a weaker check.
 
 ---

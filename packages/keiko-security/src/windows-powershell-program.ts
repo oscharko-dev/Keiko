@@ -16,6 +16,11 @@
 //   - the HOST START has its own allowance (`WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS`), which only
 //     bounds a host that never reaches the program.
 // The verdict stays fail closed in both cases, and the two are told apart in the evidence.
+//
+// TWO LANGUAGE MODES. Application control with script rules (AppLocker, WDAC) runs PowerShell in
+// Constrained Language Mode, which refuses P/Invoke, `[Console]` and most other .NET methods. A
+// program that gives a `constrained` alternative is asked again with that one there: it uses cmdlets
+// and language elements only, reads `$input` and writes short ASCII lines.
 import { execFile } from "node:child_process";
 import { win32 as win32Path } from "node:path";
 import {
@@ -74,6 +79,11 @@ export function commandOutputText(value: string | Buffer | null): string {
  */
 export const WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS = 60_000;
 const MAX_WORK_TIMEOUT_MS = 600_000;
+// Written instead of the start marker when the host refuses .NET methods; the program did not run.
+const CONSTRAINED_LANGUAGE_MARKER = "KEIKO_CONSTRAINED_LANGUAGE";
+const LANGUAGE_MODE_GUARD = `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '${CONSTRAINED_LANGUAGE_MARKER}'; exit 0 }`;
+/** Last line of every constrained program: output without it is incomplete. */
+export const WINDOWS_PROGRAM_FINISHED_MARKER = "KEIKO_PROGRAM_FINISHED";
 /** First line every bounded program writes; a run without it never executed the program. */
 export const WINDOWS_PROGRAM_STARTED_MARKER = "KEIKO_PROGRAM_STARTED";
 // `Process.Kill()` ends the process with exit code -1.
@@ -171,6 +181,12 @@ const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["completed", "host-start-timeout", "work-timeout", "unavailable"],
     },
+    languageMode: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["full", "constrained", "unknown"],
+    },
   },
   causal: "none",
   lifecycle: "state",
@@ -241,6 +257,55 @@ ${boundedPowerShellProgram("}", workTimeoutMs)}
 ${source}`;
 }
 
+/** The bounded program as it is sent: a host that refuses .NET methods says so and runs none of it. */
+export function guardedPowerShellProgram(
+  source: string,
+  workTimeoutMs: number,
+  preparation?: string,
+): string {
+  return `${LANGUAGE_MODE_GUARD}\n${boundedPowerShellProgram(source, workTimeoutMs, preparation)}`;
+}
+
+/**
+ * What a program runs instead where PowerShell is in Constrained Language Mode. It may use cmdlets
+ * and language elements only. There is no watchdog there: the outer limit alone bounds it.
+ */
+export interface ConstrainedPowerShellProgram {
+  readonly source: string;
+  /** Runs before the start marker, like `BoundedPowerShellRun.preparation`. */
+  readonly preparation: string;
+  /** ASCII lines for `$input`; see {@link constrainedInputLine}. */
+  readonly input: string;
+  readonly maxOutputBytes: number;
+}
+
+/**
+ * One line of a constrained program's input: the text as decimal UTF-16 code units, because the
+ * console code page would change a name outside ASCII and Base64 needs a refused .NET method.
+ * {@link CONSTRAINED_TEXT_FUNCTIONS} reads it back.
+ */
+export function constrainedInputLine(text: string): string {
+  return `${Array.from({ length: text.length }, (_, index) => text.charCodeAt(index)).join(",")}\n`;
+}
+
+/**
+ * `decode` turns one input line back into its text; `emit` writes text as short lines
+ * `<tag>|<part>`, so no host can wrap them.
+ */
+export const CONSTRAINED_TEXT_FUNCTIONS = `function decode($line) { -join ($line -split ',' | ForEach-Object { [char][int]$_ }) }
+function emit($tag, $text) { $text -split '(.{1,64})' | Where-Object { $_ -ne '' } | ForEach-Object { $tag + '|' + $_ } }`;
+
+/** The constrained program with its framing: quiet host, preparation, start marker, end marker. */
+export function constrainedPowerShellProgram(program: ConstrainedPowerShellProgram): string {
+  return `$ProgressPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
+${program.preparation}
+'${WINDOWS_PROGRAM_STARTED_MARKER}'
+${CONSTRAINED_TEXT_FUNCTIONS}
+${program.source}
+'${WINDOWS_PROGRAM_FINISHED_MARKER}'`;
+}
+
 /** The outer limit a bounded program runs under: host start allowance plus its own work limit. */
 export function boundedPowerShellTimeoutMs(workTimeoutMs: number): number {
   return WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS + workTimeoutMs;
@@ -260,18 +325,24 @@ export interface BoundedPowerShellRun {
   readonly workTimeoutMs: number;
   /** Bound on the program's own output; the start marker is accounted for separately. */
   readonly maxOutputBytes: number;
+  /** Without one, a host in Constrained Language Mode answers like a host that never ran it. */
+  readonly constrained?: ConstrainedPowerShellProgram | undefined;
   readonly runner: WindowsProgramRunner;
   readonly securityLogSink?: SecurityLogSink | undefined;
   /** Hermetic clock seam for the recorded duration; production callers pass none. */
   readonly now?: (() => number) | undefined;
 }
 
+type LanguageMode = "full" | "constrained";
+
 export interface BoundedPowerShellResult {
   /**
-   * Whether the program's start marker was seen. A caller must treat `false` as a failed run: the
-   * host answered without ever running the program (blocked, or broken before its first statement).
+   * Whether the program ran: its start marker was seen, and for a constrained program its end marker
+   * too. A caller must treat `false` as a failed run: nothing was learned.
    */
   readonly started: boolean;
+  /** Which of the run's two programs answered. */
+  readonly languageMode: LanguageMode;
   /** The runner's own failure, when the run ended without a time limit being hit. */
   readonly error?: Error | undefined;
   readonly status: number | null;
@@ -313,6 +384,7 @@ function emitProgramRun(
   program: WindowsProgramName,
   outcome: WindowsProgramOutcome,
   durationMs: number,
+  languageMode: LanguageMode | "unknown",
 ): void {
   if (outcome === "completed" && durationMs < WINDOWS_PROGRAM_SLOW_MS) return;
   emitSecurityLogEvent(
@@ -323,6 +395,7 @@ function emitProgramRun(
       {
         program,
         outcome,
+        languageMode,
       },
     ),
   );
@@ -336,12 +409,17 @@ export function emitWindowsProgramUnavailable(
   sink: SecurityLogSink | undefined,
   program: WindowsProgramName,
 ): void {
-  emitProgramRun(sink, program, "unavailable", 0);
+  emitProgramRun(sink, program, "unavailable", 0, "unknown");
 }
 
-function startedOutput(stdout: string): string | undefined {
+function startedOutput(stdout: string, languageMode: LanguageMode): string | undefined {
   const marker = `${WINDOWS_PROGRAM_STARTED_MARKER}\n`;
-  return stdout.startsWith(marker) ? stdout.slice(marker.length) : undefined;
+  if (languageMode === "full") {
+    return stdout.startsWith(marker) ? stdout.slice(marker.length) : undefined;
+  }
+  // Cmdlet output ends its lines the Windows way.
+  const text = stdout.replaceAll("\r\n", "\n");
+  return text.startsWith(marker) ? text.slice(marker.length) : undefined;
 }
 
 // Node reports the watchdog's exit code -1 unsigned; the signed form is accepted as well.
@@ -353,21 +431,88 @@ function runnerTimedOut(error: Error | undefined): boolean {
   return error !== undefined && Reflect.get(error, "code") === "ETIMEDOUT";
 }
 
+// The runners whose host answered in Constrained Language Mode. The mode belongs to the machine's
+// policy, so later programs skip the first question. Should the policy be lifted meanwhile, the
+// constrained program still gives the same answer.
+const constrainedRunners = new WeakSet();
+
+interface ProgramAttempt {
+  readonly languageMode: LanguageMode;
+  readonly invocation: WindowsProgramParameters;
+}
+
+function programAttempt(run: Omit<BoundedPowerShellRun, "runner">, runner: object): ProgramAttempt {
+  return run.constrained !== undefined && constrainedRunners.has(runner)
+    ? constrainedAttempt(run, run.constrained)
+    : {
+        languageMode: "full",
+        invocation: programInvocation(
+          run,
+          guardedPowerShellProgram(run.source, run.workTimeoutMs, run.preparation),
+          run.input,
+          run.maxOutputBytes + WINDOWS_PROGRAM_STARTED_MARKER.length + 1,
+        ),
+      };
+}
+
+function constrainedAttempt(
+  run: Omit<BoundedPowerShellRun, "runner">,
+  program: ConstrainedPowerShellProgram,
+): ProgramAttempt {
+  return {
+    languageMode: "constrained",
+    invocation: programInvocation(
+      run,
+      constrainedPowerShellProgram(program),
+      program.input,
+      // Both markers, each with a Windows line end.
+      program.maxOutputBytes +
+        WINDOWS_PROGRAM_STARTED_MARKER.length +
+        WINDOWS_PROGRAM_FINISHED_MARKER.length +
+        4,
+    ),
+  };
+}
+
+/** The alternative to run after `result`, when the host refused the first program's language. */
+function constrainedRetry(
+  run: Omit<BoundedPowerShellRun, "runner">,
+  runner: object,
+  attempt: ProgramAttempt,
+  result: WindowsProgramResult,
+): ProgramAttempt | undefined {
+  const refused =
+    attempt.languageMode === "full" &&
+    result.error === undefined &&
+    result.status === 0 &&
+    commandOutputText(result.stdout).trim() === CONSTRAINED_LANGUAGE_MARKER;
+  if (!refused || run.constrained === undefined) return undefined;
+  constrainedRunners.add(runner);
+  return constrainedAttempt(run, run.constrained);
+}
+
 /**
- * Runs one fixed program under both bounds. Throws {@link WindowsProgramHostStartError} when the
- * host never reached the program and {@link WindowsProgramWorkTimeoutError} when the program's own
- * work exceeded its limit; otherwise returns what the program produced for the caller to judge. A
- * slow or timed-out run is one body-free `security.windows-program.run` line.
+ * Runs one fixed program under both bounds, or its constrained alternative where the host refuses
+ * .NET methods. Throws {@link WindowsProgramHostStartError} when the host never reached the program
+ * and {@link WindowsProgramWorkTimeoutError} when the program's own work exceeded its limit;
+ * otherwise returns what the program produced for the caller to judge. A slow or timed-out run is
+ * one body-free `security.windows-program.run` line.
  */
 export function runBoundedPowerShellProgram(run: BoundedPowerShellRun): BoundedPowerShellResult {
   const now = run.now ?? ((): number => performance.now());
-  programObserver?.(boundedPowerShellTimeoutMs(run.workTimeoutMs));
+  const ask = (attempt: ProgramAttempt): WindowsProgramResult => {
+    programObserver?.(boundedPowerShellTimeoutMs(run.workTimeoutMs));
+    return run.runner(...attempt.invocation);
+  };
   const startedAt = now();
-  return interpretProgramResult(
-    run,
-    run.runner(...boundedProgramInvocation(run)),
-    now() - startedAt,
-  );
+  const first = programAttempt(run, run.runner);
+  const result = ask(first);
+  const retry = constrainedRetry(run, run.runner, first, result);
+  if (retry === undefined) {
+    return interpretProgramResult(run, first.languageMode, result, now() - startedAt);
+  }
+  const answer = ask(retry);
+  return interpretProgramResult(run, retry.languageMode, answer, now() - startedAt);
 }
 
 export async function runBoundedPowerShellProgramAsync(
@@ -376,13 +521,23 @@ export async function runBoundedPowerShellProgramAsync(
 ): Promise<BoundedPowerShellResult> {
   const now = run.now ?? ((): number => performance.now());
   const startedAt = now();
-  const result = await runWindowsProgramCommandAsync(...boundedProgramInvocation(run), signal);
+  let attempt = programAttempt(run, runWindowsProgramCommandAsync);
+  let result = await runWindowsProgramCommandAsync(...attempt.invocation, signal);
   signal.throwIfAborted();
-  return interpretProgramResult(run, result, now() - startedAt);
+  const retry = constrainedRetry(run, runWindowsProgramCommandAsync, attempt, result);
+  if (retry !== undefined) {
+    attempt = retry;
+    result = await runWindowsProgramCommandAsync(...attempt.invocation, signal);
+    signal.throwIfAborted();
+  }
+  return interpretProgramResult(run, attempt.languageMode, result, now() - startedAt);
 }
 
-function boundedProgramInvocation(
+function programInvocation(
   run: Omit<BoundedPowerShellRun, "runner">,
+  program: string,
+  input: string,
+  maxBuffer: number,
 ): WindowsProgramParameters {
   return [
     run.executable,
@@ -391,15 +546,13 @@ function boundedProgramInvocation(
       "-NoProfile",
       "-NonInteractive",
       "-EncodedCommand",
-      encodePowerShellProgram(
-        boundedPowerShellProgram(run.source, run.workTimeoutMs, run.preparation),
-      ),
+      encodePowerShellProgram(program),
     ],
     {
       encoding: "utf8",
       env: trustedPowerShellEnvironment(run.executable),
-      input: run.input,
-      maxBuffer: run.maxOutputBytes + WINDOWS_PROGRAM_STARTED_MARKER.length + 1,
+      input,
+      maxBuffer,
       shell: false,
       timeout: boundedPowerShellTimeoutMs(run.workTimeoutMs),
       windowsHide: true,
@@ -409,26 +562,40 @@ function boundedProgramInvocation(
 
 function interpretProgramResult(
   run: Omit<BoundedPowerShellRun, "runner">,
+  languageMode: LanguageMode,
   result: WindowsProgramResult,
   elapsedMs: number,
 ): BoundedPowerShellResult {
-  const durationMs = Math.round(elapsedMs);
-  const stdout = startedOutput(commandOutputText(result.stdout));
+  const report = (outcome: WindowsProgramOutcome): void => {
+    emitProgramRun(run.securityLogSink, run.program, outcome, Math.round(elapsedMs), languageMode);
+  };
+  const stdout = startedOutput(commandOutputText(result.stdout), languageMode);
   const timedOut = runnerTimedOut(result.error);
   if (stdout === undefined && timedOut) {
-    emitProgramRun(run.securityLogSink, run.program, "host-start-timeout", durationMs);
+    report("host-start-timeout");
     throw new WindowsProgramHostStartError();
   }
   if (stdout !== undefined && (timedOut || endedByWatchdog(result.status))) {
-    emitProgramRun(run.securityLogSink, run.program, "work-timeout", durationMs);
+    report("work-timeout");
     throw new WindowsProgramWorkTimeoutError();
   }
-  emitProgramRun(run.securityLogSink, run.program, "completed", durationMs);
+  report("completed");
   return {
-    started: stdout !== undefined,
+    ...(languageMode === "full"
+      ? { started: stdout !== undefined, stdout: stdout ?? "" }
+      : finishedOutput(stdout)),
+    languageMode,
     error: result.error,
     status: result.status,
-    stdout: stdout ?? "",
     stderr: commandOutputText(result.stderr),
   };
+}
+
+function finishedOutput(
+  stdout: string | undefined,
+): Pick<BoundedPowerShellResult, "started" | "stdout"> {
+  const marker = `${WINDOWS_PROGRAM_FINISHED_MARKER}\n`;
+  return stdout?.endsWith(marker) === true
+    ? { started: true, stdout: stdout.slice(0, -marker.length) }
+    : { started: false, stdout: "" };
 }

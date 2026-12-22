@@ -1614,6 +1614,7 @@
     "keiko-security/windows-owner-private",
     "keiko-security/windows-powershell-program",
     "keiko-security/windows-process-identity",
+    "keiko-security/windows-sddl",
     "keiko-security/windows-security-descriptor",
     "keiko-security/windows-shortcuts",
     "keiko-security/windows-system-directory",

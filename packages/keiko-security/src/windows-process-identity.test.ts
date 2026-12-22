@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SecurityLogEvent } from "./log-port.js";
 import {
   boundedPowerShellTimeoutMs,
+  WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_STARTED_MARKER,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
@@ -132,9 +133,10 @@ describe("readWindowsProcessCommandLine", () => {
     read({ stdout: STARTED }, (seen) => {
       call = seen;
     });
-    const lines = Buffer.from(call?.[1].at(-1) ?? "", "base64")
+    const [guard, ...lines] = Buffer.from(call?.[1].at(-1) ?? "", "base64")
       .toString("utf16le")
       .split("\n");
+    expect(guard).toContain("LanguageMode");
     expect(lines[0]).toBe("Import-Module CimCmdlets -ErrorAction Stop");
     expect(lines[1]).toContain(WINDOWS_PROGRAM_STARTED_MARKER);
     expect(lines[2]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(3000)");
@@ -206,5 +208,47 @@ describe("readWindowsProcessCommandLine", () => {
       extra: { program: "process-identity", outcome: "host-start-timeout" },
     });
     expect(JSON.stringify(events)).not.toMatch(/\b4711\b/u);
+  });
+});
+
+describe("readWindowsProcessCommandLine without .NET methods", () => {
+  function answered(lines: readonly string[], programs: string[] = []): string | undefined {
+    const all = [WINDOWS_PROGRAM_STARTED_MARKER, ...lines, WINDOWS_PROGRAM_FINISHED_MARKER];
+    return readWindowsProcessCommandLine(4711, {
+      resolvePowerShell: () => POWERSHELL,
+      runner: (_command, args, options) => {
+        expect(options.input).toBe("4711\n");
+        programs.push(Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le"));
+        return programs.length === 1
+          ? { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" }
+          : { status: 0, stdout: all.map((line) => `${line}\r\n`).join(""), stderr: "" };
+      },
+      securityLogSink: nullSecurityLogSink(),
+    });
+  }
+  // The program cuts the numbers anywhere.
+  const cut = (text: string): string[] =>
+    (
+      Array.from({ length: text.length }, (_, at) => text.charCodeAt(at))
+        .join(",")
+        .match(/.{1,7}/gu) ?? []
+    ).map((part) => `C|${part}`);
+
+  it.each([COMMAND_LINE, String.raw`"C:\Users\Müller\日本\node.exe" 😀 a|b,c`])(
+    "reads %s unchanged whatever the console's code page",
+    (commandLine) => {
+      const programs: string[] = [];
+      expect(answered(cut(commandLine), programs)).toBe(commandLine);
+      expect(programs[1]).not.toMatch(/::|New-Object|Add-Type|\.\w+\(/u);
+    },
+  );
+
+  it.each([
+    ["no such process", []],
+    ["a foreign line", ["C|78", "WARNING"]],
+    ["something other than numbers", ["C|78,x"]],
+    ["an answer that ends in the middle", ["C|78,"]],
+  ])("learns nothing from %s", (_label, lines) => {
+    expect(answered(lines)).toBeUndefined();
   });
 });

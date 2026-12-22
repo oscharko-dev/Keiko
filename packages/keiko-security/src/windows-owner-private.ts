@@ -5,7 +5,12 @@
 // opened without following a reparse point — and the decision lives in
 // windows-security-descriptor.ts. The caller binds those facts to its own open descriptor by volume
 // serial and file index, so a file swapped after the inspection is refused, not read.
+//
+// Under PowerShell script rules no program can open a handle (ADR-0182 D8). There the facts are read
+// by path instead, from the drive's root down, and count only where nobody else may replace any
+// folder on the way: such a path keeps naming the object that was inspected.
 import { spawnSync } from "node:child_process";
+import { lstatSync, type BigIntStats } from "node:fs";
 import { win32 as win32Path } from "node:path";
 import {
   activityLogEvent,
@@ -25,14 +30,17 @@ import {
   resolveWindowsSystemBinary,
 } from "./windows-system-directory.js";
 import type { WindowsLocalVolumeRunner } from "./windows-local-volume.js";
+import { windowsDescriptorFromSddl } from "./windows-sddl.js";
 import {
   commandOutputText,
+  constrainedInputLine,
   kernel32PInvokePrelude,
   runBoundedPowerShellProgram,
   runBoundedPowerShellProgramAsync,
   runWindowsProgramCommandAsync,
   type BoundedPowerShellResult,
   type BoundedPowerShellRun,
+  type ConstrainedPowerShellProgram,
 } from "./windows-powershell-program.js";
 
 export const WINDOWS_OWNER_PRIVATE_TIMEOUT_MS = 20_000;
@@ -57,7 +65,7 @@ const SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION = defineActivityLogOperat
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["input", "resolve", "inspect", "protect"],
+      values: ["input", "resolve", "inspect", "folder", "protect"],
     },
   },
   causal: "none",
@@ -104,9 +112,13 @@ export type WindowsOwnerPrivateVerdict =
         | "replaced";
     };
 
+type Identify = (path: string) => BigIntStats;
+
 export interface WindowsOwnerPrivateOptions {
   readonly runner?: WindowsLocalVolumeRunner | undefined;
   readonly resolvePowerShell?: (() => string) | undefined;
+  /** Hermetic seam for the identity of an object the constrained program inspected by path. */
+  readonly identify?: Identify | undefined;
   /** Required: the refusal and slow-run lines of the DACL tools go here. A seam passes the null sink. */
   readonly securityLogSink: SecurityLogSink;
 }
@@ -165,6 +177,26 @@ while ($true) {
     } finally { $h.Dispose() }
   } catch { $out = "E|$index" }
   [Console]::Out.Write($out + [char]10)
+  $index += 1
+}`;
+
+// The same facts for a host that refuses .NET methods. The modules are loaded from Windows' own folder,
+// never by a search that also looks in the profile. The permissions of an object are read BEFORE its
+// attributes: from then on nobody else can replace it, so the attributes are those of the same object.
+const CONSTRAINED_PREPARATION = String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1"
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1"`;
+const CONSTRAINED_QUERY = String.raw`$account = "$(& "$env:SystemRoot\System32\whoami.exe" /user /fo csv /nh)"
+if ($account -notmatch '"(S-1-[0-9-]+)"$') { exit 1 }
+'P|' + $Matches[1]
+$index = 0
+foreach ($line in $input) {
+  try {
+    $p = decode $line
+    $sddl = (Microsoft.PowerShell.Security\Get-Acl -LiteralPath $p -ErrorAction Stop).Sddl
+    $item = Microsoft.PowerShell.Management\Get-Item -LiteralPath $p -Force -ErrorAction Stop
+    emit "S|$index" $sddl
+    "F|$index|" + [int]$item.Attributes
+  } catch { "E|$index" }
   $index += 1
 }`;
 
@@ -246,6 +278,182 @@ function parseInspection(stdout: string, count: number): WindowsOwnerPrivateInsp
   return { principal, files };
 }
 
+/** Every folder on the way to each path before the path itself, each object once. */
+function pathsFromTheRoot(paths: readonly string[]): readonly string[] {
+  const ordered = new Set<string>();
+  for (const path of paths) {
+    const chain = [path];
+    for (let at = path; win32Path.dirname(at) !== at; at = win32Path.dirname(at)) {
+      chain.push(win32Path.dirname(at));
+    }
+    for (const entry of chain.reverse()) ordered.add(entry);
+  }
+  return [...ordered];
+}
+
+interface PathFacts {
+  readonly attributes: number;
+  readonly descriptor: Uint8Array;
+}
+
+/** One object's lines: its descriptor text in parts, then its attributes; or `E` for neither. */
+function parsePathFacts(lines: readonly string[], index: number): PathFacts | undefined {
+  const last = lines.at(-1);
+  if (last === `E|${String(index)}`) return undefined;
+  const attributes = new RegExp(`^F\\|${String(index)}\\|(\\d{1,10})$`, "u").exec(last ?? "")?.[1];
+  const prefix = `S|${String(index)}|`;
+  const parts = lines.slice(0, -1);
+  if (attributes === undefined || !parts.every((part) => part.startsWith(prefix))) {
+    throw new Error("windows-owner-private-output-invalid");
+  }
+  const sddl = parts.map((part) => part.slice(prefix.length)).join("");
+  const descriptor = windowsDescriptorFromSddl(sddl);
+  return descriptor === undefined
+    ? undefined
+    : { attributes: Number(unsigned(attributes)), descriptor };
+}
+
+function parsePathInspection(
+  stdout: string,
+  count: number,
+): { readonly userSid: string; readonly objects: readonly (PathFacts | undefined)[] } {
+  const [principal = "", ...lines] = stdout.split("\n").slice(0, -1);
+  const userSid = principal.slice("P|".length);
+  if (!principal.startsWith("P|") || !SID.test(userSid)) {
+    throw new Error("windows-owner-private-output-invalid");
+  }
+  const objects: (PathFacts | undefined)[] = [];
+  let open: string[] = [];
+  for (const line of lines) {
+    open.push(line);
+    if (line.startsWith("S|")) continue;
+    objects.push(parsePathFacts(open, objects.length));
+    open = [];
+  }
+  if (open.length > 0 || objects.length !== count) {
+    throw new Error("windows-owner-private-output-invalid");
+  }
+  return { userSid, objects };
+}
+
+const identifyPath: Identify = (path) => lstatSync(path, { bigint: true });
+
+/** The object a path names now, or `undefined` when it names none. */
+function identityOf(path: string, identify: Identify): BigIntStats | undefined {
+  try {
+    return identify(path);
+  } catch {
+    // Missing or unreadable: the caller reports the object as unavailable, and that is refused.
+    return undefined;
+  }
+}
+
+/** A real folder in which nobody else may replace, rename or remove an entry, itself included. */
+function keepsItsEntries(
+  facts: PathFacts | undefined,
+  principal: WindowsDescriptorPrincipal,
+): boolean {
+  if (facts === undefined) return false;
+  const kind = facts.attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT);
+  return (
+    kind === FILE_ATTRIBUTE_DIRECTORY &&
+    evaluateWindowsDirectorySecurityDescriptor(facts.descriptor, principal, "directory-ancestor")
+      .kind === "owner-private"
+  );
+}
+
+/**
+ * The facts of the constrained program. An object counts only below folders that keep their entries:
+ * from the moment its own folder was judged, nobody else can make its path name another object,
+ * unless its own permissions allow that, and then its verdict refuses it anyway. That is why Node may
+ * read the identity and why the order from the root down matters. `before` closes the one gap left:
+ * the person's own program saving the file anew while it is inspected.
+ */
+function pathInspection(stdout: string, request: InspectionRequest): WindowsOwnerPrivateInspection {
+  const ordered = pathsFromTheRoot(request.paths);
+  const { userSid, objects } = parsePathInspection(stdout, ordered.length);
+  // The token's default owner is not readable here. Assuming the user is the stricter answer: an
+  // object owned by Administrators is then refused for an elevated process too.
+  const principal = { userSid, tokenOwnerSid: userSid };
+  const kept = new Set<string>();
+  const facts = new Map(ordered.map((path, index) => [path, objects[index]]));
+  const reachable = (path: string): boolean => {
+    const parent = win32Path.dirname(path);
+    return parent === path || kept.has(parent);
+  };
+  for (const path of ordered) {
+    if (reachable(path) && keepsItsEntries(facts.get(path), principal)) kept.add(path);
+  }
+  if (request.paths.some((path) => facts.get(path) !== undefined && !reachable(path))) {
+    reportUntrustedFolder(request.securityLogSink);
+  }
+  const files = request.paths.map((path, index) =>
+    identifiedFacts(
+      reachable(path) ? facts.get(path) : undefined,
+      request.before[index],
+      identityOf(path, request.identify),
+    ),
+  );
+  return { principal, files };
+}
+
+function identifiedFacts(
+  facts: PathFacts | undefined,
+  before: BigIntStats | undefined,
+  after: BigIntStats | undefined,
+): WindowsOwnerPrivateFacts {
+  if (facts === undefined || before === undefined || after === undefined) {
+    return { kind: "unavailable" };
+  }
+  const { dev, ino, nlink } = after;
+  if (before.dev !== dev || before.ino !== ino) return { kind: "unavailable" };
+  return { kind: "facts", ...facts, volumeSerial: dev, fileIndex: ino, links: Number(nlink) };
+}
+
+/** A file could be read, but not trusted: a folder above it is a link, unreadable or open to others. */
+function reportUntrustedFolder(sink: SecurityLogSink): void {
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(
+      SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION,
+      { level: "warn", errorKind: "unsafe-target" },
+      { failureKind: "untrusted-folder", phase: "folder" },
+    ),
+  );
+}
+
+/** What the constrained program needs beyond its output; the paths are normalized. */
+interface InspectionRequest {
+  readonly securityLogSink: SecurityLogSink;
+  readonly paths: readonly string[];
+  readonly identify: Identify;
+  readonly before: readonly (BigIntStats | undefined)[];
+}
+
+function inspectionRequest(
+  paths: readonly string[],
+  options: Pick<WindowsOwnerPrivateOptions, "identify" | "securityLogSink">,
+): InspectionRequest {
+  const identify = options.identify ?? identifyPath;
+  const normalized = paths.map((path) => win32Path.normalize(path));
+  return {
+    paths: normalized,
+    securityLogSink: options.securityLogSink,
+    identify,
+    before: normalized.map((path) => identityOf(path, identify)),
+  };
+}
+
+function constrainedProgram(paths: readonly string[]): ConstrainedPowerShellProgram {
+  const ordered = pathsFromTheRoot(paths);
+  return {
+    preparation: CONSTRAINED_PREPARATION,
+    source: CONSTRAINED_QUERY,
+    input: ordered.map(constrainedInputLine).join(""),
+    maxOutputBytes: MAX_LINE_BYTES * (ordered.length + 1),
+  };
+}
+
 function ownerPrivateProgram(
   paths: readonly string[],
   executable: string,
@@ -260,22 +468,27 @@ function ownerPrivateProgram(
     input: `${input}\n`,
     workTimeoutMs: WINDOWS_OWNER_PRIVATE_TIMEOUT_MS,
     maxOutputBytes: MAX_LINE_BYTES * (paths.length + 1),
+    constrained: constrainedProgram(paths.map((path) => win32Path.normalize(path))),
     securityLogSink,
   };
 }
 
 function inspectProgramResult(
   result: BoundedPowerShellResult,
-  count: number,
+  request: InspectionRequest,
 ): WindowsOwnerPrivateInspection {
+  const constrained = result.languageMode === "constrained";
   const failed = [
     !result.started,
     result.error !== undefined,
     result.status !== 0,
-    result.stderr !== "",
+    // A constrained program is judged by its end marker: the host itself writes to this stream.
+    !constrained && result.stderr !== "",
   ];
   if (failed.some(Boolean)) throw new Error("windows-owner-private-unavailable");
-  return parseInspection(result.stdout, count);
+  return constrained
+    ? pathInspection(result.stdout, request)
+    : parseInspection(result.stdout, request.paths.length);
 }
 
 type OwnerPrivatePhase = "input" | "resolve" | "inspect" | "protect";
@@ -311,12 +524,13 @@ export function inspectWindowsOwnerPrivateFiles(
     phase = "resolve";
     const executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
     phase = "inspect";
+    const request = inspectionRequest(paths, options);
     return inspectProgramResult(
       runBoundedPowerShellProgram({
         ...ownerPrivateProgram(paths, executable, options.securityLogSink),
         runner: options.runner ?? spawnSync,
       }),
-      paths.length,
+      request,
     );
   } catch (error) {
     return reportPrivateRefusal(options, phase, error);
@@ -335,11 +549,12 @@ export async function inspectWindowsOwnerPrivateFilesAsync(
     phase = "resolve";
     const executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
     phase = "inspect";
+    const request = inspectionRequest(paths, options);
     const result = await runBoundedPowerShellProgramAsync(
       ownerPrivateProgram(paths, executable, options.securityLogSink),
       signal,
     );
-    return inspectProgramResult(result, paths.length);
+    return inspectProgramResult(result, request);
   } catch (error) {
     signal.throwIfAborted();
     return reportPrivateRefusal(options, phase, error);
