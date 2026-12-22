@@ -356,6 +356,28 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     await lane.dispose();
   });
 
+  it.each(["stdout", "stderr"])("ends a job whose %s can no longer be read", async (name) => {
+    state("flood");
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    const running = lane.execute(jobOf([]), new Writable({ write: (_c, _e, done) => done() }));
+    const [client] = [...lane.clients.keys()];
+    client[name].destroy(new Error("read failed"));
+    await expect(running).rejects.toThrow("read failed");
+    await lane.dispose();
+  });
+
+  it("reports a docker answer that can no longer be read", async () => {
+    state("hang-inspect");
+    const lane = linuxLane();
+    const answer = lane.capture(["image", "inspect", "x"]);
+    const [client] = [...lane.clients.keys()];
+    client.stdout.destroy(new Error("read failed"));
+    await expect(answer).rejects.toThrow("read failed");
+    client.kill("SIGKILL");
+    await lane.dispose();
+  });
+
   it("cleans up out of reach of a second Ctrl-C", async () => {
     await linuxLane().dispose();
     const own = execFileSync("/bin/ps", ["-o", "pgid=", "-p", String(process.pid)]).toString();

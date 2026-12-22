@@ -69,7 +69,7 @@ function runLogged(command, args, { log, input, started, ...options }) {
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
   started?.(child);
-  for (const stream of [child.stdout, child.stderr]) stream.pipe(log, { end: false });
+  const output = [child.stdout, child.stderr];
   if (input !== undefined) {
     // A child that ended early closes its input first; its exit code already says it failed.
     child.stdin.on("error", () => undefined);
@@ -77,11 +77,16 @@ function runLogged(command, args, { log, input, started, ...options }) {
   }
   return new Promise((resolveExit, reject) => {
     // Nobody reads the output any more once the log is broken, and the child would wait for that.
+    // Output that can no longer be read would leave a log that looks complete.
     const breakOff = (error) => {
       child.kill("SIGTERM");
-      for (const stream of [child.stdout, child.stderr]) stream.resume();
+      for (const stream of output) stream.resume();
       reject(error);
     };
+    for (const stream of output) {
+      stream.on("error", breakOff);
+      stream.pipe(log, { end: false });
+    }
     log.once("error", breakOff);
     child.once("error", reject);
     child.once("close", (code) => {
@@ -91,7 +96,7 @@ function runLogged(command, args, { log, input, started, ...options }) {
     child.once("exit", () => {
       // A program a job left running keeps the output open. It must not keep the run waiting.
       const close = () => {
-        for (const stream of [child.stdout, child.stderr]) stream.destroy();
+        for (const stream of output) stream.destroy();
       };
       setTimeout(close, DRAIN_MS).unref();
     });
@@ -104,6 +109,7 @@ async function capture(command, args, { started, ...options } = {}) {
   const chunks = [];
   child.stdout.on("data", (chunk) => chunks.push(chunk));
   const code = await new Promise((resolveExit, reject) => {
+    child.stdout.on("error", reject);
     child.once("error", reject);
     child.once("close", resolveExit);
   });
