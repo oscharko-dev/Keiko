@@ -261,9 +261,12 @@ const READER_UNAVAILABLE = {
   missing: "ReaderMissing",
   "policy-refused": "ReaderPolicyRefused",
   "launch-refused": "ReaderLaunchRefused",
+  "probe-waiting": "ReaderProbeWaiting",
   "probe-mismatch": "ReaderProbeWrongReply",
   "probe-silent-exit": "ReaderProbeNoReply",
 } as const;
+
+type WindowsReaderFallback = WindowsLaunchRefusal | "launch-refused" | "probe-waiting";
 
 interface ContainedTextInput {
   readonly root: string;
@@ -626,7 +629,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     signal: AbortSignal,
     root: string,
     verified: SecureWorkspaceTextReadArtifact,
-    unavailable: WindowsLaunchRefusal,
+    unavailable: WindowsReaderFallback,
   ): Promise<SecureWorkspaceNativeBytesResult> {
     if (operation === "list") return { ok: false, reason: "native-io-unavailable" };
     if (!allowedContainedPath(request)) return { ok: false, reason: "denied" };
@@ -1160,17 +1163,14 @@ async function readerStartRefusal(
   deps: SecureWorkspaceTextReadDeps,
   verified: SecureWorkspaceTextReadArtifact,
   signal: AbortSignal,
-): Promise<WindowsLaunchRefusal | "probe-failed" | undefined> {
+): Promise<WindowsReaderFallback | "probe-failed" | undefined> {
   const factory = deps.processFactory;
   if (deps.allowContainedReadOnLaunchRefusal !== true || verified.target !== "win32-x64")
     return undefined;
   try {
     const verdict = await factory.probeWindowsStart?.(verified, signal);
-    return verdict === "started"
-      ? undefined
-      : verdict === "probe-waiting" || verdict === "spawn-refused"
-        ? "probe-failed"
-        : verdict;
+    if (verdict === "started") return undefined;
+    return verdict === "spawn-refused" ? "launch-refused" : verdict;
   } catch {
     // A probe error gives no proof of application control. Keep the read closed.
     return "probe-failed";
@@ -1187,9 +1187,10 @@ function readerLoss(
   )
     return undefined;
   const platform = deps.platform ?? { os: process.platform, arch: process.arch };
-  if (secureWorkspaceReadTargetFor(platform) === "win32-x64")
-    return error.reason === "launch-missing" ? "missing" : undefined;
-  return error.reason === "launch-refused" ? "launch-refused" : undefined;
+  if (error.reason === "launch-refused") return "launch-refused";
+  return error.reason === "launch-missing" && secureWorkspaceReadTargetFor(platform) === "win32-x64"
+    ? "missing"
+    : undefined;
 }
 
 async function resolveVerifiedReadMaterial(

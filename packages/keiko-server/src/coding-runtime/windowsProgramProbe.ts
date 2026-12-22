@@ -16,6 +16,10 @@ export type WindowsLaunchProbeOutcome =
 
 export type WindowsLaunchRefusal = "probe-mismatch" | "probe-silent-exit";
 
+export function isWindowsProgramCreationRefusalCode(code: unknown): boolean {
+  return code === "UNKNOWN" || code === "EACCES" || code === "EPERM";
+}
+
 export interface WindowsProbeSource {
   readonly path: string;
   readonly identity: string;

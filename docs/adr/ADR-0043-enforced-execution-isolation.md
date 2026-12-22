@@ -1808,10 +1808,13 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     the execution root's. The pin is replaced, not extended, when a later build supersedes it, and
     the package drops the build when an official Node.js carries libuv 1.53.
     Before it grants a private copy to a step, Keiko checks its pinned bytes and expects the
-    fixed version line from a probe that receives no project input or credentials. A refusal is
-    remembered for the installed file identity and pin while Keiko is open. If the check cannot
-    confirm Node.js, the isolated verification explains why it did not start. This is a check
-    on the copied image; the supervisor's process receipt reports ownership of the subsequent
+    fixed version line from a probe that receives no project input or credentials. An exit without
+    a valid reply is remembered for the installed file identity and pin. If Windows refuses to
+    create the private Node.js probe, a Workbench project check with a confirmed supervisor can
+    select the existing host route for that check. The host route still requires the person's
+    script trust in every mode. A creation refusal is evaluated again for the next check.
+    Other callers and unconfirmed checks stay protected and explain why the check did not start.
+    This is a check on the copied image; the supervisor's process receipt reports ownership of the subsequent
     step, and does not identify a Node.js process launched in that step.
     This preflight is sufficient for 1.7.3. Confirmation from the Node.js instance inside the step
     is planned for the next runtime version.

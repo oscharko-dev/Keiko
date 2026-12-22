@@ -1,5 +1,8 @@
 import { isAbsolute, win32 } from "node:path";
-import type { WindowsLaunchProbeOutcome } from "./windowsProgramProbe.js";
+import {
+  isWindowsProgramCreationRefusalCode,
+  type WindowsLaunchProbeOutcome,
+} from "./windowsProgramProbe.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 import { isCreationRefusal } from "./windowsUnguardedRuntime.js";
 import {
@@ -67,6 +70,7 @@ export interface SecureWorkspaceReadProcessPortDeps {
   /** Fixed safe server-owned directory, never the workspace root. */
   readonly cwd: string;
   readonly spawn: SecureWorkspaceReadProcessSpawn;
+  readonly windows?: true;
   readonly snapshotProtocol?: "KSR2/KSS2";
   readonly nativeProtocol?: "KSR3/KSS3";
 }
@@ -110,7 +114,7 @@ export class SecureWorkspaceReadProcessError extends Error {
 
 // Only failure to create a process can be an OS launch refusal. Node reports Windows
 // application control as UNKNOWN. A disappearing executable is never a policy decision.
-async function launchFailure(cause: unknown): Promise<never> {
+async function launchFailure(cause: unknown, windows: boolean): Promise<never> {
   const failure = cause instanceof HelperNotCreated ? await cause.creationError : cause;
   if (failure instanceof Error && "code" in failure && failure.code === "ENOENT")
     throw new SecureWorkspaceReadProcessError(
@@ -120,8 +124,9 @@ async function launchFailure(cause: unknown): Promise<never> {
   if (
     failure instanceof Error &&
     "code" in failure &&
-    isCreationRefusal(failure.code) &&
-    (failure.code !== "UNKNOWN" || process.platform === "win32")
+    (windows
+      ? isWindowsProgramCreationRefusalCode(failure.code)
+      : isCreationRefusal(failure.code) && failure.code !== "UNKNOWN")
   )
     throw new SecureWorkspaceReadProcessError("launch-refused");
   throw new Error("secure-workspace-read-spawn-failed");
@@ -179,7 +184,7 @@ function runOneShot(
         env: {},
       });
     } catch (cause) {
-      resolve(launchFailure(cause));
+      resolve(launchFailure(cause, deps.windows === true));
       return;
     }
     child.stdout.on("data", (chunk) => {

@@ -29,6 +29,7 @@ import {
   planDirectTargetedTests,
   scriptTableDigest,
 } from "@oscharko-dev/keiko-verification";
+import { probeWindowsProgram } from "../coding-runtime/windowsProgramProbe.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import * as tools from "@oscharko-dev/keiko-tools";
 import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -1080,6 +1081,7 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
     offered: boolean,
     copy: Partial<NonNullable<ExecuteVerificationArgs["stepNodeCopy"]>>,
     records: ServerDiagnosticRecord[] = [],
+    workbench?: Pick<ExecuteVerificationArgs, "windowsWorkbenchHost" | "onWindowsWorkbenchHost">,
   ): ReturnType<typeof executeVerificationEnforced> {
     const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-node-pin-")));
     try {
@@ -1091,8 +1093,14 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
         isolation: {
           probe: { available: true, backend: "windows-appcontainer" },
           durationMs: 0,
-          windowsStep: { supervisor: supervisorWith(offered) },
+          windowsStep: {
+            supervisor: supervisorWith(offered),
+            ...(workbench === undefined
+              ? {}
+              : { probeWorkbench: () => Promise.resolve("started") }),
+          },
         },
+        ...workbench,
         stepNodeCopy: {
           pin: () => PIN,
           makeDirectory: () => Promise.resolve(join(root, "unused")),
@@ -1149,6 +1157,41 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       "verification.step-node-copy.dispose",
       "verification.step-node-copy.probe-mismatch",
     ]);
+  });
+
+  it("uses the Workbench host permission after each of three step Node.js creation refusals", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const host = { windowsWorkbenchHost: vi.fn(() => false), onWindowsWorkbenchHost: vi.fn() };
+    const source = { path: "step-node-creation-refusal-fixture", identity: PIN.sha256 };
+    const spawn = vi.fn<() => never>();
+    const started = vi.spyOn(tools, "runCommand");
+    try {
+      for (const code of ["UNKNOWN", "EACCES", "EPERM"]) {
+        spawn.mockImplementationOnce(() => {
+          throw Object.assign(new Error("step Node.js creation refused"), {
+            code,
+            syscall: "spawn",
+          });
+        });
+        const outcome = await runWith(
+          true,
+          {
+            probeStart: ({ signal }) =>
+              probeWindowsProgram({ spawn, expected: [Buffer.from("v26.13.1")] }, signal, source),
+          },
+          [],
+          host,
+        );
+        expect(outcome.probe).toEqual({ available: false, backend: "none" });
+      }
+      expect(spawn).toHaveBeenCalledTimes(3);
+      expect(host.windowsWorkbenchHost).toHaveBeenCalledTimes(3);
+      expect(host.onWindowsWorkbenchHost).toHaveBeenCalledTimes(3);
+      expect(started).not.toHaveBeenCalled();
+    } finally {
+      started.mockRestore();
+      platform.mockRestore();
+    }
   });
 
   it("keeps the fallback only when no step Node.js was ever offered", async () => {

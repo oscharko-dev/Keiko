@@ -1560,11 +1560,13 @@ For Workbench reads without the optional reader, a routine `server.diagnostic.ob
 records `coding-runtime.workspace-read` and the source `secure-workspace-text-read.contained`.
 `ReaderMissing` or `ReaderPolicyRefused` is the discovery decision. On Windows, `ReaderMissing`
 can also record a confirmed missing executable after discovery. `ReaderLaunchRefused` means
-the operating system refused to create the macOS reader and point-of-use verification still passed.
+the operating system refused to create the reader and point-of-use verification still passed.
+The refusal applies to this request only. `ReaderProbeWaiting` means the request used the
+contained descriptor while the Windows probe remained under observation.
 On Windows, `ReaderProbeNoReply` and `ReaderProbeWrongReply` describe the definite verdict
 of the probe that sends no file request. The shared start check records `WAITING` at its foreground
 deadline, `READY` after a valid answer, and a body-free exit code for an unrecognized program.
-Waiting and transport failures leave the native read's protection in place.
+Transport failures and invalid file replies keep the read closed.
 The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt. The corresponding
 codes for the Windows regular-file fallback are `BYTES_READ`, `BYTES_REFUSED`, `STAT_READ`, and
 `STAT_REFUSED`. The governed read records its own result after revalidating the live run. Neither reports the

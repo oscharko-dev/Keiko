@@ -575,7 +575,38 @@ describe("Windows Workbench reader identification before the request", () => {
     });
   });
 
-  it("keeps a silent probe waiting without authorizing the fallback or killing the process", async () => {
+  it.each(["UNKNOWN", "EACCES", "EPERM"] as const)(
+    "falls back after each of three %s creation refusals without remembering one",
+    async (code) => {
+      const refused = (): never => {
+        throw Object.assign(new Error("reader creation refused"), { code });
+      };
+      const start = vi.fn(refused);
+      const launch = vi.fn(refused);
+      const beforeProbe = windowsPort(launch, undefined, true, start);
+      for (let attempt = 0; attempt < 3; attempt++)
+        await expect(beforeProbe.readText(request)).resolves.toEqual({
+          ok: true,
+          text: "sample content",
+        });
+      expect(start).toHaveBeenCalledTimes(3);
+      expect(launch).not.toHaveBeenCalled();
+
+      const probe = readerProbeChild(
+        encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+      );
+      const afterProbe = windowsPort(launch, undefined, true, () => probe.child);
+      for (let attempt = 0; attempt < 3; attempt++)
+        await expect(afterProbe.readText(request)).resolves.toEqual({
+          ok: true,
+          text: "sample content",
+        });
+      expect(launch).toHaveBeenCalledTimes(3);
+      expect(probe.input).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reads with the checked descriptor while a silent probe stays alive", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       const probe = readerProbeChild();
@@ -589,10 +620,10 @@ describe("Windows Workbench reader identification before the request", () => {
       const pending = port.readText(request);
       await spawned.promise;
       await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
-      await expect(pending).resolves.toEqual({ ok: false, reason: "process-failed" });
+      await expect(pending).resolves.toEqual({ ok: true, text: "sample content" });
       await expect(port.readText(request)).resolves.toEqual({
-        ok: false,
-        reason: "process-failed",
+        ok: true,
+        text: "sample content",
       });
       expect(start).toHaveBeenCalledOnce();
       expect(launchRead).not.toHaveBeenCalled();
