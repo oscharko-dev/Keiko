@@ -457,6 +457,8 @@ export class CodingRuntimeRunEffortLedger {
           passed: selected.passed,
           selected: true,
           ...keptPassedBeforeEdit(selected),
+          // Execution clears a refusal. Only a current verdict can replace a measured failure.
+          ...failedWith(selected.passed, selected.failure),
         });
       }
     };

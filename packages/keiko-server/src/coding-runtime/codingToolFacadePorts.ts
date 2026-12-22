@@ -477,7 +477,7 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
    * package.json read at its admission need not be the one its scripts ran from.
    */
   readonly ownWorkdir?: boolean | undefined;
-  /** In-memory identity of the complete command and its working directory. */
+  /** In-memory identity of the check scope and its working directory. */
   readonly checkScopeDigest?: string | undefined;
   /**
    * Whether the call wrote the task workspace, as its admission named it (#3901): `false` for an

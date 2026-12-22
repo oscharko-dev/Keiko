@@ -111,6 +111,9 @@ import type {
   SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import { humanDecisionToolResult } from "./codingToolFacade.js";
+import { openCodeNativeVerificationKind } from "./opencodeNativePolicy.js";
+import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
+import type { CodingToolNativeSettlementInput } from "./codingToolFacadePorts.js";
 import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
 import { MAX_APPROVAL_CHALLENGE_TTL_MS } from "./codingRuntimeOrchestrator.js";
 import {
@@ -5128,6 +5131,159 @@ function failedVerificationReport(): VerificationReport {
     },
   };
 }
+
+// Feed actual native shell history into the production settlement and its run ledger. No test
+// constructs a target digest or derives it from the command.
+function completedShell(
+  callId: string,
+  command: string,
+  exit: number,
+  workdir?: string,
+): CodingToolNativeSettlementInput {
+  const projection = createOpenCodeV2HistoryProjection({
+    runId: "run-verification-3",
+    activityLog: undefined,
+    toolProfile: "native",
+  });
+  const state = {
+    status: "completed",
+    input: { command, workdir },
+    content: [{ type: "text", text: "output" }],
+    metadata: { status: "completed", truncated: false, exit },
+  };
+  const history = [
+    { id: "msg_user", type: "user", time: { created: 1 }, text: "Check" },
+    {
+      id: "msg_assistant",
+      type: "assistant",
+      time: { created: 2 },
+      content: [{ type: "tool", id: callId, name: "shell", time: { created: 2 }, state }],
+    },
+  ];
+  const signal = projection
+    .project("ses_shell", history, undefined)
+    .map((event) => projection.takeSignal(event))
+    .find((candidate) => candidate?.kind === "tool");
+  if (
+    signal?.kind !== "tool" ||
+    signal.messageId === undefined ||
+    (signal.state !== "succeeded" && signal.state !== "failed")
+  )
+    throw new Error("Missing terminal native shell call");
+  return { ...signal, messageId: signal.messageId, state: signal.state };
+}
+
+function nativeCheckSequence(): {
+  readonly ledger: CodingRuntimeRunEffortLedger;
+  readonly runId: string;
+  readonly start: (command: string, workdir?: string) => (exit: number) => void;
+} {
+  const runId = "run-verification-3";
+  const ledger = new CodingRuntimeRunEffortLedger();
+  ledger.begin(runId);
+  ledger.edit(runId);
+  const events: CodingWorkbenchRuntimeEvent[] = [];
+  const { nativeSettlement } = verificationFacade({
+    toolProfile: "native",
+    records: [],
+    events,
+    verificationRevision: () => ledger.verificationRevision(runId),
+    verificationAdmitted: () => ledger.verificationAdmitted(runId),
+    runToReport: () => Promise.resolve(verificationReport("passed")),
+  });
+  const admitted = nativeSettlement?.verificationAdmitted;
+  if (nativeSettlement === undefined || admitted === undefined) throw new Error("No settlement");
+  let next = 0;
+  const start = (command: string, workdir?: string): ((exit: number) => void) => {
+    const callId = "call_shell_" + String(++next);
+    const kind = openCodeNativeVerificationKind([command]);
+    if (kind === undefined) throw new Error("Expected an admitted check");
+    admitted({ messageId: "msg_assistant", callId }, kind, [command]);
+    return (exit) => {
+      const cursor = events.length;
+      const result = nativeSettlement.settled(completedShell(callId, command, exit, workdir));
+      expect(result).toBe("counted");
+      expect(events.length).toBeGreaterThan(cursor);
+      for (const event of events.slice(cursor)) {
+        const summary = event.verificationSummary;
+        if (summary === undefined || event.verificationTargetDigest === undefined)
+          throw new Error("Missing native verification target");
+        ledger.verification(
+          event.runId,
+          summary.status === "passed",
+          event.verificationTargetDigest,
+          event.verificationEditRevision,
+          { check: summary.verifierId, failedCount: summary.failedCount },
+        );
+      }
+      expect(JSON.stringify(events)).not.toContain(command);
+    };
+  };
+  return { ledger, runId, start };
+}
+
+describe("native check scope through history, settlement and the run ledger", () => {
+  it.each([
+    ["npm test", "CI=1 npm test"],
+    ["npm test", "CI=1 npm run test"],
+    ["npm test", "env CI=true npm test"],
+    ["npm run lint", "CI=1 npm run lint"],
+    ["pnpm run typecheck", "env CI=1 pnpm run typecheck"],
+    ["npm run build", "CI=true npm run build"],
+    ["node --test", "CI=1 node --test"],
+    ["npx vitest run", "env CI=1 npx vitest run"],
+    ["cd app && npm test", "cd app && CI=1 npm test"],
+    ["npm test -- test/a.js", "npm test -- test/a.js"],
+  ])("replaces a failed %s with a pass of %s in the same folder", (failed, passed) => {
+    const { ledger, runId, start } = nativeCheckSequence();
+    start(failed, "packages/web")(1);
+    expect(ledger.failedCheck(runId)).toBeDefined();
+    start(passed, "packages/web")(0);
+    expect(ledger.failedCheck(runId)).toBeUndefined();
+    expect(ledger.needsVerification(runId)).toBe(false);
+  });
+
+  it.each([
+    ["npm test", "CI=0 npm test"],
+    ["npm test", "CI=1 npm test -- --coverage"],
+    ["npm test -- test/a.js", "CI=1 npm test"],
+    ["npm test", "NODE_ENV=production npm test"],
+    ["npm test", "env CI=1 TEST_FILTER=unit npm test"],
+    ["npm test", "npm test -- test/a.js"],
+    ["npm test", "CI=1 npm run test:unit"],
+    ["npm test", "npm test -- --testNamePattern=small"],
+    ["npm test", "npm test --workspace lib"],
+    ["npm test", "npm --prefix lib test"],
+    ["npm test", "CI=1 pnpm test"],
+    ["npm test", "npm run lint"],
+    ["npm test", "npm test && npm run lint"],
+    ["npm run check", "CI=1 npm test"],
+    ["npm test -- test/a.js", "npm test -- test/b.js"],
+    ["npm test -- --coverage", "CI=1 npm test"],
+    ["npm run test:coverage", "npm test"],
+    ["npx vitest run --coverage", "npx vitest run"],
+    ["cd one && npm test", "cd two && CI=1 npm test"],
+    ["npm test", "CI=1 npm test", "packages/other"],
+  ])("keeps %s visible after a different scope passes (%s)", (failed, passed, folder) => {
+    const { ledger, runId, start } = nativeCheckSequence();
+    start(failed, "packages/web")(1);
+    const failure = ledger.failedCheckTarget(runId);
+    expect(failure).toBeDefined();
+    start(passed, folder ?? "packages/web")(0);
+    expect(ledger.failedCheckTarget(runId)).toEqual(failure);
+    expect(ledger.needsVerification(runId)).toBe(true);
+  });
+
+  it("keeps a current failure when an earlier admission finishes after a later edit", () => {
+    const { ledger, runId, start } = nativeCheckSequence();
+    const earlier = start("CI=1 npm test");
+    ledger.edit(runId);
+    start("CI=1 npm test")(1);
+    earlier(0);
+    expect(ledger.failedCheck(runId)).toEqual({ check: "test", failedCount: 1 });
+    expect(ledger.needsVerification(runId)).toBe(true);
+  });
+});
 
 // The minimal live-and-authorized verification wiring: authority granted, managed access proven,
 // expiry decades away, so every refusal these tests observe comes from the run OUTCOME (or the

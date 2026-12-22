@@ -1,3 +1,4 @@
+import { checkProperty } from "../../../../tests/support/property-testing.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
 import { describe, expect, it, vi } from "vitest";
@@ -3777,6 +3778,39 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
       shellHistory({ ...completed(0), input: { command: "ls", workdir: "packages/web" } }),
     )[0];
     expect(listing).not.toHaveProperty("ownWorkdir");
+  });
+
+  it("normalizes CI for a full native check without dropping changed scopes", async () => {
+    const target = (command: string, workdir: string): unknown => {
+      const [signal] = toolSignals(shellHistory({ ...completed(0), input: { command, workdir } }));
+      return (signal as Record<string, unknown>).checkScopeDigest;
+    };
+    await checkProperty({
+      name: "native verification scope",
+      generate: (random) => ({
+        ci: random.pick(["CI=1", "env CI=1", "CI=true", "env CI=true"]),
+        packageName: "app" + String(random.integer(1, 1000)),
+        separator: random.pick([" ", "  ", "\t"]),
+        script: random.pick(["test", "lint", "typecheck", "build"]),
+      }),
+      property: ({ ci, packageName, separator, script }) => {
+        const check = "npm run " + script;
+        const wrapped = ci + separator + check;
+        const full = target(check, packageName);
+        expect(full).toMatch(/^[a-f0-9]{64}$/u);
+        expect(target(wrapped, packageName)).toBe(full);
+        expect(target(wrapped, packageName + "-other")).not.toBe(full);
+        for (const other of [
+          wrapped + " -- --coverage",
+          wrapped + ":" + packageName,
+          "SCOPE=" + packageName + " " + wrapped,
+        ]) {
+          const scoped = target(other, packageName);
+          expect(scoped).toBeDefined();
+          expect(scoped).not.toBe(full);
+        }
+      },
+    });
   });
 
   it("binds a native check to its command and working directory without exposing either", () => {

@@ -3186,8 +3186,8 @@ function publishNativeVerification(
   sequence: number,
   result: CodingToolNativeVerificationResult,
 ): void {
-  // A shell line only supersedes the same check in the same directory. It cannot
-  // clear the failure of a managed check or a different command with the same kind.
+  // Native checks stay separate from managed checks. History binds the working directory and
+  // command scope, including the precise target of every selected or coverage check.
   const targetDigest =
     result.checkScopeDigest === undefined
       ? codingVerificationTargetDigest(result.kind)

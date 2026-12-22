@@ -45,7 +45,10 @@ import {
   isOpenCodePermissionRejection,
   isOpenCodeToolExecutionFailure,
 } from "./opencodeNativeTools.js";
-import { openCodeNativeVerificationKind } from "./opencodeNativePolicy.js";
+import {
+  openCodeNativeVerificationKind,
+  openCodeNativeVerificationScope,
+} from "./opencodeNativePolicy.js";
 import {
   boundedToolText,
   openCodeToolDetail,
@@ -777,28 +780,26 @@ function shellExitEvidence(state: Readonly<Record<string, unknown>>): {
 } {
   const exitCode = shellExitCode(state);
   if (exitCode === undefined) return {};
-  const exitStatusCheck = shellLineCheck(state);
-  if (exitStatusCheck === undefined) return { exitCode };
+  // Only the finished line still has the operators between commands. Its own status has to
+  // prove the check before we can compare its scope to any earlier attempt.
   const input = record(state.input);
+  if (!input) return { exitCode };
+  const command = input.command;
+  if (typeof command !== "string") return { exitCode };
+  const exitStatusCheck = openCodeNativeVerificationKind([command]);
+  if (exitStatusCheck === undefined) return { exitCode };
   const ownWorkdir = shellOwnWorkdir(state);
-  if (ownWorkdir && typeof input?.workdir !== "string") return { exitCode };
-  const checkScopeDigest = digest([ownWorkdir ? input?.workdir : ".", input?.command]);
+  if (ownWorkdir && typeof input.workdir !== "string") return { exitCode };
+  const checkScopeDigest = digest([
+    ownWorkdir ? input.workdir : ".",
+    openCodeNativeVerificationScope(command),
+  ]);
   return {
     exitCode,
     exitStatusCheck,
     checkScopeDigest,
     ...(ownWorkdir ? { ownWorkdir: true as const } : {}),
   };
-}
-
-/**
- * The project check a finished shell call's exit status speaks for (#3897 review). The permission
- * check sees the line split into its commands, without the operators between them; the finished
- * part still holds the whole line, so only it can show that no later command decided the status.
- */
-function shellLineCheck(state: Readonly<Record<string, unknown>>): VerificationKind | undefined {
-  const command = record(state.input)?.command;
-  return typeof command === "string" ? openCodeNativeVerificationKind([command]) : undefined;
 }
 
 /**

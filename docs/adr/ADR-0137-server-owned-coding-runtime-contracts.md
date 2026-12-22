@@ -445,7 +445,11 @@ generic "verification is not complete" request at the end of a run. Three facts 
   an older stored `no-check-run` row renders the same ordinary failed run with its sentence.
 - A successful turn can include a request for checks that the environment refused. Each
   summary belongs to its verifier, package directory, target and workspace revision. Native
-  shell checks also distinguish the entire command and the working directory. Keiko keeps
+  shell checks bind the working directory and command scope. A full check of the same script
+  or runner can replace an earlier failure with or without a single `CI=1` or `CI=true` prefix,
+  including through `env`. The npm test shorthands name one script. A different package, selector,
+  coverage option, environment setting or compound line keeps its own target. Unknown scope
+  requires the exact command. Only a current result replaces a measured failure. Keiko keeps
   that identity as a private digest through settlement, including for checks credited to the
   same command. A later edit invalidates earlier evidence, including a check still executing at the time. At settlement
   Keiko reports at most one current measured summary per verifier. A pass for a different target
