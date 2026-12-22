@@ -48,13 +48,13 @@ describe("the artifact gateway case", () => {
     const answers = [
       { ...VALID, results: [...VALID.results.slice(0, 3), step("check-added-package", false)] },
       refused("wrong", "its credential was refused; dependency installation refused"),
-      { ...refused("missing", ""), results: [step("check", true)] },
+      { ...refused("missing", ""), results: [{ ...step("check", false), installed: true }] },
     ];
     expect(gatewayDefects(answers, ["state"])).toEqual([
       "login-in-state",
       "valid:check-added-package-failed",
       "wrong:check-not-measured",
-      "missing:check-succeeded",
+      "missing:check-installed-all-the-same",
     ]);
   });
 
@@ -63,6 +63,7 @@ describe("the artifact gateway case", () => {
       { ...refused("missing", "npm install failed (exit 1)"), state: "running" },
       { ...VALID, state: "failed", results: VALID.results.slice(0, 2) },
       { ...refused("expired", ""), results: [] },
+      refused("wrong", "npm install timed-out (exit none)"),
     ];
     expect(gatewayDefects(answers, [])).toEqual([
       "missing:run-did-not-end",
@@ -70,6 +71,7 @@ describe("the artifact gateway case", () => {
       "valid:add-package-not-measured",
       "valid:check-added-package-not-measured",
       "expired:check-not-measured",
+      "wrong:check-not-measured",
     ]);
   });
 

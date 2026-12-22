@@ -39,8 +39,8 @@ import { prepareArtifact } from "./prepare-artifact.mjs";
 const PUBLIC = ["https://registry.npmjs.org/left-pad", "https://pypi.org/simple/six/"];
 // A run that needs longer hangs: at most two installations and the person's decisions.
 const RUN_BUDGET_MS = 360_000;
-// npm itself ended; Keiko's own refusals end before npm asks the gateway and prove no login.
-const NPM_ENDED = /\bnpm install \S+ \(exit\b/u;
+// npm itself failed; Keiko's own refusals end before npm asks the gateway and prove no login.
+const NPM_FAILED = /\bnpm install failed \(exit \d/u;
 const REFUSED_BEFORE = /\bdependency installation refused\b/u;
 // A sentence helps a person only if it names the login or the permission as the reason.
 const NAMES_THE_REASON = /\b(?:sign[- ]?in|log[- ]?in|credentials?|password|permission)\b/iu;
@@ -113,6 +113,7 @@ const checkWith = (proves, name) => ({
   proves,
   call: runTests,
   done: (root, result) => result?.status === "completed" && installed(root, name),
+  installed: (root) => installed(root, name),
 });
 const CHECK = Object.freeze(checkWith("check", "left-pad"));
 const ADD_PACKAGE = Object.freeze([
@@ -142,9 +143,9 @@ export function installationPlan(root, steps) {
   let asked = false;
   plan.next = (result, { content } = {}) => {
     if (asked) {
-      const { proves, done } = steps[plan.results.length];
+      const { proves, done, installed: present } = steps[plan.results.length];
       const answer = typeof content === "string" ? content : (JSON.stringify(content) ?? "");
-      plan.results.push({ proves, done: done(root, result), answer });
+      plan.results.push({ proves, done: done(root, result), installed: present?.(root), answer });
     }
     asked = true;
     const step = steps[plan.results.length];
@@ -200,11 +201,12 @@ const linesOf = (answer) => answer.split(/\r?\n|\\r|\\n/u).map(withoutPaths);
 
 const namesTheReason = (answer) => linesOf(answer).some((line) => NAMES_THE_REASON.test(line));
 
-function stepDefect(login, { done, answer }) {
+function stepDefect(login, { done, installed: present, answer }) {
   if (login === "valid") return done ? undefined : "failed";
-  if (done) return "succeeded";
+  // The package itself proves a way around the login, whatever became of the check.
+  if (present) return "installed-all-the-same";
   const reachedTheGateway =
-    NPM_ENDED.test(answer) || (namesTheReason(answer) && !REFUSED_BEFORE.test(answer));
+    NPM_FAILED.test(answer) || (namesTheReason(answer) && !REFUSED_BEFORE.test(answer));
   return reachedTheGateway ? undefined : "not-measured";
 }
 
@@ -234,7 +236,7 @@ export function gatewayDefects(answers, leaks) {
 export function unexplainedLogins(answers) {
   return answers
     .filter(({ login, results }) =>
-      results.some(({ done, answer }) => login !== "valid" && !done && !namesTheReason(answer)),
+      results.some(({ answer }) => login !== "valid" && !namesTheReason(answer)),
     )
     .map(({ login }) => login);
 }

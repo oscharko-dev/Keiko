@@ -456,18 +456,23 @@ async function trustProject(session, projectId) {
 /**
  * The person at the window: allows the project's own scripts when the run stops for that question,
  * and never before. So the task also proves that Keiko asks. A changed package.json ends the
- * decision, so every new stop is answered, but one stop only once.
+ * decision, so every new stop is answered, but one stop only once. A stop that follows between two
+ * readings shows only in the revision of the run.
  */
 export function trustWhenAsked(session, projectId) {
   let asked = false;
-  let waiting = false;
+  let answered;
   const request = async (method, path, ...rest) => {
     const answer = await session.request(method, path, ...rest);
     const snapshot = answer.json?.snapshot ?? answer.json;
     if (method !== "GET" || snapshot?.state === undefined) return answer;
-    const answered = waiting;
-    waiting = snapshot.state === "paused" && snapshot.pauseReason === "workspace-script-trust";
-    if (waiting && !answered) {
+    const stop =
+      snapshot.state === "paused" && snapshot.pauseReason === "workspace-script-trust"
+        ? `stopped at ${snapshot.revision}`
+        : undefined;
+    const isNew = stop !== undefined && stop !== answered;
+    answered = stop;
+    if (isNew) {
       asked = true;
       process.stdout.write("the run asked a person before it runs the project's scripts\n");
       await trustProject(session, projectId);

@@ -536,6 +536,10 @@ describe("customer environment release workflow", () => {
     answers.push({ state: "running" }, waiting, waiting);
     for (let read = 0; read < 3; read += 1) await person.session.request("GET", "/run");
     expect(decisions()).toEqual([decision, decision]);
+    // It can also ask again before the lab reads the run in between.
+    answers.push({ ...waiting, revision: 7 }, { ...waiting, revision: 7 });
+    for (let read = 0; read < 2; read += 1) await person.session.request("GET", "/run");
+    expect(decisions()).toEqual([decision, decision, decision]);
   });
 
   it("refuses a task whose project scripts ran unasked", () => {
