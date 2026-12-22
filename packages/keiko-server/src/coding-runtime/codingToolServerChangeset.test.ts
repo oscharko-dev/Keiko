@@ -1038,6 +1038,27 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     },
   );
 
+  it("never calls a leftover the person's original after an incomplete rollback", async () => {
+    const fixture = portFixture();
+    const writer = createContainedNodeWorkspaceWriter(fixture.root);
+    const name = ".keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp";
+    editorRoutes._setEditorAgentPatchWriterForTests({
+      ...writer,
+      writeFileUtf8(_path, _text, receipt): never {
+        receipt?.retain({
+          pendingCreation: () => ({ name, cause: new Error("PRIVATE_held") }),
+          restore: (): void => {
+            throw new Error("PRIVATE_restore");
+          },
+        });
+        throw new Error("PRIVATE_write");
+      },
+    });
+    const result = await runEdit(fixture);
+    expect(result).toMatchObject({ status: "failed", reasonCode: "EDIT_ROLLBACK_INCOMPLETE" });
+    expect(result).not.toHaveProperty("affectedRelativePath");
+  });
+
   it("reports expired permission before the first write without claiming a restore", async () => {
     const fixture = portFixture();
     let live = true;
@@ -1170,11 +1191,18 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
       errorKind: "internal",
       extra: { reasonCode: "EDIT_ROLLBACK_INCOMPLETE" },
     });
-    expect(fixture.diagnosticRecords[0]).toMatchObject({
-      message:
-        "The changeset write failed. Some files could not be restored. Review the workspace.",
-      causeChain: ["TypeError"],
-    });
+    // The failed restoration and the failed write are two facts under one run.
+    const message =
+      "The changeset write failed. Some files could not be restored. Review the workspace.";
+    expect(fixture.diagnosticRecords).toMatchObject([
+      { source: "editor.agent.restoreChangeset", correlationId: RUN_ID, message },
+      {
+        source: "editor.agent.commitChangeset",
+        correlationId: RUN_ID,
+        message,
+        causeChain: ["TypeError"],
+      },
+    ]);
     expect(JSON.stringify([result, refusal, fixture.diagnosticRecords])).not.toContain("PRIVATE_");
     expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("after\n");
   });

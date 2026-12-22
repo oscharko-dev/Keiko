@@ -61,6 +61,8 @@ export interface RetainedChange {
   readonly pendingCreation?: () => { readonly name: string; readonly cause: unknown } | undefined;
   readonly renameFallback?: true;
   readonly staging?: () => StagedOriginal;
+  /** The retained original's path while it is the content's only name; absent once it is back. */
+  readonly kept?: () => string | undefined;
   readonly restore: () => void;
   readonly discard?: () => void;
 }
@@ -859,6 +861,18 @@ function finishLinkedOriginal(
   }
 }
 
+function keptOriginal(
+  staged: string,
+  expected: WorkspaceStat,
+  checkParent: () => void,
+): string | undefined {
+  checkParent();
+  if (stagedSnapshot(staged) === undefined) return undefined;
+  // The snapshot carries the link count, so a second name of a restored file is refused here.
+  assertSnapshot(staged, expected);
+  return staged;
+}
+
 function retainedOriginal(
   target: string,
   token: string,
@@ -889,6 +903,7 @@ function retainedOriginal(
       checkParent();
       return { token, identityDigest: originalIdentity(staged, expected) };
     },
+    kept: () => keptOriginal(staged, expected, checkParent),
     restore(): void {
       checkOriginal();
       if (source?.by === "windows-link" && undo !== undefined) {

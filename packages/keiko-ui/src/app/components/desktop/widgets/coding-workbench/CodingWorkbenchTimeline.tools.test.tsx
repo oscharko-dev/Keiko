@@ -290,14 +290,14 @@ it.each(["en", "de"] as const)(
       locale === "en"
         ? {
             lead: "Some files could not be restored.",
-            folder: `Keiko kept your original file as ${name} in the folder src/deep. Copy back what is missing, and only then delete it.`,
+            folder: `Keiko kept your original file as ${name} in the folder src/deep. Copy back what is missing before you delete it. Other files named “.keiko-remove…” can be originals too.`,
             project: `Keiko kept your original file as ${name} in this project.`,
             review: "Review the workspace before continuing.",
             wrong: /Affected file|temporary file/u,
           }
         : {
             lead: "Einige Dateien konnten nicht wiederhergestellt werden.",
-            folder: `Keiko hat deine ursprüngliche Datei als ${name} im Ordner src/deep behalten. Übernimm daraus, was fehlt, und lösche sie erst danach.`,
+            folder: `Keiko hat deine ursprüngliche Datei als ${name} im Ordner src/deep behalten. Übernimm daraus, was fehlt, bevor du sie löschst. Auch andere Dateien mit dem Namen „.keiko-remove…“ können Originale sein.`,
             project: `Keiko hat deine ursprüngliche Datei als ${name} in diesem Projekt behalten.`,
             review: "Prüfe den Arbeitsbereich, bevor du fortfährst.",
             wrong: /Betroffene Datei|temporäre Datei/u,

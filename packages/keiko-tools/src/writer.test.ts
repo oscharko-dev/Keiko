@@ -630,6 +630,42 @@ it.each(["src/deep/a.txt", "a.txt"])(
   },
 );
 
+it.each([
+  { changed: "b.txt", restored: "a.txt", platform: "linux" },
+  { changed: "a.txt", restored: "b.txt", platform: "linux" },
+  { changed: "b.txt", restored: "a.txt", platform: "win32" },
+  { changed: "a.txt", restored: "b.txt", platform: "win32" },
+] as const)(
+  "names only the original of $changed when $restored is back ($platform)",
+  ({ changed, restored, platform }) => {
+    const { root, info } = editWorkspace();
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    for (const name of [changed, restored]) writeFileSync(join(root, name), `old ${name}\n`);
+    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    const diff = ["a.txt", "b.txt"].map((name) => replaceFile(name, `old ${name}`, "new")).join("");
+    const beforeEffect = (): boolean => {
+      if (readFileSync(join(root, "b.txt"), "utf8") !== "new\n") return true;
+      writeFileSync(join(root, changed), "outside work\n");
+      return false;
+    };
+    expect(() => applyPatch(info, diff, { ...enabled, onCleanup, beforeEffect })).toThrow(
+      "rollback incomplete",
+    );
+    expect(readFileSync(join(root, restored), "utf8")).toBe(`old ${restored}\n`);
+    expect(readFileSync(join(root, changed), "utf8")).toBe("outside work\n");
+    const [kept, ...others] = retainedNames(root);
+    if (kept === undefined) throw new Error("Missing kept original");
+    expect(others).toEqual([]);
+    expect(readFileSync(join(root, kept), "utf8")).toBe(`old ${changed}\n`);
+    expect(onCleanup).toHaveBeenCalledExactlyOnceWith(
+      { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
+      expect.any(Error),
+      kept,
+      "original",
+    );
+  },
+);
+
 it.each(["held", "modified"])(
   "remembers both Windows aliases when a rolled-back deletion is %s",
   (condition) => {
