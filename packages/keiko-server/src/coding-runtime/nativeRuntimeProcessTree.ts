@@ -187,7 +187,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private readonly proofWaiters = new Set<(proved: boolean) => void>();
   private responseBytes = Buffer.alloc(0);
   private controlFailed = false;
-  private pendingWindowsReap: ReapProof | undefined;
+  private pendingReap: ReapProof | undefined;
   private proved = false;
   private helperExited = false;
   private reconciliation?: Promise<boolean>;
@@ -263,7 +263,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   public sendControl(kind: 2 | 3): void {
-    if (!this.ended && this.refusal === undefined)
+    if (!this.ended && this.refusal === undefined && this.pendingReap === undefined)
       this.child.controlInput.write(encodeControlPacket(kind));
   }
 
@@ -300,7 +300,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       this.launched &&
       this.completeTranscript() &&
       this.refusal === undefined &&
-      this.pendingWindowsReap === undefined &&
+      this.pendingReap === undefined &&
       this.rootExit === undefined
     );
   }
@@ -325,7 +325,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private acceptResponse(chunk: Buffer): void {
     if (
       (this.ended && !this.draining) ||
-      this.pendingWindowsReap !== undefined ||
+      this.pendingReap !== undefined ||
       this.refusal !== undefined ||
       this.responseBytes.length + chunk.length > MAX_PACKET_BYTES
     ) {
@@ -369,20 +369,12 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   private acceptReapPacket(payload: Buffer): boolean {
+    // Every launch helper sends LAUNCHED then a single REAPED. A bare reconciliation
+    // reply belongs to a different invocation. EOF excludes a trailer in another chunk.
+    if (!this.launched || this.responseBytes.length !== 0) return false;
     const proof = decodeReapProof(payload);
-    if (!proof || this.proved) return false;
-    if (proof.resourceLimit !== undefined && (this.supervisor === "linux" || !this.launched))
-      return false;
-    if (this.supervisor === "win32") {
-      if (!this.launched || this.responseBytes.length !== 0) return false;
-      // The Windows launch helper writes LAUNCHED then one REAPED. Only EOF excludes a
-      // duplicate or trailing bytes in another chunk. Nothing is published until then.
-      this.pendingWindowsReap = proof;
-      return true;
-    }
-    this.resourceLimit = proof.resourceLimit;
-    this.proved = true;
-    this.resolveProofWaiters(true);
+    if (!proof || (proof.resourceLimit !== undefined && this.supervisor === "linux")) return false;
+    this.pendingReap = proof;
     return true;
   }
 
@@ -396,18 +388,19 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private confirmRefusal(refusal: string): void {
     // Both launch helpers return 1 through cleanup for a refusal before runtime creation.
     // Only that exit and the complete refusal alone can prove absence or allow Seatbelt.
-    if (this.launched || this.proved || this.terminalCode !== 1) return;
+    if (this.launched || this.terminalCode !== 1) return;
     if (REFUSED_BEFORE_TREE_EXISTED.has(refusal)) this.proved = true;
     if (refusal === "macos-supervisor-monitor-unavailable")
       this.resolveMacosLaunch("monitor-unavailable");
   }
 
-  private confirmWindowsReap(): void {
-    const proof = this.pendingWindowsReap;
+  private confirmReap(): void {
+    const proof = this.pendingReap;
     if (!proof || this.terminalCode !== 0) return;
-    this.rootExit = proof.rootExitCode;
     this.resourceLimit = proof.resourceLimit;
     this.proved = true;
+    if (this.supervisor !== "win32") return;
+    this.rootExit = proof.rootExitCode;
     this.observer.reaped?.(this.rootExit);
   }
 
@@ -415,7 +408,8 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   // sweeps' four counts. Any other length is malformed and ends the tree.
   private acceptLaunchPacket(packet: Buffer): boolean {
     if (packet.length === RESPONSE_HEADER_BYTES) return true;
-    if (packet.length !== RESPONSE_HEADER_BYTES + LAUNCH_SWEEP_BYTES) return false;
+    if (this.supervisor !== "win32" || packet.length !== RESPONSE_HEADER_BYTES + LAUNCH_SWEEP_BYTES)
+      return false;
     this.observer.launchSweep?.({
       removed: packet.readUInt32LE(RESPONSE_HEADER_BYTES),
       failed: packet.readUInt32LE(RESPONSE_HEADER_BYTES + 4),
@@ -487,7 +481,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private completeProof(): void {
     if (this.completeTranscript()) {
       if (this.refusal !== undefined) this.confirmRefusal(this.refusal);
-      else this.confirmWindowsReap();
+      else this.confirmReap();
     }
     this.resolveMacosLaunch(undefined);
     this.resolveProofWaiters(this.proved);

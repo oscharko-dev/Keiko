@@ -87,6 +87,95 @@ function resourceProofPacket(reason: number, activeProcesses = 0): Buffer {
   return Buffer.concat([normal, resource]);
 }
 
+function refusalPacket(code: number): Buffer {
+  const header = Buffer.alloc(RESPONSE_HEADER_BYTES);
+  header.write("KRS1", 0, "ascii");
+  header.writeUInt16LE(1, 4);
+  header.writeUInt16LE(3, 6);
+  header.writeUInt32LE(2, 8);
+  const body = Buffer.alloc(2);
+  body.writeUInt16LE(code, 0);
+  return Buffer.concat([header, body]);
+}
+
+describe.each(["darwin", "linux"] as const)("%s native launch transcript", (platform) => {
+  const launch = launchedPacket(Buffer.alloc(0));
+  const reap = proofPacket();
+  it.each([
+    ["bare reconciliation reply", [reap]],
+    ["reversed", [reap, launch]],
+    ["foreign Windows sweep", [launchedPacket(Buffer.alloc(16)), reap]],
+    ["joined refusal", [Buffer.concat([launch, reap, refusalPacket(6)])]],
+    ["late refusal", [launch, reap, refusalPacket(6)]],
+    ["duplicate reap", [launch, reap, reap]],
+    ["joined trailing header", [Buffer.concat([launch, reap, launch.subarray(0, 7)])]],
+    ["late trailing byte", [launch, reap, Buffer.from([0])]],
+  ] as const)("rejects an invalid transcript (%s)", async (_reason, chunks) => {
+    const h = harness();
+    const reaped = vi.fn();
+    const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform, { reaped });
+    const proof = tree.waitForProof(1_000);
+    h.emitExit(0);
+    for (const chunk of chunks) h.controlOutput.write(chunk);
+    h.controlOutput.end();
+    await expect(proof).resolves.toBe(false);
+    await expect(tree.waitForProof(1_000)).resolves.toBe(false);
+    expect(tree.hasReapProof()).toBe(false);
+    expect(tree.rootExitCode()).toBeUndefined();
+    expect(reaped).not.toHaveBeenCalled();
+    await expect(tree.macosFallbackReason(new AbortController().signal)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ["close", 0],
+    ["error", 0],
+    ["failed exit", 1],
+    ["signal", null],
+  ] as const)("discards a full receipt after %s", async (fault, exitCode) => {
+    const h = harness();
+    const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+    const proof = tree.waitForProof(1_000);
+    h.controlOutput.write(Buffer.concat([launch, reap]));
+    h.emitExit(exitCode);
+    if (fault === "close") h.controlOutput.destroy();
+    else if (fault === "error") h.controlOutput.destroy(new Error("read"));
+    else h.controlOutput.end();
+    await expect(proof).resolves.toBe(false);
+    expect(tree.hasReapProof()).toBe(false);
+  });
+
+  it("waits for the helper exit after a split receipt and EOF", async () => {
+    const h = harness();
+    const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+    const proof = tree.waitForProof(1_000);
+    const drained = once(h.controlOutput, "end");
+    h.controlOutput.write(launch);
+    h.controlOutput.write(reap.subarray(0, -1));
+    h.controlOutput.end(reap.subarray(-1));
+    await drained;
+    expect(tree.hasReapProof()).toBe(false);
+    tree.sendControl(3);
+    expect(h.controlInput.readableLength).toBe(0);
+    h.emitExit(0);
+    await expect(proof).resolves.toBe(true);
+    expect(tree.rootExitCode()).toBeUndefined();
+  });
+});
+
+it("publishes the macOS resource reason only after a complete native launch transcript", async () => {
+  const h = harness();
+  const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "darwin");
+  const proof = tree.waitForProof(1_000);
+  h.emitExit(0);
+  h.controlOutput.write(launchedPacket(Buffer.alloc(0)));
+  h.controlOutput.write(resourceProofPacket(2));
+  expect(tree.resourceLimitReason()).toBeUndefined();
+  h.controlOutput.end();
+  await expect(proof).resolves.toBe(true);
+  expect(tree.resourceLimitReason()).toBe("native-process-bound");
+  expect(tree.rootExitCode()).toBeUndefined();
+});
+
 describe("NativeRuntimeTree Windows transcript", () => {
   const launch = launchedPacket(Buffer.alloc(16));
   const reap = proofPacket();
@@ -189,11 +278,13 @@ describe("NativeRuntimeTree packet reassembly", () => {
     ["linux", 1, 0],
   ] as const)(
     "refuses %s resource reap proof with reason %i and %i observed processes",
-    (platform, reason, activeProcesses) => {
+    async (platform, reason, activeProcesses) => {
       const h = harness();
       const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
-      h.controlOutput.emit("data", launchedPacket(Buffer.alloc(0)));
-      h.controlOutput.emit("data", resourceProofPacket(reason, activeProcesses));
+      h.controlOutput.write(launchedPacket(Buffer.alloc(0)));
+      h.controlOutput.end(resourceProofPacket(reason, activeProcesses));
+      h.emitExit(0);
+      await expect(tree.waitForProof(1_000)).resolves.toBe(false);
       expect(tree.hasReapProof()).toBe(false);
       expect(tree.resourceLimitReason()).toBeUndefined();
     },
@@ -347,21 +438,25 @@ describe("NativeRuntimeTree packet reassembly", () => {
       await expect(waiter).resolves.toBe(false);
     });
 
-    it("never revives a complete Windows transcript after the drain deadline", async () => {
-      vi.useFakeTimers();
-      const h = harness();
-      const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "win32");
-      const waiter = tree.waitForProof(60_000);
-      h.emitExit(0);
-      h.controlOutput.write(Buffer.concat([launchedPacket(Buffer.alloc(16)), proofPacket()]));
-      await vi.advanceTimersByTimeAsync(5_000);
-      await expect(waiter).resolves.toBe(false);
-      const drained = once(h.controlOutput, "end");
-      h.controlOutput.end();
-      await drained;
-      expect(tree.hasReapProof()).toBe(false);
-      expect(tree.runtimeExitCode(0)).toBeNull();
-    });
+    it.each(["win32", "darwin", "linux"] as const)(
+      "never revives a complete %s transcript after the drain deadline",
+      async (platform) => {
+        vi.useFakeTimers();
+        const h = harness();
+        const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+        const waiter = tree.waitForProof(60_000);
+        h.emitExit(0);
+        const launch = launchedPacket(Buffer.alloc(platform === "win32" ? 16 : 0));
+        h.controlOutput.write(Buffer.concat([launch, proofPacket()]));
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(waiter).resolves.toBe(false);
+        const drained = once(h.controlOutput, "end");
+        h.controlOutput.end();
+        await drained;
+        expect(tree.hasReapProof()).toBe(false);
+        if (platform === "win32") expect(tree.runtimeExitCode(0)).toBeNull();
+      },
+    );
   });
 
   it("treats a failed write to the control pipe as the end of the helper, not an unhandled error", () => {
@@ -393,17 +488,6 @@ describe("NativeRuntimeTree packet reassembly", () => {
 // #4068: the supervisor names the step that refused a confined tree. The host recorded every such
 // refusal as exit code `signal`, so a broker or grant failure on Windows left no reason in the log.
 describe("NativeRuntimeTree supervisor refusals", () => {
-  function refusalPacket(code: number): Buffer {
-    const header = Buffer.alloc(RESPONSE_HEADER_BYTES);
-    header.write("KRS1", 0, "ascii");
-    header.writeUInt16LE(1, 4);
-    header.writeUInt16LE(3, 6);
-    header.writeUInt32LE(2, 8);
-    const body = Buffer.alloc(2);
-    body.writeUInt16LE(code, 0);
-    return Buffer.concat([header, body]);
-  }
-
   describe.each([
     ["win32", 8, "supervisor-grants-acl"],
     ["darwin", 6, "macos-supervisor-monitor-unavailable"],
@@ -714,16 +798,20 @@ describe("NativeRuntimeTree root exit codes", () => {
     expect(tree.runtimeExitCode(0)).toBeNull();
   });
 
-  it("keeps the macOS and Linux supervisors' reap words to themselves", () => {
+  it("keeps the macOS and Linux supervisors' reap words to themselves", async () => {
     for (const platform of ["darwin", "linux"] as const) {
       const h = harness();
       const reaped: number[] = [];
       const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform, {
         reaped: (rootExitCode): number => reaped.push(rootExitCode),
       });
-      h.controlOutput.emit("data", proofPacket(0xc0000142));
+      h.controlOutput.write(launchedPacket(Buffer.alloc(0)));
+      h.controlOutput.end(proofPacket(0xc0000142));
+      h.emitExit(0);
+      await expect(tree.waitForProof(1_000)).resolves.toBe(true);
       expect(reaped).toEqual([]);
       expect(tree.rootExitCode()).toBeUndefined();
+      expect(tree.runtimeExitCode(0)).toBe(0);
       expect(tree.failureReason()).toBeUndefined();
       expect(tree.hasReapProof()).toBe(true);
     }

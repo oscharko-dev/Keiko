@@ -1454,8 +1454,9 @@ A branch first seen in or after the table where its parent disappears is ambiguo
 to that branch and cannot confirm cleanup while it remains visible. A snapshot cannot make
 identity verification and signalling atomic.
 
-On the guarded path the normal receipt requires one launch followed by one empty-job reap,
-a clean end of the control stream and a successful supervisor exit. Malformed or repeated
+For Windows, macOS and Linux launch helpers the normal receipt requires one launch followed
+by one final reap with no live processes, a clean end of the control stream and a successful
+supervisor exit. The separate reconciliation command has its own protocol. Malformed or repeated
 records cannot prove cleanup. A pre-launch refusal must stand alone, with a clean end of
 the control stream and the supervisor's refusal exit code 1. This also applies to the macOS
 monitor refusal before a Seatbelt launch.
