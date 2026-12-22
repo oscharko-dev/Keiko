@@ -963,8 +963,9 @@ States:
   delivered only with the terminal answer, so a rejected one was never handed to the caller, and the
   next attempt carries the schema correction (`gateway.tool-catalog.repair state=scheduled`). A
   catalog rejection that carries no correction is terminal on the buffered and streamed paths
-  alike: regenerating the identical request supplies no model feedback. A tool name the round did
-  not offer carries a correction with the names of all offered tools. For the OpenCode profile,
+  alike: regenerating the identical request supplies no model feedback. In a catalog
+  offer without code mode, a tool name the round did not offer carries a correction with the names
+  of the offered tools, up to 128 names and 8,192 bytes. For the OpenCode profile,
   which has no round of its own for it, the gateway retries with that correction; the log shows it
   as `gateway.tool-catalog.rejected` with its `unofferedNameClass`, then `gateway.retry.scheduled`.
   For every other profile the rejection stays terminal in the gateway: a chat turn gives the

@@ -916,9 +916,12 @@ function bindCalls(
   now: () => number,
   log: ModelGatewayLogSink,
   native?: GatewayNativeToolAdvertisement,
+  runtimeNames: readonly string[] = [],
 ): readonly NormalizedToolCall[] {
   const entries = captureCallBatch(normalizer, calls, log, native);
-  return Object.freeze(entries.map((call) => bindCall(normalizer, call, now, log, native)));
+  return Object.freeze(
+    entries.map((call) => bindCall(normalizer, call, now, log, native, runtimeNames)),
+  );
 }
 
 // Reserved model transport markers outside Markdown code are a failed tool invocation, never
@@ -981,7 +984,7 @@ function bridge(
     bind: (call: NormalizedToolCall): NormalizedToolCall =>
       bindCall(normalizer, call, now, log, undefined, runtimeNames),
     bindCalls: (calls: readonly NormalizedToolCall[]): readonly NormalizedToolCall[] =>
-      bindCalls(normalizer, calls, now, log),
+      bindCalls(normalizer, calls, now, log, undefined, runtimeNames),
     isExactContentTool: (alias: string): boolean => isExactContentTool(normalizer, alias),
   });
 }
