@@ -201,9 +201,32 @@ describe("inventory status rules", () => {
     expect(inventory.entries[0]).toMatchObject({
       kind: "running-entry",
       sources: ["running-entry", "path-shim"],
+      label: "Running Keiko, also the first Keiko on PATH",
       pathRole: "winner",
       status: "current",
+      recommendation: undefined,
     });
+  });
+
+  it("gives every entry its label and the next step for its reason", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "project-package", version: "1.6.0", identity: "a" }),
+          candidate({ kind: "path-shim", version: "1.7.2", identity: "b", pathRole: "winner" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(
+      inventory.entries.map(({ label, recommendation }) => ({ label, recommendation })),
+    ).toEqual([
+      {
+        label: "Keiko installed in this project",
+        recommendation: "Update it in this project: `npm install @oscharko-dev/keiko@latest`.",
+      },
+      { label: "Keiko on PATH, the first one found", recommendation: undefined },
+    ]);
   });
 
   it("maps every reason code to exactly one status", () => {

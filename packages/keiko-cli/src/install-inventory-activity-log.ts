@@ -24,6 +24,9 @@ import type {
 } from "./install-inventory.js";
 import { installReadFailureKindOf } from "./install-inventory-failures.js";
 
+// Every count of the line has the same shape.
+const COUNT_FIELD = { type: "integer", dataClass: "count", required: true } as const;
+
 export const DOCTOR_INVENTORY_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -32,21 +35,21 @@ export const DOCTOR_INVENTORY_OPERATION = defineActivityLogOperation({
   owner: "keiko-cli",
   emitter: "install-inventory-activity-log.doctorInventoryActivityLogEvent",
   fields: {
-    entryCount: { type: "integer", dataClass: "count", required: true },
-    runningEntryCount: { type: "integer", dataClass: "count", required: true },
-    projectBuildCount: { type: "integer", dataClass: "count", required: true },
-    projectPackageCount: { type: "integer", dataClass: "count", required: true },
-    pathShimCount: { type: "integer", dataClass: "count", required: true },
-    portableRegistrationCount: { type: "integer", dataClass: "count", required: true },
-    launcherRecordCount: { type: "integer", dataClass: "count", required: true },
-    currentCount: { type: "integer", dataClass: "count", required: true },
-    staleCount: { type: "integer", dataClass: "count", required: true },
-    unsupportedCount: { type: "integer", dataClass: "count", required: true },
-    ambiguousCount: { type: "integer", dataClass: "count", required: true },
-    repairRequiredCount: { type: "integer", dataClass: "count", required: true },
-    shadowedCount: { type: "integer", dataClass: "count", required: true },
-    skippedCount: { type: "integer", dataClass: "count", required: true },
-    readFailureCount: { type: "integer", dataClass: "count", required: true },
+    entryCount: COUNT_FIELD,
+    runningEntryCount: COUNT_FIELD,
+    projectBuildCount: COUNT_FIELD,
+    projectPackageCount: COUNT_FIELD,
+    pathShimCount: COUNT_FIELD,
+    portableRegistrationCount: COUNT_FIELD,
+    launcherRecordCount: COUNT_FIELD,
+    currentCount: COUNT_FIELD,
+    staleCount: COUNT_FIELD,
+    unsupportedCount: COUNT_FIELD,
+    ambiguousCount: COUNT_FIELD,
+    repairRequiredCount: COUNT_FIELD,
+    shadowedCount: COUNT_FIELD,
+    skippedCount: COUNT_FIELD,
+    readFailureCount: COUNT_FIELD,
     reasons: {
       type: "string-array",
       dataClass: "closed-enum",

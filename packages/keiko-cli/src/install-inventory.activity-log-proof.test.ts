@@ -43,6 +43,8 @@ const INVENTORY: InstallInventory = {
     {
       kind: "running-entry",
       sources: ["running-entry", "path-shim"],
+      label: "Running Keiko, also the first Keiko on PATH",
+      recommendation: undefined,
       version: "9.8.7",
       location: "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@oscharko-dev\\keiko",
       status: "current",
@@ -52,6 +54,8 @@ const INVENTORY: InstallInventory = {
     {
       kind: "path-shim",
       sources: ["path-shim"],
+      label: "Keiko on PATH, hidden by an earlier PATH folder",
+      recommendation: "Update it, or remove it if you no longer use it.",
       version: "1.6.0",
       location: "C:\\Users\\dev\\keiko-old\\node_modules\\@oscharko-dev\\keiko",
       status: "stale",
@@ -61,6 +65,8 @@ const INVENTORY: InstallInventory = {
     {
       kind: "launcher-record",
       sources: ["launcher-record"],
+      label: "Launcher shortcut",
+      recommendation: "Run `keiko repair --dry-run` to see what needs repair.",
       version: undefined,
       location:
         "C:\\Users\\dev\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Keiko.bat",

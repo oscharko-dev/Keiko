@@ -30,6 +30,7 @@ import {
   collectProjectCandidates,
   collectRunningCandidate,
 } from "./install-inventory-sources.js";
+import { installEntryLabel, installRecommendation } from "./install-inventory-text.js";
 
 export const INSTALL_INVENTORY_SCHEMA_VERSION = 1 as const;
 
@@ -109,11 +110,15 @@ export interface InstallInventoryEntry {
   readonly kind: InstallInventoryKind;
   // Every source that found this install, the entry's own kind first.
   readonly sources: readonly InstallInventoryKind[];
+  // What the install is, for people, including its PATH role (install-inventory-text.ts).
+  readonly label: string;
   readonly version: string | undefined;
   // Absolute location. Only the terminal shows it, with the home folder shortened to `~`.
   readonly location: string | undefined;
   readonly status: InstallInventoryStatus;
   readonly reason: InstallInventoryReason;
+  // The next step in one plain sentence; undefined when there is nothing to do.
+  readonly recommendation: string | undefined;
   readonly pathRole: PathRole | undefined;
 }
 
@@ -259,10 +264,12 @@ export function entryFor(
   return {
     kind: candidate.kind,
     sources,
+    label: installEntryLabel(candidate.kind, candidate.pathRole),
     version: candidate.version,
     location: candidate.location,
     status: INSTALL_INVENTORY_REASON_STATUS[reason],
     reason,
+    recommendation: installRecommendation(candidate.kind, reason),
     pathRole: candidate.pathRole,
   };
 }

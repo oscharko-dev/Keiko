@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "fb6e6b3366a1bcdafaa2473f6759430d17f93f78f8fe5a1529392cd7df38048d",
+    "catalogDigest": "1cf65d905ed77f5b306041d49f23a9694eeafdc1cc837985d0de9821a3b80033",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -5677,8 +5677,8 @@
         "failureClasses": ["cli-doctor-inventory"],
         "proofIds": ["cli.doctor.inventory.counts-only"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-cli/src/install-inventory-activity-log.ts:27",
-        "emitterSites": ["packages/keiko-cli/src/install-inventory-activity-log.ts:149"]
+        "registrationSite": "packages/keiko-cli/src/install-inventory-activity-log.ts:30",
+        "emitterSites": ["packages/keiko-cli/src/install-inventory-activity-log.ts:152"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144102,7 +144102,7 @@
     {
       "op": "cli.doctor.inventory",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/install-inventory-activity-log.ts:30",
+      "site": "packages/keiko-cli/src/install-inventory-activity-log.ts:33",
       "package": "keiko-cli"
     },
     {

@@ -5,17 +5,15 @@ import {
   type InstallInventory,
   type InstallInventoryEntry,
 } from "./install-inventory.js";
+import { displayLocation, renderInstallInventory, statusText } from "./install-inventory-render.js";
 import {
   CURRENT_MEANING,
-  displayLocation,
-  entryLabel,
-  recommendationFor,
-  renderInstallInventory,
-  statusText,
-} from "./install-inventory-render.js";
+  installEntryLabel,
+  installRecommendation,
+} from "./install-inventory-text.js";
 
 function entry(overrides: Partial<InstallInventoryEntry>): InstallInventoryEntry {
-  return {
+  const base = {
     kind: "path-shim",
     sources: ["path-shim"],
     version: "1.7.2",
@@ -24,6 +22,11 @@ function entry(overrides: Partial<InstallInventoryEntry>): InstallInventoryEntry
     reason: "newest-found",
     pathRole: undefined,
     ...overrides,
+  } as const;
+  return {
+    label: installEntryLabel(base.kind, base.pathRole),
+    recommendation: installRecommendation(base.kind, base.reason),
+    ...base,
   };
 }
 
@@ -80,18 +83,18 @@ describe("text for people", () => {
       reason: "older-than-newest",
     });
     expect(statusText(stale, "1.7.2")).toBe(`stale, older than 1.7.2, the ${CURRENT_MEANING}`);
-    expect(recommendationFor(stale)).toContain("npm install @oscharko-dev/keiko@latest");
-    expect(recommendationFor({ ...stale, kind: "path-shim" })).toBe(
+    expect(stale.recommendation).toContain("npm install @oscharko-dev/keiko@latest");
+    expect(installRecommendation("path-shim", "older-than-newest")).toBe(
       "Update it, or remove it if you no longer use it.",
     );
   });
 
   it("labels PATH roles", () => {
-    expect(entryLabel(entry({ pathRole: "shadowed" }))).toBe(
+    expect(installEntryLabel("path-shim", "shadowed")).toBe(
       "Keiko on PATH, hidden by an earlier PATH folder",
     );
-    expect(entryLabel(entry({ pathRole: "winner" }))).toBe("Keiko on PATH, the first one found");
-    expect(entryLabel(entry({ kind: "running-entry", pathRole: "winner" }))).toBe(
+    expect(installEntryLabel("path-shim", "winner")).toBe("Keiko on PATH, the first one found");
+    expect(installEntryLabel("running-entry", "winner")).toBe(
       "Running Keiko, also the first Keiko on PATH",
     );
   });
@@ -100,7 +103,7 @@ describe("text for people", () => {
     for (const reason of INSTALL_INVENTORY_REASONS) {
       const item = entry({ reason, status: INSTALL_INVENTORY_REASON_STATUS[reason] });
       expect(statusText(item, "1.7.2").length).toBeGreaterThan(0);
-      if (reason !== "newest-found") expect(recommendationFor(item)).toBeDefined();
+      if (reason !== "newest-found") expect(item.recommendation).toBeDefined();
     }
   });
 

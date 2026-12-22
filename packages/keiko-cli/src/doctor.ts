@@ -207,7 +207,9 @@ export async function runDoctorCli(
   const exitCode = 0;
   await writeDoctorInventoryActivityLog(inventory, {
     loadSink: cliActivityLogSink,
-    notice: (text) => io.err(text),
+    notice: (text): void => {
+      io.err(text);
+    },
     ...deps.activityLog,
   });
   return exitCode;
