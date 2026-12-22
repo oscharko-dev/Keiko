@@ -1395,6 +1395,10 @@ A governed dependency installation uses the dedicated host npm path with install
 disabled and registry access through the relay. The installer remains independent of the step
 supervisor. Host checks use dependencies for the host, and package managers run offline.
 A successful probe does not guarantee that the next verified copy will still be available.
+If the supervisor cannot start the dependency target probe and reports a proven non-start,
+the Workbench can select the host before installation. It rechecks host admission and the
+project's install rules, then uses the same host target and receipt as an initial host
+selection. Invalid metadata and other probe failures still stop the installation.
 If Windows refuses the copy or process creation, or the supervisor stops with a clean empty
 reply stream before START, the Workbench may select the host for the unstarted step and the
 remaining steps. It keeps the original private workspace, the remaining time on the step's

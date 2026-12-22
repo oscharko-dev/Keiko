@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as tools from "@oscharko-dev/keiko-tools";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
@@ -726,6 +727,80 @@ describe("Windows Workbench step availability", () => {
         records.filter((event) => event.extra?.state === "windows-workbench-host"),
       ).toHaveLength(1);
     } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("reselects the host after the actual metadata copy disappears before npm", async () => {
+    const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+    writeFileSync(source, "verified");
+    const pin = createHash("sha256").update("verified").digest("hex");
+    const windowsStep = await attestWindowsStepSupervisor({
+      platform: "win32",
+      activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+      runtime: () => releasedRuntime(source, pin),
+      probeHelperLaunch: () => {
+        rmSync(source);
+        return Promise.resolve("started");
+      },
+    });
+    const root = temporary("keiko-probe-deps-");
+    const scripts = { test: "node --version" };
+    const dependencies = { "left-pad": "1.0.0" };
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts, dependencies }));
+    const workspace = detectWorkspaceAt(root);
+    const records: ServerLogEvent[] = [];
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const original = tools.runCommand;
+    const spawn = vi.fn((): never => {
+      throw new Error("unexpected executable");
+    });
+    const command = vi.spyOn(tools, "runCommand").mockImplementation((input, deps) =>
+      original(input, {
+        ...deps,
+        platform: "win32",
+        resolveExecutable: () => String.raw`C:\tools\node.exe`,
+        spawn,
+      }),
+    );
+    try {
+      const result = await executeVerificationEnforced({
+        plan: buildVerificationPlan(workspace, detectScripts(workspace), { only: ["test"] }),
+        workspace,
+        signal: new AbortController().signal,
+        correlationId: "metadata-copy",
+        dependencyBootstrap: "auto",
+        approvedScriptsDigest: scriptTableDigest(scripts),
+        activityLog: { write: (event): void => void records.push(event) },
+        windowsWorkbenchHost: () => true,
+        onWindowsWorkbenchHost: (): void => {
+          // A fresh project restriction must still stop npm after host selection.
+          writeFileSync(join(root, ".npmrc"), "registry=https://example.invalid");
+        },
+        isolation: {
+          probe: { available: true, backend: "windows-appcontainer" },
+          durationMs: 1,
+          windowsStep,
+        },
+      });
+      expect(command).toHaveBeenCalledOnce();
+      expect(command.mock.calls[0]?.[0].command).toBe("node");
+      expect(command.mock.calls[0]?.[1].windowsStepSupervisor).toBe(windowsStep.supervisor);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(result.networkEnforcement).toBe("inherit");
+      expect(result.report.dependencies?.refusalReason).toBe("project-npm-config");
+      const target = records.find((event) => event.extra?.state === "runtime-target");
+      expect(target?.extra?.runtimeTargetOutcome).toBe("refused");
+      const refusal = records.find((event) => event.op === "runtime.process-guard.unavailable");
+      expect(refusal).toMatchObject({
+        correlationId: "metadata-copy",
+        extra: { reason: "missing" },
+      });
+      expect(
+        records.filter((event) => event.extra?.state === "windows-workbench-host"),
+      ).toHaveLength(1);
+    } finally {
+      command.mockRestore();
       platform.mockRestore();
     }
   });

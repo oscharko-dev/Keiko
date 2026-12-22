@@ -219,6 +219,13 @@ export interface DependencyBootstrapDeps {
     | undefined;
   readonly resolveDependencyInstallTarget?:
     (() => Promise<NonNullable<DependencyBootstrapDeps["dependencyInstallTarget"]>>) | undefined;
+  readonly windowsWorkbenchHost?: RunCommandDeps["windowsWorkbenchHost"];
+  // Only the orchestrator can recognize a proven non-start and select the host for the plan.
+  readonly windowsHostAfterProbe?:
+    | ((
+        error: unknown,
+      ) => Pick<RunCommandDeps, "windowsWorkbenchHost" | "sandboxAvailability"> | undefined)
+    | undefined;
   /**
    * The platform of a host-native consumer that shares the workspace's installed tree (the native
    * coding runtime's shell). An install for another platform would replace that consumer's native
@@ -544,8 +551,12 @@ function targetText(value: unknown, pattern: RegExp): string {
 
 function snapshotInstallTarget(
   target: DependencyInstallTarget | undefined,
+  required = false,
 ): DependencyInstallTarget | undefined {
-  if (target === undefined) return undefined;
+  if (target === undefined) {
+    if (required) throw new DependencyTargetError();
+    return undefined;
+  }
   const data = targetData(target);
   const os = targetChoice(data.os, ["linux", "darwin", "win32"] as const);
   const libc = targetChoice(data.libc, ["glibc", "musl", "none"] as const);
@@ -1119,6 +1130,9 @@ function installDeps(deps: DependencyBootstrapDeps, egressUserconfig: string): R
       if (!projectNpmConfigApproved(deps.workspace.root, deps.fs, deps.onFailure)) {
         throw new InstallInspectionError("DEPENDENCY_PROJECT_NPM_CONFIG_UNSAFE");
       }
+      if (deps.windowsWorkbenchHost !== undefined && !deps.windowsWorkbenchHost()) {
+        throw new CommandDeniedError("Windows Workbench execution is no longer authorized", "npm");
+      }
       return deps.spawn(command, args, options);
     },
     processEnv: deps.processEnv,
@@ -1382,13 +1396,25 @@ async function installBehindProxy(
 async function resolveBootstrapDeps(
   deps: DependencyBootstrapDeps,
 ): Promise<DependencyBootstrapDeps> {
-  const target =
-    deps.resolveDependencyInstallTarget === undefined
-      ? deps.dependencyInstallTarget
-      : await deps.resolveDependencyInstallTarget();
-  if (deps.resolveDependencyInstallTarget !== undefined && target === undefined)
-    throw new DependencyTargetError();
-  return { ...deps, dependencyInstallTarget: snapshotInstallTarget(target) };
+  let target = deps.dependencyInstallTarget;
+  if (deps.resolveDependencyInstallTarget !== undefined) {
+    try {
+      target = await deps.resolveDependencyInstallTarget();
+    } catch (error) {
+      const host = deps.windowsHostAfterProbe?.(error);
+      if (host?.windowsWorkbenchHost === undefined) throw error;
+      // Use the ordinary host target and receipt. The probe still counts as a wait, so
+      // admittedBootstrapPlan must recheck the project before any installation starts.
+      return { ...deps, ...host, dependencyInstallTarget: undefined };
+    }
+  }
+  return {
+    ...deps,
+    dependencyInstallTarget: snapshotInstallTarget(
+      target,
+      deps.resolveDependencyInstallTarget !== undefined,
+    ),
+  };
 }
 
 function targetResolutionFailure(

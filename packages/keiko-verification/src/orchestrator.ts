@@ -1047,9 +1047,9 @@ function otherManagerTreeMissing(
 // like a failed step does.
 async function bootstrapDependencies(
   plan: VerificationPlan,
-  deps: VerificationDeps,
-  baseSpawn: SpawnFn,
+  host: StepHost,
 ): Promise<DependencyBootstrapOutcome | undefined> {
+  const { deps, baseSpawn } = host;
   const consumer = bootstrapConsumer(plan, deps);
   if (consumer === undefined) return undefined;
   const fs = deps.fs ?? nodeWorkspaceFs;
@@ -1072,7 +1072,16 @@ async function bootstrapDependencies(
     bootstrap.registry,
   );
   if (bootstrapPlan.kind === "none") return undefined;
-  const outcome = await runDependencyBootstrap(bootstrapPlan, bootstrap);
+  const outcome = await runDependencyBootstrap(bootstrapPlan, {
+    ...bootstrap,
+    windowsHostAfterProbe: (error) => {
+      if (!selectWorkbenchHost(host, error) || !someStepCanRun(plan, host.deps)) return undefined;
+      return {
+        windowsWorkbenchHost: host.deps.windowsWorkbenchHost,
+        sandboxAvailability: host.deps.sandboxAvailability,
+      };
+    },
+  });
   if (outcome.excerpt !== undefined) {
     deps.onStepOutput?.({ step: "dependencies", scriptName: undefined, excerpt: outcome.excerpt });
   }
@@ -1121,6 +1130,7 @@ function bootstrapDeps(
     processEnv: deps.processEnv ?? process.env,
     now: deps.now ?? Date.now,
     ...bootstrapTarget(deps, consumer),
+    windowsWorkbenchHost: deps.windowsWorkbenchHost,
     // Every optional hook accepts `undefined`, and the bootstrap reads each one by that test.
     signal: deps.signal,
     resolveExecutable: deps.resolveExecutable,
@@ -1262,14 +1272,14 @@ interface StepHost {
 // The only transition is from the selected supervisor to a private Windows Workbench step.
 // Consume the selection once for this plan. No other error, even one with the same errno,
 // proves that a command did not start.
-function selectWorkbenchHost(host: StepHost, run: StepRun): boolean {
+function selectWorkbenchHost(host: StepHost, error: unknown, abortReason?: AbortReason): boolean {
   const { deps } = host;
   const fallback = deps.windowsWorkbenchFallback;
   if (
     fallback === undefined ||
     deps.sandboxAvailability === undefined ||
-    !(run.error instanceof WindowsStepUnavailableError) ||
-    run.abortReason !== undefined ||
+    !(error instanceof WindowsStepUnavailableError) ||
+    abortReason !== undefined ||
     deps.signal?.aborted ||
     executionRootBackend(deps) !== "windows-appcontainer"
   )
@@ -1285,7 +1295,7 @@ function selectWorkbenchHost(host: StepHost, run: StepRun): boolean {
   };
   if (!validWorkbenchHost(next) || !fallback.admit()) return false;
   host.deps = next;
-  fallback.select(run.error.reason);
+  fallback.select(error.reason);
   return true;
 }
 
@@ -1351,7 +1361,7 @@ async function executeStep(
   const { baseSpawn, monitor } = host;
   const started = globalThis.performance.now();
   const run = await runStep(step, deps, baseSpawn, monitor, resolution.network, boundRun, deadline);
-  if (selectWorkbenchHost(host, run)) {
+  if (selectWorkbenchHost(host, run.error, run.abortReason)) {
     if (input.signal?.aborted) return cancelledResult(step);
     return executeStep(step, host, started + step.limits.wallTimeMs);
   }
@@ -1398,21 +1408,18 @@ function reportRanBinding(
 
 async function runPlanSteps(
   plan: VerificationPlan,
-  deps: VerificationDeps,
-  baseSpawn: SpawnFn,
-  monitor: ResourceMonitor,
+  host: StepHost,
 ): Promise<{ readonly results: readonly VerificationResult[]; readonly cancelled: boolean }> {
   const results: VerificationResult[] = [];
-  const host: StepHost = { deps, baseSpawn, monitor };
   let cancelled = false;
   for (const step of plan.steps) {
-    const early = preExecutionResult(step, cancelled, deps.signal);
+    const early = preExecutionResult(step, cancelled, host.deps.signal);
     if (early !== undefined) {
       results.push(early.result);
       cancelled = early.cancelled;
       continue;
     }
-    const processTreeMemoryEnforced = monitor.canEnforceProcessTreeMemory();
+    const processTreeMemoryEnforced = host.monitor.canEnforceProcessTreeMemory();
     if (step.limits.maxMemoryBytes !== undefined && !processTreeMemoryEnforced) {
       results.push(
         deniedResult(
@@ -1458,22 +1465,21 @@ export async function runVerification(
     const results = plan.steps.map((step) => deniedResult(step, refusal));
     return finishReport(workspaceRoot, results, false, startedAtMs, now);
   }
-  const baseSpawn = deps.spawn ?? nodeSpawnFn;
+  const host: StepHost = {
+    deps,
+    baseSpawn: deps.spawn ?? nodeSpawnFn,
+    monitor: deps.monitor ?? nodeResourceMonitor,
+  };
   // Awaited only when enabled: the default path keeps the exact scheduling it always had, so a
   // caller that aborts or advances timers right after starting a run sees no extra tick.
   const bootstrap =
     (deps.dependencyBootstrap ?? "off") === "auto"
-      ? await bootstrapDependencies(plan, deps, baseSpawn)
+      ? await bootstrapDependencies(plan, host)
       : undefined;
-  if (bootstrap !== undefined && stepsLackDependencies(bootstrap, deps)) {
+  if (bootstrap !== undefined && stepsLackDependencies(bootstrap, host.deps)) {
     const results = dependenciesUnavailableResults(plan, bootstrap);
     return finishReport(workspaceRoot, results, false, startedAtMs, now, bootstrap.summary);
   }
-  const { results, cancelled } = await runPlanSteps(
-    plan,
-    deps,
-    baseSpawn,
-    deps.monitor ?? nodeResourceMonitor,
-  );
+  const { results, cancelled } = await runPlanSteps(plan, host);
   return finishReport(workspaceRoot, results, cancelled, startedAtMs, now, bootstrap?.summary);
 }
