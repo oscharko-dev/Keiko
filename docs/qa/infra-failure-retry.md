@@ -40,16 +40,20 @@ node scripts/check-infra-failure-signature.mjs --input scripts/__tests__/fixture
 The same classification is available in GitHub through the workflow's `workflow_dispatch` input,
 which defaults to `dry-run`; pick `enforce` only when the intent is to actually re-run.
 
+A scheduled sweep, twice an hour, judges the newest rehearsal of `dev` (`--sweep`). It is what brings
+back a rehearsal that lacked a macOS runner while pull requests were using them.
+
 ## Classification vocabulary
 
-| Classification      | Action    | Meaning                                                                                                                            |
-| ------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `infra`             | re-run    | Every failed job but the `ci` aggregate executed zero steps under a pinned signature, on an eligible lane                          |
-| `genuine`           | no action | Another failed job executed a step, somebody cancelled the run or a job, or any malformed/unknown shape                            |
-| `excluded-lane`     | no action | The workflow file path is not on `RERUN_ELIGIBLE_WORKFLOW_PATHS`, a dispatched run, or a portable build that is no stable tag push |
-| `already-attempted` | no action | The run is on its third attempt, or an attempt of it is still running                                                              |
-| `superseded`        | no action | A closed or updated pull request, a newer run for the branch or tag, or a newer attempt                                            |
-| `self-event`        | no action | The observer's own run                                                                                                             |
+| Classification      | Action    | Meaning                                                                                                                |
+| ------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `infra`             | re-run    | Every failed job but the `ci` aggregate executed zero steps under a pinned signature, on an eligible lane              |
+| `genuine`           | no action | Another failed job executed a step, somebody cancelled the run or a job, or any malformed/unknown shape                |
+| `excluded-lane`     | no action | The workflow file path is not on `RERUN_ELIGIBLE_WORKFLOW_PATHS`, a dispatched run, or a portable build of another ref |
+| `already-attempted` | no action | The run is on its third attempt, or an attempt of it is still running                                                  |
+| `superseded`        | no action | A closed or updated pull request, a newer run for the branch or tag, or a newer attempt                                |
+| `deferred`          | no action | A dev rehearsal that qualifies while a pull request wants the macOS runners; the next sweep asks again                 |
+| `self-event`        | no action | The observer's own run                                                                                                 |
 
 ## Observation window, 2026-07-20 → 2026-07-25
 

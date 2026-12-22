@@ -38,6 +38,7 @@ const EXCLUDED_LANE = "excluded-lane";
 const SELF_EVENT = "self-event";
 const ALREADY_ATTEMPTED = "already-attempted";
 const SUPERSEDED = "superseded";
+const DEFERRED = "deferred";
 const RERUN = "rerun";
 const NO_ACTION = "no-action";
 const DRY_RUN = "dry-run";
@@ -51,6 +52,7 @@ export const CLASSIFICATION = Object.freeze({
   selfEvent: SELF_EVENT,
   alreadyAttempted: ALREADY_ATTEMPTED,
   superseded: SUPERSEDED,
+  deferred: DEFERRED,
 });
 
 export const OBSERVER_WORKFLOW_PATH = ".github/workflows/infra-failure-retry.yml";
@@ -127,6 +129,25 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const RUN_ID = /^[1-9]\d{0,18}$/u;
 const CHECK_RUN_URL = /\/check-runs\/(\d+)$/u;
 const RUN_PAGE_SIZE = 100;
+
+// The workflows whose pull-request runs need the macOS runners a dev rehearsal takes, and the states
+// in which such a run holds or still wants one.
+export const MACOS_PULL_REQUEST_WORKFLOWS = new Set([
+  ".github/workflows/ci.yml",
+  ".github/workflows/coding-workbench-customer-shape.yml",
+  ".github/workflows/macos-native-boundary.yml",
+  ".github/workflows/npm-folder-qualify.yml",
+]);
+const ACTIVE_RUN_STATUSES = Object.freeze([
+  "requested",
+  "waiting",
+  "queued",
+  "pending",
+  "in_progress",
+]);
+
+// GitHub refuses a re-run 30 days after the first attempt; the sweep stops asking a day earlier.
+const SWEEP_WINDOW_MS = 29 * 24 * 60 * 60 * 1000;
 const GH_API_MAX_BUFFER = 32 * 1024 * 1024;
 
 const EMPTY_DECISION = Object.freeze({
@@ -205,17 +226,22 @@ function normalizedRun(observation) {
   return { runId: id, runAttempt: attempt, workflowPath: path };
 }
 
+/** The build a push to dev rehearses; a later push replaces it. */
+function isDevRehearsal(run) {
+  return (
+    run.path === PORTABLE_ASSETS_WORKFLOW_PATH && run.event === "push" && run.head_branch === "dev"
+  );
+}
+
 /**
  * A dispatch is somebody's experiment, may read the live npm registry, and its author is watching it.
- * A dev push only rehearses the portable build. Neither is worth macOS runners a pull request may be
- * waiting for; a stable tag build is.
+ * Of the portable builds only the two push builds count: a stable tag and the dev rehearsal.
  */
-function isRehearsal(workflowPath, run) {
+function isExcludedRun(workflowPath, run) {
   if (run.event === "workflow_dispatch") return true;
-  return (
-    workflowPath === PORTABLE_ASSETS_WORKFLOW_PATH &&
-    !(run.event === "push" && STABLE_TAG.test(String(run.head_branch)))
-  );
+  if (workflowPath !== PORTABLE_ASSETS_WORKFLOW_PATH) return false;
+  const branch = String(run.head_branch);
+  return run.event !== "push" || !(STABLE_TAG.test(branch) || branch === "dev");
 }
 
 function laneRejection({ workflowPath, runAttempt }, observation) {
@@ -225,8 +251,8 @@ function laneRejection({ workflowPath, runAttempt }, observation) {
   if (!RERUN_ELIGIBLE_WORKFLOW_PATHS.has(workflowPath)) {
     return { classification: EXCLUDED_LANE, reason: "workflow file path is not on the allowlist" };
   }
-  if (isRehearsal(workflowPath, observation.run)) {
-    return { classification: EXCLUDED_LANE, reason: "a dispatch or a rehearsal is not re-run" };
+  if (isExcludedRun(workflowPath, observation.run)) {
+    return { classification: EXCLUDED_LANE, reason: "a dispatched run is not re-run" };
   }
   // Usually somebody re-ran it before this observer started; the completion of that attempt decides.
   if (observation.run.status !== "completed") {
@@ -293,7 +319,8 @@ function classifyJobs(run, observation) {
 /**
  * The single classification entry point. Evaluation order is fixed so the reported classification is
  * deterministic when several rejections apply: malformed, then self-event, then excluded lane, then
- * a run that used its attempts, then the jobs themselves, and last a run that is not current any more.
+ * a run that used its attempts, then the jobs themselves, a run that is not current any more, and
+ * last a dev rehearsal that has to wait for the runners.
  */
 export function classifyRun(observation) {
   const run = normalizedRun(observation);
@@ -301,12 +328,14 @@ export function classifyRun(observation) {
   const rejection = laneRejection(run, observation);
   if (rejection !== undefined) return decisionFor(rejection.classification, rejection.reason, run);
   const decision = classifyJobs(run, observation);
-  if (decision.classification !== INFRA || observation.isCurrent === true) return decision;
-  return decisionFor(
-    SUPERSEDED,
-    "not confirmed as the current attempt of an open head or tag",
-    decision,
-  );
+  if (decision.classification !== INFRA) return decision;
+  if (observation.isCurrent !== true) {
+    return decisionFor(SUPERSEDED, "not confirmed as the current attempt of its head", decision);
+  }
+  if (isDevRehearsal(observation.run) && observation.runnersFree !== true) {
+    return decisionFor(DEFERRED, "a pull request is using the macOS runners", decision);
+  }
+  return decision;
 }
 
 /**
@@ -402,6 +431,12 @@ function isJudgedAttempt(run, repository, request) {
   );
 }
 
+/** Whether dev still points at the commit a rehearsal built. */
+function isHeadOfDev(run, repository, request) {
+  const ref = request(`repos/${repository}/git/ref/heads/dev`);
+  return COMMIT_SHA.test(String(run.head_sha)) && ref?.object?.sha === run.head_sha;
+}
+
 /**
  * Whether the judged attempt is still the last word. A later run can replace a pull-request run and
  * the build of a tag that was moved. A re-run keeps the event payload of its run: for a pull request
@@ -411,9 +446,23 @@ function isJudgedAttempt(run, repository, request) {
 function isCurrent(run, repository, request) {
   const pullRequest = run.event === "pull_request";
   if (pullRequest && !hasOpenPullRequest(run, repository, request)) return false;
+  // A re-run asks the release planner again, which gives a commit that dev left behind no build.
+  if (isDevRehearsal(run) && !isHeadOfDev(run, repository, request)) return false;
   const replaceable = pullRequest || STABLE_TAG.test(String(run.head_branch));
   if (replaceable && !isNewestRun(run, repository, request)) return false;
   return isJudgedAttempt(run, repository, request);
+}
+
+/** Whether no pull request holds or waits for a macOS runner. An unreadable answer says it does. */
+function arePullRequestRunnersFree(repository, request) {
+  return ACTIVE_RUN_STATUSES.every((status) => {
+    const page = request(
+      `repos/${repository}/actions/runs?event=pull_request&status=${status}&per_page=${RUN_PAGE_SIZE}`,
+    );
+    if (!isRecord(page) || !Array.isArray(page.workflow_runs)) return false;
+    if (!(page.total_count <= page.workflow_runs.length)) return false;
+    return !page.workflow_runs.some((run) => MACOS_PULL_REQUEST_WORKFLOWS.has(run?.path));
+  });
 }
 
 function failedJobAnnotations(jobs, repository, request) {
@@ -443,12 +492,31 @@ export function collectObservation(runId, io = {}) {
   };
   // Looked up last and only when the jobs qualify, so the answer is as fresh as it can be.
   if (classifyRun(observation).classification !== SUPERSEDED) return observation;
-  return { ...observation, isCurrent: isCurrent(run, repository, request) };
+  const runnersFree = isDevRehearsal(run)
+    ? arePullRequestRunnersFree(repository, request)
+    : undefined;
+  return { ...observation, runnersFree, isCurrent: isCurrent(run, repository, request) };
 }
 
 /**
- * Re-runs the failed jobs of a run, except for a stable tag build: its npm root and its portable
- * bundle must come from one attempt (docs/release/release-publish-workflow.md), so it is re-run whole.
+ * The run a scheduled sweep takes up again: the newest rehearsal of dev, whatever its state, as long
+ * as GitHub still allows a re-run of it.
+ */
+export function newestRehearsalRunId(io = {}) {
+  const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
+  const file = basename(PORTABLE_ASSETS_WORKFLOW_PATH);
+  const page = requestFor(io)(
+    `repos/${repository}/actions/workflows/${file}/runs?event=push&branch=dev&per_page=1`,
+  );
+  const newest = page?.workflow_runs?.[0];
+  const age = (io.now ?? Date.now()) - Date.parse(newest?.created_at);
+  return age < SWEEP_WINDOW_MS ? newest.id : undefined;
+}
+
+/**
+ * Re-runs the failed jobs of a run, except for a portable build: the npm root and the portable
+ * bundle of a release must come from one attempt (docs/release/release-publish-workflow.md), so a tag
+ * build and a rehearsal are re-run whole.
  */
 export function requestRerun(runId, workflowPath, io = {}) {
   const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
@@ -504,18 +572,29 @@ export function parseObserverOptions(argv) {
   return {
     mode,
     runId: optionValue(argv, "--run-id"),
+    sweep: argv.includes("--sweep"),
     input: optionValue(argv, "--input"),
     summary: optionValue(argv, "--summary"),
     output: optionValue(argv, "--github-output"),
   };
 }
 
+/** The observation to judge, or undefined when a sweep finds no rehearsal it may still re-run. */
+function observedRun(options, io) {
+  if (options.input !== undefined) {
+    return JSON.parse((io.read ?? readFileSync)(resolve(options.input), "utf8"));
+  }
+  const runId = options.sweep === true ? newestRehearsalRunId(io) : options.runId;
+  if (options.sweep === true && runId === undefined) return undefined;
+  return (io.collect ?? collectObservation)(runId, io);
+}
+
 export function runObserver(options, io = {}) {
-  const observation =
-    options.input === undefined
-      ? (io.collect ?? collectObservation)(options.runId, io)
-      : JSON.parse((io.read ?? readFileSync)(resolve(options.input), "utf8"));
-  const decision = classifyRun(observation);
+  const observation = observedRun(options, io);
+  const decision =
+    observation === undefined
+      ? decisionFor(GENUINE, "no recent rehearsal of dev to sweep")
+      : classifyRun(observation);
   const acted = decision.decision === RERUN && options.mode === ENFORCE;
   if (acted) (io.rerun ?? requestRerun)(decision.runId, decision.workflowPath, io);
   return { decision, acted };

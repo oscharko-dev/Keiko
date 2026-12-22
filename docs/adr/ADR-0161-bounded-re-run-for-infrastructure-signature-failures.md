@@ -107,8 +107,8 @@ on it, and the release decision keeps its own owner-request and exactly-once rul
 `coding-workbench-customer-shape.yml`, `macos-native-boundary.yml` and `portable-assets.yml`. Their
 pull-request, nightly and tag runs judge one committed tree. The first two are pull-request lanes of their own whose macOS
 arm64 jobs GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
-`portable-assets.yml` only the push of a stable tag (`vX.Y.Z`) qualifies; a dev rehearsal
-classifies `excluded-lane`. So does a dispatched run of every lane: it may carry other inputs, for
+`portable-assets.yml` only the two push builds qualify: a stable tag (`vX.Y.Z`) and the rehearsal of
+`dev` (see the next amendment). A dispatched run of every lane classifies `excluded-lane`: it may carry other inputs, for
 example a published package from the live npm registry, and the person who started it is watching it. The stable tag build is re-run whole, never by its failed jobs, because its
 npm root and its portable bundle must come from one attempt. That repeats the targets that had passed,
 the accepted price of the one-attempt rule. The tag build of 1.5.19 (run `50351243111`, 2026-12-18) lost
@@ -141,6 +141,21 @@ because a job they need got no runner, but they measure the tree themselves, so 
 `genuine` and waits for a person. In the runs measured for this amendment every job without a runner was
 a macOS job, and neither of the two needs one. GitHub accepts a re-run only after the whole run has
 completed, so a job without a runner still waits for the slowest job beside it.
+
+**Amendment (#4931, 2026-12-22, second): the dev rehearsal.** The rehearsal of `5b845fb5` (run
+`51041016639`) stayed red because GitHub ended both of its macOS arm64 jobs after 15 minutes in the
+queue; nothing had run. A rehearsal is now re-run too, under D1-D3, with the same bound of three
+attempts and whole like the tag build. It gives way to pull requests: while any pull-request run of a
+workflow with macOS jobs is queued or running, it classifies `deferred` and consumes no attempt. An
+unreadable list of active runs defers as well. Because no completion event arrives later for a
+deferred run, a sweep on a schedule takes up the newest rehearsal of `dev` again and judges it by the
+same rules; once `dev` moved past its commit, it is left alone. A re-run asks the release planner
+again, so `portable-assets.yml` itself fails a re-run that no longer owns the build: otherwise every
+build job would be skipped and the run would turn green without a measurement. The price is that `dev` can stay red as
+long as pull requests keep the runners busy, and that a PR whose macOS job is created just after the
+check can wait behind the rehearsal for about a quarter of an hour. A tag build does not wait: a
+release goes first. The red of an unmeasured rehearsal cannot be turned neutral: GitHub concludes the
+job itself, and `continue-on-error` would also hide a real failure.
 
 **D5 — Every decision is a redacted record, and dry-run is the default.** The observer writes counts,
 the run id, the workflow file path, the matched signature ids and a fixed reason phrase to its job

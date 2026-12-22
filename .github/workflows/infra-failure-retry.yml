@@ -31,7 +31,7 @@ on:
       - Workflow hygiene
       - Coding Workbench customer-shape qualification
       - macOS native boundary
-      # A stable tag build only; a dev rehearsal or a dispatch is recorded and never re-run.
+      # A stable tag build and the dev rehearsal; a dispatch is recorded and never re-run.
       - Portable assets
       # Observed but never re-run: every one of these re-reads live external state or measures
       # wall-clock, so a second execution would not assert what the first one did. ADR-0156 rejects
@@ -41,6 +41,10 @@ on:
       - OSV dependency scan
     types:
       - completed
+  # A dev rehearsal that lacked a macOS runner while a pull request was being measured is taken up
+  # again here. Off the full hour, where GitHub delays and drops scheduled runs the most.
+  schedule:
+    - cron: "23,53 * * * *"
   # Classify any completed run on demand. The default mode is `dry-run`, which logs the decision and
   # never calls the re-run API - this is how an observation window is recorded without acting.
   workflow_dispatch:
@@ -61,9 +65,16 @@ on:
 permissions: {}
 
 # One observation per observed run, and never cancelled: a superseded observer would leave the run it
-# was classifying without a decision record.
+# was classifying without a decision record. The sweep and the observers of dev rehearsals share one
+# group, so two of them never re-run the same rehearsal; a waiting one that GitHub drops is covered by
+# the next sweep.
 concurrency:
-  group: infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id || github.event.workflow_run.id }}
+  group: >-
+    infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id
+    || (github.event_name == 'schedule'
+    || (github.event.workflow_run.head_branch == 'dev'
+    && github.event.workflow_run.path == '.github/workflows/portable-assets.yml'))
+    && 'rehearsal' || github.event.workflow_run.id }}
   cancel-in-progress: false
 
 jobs:
@@ -74,6 +85,7 @@ jobs:
     # survives this guard being edited (fixture-tested: an observer payload produces no action).
     if: >-
       github.event_name == 'workflow_dispatch'
+      || github.event_name == 'schedule'
       || (github.event.workflow_run.conclusion == 'failure'
       && github.event.workflow_run.path != '.github/workflows/infra-failure-retry.yml')
     runs-on: ubuntu-latest
@@ -110,10 +122,13 @@ jobs:
           # classifier (a run id must be a positive integer, a mode must be one of two literals).
           OBSERVED_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id || github.event.workflow_run.id }}
           OBSERVER_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'enforce' }}
+          OBSERVER_SWEEP: ${{ github.event_name == 'schedule' }}
         run: |
           set -euo pipefail
+          target=(--run-id "$OBSERVED_RUN_ID")
+          if [ "$OBSERVER_SWEEP" = "true" ]; then target=(--sweep); fi
           node scripts/check-infra-failure-signature.mjs \
-            --run-id "$OBSERVED_RUN_ID" \
+            "${target[@]}" \
             --mode "$OBSERVER_MODE" \
             --summary "$GITHUB_STEP_SUMMARY" \
             --github-output "$GITHUB_OUTPUT"
