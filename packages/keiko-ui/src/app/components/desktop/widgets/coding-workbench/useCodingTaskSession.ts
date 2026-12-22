@@ -181,18 +181,15 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   useTaskUpdates(controller.setDetail);
   useRemovedRepository(latest, controller, ignoredRun, scopeTasks);
   const slotTask = useRef<string | undefined>(undefined);
-  const { switchTo, syncScope, forgetDraftOwner, draftHeld } = useTaskSwitch(
-    latest,
-    controller,
-    slotTask,
-  );
+  const taskSwitch = useTaskSwitch(latest, controller, slotTask);
+  const { switchTo, syncScope } = taskSwitch;
   const newTask = useNewTask(
     latest,
     ignoredRun,
     awaitingRun,
     controller,
     scopeTasks,
-    forgetDraftOwner,
+    taskSwitch.forgetDraftOwner,
   );
   const steps = { load, switchTo, newTask };
   const resolvedRun = useSessionSelection(input, steps, ignoredRun, awaitingRun, scopeTasks);
@@ -208,12 +205,8 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const view = sessionView(input, scoped, controller, ignoredRun.current, resolvedRun);
   slotTask.current = slotDraftOwner(input.snapshot, ignoredRun.current, view.handoff);
   return {
-    ...view,
-    pending: sessionPending(input, controller),
-    draftHeld,
-    ...(draftHeld ? { handoff: "task" as const } : {}),
+    ...heldSessionView(input, controller, view, taskSwitch.draftHeld),
     newTask,
-    ...(recoveryBlocksNewTask(options.snapshot) ? { newTaskBlockedByRecovery: true } : {}),
     finish,
     retry,
     forkTargets: forkTargetsOf(input, scoped),
@@ -235,8 +228,21 @@ function slotDraftOwner(
   return snapshot?.conversationId;
 }
 
-function sessionPending(input: SessionInput, controller: TaskLoader): boolean {
-  return controller.pending || input.waitingForDraft === true;
+/** The session's view with what holds it: an unread or carried draft, or an unread recovery. */
+function heldSessionView(
+  input: SessionInput,
+  controller: TaskLoader,
+  view: ReturnType<typeof sessionView>,
+  draftHeld: boolean,
+): ReturnType<typeof sessionView> &
+  Pick<CodingTaskSession, "draftHeld" | "newTaskBlockedByRecovery"> {
+  return {
+    ...view,
+    pending: controller.pending || input.waitingForDraft === true,
+    draftHeld,
+    ...(draftHeld ? { handoff: "task" as const } : {}),
+    ...(recoveryBlocksNewTask(input.snapshot) ? { newTaskBlockedByRecovery: true } : {}),
+  };
 }
 
 /** What the window shows of its session: the scoped task, its read, its run and its handoff. */
@@ -1035,6 +1041,16 @@ interface TaskSwitch {
   readonly draftHeld: boolean;
 }
 
+/** Whether a draft's owning task is not the one the scope shows. */
+function draftOffScreen(
+  owner: string | undefined,
+  detail: CodingHistoryDetail | null,
+  input: SessionInput,
+): boolean {
+  if (owner === undefined) return false;
+  return detail?.task.id !== owner || !taskScopeMatches(detail, input, false);
+}
+
 /** Clear a carried draft only after a different task was read and its workspace accepted. */
 function useTaskSwitch(
   latest: { current: SessionInput },
@@ -1066,8 +1082,8 @@ function useTaskSwitch(
     (id, activate, followed) => {
       const current = latest.current;
       // A task already left behind took its draft with it; what was typed since is not its own.
-      const displayed = shown.current === left.current ? undefined : shown.current?.task.id;
-      const owner = current.heldDraftTaskId ?? displayed ?? slotTask.current;
+      const displayed = shown.current === left.current ? null : shown.current;
+      const owner = current.heldDraftTaskId ?? displayed?.task.id ?? slotTask.current;
       if (draftOwner.current === undefined && owner !== undefined && owner !== id) {
         draftOwner.current = owner;
         current.onDraftHeld?.(owner);
@@ -1086,12 +1102,7 @@ function useTaskSwitch(
     if (!taskScopeMatches(shown.current, latest.current, false)) leave(shown.current);
     else if (shown.current === left.current) left.current = null;
   }, [latest, leave]);
-  const detail = controller.detail;
-  const ownerOnScreen =
-    detail !== null &&
-    detail.task.id === draftOwner.current &&
-    taskScopeMatches(detail, latest.current, false);
-  const draftHeld = draftOwner.current !== undefined && !ownerOnScreen;
+  const draftHeld = draftOffScreen(draftOwner.current, controller.detail, latest.current);
   return { switchTo, syncScope, forgetDraftOwner, draftHeld };
 }
 

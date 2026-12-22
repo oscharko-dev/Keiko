@@ -78,14 +78,14 @@ export interface CodingWorkbenchQuestionsSurfaceProps {
 }
 
 /**
- * Whether a new question may take focus. Its number keys answer at once, so focus never moves out
+ * Whether a question, or the frame once it is answered, may take focus. The number keys answer at once, so focus never moves out
  * of a field the person is writing in, nor out of another window: an editor or terminal there does
  * not always look like a text field.
  */
-function mayTakeFocus(heading: HTMLElement): boolean {
+function mayTakeFocus(target: HTMLElement): boolean {
   const focused = document.activeElement;
   if (focused === null || focused === document.body) return true;
-  if (heading.closest("section[data-state]")?.contains(focused) !== true) return false;
+  if (target.closest("section[data-state]")?.contains(focused) !== true) return false;
   if (!isTextInputTarget(focused)) return true;
   return focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement
     ? focused.value === ""
@@ -177,7 +177,9 @@ function useFocusRestoringAction<T extends readonly unknown[]>(
   return useCallback(
     async (...args: T): Promise<boolean> => {
       const accepted = await action(...args);
-      if (accepted) restoreFocusRef?.current?.focus({ preventScroll: true });
+      const target = restoreFocusRef?.current ?? null;
+      if (accepted && target !== null && mayTakeFocus(target))
+        target.focus({ preventScroll: true });
       return accepted;
     },
     [action, restoreFocusRef],
