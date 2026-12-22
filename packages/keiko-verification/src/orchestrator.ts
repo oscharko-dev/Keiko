@@ -13,6 +13,7 @@ import {
   type VerificationDependencySummary,
 } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import {
+  CommandTimeoutError,
   DEFAULT_COMMAND_RULES,
   DEFAULT_SANDBOX_POLICY,
   runCommand,
@@ -24,6 +25,7 @@ import {
   type SpawnFn,
 } from "@oscharko-dev/keiko-tools";
 import {
+  WindowsStepUnavailableError,
   defaultResolveExecutable,
   executionRootBackendFor,
   nodeSpawnFn,
@@ -103,6 +105,13 @@ export interface VerificationDeps {
   // Set only by the Windows Workbench after it rules out a served container and a usable
   // supervisor. Check live authority and script trust again when the command gets its slot.
   readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  // Only for the Workbench's positively probed Windows supervisor, before any step effect.
+  readonly windowsWorkbenchFallback?:
+    | {
+        readonly admit: () => boolean;
+        readonly select: (reason: WindowsStepUnavailableError["reason"]) => void;
+      }
+    | undefined;
   // #4496: the workspace the steps run in, when it is not `workspace` itself: a private copy that
   // leaves credential-named entries out. Asked for at each step, after the dependency bootstrap
   // installed into `workspace`, so the first step's request makes the copy and the others share it.
@@ -567,6 +576,14 @@ function isValidVerificationStep(step: VerificationStep): boolean {
   return step.kind === "targeted-test" ? isValidTargetedStep(step) : isValidScriptStep(step);
 }
 
+// Include the first slot wait, custody and non-start in the step's original wall-time budget.
+function commandBudget(step: VerificationStep, deadline: number | undefined): number {
+  if (deadline === undefined) return step.limits.wallTimeMs;
+  const remaining = Math.floor(deadline - globalThis.performance.now());
+  if (remaining < 1) throw new CommandTimeoutError("command timed out", step.limits.wallTimeMs);
+  return remaining;
+}
+
 // Runs one command step through #6, wrapping the base SpawnFn with the memory monitor and owning
 // the AbortController. The monitor's unwatch runs in `finally` on EVERY settle path (resolve,
 // reject, denied-before-spawn where stop is never set, or a throwing await), so the sampling
@@ -578,6 +595,7 @@ async function runStep(
   monitor: ResourceMonitor,
   network: NetworkPolicy,
   bound?: Extract<BoundScript, { readonly kind: "bound" }>,
+  deadline?: number,
 ): Promise<StepRun> {
   const now = deps.now ?? Date.now;
   const startedAt = now();
@@ -606,7 +624,7 @@ async function runStep(
         command: bound === undefined ? step.command : "sh",
         args: bound === undefined ? invocation.args : bound.args,
         cwd: bound === undefined ? invocation.cwd : undefined,
-        timeoutMs: step.limits.wallTimeMs,
+        timeoutMs: commandBudget(step, deadline),
         signal: ac.signal,
       },
       buildRunDeps(deps, step, spawn, network, bound),
@@ -1238,7 +1256,37 @@ function refusalOutcome(bound: BoundScript | undefined): ScriptBindingOutcome {
 interface StepHost {
   readonly baseSpawn: SpawnFn;
   readonly monitor: ResourceMonitor;
-  readonly resolution: Extract<NetworkResolution, { readonly kind: "run" }>;
+  deps: VerificationDeps;
+}
+
+// The only transition is from the selected supervisor to a private Windows Workbench step.
+// Consume the selection once for this plan. No other error, even one with the same errno,
+// proves that a command did not start.
+function selectWorkbenchHost(host: StepHost, run: StepRun): boolean {
+  const { deps } = host;
+  const fallback = deps.windowsWorkbenchFallback;
+  if (
+    fallback === undefined ||
+    deps.sandboxAvailability === undefined ||
+    !(run.error instanceof WindowsStepUnavailableError) ||
+    run.abortReason !== undefined ||
+    deps.signal?.aborted ||
+    executionRootBackend(deps) !== "windows-appcontainer"
+  )
+    return false;
+  const next: VerificationDeps = {
+    ...deps,
+    windowsStepSupervisor: undefined,
+    windowsWorkbenchFallback: undefined,
+    windowsWorkbenchHost: fallback.admit,
+    networkEnforcement: "inherit",
+    enforcedNetworkAvailable: false,
+    sandboxAvailability: { ...deps.sandboxAvailability, windowsAppContainer: false },
+  };
+  if (!validWorkbenchHost(next) || !fallback.admit()) return false;
+  host.deps = next;
+  fallback.select(run.error.reason);
+  return true;
 }
 
 // Resolve the copy once after the dependency install. The folder checks, digest reads and
@@ -1254,29 +1302,59 @@ function workbenchStepDeps(deps: VerificationDeps): VerificationDeps | undefined
   return { ...deps, workspace: copy, stepWorkspace: () => copy, requireApprovedScripts: true };
 }
 
+function stepNetwork(step: VerificationStep, input: VerificationDeps): NetworkResolution {
+  return resolveStepNetwork(
+    step.limits,
+    input.networkEnforcement ?? "enforce-or-fail-closed",
+    input.enforcedNetworkAvailable ?? false,
+  );
+}
+
+function missingStepCopy(step: VerificationStep, input: VerificationDeps): VerificationResult {
+  const missing = { kind: "refused", reason: "windows-step-copy-missing" } as const;
+  if (isScriptStep(step)) input.onScriptBinding?.(refusalOutcome(missing));
+  return deniedResult(step, unboundReason(missing));
+}
+
+function refusedStep(
+  step: VerificationStep,
+  deps: VerificationDeps,
+  bound: BoundScript | undefined,
+  reason: string,
+): VerificationResult {
+  if (isScriptStep(step)) deps.onScriptBinding?.(refusalOutcome(bound));
+  return deniedResult(step, reason);
+}
+
 // One admitted step: bind the approved script bytes where the host runs them itself, refuse a step
 // whose scripts are not the approved ones, run it, prove the scripts again once it ended (a nested
 // package-manager call may have read a changed file) and report its output.
 async function executeStep(
   step: VerificationStep,
-  input: VerificationDeps,
   host: StepHost,
+  deadline?: number,
 ): Promise<VerificationResult> {
-  const deps = workbenchStepDeps(input);
-  if (deps === undefined) {
-    const missing = { kind: "refused", reason: "windows-step-copy-missing" } as const;
-    if (isScriptStep(step)) input.onScriptBinding?.(refusalOutcome(missing));
-    return deniedResult(step, unboundReason(missing));
+  const input = host.deps;
+  const resolution = stepNetwork(step, input);
+  if (resolution.kind === "fail-closed") {
+    return deniedResult(
+      step,
+      `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}network egress isolation required but no enforcing sandbox backend is available on this host; refusing to execute untrusted code`,
+    );
   }
+  const deps = workbenchStepDeps(input);
+  if (deps === undefined) return missingStepCopy(step, input);
   const bound = bindStep(step, deps);
   const refusal = scriptsRefusal(step, deps, bound);
-  if (refusal !== undefined) {
-    if (isScriptStep(step)) deps.onScriptBinding?.(refusalOutcome(bound));
-    return deniedResult(step, refusal);
-  }
+  if (refusal !== undefined) return refusedStep(step, deps, bound, refusal);
   const boundRun = bound?.kind === "bound" ? bound : undefined;
-  const { baseSpawn, monitor, resolution } = host;
-  const run = await runStep(step, deps, baseSpawn, monitor, resolution.network, boundRun); // NOSONAR typescript:S9382 -- verification steps run one after another by contract.
+  const { baseSpawn, monitor } = host;
+  const started = globalThis.performance.now();
+  const run = await runStep(step, deps, baseSpawn, monitor, resolution.network, boundRun, deadline);
+  if (selectWorkbenchHost(host, run)) {
+    if (input.signal?.aborted) return cancelledResult(step);
+    return executeStep(step, host, started + step.limits.wallTimeMs);
+  }
   return settleStep(step, deps, run, monitor, boundRun !== undefined);
 }
 
@@ -1294,7 +1372,8 @@ function settleStep(
   const result = unchanged
     ? toResult(step, run, deps.workspace.root, monitor.canEnforceProcessTreeMemory(), hostStep)
     : deniedResult(step, `${SCRIPTS_CHANGED_DENIAL_PREFIX}${changedText}`);
-  if (!hostStep || run.result !== undefined || !unchanged)
+  const unstarted = hostStep || run.error instanceof WindowsStepUnavailableError;
+  if (!unstarted || run.result !== undefined || !unchanged)
     reportRanBinding(step, deps, ranBindingOutcome(unchanged, bound));
   reportStepOutput(deps, step, run, result);
   return result;
@@ -1324,8 +1403,7 @@ async function runPlanSteps(
   monitor: ResourceMonitor,
 ): Promise<{ readonly results: readonly VerificationResult[]; readonly cancelled: boolean }> {
   const results: VerificationResult[] = [];
-  const mode = deps.networkEnforcement ?? "enforce-or-fail-closed";
-  const available = deps.enforcedNetworkAvailable ?? false;
+  const host: StepHost = { deps, baseSpawn, monitor };
   let cancelled = false;
   for (const step of plan.steps) {
     const early = preExecutionResult(step, cancelled, deps.signal);
@@ -1345,17 +1423,7 @@ async function runPlanSteps(
       );
       continue;
     }
-    const resolution = resolveStepNetwork(step.limits, mode, available);
-    if (resolution.kind === "fail-closed") {
-      results.push(
-        deniedResult(
-          step,
-          `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}network egress isolation required but no enforcing sandbox backend is available on this host; refusing to execute untrusted code`,
-        ),
-      );
-      continue;
-    }
-    const result = await executeStep(step, deps, { baseSpawn, monitor, resolution }); // NOSONAR typescript:S9382 -- verification steps run one after another by contract.
+    const result = await executeStep(step, host); // NOSONAR typescript:S9382 -- verification steps run one after another by contract.
     results.push(result);
     cancelled ||= result.status === "cancelled";
   }

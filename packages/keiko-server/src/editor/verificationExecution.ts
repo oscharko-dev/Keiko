@@ -804,21 +804,32 @@ function canProbeWorkbench(args: ExecuteVerificationArgs, probe: NetworkIsolatio
 
 // The editor and workflows never receive Workbench admission. Preserve a served
 // backend and distinguish verified absence from a missing or invalid attestation.
-async function workbenchHostNeeded(
+type WorkbenchBackend = "none" | "probed" | "host";
+
+function recordWorkbenchHost(
+  args: ExecuteVerificationArgs,
+  log: ServerLogSink,
+  reason: Parameters<typeof recordProcessGuardUnavailable>[2],
+): void {
+  recordProcessGuardUnavailable(log, args.correlationId ?? UNKNOWN_CORRELATION_ID, reason);
+  workspaceAdmission(args, "windows-workbench-host");
+  args.onWindowsWorkbenchHost?.();
+}
+
+async function workbenchBackend(
   args: ExecuteVerificationArgs,
   timed: TimedNetworkIsolationProbe,
   log: ServerLogSink,
-): Promise<boolean> {
+): Promise<WorkbenchBackend> {
   const probe = timed.windowsStep?.probeWorkbench;
-  if (!probe || !canProbeWorkbench(args, timed.probe)) return false;
+  if (!probe || !canProbeWorkbench(args, timed.probe)) return "none";
   args.signal.throwIfAborted();
   const outcome = await probe(args.signal);
   args.signal.throwIfAborted();
-  if (outcome === undefined || outcome === "started") return false;
-  recordProcessGuardUnavailable(log, args.correlationId ?? UNKNOWN_CORRELATION_ID, outcome);
-  workspaceAdmission(args, "windows-workbench-host");
-  args.onWindowsWorkbenchHost?.();
-  return true;
+  if (outcome === undefined) return "none";
+  if (outcome === "started") return "probed";
+  recordWorkbenchHost(args, log, outcome);
+  return "host";
 }
 
 async function executeExclusiveVerification(
@@ -833,12 +844,20 @@ async function executeExclusiveVerification(
       args.sharedHostPlatform,
     ));
   const activityLog = args.activityLog ?? processServerLogSink();
-  const host = await workbenchHostNeeded(args, timed, activityLog);
-  const resolvedStep = host ? undefined : await stepForRun(args, timed, activityLog);
+  const workbench = await workbenchBackend(args, timed, activityLog);
+  const resolvedStep =
+    workbench === "host" ? undefined : await stepForRun(args, timed, activityLog);
   // After the queue: the step Node.js the steps launch is this run's own copy, proven against the pin.
   const stepNode = await privateStepNodeFor(args, resolvedStep?.supervisor);
   try {
-    return await executeWithStepNode({ args, timed, resolvedStep, stepNode, activityLog, host });
+    return await executeWithStepNode({
+      args,
+      timed,
+      resolvedStep,
+      stepNode,
+      activityLog,
+      workbench,
+    });
   } finally {
     await disposeStepNode(args, stepNode.node);
   }
@@ -866,7 +885,7 @@ async function disposeStepNode(
 }
 
 interface StepNodeRun {
-  readonly host: boolean;
+  workbench: WorkbenchBackend;
   readonly args: ExecuteVerificationArgs;
   readonly timed: TimedNetworkIsolationProbe;
   readonly resolvedStep: ResolvedWindowsStep | undefined;
@@ -877,20 +896,21 @@ interface StepNodeRun {
 async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificationResult> {
   const { args, timed, resolvedStep, activityLog } = run;
   const { durationMs: probeDurationMs, windowsStep } = timed;
-  const probe = run.host ? { available: false, backend: "none" } : timed.probe;
+  const hostProbe = { available: false, backend: "none" } as const;
+  const probe = run.workbench === "host" ? hostProbe : timed.probe;
   const windowsStepSupervisor = run.stepNode.supervisor;
   const stepCopy =
-    windowsStepSupervisor === undefined && !run.host
+    windowsStepSupervisor === undefined && run.workbench !== "host"
       ? undefined
       : privateStepWorkspace(args.workspace, activityLog, args.correlationId);
   const deps = verificationDeps(run, probe, stepCopy);
   const { report, cleanup } = await runInStepCopy(args.plan, deps, stepCopy);
   return {
     report,
-    probe,
+    probe: run.workbench === "host" ? hostProbe : probe,
     probeDurationMs,
     ...windowsExecutionFields((windowsStep ?? resolvedStep)?.attestation, cleanup),
-    networkEnforcement: deps.networkEnforcement,
+    networkEnforcement: run.workbench === "host" ? "inherit" : deps.networkEnforcement,
   };
 }
 
@@ -971,11 +991,28 @@ function windowsExecutionFields(
   };
 }
 
+// Only a successful probe of this run's chosen Windows supervisor enables a late decision.
+// A container, a failed attestation and a non-Workbench caller never receive this capability.
+function lateWorkbenchPolicy(run: StepNodeRun): Partial<VerificationDeps> {
+  const admit = run.args.windowsWorkbenchHost;
+  if (run.workbench !== "probed" || !run.stepNode.supervisor || !admit) return {};
+  return {
+    platform: currentPlatform(),
+    windowsWorkbenchFallback: {
+      admit,
+      select: (reason): void => {
+        run.workbench = "host";
+        recordWorkbenchHost(run.args, run.activityLog, reason);
+      },
+    },
+  };
+}
+
 function executionPolicy(
   run: StepNodeRun,
   probe: NetworkIsolationProbe,
 ): Partial<VerificationDeps> {
-  if (run.host) {
+  if (run.workbench === "host") {
     return {
       platform: currentPlatform(),
       windowsWorkbenchHost: run.args.windowsWorkbenchHost,
@@ -995,6 +1032,7 @@ function executionPolicy(
   const runDeps = probedStepRunDeps(probe, supervisor, run.timed.installed);
   return {
     ...runDeps,
+    ...lateWorkbenchPolicy(run),
     networkEnforcement: VERIFICATION_NETWORK_ENFORCEMENT,
     resolveDependencyInstallTarget: verificationRuntimeTargetResolver(
       run.args,

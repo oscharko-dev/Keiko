@@ -46,6 +46,7 @@ import {
   type ResolvedPortableOpenCodeRuntime,
 } from "../coding-runtime/productionOpenCodeBackend.js";
 import { NATIVE_HOME_DENIED_LOCATIONS } from "@oscharko-dev/keiko-sandbox";
+import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
 import { CommandDeniedError } from "@oscharko-dev/keiko-security";
 import { isCredentialNamedSegment } from "@oscharko-dev/keiko-workspace";
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "@oscharko-dev/keiko-verification";
@@ -537,9 +538,8 @@ function reportUnreadableSupervisor(
   return { outcome: "unreadable" };
 }
 
-// A copy that cannot be verified (its bytes miss the pin, or it cannot be written) is a supervisor
-// that cannot be governed: the step is refused as isolation unavailable, the same closed reason as
-// a host without a backend, and never run.
+// Every caller gets a denial. Only an attested Workbench can act on a typed non-start.
+// A changed digest, invalid file or unknown failure always stays a plain denial.
 function verifiedCopy(
   helperPath: string,
   pin: string,
@@ -556,6 +556,7 @@ function verifiedCopyRefusal(
   error: unknown,
   correlationId: string | undefined,
 ): CommandDeniedError {
+  const unavailable = unavailableHelperReason(error);
   emitServerDiagnostic(
     undefined,
     serverDiagnosticFromError({
@@ -563,9 +564,14 @@ function verifiedCopyRefusal(
       operation: "editor.verification.windows-step-supervisor.copy-refused",
       source: "editor.verification.windows-step-supervisor",
       error,
-      redact: () => "The Windows step supervisor could not be verified against its pin.",
+      redact: () =>
+        unavailable === undefined
+          ? "The Windows step supervisor could not be verified against its pin."
+          : "Windows could not prepare the step supervisor copy.",
     }),
   );
+  if (unavailable !== undefined)
+    return new WindowsStepUnavailableError("keiko-runtime-supervisor.exe", unavailable);
   return new CommandDeniedError(
     `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}the Windows step supervisor could not be verified against its pin`,
     "keiko-runtime-supervisor.exe",

@@ -2,6 +2,8 @@
 // against the copy the command receives, including after the command's Windows capacity wait.
 import { realpathSync, rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
+import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
 import { fakeMonitor, makeWorkspace, recordingSpawn, scriptChildClose } from "./_support.js";
 import { detectScripts, scriptTableDigest } from "./detect.js";
 import { planMavenSteps } from "./maven.js";
@@ -61,6 +63,129 @@ function fixture(exitCode = 0): {
     },
   };
 }
+
+function afterProbe(
+  deps: VerificationDeps,
+  prepare: () => Promise<never>,
+  select = vi.fn(),
+  admit = (): boolean => true,
+): VerificationDeps {
+  return {
+    ...deps,
+    requireApprovedScripts: true,
+    networkEnforcement: "enforce-or-fail-closed",
+    enforcedNetworkAvailable: true,
+    sandboxAvailability: { ...noBackend, windowsAppContainer: true },
+    windowsWorkbenchHost: undefined,
+    windowsWorkbenchFallback: { admit, select },
+    windowsStepSupervisor: {
+      prepare,
+      acquire: (): never => {
+        throw new Error("unexpected acquisition");
+      },
+      profile: undefined,
+      admitReadRoot: () => undefined,
+      readRoots: [],
+    },
+  };
+}
+
+describe("Windows Workbench after a successful supervisor probe", () => {
+  it.each(["missing", "policy-refused", "spawn-refused", "stopped-before-start"] as const)(
+    "reselects the private host once for %s and preserves the actual command result",
+    async (reason) => {
+      const { deps, copy, plan, rec, outcomes } = fixture(1);
+      const prepare = vi.fn(() => Promise.reject(new WindowsStepUnavailableError("npm", reason)));
+      const select = vi.fn();
+      const report = await runVerification(plan, afterProbe(deps, prepare, select));
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(select).toHaveBeenCalledExactlyOnceWith(reason);
+      expect(rec.calls()).toHaveLength(1);
+      expect(rec.calls()[0]).toMatchObject({
+        command: String.raw`C:\tools\npm.exe`,
+        args: ["test"],
+        options: { cwd: realpathSync(copy.root), env: { npm_config_offline: "true" } },
+      });
+      expect(report.results[0]).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(report.results[0]?.appliedLimits).toContainEqual(
+        expect.objectContaining({ dimension: "network", enforced: false, limit: "inherit" }),
+      );
+      expect(outcomes).toEqual(["fenced-windows"]);
+    },
+  );
+
+  it("keeps earlier outcomes and the chosen host for later steps", async () => {
+    const { deps, plan } = fixture();
+    const prepare = vi
+      .fn(() => Promise.reject(new WindowsStepUnavailableError("npm", "spawn-refused")))
+      .mockRejectedValueOnce(new CommandDeniedError("unrelated denial", "npm"));
+    const select = vi.fn();
+    const spawn: NonNullable<VerificationDeps["spawn"]> = (...args) => {
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      return rec.fn(...args);
+    };
+    const host = vi.fn(spawn);
+    const report = await runVerification(
+      { ...plan, steps: [...plan.steps, ...plan.steps, ...plan.steps] },
+      afterProbe({ ...deps, spawn: host }, prepare, select),
+    );
+    expect(report.results.map((step) => step.status)).toEqual(["denied", "passed", "passed"]);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(host).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["ambiguous", "expired", "changed", "cancelled", "other profile"] as const)(
+    "never starts a host command on %s",
+    async (kind) => {
+      const { deps, copy, plan, rec } = fixture();
+      const controller = new AbortController();
+      const prepare = vi.fn(() => {
+        if (kind === "ambiguous")
+          return Promise.reject(Object.assign(new Error(), { code: "ENOENT" }));
+        if (kind === "cancelled") controller.abort();
+        if (kind === "changed") copy.writeFile("package.json", JSON.stringify({ scripts: {} }));
+        return Promise.reject(new WindowsStepUnavailableError("npm", "spawn-refused"));
+      });
+      const select = vi.fn();
+      const candidate = afterProbe(deps, prepare, select, () => kind !== "expired");
+      const report = await runVerification(plan, {
+        ...candidate,
+        signal: controller.signal,
+        windowsWorkbenchFallback:
+          kind === "other profile" ? undefined : candidate.windowsWorkbenchFallback,
+      });
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(rec.calls()).toHaveLength(0);
+      if (kind === "changed")
+        expect(report.results[0]?.detail).toContain(SCRIPTS_CHANGED_DENIAL_PREFIX);
+      else expect(select).not.toHaveBeenCalled();
+    },
+  );
+
+  it("charges the failed admission and host selection against the same deadline", async () => {
+    const { deps, plan, rec } = fixture();
+    let now = 0;
+    const clock = vi.spyOn(globalThis.performance, "now").mockImplementation(() => now);
+    try {
+      const limit = DEFAULT_VERIFICATION_LIMITS.wallTimeMs;
+      const prepare = (): Promise<never> => {
+        now += limit - 1;
+        return Promise.reject(new WindowsStepUnavailableError("npm", "missing"));
+      };
+      const select = vi.fn(() => {
+        now += 1;
+      });
+      const report = await runVerification(plan, afterProbe(deps, prepare, select));
+      expect(select).toHaveBeenCalledTimes(1);
+      expect(report.results[0]?.status).toBe("timed-out");
+      expect(rec.calls()).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
 
 describe("explicit Windows Workbench verification", () => {
   it.each([0, 1])(

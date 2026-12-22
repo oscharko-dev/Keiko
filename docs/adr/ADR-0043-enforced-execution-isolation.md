@@ -1394,7 +1394,12 @@ inherited network access without OS enforcement. Keiko records the decision in
 A governed dependency installation uses the dedicated host npm path with install scripts
 disabled and registry access through the relay. The installer remains independent of the step
 supervisor. Host checks use dependencies for the host, and package managers run offline.
-A refusal during the actual step launch is distinguished from a command that might have run.
+A successful probe does not guarantee that the next verified copy will still be available.
+If Windows refuses the copy or process creation, or the supervisor stops with a clean empty
+reply stream before START, the Workbench may select the host for the unstarted step and the
+remaining steps. It keeps the original private workspace, the remaining time on the step's
+deadline and all prior results. It checks live authority and approved scripts again. Neither
+the dependency installation nor an earlier step runs again.
 Once START is authorized a missing launch acknowledgement leaves an uncertain result. Keiko
 never repeats that command or converts it to a successful verification. An available enforcing
 container takes precedence as above. The next execution resolves available backends again.

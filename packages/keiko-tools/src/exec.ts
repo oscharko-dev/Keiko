@@ -2347,18 +2347,20 @@ function commandTimedOutAtClose(ctx: ExecContext): boolean {
   );
 }
 
-/** A failed creation or an observed stop before any protocol reply. No command was authorized. */
+const STEP_UNAVAILABLE = {
+  missing: "the verified Windows step supervisor is missing",
+  "policy-refused": "Windows could not prepare the step supervisor copy",
+  "spawn-refused": "Windows could not start the step supervisor",
+  "stopped-before-start": "the Windows step supervisor ended without reporting the step's exit",
+} as const;
+
+/** A refused copy or creation, or a stop before any protocol reply. START was never authorized. */
 export class WindowsStepUnavailableError extends CommandDeniedError {
   public constructor(
     command: string,
-    public readonly reason: "spawn-refused" | "stopped-before-start",
+    public readonly reason: keyof typeof STEP_UNAVAILABLE,
   ) {
-    super(
-      reason === "spawn-refused"
-        ? "isolation unavailable: Windows could not start the step supervisor"
-        : "isolation unavailable: the Windows step supervisor ended without reporting the step's exit",
-      command,
-    );
+    super(`isolation unavailable: ${STEP_UNAVAILABLE[reason]}`, command);
   }
 }
 

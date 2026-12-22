@@ -123,7 +123,7 @@ export function helperProbeOutcome(
 export function recordProcessGuardUnavailable(
   sink: ServerLogSink,
   runId: string,
-  reason: Exclude<HelperLaunchProbeOutcome, "started"> | HelperUnavailable,
+  reason: Exclude<HelperLaunchProbeOutcome, "started"> | HelperUnavailable | "stopped-before-start",
 ): void {
   sink.write(
     activityLogEvent(

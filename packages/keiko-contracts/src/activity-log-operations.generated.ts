@@ -52582,6 +52582,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "missing",
           "policy-refused",
           "spawn-refused",
+          "stopped-before-start",
           "probe-failed",
           "probe-timeout",
           "probe-mismatch",
