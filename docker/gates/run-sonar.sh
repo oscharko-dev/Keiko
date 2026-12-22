@@ -116,16 +116,37 @@ if [[ ! -f "${repo_root}/node_modules/@types/node/package.json" ]]; then
     printf 'local-sonar: FAIL - no installed dependencies are visible to the scanner.\n' >&2
     printf '  SonarJS cannot resolve types without node_modules, so type-dependent rules (S2871, S4043, ...)\n' >&2
     printf '  would stay silent and this run could PASS on code CI reports. Not scanning.\n' >&2
-    printf '  Fix one of: (1) npm ci && npm run build:packages in this checkout, or (2) run the gates\n' >&2
-    printf '  container once (npm run gates:local) and set KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME to its\n' >&2
+    printf '  Fix one of: (1) npm ci && npm run build:packages in this checkout, or (2) run\n' >&2
+    printf '  docker compose -f docker/gates/docker-compose.yml run --rm gates \\\n' >&2
+    printf '    bash -c "npm ci --ignore-scripts && npm run build:packages"\n' >&2
+    printf '  once and set KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME to its\n' >&2
     printf '  <compose project>_gates-node-modules volume. See docs/qa/local-sonar.md.\n' >&2
     exit 2
   fi
   printf 'local-sonar: node_modules not in the checkout; mounting volume %s for type resolution\n' \
     "${node_modules_volume}" >&2
 fi
-if [[ ! -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" ]]; then
-  printf 'local-sonar: FAIL - workspace packages are not built (packages/keiko-contracts/dist is missing).\n' >&2
+# A scan builds what it needs where the dependencies are in the checkout; --check-types only looks. The
+# marker stays behind a build that failed or was stopped, so partly built packages are never scanned.
+# It lives in the checkout's Git directory: `npm ci` removes node_modules.
+build_pending="$(git -C "${repo_root}" rev-parse --path-format=absolute --git-dir)/keiko-sonar-build-pending"
+built() {
+  # With a gates volume the packages are built in the container, which the marker knows nothing about.
+  [[ -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" ]] &&
+    [[ -n "${node_modules_volume}" || ! -f "${build_pending}" ]]
+}
+if ! built && [[ "${action}" != "check-types" && -z "${node_modules_volume}" ]]; then
+  printf 'local-sonar: building the workspace packages first\n'
+  : >"${build_pending}"
+  if ! (cd "${repo_root}" && npm run build:packages); then
+    printf 'local-sonar: FAIL - the workspace packages did not build; not scanning.\n' >&2
+    exit 2
+  fi
+  rm -f "${build_pending}"
+fi
+if ! built; then
+  printf 'local-sonar: FAIL - workspace packages are not built (packages/keiko-contracts/dist is missing\n' >&2
+  printf '  or a build did not finish: `npm run gates:sonar` builds again).\n' >&2
   printf '  Cross-package types would not resolve and type-dependent rules would stay silent.\n' >&2
   printf '  Run: npm run build:packages (inside the gates container when node_modules is a volume).\n' >&2
   exit 2

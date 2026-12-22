@@ -1,3 +1,4 @@
+// quick-check: guard
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -288,7 +289,9 @@ describe("admitHotfixLane against a real Git history", () => {
       writeFileSync(join(repo, path), text);
     }
     git("add", "-A");
-    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c");
+    const identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    // Never with the developer's signing settings.
+    git(...identity, "-c", "commit.gpgsign=false", "commit", "-qm", "c");
     return git("rev-parse", "HEAD");
   }
 
