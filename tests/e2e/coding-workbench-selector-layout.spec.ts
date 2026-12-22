@@ -239,6 +239,46 @@ for (const { width, height } of [
   });
 }
 
+// With little content below it, the start of the transcript is near its end as well. Home still
+// holds it there: the next change of the window's size must not pull the reader down.
+async function expectStartHeldNearEnd(page: Page, log: Locator): Promise<void> {
+  const overflow = (): Promise<number> =>
+    log.evaluate((node) => node.scrollHeight - node.clientHeight);
+  const resizeBy = async (change: number): Promise<void> => {
+    const size = page.viewportSize();
+    if (size === null) throw new Error("The page has no viewport.");
+    await page.setViewportSize({ width: size.width, height: size.height + change });
+  };
+  // A region follows within 64 px of its end. The way back to the newest step takes some of that once
+  // Home paused, so little is left to spare. Notices come and go: the size is found until it holds.
+  await expect(async () => {
+    const surplus = await overflow();
+    if (surplus < 8 || surplus > 24) await resizeBy(surplus - 16);
+    await page.keyboard.press("End");
+    const top = await log.evaluate((node) => node.scrollTop);
+    expect(top).toBeGreaterThanOrEqual(8);
+    expect(top).toBeLessThanOrEqual(24);
+  }).toPass();
+  await page.keyboard.press("Home");
+  await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBe(0);
+  expect(await overflow()).toBeLessThanOrEqual(64);
+  const before = await log.evaluate((node) => node.clientHeight);
+  await resizeBy(-8);
+  await expect.poll(() => log.evaluate((node) => node.clientHeight)).not.toBe(before);
+  // The region answers a new size in the same frame; two frames later nothing is left to come.
+  await log.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            resolve();
+          });
+        });
+      }),
+  );
+  expect(await log.evaluate((node) => node.scrollTop)).toBe(0);
+}
+
 for (const mode of MODES) {
   test(`active narrow transcript remains visible with expanded readiness ${mode.locale} @smoke`, async ({
     page,
@@ -295,6 +335,7 @@ for (const mode of MODES) {
       .toBe(true);
     await page.keyboard.press("Home");
     await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBe(0);
+    await expectStartHeldNearEnd(page, log);
     await page.keyboard.press("End");
     await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
     await expect(log).toBeInViewport({ ratio: 1 });

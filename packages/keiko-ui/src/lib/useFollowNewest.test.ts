@@ -58,6 +58,24 @@ function growingRegion(clientHeight: number): {
   };
 }
 
+// A row at a place in the content, measured against the region's scroll position as a browser does.
+function placedRow(element: HTMLElement, place: { top: number }): HTMLElement {
+  const row = document.createElement("section");
+  element.append(row);
+  Object.defineProperty(element, "getBoundingClientRect", {
+    value: () => ({ top: 100 }),
+    configurable: true,
+  });
+  Object.defineProperty(row, "getBoundingClientRect", {
+    configurable: true,
+    value: () => ({ top: 100 + place.top - element.scrollTop }),
+  });
+  Object.defineProperty(row, "getClientRects", {
+    value: () => (element.contains(row) ? [{}] : []),
+  });
+  return row;
+}
+
 function renderFollow(
   region: HTMLElement,
 ): ReturnType<typeof renderHook<ReturnType<typeof useFollowNewest>, { key: string }>> {
@@ -416,6 +434,135 @@ describe("useFollowNewest", () => {
     });
     expect(element.scrollTop).toBe(1_300);
     expect(result.current.paused).toBe(false);
+  });
+
+  it("stays at the start after Home when the content is barely taller than the region", () => {
+    const { element, grow } = growingRegion(300);
+    const { result, rerender } = renderBound(element);
+    fireEvent.keyDown(element, { key: "Home" });
+    // A notice leaves before the browser reports the scroll: the start is now near the end as well.
+    grow(320);
+    act(() => {
+      result.current.onScroll();
+    });
+    expect(result.current.paused).toBe(true);
+    rerender({ key: "b" });
+    expect(element.scrollTop).toBe(0);
+    grow(1_600);
+    rerender({ key: "c" });
+    expect(element.scrollTop).toBe(0);
+  });
+
+  it.each([
+    ["the content stands still", 320],
+    // Growth below the reader brings no scroll event, so nothing has told the region about it.
+    ["the content grew since", 400],
+  ])("follows again when the reader moves from a held start to the end while %s", (_, height) => {
+    const { element, grow } = growingRegion(300);
+    const { result, rerender } = renderBound(element);
+    grow(320);
+    fireEvent.keyDown(element, { key: "Home" });
+    act(() => {
+      result.current.onScroll();
+    });
+    expect(result.current.paused).toBe(true);
+    grow(height);
+    element.scrollTop = height;
+    act(() => {
+      result.current.onScroll();
+    });
+    expect(result.current.paused).toBe(false);
+    grow(1_600);
+    rerender({ key: "b" });
+    expect(element.scrollTop).toBe(1_300);
+  });
+
+  it("keeps a revealed row near the end when the browser moves it along with content above", () => {
+    const { element, grow } = growingRegion(300);
+    const { result, rerender } = renderBound(element);
+    const place = { top: 680 };
+    const row = placedRow(element, place);
+    act(() => {
+      revealRowInLiveRegion(row);
+    });
+    expect(element.scrollTop).toBe(680);
+    act(() => {
+      result.current.onScroll();
+    });
+    expect(result.current.paused).toBe(true);
+    // The reader opens a detail in the row; then 30 px arrive above it and anchoring keeps it there.
+    fireEvent.pointerDown(row);
+    grow(1_030);
+    place.top = 710;
+    element.scrollTop = 710;
+    act(() => {
+      result.current.onScroll();
+    });
+    grow(1_600);
+    rerender({ key: "b" });
+    expect(element.scrollTop).toBe(710);
+  });
+
+  it.each([
+    // Content arrives above the row without a scroll event, then the reader goes to the end at once.
+    { cause: "content above the row grew", rowTop: 780, removed: false, height: 1_100 },
+    { cause: "the row left", rowTop: 680, removed: true, height: 1_000 },
+  ])("follows again at the end after $cause", ({ rowTop, removed, height }) => {
+    const { element, grow } = growingRegion(300);
+    const { result } = renderBound(element);
+    const place = { top: 680 };
+    const row = placedRow(element, place);
+    // The region reaches above the window's upper edge, where a missing row would read as below it.
+    Object.defineProperty(element, "getBoundingClientRect", { value: () => ({ top: -900 }) });
+    Object.defineProperty(row, "getBoundingClientRect", {
+      value: () => ({ top: element.contains(row) ? -900 + place.top - element.scrollTop : 0 }),
+    });
+    act(() => {
+      revealRowInLiveRegion(row);
+    });
+    expect(result.current.paused).toBe(true);
+    place.top = rowTop;
+    if (removed) row.remove();
+    grow(height);
+    element.scrollTop = height;
+    act(() => {
+      result.current.onScroll();
+    });
+    expect(result.current.paused).toBe(false);
+  });
+
+  it("follows again when the reader leaves a held start in steps of less than a pixel", () => {
+    const { element, grow } = growingRegion(300);
+    const { result } = renderBound(element);
+    grow(320);
+    fireEvent.keyDown(element, { key: "Home" });
+    for (let top = 0; top <= 2; top += 0.5) {
+      element.scrollTop = top;
+      act(() => {
+        result.current.onScroll();
+      });
+    }
+    expect(result.current.paused).toBe(false);
+  });
+
+  it("follows again when the reader leaves a row revealed at the very end and comes back", () => {
+    const { element } = growingRegion(300);
+    const { result } = renderBound(element);
+    const row = placedRow(element, { top: 700 });
+    act(() => {
+      revealRowInLiveRegion(row);
+    });
+    for (const [top, paused] of [
+      [700, true],
+      [500, true],
+      [700, false],
+    ] as const) {
+      element.scrollTop = top;
+      act(() => {
+        result.current.onScroll();
+      });
+      expect(result.current.paused).toBe(paused);
+    }
   });
 
   it("leaves a row outside any live region to reveal itself", () => {
