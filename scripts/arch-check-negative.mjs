@@ -93,6 +93,7 @@ const EXPECTED_DEPCRUISER_RULE_COUNTS = {
   "adr-0185-connector-runtime-dependencies": 2,
   "adr-0185-server-connector-runtime-through-exports": 1,
   "adr-0186-standalone-connector-dependencies": 2,
+  "adr-0188-ask-human-only-contracts-security": 2,
   "adr-0019-direction-1-contracts-leaf": 1,
   "adr-0019-direction-2-security-only-contracts": 1,
   "adr-0019-direction-2b-git-only-contracts": 1,
@@ -196,6 +197,7 @@ const EXPECTED_IMPORT_POLICY_RULE_COUNTS = {
   "adr-0185-provider-no-host": 5,
   "adr-0185-server-connector-runtime-package-export": 2,
   "adr-0186-standalone-connector-governed-egress": 3,
+  "adr-0188-ask-human-no-io": 2,
   "gen-arch-coding-runtime-restricted-egress": 1,
   "adr-0112-provider-runtime-no-internal-bypass": 3,
 };

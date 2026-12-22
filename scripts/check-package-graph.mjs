@@ -59,6 +59,11 @@ const ALLOWED_WORKSPACE_DEPENDENCIES = new Map([
     ],
   ],
   ["@oscharko-dev/keiko-mcp", ["@oscharko-dev/keiko-contracts", "@oscharko-dev/keiko-security"]],
+  // ADR-0188 D1: the Ask Human owner receives its store, channel and log as ports.
+  [
+    "@oscharko-dev/keiko-ask-human",
+    ["@oscharko-dev/keiko-contracts", "@oscharko-dev/keiko-security"],
+  ],
   ["@oscharko-dev/keiko-contracts", []],
   [
     "@oscharko-dev/keiko-activity-log",

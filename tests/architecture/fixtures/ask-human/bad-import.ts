@@ -1,0 +1,11 @@
+// INTENTIONAL ADR-0188 VIOLATION FIXTURE. The Ask Human owner depends only on keiko-contracts and
+// keiko-security and has no I/O capability of its own. `scripts/arch-check-negative.mjs` asserts
+// that each import below fires its rule:
+//   - `adr-0188-ask-human-only-contracts-security` (.dependency-cruiser.cjs): the server source
+//     and the Activity Log implementation;
+//   - `adr-0188-ask-human-no-io` (scripts/check-import-policy.mjs): node:fs and node:sqlite.
+// Kept out of type-check, build, lint and knip like every fixture under this folder.
+import "../../../../packages/keiko-server/src/index.js";
+import "@oscharko-dev/keiko-activity-log";
+import "node:fs";
+import "node:sqlite";

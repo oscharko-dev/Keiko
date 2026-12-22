@@ -13,6 +13,7 @@
 // Domain packages the UI bundle never imports; they reach a browser only through the BFF API.
 const BACKEND_ONLY_PACKAGES = Object.freeze([
   "keiko-activity-log",
+  "keiko-ask-human",
   "keiko-connector-mcp",
   "keiko-connector-runtime",
   "keiko-connectors",
