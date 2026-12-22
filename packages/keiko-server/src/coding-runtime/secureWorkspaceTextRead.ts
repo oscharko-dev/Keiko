@@ -9,6 +9,7 @@ import {
 import { correlationIdOrUnknown } from "../correlation.js";
 import { emitServerDiagnostic } from "../diagnostics-log.js";
 import { isWindowsLocalDriveFilePath } from "../windowsHostPath.js";
+import type { WindowsLaunchRefusal } from "./windowsProgramProbe.js";
 
 import {
   resolveWithinWorkspace,
@@ -260,7 +261,10 @@ const READER_UNAVAILABLE = {
   missing: "ReaderMissing",
   "policy-refused": "ReaderPolicyRefused",
   "launch-refused": "ReaderLaunchRefused",
-  interrupted: "ReaderInterrupted",
+  "spawn-refused": "ReaderProbeLaunchRefused",
+  "probe-timeout": "ReaderProbeSilent",
+  "probe-mismatch": "ReaderProbeWrongReply",
+  "probe-silent-exit": "ReaderProbeNoReply",
 } as const;
 
 interface ContainedTextInput {
@@ -298,9 +302,11 @@ function rootIdentity(root: string, target: string): string | undefined {
   )
     return undefined;
   if (process.platform === "win32" && !isWindowsLocalDriveFilePath(target)) return undefined;
+  // The native canonical name resolves mapped shares to their UNC spelling. Refuse any alias
+  // before opening the file, including paths whose lexical spelling starts with a drive letter.
+  if (nodeWorkspaceFs.realPath(root) !== root) return undefined;
   const stat = nodeWorkspaceFs.stat(root);
-  if (!stat.isDirectory || stat.isSymbolicLink || nodeWorkspaceFs.realPath(root) !== root)
-    return undefined;
+  if (!stat.isDirectory || stat.isSymbolicLink) return undefined;
   return stat.fileIdentity;
 }
 
@@ -364,14 +370,14 @@ async function readContainedDescriptor(input: ContainedTextInput): Promise<Conta
     return { ok: false, reason: absence === "absent" ? "not-found" : "denied", absence };
   const read = nodeWorkspaceFs.readFileUtf8WithinRootSameDescriptor;
   if (read === undefined) return { ok: false, reason: "denied" };
-  const result = descriptorResult(
-    read(root, target, byteCap, "reject", "complete"),
-    identity,
-    snapshot,
-  );
-  return rootIdentity(root, target) === identity
-    ? result
-    : { ok: false, reason: "workspace-unavailable" };
+  const descriptor = read(root, target, byteCap, "reject", "complete");
+  try {
+    if (rootIdentity(root, target) !== identity)
+      return { ok: false, reason: "workspace-unavailable" };
+    return descriptorResult(descriptor, identity, snapshot);
+  } finally {
+    descriptor.bytes?.fill(0);
+  }
 }
 
 async function readContainedText(input: ContainedTextInput): Promise<ContainedTextResult> {
@@ -744,7 +750,36 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
         snapshot,
         unavailable: "missing",
       });
-    const material = { workspaceRoot, verifiedArtifact };
+    const read = { signal, snapshot };
+    const refusal = await readerStartRefusal(this.deps, verifiedArtifact, signal);
+    if (signal.aborted || refusal === "probe-failed")
+      return processRunFailure(undefined, signal, request.signal);
+    if (refusal !== undefined)
+      return this.readAfterProbeRefusal(request, workspaceRoot, { ...read, unavailable: refusal });
+    return this.readWithHelper(request, { workspaceRoot, verifiedArtifact }, read);
+  }
+
+  private async readAfterProbeRefusal(
+    request: SecureWorkspaceTextReadRequest,
+    workspaceRoot: string,
+    read: Pick<ContainedReadOptions, "signal" | "snapshot" | "unavailable">,
+  ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
+    const checked = await resolveTextReader(this.deps, read.signal);
+    if (read.signal.aborted) return processRunFailure(undefined, read.signal, request.signal);
+    if (checked === undefined) return { ok: false, reason: "artifact-unverified" };
+    return this.readContained(request, workspaceRoot, {
+      ...read,
+      unavailable: checked === "missing" ? "missing" : read.unavailable,
+    });
+  }
+
+  private async readWithHelper(
+    request: SecureWorkspaceTextReadRequest,
+    material: { workspaceRoot: string; verifiedArtifact: SecureWorkspaceTextReadArtifact },
+    read: { signal: AbortSignal; snapshot: boolean },
+  ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
+    const { workspaceRoot, verifiedArtifact } = material;
+    const { signal, snapshot } = read;
     if (snapshot && verifiedArtifact.snapshotProtocol !== "KSR2/KSS2")
       return { ok: false, reason: "snapshot-unavailable" };
     const encode = snapshot
@@ -762,9 +797,9 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
           .create(verifiedArtifact)
           .run({ stdin: frame, signal });
       } catch (error) {
-        return await this.readAfterLoss(request, workspaceRoot, { signal, snapshot }, error);
+        return await this.readAfterLoss(request, workspaceRoot, read, error);
       }
-      return await this.finishTextRead(request, material, { response, signal, snapshot });
+      return await this.finishTextRead(request, material, { response, ...read });
     } finally {
       frame.fill(0);
     }
@@ -1028,6 +1063,23 @@ async function resolveTextReader(
   return resolveSecureWorkspaceReadArtifact(deps.artifact, platform, deps.artifactVerifier);
 }
 
+async function readerStartRefusal(
+  deps: SecureWorkspaceTextReadDeps,
+  verified: SecureWorkspaceTextReadArtifact,
+  signal: AbortSignal,
+): Promise<WindowsLaunchRefusal | "probe-failed" | undefined> {
+  const factory = deps.processFactory;
+  if (deps.allowContainedReadOnLaunchRefusal !== true || verified.target !== "win32-x64")
+    return undefined;
+  try {
+    const verdict = await factory.probeWindowsStart?.(verified, signal);
+    return verdict === "started" ? undefined : verdict;
+  } catch {
+    // A probe error gives no proof of application control. Keep the read closed.
+    return "probe-failed";
+  }
+}
+
 function readerLoss(
   deps: SecureWorkspaceTextReadDeps,
   error: unknown,
@@ -1037,11 +1089,10 @@ function readerLoss(
     !(error instanceof SecureWorkspaceReadProcessError)
   )
     return undefined;
-  if (error.reason === "launch-refused") return "launch-refused";
   const platform = deps.platform ?? { os: process.platform, arch: process.arch };
-  if (secureWorkspaceReadTargetFor(platform) !== "win32-x64") return undefined;
-  if (error.reason === "launch-missing") return "missing";
-  return error.reason === "interrupted" ? "interrupted" : undefined;
+  if (secureWorkspaceReadTargetFor(platform) === "win32-x64")
+    return error.reason === "launch-missing" ? "missing" : undefined;
+  return error.reason === "launch-refused" ? "launch-refused" : undefined;
 }
 
 async function resolveVerifiedReadMaterial(

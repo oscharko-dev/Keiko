@@ -1,11 +1,24 @@
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, statSync } from "node:fs";
+import fs, {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WINDOWS_PROGRAM_START_MS } from "@oscharko-dev/keiko-security";
 
+import { deferred } from "../_support.js";
 import * as diagnostics from "../diagnostics-log.js";
 import type { DevLaneSecureReadBinding } from "./devLanePortableCodingRuntime.js";
 import { createDevLaneSecureWorkspaceTextReadPort } from "./devLaneSecureWorkspaceTextRead.js";
@@ -19,10 +32,12 @@ import {
 } from "./secureWorkspaceTextRead.js";
 import {
   createNodeSecureWorkspaceReadProcessFactory,
+  type NodeSecureWorkspaceReadProcessFactoryOptions,
   type SecureWorkspaceReadNodeChild,
   type SecureWorkspaceReadNodeSpawn,
 } from "./secureWorkspaceTextReadNodeProcess.js";
 import {
+  encodeSecureWorkspaceReadResponse,
   SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
   SECURE_WORKSPACE_TEXT_READ_LEGACY_MAX_BYTES,
 } from "./secureWorkspaceTextReadProtocol.js";
@@ -284,6 +299,7 @@ function windowsPort(
   spawn: SecureWorkspaceReadNodeSpawn,
   verify = (): boolean => true,
   enabled = true,
+  probeSpawn?: NodeSecureWorkspaceReadProcessFactoryOptions["probeSpawn"],
 ): SecureWorkspaceTextReadPort {
   const { artifact: original, helperPath, helperSizeBytes } = windowsBinding();
   const artifact = { ...original, snapshotProtocol: "KSR2/KSS2" as const };
@@ -297,6 +313,7 @@ function windowsPort(
       safeCwd: root,
       binding: { artifact, executable: helperPath, resourceRoot: root, helperSizeBytes },
       spawn,
+      ...(probeSpawn === undefined ? {} : { probeSpawn }),
     }),
   });
 }
@@ -360,10 +377,6 @@ describe("loss of a Windows Workbench reader after activation", () => {
       allowContainedReadOnLaunchRefusal: true,
     });
     const refused = { ok: false, reason: "artifact-unverified" };
-    await expect(port.readTextSnapshot?.(request)).resolves.toEqual({
-      ok: false,
-      reason: "snapshot-unavailable",
-    });
     rmSync(binding.helperPath);
     await expectWindowsText(port, "ReaderMissing");
     writeFileSync(binding.helperPath, "wrong!");
@@ -388,24 +401,27 @@ describe("loss of a Windows Workbench reader after activation", () => {
   });
 
   it.each([undefined, "early-input-close"] as const)(
-    "recovers after a silent abnormal close and rechecks the reader each time (%s)",
+    "never changes the read path after an interrupted request (%s)",
     async (output) => {
       const verify = vi.fn(() => true);
-      await expectWindowsText(
-        windowsPort(() => readerClose(output), verify),
-        "ReaderInterrupted",
-      );
-      expect(verify).toHaveBeenCalledTimes(4);
+      const port = windowsPort(() => readerClose(output), verify);
+      await expect(port.readText(request)).resolves.toEqual({
+        ok: false,
+        reason: "process-failed",
+      });
+      expect(verify).toHaveBeenCalledOnce();
+      expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
     },
   );
 
   it("keeps a failed integrity check, cancellation and non-Workbench policy closed", async () => {
-    const verify = vi.fn(() => false).mockReturnValueOnce(true);
-    const changed = windowsPort(() => readerClose(), verify);
+    const launch = vi.fn(() => readerClose());
+    const changed = windowsPort(launch, () => false);
     await expect(changed.readText(request)).resolves.toEqual({
       ok: false,
       reason: "artifact-unverified",
     });
+    expect(launch).not.toHaveBeenCalled();
     const cancel = new AbortController();
     const cancelled = windowsPort(() => readerClose(undefined, cancel));
     await expect(cancelled.readText({ ...request, signal: cancel.signal })).resolves.toEqual({
@@ -429,5 +445,158 @@ describe("loss of a Windows Workbench reader after activation", () => {
     const port = windowsPort(() => readerClose(output));
     await expect(port.readText(request)).resolves.toEqual({ ok: false, reason });
     expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
+  });
+});
+
+function readerProbeChild(reply?: Uint8Array): {
+  child: ChildProcessWithoutNullStreams;
+  input: ReturnType<typeof vi.fn>;
+  kill: ReturnType<typeof vi.fn>;
+} {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const input = vi.fn();
+  const kill = vi.fn();
+  stdin.on("data", input);
+  if (reply !== undefined) stdin.on("end", () => stdout.end(reply));
+  const child = Object.assign(new EventEmitter(), {
+    pid: 123,
+    stdin,
+    stdout,
+    stderr,
+    stdio: [stdin, stdout, stderr],
+    kill,
+    unref: vi.fn(),
+  }) as unknown as ChildProcessWithoutNullStreams;
+  return { child, input, kill };
+}
+
+describe("Windows Workbench reader identification before the request", () => {
+  it.each([
+    [Buffer.alloc(0), "ReaderProbeNoReply"],
+    [Buffer.from("foreign output"), "ReaderProbeWrongReply"],
+  ] as const)("remembers refusal and sends no file request (%s)", async (reply, errorClass) => {
+    const probe = readerProbeChild(reply);
+    const start = vi.fn(() => probe.child);
+    const launchRead = vi.fn(() => readerClose());
+    await expectWindowsText(windowsPort(launchRead, undefined, true, start), errorClass);
+    expect(start).toHaveBeenCalledOnce();
+    expect(launchRead).not.toHaveBeenCalled();
+    expect(probe.input).not.toHaveBeenCalled();
+    expect(probe.kill).not.toHaveBeenCalled();
+  });
+
+  it("remembers a silent probe without killing the foreign process", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const probe = readerProbeChild();
+      const spawned = deferred<undefined>();
+      const start = vi.fn(() => {
+        spawned.resolve(undefined);
+        return probe.child;
+      });
+      const launchRead = vi.fn(() => readerClose());
+      const port = windowsPort(launchRead, undefined, true, start);
+      const pending = port.readText(request);
+      await spawned.promise;
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      await expect(pending).resolves.toEqual({ ok: true, text: "sample content" });
+      await expect(port.readText(request)).resolves.toEqual({ ok: true, text: "sample content" });
+      expect(start).toHaveBeenCalledOnce();
+      expect(launchRead).not.toHaveBeenCalled();
+      expect(probe.input).not.toHaveBeenCalled();
+      expect(probe.kill).not.toHaveBeenCalled();
+      expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledWith(
+        undefined,
+        expect.objectContaining({ errorClass: "ReaderProbeSilent" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a transient probe creation error closed and permits a fresh probe", async () => {
+    const refused = readerProbeChild(Buffer.alloc(0));
+    const launchRead = vi.fn(() => readerClose());
+    const spawn = vi
+      .fn(() => refused.child)
+      .mockImplementationOnce(() => {
+        throw new HelperNotCreated(
+          Promise.resolve(Object.assign(new Error("resource"), { code: "EMFILE" })),
+        );
+      });
+    const port = windowsPort(launchRead, undefined, true, spawn);
+    await expect(port.readText(request)).resolves.toEqual({ ok: false, reason: "process-failed" });
+    expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
+    await expect(port.readText(request)).resolves.toEqual({ ok: true, text: "sample content" });
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(launchRead).not.toHaveBeenCalled();
+  });
+
+  it("uses the native reader after a valid probe and never reroutes its failed request", async () => {
+    const probe = readerProbeChild(
+      encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+    );
+    const launchRead = vi.fn(() => readerClose());
+    const port = windowsPort(launchRead, undefined, true, () => probe.child);
+    await expect(port.readText(request)).resolves.toEqual({ ok: false, reason: "process-failed" });
+    expect(launchRead).toHaveBeenCalledOnce();
+    expect(probe.input).not.toHaveBeenCalled();
+    expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
+  });
+
+  it("keeps denied paths closed and rejects a junction under the admitted root", async () => {
+    const probe = readerProbeChild(Buffer.alloc(0));
+    const launchRead = vi.fn(() => readerClose());
+    const port = windowsPort(launchRead, undefined, true, () => probe.child);
+    mkdirSync(join(root, "other"));
+    writeFileSync(join(root, "other", "private.txt"), "PRIVATE_BYTES");
+    symlinkSync(join(root, "other"), join(root, "junction"), "junction");
+    for (const relativePath of [".env", "junction/private.txt"]) {
+      await expect(port.readText({ relativePath })).resolves.toMatchObject({
+        ok: false,
+        reason: "denied",
+      });
+    }
+    expect(launchRead).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(diagnostics.emitServerDiagnostic).mock.calls)).not.toContain(
+      "PRIVATE_BYTES",
+    );
+  });
+
+  it("does not return content if a parent turns into a junction at open", async () => {
+    const probe = readerProbeChild(Buffer.alloc(0));
+    const port = windowsPort(
+      () => readerClose(),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    const real = join(root, "real");
+    const moved = join(root, "moved");
+    const other = join(root, "other");
+    mkdirSync(real);
+    mkdirSync(other);
+    writeFileSync(join(real, "read.txt"), "safe");
+    writeFileSync(join(other, "read.txt"), "PRIVATE_BYTES");
+    const originalOpen = fs.openSync;
+    const open = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+      if (path === join(real, "read.txt")) {
+        renameSync(real, moved);
+        symlinkSync(other, real, "junction");
+      }
+      return originalOpen(path, flags, mode);
+    });
+    syncBuiltinESMExports();
+    try {
+      const result = await port.readText({ relativePath: "real/read.txt" });
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain("PRIVATE_BYTES");
+      expect(open.mock.calls.some(([path]) => path === join(real, "read.txt"))).toBe(true);
+    } finally {
+      open.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 });
