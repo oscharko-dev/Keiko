@@ -5976,7 +5976,7 @@ export async function humanDecidedOutcome(
     githubReviewProof = ask.proof;
     outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
   }
-  noteDeniedVerification(deps, request, outcome);
+  noteDeniedVerification(run, deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
   return staleAfterHumanDecision(decision, context.recheck) ?? { outcome, githubReviewProof };
 }
@@ -6017,20 +6017,22 @@ function staleAfterHumanDecision(
 
 /** A human refused a project check: the run's verification is blocked, as for the governed one. */
 function noteDeniedVerification(
+  run: PreparedRun,
   deps: ToolBridgeExecutionDeps,
   request: OpenCodeNativePolicyRequest,
   outcome: OpenCodeNativePolicyOutcome,
 ): void {
-  if (outcome === "denied" && nativeVerificationKind(request) !== undefined)
+  if (outcome === "denied" && nativeVerificationKind(run, request) !== undefined)
     deps.facade.nativeSettlement?.verificationDenied?.();
 }
 
 /** The project check an admitted native shell call runs, if it is one (#3901). */
 function nativeVerificationKind(
+  run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
 ): VerificationKind | undefined {
   return request.permission === "shell"
-    ? openCodeNativeVerificationKind(request.resources)
+    ? openCodeNativeVerificationKind(request.resources, run.windowsShell)
     : undefined;
 }
 
@@ -6040,7 +6042,7 @@ function noteAdmittedVerification(
   deps: ToolBridgeExecutionDeps,
   request: OpenCodeNativePolicyRequest,
 ): void {
-  const kind = nativeVerificationKind(request);
+  const kind = nativeVerificationKind(run, request);
   if (kind === undefined || request.source === undefined) return;
   run.verificationCalls ??= new Set();
   rememberKey(

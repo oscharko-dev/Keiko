@@ -3614,6 +3614,38 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
     metadata: { status: "completed", truncated: false, exit },
   });
 
+  it.each([
+    "npm.cmd test",
+    "NPX.CMD vitest run",
+    "node.exe --test",
+    ".\\mvnw.cmd test",
+    ".\\gradlew.bat test",
+  ])("credits both Windows launcher outcomes without accepting a masked exit for %s", (command) => {
+    const check = (line: string, exit: number): unknown => {
+      const projection = createOpenCodeV2HistoryProjection({
+        runId: "run-shell",
+        activityLog: undefined,
+        toolProfile: "direct",
+        windowsShell: true,
+      });
+      const events = projection.project(
+        "ses_shell",
+        shellHistory(completed(exit, line)),
+        undefined,
+      );
+      return events
+        .flatMap((event) => projection.takeSignal(event) ?? [])
+        .find((signal) => signal.kind === "tool");
+    };
+    expect(check(command, 0)).toMatchObject({ exitCode: 0, exitStatusCheck: "test" });
+    expect(check(command, 1)).toMatchObject({ exitCode: 1, exitStatusCheck: "test" });
+    expect(check(command + " || echo done", 0)).not.toHaveProperty("exitStatusCheck");
+    expect(check(command + " --help", 0)).not.toHaveProperty("exitStatusCheck");
+    expect(toolSignals(shellHistory(completed(0, command)))[0]).not.toHaveProperty(
+      "exitStatusCheck",
+    );
+  });
+
   it("only credits the shell bound to this direct Windows run", () => {
     const history = shellHistory(completed(3));
     const project = (windowsShell: boolean): readonly unknown[] => {

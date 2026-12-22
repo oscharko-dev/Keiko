@@ -2967,6 +2967,7 @@ function nativeVerificationHooks(
         readScripts
           ? (): ReadonlyMap<string, string> | undefined => packageScripts(input)
           : undefined,
+        input.windowsMappedShell,
       ),
     commitProof: (): CodingToolNativeCommitProof | undefined => nativeCommitProof(input),
   };

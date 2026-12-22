@@ -712,7 +712,7 @@ function toolState(
   const { id, name } = toolIdentity(part);
   assertToolInput(part, state);
   if (!historyToolAdmitted(name, tools)) throw new Error("opencode-v2-tool-invalid");
-  const exit = name === "shell" ? shellExitEvidence(state) : {};
+  const exit = name === "shell" ? shellExitEvidence(state, tools.windowsShell) : {};
   const displayState = displayToolState(name, state);
   // What the row shows beside its state: the command, the error, the output's ends and the origin
   // of a failure (owner order 2026-11-25). Credential floor only; never logged or stored.
@@ -775,7 +775,10 @@ function nativeEditNotUtf8(name: string, state: Readonly<Record<string, unknown>
 }
 
 /** A finished shell call's exit status, the check it speaks for, and whether it chose its directory. */
-function shellExitEvidence(state: Readonly<Record<string, unknown>>): {
+function shellExitEvidence(
+  state: Readonly<Record<string, unknown>>,
+  windows: boolean,
+): {
   readonly exitCode?: number;
   readonly exitStatusCheck?: VerificationKind;
   readonly checkScopeDigest?: string;
@@ -789,7 +792,7 @@ function shellExitEvidence(state: Readonly<Record<string, unknown>>): {
   if (!input) return { exitCode };
   const command = input.command;
   if (typeof command !== "string") return { exitCode };
-  const exitStatusCheck = openCodeNativeVerificationKind([command]);
+  const exitStatusCheck = openCodeNativeVerificationKind([command], windows);
   if (exitStatusCheck === undefined) return { exitCode };
   const ownWorkdir = shellOwnWorkdir(state);
   if (ownWorkdir && typeof input.workdir !== "string") return { exitCode };

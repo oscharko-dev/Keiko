@@ -335,6 +335,33 @@ const RESERVED_GH_SUBCOMMANDS = new Set([
   "alias",
 ]);
 
+// These aliases are evidence about a check on the Windows shell only. The permission
+// decision, approval card and scope digest always use the command as originally written.
+const WINDOWS_CHECK_LAUNCHERS = new Map([
+  ["npm.cmd", "npm"],
+  ["npx.cmd", "npx"],
+  ["pnpm.cmd", "pnpm"],
+  ["yarn.cmd", "yarn"],
+  ["node.exe", "node"],
+  ["bun.exe", "bun"],
+  ["mvn.cmd", "mvn"],
+  ["mvnw.cmd", "mvnw"],
+  ["gradle.bat", "gradle"],
+  ["gradlew.bat", "gradlew"],
+  ["python.exe", "python"],
+  ["python3.exe", "python3"],
+  ["pytest.exe", "pytest"],
+  ["go.exe", "go"],
+  ["cargo.exe", "cargo"],
+]);
+
+function verificationTokens(segment: string, windows: boolean): readonly string[] {
+  const tokens = commandTokens(segment);
+  if (!windows || tokens[0] === undefined) return tokens;
+  const program = WINDOWS_CHECK_LAUNCHERS.get(tokens[0].toLowerCase());
+  return program === undefined ? tokens : [program, ...tokens.slice(1)];
+}
+
 /**
  * The project check a native shell line runs (#3897 review, #3901). The runtime reports one exit
  * status for the whole line, so the line counts as verification only when that status is the
@@ -345,13 +372,14 @@ const RESERVED_GH_SUBCOMMANDS = new Set([
  */
 export function openCodeNativeVerificationKind(
   resources: readonly string[],
+  windows = false,
 ): VerificationKind | undefined {
   let kind: VerificationKind | undefined;
   for (const resource of resources) {
     const segments = statusPreservingSegments(resource);
     if (segments === undefined) return undefined;
     for (const segment of segments) {
-      const tokens = commandTokens(segment);
+      const tokens = verificationTokens(segment, windows);
       if (tokens[0] === "cd") continue;
       const next = segmentVerificationKind(tokens);
       if (next === undefined) return undefined;
@@ -444,16 +472,17 @@ const SCRIPT_CREDIT_DEPTH = 4;
 export function openCodeNativeCreditedKinds(
   resources: readonly string[],
   scripts?: () => ReadonlyMap<string, string> | undefined,
+  windows = false,
 ): readonly VerificationKind[] {
-  const primary = openCodeNativeVerificationKind(resources);
+  const primary = openCodeNativeVerificationKind(resources, windows);
   if (primary === undefined) return [];
   const lines = resources
     .flatMap((resource) => statusPreservingSegments(resource) ?? [])
-    .map(commandTokens);
+    .map((line) => verificationTokens(line, windows));
   const source = lines.some(([program]) => program === "cd") ? undefined : readOnce(scripts);
   const kinds = new Set<VerificationKind>();
   for (const tokens of lines) {
-    for (const kind of creditedSegmentKinds(tokens, source, SCRIPT_CREDIT_DEPTH, false)) {
+    for (const kind of creditedSegmentKinds(tokens, source, SCRIPT_CREDIT_DEPTH, windows)) {
       kinds.add(kind);
     }
   }
@@ -481,13 +510,15 @@ function creditedSegmentKinds(
   tokens: readonly string[],
   scripts: PackageScripts | undefined,
   depth: number,
-  inScript: boolean,
+  windows: boolean,
 ): readonly VerificationKind[] {
-  const own = segmentVerificationKind(tokens) ?? (inScript ? scriptBinaryKind(tokens) : undefined);
+  const own =
+    segmentVerificationKind(tokens) ??
+    (depth < SCRIPT_CREDIT_DEPTH ? scriptBinaryKind(tokens) : undefined);
   if (own === undefined) return [];
   const name = scripts === undefined || depth === 0 ? undefined : invokedScriptName(tokens);
   const body = name === undefined ? undefined : scripts?.()?.get(name);
-  return body === undefined ? [own] : [own, ...scriptBodyKinds(body, scripts, depth - 1)];
+  return body === undefined ? [own] : [own, ...scriptBodyKinds(body, scripts, depth - 1, windows)];
 }
 
 /**
@@ -499,15 +530,16 @@ function scriptBodyKinds(
   body: string,
   scripts: PackageScripts | undefined,
   depth: number,
+  windows: boolean,
 ): readonly VerificationKind[] {
   const segments = statusPreservingSegments(body);
   if (segments === undefined) return [];
   const kinds: VerificationKind[] = [];
   let source = scripts;
   for (const segment of segments) {
-    const tokens = commandTokens(segment);
+    const tokens = verificationTokens(segment, windows);
     if (tokens[0] === "cd") source = undefined;
-    kinds.push(...creditedSegmentKinds(tokens, source, depth, true));
+    kinds.push(...creditedSegmentKinds(tokens, source, depth, windows));
   }
   return kinds;
 }

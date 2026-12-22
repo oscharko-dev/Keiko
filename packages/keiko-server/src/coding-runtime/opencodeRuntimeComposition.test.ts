@@ -4040,8 +4040,10 @@ describe("private OpenCode run control", () => {
       async (mcp) => {
         const admit = vi.fn(() => ({ ok: true, charge: "charged" }) as const);
         const bindWindowsShell = vi.fn();
+        const verificationAdmitted = vi.fn();
+        const nativeSettlement = { verificationAdmitted, refused: vi.fn(), settled: vi.fn() };
         const fixture = await startBridgeFixture(
-          { ...facade, nativeEffect: { admit } },
+          { ...facade, nativeEffect: { admit }, nativeSettlement },
           undefined,
           {
             ...(mcp ? mappedDocsControl() : {}),
@@ -4074,6 +4076,12 @@ describe("private OpenCode run control", () => {
           expect(await post("git push", "call_reserved")).toMatchObject({ effect: "deny" });
           expect(admit).toHaveBeenCalledOnce();
           expect(admit.mock.calls[0]).toMatchObject([{ actionClass: "command-execution" }]);
+          expect(await post("NPM.CMD test", "call_cmd")).toMatchObject({ effect: "allow" });
+          expect(verificationAdmitted).toHaveBeenCalledWith(
+            { messageId: "msg_assistant", callId: "call_cmd" },
+            "test",
+            ["NPM.CMD test"],
+          );
         } finally {
           await fixture.stop();
         }
