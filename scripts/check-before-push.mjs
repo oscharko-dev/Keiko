@@ -63,7 +63,9 @@ function pullRequestJobs(files) {
   return files
     .map((source) => parse(source))
     .filter((workflow) => pullRequestTrigger(workflow) !== undefined)
-    .flatMap(({ jobs }) => Object.values(jobs))
+    .flatMap(({ env, jobs }) =>
+      Object.values(jobs).map((job) => ({ ...job, env: { ...env, ...job.env } })),
+    )
     .filter(isLinux);
 }
 
@@ -78,15 +80,20 @@ function commandsOf(script) {
   return found.map((command) => command.trim().replaceAll('"', "").replaceAll(/\s+/gu, " "));
 }
 
-/** True for a step with a GitHub token or a secret: it asks a service about the pull request. */
-export function asksService({ env = {} }) {
-  return /github\.token|secrets\./u.test(JSON.stringify(env));
+/** The distinct npm and node commands of the Linux jobs, in workflow order. */
+export function workflowCommands(files) {
+  const steps = pullRequestJobs(files).flatMap((job) => job.steps);
+  return [...new Set(steps.flatMap(({ run = "" }) => commandsOf(run)))];
 }
 
-/** The distinct npm and node commands of the Linux jobs' steps, in workflow order. */
-export function workflowCommands(files, isWanted = () => true) {
-  const steps = pullRequestJobs(files).flatMap((job) => job.steps.filter(isWanted));
-  return [...new Set(steps.flatMap(({ run = "" }) => commandsOf(run)))];
+/** The commands that no step runs without a GitHub token or a secret: they ask a service. */
+export function serviceCommands(files) {
+  const reads = (env) => /github\.token|secrets\./u.test(JSON.stringify(env ?? {}));
+  const alone = pullRequestJobs(files).flatMap(({ env, steps }) =>
+    reads(env) ? [] : steps.filter((step) => !reads(step.env)),
+  );
+  const offline = new Set(alone.flatMap(({ run = "" }) => commandsOf(run)));
+  return workflowCommands(files).filter((command) => !offline.has(command));
 }
 
 function reasonToLeaveOut(command) {
@@ -224,7 +231,7 @@ function conclude(failed, leftOut) {
 
 export async function main(argv, cwd) {
   const workflows = readWorkflows(cwd);
-  const online = workflowCommands(workflows, asksService);
+  const online = serviceCommands(workflows);
   const planned = plan(workflowCommands(workflows), process.arch, online);
   if (argv.includes("--list")) {
     printPlan(planned);

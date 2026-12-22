@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   createWriteStream,
@@ -9,14 +8,16 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { finished } from "node:stream/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LinuxLane, MacLane } from "../lib/ci-local/lanes.mjs";
+import { LinuxLane, MacLane, privateNode } from "../lib/ci-local/lanes.mjs";
 
 const CONTEXTS = {
   github: {
@@ -264,16 +265,45 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
   });
 
-  it("gives a job its own Node.js and npm, because jobs write into that folder", async () => {
-    const program =
-      "const { dirname } = require('node:path');" +
-      "require('node:fs').mkdirSync(dirname(dirname(process.execPath)) + '/written');" +
-      "if (!process.execPath.startsWith(process.argv[1])) process.exit(1)";
-    const own = `test "$(npm --version)" = "${execFileSync("npm", ["--version"], { encoding: "utf8" }).trim()}"`;
-    const run = `node -e "${program}" "${join(root, "macos")}" && ${own} && npx --version`;
-    expect(await macLane().execute(jobOf([{ run }]), logFile())).toMatchObject({
+  it("gives a job its own Node.js, npm and npx, because jobs write into that folder", async () => {
+    const own = join(root, "macos");
+    const run = [
+      ...["node", "npm", "npx"].map((name) => `[[ "$(command -v ${name})" == "${own}"/* ]]`),
+      `[[ "$(node -p process.execPath)" == "${own}"/* ]]`,
+      "npm --version && npx --version",
+    ].join("\n");
+    expect(await macLane().execute(jobOf([{ run, shell: "bash" }]), logFile())).toMatchObject({
       result: "success",
     });
+  });
+
+  it("copies Homebrew's library but not npm's built-in settings", () => {
+    const install = join(root, "Cellar");
+    const npm = join(install, "lib", "node_modules", "npm");
+    mkdirSync(join(install, "bin"), { recursive: true });
+    mkdirSync(join(npm, "bin"), { recursive: true });
+    writeFileSync(join(install, "bin", "node"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(install, "lib", "libnode.147.dylib"), "library");
+    writeFileSync(join(npm, "npmrc"), "prefix = /opt/homebrew");
+    writeFileSync(join(npm, "bin", "npm-cli.js"), "");
+    symlinkSync(join(npm, "bin", "npm-cli.js"), join(install, "bin", "npm"));
+    privateNode(join(root, "copy"), join(install, "bin", "node"));
+    expect(readdirSync(join(root, "copy", "lib"))).toEqual(["libnode.147.dylib", "node_modules"]);
+    expect(readdirSync(join(root, "copy", "lib", "node_modules", "npm"))).toEqual(["bin"]);
+  });
+
+  it("says that Node.js cannot be copied, and leaves nothing behind", async () => {
+    const real = process.execPath;
+    process.execPath = join(root, "gone", "node");
+    try {
+      const log = logFile();
+      const pending = macLane().execute(jobOf([{ run: "true" }]), log);
+      await expect(pending).rejects.toThrow("cannot be copied for a job");
+      await finished(log.end());
+    } finally {
+      process.execPath = real;
+    }
+    expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
   });
 
   it("carries the failure of a step", async () => {

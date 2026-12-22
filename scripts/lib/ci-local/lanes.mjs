@@ -5,13 +5,14 @@
 // dependencies in an image layer, so a container start copies nothing and holds no host file open.
 
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   constants,
   copyFileSync,
   cpSync,
   createWriteStream,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -384,9 +385,17 @@ export class MacLane {
 
   async execute(job, log) {
     const root = join(this.directory, "macos", digest(job.key));
-    const home = join(root, "home");
     // Short on purpose: jobs put Unix sockets there, whose paths end at 104 characters.
     const scratch = mkdtempSync(join(tmpdir(), "kci-"));
+    try {
+      return await this.runIn(root, scratch, job, log);
+    } finally {
+      for (const path of [root, scratch]) rmSync(path, { recursive: true, force: true });
+    }
+  }
+
+  async runIn(root, scratch, job, log) {
+    const home = join(root, "home");
     const paths = {
       workspace: join(root, "work", "Keiko", "Keiko"),
       temp: join(root, "temp"),
@@ -401,7 +410,7 @@ export class MacLane {
     for (const file of AGENT_FILES) copyFileSync(join(LIBRARY, file), join(root, file));
     const machine = { os: "macOS", arch: "ARM64" };
     const tools = { git: resolveHostExecutable("git") };
-    const node = privateNode(join(root, "node"));
+    const node = ownNode(join(root, "node"));
     const spec = agentSpec(job, this.contexts, paths, machine, tools);
     let agent;
     const code = await runLogged(node, [join(root, "job-agent.mjs")], {
@@ -414,9 +423,7 @@ export class MacLane {
       },
     });
     this.agents.delete(agent);
-    const result = readResult(paths.result, code);
-    for (const path of [root, scratch]) rmSync(path, { recursive: true, force: true });
-    return result;
+    return readResult(paths.result, code);
   }
 }
 
@@ -424,17 +431,35 @@ export class MacLane {
  * Copies this Node.js and its npm for one job. On a hosted runner the installation belongs to the job,
  * and jobs write into it; here that must not reach the developer's own.
  */
-function privateNode(target) {
-  const bin = join(target, "bin");
+export function privateNode(target, executable = process.execPath) {
+  const node = join(target, "bin", "node");
   const npm = join(target, "lib", "node_modules", "npm");
-  const own = realpathSync(join(dirname(process.execPath), "npm"));
-  const copy = { recursive: true, mode: constants.COPYFILE_FICLONE };
-  cpSync(process.execPath, join(bin, "node"), copy);
-  cpSync(dirname(dirname(own)), npm, copy);
-  for (const name of ["npm", "npx"]) {
-    symlinkSync(join("..", "lib", "node_modules", "npm", "bin", `${name}-cli.js`), join(bin, name));
+  const mode = constants.COPYFILE_FICLONE;
+  cpSync(executable, node, { mode });
+  // Homebrew's Node.js keeps its code in a library that it looks for next to itself.
+  const libraries = join(dirname(dirname(executable)), "lib");
+  for (const file of globSync("libnode*.dylib", { cwd: libraries })) {
+    cpSync(join(libraries, file), join(target, "lib", file), { mode });
   }
-  return join(bin, "node");
+  const own = dirname(dirname(realpathSync(join(dirname(executable), "npm"))));
+  // npm's built-in configuration can name the developer's folder for global packages.
+  const filter = (path) => path !== join(own, "npmrc");
+  cpSync(own, npm, { recursive: true, mode, filter });
+  for (const name of ["npm", "npx"]) {
+    const entry = join("..", "lib", "node_modules", "npm", "bin", `${name}-cli.js`);
+    symlinkSync(entry, join(target, "bin", name));
+  }
+  execFileSync(node, ["--version"], { stdio: ["ignore", "ignore", "pipe"] });
+  return node;
+}
+
+function ownNode(target) {
+  try {
+    return privateNode(target);
+  } catch (cause) {
+    const reason = `The Node.js at ${process.execPath} cannot be copied for a job`;
+    throw new Error(`${reason}: ${cause.message}`, { cause });
+  }
 }
 
 /** A clean account's environment: nothing of the developer's shell, tokens or settings. */

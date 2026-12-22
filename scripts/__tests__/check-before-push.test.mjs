@@ -14,11 +14,11 @@ import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  asksService,
   LEFT_OUT,
   main,
   plan,
   PREPARATION,
+  serviceCommands,
   workflowCommands,
 } from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
@@ -107,21 +107,29 @@ describe("the commands read from the workflows", () => {
     expect(rebuilding.length).toBeLessThan(6);
   });
 
-  it("leaves out a check that needs a GitHub token, and only that step's check", () => {
-    const asking = {
-      run: "node scripts/check-a.mjs",
-      env: { GH_TOKEN: "${{ github.token }}" },
+  it("leaves out only a check that no step runs without a token", () => {
+    const GH_TOKEN = "${{ github.token }}";
+    const steps = [
+      { run: "npm run check:a", env: { GH_TOKEN } },
+      { run: "npm run check:b", env: { GH_TOKEN } },
+      { run: "npm run check:b", env: { NAME: "x" } },
+    ];
+    const job = (more) => ({ "runs-on": "ubuntu-latest", ...more });
+    const jobs = {
+      a: job({ steps }),
+      b: job({ env: { GH_TOKEN }, steps: [{ run: "npm run check:c" }] }),
     };
-    const own = { run: "npm run check:b", env: { NAME: "x" } };
-    const steps = [asking, own, { run: "npm run check:c" }];
-    const jobs = { a: { "runs-on": "ubuntu-latest", steps } };
     const files = [JSON.stringify({ on: { pull_request: {} }, jobs })];
-    const online = workflowCommands(files, asksService);
-    expect(online).toEqual(["node scripts/check-a.mjs"]);
+    const env = { KEY: "${{ secrets.KEY }}" };
+    const only = { a: job({ steps: [{ run: "npm run check:d" }] }) };
+    files.push(JSON.stringify({ on: { pull_request: {} }, env, jobs: only }));
+    const online = serviceCommands(files);
+    expect(online).toEqual(["npm run check:a", "npm run check:c", "npm run check:d"]);
     const { run, leftOut } = plan(workflowCommands(files), "x64", online);
-    expect(run).toEqual(["npm run check:b", "npm run check:c"]);
-    const reason = "it asks GitHub about the pull request";
-    expect(leftOut).toEqual([{ command: "node scripts/check-a.mjs", reason }]);
+    expect(run).toEqual(["npm run check:b"]);
+    expect(new Set(leftOut.map(({ reason }) => reason))).toEqual(
+      new Set(["it asks GitHub about the pull request"]),
+    );
   });
 
   it("names every command it does not run, and holds no unused exception", () => {
