@@ -28,7 +28,7 @@ ask. A candidate completes in each state a first message and a coding task
 that reads, edits, creates, renames and deletes files and sees the project's test fail and pass. An
 edit bound to an outdated file and one to a protected file have to be refused.
 Where every shipped program is allowed, a file is also edited while another program holds it open:
-sharing everything, refusing to let it be deleted, and letting go after one second. The last edit has
+sharing everything, refusing to let it be deleted, and letting go after one second or after five. The last edit has
 to succeed. The other two may be refused, but then the file is unchanged, nothing is left beside it
 and the answer claims no damage. Afterwards the same file has to accept the next edit.
 Script rules count only after PowerShell itself reported Constrained Language Mode to the test
@@ -110,8 +110,8 @@ Nine values of `customer_profile` measure instead of qualifying a release and ar
 - `cold-starts` starts the process supervisor and the file reader twenty times each on an idle, a busy
   (one working thread per processor) and an overloaded (four) Windows machine whose policy allows them. It reports
   the median and maximum time until the program answers a check and until a real start answers after
-  its data was handed over; the supervisor starts without its confinement there. The `cleanup` profiles time
-  a real run with confinement, from the creation of its supervisor to that of its runtime. Any start without the expected
+  its data was handed over; the supervisor starts without its confinement there. Where the policy
+  allows the supervisor, the Windows `cleanup` profiles time a real run with confinement, from the creation of its supervisor to that of its runtime. Any start without the expected
   answer fails the job. The very first start of a machine is reported apart; five machines have
   it while idle and five while overloaded. It starts no Keiko server.
 

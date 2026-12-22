@@ -396,7 +396,9 @@ describe("wb-ui.mjs: the gates of a run in the Workbench", () => {
     expect(page.clicks).toEqual([DENY]);
     const bare = fakePage([]);
     await answerGates(bare, "run-1", awaiting("permission-2"), gates("none"));
-    expect(bare.apiPosts[0].options.data.decision).toBe("denied");
+    expect(bare.apiPosts[0].options.data).toEqual({
+      ...{ requestId: "permission-2", expectedRevision: 2, decision: "denied" },
+    });
   });
 
   it("answers one request once even though the poll sees it again", async () => {

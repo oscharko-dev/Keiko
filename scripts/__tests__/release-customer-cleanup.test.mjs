@@ -163,7 +163,8 @@ describe("the start of the runtime", () => {
   const at = (second) => String(638_000_000_000_000_000n + BigInt(second) * 10_000_000n);
   const probe = entry(19, 10, "keiko-runtime-supervisor.exe", at(1));
   const supervisor = entry(20, 10, "keiko-runtime-supervisor.exe", at(2));
-  const started = entry(30, 20, "opencode.exe", at(5));
+  const inner = entry(21, 20, "keiko-runtime-supervisor.exe", at(4));
+  const started = entry(30, 21, "opencode.exe", at(5));
   const [HELPER, RUNTIME] = [supervisor.name, started.name];
   const seen = (...entries) => {
     const processes = new RunProcesses(10, [{ ...server, created: at(0) }]);
@@ -172,7 +173,8 @@ describe("the start of the runtime", () => {
   };
 
   it("counts from its own supervisor, not from the probe before it", () => {
-    expect(seen(probe, supervisor, started)).toBe(3_000);
+    expect(seen(probe, supervisor, inner, started)).toBe(3_000);
+    expect(seen(probe, supervisor, { ...started, parent: 20 })).toBe(3_000);
   });
 
   it("names no time without a supervisor above it", () => {

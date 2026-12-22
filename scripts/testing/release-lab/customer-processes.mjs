@@ -109,16 +109,19 @@ export class RunProcesses {
   }
 
   /**
-   * How long after its parent of the first name a program of the second one began, as Windows noted
-   * both; also after they ended. Below the supervisor that is nearly its whole start.
+   * How long after the outermost `starter` above it a program began, as Windows noted both; also
+   * after they ended. The confined start puts a second supervisor between the first and the runtime.
    */
-  startedAfterMs(parentName, name) {
+  startedAfterMs(starter, name) {
     const known = [...this.known.values()];
-    const isNamed = (entry, text) => entry?.name.toLowerCase() === text.toLowerCase();
+    const isNamed = (entry, text) => entry.name.toLowerCase() === text.toLowerCase();
     const child = known.find((entry) => isNamed(entry, name));
-    const parent = known.find((entry) => entry.pid === child?.parent && isNamed(entry, parentName));
-    if (parent === undefined) return undefined;
-    return Math.round(Number(BigInt(child.created) - BigInt(parent.created)) / TICKS_PER_MS);
+    const above = ({ pid, parent }) =>
+      known.find((entry) => entry.pid === parent && entry.pid !== pid && isNamed(entry, starter));
+    let outermost = child && above(child);
+    if (outermost === undefined) return undefined;
+    for (let next = above(outermost); next !== undefined; next = above(next)) outermost = next;
+    return Math.round(Number(BigInt(child.created) - BigInt(outermost.created)) / TICKS_PER_MS);
   }
 
   named(table, name) {

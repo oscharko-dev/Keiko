@@ -29,6 +29,7 @@ import {
   mintPairing,
   minutesToMs,
   parseApprove,
+  permissionAnswer,
   parseCli,
   resolveTaskInput,
   runMain,
@@ -291,12 +292,7 @@ async function decidePermission(page, runId, snapshot, decision) {
     `/api/coding-workbench/runtime/runs/${runId}/approvals`,
     {
       headers: CSRF_HEADERS,
-      data: {
-        requestId: snapshot.pendingPermission.requestId,
-        expectedRevision: snapshot.revision,
-        decision,
-        grantScope: "once",
-      },
+      data: permissionAnswer(snapshot, decision),
     },
   );
   log("approval via API:", decision, response.status());

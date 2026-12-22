@@ -24,6 +24,7 @@ import {
   minutesToMs,
   openApiSession,
   parseApprove,
+  permissionAnswer,
   parseCli,
   resolveTaskInput,
   runMain,
@@ -124,13 +125,7 @@ async function answerPermission(session, runId, snapshot, decision) {
   const answered = await session.request(
     "POST",
     `/api/coding-workbench/runtime/runs/${runId}/approvals`,
-    {
-      requestId: snapshot.pendingPermission.requestId,
-      expectedRevision: snapshot.revision,
-      decision,
-      // A refusal that names a scope is no valid decision.
-      ...(decision === "approved" && { grantScope: "once" }),
-    },
+    permissionAnswer(snapshot, decision),
   );
   log("decision", decision, "->", answered.status);
 }

@@ -134,6 +134,8 @@ const STATES = {
   "sharing-everything": { hinder: keptOpen("ReadWrite, Delete"), verdict: judged(true) },
   "refusing-delete": { hinder: keptOpen("ReadWrite"), verdict: judged(true) },
   "letting-go": { hinder: releasedAfter("ReadWrite", 1_000), verdict: judged(false) },
+  // Longer than anybody waits for a file, so a clean refusal is as right as a finished edit.
+  "letting-go-late": { hinder: releasedAfter("ReadWrite", 5_000), verdict: judged(true) },
   "read-only": { hinder: readOnly, verdict: judged(true) },
   "caught-original": { hinder: caughtOpen(RETAINED, 2_000), verdict: lateHoldVerdict },
   "caught-new-file": { hinder: caughtOpen(NEW_FILE, 2_000), verdict: lateHoldVerdict },

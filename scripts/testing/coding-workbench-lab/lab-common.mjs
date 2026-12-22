@@ -221,6 +221,16 @@ export function gateActions(snapshot, approve, decided) {
   return actions;
 }
 
+/** The body of an answered permission. Only an approval has a scope; with one a denial is invalid. */
+export function permissionAnswer(snapshot, decision) {
+  return {
+    requestId: snapshot.pendingPermission.requestId,
+    expectedRevision: snapshot.revision,
+    decision,
+    ...(decision === "approved" && { grantScope: "once" }),
+  };
+}
+
 /** The marker file of a lab fixture that is not the ledger-lab copy (a Python project, an empty or a plain folder). */
 export const LAB_FIXTURE_MARKER = ".keiko-lab-fixture";
 const LAB_FIXTURE_MARKER_TEXT = "keiko-lab-fixture";
