@@ -1272,6 +1272,7 @@ describe("memory learning passes", () => {
       chatCount: 1,
       turnCount: 1,
       learnedTurnCount: 1,
+      actionCount: 1,
       pendingChatCount: 0,
       backlogTurnCount: 1,
     });

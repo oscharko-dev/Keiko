@@ -30,7 +30,7 @@ Journal (`Journal` header action in the MemoriaViva window) after the turn compl
 Capture is gated by several independent, fail-closed conditions evaluated in a fixed order before a
 candidate ever reaches the mode-aware decision: the caller's Authority Envelope must be valid and
 unexpired, memory must be enabled for the request (`memory-salience.ts`'s
-`captureSalientFromTurn`), the turn's salience extraction must yield at least one candidate fact,
+`learnStoredTurn`), the turn's salience extraction must yield at least one candidate fact,
 the candidate must clear the secret scanner (`scanForSecrets`), and it must clear any category
 denylist an operator configured (Keiko ships no default category since #4205 decision 34) before the mode
 decision ever runs. A candidate refused by a secret, category, or authority hard denial is

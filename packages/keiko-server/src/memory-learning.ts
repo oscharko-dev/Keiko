@@ -941,7 +941,7 @@ export class MemoryLearningRuntime {
     switch (learning.outcome) {
       case "learned":
         tally.learnedTurnCount += 1;
-        tally.actionCount += learning.actionCount;
+        tally.actionCount += learning.actions.length;
         this.failedAttempts.delete(turn.user.id);
         return "done";
       case "skipped":

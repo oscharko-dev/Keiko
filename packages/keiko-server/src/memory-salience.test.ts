@@ -1,4 +1,4 @@
-// Server-side salience capture tests. Exercises captureSalientFromTurn against an in-process
+// Server-side salience capture tests. Exercises actionsForStoredTurn against an in-process
 // vault and a fake ModelPort — no network, no real model.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +20,8 @@ import type {
   UserId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import { captureSalientFromTurn, learnStoredTurn } from "./memory-salience.js";
+import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
@@ -240,7 +241,7 @@ function readMemories(
   return [...byId.values()];
 }
 
-describe("captureSalientFromTurn", () => {
+describe("actionsForStoredTurn", () => {
   // #4212 review: the person can forget the turn while its embedding is computed. A forget that
   // arrives during that wait, with the embedding failing, must still keep the fact out.
   it("does not learn a fact the person forgot while its embedding was computed", async () => {
@@ -285,7 +286,7 @@ describe("captureSalientFromTurn", () => {
         return Promise.resolve({ ok: false as const, kind: "rate-limited" as const });
       },
     });
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: statement, memory: { enabled: true, mode: "autonomous-delivery" } },
       ctx,
@@ -328,7 +329,7 @@ describe("captureSalientFromTurn", () => {
       });
       const say = async (body: string, item: Record<string, unknown>): Promise<void> => {
         answer = JSON.stringify([{ about: "self", type: "fact", body, evidence: body, ...item }]);
-        await captureSalientFromTurn(
+        await actionsForStoredTurn(
           deps,
           { content: `${body}.`, memory: { enabled: true, mode: "autonomous-delivery" } },
           ctx,
@@ -387,7 +388,7 @@ describe("captureSalientFromTurn", () => {
     expect(seenSignal?.aborted).toBe(false);
     pass.abort("foreground-chat-work");
     expect(seenSignal?.aborted).toBe(true);
-    await expect(learning).resolves.toEqual({ outcome: "cancelled", actionCount: 0 });
+    await expect(learning).resolves.toEqual({ outcome: "cancelled", actions: [] });
   });
 
   it("leaves a stored turn pending when the model is unavailable", async () => {
@@ -405,7 +406,7 @@ describe("captureSalientFromTurn", () => {
     const missing = makeDeps({ memoryVault: vault, modelPortFactory: () => undefined });
     await expect(learnStoredTurn(missing, turn, new AbortController().signal)).resolves.toEqual({
       outcome: "unavailable",
-      actionCount: 0,
+      actions: [],
     });
     const failing = makeDeps({
       memoryVault: vault,
@@ -416,11 +417,14 @@ describe("captureSalientFromTurn", () => {
     });
     await expect(
       learnStoredTurn(failing, turn, new AbortController().signal),
-    ).resolves.toMatchObject({ outcome: "unavailable", actionCount: 0 });
+    ).resolves.toMatchObject({ outcome: "unavailable", actions: [] });
     expect(countMemories(vault, ctx)).toBe(0);
     await expect(
       learnStoredTurn(makeDeps({ memoryVault: vault }), turn, new AbortController().signal),
-    ).resolves.toEqual({ outcome: "learned", actionCount: 3 });
+    ).resolves.toEqual({
+      outcome: "learned",
+      actions: [expect.anything(), expect.anything(), expect.anything()],
+    });
   });
 
   // #4098: the Chat content opt-out preserves an answer for its reader; memory proposals keep the
@@ -468,7 +472,7 @@ describe("captureSalientFromTurn", () => {
     const vault = makeVault();
     const deps = makeDeps({ memoryVault: vault });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -481,7 +485,7 @@ describe("captureSalientFromTurn", () => {
   });
 
   // ADR-0173 D5 / g12: the capture-summary diagnostic used to mint its own disconnected
-  // `randomUUID()` instead of the turn-scoped id `captureSalientFromTurn` already resolved, so a
+  // `randomUUID()` instead of the stored turn's correlation id, so a
   // successful turn's summary line could never be joined to that same turn's other diagnostics.
   // Fails before the fix (the summary's correlationId would be an unrelated fresh UUID).
   it("carries the turn's correlation id on the capture summary diagnostic", async () => {
@@ -489,7 +493,7 @@ describe("captureSalientFromTurn", () => {
     const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
     const deps = makeDeps({ memoryVault: vault, diagnostics });
 
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       context(),
@@ -503,6 +507,7 @@ describe("captureSalientFromTurn", () => {
     expect(diagnostics.record).toHaveBeenCalledWith(
       expect.objectContaining({
         errorClass: "SalienceCaptureSummary",
+        source: "memory-salience.learnStoredTurn",
         diagnosticOutcome: "routine",
         correlationId: "assistant-summary-turn",
       }),
@@ -536,7 +541,7 @@ describe("captureSalientFromTurn", () => {
     };
     const deps = makeDeps({ memoryVault: vault, modelPortFactory: () => recordingModel });
 
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       context(),
@@ -564,7 +569,7 @@ describe("captureSalientFromTurn", () => {
     });
 
     await expect(
-      captureSalientFromTurn(
+      actionsForStoredTurn(
         deps,
         { content: USER_TEXT, memory: { enabled: true } },
         context(),
@@ -579,7 +584,7 @@ describe("captureSalientFromTurn", () => {
         errorClass: "Error",
         correlationId: "assistant-failed-turn",
         message: "server-operation-failed",
-        source: "memory-salience.captureSalientFromTurn",
+        source: "memory-salience.learnStoredTurn",
       }),
     );
     expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain(bodyMarker);
@@ -602,7 +607,7 @@ describe("captureSalientFromTurn", () => {
         ),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: "Hallo Keiko, ich bin Oliver.", memory: { enabled: true } },
       ctx,
@@ -640,7 +645,7 @@ describe("captureSalientFromTurn", () => {
       },
     };
     const ctx = context();
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       makeDeps({
         memoryVault: vault,
         config: salienceConfig("gpt-json", true),
@@ -652,7 +657,7 @@ describe("captureSalientFromTurn", () => {
       "gpt-json",
       "ok",
     );
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       makeDeps({
         memoryVault: vault,
         config: salienceConfig("gpt-plain", false),
@@ -681,7 +686,7 @@ describe("captureSalientFromTurn", () => {
       configPresent: true,
       modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
     });
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       context(),
@@ -722,13 +727,7 @@ describe("captureSalientFromTurn", () => {
         ),
     });
     const ctx = context();
-    await captureSalientFromTurn(
-      deps,
-      { content, memory: { enabled: true } },
-      ctx,
-      "gpt-json",
-      "ok",
-    );
+    await actionsForStoredTurn(deps, { content, memory: { enabled: true } }, ctx, "gpt-json", "ok");
     expect(seen[0]?.responseFormat).toHaveProperty(
       "schema.properties.items.items.properties.type.enum",
       expect.arrayContaining([type]),
@@ -751,7 +750,7 @@ describe("captureSalientFromTurn", () => {
         ),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -771,7 +770,7 @@ describe("captureSalientFromTurn", () => {
       configPresent: true,
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -807,7 +806,7 @@ describe("captureSalientFromTurn", () => {
         },
         modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
       });
-      await captureSalientFromTurn(
+      await actionsForStoredTurn(
         deps,
         { content: USER_TEXT, memory: { enabled: true } },
         context(),
@@ -826,7 +825,7 @@ describe("captureSalientFromTurn", () => {
       memoryVault: makeVault(),
       modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
     });
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       context(),
@@ -868,7 +867,7 @@ describe("captureSalientFromTurn", () => {
       modelPortFactory: (modelId) => (modelId === "salience-small" ? port : undefined),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -900,7 +899,7 @@ describe("captureSalientFromTurn", () => {
         configPresent: true,
         modelPortFactory: () => capturingModel(seen, () => JSON.stringify({ items: [] })),
       });
-      await captureSalientFromTurn(
+      await actionsForStoredTurn(
         deps,
         { content: USER_TEXT, memory: { enabled: true } },
         context(),
@@ -950,7 +949,7 @@ describe("captureSalientFromTurn", () => {
       }),
     });
     const ctx = context();
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -971,7 +970,7 @@ describe("captureSalientFromTurn", () => {
     const vault = makeVault();
     const deps = makeDeps({ memoryVault: vault });
     const ctx = context();
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -994,7 +993,7 @@ describe("captureSalientFromTurn", () => {
     const vault = makeVault();
     const deps = makeDeps({ memoryVault: vault });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: false } },
       ctx,
@@ -1009,7 +1008,7 @@ describe("captureSalientFromTurn", () => {
     const vault = makeVault();
     const deps = makeDeps({ memoryVault: vault });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: undefined },
       ctx,
@@ -1022,7 +1021,7 @@ describe("captureSalientFromTurn", () => {
 
   it("captures nothing when no vault is configured", async () => {
     const deps = makeDeps({ memoryVault: undefined });
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       context(),
@@ -1041,7 +1040,7 @@ describe("captureSalientFromTurn", () => {
     };
     const deps = makeDeps({ memoryVault: vault, modelPortFactory: () => throwingModel });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -1059,7 +1058,7 @@ describe("captureSalientFromTurn", () => {
       modelPortFactory: () => fakeModel("I could not find anything durable to remember."),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -1086,7 +1085,7 @@ describe("captureSalientFromTurn", () => {
     });
     const ctx = context();
 
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -1144,7 +1143,7 @@ describe("captureSalientFromTurn", () => {
       memoryVault: { ...vault, listMemoriesByScope: read },
       modelPortFactory: () => capturingModel(seen, () => "[]"),
     });
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { content: "I use reference document 249.", memory: { enabled: true } },
       ctx,
@@ -1182,7 +1181,7 @@ describe("captureSalientFromTurn", () => {
       createdAt: 1_700_000_000_000,
       updatedAt: 1_700_000_000_000,
     } as never);
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -1216,7 +1215,7 @@ describe("captureSalientFromTurn", () => {
       createdAt: 1_700_000_000_000,
       updatedAt: 1_700_000_000_000,
     } as never);
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -1245,7 +1244,7 @@ describe("captureSalientFromTurn", () => {
         ),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: "My support account is DE89 3704 0044 0532 0130 00.", memory: { enabled: true } },
       ctx,
@@ -1282,7 +1281,7 @@ describe("captureSalientFromTurn", () => {
         ),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       {
         content:
@@ -1326,7 +1325,7 @@ describe("captureSalientFromTurn", () => {
         ),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       {
         content: "Mein Konto ist DE89 3704 0044 0532 0130 00. Ich bevorzuge Vitest.",
@@ -1372,7 +1371,7 @@ describe("captureSalientFromTurn", () => {
       }),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: "I pasted api_key=ZZZ-yyy in the console.", memory: { enabled: true } },
       ctx,
@@ -1402,7 +1401,7 @@ describe("captureSalientFromTurn", () => {
         ),
     });
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       deps,
       { content: "CustomerOmega requires SSO for releases.", memory: { enabled: true } },
       ctx,

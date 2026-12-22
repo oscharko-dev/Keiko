@@ -1,3 +1,4 @@
+import { statesSameFact } from "@oscharko-dev/keiko-memory-capture";
 // #4228 — the coding-context memory provider hands the embedding model's semantic floor to retrieval
 // together with the semantic scores it judges, and hands none without scores.
 
@@ -5,7 +6,6 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { statesOneFact } from "../memory-same-fact.js";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import type { MemoryId, MemoryRecord, ProjectId } from "@oscharko-dev/keiko-contracts/memory";
@@ -124,7 +124,7 @@ describe("coding-context memory provider semantic floor (#4228)", () => {
       embeddingById: new Map([["m-1" as unknown as MemoryId, Float32Array.from([1, 0])]]),
     });
     await runMemoryProvider(providerContext(), { queryText: "Which formatter?" });
-    expect(lastRequest().sameFact).toBe(statesOneFact);
+    expect(lastRequest().sameFact).toBe(statesSameFact);
     expect(lastRequest().embeddingById?.size).toBe(1);
   });
 });
