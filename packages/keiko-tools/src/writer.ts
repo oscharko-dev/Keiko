@@ -61,8 +61,8 @@ export interface RetainedChange {
   readonly pendingCreation?: () => { readonly name: string; readonly cause: unknown } | undefined;
   readonly renameFallback?: true;
   readonly staging?: () => StagedOriginal;
-  /** The retained original while its name is still on disk: the only copy, or a second name. */
-  readonly kept?: () => { readonly path: string; readonly onlyCopy: boolean } | undefined;
+  /** The retained original while its temporary name exists, and whether its own name has it back. */
+  readonly kept?: () => { readonly path: string; readonly restored: boolean } | undefined;
   readonly restore: () => void;
   readonly discard?: () => void;
 }
@@ -861,7 +861,12 @@ function finishLinkedOriginal(
   }
 }
 
+function sameIdentity(file: WorkspaceStat, expected: WorkspaceStat): boolean {
+  return file.fileIdentity === expected.fileIdentity && file.birthtimeNs === expected.birthtimeNs;
+}
+
 function keptOriginal(
+  target: string,
   staged: string,
   expected: WorkspaceStat,
   checkParent: () => void,
@@ -869,12 +874,11 @@ function keptOriginal(
   checkParent();
   const file = stagedSnapshot(staged);
   // A late save may have changed it, and it is still the person's content. Another identity is a
-  // file that somebody else put there. A second link means that the restored file has it too.
-  return file?.isFile === true &&
-    file.fileIdentity === expected.fileIdentity &&
-    file.birthtimeNs === expected.birthtimeNs
-    ? { path: staged, onlyCopy: file.hardLinkCount === 1 }
-    : undefined;
+  // file that somebody else put there. Only the target itself proves that the original is back;
+  // a further link elsewhere does not.
+  if (file?.isFile !== true || !sameIdentity(file, expected)) return undefined;
+  const current = stagedSnapshot(target);
+  return { path: staged, restored: current !== undefined && sameIdentity(current, expected) };
 }
 
 function retainedOriginal(
@@ -907,7 +911,7 @@ function retainedOriginal(
       checkParent();
       return { token, identityDigest: originalIdentity(staged, expected) };
     },
-    kept: () => keptOriginal(staged, expected, checkParent),
+    kept: () => keptOriginal(target, staged, expected, checkParent),
     restore(): void {
       checkOriginal();
       if (source?.by === "windows-link" && undo !== undefined) {

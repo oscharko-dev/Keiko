@@ -522,7 +522,8 @@ changes at the original path. It can remove an extra link to a live file while t
 points to that same file. Only a remaining link to the live file blocks a later read or write.
 Startup, a later read or write, and the asynchronous run-end sweep apply the same rule. The Activity
 Log carries counts and failure categories. The authenticated Workbench presentation names the
-retained original when restoration is incomplete and names any temporary file that blocks access.
+retained original, with its folder, when restoration is incomplete. On Windows it also names a
+temporary file that blocks access. On other systems such a file beside a restored one is counted.
 
 An incomplete rollback requires review after the first occurrence. The editor sends the same
 typed outcome through a reviewed mutation lease as on a direct write. The run invalidates its

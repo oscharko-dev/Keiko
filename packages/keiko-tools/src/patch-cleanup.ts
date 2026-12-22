@@ -258,7 +258,7 @@ function reportRetainedOriginal(progress: Progress, root: string, write?: Commit
   const kept = write?.retained?.kept?.();
   // Every other file of the batch is back under its own name; only this one still needs the person.
   if (write === undefined || kept === undefined) return;
-  if (!kept.onlyCopy) {
+  if (kept.restored) {
     const cause = new Error("temporary name left beside a restored original");
     recordFailure(progress, "pendingCount", cause);
     setPendingName(progress, basename(kept.path), cause);

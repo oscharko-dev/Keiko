@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   linkSync,
   mkdtempSync,
@@ -631,46 +632,63 @@ it.each(["src/deep/a.txt", "a.txt"])(
   },
 );
 
-it.each(["second name", "other file"])(
-  "never calls a temporary name the original when it is a %s",
-  (state) => {
-    const { root, info } = editWorkspace();
-    useLinkRetention();
-    const target = join(root, "file.txt");
-    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
-    let kept = "";
-    const beforeEffect = (): boolean => {
-      if (readFileSync(target, "utf8") !== "after\n") return true;
-      kept = retainedNames(root)[0] ?? "";
-      const staged = join(root, kept);
-      if (state === "second name") linkSync(staged, join(root, "restored.txt"));
-      else {
-        renameSync(staged, join(root, "moved.txt"));
-        writeFileSync(staged, "other content\n");
-      }
-      return false;
-    };
-    expect(() => applyPatch(info, modifyFile, { ...enabled, onCleanup, beforeEffect })).toThrow(
-      "rollback incomplete",
-    );
-    expect(kept).toMatch(/^\.keiko-remove\./u);
-    // A second name still blocks the restored file, so it is counted; a stranger's file is not ours.
-    expect(onCleanup.mock.calls).toEqual(
-      state === "second name"
-        ? [
-            [
-              { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
-              expect.any(Error),
-              kept,
-              "unproven",
-            ],
-          ]
-        : [],
-    );
-  },
-);
+it("never names a file that somebody else put in place of the kept original", () => {
+  const { root, info } = editWorkspace();
+  useLinkRetention();
+  const target = join(root, "file.txt");
+  const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+  const beforeEffect = (): boolean => {
+    if (readFileSync(target, "utf8") !== "after\n") return true;
+    const staged = join(root, retainedNames(root)[0] ?? "");
+    renameSync(staged, join(root, "moved.txt"));
+    writeFileSync(staged, "other content\n");
+    return false;
+  };
+  expect(() => applyPatch(info, modifyFile, { ...enabled, onCleanup, beforeEffect })).toThrow(
+    "rollback incomplete",
+  );
+  expect(retainedNames(root)).toHaveLength(1);
+  expect(onCleanup).not.toHaveBeenCalled();
+});
 
-it.each(["late save", "linked root", "swapped folder"])(
+// One deletion is back but its temporary name could not be removed; one file is not back.
+it.each([
+  ["a.txt", "b.txt"],
+  ["b.txt", "a.txt"],
+  ["b.txt", undefined],
+])("tells the leftover beside restored %s from the kept original of %s", (restored, lost) => {
+  const { root, info } = editWorkspace();
+  useLinkRetention();
+  const names = [restored, lost].filter((name) => name !== undefined).sort();
+  for (const name of names) writeFileSync(join(root, name), `${name}\n`);
+  const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+  const identity = statSync(join(root, restored), { bigint: true }).ino;
+  const beforeEffect = (): boolean => {
+    if (names.some((name) => existsSync(join(root, name)))) return true;
+    if (lost !== undefined) writeFileSync(join(root, lost), "outside work\n");
+    io.beforeUnlink.mockImplementation((path) => {
+      if (statSync(path, { bigint: true }).ino === identity) throw new Error("unlink refused");
+    });
+    return false;
+  };
+  const diff = names
+    .map((name) => `--- a/${name}\n+++ /dev/null\n@@ -1 +0,0 @@\n-${name}\n`)
+    .join("");
+  expect(() => applyPatch(info, diff, { ...enabled, onCleanup, beforeEffect })).toThrow(
+    "rollback incomplete",
+  );
+  expect(readFileSync(join(root, restored), "utf8")).toBe(`${restored}\n`);
+  const temporary = (content: string): string | undefined =>
+    retainedNames(root).find((name) => readFileSync(join(root, name), "utf8") === `${content}\n`);
+  expect(onCleanup).toHaveBeenCalledExactlyOnceWith(
+    { pendingCount: names.length, recoveredCount: 0, storeFailureCount: 0 },
+    expect.any(Error),
+    temporary(lost ?? restored),
+    lost === undefined ? "unproven" : "original",
+  );
+});
+
+it.each(["late save", "second link", "linked root", "swapped folder"])(
   "names the only copy by its project path after an incomplete rollback (%s)",
   (state) => {
     const { root, info } = editWorkspace();
@@ -691,6 +709,7 @@ it.each(["late save", "linked root", "swapped folder"])(
       kept = retainedNames(folder)[0] ?? "";
       if (state === "late save") writeFileSync(join(folder, kept), "old\nlate save\n");
       else writeFileSync(target, "outside work\n");
+      if (state === "second link") linkSync(join(folder, kept), join(root, "backup.txt"));
       if (state === "swapped folder") {
         renameSync(folder, join(root, "moved"));
         mkdirSync(folder);
