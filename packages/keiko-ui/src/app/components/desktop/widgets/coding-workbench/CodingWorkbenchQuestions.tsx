@@ -78,17 +78,18 @@ export interface CodingWorkbenchQuestionsSurfaceProps {
 }
 
 /**
- * Whether the person is in the middle of typing. Moving focus then would send the rest of their
- * words to the question's number keys, which answer at once.
+ * Whether a new question may take focus. Its number keys answer at once, so focus never moves out
+ * of a field the person is writing in, nor out of another window: an editor or terminal there does
+ * not always look like a text field.
  */
-function typingInProgress(): boolean {
+function mayTakeFocus(heading: HTMLElement): boolean {
   const focused = document.activeElement;
-  if (!isTextInputTarget(focused)) return false;
-  const text =
-    focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement
-      ? focused.value
-      : focused?.textContent;
-  return text !== undefined && text !== "";
+  if (focused === null || focused === document.body) return true;
+  if (heading.closest("section[data-state]")?.contains(focused) !== true) return false;
+  if (!isTextInputTarget(focused)) return true;
+  return focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement
+    ? focused.value === ""
+    : focused.textContent === "";
 }
 
 export function CodingWorkbenchQuestionsSurface({
@@ -107,8 +108,8 @@ export function CodingWorkbenchQuestionsSurface({
   useEffect(() => {
     if (firstRequestId === undefined || focusedRequestRef.current === firstRequestId) return;
     focusedRequestRef.current = firstRequestId;
-    if (typingInProgress()) return;
-    headingRef.current?.focus({ preventScroll: true });
+    const heading = headingRef.current;
+    if (heading !== null && mayTakeFocus(heading)) heading.focus({ preventScroll: true });
   }, [firstRequestId]);
 
   const retryable =
@@ -444,9 +445,6 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
             />
             <span className={styles.questionOptionText}>
               <strong>
-                {!props.showPrompt && inputType === "radio" && optionIndex < 4 ? (
-                  <kbd aria-hidden="true">{optionIndex + 1}</kbd>
-                ) : null}
                 {option.label}
               </strong>
               <span>{option.description}</span>
