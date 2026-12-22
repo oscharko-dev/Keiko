@@ -22,9 +22,8 @@ import {
   restageDevCodingRuntimeNativeHelpers,
   stageDevCodingRuntime,
 } from "./stage-dev-coding-runtime.mjs";
+import { openPairedUrl } from "./lib/browser-opener.mjs";
 import { probePortFree } from "./lib/port-probe.mjs";
-import { macosStdinOpener } from "./lib/macos-stdin-opener.mjs";
-import { windowsStdinOpener } from "./lib/windows-stdin-opener.mjs";
 import {
   LAUNCHER_SECRET_CHANNEL_ENV,
   LAUNCHER_SECRET_ENV,
@@ -114,82 +113,25 @@ export async function pairedDevBrowserUrl(pairingSecret, baseUrl = publicBrowser
   return `${baseUrl}/${fragment}`;
 }
 
-export function resolveExternalOpener(url, platform = process.platform) {
-  if (platform === "darwin") return macosStdinOpener(url);
-  if (platform === "win32") {
-    return { command: "powershell.exe", ...windowsStdinOpener(url) };
-  }
-  return { command: "xdg-open", args: [url] };
-}
-
-// `xdg-open` may live as long as the browser it started, so one that still runs after this time is
-// reported as such, neither as opened nor as failed. The other openers name their own limit.
-const XDG_OPEN_ANSWER_LIMIT_MS = 15_000;
-
-/** Resolves to "opened" or "running"; rejects when the opener does not start or fails. */
-export function openExternal(url, seams = {}) {
-  const platform = seams.platform ?? process.platform;
-  const opener = resolveExternalOpener(url, platform);
-  const readsStdin = opener.stdin !== undefined;
-  return new Promise((resolveOpened, reject) => {
-    const child = (seams.spawnImpl ?? spawn)(opener.command, [...opener.args], {
-      // A detached PowerShell host owns no console and opens no window (#4358).
-      detached: platform !== "win32",
-      windowsHide: true,
-      stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
-    });
-    const timer = globalThis.setTimeout(() => {
-      if (opener.timeoutMs === undefined) {
-        resolveOpened("running");
-        return;
-      }
-      child.kill();
-      reject(new Error("the browser opener did not finish in time"));
-    }, opener.timeoutMs ?? XDG_OPEN_ANSWER_LIMIT_MS);
-    child.once("error", (error) => {
-      globalThis.clearTimeout(timer);
-      reject(new Error(`the browser opener could not start (${error.code ?? "unknown"})`));
-    });
-    child.once("close", (code, signal) => {
-      globalThis.clearTimeout(timer);
-      if (code === 0) resolveOpened("opened");
-      else reject(new Error(`the browser opener ended with ${String(signal ?? code)}`));
-    });
-    if (readsStdin) {
-      // An opener that ends before reading reports itself through its exit code.
-      child.stdin.on("error", () => undefined);
-      child.stdin.end(opener.stdin);
-    }
-    child.unref();
-  });
-}
-
-// A pairing URL never goes into an opener's argument list. What the opener gets instead is decided
-// by the installed launcher's own rule, `browserHandoffUrl` (ADR-0141): the loopback URL itself on
-// macOS and Windows, whose opener reads it from standard input, and the `file:` URL of a one-shot
-// owner-only page in the dev state on Linux (the dev BFF sweeps it).
-export async function devBrowserHandoffPage(
-  url,
-  directory = join(stateDir, "browser-handoff"),
-  platform = process.platform,
-) {
+async function openPairedDevUrl(url) {
   const security = await import(
     pathToFileURL(join(repoRoot, "packages", "keiko-security", "dist", "index.js")).href
   );
-  return security.browserHandoffUrl(directory, url, {
-    platform,
-    securityLogSink: security.unwiredSecurityLogSink(),
+  // The dev BFF sweeps the pages left in this directory.
+  return openPairedUrl(url, {
+    directory: join(stateDir, "browser-handoff"),
+    security,
+    platform: process.platform,
   });
 }
 
 export async function maybeOpenPairedBrowser(pairingSecret, seams = {}) {
   const requested = seams.requested ?? openBrowserRequested;
   const buildUrl = seams.buildUrl ?? pairedDevBrowserUrl;
-  const handoff = seams.handoff ?? devBrowserHandoffPage;
-  const open = seams.open ?? openExternal;
+  const open = seams.open ?? openPairedDevUrl;
   if (!requested) return;
   try {
-    const answer = await open(await handoff(await buildUrl(pairingSecret)));
+    const answer = await open(await buildUrl(pairingSecret));
     console.log(
       answer === "running"
         ? "[dev:start] asked for a paired browser window; the browser opener is still running."
@@ -264,7 +206,7 @@ function ensureDependencies() {
 
 /**
  * Decide what dev-start should do about the gateway config. Pure, so the decision is unit-tested
- * without touching the filesystem (same pattern as npmCommand/resolveExternalOpener above).
+ * without touching the filesystem (same pattern as npmCommand above).
  *
  * KEIKO-0286: skipping the seed whenever KEIKO_CONFIG_FILE is merely SET defeats the safety net
  * exactly when it is needed. Sourcing an operator .env that carries a stale KEIKO_CONFIG_FILE
@@ -563,11 +505,11 @@ function validatePublicPort() {
   }
 }
 
-// Ask the running launcher to deliver proof directly through the OS opener. The response is
-// content-free and contains no launcher secret, attestation, or session cookie.
 // The product's CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS: longer than the server lets an opener run.
 const REOPEN_WAIT_MS = 90_000;
 
+// Ask the running launcher to deliver proof directly through the OS opener. The response is
+// content-free and contains no launcher secret, attestation, or session cookie.
 export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
   const origin = publicBrowserUrl(port);
   try {
@@ -584,6 +526,17 @@ export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
   }
 }
 
+async function reopenPairedBrowser(runningPort) {
+  if (!openBrowserRequested) return;
+  const opened = await reopenDevBrowser(runningPort);
+  console.log(
+    opened
+      ? "[dev:start] opened a connected browser through the running launcher."
+      : "[dev:start] browser connection unavailable; restart Keiko to open a connected browser.",
+  );
+}
+
+/** The port of a healthy runner that already serves, or `false` when a new one has to start. */
 async function restartExistingRunnerIfNeeded() {
   const state = readState();
   if (state === undefined || !isAlive(state.runnerPid)) return false;
@@ -596,15 +549,7 @@ async function restartExistingRunnerIfNeeded() {
         state.runnerPid,
       )}).`,
     );
-    if (openBrowserRequested) {
-      const opened = await reopenDevBrowser(runningPort);
-      console.log(
-        opened
-          ? "[dev:start] opened a connected browser through the running launcher."
-          : "[dev:start] browser connection unavailable; restart Keiko to open a connected browser.",
-      );
-    }
-    return true;
+    return runningPort;
   }
 
   console.log(
@@ -794,50 +739,68 @@ export async function prepareRunnerCriticalSection(seams = {}) {
   return reusedExistingRunner;
 }
 
-async function launchDevelopmentRunner() {
-  return withDevStartLock(async () => {
-    if (await prepareRunnerCriticalSection()) return;
-    ensureDependencies();
-    ensureDevGatewayConfig();
-    run(npmCommand(), ["run", "build"], repoRoot);
-    await ensureDevCodingRuntime();
-    const { bffPort, nextPort } = await resolveDevPorts();
-    const pairingSecret = resolveDevPairingSecret();
-    const child = spawnDevelopmentRunner(bffPort, nextPort, pairingSecret);
+/**
+ * Runs `start` under the lock and what it answers, opening the browser, only after the lock was
+ * released: an opener may take more than a minute on a managed computer, and neither a second start nor
+ * an interrupted one may find the lock of a launcher whose server already runs.
+ */
+export async function startUnderLock(start) {
+  const openBrowser = await withDevStartLock(start);
+  await openBrowser();
+}
 
-    let runtimeNote;
-    try {
-      runtimeNote = await waitForHealth(publicPort, child);
-    } catch (error) {
-      stopSpawnedChild(child);
-      throw error;
-    }
-    // ADR-0163 D9: the launcher's success line must not imply platform qualification. The detail is
-    // printed beside the success, never folded into the word the health gates compare against.
-    if (runtimeNote !== undefined) console.log(`Coding runtime: ${runtimeNote}`);
+/** Starts the runner, or finds a healthy one; answers how its browser is opened. */
+export async function startDevelopmentRunner(seams = {}) {
+  const launch = seams.launch ?? launchRunner;
+  const open = seams.open ?? maybeOpenPairedBrowser;
+  const runningPort = await prepareRunnerCriticalSection();
+  if (runningPort !== false) return () => reopenPairedBrowser(runningPort);
+  const pairingSecret = await launch();
+  return () => open(pairingSecret);
+}
 
+/** Builds and starts a new runner; answers the secret that pairs its browser. */
+async function launchRunner() {
+  ensureDependencies();
+  ensureDevGatewayConfig();
+  run(npmCommand(), ["run", "build"], repoRoot);
+  await ensureDevCodingRuntime();
+  const { bffPort, nextPort } = await resolveDevPorts();
+  const pairingSecret = resolveDevPairingSecret();
+  const child = spawnDevelopmentRunner(bffPort, nextPort, pairingSecret);
+
+  let runtimeNote;
+  try {
+    runtimeNote = await waitForHealth(publicPort, child);
+  } catch (error) {
+    stopSpawnedChild(child);
+    throw error;
+  }
+  // ADR-0163 D9: the launcher's success line must not imply platform qualification. The detail is
+  // printed beside the success, never folded into the word the health gates compare against.
+  if (runtimeNote !== undefined) console.log(`Coding runtime: ${runtimeNote}`);
+
+  console.log(
+    `Keiko dev UI running on ${publicBrowserUrl(publicPort)} (pid ${String(child.pid)}).`,
+  );
+  console.log(`State: ${stateDir}`);
+  console.log(`Logs: ${logFile}`);
+  console.log(`Stop: npm run dev:stop`);
+  if (!openBrowserRequested) {
     console.log(
-      `Keiko dev UI running on ${publicBrowserUrl(publicPort)} (pid ${String(child.pid)}).`,
+      "Pairing: this headless start did not open a browser; restart without `--no-open` to open a paired session.",
     );
-    console.log(`State: ${stateDir}`);
-    console.log(`Logs: ${logFile}`);
-    console.log(`Stop: npm run dev:stop`);
-    if (!openBrowserRequested) {
-      console.log(
-        "Pairing: this headless start did not open a browser; restart without `--no-open` to open a paired session.",
-      );
-    }
-    await maybeOpenPairedBrowser(pairingSecret);
-  });
+  }
+  return pairingSecret;
 }
 
 export async function main() {
   validatePublicPort();
-  // The runner check and stale-state cleanup live inside launchDevelopmentRunner's lock so
+  // The runner check and stale-state cleanup live inside the start lock so
   // concurrent invocations cannot both start a runner and clobber pidFile. Keeping the pre-lock
   // fast path removed avoids the redundant unlocked scan whose result could not be trusted.
   try {
-    await launchDevelopmentRunner();
+    await startUnderLock(() => startDevelopmentRunner());
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

@@ -174,7 +174,9 @@ const OPENER_OUTPUT_MAX_BYTES = 1024 * 1024;
  * both leave undecided whether the window opens. Any other string code is a failed start.
  */
 function nativeOpenerError(error: ExecException): BrowserOpenerError {
-  if (error.killed === true) return new BrowserOpenerError("timeout");
+  // An opener that cannot be ended at its limit is reported with the error of ending it.
+  if (error.killed === true || (error as NodeJS.ErrnoException).syscall === "kill")
+    return new BrowserOpenerError("timeout");
   if (String(error.code) === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return new BrowserOpenerError("timeout", { code: "opener-output-limit" });
   if (typeof error.code === "string") return new BrowserOpenerError("not-started", error);
@@ -198,10 +200,11 @@ function spawnLinuxBrowser(command: NativeBrowserCommand, env: NodeJS.ProcessEnv
       spawn(command.command, command.args, { shell: false, detached: true, stdio: "ignore", env }),
     );
     const timer = setTimeout(() => {
-      child.kill();
+      // Decided before the child is ended: an error of that must not change the answer.
       reject(new BrowserOpenerError("timeout"));
+      child.kill();
     }, 5_000);
-    child.once("error", (error) => {
+    child.on("error", (error) => {
       clearTimeout(timer);
       reject(new BrowserOpenerError("not-started", { code: securityErrorKind(error) }));
     });
@@ -241,7 +244,8 @@ function runOpener(command: NativeBrowserCommand, env: NodeJS.ProcessEnv): Promi
 
 function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<void> {
   const command = nativeBrowserCommand(target, url, process.platform);
-  if (command === undefined) return Promise.reject(new TypeError("Browser opener unavailable"));
+  if (command === undefined)
+    return Promise.reject(new BrowserOpenerError("not-started", { code: "browser-unsupported" }));
   const env = desktopEnvironment();
   return process.platform === "linux" ? spawnLinuxBrowser(command, env) : runOpener(command, env);
 }

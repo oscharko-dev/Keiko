@@ -10,7 +10,8 @@
 
 `keiko start` reports that Keiko runs, then prints
 `keiko start: failed to open <url> in the default browser.`, or **Connect browser** answers with
-**Retry** and no window opens. A second `keiko start` while Keiko already runs passes the request to the
+**Retry** and no window opens. After a timeout `keiko start` prints instead that
+`the browser did not confirm in time that it opened Keiko`: the window may still appear. A second `keiko start` while Keiko already runs passes the request to the
 running Keiko and prints no failure: the outcome is only in the Activity Log.
 
 **Root Cause**
@@ -36,6 +37,11 @@ keiko support analyze <report.json> --json
 
 - `EPERM` or `EACCES`: the operating system or application control refused to start the program.
 - `ENOENT`: the program is not installed, for example `xdg-open` or the browser on Linux.
+- `EMFILE` or `ENFILE`: too many files were open to start another program; close other programs, then
+  try again.
+- `opener-output-limit`: the program printed without end and was ended; continue as for
+  `browser-opener-exit`.
+- `browser-unsupported`: Keiko cannot open that browser on this system; open Keiko in another one.
 - `browser-opener-exit` or `browser-opener-signal`: it started and failed or was ended.
 - `browser-opener-timeout`: it did not finish in time, for example during the first start after an
   update on a busy computer.

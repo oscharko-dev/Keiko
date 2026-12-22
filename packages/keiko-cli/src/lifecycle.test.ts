@@ -24,13 +24,19 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { computeLauncherPairingClaim } from "@oscharko-dev/keiko-server";
 import {
+  BrowserOpenerError,
   WindowsSystemBinaryMissingError,
   type SecurityLogEvent,
   resolveMacUrlOpener,
 } from "@oscharko-dev/keiko-security";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 
-import { resolveExternalOpener, runLifecycleCli, safeKillProcess } from "./lifecycle.js";
+import {
+  performBrowserHandoff,
+  resolveExternalOpener,
+  runLifecycleCli,
+  safeKillProcess,
+} from "./lifecycle.js";
 import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
   INSTALL_LAYOUT_OVERRIDES_ENV,
@@ -1800,6 +1806,23 @@ describe("runLifecycleCli", () => {
     expect(code).toBe(0);
     expect(c.out()).toContain("Keiko UI running");
     expect(c.err()).toContain("failed to open http://127.0.0.1:1983");
+  });
+
+  it("does not call a browser that did not answer in time a failure to the person", async () => {
+    const c = makeIo();
+    const events: SecurityLogEvent[] = [];
+    await performBrowserHandoff(
+      "http://127.0.0.1:1983",
+      c.io,
+      () => Promise.reject(new BrowserOpenerError("timeout")),
+      { write: (event): void => void events.push(event) },
+    );
+    expect(c.err()).toBe(
+      "keiko start: the browser did not confirm in time that it opened Keiko. Its window may still appear; if it does not, open http://127.0.0.1:1983 yourself.\n",
+    );
+    expect(events.find((event) => event.op === "cli.lifecycle.browser-handoff")).toMatchObject({
+      extra: { outcome: "failed", failureKind: "browser-opener-timeout" },
+    });
   });
 
   it.each([

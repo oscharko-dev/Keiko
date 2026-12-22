@@ -90,7 +90,7 @@ async function onMacos(
   vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
     const answer = pending.shift() ?? null;
     // Node throws a start that `EPERM` refuses and reports the others through the callback.
-    if (answer?.code === "EPERM") throw answer;
+    if (answer?.code === "EPERM" && !("syscall" in answer)) throw answer;
     (args.at(-1) as ExecCallback)(answer);
     // An opener that ended without reading breaks the pipe; unhandled, that would end the server.
     const stdin = Object.assign(new EventEmitter(), {
@@ -161,6 +161,7 @@ it.each([
 
 it.each([
   ["ran out of time", { killed: true }, "browser-opener-timeout"],
+  ["could not be ended", { code: "EPERM", syscall: "kill" }, "browser-opener-timeout"],
   ["printed too much", { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, "opener-output-limit"],
 ])("does not open a second window after an opener that %s", async (_name, ended, failureKind) => {
   await onMacos([Object.assign(new Error("PRIVATE"), ended)], async () => {
@@ -176,8 +177,10 @@ it.each([
   ["was killed", { code: null, signal: "SIGKILL" }, "browser-opener-signal"],
   ["could not start", { code: "EACCES" }, "EACCES"],
 ])("names how the page's opener failed as well when it %s", async (_name, ended, failureKind) => {
-  const refused = Object.assign(new Error("PRIVATE_NATIVE_ARGUMENT"), ended);
-  await onMacos([refused, refused], async () => {
+  // The first attempt fails in another way, so the name can only come from the second.
+  const first = Object.assign(new Error("PRIVATE"), { code: "ENOEXEC" });
+  const second = Object.assign(new Error("PRIVATE_NATIVE_ARGUMENT"), ended);
+  await onMacos([first, second], async () => {
     await expect(
       resolveLauncherBrowser(env, stateRoot)?.open("chrome", "http://localhost:1983"),
     ).rejects.toMatchObject({ message: "Browser launcher failed", failureKind });
@@ -291,6 +294,43 @@ it.each([
     await opened;
     // Only a start that never answered is ended.
     expect(child.kill).toHaveBeenCalledTimes(failureKind === "ENOENT" ? 0 : 1);
+  } finally {
+    if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it("stays with the timeout when a silent Linux start cannot be ended", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  vi.useFakeTimers();
+  const child = Object.assign(new EventEmitter(), {
+    unref: vi.fn(),
+    // Node reports a refused `kill` through the child, within the call.
+    kill: (): boolean => child.emit("error", Object.assign(new Error("kill"), { code: "EPERM" })),
+  });
+  vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
+  try {
+    const opened = expect(
+      resolveLauncherBrowser(env, stateRoot)?.open("firefox", "http://localhost:1983"),
+    ).rejects.toMatchObject({ failureKind: "browser-opener-timeout" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await opened;
+  } finally {
+    if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it("names a browser that Keiko cannot open on this system", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  try {
+    await expect(
+      resolveLauncherBrowser(env, stateRoot)?.open("safari", "http://localhost:1983"),
+    ).rejects.toMatchObject({
+      message: "Browser launcher failed",
+      failureKind: "browser-unsupported",
+    });
+    expect(spawn).not.toHaveBeenCalled();
   } finally {
     if (platform !== undefined) Object.defineProperty(process, "platform", platform);
   }

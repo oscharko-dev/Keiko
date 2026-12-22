@@ -49,6 +49,15 @@ function reportedRefusal(): EventEmitter {
   return endingOpener("error", Object.assign(new Error("spawn refused"), { code: "EACCES" }));
 }
 
+// Without a free file descriptor Node creates no streams at all and reports the failed start later.
+function starvedOpener(): EventEmitter {
+  const child = Object.assign(new EventEmitter(), { unref: (): void => undefined });
+  process.nextTick(() => {
+    child.emit("error", Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" }));
+  });
+  return child;
+}
+
 async function openerSpawnOptions(platform: NodeJS.Platform): Promise<SpawnOptions> {
   spawnMock.mockImplementation(() => completedOpener());
   await defaultOpenExternal("http://127.0.0.1:1983", platform, process.env);
@@ -170,6 +179,30 @@ it.each([
   }
 });
 
+it("stays with the timeout when the hung opener cannot be ended", async () => {
+  vi.useFakeTimers();
+  try {
+    const child = Object.assign(new EventEmitter(), {
+      unref: (): void => undefined,
+      stdin: Object.assign(new EventEmitter(), { end: (): void => undefined }),
+      // Node reports a refused `kill` through the child, within the call.
+      kill: (): boolean =>
+        child.emit("error", Object.assign(new Error("kill EPERM"), { code: "EPERM" })),
+    });
+    spawnMock.mockImplementation(() => child);
+    const opening = expect(
+      defaultOpenExternal("http://127.0.0.1:1983", "darwin", process.env),
+    ).rejects.toMatchObject({ failure: "timeout" });
+    await vi.waitFor(() => {
+      expect(spawnMock).toHaveBeenCalledOnce();
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await opening;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("ends a hung second attempt of the macOS opener too", async () => {
   const directory = join(mkdtempSync(join(tmpdir(), "keiko-mac-hung-")), "browser-handoff");
   const kill = vi.fn();
@@ -201,9 +234,17 @@ it("ends a hung second attempt of the macOS opener too", async () => {
   }
 });
 
+it("names an opener that could not start for want of file descriptors", async () => {
+  spawnMock.mockImplementation(starvedOpener);
+  await expect(
+    defaultOpenExternal("http://127.0.0.1:1983", "win32", process.env),
+  ).rejects.toMatchObject({ failure: "not-started", code: "EMFILE" });
+});
+
 it.each([
   ["throws", thrownRefusal],
   ["is reported by the child", reportedRefusal],
+  ["leaves the child without streams", starvedOpener],
 ])("opens the one-shot page when the macOS opener's refused start %s", async (_how, refused) => {
   const directory = join(mkdtempSync(join(tmpdir(), "keiko-mac-opener-")), "browser-handoff");
   const pairing = "http://127.0.0.1:1983/#keiko-app-session=synthetic";

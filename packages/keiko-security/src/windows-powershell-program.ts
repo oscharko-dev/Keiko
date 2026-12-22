@@ -106,7 +106,10 @@ const CONSTRAINED_LANGUAGE_MARKER = "KEIKO_CONSTRAINED_LANGUAGE";
 const LANGUAGE_MODE_GUARD = `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '${CONSTRAINED_LANGUAGE_MARKER}'; exit 0 }`;
 /** Last line of every constrained program: output without it is incomplete. */
 export const WINDOWS_PROGRAM_FINISHED_MARKER = "KEIKO_PROGRAM_FINISHED";
-/** First line every bounded program writes; a run without it never executed the program. */
+/**
+ * First line of a bounded program: without it nothing of the program was executed. The browser opener
+ * alone (`boundedConstrainedPowerShellProgram`) runs in Constrained Language Mode without writing it.
+ */
 export const WINDOWS_PROGRAM_STARTED_MARKER = "KEIKO_PROGRAM_STARTED";
 // `Process.Kill()` ends the process with exit code -1.
 const WATCHDOG_EXIT_STATUS = 0xffffffff;

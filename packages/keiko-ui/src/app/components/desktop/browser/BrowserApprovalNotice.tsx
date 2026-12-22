@@ -23,10 +23,13 @@ interface BrowserConnection {
 function useBrowserConnection(): BrowserConnection {
   const [working, setWorking] = useState(false);
   const [launchFailed, setLaunchFailed] = useState(false);
-  const [launchOpened, setLaunchOpened] = useState(false);
+  const [answer, setAnswer] = useState<"opened" | "busy" | undefined>(undefined);
+  const launchOpened = answer === "opened";
   const inventory = useBrowserApprovalInventory(working);
+  // An opener may answer long after its connection came and went; only the last click may be answered.
+  const lastAttempt = useRef(0);
   // The request that opens the browser has its own limit; this one starts once it was answered.
-  const awaitingConnection = working && launchOpened;
+  const awaitingConnection = working && answer !== undefined;
   useEffect(() => {
     if (!awaitingConnection) return;
     const timer = setTimeout(() => {
@@ -34,28 +37,35 @@ function useBrowserConnection(): BrowserConnection {
         errorKind: "unavailable",
       });
       setWorking(false);
-      setLaunchFailed(true);
+      // After `busy` nothing is known to have failed: the window belongs to an earlier request, so the
+      // notice offers the button again.
+      setLaunchFailed(launchOpened);
     }, 15_000);
     return (): void => clearTimeout(timer);
-  }, [awaitingConnection]);
-  // Also when the opener fails after the browser was connected: that failure no longer matters.
+  }, [awaitingConnection, launchOpened]);
   useEffect(() => {
-    if (inventory.result?.state === "active") {
-      setWorking(false);
-      setLaunchFailed(false);
-    }
-  }, [inventory.result?.state, launchFailed]);
-  // An opener may answer long after its connection came and went; only the last click may be answered.
-  const lastAttempt = useRef(0);
+    if (inventory.result?.state !== "active") return;
+    // Connected: what an earlier click still answers no longer matters, also after a later loss.
+    lastAttempt.current += 1;
+    setWorking(false);
+    setLaunchFailed(false);
+  }, [inventory.result?.state]);
   const connect = async (): Promise<void> => {
+    const earlier = { failed: launchFailed, answer };
     lastAttempt.current += 1;
     const attempt = lastAttempt.current;
     setWorking(true);
     setLaunchFailed(false);
-    setLaunchOpened(false);
+    setAnswer(undefined);
     try {
-      await openLauncherBrowser();
-      if (attempt === lastAttempt.current) setLaunchOpened(true);
+      const answered = await openLauncherBrowser();
+      if (attempt === lastAttempt.current) {
+        // `busy` right after a failure: nothing new was started, so what is known still holds.
+        const unchanged = answered === "busy" && earlier.failed;
+        setAnswer(unchanged ? earlier.answer : answered);
+        setLaunchFailed(unchanged);
+        if (unchanged) setWorking(false);
+      }
       inventory.refresh();
     } catch (error) {
       if (attempt === lastAttempt.current) {
