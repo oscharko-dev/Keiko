@@ -100,7 +100,7 @@ export const EN_MESSAGES = {
   "credentialCustody.exposed":
     "The key that protects your stored credentials was readable by another account on this computer. Keiko has now made it private, but the credentials may have been read. Replace them: create a new Jira token and reconnect the Jira Pod, and replace the gateway key in Settings > Models.",
   "credentialCustody.unattested":
-    "Keiko could not check whether your stored credentials are protected from other accounts on this computer. They keep working. Ask your administrator to allow Windows PowerShell for your account, then restart Keiko.",
+    "Keiko could not confirm that your stored credentials are protected from other accounts on this computer. They keep working. Ask your administrator to allow Windows PowerShell for your account. If Keiko keeps its data outside your user folder, move it there. Then restart Keiko.",
   "supportReport.create": "Create error report",
   "supportReport.creating": "Creating report…",
   "supportReport.download": "Download report",

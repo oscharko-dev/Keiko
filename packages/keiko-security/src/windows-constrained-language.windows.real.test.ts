@@ -2,7 +2,15 @@
 // Constrained Language Mode, against real folders. Full language mode is the reference: the constrained
 // answer may refuse more, never accept more. Only the mode switch ahead of the program is not production.
 import { execFileSync, spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -147,6 +155,36 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
       expect(verdict(path, constrained)).toBe("unavailable");
     },
     timeoutFor(4),
+  );
+
+  it(
+    "keeps the folders on the way from being renamed while it asks",
+    () => {
+      const top = join(root, "top");
+      mkdirSync(join(top, "middle"), { recursive: true });
+      const path = file("top", "middle", "private.json");
+      const attempts: string[] = [];
+      const renaming: WindowsProgramRunner = (command, args, options) => {
+        const result = constrained(command, args, options);
+        for (const folder of [top, join(top, "middle")]) {
+          try {
+            renameSync(folder, `${folder}-moved`);
+            attempts.push("renamed");
+            renameSync(`${folder}-moved`, folder);
+          } catch (error) {
+            attempts.push(String((error as NodeJS.ErrnoException).code));
+          }
+        }
+        return result;
+      };
+      // The host is known to be constrained after the first question, which opens nothing.
+      expect(verdict(path, renaming)).toBe("owner-private");
+      attempts.length = 0;
+      expect(verdict(path, renaming)).toBe("owner-private");
+      expect(attempts).not.toContain("renamed");
+      renameSync(top, `${top}-moved`);
+    },
+    timeoutFor(2),
   );
 
   it(

@@ -365,6 +365,18 @@ describe("attestWindowsVaultCustody", () => {
       "replaced",
     ],
     [
+      "a directory replaced during the inspection",
+      inspection({ kind: "replaced" }, privateKeyfile),
+      "directory",
+      "replaced",
+    ],
+    [
+      "a key file replaced during the inspection",
+      inspection(privateDirectory, { kind: "replaced" }),
+      "keyfile",
+      "replaced",
+    ],
+    [
       "a key file that is a reparse point",
       inspection(
         privateDirectory,

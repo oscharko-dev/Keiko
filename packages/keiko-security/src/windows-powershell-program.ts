@@ -25,7 +25,8 @@
 //
 // NO MODULE SEARCH. PowerShell looks for the module of an unknown command in every module folder, the
 // person's own one included, and prepares a list of all of them first. In the small environment of
-// these programs it cannot keep that list: each process spent 21 to 28 s on it on a native x64 host. So
+// these programs it cannot keep that list: each process that had to look up a command spent 17 to 28 s on
+// it on a native x64 host. So
 // every program turns the search off and names the Windows modules it needs by their path
 // (`windowsModuleImport`), which also keeps a module out that somebody put into such a folder.
 import { execFile } from "node:child_process";
@@ -468,6 +469,11 @@ export function setWindowsProgramObserver(observer: WindowsProgramObserver | und
   programObserver = observer;
 }
 
+/** Gives that notice for another inbox executable a check runs synchronously. */
+export function announceWindowsProgram(boundMs: number): void {
+  programObserver?.(boundMs);
+}
+
 type WindowsProgramOutcome = "completed" | "host-start-timeout" | "work-timeout" | "unavailable";
 
 function programRunEnvelope(
@@ -536,8 +542,9 @@ function runnerTimedOut(error: Error | undefined): boolean {
   return error !== undefined && Reflect.get(error, "code") === "ETIMEDOUT";
 }
 
-// The runners whose host answered in Constrained Language Mode. The mode belongs to the machine's
-// policy, so later programs skip the first question. Should the policy be lifted meanwhile, this
+// The runners whose host answered in Constrained Language Mode: one for synchronous and one for
+// asynchronous calls. The mode belongs to the machine's policy, so later programs skip the first
+// question. Should the policy be lifted meanwhile, this
 // process keeps asking the constrained programs, whose answers are the stricter ones, until it ends.
 const constrainedRunners = new WeakSet();
 
@@ -612,7 +619,7 @@ function constrainedRetry(
 export function runBoundedPowerShellProgram(run: BoundedPowerShellRun): BoundedPowerShellResult {
   const now = run.now ?? ((): number => performance.now());
   const ask = (attempt: ProgramAttempt): WindowsProgramResult => {
-    programObserver?.(boundedPowerShellTimeoutMs(run.workTimeoutMs));
+    announceWindowsProgram(boundedPowerShellTimeoutMs(run.workTimeoutMs));
     return run.runner(...attempt.invocation);
   };
   const startedAt = now();

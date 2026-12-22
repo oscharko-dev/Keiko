@@ -64,16 +64,21 @@ describe("resolveStateDir", () => {
   it("says from the top folder of a drive which step helps", () => {
     const top = parse(process.cwd()).root;
     const home = makeRoot();
-    const helps = expect.objectContaining({
-      message: expect.stringMatching(
-        /top folder of that drive .*Change to another folder/u,
-      ) as string,
-    }) as Error;
-    expect(() => resolveContainedStateDir(top, {}, home)).toThrow(helps);
+    const says = (step: string): Error =>
+      expect.objectContaining({
+        message: expect.stringMatching(
+          new RegExp(`top folder of that drive .*Change to ${step}`, "u"),
+        ) as string,
+      }) as Error;
+    expect(() => resolveContainedStateDir(top, {}, home)).toThrow(says("another folder"));
     const chosen = resolveContainedStateDir(top, {}, home, join(home, "state"));
+    // The home folder would not help here: the chosen folder lies inside it as well.
     expect(() => {
       assertStateDirOutsideStartFolder(top, chosen, {});
-    }).toThrow(helps);
+    }).toThrow(says("a folder that does not contain the state directory"));
+    expect(() => {
+      assertStateDirOutsideStartFolder(top, chosen, { KEIKO_UI_DATA_DIR: join(home, "data") });
+    }).toThrow(says("a folder that does not contain KEIKO_UI_DATA_DIR"));
   });
 
   it("names the home folder rule from there when the chosen state directory breaks that one", () => {

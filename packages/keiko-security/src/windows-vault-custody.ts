@@ -21,9 +21,10 @@
 //   exposed     a key file was reachable by another principal. Keiko protected it, but the key may
 //               have been read: stored secrets should be replaced. Never reported as "all good".
 //   unattested  the inspection itself could not run (PowerShell blocked or unavailable), or, under
-//               PowerShell script rules, a folder above the vault lets another account replace what
-//               its path names. Nothing is claimed; the vault keeps working as it did before this
-//               attestation existed. It is never treated as attested.
+//               PowerShell script rules, an object could not be judged or a folder above the vault
+//               could not be shown to keep its entries. What was seen open is repaired even so, but
+//               nothing is claimed; the vault keeps working as it did before this attestation existed.
+//               It is never treated as attested.
 //   refused     an object is not private and could not be made private. Thrown, fail closed.
 import { lstatSync } from "node:fs";
 import {
@@ -198,35 +199,34 @@ function defaultDirectoryIdentity(path: string): WindowsOpenedFileIdentity {
 
 type ReadFacts = { readonly kind: "facts" } & WindowsObjectFacts;
 
-function readFacts(facts: WindowsOwnerPrivateFacts | undefined): ReadFacts | undefined {
+/** The verdict of `judge` on what was read, or `undefined` when nothing was. */
+function verdictOf(
+  facts: WindowsOwnerPrivateFacts | undefined,
+  judge: (read: ReadFacts) => WindowsOwnerPrivateVerdict,
+): WindowsOwnerPrivateVerdict | undefined {
   if (facts === undefined || facts.kind === "unavailable") return undefined;
-  return facts.kind === "facts" ? facts : { kind: "facts", ...facts.facts };
+  if (facts.kind === "replaced") return { kind: "refused", reason: "replaced" };
+  return judge(facts.kind === "facts" ? facts : { kind: "facts", ...facts.facts });
 }
 
 function verdictsOf(
   subject: Subject,
-  inspection: WindowsOwnerPrivateInspection,
+  { files, principal }: WindowsOwnerPrivateInspection,
 ): Verdicts | undefined {
-  const directoryFacts = readFacts(inspection.files[0]);
-  if (directoryFacts === undefined) return undefined;
-  const identity = (subject.ports.directoryIdentity ?? defaultDirectoryIdentity)(subject.directory);
-  const directory = windowsOwnerPrivateDirectoryVerdict(
-    directoryFacts,
-    inspection.principal,
-    identity,
-    "none",
+  const directory = verdictOf(files[0], (read) => {
+    const identity = (subject.ports.directoryIdentity ?? defaultDirectoryIdentity)(
+      subject.directory,
+    );
+    return windowsOwnerPrivateDirectoryVerdict(read, principal, identity, "none");
+  });
+  if (directory === undefined) return undefined;
+  const bound = files.every(({ kind }) => kind === "facts");
+  const { keyfile: opened } = subject;
+  if (opened === undefined) return { directory, bound };
+  const keyfile = verdictOf(files[1], (read) =>
+    windowsOwnerPrivateVerdict(read, principal, opened.identity, "none"),
   );
-  const bound = inspection.files.every(({ kind }) => kind === "facts");
-  if (subject.keyfile === undefined) return { directory, bound };
-  const keyfileFacts = readFacts(inspection.files[1]);
-  if (keyfileFacts === undefined) return undefined;
-  const keyfile = windowsOwnerPrivateVerdict(
-    keyfileFacts,
-    inspection.principal,
-    subject.keyfile.identity,
-    "none",
-  );
-  return { directory, keyfile, bound };
+  return keyfile === undefined ? undefined : { directory, keyfile, bound };
 }
 
 /**

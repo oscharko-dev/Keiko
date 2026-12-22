@@ -137,12 +137,16 @@ export function resolveStateDir(cwd: string, env: EnvSource, stateDirArg?: strin
 
 // Keiko keeps no data on the drive whose top folder (`/`, `C:\`) it starts from: every folder there is
 // inside the start folder, and `.keiko` in the top folder itself is refused as well. The refusal names
-// the step that always helps; a state directory in the home folder on another drive works too.
-function topFolderRefusal(cwd: string): string | undefined {
+// the step that helps: with the default place any other folder does, but a folder the person named
+// (`chosen`) must not lie inside the new start folder either.
+function topFolderRefusal(cwd: string, chosen?: string): string | undefined {
   const startFolder = resolve(cwd);
-  return dirname(startFolder) === startFolder
-    ? `keiko: Keiko cannot keep its data on a drive when it is started from the top folder of that drive (${startFolder}). Change to another folder, for example your home folder, and run the command again.`
-    : undefined;
+  if (dirname(startFolder) !== startFolder) return undefined;
+  const step =
+    chosen === undefined
+      ? "another folder, for example your home folder"
+      : `a folder that does not contain ${chosen}`;
+  return `keiko: Keiko cannot keep its data on a drive when it is started from the top folder of that drive (${startFolder}). Change to ${step}, and run the command again.`;
 }
 
 // Home-contained variant of `resolveStateDir` (#KEIKO-0330). When the state dir comes
@@ -273,7 +277,7 @@ export function assertStateDirOutsideStartFolder(
   }
   throw new LauncherError(
     "STATE_DIR_IN_START_FOLDER",
-    topFolderRefusal(cwd) ??
+    topFolderRefusal(cwd, label) ??
       `keiko: ${label} lies inside the folder Keiko starts from, where Keiko keeps no data. Choose a folder outside it, or its ${DEFAULT_STATE_DIR_NAME} folder; refusing to proceed.`,
   );
 }

@@ -13,15 +13,29 @@ export interface WindowsObjectFacts {
 }
 
 /**
+ * Why an inspection by path knows nothing about an object. `path-unsupported`: a share, or a name that
+ * Node and Windows read differently. `path-unreadable`: Node could not read or open it.
+ * `permissions-unreadable`: PowerShell could not. `account-ambiguous`: the permissions name a built-in
+ * account that may be the user's own.
+ */
+export type WindowsUnavailableCause =
+  | "missing"
+  | "path-unsupported"
+  | "path-unreadable"
+  | "permissions-unreadable"
+  | "account-ambiguous";
+
+/**
  * `facts`: they belong to the object with that identity. `untrusted-folder`: they were read, but by a
  * path that another account may point somewhere else, so they prove nothing in the object's favour and
- * are refused like `unavailable`; a caller may still act on what they hold against it. `unavailable`:
- * nothing could be read.
+ * are refused like `unavailable`; a caller may still act on what they hold against it. `replaced`: the
+ * path named another object during the inspection. `unavailable`: nothing could be read.
  */
 export type WindowsOwnerPrivateFacts =
   | ({ readonly kind: "facts" } & WindowsObjectFacts)
   | { readonly kind: "untrusted-folder"; readonly facts: WindowsObjectFacts }
-  | { readonly kind: "unavailable" };
+  | { readonly kind: "replaced" }
+  | { readonly kind: "unavailable"; readonly cause?: WindowsUnavailableCause };
 
 export interface WindowsOwnerPrivateInspection {
   readonly principal: WindowsDescriptorPrincipal;

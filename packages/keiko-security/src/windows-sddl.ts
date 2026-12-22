@@ -3,13 +3,14 @@
 // not the bytes (ADR-0182 D8); the policy stays in one place because the text becomes the same input.
 //
 // Nothing here is a verdict, and nothing is guessed: text outside the grammar below gives `undefined`,
-// which the caller refuses. Two things become something the policy never trusts: an account name
-// abbreviated relative to a domain becomes the null SID, and any entry other than a plain allow or deny
-// becomes an entry type the policy does not know. The module is pure.
+// which the caller refuses. Two things become something the policy never trusts: an abbreviated account
+// name without a fixed SID in the list below becomes the null SID, and any entry other than a plain
+// allow or deny becomes an entry type the policy does not know. The module is pure.
 
 const NULL_SID = "S-1-0-0";
 
-// The abbreviations with one fixed SID. Every other two-letter name depends on the domain or machine.
+// The abbreviations Keiko translates: each has one fixed SID. Any other two-letter name, most of them
+// relative to a domain or computer, becomes the null SID.
 const SID_ALIASES: ReadonlyMap<string, string> = new Map([
   ["WD", "S-1-1-0"],
   ["CO", "S-1-3-0"],
@@ -196,14 +197,18 @@ function mayNameTheUser(sddl: string, userSid: string): boolean {
 }
 
 /**
- * The self-relative descriptor of `sddl` with its owner and DACL, or `undefined` for text outside the
- * grammar and for text that leaves open whether it names the user. A missing DACL, and the one Windows
- * prints as `NO_ACCESS_CONTROL`, stay a NULL DACL.
+ * The self-relative descriptor of `sddl` with its owner and DACL, `undefined` for text outside the
+ * grammar, or `ambiguous-account` for text that leaves open whether it names the user. A missing DACL,
+ * and the one Windows prints as `NO_ACCESS_CONTROL`, stay a NULL DACL.
  */
-export function windowsDescriptorFromSddl(sddl: string, userSid: string): Uint8Array | undefined {
+export function windowsDescriptorFromSddl(
+  sddl: string,
+  userSid: string,
+): Uint8Array | "ambiguous-account" | undefined {
   const [, ownerText, daclFlags, aces = ""] = DESCRIPTOR.exec(sddl) ?? [];
   const owner = ownerText === undefined ? undefined : sidBytes(ownerText);
-  if (owner === undefined || mayNameTheUser(sddl, userSid)) return undefined;
+  if (owner === undefined) return undefined;
+  if (mayNameTheUser(sddl, userSid)) return "ambiguous-account";
   return withDacl(owner, daclFlags, aces);
 }
 

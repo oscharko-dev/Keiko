@@ -40,14 +40,22 @@ describe("DiagnosticReadinessNotice credential custody", () => {
     {
       locale: "en",
       state: "unattested",
-      starts: "Keiko could not check whether your stored credentials are protected",
-      names: ["allow Windows PowerShell for your account", "restart Keiko"],
+      starts: "Keiko could not confirm that your stored credentials are protected",
+      names: [
+        "allow Windows PowerShell for your account",
+        "outside your user folder, move it there",
+        "restart Keiko",
+      ],
     },
     {
       locale: "de",
       state: "unattested",
-      starts: "Keiko konnte nicht prüfen, ob deine gespeicherten Zugangsdaten",
-      names: ["Windows PowerShell für dein Konto zuzulassen", "starte Keiko danach neu"],
+      starts: "Keiko konnte nicht bestätigen, dass deine gespeicherten Zugangsdaten",
+      names: [
+        "Windows PowerShell für dein Konto zuzulassen",
+        "außerhalb deines Benutzerordners, verschiebe sie dorthin",
+        "Starte Keiko danach neu",
+      ],
     },
   ] as const)(
     "tells the person what happened and what to do for $state in $locale",
@@ -64,7 +72,7 @@ describe("DiagnosticReadinessNotice credential custody", () => {
 
   it("never words `unattested` like a protected store", async () => {
     renderNotice({ ...healthy, credentialCustody: "unattested" });
-    const notice = await screen.findByText((text) => text.startsWith("Keiko could not check"));
+    const notice = await screen.findByText((text) => text.startsWith("Keiko could not confirm"));
     expect(notice).not.toHaveTextContent(/are private|is private|attested/iu);
   });
 

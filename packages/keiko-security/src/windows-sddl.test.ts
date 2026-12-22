@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateWindowsDirectorySecurityDescriptor,
   evaluateWindowsSecurityDescriptor,
+  parseSidBytes,
   type WindowsDescriptorVerdict,
 } from "./windows-security-descriptor.js";
 import { windowsDescriptorFromSddl } from "./windows-sddl.js";
@@ -62,9 +63,31 @@ function owner(descriptor: Uint8Array): string {
   return bytes.subarray(at, at + 8 + 4 * bytes.readUInt8(at + 1)).toString("hex");
 }
 
+function descriptorOf(sddl: string): Uint8Array {
+  const read = windowsDescriptorFromSddl(sddl, USER);
+  if (!(read instanceof Uint8Array)) throw new Error("outside the grammar");
+  return read;
+}
+
+/** The one entry of a descriptor, field by field as Windows stores it. */
+function firstEntry(ace: string): {
+  readonly flags: number;
+  mask: number;
+  sid: string | undefined;
+} {
+  const read = descriptorOf(`O:SYD:${ace}`);
+  const bytes = Buffer.from(read);
+  const at = bytes.readUInt32LE(16) + 8;
+  return {
+    flags: bytes.readUInt8(at + 1),
+    mask: bytes.readUInt32LE(at + 4),
+    sid: parseSidBytes(read, at + 8)?.sid,
+  };
+}
+
 function verdict(sddl: string, foreignAccess: "read" | "none" = "read"): string {
   const bytes = windowsDescriptorFromSddl(sddl, USER);
-  if (bytes === undefined) return "outside the grammar";
+  if (bytes === undefined || typeof bytes === "string") return bytes ?? "outside the grammar";
   return told(evaluateWindowsSecurityDescriptor(bytes, PRINCIPAL, foreignAccess));
 }
 
@@ -137,7 +160,7 @@ describe("a security descriptor read as text", () => {
   });
 
   it.each(PRINTED_BY_WINDOWS)("reads %s exactly as Windows stores it", (_label, sddl, base64) => {
-    const read = windowsDescriptorFromSddl(sddl, USER) ?? new Uint8Array();
+    const read = descriptorOf(sddl);
     const stored = Buffer.from(base64, "base64");
     expect(entries(read)).toBe(entries(stored));
     expect(owner(read)).toBe(owner(stored));
@@ -146,15 +169,17 @@ describe("a security descriptor read as text", () => {
   it("does not guess whether the built-in Administrator or Guest of a text is the user", () => {
     const [administrator, guest] = ["S-1-5-21-1-2-3-500", "S-1-5-21-1-2-3-501"];
     for (const text of ["O:LAD:(A;;FA;;;SY)", `O:${administrator}D:(A;;FA;;;SY)(A;;FR;;;LA)`]) {
-      expect(windowsDescriptorFromSddl(text, administrator)).toBeUndefined();
-      expect(windowsDescriptorFromSddl(text, guest)).toBeDefined();
-      expect(windowsDescriptorFromSddl(text.replaceAll("LA", "LG"), guest)).toBeUndefined();
+      expect(windowsDescriptorFromSddl(text, administrator)).toBe("ambiguous-account");
+      expect(windowsDescriptorFromSddl(text, guest)).toBeInstanceOf(Uint8Array);
+      expect(windowsDescriptorFromSddl(text.replaceAll("LA", "LG"), guest)).toBe(
+        "ambiguous-account",
+      );
     }
   });
 
   it("keeps every byte of an account's authority, and refuses a list longer than Windows allows", () => {
-    const read = windowsDescriptorFromSddl(`O:S-1-0x010203040506-7D:(A;;FA;;;SY)`, USER);
-    expect(owner(read ?? new Uint8Array())).toBe("010101020304050607000000");
+    const read = descriptorOf("O:S-1-0x010203040506-7D:(A;;FA;;;SY)");
+    expect(owner(read)).toBe("010101020304050607000000");
     expect(verdict(`O:${USER}D:${"(A;;FA;;;SY)".repeat(3_300)}`)).toBe("outside the grammar");
     expect(verdict(`O:${USER}D:${"(A;;FA;;;SY)".repeat(3_200)}`)).toBe("owner-private");
   });
@@ -167,7 +192,7 @@ describe("a security descriptor read as text", () => {
     const ancestor = (sddl: string): string =>
       told(
         evaluateWindowsDirectorySecurityDescriptor(
-          windowsDescriptorFromSddl(sddl, USER) ?? new Uint8Array(),
+          descriptorOf(sddl),
           PRINCIPAL,
           "directory-ancestor",
         ),
@@ -179,15 +204,96 @@ describe("a security descriptor read as text", () => {
     ]);
   });
 
+  // The values are those of the Windows SDK headers (winnt.h, sddl.h).
+  it.each([
+    ["CC", 0x1],
+    ["DC", 0x2],
+    ["LC", 0x4],
+    ["SW", 0x8],
+    ["RP", 0x10],
+    ["WP", 0x20],
+    ["DT", 0x40],
+    ["LO", 0x80],
+    ["CR", 0x100],
+    ["SD", 0x10000],
+    ["RC", 0x20000],
+    ["WD", 0x40000],
+    ["WO", 0x80000],
+    ["GA", 0x10000000],
+    ["GX", 0x20000000],
+    ["GW", 0x40000000],
+    ["GR", 0x80000000],
+    ["FA", 0x1f01ff],
+    ["FR", 0x120089],
+    ["FW", 0x120116],
+    ["FX", 0x1200a0],
+    ["KA", 0xf003f],
+    ["KR", 0x20019],
+    ["KW", 0x20006],
+    ["KX", 0x20019],
+  ])("reads the right %s as %i", (right, mask) => {
+    expect(firstEntry(`(A;;${right};;;WD)`).mask).toBe(mask);
+  });
+
+  it.each([
+    ["OI", 0x1],
+    ["CI", 0x2],
+    ["NP", 0x4],
+    ["IO", 0x8],
+    ["ID", 0x10],
+  ])("reads the entry flag %s as %i", (flag, value) => {
+    expect(firstEntry(`(A;${flag};FA;;;WD)`).flags).toBe(value);
+  });
+
+  it.each([
+    ["WD", "S-1-1-0"],
+    ["CO", "S-1-3-0"],
+    ["CG", "S-1-3-1"],
+    ["OW", "S-1-3-4"],
+    ["NU", "S-1-5-2"],
+    ["IU", "S-1-5-4"],
+    ["SU", "S-1-5-6"],
+    ["AN", "S-1-5-7"],
+    ["ED", "S-1-5-9"],
+    ["PS", "S-1-5-10"],
+    ["AU", "S-1-5-11"],
+    ["RC", "S-1-5-12"],
+    ["SY", "S-1-5-18"],
+    ["LS", "S-1-5-19"],
+    ["NS", "S-1-5-20"],
+    ["BA", "S-1-5-32-544"],
+    ["BU", "S-1-5-32-545"],
+    ["BG", "S-1-5-32-546"],
+    ["PU", "S-1-5-32-547"],
+    ["AC", "S-1-15-2-1"],
+    ["DA", "S-1-0-0"],
+  ])("reads the account %s as %s", (name, sid) => {
+    expect(firstEntry(`(A;;FA;;;${name})`).sid).toBe(sid);
+  });
+
   it("never throws, and no foreign write in any place or notation passes", async () => {
     const foreign = ["WD", "AU", "BU", "DA", "LA", "S-1-5-21-1-2-3-1002", "S-1-15-2-1"];
-    const writes = ["FA", "FW", "GA", "GW", "SD", "WD", "WO", "DC", "0x2", "0x10000", "FRSD"];
+    const writes = [
+      "KA",
+      "KW",
+      "FA",
+      "FW",
+      "GA",
+      "GW",
+      "SD",
+      "WD",
+      "WO",
+      "DC",
+      "0x2",
+      "0x10000",
+      "FRSD",
+    ];
     const trusted = [`(A;;FA;;;${USER})`, "(A;ID;FA;;;SY)", "(A;OICI;FA;;;BA)", "(A;;FR;;;WD)"];
     await checkProperty({
       name: "a foreign write in SDDL is refused",
       generate: (random: Random) => {
         const aces = Array.from({ length: random.integer(0, 6) }, () => random.pick(trusted));
-        const flags = random.pick(["", "ID", "OICI", "CI"]);
+        const flags = random.pick(["", "ID", "OICI", "CI", "NP", "OICINP"]);
         const bad = `(A;${flags};${random.pick(writes)};;;${random.pick(foreign)})`;
         aces.splice(random.integer(0, aces.length), 0, bad);
         return `O:${USER}D:${random.pick(["", "P", "AI", "PAI"])}${aces.join("")}`;

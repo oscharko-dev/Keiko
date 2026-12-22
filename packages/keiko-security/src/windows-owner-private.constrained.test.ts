@@ -1,7 +1,11 @@
 import { win32 as win32Path } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SecurityLogEvent } from "./log-port.js";
-import type { WindowsPathIdentity, WindowsPathReader } from "./windows-owner-private-by-path.js";
+import type {
+  WindowsHeldObject,
+  WindowsPathIdentity,
+  WindowsPathReader,
+} from "./windows-owner-private-by-path.js";
 import {
   inspectWindowsOwnerPrivateFiles,
   windowsOwnerPrivateDirectoryVerdict,
@@ -101,8 +105,12 @@ function answer(lines: readonly string[]): ReturnType<WindowsProgramRunner> {
 
 type Identify = WindowsPathReader["identity"];
 
-function identity(ino: bigint, dev = 7n, nlink = 1n): WindowsPathIdentity {
-  return { dev, ino, nlink };
+function identity(ino: bigint, dev = 7n, nlink = 1n, link = false): WindowsPathIdentity {
+  return { dev, ino, nlink, link };
+}
+
+function held(ino = 42n, dev = 7n): WindowsHeldObject {
+  return { identity: { dev, ino }, release: () => undefined };
 }
 
 function inspect(
@@ -113,7 +121,12 @@ function inspect(
 ): WindowsOwnerPrivateInspection {
   return inspectWindowsOwnerPrivateFiles(paths, {
     runner,
-    pathReader: { identity: () => identity(42n), resolveFolder: (path) => path, ...reader },
+    pathReader: {
+      identity: () => identity(42n),
+      resolveFolder: (path) => path,
+      hold: () => held(),
+      ...reader,
+    },
     resolvePowerShell: () => POWERSHELL,
     resolveSystemBinary: () => WHOAMI,
     securityLogSink: { write: (event): void => void events.push(event) },
@@ -126,6 +139,21 @@ function verdictOf(
   opened = { dev: 7n, ino: 42n },
 ): string {
   const { principal, files } = inspect(host(state).runner, [FILE], { identity: identify });
+  const verdict = windowsOwnerPrivateVerdict(
+    files[0] ?? { kind: "unavailable" },
+    principal,
+    opened,
+  );
+  return verdict.kind === "refused" ? verdict.reason : verdict.kind;
+}
+
+/** The verdict when the path names `after` once the program has answered. */
+function meanwhile(after: WindowsPathIdentity | undefined): string {
+  const guarded = host(machine());
+  const { principal, files } = inspect(guarded.runner, [FILE], {
+    identity: () => (guarded.asked.length === 0 ? identity(42n) : after),
+  });
+  const opened = { dev: 7n, ino: 42n };
   const verdict = windowsOwnerPrivateVerdict(
     files[0] ?? { kind: "unavailable" },
     principal,
@@ -162,6 +190,8 @@ describe("the owner-private question without .NET methods", () => {
       "Get-Item -LiteralPath $p -Force",
     ]);
     expect(program).toContain("($before -bor $after)");
+    // One object that cannot be read must not cost the answer about the others.
+    expect(program).toContain('} catch { "E|$index" }');
     expect(program).toContain("-replace '[^ -~]', '?'");
   });
 
@@ -191,8 +221,9 @@ describe("the owner-private question without .NET methods", () => {
     expect(verdictOf(machine({ [FILE]: writable }))).toBe("foreign-write");
     const link = { sddl: PRIVATE, attributes: REPARSE_POINT };
     expect(verdictOf(machine({ [FILE]: link }))).toBe("not-regular-file");
-    const unread = { sddl: "O:XYZ", attributes: ARCHIVE };
-    expect(verdictOf(machine({ [FILE]: unread }))).toBe("unavailable");
+    const damaged = { sddl: "O:XYZ", attributes: ARCHIVE };
+    expect(verdictOf(machine({ [FILE]: damaged }))).toBe("malformed-descriptor");
+    expect(verdictOf(machine({ [FILE]: undefined }))).toBe("unavailable");
   });
 
   it("refuses a file that is not the one Keiko opened", () => {
@@ -201,26 +232,23 @@ describe("the owner-private question without .NET methods", () => {
   });
 
   it("refuses a file saved anew, moved to another volume or removed while it was inspected", () => {
-    // The object is looked up as asked and at its resolved path before the program, and once after it.
-    const thirdRead = (last: WindowsPathIdentity | undefined): Identify => {
-      let reads = 0;
-      return () => {
-        reads += 1;
-        return reads < 3 ? identity(42n) : last;
-      };
-    };
-    expect(verdictOf(machine(), thirdRead(identity(42n)))).toBe("owner-private");
-    expect(verdictOf(machine(), thirdRead(identity(41n)))).toBe("unavailable");
-    expect(verdictOf(machine(), thirdRead(identity(42n, 8n)))).toBe("unavailable");
-    expect(verdictOf(machine(), thirdRead(undefined))).toBe("unavailable");
+    expect(meanwhile(identity(42n))).toBe("owner-private");
+    expect(meanwhile(identity(41n))).toBe("replaced");
+    expect(meanwhile(identity(42n, 8n))).toBe("replaced");
+    expect(meanwhile(undefined)).toBe("replaced");
   });
 
   it("counts a second name of the file that existed at either moment", () => {
-    const names = [2n, 2n, 1n];
-    const { files } = inspect(host(machine()).runner, [FILE], {
-      identity: () => identity(42n, 7n, names.shift()),
-    });
-    expect(files[0]).toMatchObject({ kind: "facts", links: 2 });
+    for (const [before, after] of [
+      [2n, 1n],
+      [1n, 2n],
+    ] as const) {
+      const guarded = host(machine());
+      const { files } = inspect(guarded.runner, [FILE], {
+        identity: () => identity(42n, 7n, guarded.asked.length === 0 ? before : after),
+      });
+      expect(files[0]).toMatchObject({ kind: "facts", links: 2 });
+    }
   });
 
   it("refuses a file of Administrators: nothing says that this process is elevated", () => {
@@ -247,7 +275,7 @@ describe("the owner-private question without .NET methods", () => {
     }
     const share = host(machine());
     expect(inspect(share.runner, ["N:\\mcp.json"], { resolveFolder }).files).toEqual([
-      { kind: "unavailable" },
+      { kind: "unavailable", cause: "path-unsupported" },
     ]);
     expect(share.asked).toEqual([[]]);
   });
@@ -260,8 +288,16 @@ describe("the owner-private question without .NET methods", () => {
     String.raw`C:\Tools\mcp.json:stream`,
   ])("does not inspect %j, which Node and Windows read differently", (path) => {
     const { runner, asked } = host(machine());
-    expect(inspect(runner, [path]).files).toEqual([{ kind: "unavailable" }]);
+    const events: SecurityLogEvent[] = [];
+    expect(inspect(runner, [path], {}, events).files).toEqual([
+      { kind: "unavailable", cause: "path-unsupported" },
+    ]);
     expect(asked).toEqual([[]]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      errorKind: "unavailable",
+      extra: { failureKind: "path-unsupported", phase: "inspect" },
+    });
   });
 
   it("reads a path with forward slashes and detours as Windows does", () => {
@@ -278,8 +314,8 @@ describe("the owner-private question without .NET methods", () => {
     };
     const paths = [FILE, CHAIN[3]];
     expect(inspect(host(machine()).runner, paths, { identity: denied }, events).files).toEqual([
-      { kind: "unavailable" },
-      { kind: "unavailable" },
+      { kind: "unavailable", cause: "path-unreadable" },
+      { kind: "unavailable", cause: "path-unreadable" },
     ]);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
@@ -287,9 +323,11 @@ describe("the owner-private question without .NET methods", () => {
       level: "warn",
       extra: { failureKind: "EPERM", phase: "inspect" },
     });
-    expect(inspect(host(machine()).runner, [FILE], { resolveFolder: denied }).files).toEqual([
-      { kind: "unavailable" },
-    ]);
+    for (const reader of [{ resolveFolder: denied }, { hold: denied }]) {
+      expect(inspect(host(machine()).runner, [FILE], reader).files).toEqual([
+        { kind: "unavailable", cause: "path-unreadable" },
+      ]);
+    }
   });
 
   it("keeps the facts of a file below an open folder apart: they accept nothing", () => {
@@ -305,14 +343,14 @@ describe("the owner-private question without .NET methods", () => {
       command === WHOAMI
         ? { status: 0, stdout: "Everyone\r\n", stderr: "" }
         : runner(command, args, options);
-    expect(() => inspect(unnamed)).toThrow("windows-owner-private-protect-failed");
+    expect(() => inspect(unnamed)).toThrow(expect.objectContaining({ code: "account-unknown" }));
   });
 
   it("answers for a directory and for a file on another drive separately", () => {
     const other = String.raw`D:\share\a.json`;
     const { principal, files } = inspect(host(machine()).runner, [CHAIN[3], other]);
     const [folder, missing] = files;
-    expect(missing).toEqual({ kind: "unavailable" });
+    expect(missing).toEqual({ kind: "unavailable", cause: "permissions-unreadable" });
     expect(
       windowsOwnerPrivateDirectoryVerdict(
         folder ?? { kind: "unavailable" },
@@ -340,7 +378,10 @@ describe("the owner-private question without .NET methods", () => {
     });
     expect(JSON.stringify(events)).not.toMatch(/Müller|mcp/u);
     expect(seen(machine(), [FILE])).toEqual([]);
-    expect(seen(machine({ [FILE]: undefined }), [FILE])).toEqual([]);
+    const unread = seen(machine({ [FILE]: undefined }), [FILE, FILE]);
+    expect(unread.map(({ extra }) => extra)).toMatchObject([
+      { failureKind: "permissions-unreadable", phase: "inspect" },
+    ]);
   });
 
   it.each([
@@ -359,5 +400,127 @@ describe("the owner-private question without .NET methods", () => {
       return isAnswer ? answer(lines) : result;
     };
     expect(() => inspect(runner)).toThrow("windows-owner-private-output-invalid");
+  });
+});
+
+// Permissions are read by path, so they prove something only while the path cannot be redirected.
+describe("what keeps a path on its object while its permissions are read", () => {
+  const FOLDER = CHAIN[3];
+  const link = (path: string, at: string): WindowsPathIdentity =>
+    identity(42n, 7n, 1n, path === at);
+
+  it("keeps an object of every inspected folder open until the answer is judged", () => {
+    const { runner } = host(machine());
+    const open: string[] = [];
+    const steps: string[] = [];
+    const paths = [FILE, String.raw`C:\Users\Müller\.keiko\other.json`, FOLDER];
+    inspect(
+      (command, args, options) => {
+        steps.push(`${command === WHOAMI ? "account" : "program"} ${String(open.length)}`);
+        return runner(command, args, options);
+      },
+      paths,
+      {
+        hold: (path): WindowsHeldObject => {
+          open.push(path);
+          return { ...held(), release: () => void open.splice(open.indexOf(path), 1) };
+        },
+      },
+    );
+    // The first question finds out about the script rules; nothing is open yet.
+    expect(steps).toEqual(["program 0", "program 2", "account 2"]);
+    expect(open).toEqual([]);
+  });
+
+  it("closes everything when the program fails", () => {
+    let open = 0;
+    const { runner } = host(machine());
+    const failing: WindowsProgramRunner = (command, args, options) =>
+      open === 0
+        ? runner(command, args, options)
+        : { status: 1, stdout: "", stderr: "", error: new Error("ended") };
+    const hold = (): WindowsHeldObject => {
+      open += 1;
+      return { ...held(), release: () => void (open -= 1) };
+    };
+    expect(() => inspect(failing, [FILE], { hold })).toThrow();
+    expect(open).toBe(0);
+  });
+
+  it("does not accept an object somebody else may exchange: its folder takes new entries", () => {
+    // Others may add a subfolder to the drive, so they could put a link in the place of a folder there.
+    const top = String.raw`C:\keiko`;
+    const state = machine({ [top]: { sddl: PRIVATE, attributes: DIRECTORY } });
+    const { files } = inspect(host(state).runner, [top]);
+    expect(files[0]?.kind).toBe("untrusted-folder");
+    // What is below that folder has a folder of its own, and the way to it is held.
+    const inner = String.raw`C:\keiko\state.json`;
+    const below = { ...state, [inner]: { sddl: PRIVATE, attributes: ARCHIVE } };
+    expect(inspect(host(below).runner, [inner]).files[0]?.kind).toBe("facts");
+  });
+
+  it("refuses an object that was opened as another one", () => {
+    expect(inspect(host(machine()).runner, [FILE], { hold: () => held(43n) }).files).toEqual([
+      { kind: "replaced" },
+    ]);
+  });
+
+  it("notices a link that is there for the identity and gone for the walk", () => {
+    // The object opened is the one behind the link, and the program sees the real, private folders.
+    let walks = 0;
+    const identify: Identify = (path) => {
+      if (path === FILE) return identity(42n);
+      if (path === FOLDER) walks += 1;
+      return link(path, walks === 3 ? FOLDER : "");
+    };
+    const { files } = inspect(host(machine()).runner, [FILE], { identity: identify });
+    expect(files[0]?.kind).toBe("untrusted-folder");
+  });
+
+  it("judges a neighbour although one file was replaced or cannot be opened", () => {
+    const other = String.raw`C:\Users\Müller\.keiko\other.json`;
+    const state = machine({ [other]: { sddl: PRIVATE, attributes: ARCHIVE } });
+    const denied = (): never => {
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    };
+    for (const first of [denied, (): WindowsHeldObject => held(43n)]) {
+      const { files } = inspect(host(state).runner, [FILE, other], {
+        hold: (path) => (path === FILE ? first() : held()),
+      });
+      expect(files.map(({ kind }) => kind)).toEqual(["facts", "facts"]);
+    }
+  });
+
+  it("never opens a link, and refuses one the program did not see", () => {
+    const opened: string[] = [];
+    const { principal, files } = inspect(host(machine()).runner, [FILE], {
+      identity: (path) => link(path, FILE),
+      hold: (path): WindowsHeldObject => {
+        opened.push(path);
+        return held();
+      },
+    });
+    expect(opened).toEqual([]);
+    const verdict = windowsOwnerPrivateVerdict(files[0] ?? { kind: "unavailable" }, principal, {
+      dev: 7n,
+      ino: 42n,
+    });
+    expect(verdict).toEqual({ kind: "refused", reason: "not-regular-file" });
+  });
+
+  it("says that a built-in account could be the user, and judges nothing", () => {
+    const events: SecurityLogEvent[] = [];
+    const administrator = "S-1-5-21-1-2-3-500";
+    const own = { sddl: "O:LAD:PAI(A;;FA;;;LA)", attributes: ARCHIVE };
+    const { runner } = host(machine({ [FILE]: own }));
+    const asAdministrator: WindowsProgramRunner = (command, args, options) =>
+      command === WHOAMI
+        ? { status: 0, stdout: `"pc\\administrator","${administrator}"\r\n`, stderr: "" }
+        : runner(command, args, options);
+    const { files } = inspect(asAdministrator, [FILE], {}, events);
+    expect(files).toEqual([{ kind: "unavailable", cause: "account-ambiguous" }]);
+    expect(events.map(({ extra }) => extra)).toMatchObject([
+      { failureKind: "account-ambiguous", phase: "inspect" },
+    ]);
   });
 });
