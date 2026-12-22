@@ -4,6 +4,7 @@
 
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { sandboxMemberLaunch } from "./darwin-sandbox-membership.js";
+import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import { copyNetworkGatewayPolicy } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { linuxGatewayLauncherPath } from "./runtime.js";
 import {
@@ -248,12 +249,14 @@ export function executionRootSeatbeltEnvironment(
     OPENSSL_OPTION.test(env.NODE_OPTIONS ?? "");
   const result = explicit ? { ...env } : { ...env, OPENSSL_CONF: "/dev/null" };
   const git = executionGitPath(executionGit);
-  if (git === undefined || !env.PATH) return result;
+  // Seatbelt runs on macOS alone, whichever host builds the plan.
+  const path = environmentVariableValue(env, "PATH", "darwin");
+  if (git === undefined || !path) return result;
   // The /usr/bin/git shim needs developer selection outside the step. The attested
   // executable can read the local index directly, without personal or system configuration.
   return {
     ...result,
-    PATH: `${dirname(git)}:${env.PATH}`,
+    PATH: `${dirname(git)}:${path}`,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",

@@ -69,8 +69,7 @@ function simulateInspection(verdict: Failure): void {
   if (verdict === "unclassified") throw new Error("private-custody-details");
   const path = "C:\\workbench";
   const common = {
-    resolvePowerShell: (): string =>
-      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    resolvePowerShell: (): string => "C:\\inspection-host\\powershell.exe",
     securityLogSink: nullSecurityLogSink(),
   };
   let starts = 0;
