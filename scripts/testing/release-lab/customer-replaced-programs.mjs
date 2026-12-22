@@ -1,9 +1,14 @@
 // A machine whose protection starts its own message program in place of one of ours, or refuses the
 // start. Measured per phase: how long a person waits, and how often each of our programs was tried,
 // because every try can put one more window in front of that person.
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import process from "node:process";
+import { fileURLToPath, URL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { CUSTOMER_SHAPE_MODEL } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
@@ -329,11 +334,28 @@ export async function qualifyReplacedPrograms(context) {
   const watched = watchProcesses(noteRuntimes, () =>
     process.stdout.write("the process table was not readable any more\n"),
   );
+  const quarantine = ANSWER === "quarantined" ? startQuarantine() : undefined;
   try {
-    return await exerciseReplacedPrograms(context);
+    const verdict = await exerciseReplacedPrograms(context);
+    return refusedAsNamed(ANSWER, activityLogLines(context.stateDir)) ? verdict : "nothing-refused";
   } finally {
+    quarantine?.kill();
     watched.close();
   }
+}
+
+const ANSWER = process.env.KEIKO_CUSTOMER_ANSWER;
+
+function startQuarantine() {
+  const script = fileURLToPath(new URL("customer-quarantine.mjs", import.meta.url));
+  const args = [script, tmpdir(), process.env.KEIKO_CUSTOMER_ATTEMPTS];
+  return spawn(process.execPath, args, { stdio: "ignore", windowsHide: true });
+}
+
+/** Keiko may give its copies rights or places of their own; then such a machine refused nothing. */
+export function refusedAsNamed(answer, lines) {
+  if (answer !== "temp-denied" && answer !== "quarantined") return true;
+  return lines.some((line) => line.op === "runtime.process-guard.unavailable");
 }
 
 async function exerciseReplacedPrograms(context) {

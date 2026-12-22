@@ -49,6 +49,7 @@ on:
           - replaced-programs
           - replaced-programs-more
           - replaced-programs-refused
+          - replaced-programs-other
           - cold-starts
           - large-project
         default: all
@@ -618,8 +619,8 @@ jobs:
       fail-fast: false
       matrix:
         # The process supervisor alone, as the first profile, and everything else as the second; the
-        # third repeats only the machine that refuses the start.
-        answer: ${{ fromJSON(inputs.customer_profile == 'replaced-programs' && '["closed-with-0","closed-with-1","nothing"]' || inputs.customer_profile == 'replaced-programs-refused' && '["refused"]' || '["refused","ends-at-once","waits-30","waits-120","never-ends","shell-ends","shell-never-ends","runtime"]') }}
+        # third repeats only the machine that refuses the start, and the fourth refuses in other ways.
+        answer: ${{ fromJSON(inputs.customer_profile == 'replaced-programs' && '["closed-with-0","closed-with-1","nothing"]' || inputs.customer_profile == 'replaced-programs-refused' && '["refused"]' || inputs.customer_profile == 'replaced-programs-other' && '["libraries-refused","temp-denied","quarantined"]' || '["refused","ends-at-once","waits-30","waits-120","never-ends","shell-ends","shell-never-ends","runtime"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -88,6 +88,18 @@ try {
             Start-Sleep -Seconds 2
         }
         if (!$answer) { throw 'AppLocker still refuses the program its policy allows' }
+    } elseif ($Case -eq 'libraries') {
+        # A library that Windows loads but Node.js cannot use answers otherwise than a refused one.
+        $ask = 'try { process.dlopen({ exports: {} }, process.argv[1]) } catch (error) { console.log(error.message) }'
+        $log = Join-Path $output 'libraries.log'
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            $answer = "$(& $config.Node -e $ask (Join-Path $LabRoot 'canary.dll'))"
+            if ($answer -match 'group policy') { break }
+            Start-Sleep -Seconds 2
+        }
+        # The sentence of Windows without the folder in front of it.
+        "library: $($answer -replace '^.*\\', '')" | Set-Content -LiteralPath $log
+        if ($answer -notmatch 'group policy') { throw 'AppLocker did not refuse the unsigned library' }
     } elseif ($Case -eq 'canary') {
         # The same system image runs in a policy-allowed location and is refused from the profile.
         & $config.Canary
@@ -145,6 +157,18 @@ try {
         $env:KEIKO_CUSTOMER_ATTEMPTS = Join-Path $output 'attempts.log'
         $env:KEIKO_CUSTOMER_PICTURES = Join-Path $output 'pictures'
         $env:KEIKO_CUSTOMER_SHELL = $config.Shell
+        $env:KEIKO_CUSTOMER_ANSWER = $config.Answer
+        if ($config.Answer -eq 'temp-denied') {
+            # Programs in the temporary folder may be written and read, but not started.
+            & icacls.exe $env:TEMP /deny "*$($config.UserSid):(OI)(IO)(X)" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not deny programs in the temporary folder' }
+            $copy = Join-Path $env:TEMP 'keiko-customer-lab-denial.exe'
+            Copy-Item -LiteralPath $config.Canary -Destination $copy
+            $started = $false
+            try { & $copy | Out-Null; $started = $true } catch { Write-Output 'A program in the temporary folder was refused' }
+            Remove-Item $copy -Force
+            if ($started) { throw 'A program in the temporary folder could start' }
+        }
         $env:CI = 'true'
         # Trust the administrator-provisioned fixture checkout for this child only.
         $env:GIT_CONFIG_COUNT = '1'

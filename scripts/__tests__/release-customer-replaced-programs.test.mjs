@@ -6,6 +6,7 @@ import {
   countByProgram,
   openConsentDefect,
   refusedApprovalDefect,
+  refusedAsNamed,
   replacedVerdict,
   runtimeChains,
 } from "../testing/release-lab/customer-replaced-programs.mjs";
@@ -36,6 +37,16 @@ describe("programs that protection software replaces", () => {
       "node.exe > keiko-runtime-supervisor.exe > opencode.exe",
       "node.exe > opencode.exe",
     ]);
+  });
+
+  it("does not judge a machine that refused nothing", () => {
+    const noticed = [{ op: "runtime.process-guard.unavailable" }];
+    for (const answer of ["temp-denied", "quarantined"]) {
+      expect(refusedAsNamed(answer, noticed)).toBe(true);
+      expect(refusedAsNamed(answer, [{ op: "other" }])).toBe(false);
+    }
+    expect(refusedAsNamed("nothing", [])).toBe(true);
+    expect(refusedAsNamed(undefined, [])).toBe(true);
   });
 
   it("names the first thing a person could not do", () => {
@@ -118,13 +129,13 @@ describe("programs that protection software replaces", () => {
     expect(searchDefect(searchPlan())).toBe("search-not-measured");
   });
 
-  it("measures every answer the job script knows, each in one profile", () => {
+  it("measures every answer the job script knows, and no other", () => {
     const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
     const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
     const [line] = /^ {8}answer: .*$/mu.exec(workflow);
     const measured = [...line.matchAll(/'(\[[^']+\])'/gu)].flatMap(([, list]) => JSON.parse(list));
     const [, known] = /\[ValidateSet\(([^)]*)\)\]\[string\]\$Replaced/u.exec(script);
-    expect(measured.toSorted()).toEqual(
+    expect([...new Set(measured)].toSorted()).toEqual(
       [...known.matchAll(/'([^']+)'/gu)].map(([, name]) => name).toSorted(),
     );
   });

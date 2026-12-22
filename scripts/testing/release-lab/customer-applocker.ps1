@@ -21,7 +21,7 @@ param(
     # 'closed-*' replaces only the process supervisor and ends as if a person closed a message after a
     # few seconds; the others replace all three unsigned programs. 'shell-*' replaces Windows PowerShell as well, 'runtime' only the signed coding runtime itself.
     # 'refused' leaves the refusal to AppLocker, 'nothing' is the same machine without protection.
-    [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'refused', 'nothing')][string]$Replaced,
+    [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
     # JAVA_HOME names a copy below Program Files, as a software distribution installs it.
     [switch]$ManagedJava,
     # A measurement without Keiko's server: how long its two native programs need to answer, where the
@@ -49,6 +49,8 @@ $replacedImages = if ($Replaced -eq 'runtime') { @('opencode.exe') }
     elseif ($Replaced -like 'closed-*') { @('keiko-runtime-supervisor.exe') }
     else { @('keiko-runtime-supervisor.exe', 'keiko-secure-workspace-read.exe', 'rg.exe') }
 if ($Replaced -like 'shell-*') { $replacedImages += 'powershell.exe' }
+# Windows, or another program, refuses these; the others get a stand-in.
+$refusing = 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
@@ -201,7 +203,7 @@ function Get-RuntimeHashRules([string]$Account, [switch]$AllPrograms) {
     } finally { Pop-Location }
 }
 
-function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [switch]$WithScripts, [switch]$WithoutPowerShell) {
+function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [switch]$WithScripts, [switch]$WithoutPowerShell, [switch]$WithLibraries) {
     # The runner can provision the fixture. The test account never receives a user-path allow rule.
     $allow = @(
         @('Trusted Windows path', 'S-1-1-0', '%WINDIR%\*'),
@@ -219,6 +221,11 @@ function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [s
         $exe += $template -f [guid]::NewGuid(), 'Windows PowerShell', $Sid, 'Deny', '%SYSTEM32%\WindowsPowerShell\*'
     }
     $collections = $collection -f 'Exe', ($exe + $HelperRule)
+    if ($WithLibraries) {
+        # What programs load is held to the same rules as what the account starts.
+        $temp = $template -f [guid]::NewGuid(), 'Windows Temp', $Sid, 'Deny', '%WINDIR%\Temp\*'
+        $collections += $collection -f 'Dll', (((& $paths) + $temp + ($signed -f [guid]::NewGuid(), $Sid)) -join '')
+    }
     if ($WithScripts) {
         # Every script the account writes is refused; the lab's own one is under Program Files.
         $temp = $template -f [guid]::NewGuid(), 'Windows Temp', $Sid, 'Deny', '%WINDIR%\Temp\*'
@@ -384,7 +391,7 @@ function Install-LabPrerequisites([string]$Sid) {
         ContainerClient = (Join-Path $nodeRoot 'container-client')
         WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
         PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject) { Add-PlainDrive } else { '' })
-        Shell = $labShell; ColdStart = $ColdStart; LargeProject = $LargeProject
+        Shell = $labShell; Answer = $Replaced; ColdStart = $ColdStart; LargeProject = $LargeProject
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
@@ -406,11 +413,11 @@ try {
         Invoke-CustomerCase 'large-project' $sid '' $password
         return
     }
-    if ($Replaced -eq 'nothing') {
+    if ($Replaced -in 'nothing', 'temp-denied', 'quarantined') {
         Invoke-CustomerCase $(if ($Archive) { 'staged' } else { 'negative' }) $sid '' $password
         return
     }
-    if ($Replaced -and $Replaced -ne 'refused') {
+    if ($Replaced -and $Replaced -notin $refusing) {
         Set-ReplacedPrograms
         try {
             Invoke-CustomerCase $(if ($Archive) { 'staged' } else { 'negative' }) $sid '' $password
@@ -441,9 +448,14 @@ try {
         throw 'Application Identity service is disabled on this hosted image'
     }
     $policyApplied = $true
-    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup -or $ColdStart) { $allowedPrograms }))
+    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup -or $ColdStart) { $allowedPrograms }) -WithLibraries:($Replaced -eq 'libraries-refused'))
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
+    if ($Replaced -eq 'libraries-refused') {
+        # Unsigned and outside of what the rules trust, as the native modules of an npm package are.
+        Add-Type -OutputAssembly (Join-Path $labRoot 'canary.dll') -OutputType Library -TypeDefinition 'public class KeikoLabCanary { }'
+        Invoke-CustomerCase 'libraries' $sid '' $password
+    }
     if ($ColdStart) {
         Enable-FileScanner
         # The refused canary proves the policy. To ask with an allowed program would be its first start.
@@ -549,7 +561,7 @@ try {
         $pictures = Join-Path $labRoot 'results\pictures'
         if (Test-Path $pictures) { Copy-Item $pictures -Destination (Join-Path $env:RUNNER_TEMP 'pictures') -Recurse -ErrorAction Continue }
         if ($Helper -eq 'intercepted') { Remove-Item -LiteralPath $interception -Force -ErrorAction SilentlyContinue }
-        if ($Replaced -and $Replaced -notin 'refused', 'nothing') {
+        if ($Replaced -and $Replaced -notin $refusing) {
             foreach ($image in $replacedImages) { Remove-Item -LiteralPath "$imageOptions\$image" -Force -ErrorAction SilentlyContinue }
         }
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
