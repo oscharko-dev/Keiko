@@ -114,6 +114,7 @@ try {
         $env:PATH = (Split-Path $config.Node) + ';' + $config.GitDirectory + ';' +
             (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
         if ($Case -like '*-container-stopped') { $env:PATH += ';' + $config.ContainerClient }
+        if ($Case -like '*-programs-allowed') { $env:PATH += ';' + $config.MavenBin }
         $client = Get-Command docker.exe -ErrorAction SilentlyContinue
         if ([bool]$client -ne ($Case -like '*-container-stopped')) {
             throw 'The Docker client does not match the case'

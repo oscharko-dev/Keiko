@@ -240,6 +240,10 @@ function Install-LabPrerequisites([string]$Sid) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not seal the lab checkout and staged archive directory' }
     Copy-Item (Split-Path $node) $nodeRoot -Recurse
     Move-ContainerClient
+    # Below Program Files, where a sandboxed program may read it. JAVA_HOME stays where the image has it.
+    # Only a printed answer needs it, so an image without Maven costs that answer and nothing else.
+    $maven = Get-Command mvn.cmd -ErrorAction SilentlyContinue
+    if ($maven) { Copy-Item (Split-Path (Split-Path $maven.Source)) (Join-Path $nodeRoot 'maven') -Recurse }
     $canary = Join-Path $nodeRoot 'keiko-customer-lab-denial.exe'
     Add-Type -TypeDefinition 'public static class ReleaseLabCanary { public static int Main() { return 0; } }' -OutputAssembly $canary -OutputType ConsoleApplication -Language CSharp
     if ((Get-AuthenticodeSignature -FilePath $canary).Status -ne 'NotSigned') {
@@ -262,7 +266,7 @@ function Install-LabPrerequisites([string]$Sid) {
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
-        WithoutToolHomes = [bool]$WithoutToolHomes
+        WithoutToolHomes = [bool]$WithoutToolHomes; MavenBin = (Join-Path $nodeRoot 'maven\bin')
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }

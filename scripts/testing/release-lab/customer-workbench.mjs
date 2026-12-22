@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   activityLogLines,
@@ -17,8 +17,15 @@ import {
   selectLabCheckout,
   stopUnfinishedRun,
 } from "../coding-workbench-lab/lab-common.mjs";
+import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import { requestRunStart, watchRunWithCleanup } from "../coding-workbench-lab/wb-run.mjs";
-import { CODING_TASK, codingTaskPlan, codingTaskVerdict } from "./customer-coding-task.mjs";
+import {
+  addMavenProject,
+  CODING_TASK,
+  codingTaskPlan,
+  codingTaskVerdict,
+  singleCheckPlan,
+} from "./customer-coding-task.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
@@ -250,6 +257,7 @@ function assertGuardedRun(context, runId) {
 async function qualifyWindowsBoundary(context, session, first) {
   const task =
     first?.state === "succeeded" ? await completeCodingTask(context, session) : undefined;
+  if (context.condition === "programs-allowed") await reportMavenCheck(context, session);
   context.stop();
   const boundary = windowsBoundaryVerdict(context, first);
   if (task === undefined) return boundary;
@@ -258,19 +266,42 @@ async function qualifyWindowsBoundary(context, session, first) {
   return task.verdict === "task-completed" ? boundary : task.verdict;
 }
 
+/**
+ * What a guarded step says when its project needs a toolchain folder the account cannot share with
+ * the sandbox. Printed for a person to read; it decides no case, so no error here ends one.
+ */
+async function reportMavenCheck(context, session) {
+  try {
+    const repository = join(dirname(context.repository), "maven-project");
+    createRepository(repository, "https://code.example.invalid/team/maven.git");
+    addMavenProject(repository);
+    await selectRepository(session, repository);
+    await trustProject(session, realpathSync(repository));
+    const plan = singleCheckPlan();
+    context.twin.planToolSequence(plan);
+    const started = admitted(await startWorkbench(session, repository, "Run the tests."));
+    const finished = await watchRun(onlyExpectedApprovals(session, plan), started.runId, "all");
+    process.stdout.write(`maven check: answered ${plan.answered}, run ${finished?.state}\n`);
+  } catch (error) {
+    process.stdout.write(`maven check: not measured, ${error.name} ${error.code ?? ""}\n`);
+  }
+}
+
 /** Windows without a sandbox must offer Keiko's governed tools only. No step at all offered none. */
 function assertOfferedTools({ results, tools }, expected) {
   if (results.length > 0 && tools !== expected) throw new Error(`the run offered ${tools} tools`);
 }
 
-async function completeCodingTask(context, session) {
-  const root = realpathSync(context.repository);
-  const trust = await session.request("POST", "/api/editor/verification/trust", {
-    projectId: root,
-  });
+async function trustProject(session, projectId) {
+  const trust = await session.request("POST", "/api/editor/verification/trust", { projectId });
   if (trust.status >= 300) {
     throw new Error(`the package-script decision was refused (HTTP ${trust.status})`);
   }
+}
+
+async function completeCodingTask(context, session) {
+  const root = realpathSync(context.repository);
+  await trustProject(session, root);
   const expectedTools = context.profile === "macos-seatbelt" ? "native" : "governed";
   const plan = codingTaskPlan(root);
   context.twin.planToolSequence(plan);

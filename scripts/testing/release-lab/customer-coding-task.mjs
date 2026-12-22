@@ -32,6 +32,15 @@ const TEST_TEXT = [
   "",
 ].join("\n");
 
+function commit(root, files, message) {
+  const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  git("add", ...files);
+  git(
+    ...["-c", "user.name=Keiko Qualification", "-c", "user.email=qualify@example.invalid"],
+    ...["commit", "-m", message],
+  );
+}
+
 /** Adds the project of the task to an existing repository as one more commit. */
 export function addCodingProject(root) {
   mkdirSync(join(root, "src"), { recursive: true });
@@ -54,12 +63,24 @@ export function addCodingProject(root) {
       2,
     )}\n`,
   );
-  const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
-  git("add", "package.json", "src", "test", "notes");
-  git(
-    ...["-c", "user.name=Keiko Qualification", "-c", "user.email=qualify@example.invalid"],
-    ...["commit", "-m", "Add the synthetic sum"],
+  commit(root, ["package.json", "src", "test", "notes"], "Add the synthetic sum");
+}
+
+/** A project whose tests need Java and Maven, and nothing else. */
+export function addMavenProject(root) {
+  writeFileSync(
+    join(root, "pom.xml"),
+    [
+      '<project xmlns="http://maven.apache.org/POM/4.0.0">',
+      "  <modelVersion>4.0.0</modelVersion>",
+      "  <groupId>example.invalid</groupId>",
+      "  <artifactId>synthetic</artifactId>",
+      "  <version>1.0.0</version>",
+      "</project>",
+      "",
+    ].join("\n"),
   );
+  commit(root, ["pom.xml"], "Add the synthetic Maven project");
 }
 
 const read = () => ({
@@ -264,7 +285,7 @@ export function codingTaskPlan(root) {
     if (shell !== undefined) return true;
     plan.results.push(outcome);
     if (outcome.usable) return true;
-    reportRefusal(native ? content : result);
+    reportAnswer(native ? content : result);
     if (native || REFUSAL_VERDICTS[last.proves] !== "edits-refused") return false;
     steps = [CHECKS_ALONE];
     step = 0;
@@ -306,14 +327,14 @@ function usableResult(proves, result, reason) {
   return result?.status === "completed";
 }
 
-/** What the product told its model about a refused step; the project behind it is synthetic. */
-function reportRefusal(result) {
+/** What the product told its model about a step; the project behind it is synthetic. */
+function reportAnswer(result, label = "refused step") {
   const text = JSON.stringify(result) ?? "no answer";
   // The path hides what follows it in the same sentence, so the closed words are named on their own.
   const codes = text.match(/\b(?:E[A-Z]{3,15}|[\w-]+\.(?:exe|cmd)|errno:? -?\d+)\b/gu) ?? [];
-  process.stderr.write(`refused step names: ${[...new Set(codes)].slice(0, 12).join(" ")}\n`);
+  process.stderr.write(`${label} names: ${[...new Set(codes)].slice(0, 12).join(" ")}\n`);
   process.stderr.write(
-    `refused step: ${text.replaceAll(/[A-Z]:[^"]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>").slice(0, 800)}\n`,
+    `${label}: ${text.replaceAll(/[A-Z]:[^"]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>").slice(0, 800)}\n`,
   );
 }
 
@@ -374,4 +395,20 @@ export function codingTaskVerdict(results, root) {
     throw new Error("the finished coding task left other content in the project");
   }
   return "task-completed";
+}
+
+/** Asks for the project's tests once and writes down what the product told its model about them. */
+export function singleCheckPlan() {
+  const plan = { answered: false, mayAsk: () => false, next: undefined };
+  let asked = false;
+  plan.next = (result) => {
+    if (!asked) {
+      asked = true;
+      return toolCall(runTests());
+    }
+    plan.answered = true;
+    reportAnswer(result, "maven check");
+    return undefined;
+  };
+  return plan;
 }
