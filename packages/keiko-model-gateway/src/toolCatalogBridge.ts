@@ -614,7 +614,7 @@ function recordAndReject(
   cause: unknown,
   details: CatalogRejectionDetails = {},
   repair?: GatewayToolCallRepair,
-  aliasCorrection?: string,
+  aliasCorrection?: AliasCorrection,
   unofferedName?: UnofferedNameClass,
 ): never {
   const reason = phase === "projection" ? "projection-mismatch" : "invalid-arguments";
@@ -625,9 +625,9 @@ function recordAndReject(
           reason,
           cause,
           retryableResponseRejection(phase, cause, repair) ||
-            (phase === "response" && aliasCorrection !== undefined),
+            (phase === "response" && aliasCorrection?.retriedByGateway === true),
           repair,
-          aliasCorrection,
+          aliasCorrection?.message,
           unofferedName,
         );
   log.write(
@@ -655,8 +655,19 @@ function schemaRepair(
   });
 }
 
-const ALIAS_CORRECTION_PREFIX =
-  "The previous call named a tool that is not offered, so nothing ran. Use an offered tool by its exact name or continue without that action. Offered tools: ";
+// Two consumers answer an unoffered name in different places (#4357, #4931). OpenCode has no round of
+// its own for it, so the gateway asks the model once more, with the whole fixed tool set. A chat turn
+// holds the next round itself and can open further tools with its selection tool, so the gateway only
+// words the correction: its own retry would run beside the turn's and end as "try again later".
+interface AliasCorrection {
+  readonly message: string;
+  readonly retriedByGateway: boolean;
+}
+const ALIAS_CORRECTION_PREFIXES = {
+  turn: "The previous call named a tool that is not offered, so nothing ran. Call one of the offered tools exactly as named; if the action you need is not offered, select it first. Examples of valid names: ",
+  gateway:
+    "The previous call named a tool that is not offered, so nothing ran. Use an offered tool by its exact name or continue without that action. Offered tools: ",
+} as const;
 const ALIAS_CORRECTION_BYTES_MAX = 8192;
 const ALIAS_CORRECTION_NAMES_MAX = 128;
 const CORRECTION_UTF8 = new TextEncoder();
@@ -667,7 +678,7 @@ function unofferedAliasCorrection(
   cause: unknown,
   now: () => number,
   log: ModelGatewayLogSink,
-): string | undefined {
+): AliasCorrection | undefined {
   if (
     normalizer === undefined ||
     call === undefined ||
@@ -679,16 +690,22 @@ function unofferedAliasCorrection(
   try {
     const tools = normalizer.tools(now());
     if (tools.some((tool) => tool.alias === call.name)) return undefined;
-    return offeredAliasExamples(tools);
+    const retriedByGateway = normalizer.binding.projection.profile.id === "opencode";
+    const prefix = ALIAS_CORRECTION_PREFIXES[retriedByGateway ? "gateway" : "turn"];
+    const message = offeredAliasExamples(prefix, tools);
+    return message === undefined ? undefined : { message, retriedByGateway };
   } catch (error_) {
     // A binding that expired between the rejected call and correction is still a hard refusal.
     return recordAndReject(log, "response", error_, rejectionDetails(normalizer, call, error_));
   }
 }
 
-function offeredAliasExamples(tools: readonly { readonly alias: string }[]): string | undefined {
+function offeredAliasExamples(
+  prefix: string,
+  tools: readonly { readonly alias: string }[],
+): string | undefined {
   const names: string[] = [];
-  let bytes = CORRECTION_UTF8.encode(ALIAS_CORRECTION_PREFIX).byteLength;
+  let bytes = CORRECTION_UTF8.encode(prefix).byteLength;
   for (const tool of tools) {
     const added = CORRECTION_UTF8.encode(tool.alias).byteLength + (names.length === 0 ? 0 : 2);
     if (names.length >= ALIAS_CORRECTION_NAMES_MAX || bytes + added > ALIAS_CORRECTION_BYTES_MAX)
@@ -696,7 +713,7 @@ function offeredAliasExamples(tools: readonly { readonly alias: string }[]): str
     names.push(tool.alias);
     bytes += added;
   }
-  return names.length === 0 ? undefined : ALIAS_CORRECTION_PREFIX + names.join(", ");
+  return names.length === 0 ? undefined : prefix + names.join(", ");
 }
 
 function rejectionDetails(

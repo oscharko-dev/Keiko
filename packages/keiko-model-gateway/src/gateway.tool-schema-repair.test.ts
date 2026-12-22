@@ -9,7 +9,10 @@ import {
   deriveContextProfileFromCapability,
 } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { describe, expect, it, vi } from "vitest";
-import { openCodeGatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
+import {
+  gatewayCatalogAdvertisement,
+  openCodeGatewayCatalogAdvertisement,
+} from "./__fixtures__/toolCatalog.js";
 import { schemaMismatchGuidance } from "./toolSchemaCorrection.js";
 import { Gateway, type GatewayCallRequest, type GatewaySpendReservation } from "./gateway.js";
 import {
@@ -648,6 +651,20 @@ describe("Gateway bounded tool-schema repair", () => {
     expect(fixed.toolCalls.every(({ name }) => name !== "bash")).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expectOfferedToolCorrection(fetchImpl.mock.calls[1]?.[1]);
+  });
+
+  // A chat turn corrects this itself in its next round; a second loop here would double the calls
+  // and end in "try again later" instead of the true refusal (#4357).
+  it("leaves an unoffered call of any other consumer to that consumer's own next round", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(providerResponse("call-unoffered", "not_an_offered_tool", {}));
+    const gateway = new Gateway(config(), { clock: clock(), random: (): number => 1, fetchImpl });
+
+    await expect(
+      gateway.chat({ ...request(), toolCatalog: gatewayCatalogAdvertisement(NOW) }),
+    ).rejects.toMatchObject({ code: "GATEWAY_MALFORMED_TOOL_CALL", retryable: false });
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   it("rejects an overflowing explicit output reservation before even the first provider call", async () => {
