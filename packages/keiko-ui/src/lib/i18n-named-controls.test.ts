@@ -172,6 +172,9 @@ describe("controls named inside user-visible sentences", () => {
 
 it("gives Coding History its own German name", () => {
   expect(DE_MESSAGES["window.type.codingHistory.title"]).toBe("Coding-Verlauf");
-  const german = Object.values(CATALOGS).flatMap((catalog) => Object.values(catalog.de));
+  const german = [
+    ...Object.values(CATALOGS).flatMap((catalog) => Object.values(catalog.de)),
+    ...Object.values(SETTINGS).map((entry) => entry.de),
+  ];
   expect(german.filter((text) => text.includes("Coding History"))).toEqual([]);
 });

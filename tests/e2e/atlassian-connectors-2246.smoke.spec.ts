@@ -427,10 +427,10 @@ test.describe("Atlassian connectors cross-cutting @smoke", () => {
     });
 
     test("opens the cited page of a PDF in Keiko", async ({ page }) => {
-      const workerTypes: (string | undefined)[] = [];
+      const workers: { address: string; type: string | undefined }[] = [];
       page.on("response", (response) => {
-        if (/\/pdf\.worker\.[^/]*mjs$/u.test(response.url())) {
-          workerTypes.push(response.headers()["content-type"]);
+        if (response.url().includes("/pdf.worker.")) {
+          workers.push({ address: response.url(), type: response.headers()["content-type"] });
         }
       });
       await askGrounded(page, async () => {
@@ -441,7 +441,9 @@ test.describe("Atlassian connectors cross-cutting @smoke", () => {
       const preview = page.getByRole("region", { name: new RegExp(PDF_DOCUMENT_LABEL, "u") });
       await expect(preview.locator("canvas").first()).toBeVisible();
       await expect(page.getByText("Preview failed")).toHaveCount(0);
-      expect(workerTypes[0]).toMatch(/^text\/javascript/u);
+      // The address a browser of Keiko 1.7.2 never kept an answer for (#4905).
+      expect(workers[0]?.address).toMatch(/\.mjs\?type=module$/u);
+      expect(workers[0]?.type).toMatch(/^text\/javascript/u);
     });
   });
 });
