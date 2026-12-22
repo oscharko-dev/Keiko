@@ -1837,7 +1837,7 @@ describe("GET /api/git/diff/structured", () => {
       deps(runner),
     );
     expect(runner.mock.calls.at(-1)?.[0]).toContain("--no-index");
-    expect(result.status).toBe(500);
+    expect(result.status).toBe("timedOut" in failure ? 504 : 500);
   });
 
   describe.each(["raw", "structured"])("the %s view after a failed diff", (view) => {
@@ -1861,7 +1861,7 @@ describe("GET /api/git/diff/structured", () => {
                 deps(runner),
               );
         expect(runner.mock.calls.at(-1)?.[0]).toContain("ls-files");
-        expect(result.status).toBe(500);
+        expect(result.status).toBe("timedOut" in failure ? 504 : 500);
       }
     });
 
@@ -1888,7 +1888,7 @@ describe("GET /api/git/diff/structured", () => {
               )
             : await handleGitDiff(ctx(`/api/git/diff?${path}&scope=worktree`), deps(runner));
         expect(runner.mock.calls.at(-1)?.[0].includes("--no-index")).toBe(!tracked);
-        expect.soft(result.status).toBe(500);
+        expect.soft(result.status).toBe("timedOut" in failure ? 504 : 500);
       }
     });
   });
