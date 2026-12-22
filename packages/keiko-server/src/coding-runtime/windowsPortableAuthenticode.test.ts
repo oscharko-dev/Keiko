@@ -156,6 +156,9 @@ describe("Windows portable Authenticode identity", (): void => {
 
     expect(script).toContain("$s.SignerCertificate -or $null");
     expect(script).not.toContain("$s.SignerCertificate-or");
+    expect(script).toContain("Write-Output $s.SignerCertificate.Thumbprint");
+    expect(script).toContain("Get-AuthenticodeSignature -LiteralPath $env:KEIKO_SIGNER_TARGET");
+    expect(script).not.toContain("::");
   });
 
   it("derives durable publisher identity from chain, code-signing, subscriber EKU, and timestamp checks", (): void => {

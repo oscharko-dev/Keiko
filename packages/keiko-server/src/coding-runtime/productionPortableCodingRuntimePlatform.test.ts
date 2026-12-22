@@ -104,9 +104,11 @@ describe("production portable runtime platform attestation", () => {
     );
     expect(runner.calls[0]?.args).toContain("-NoProfile");
     expect(runner.calls[0]?.args).toContain("-NonInteractive");
-    expect(runner.calls[0]?.args.at(-1)).toBe(realpathSync(join(resourceRoot, "Keiko.exe")));
+    expect(runner.calls[0]?.options.env.KEIKO_SIGNER_TARGET).toBe(
+      realpathSync(join(resourceRoot, "Keiko.exe")),
+    );
     expect(runner.calls[0]?.options).toMatchObject({ timeout: 10_000, windowsHide: true });
-    expect(runner.calls[1]?.args.at(-1)).toBe(
+    expect(runner.calls[1]?.options.env.KEIKO_SIGNER_TARGET).toBe(
       realpathSync(join(resourceRoot, "runtime", "native", "keiko-runtime-attestation.exe")),
     );
     expect(runner.calls[2]).toMatchObject({
@@ -130,8 +132,13 @@ describe("production portable runtime platform attestation", () => {
     expect(readWindowsAttestation(resourceRoot, runner.run, installRoot)).toEqual({
       result: "passed",
     });
-    expect(runner.calls[0]?.args.at(-1)).toBe(realpathSync(join(installRoot, "Keiko.exe")));
-    expect(runner.calls[1]?.args.at(-1)).toBe(
+    expect(runner.calls[0]?.args).toEqual(runner.calls[1]?.args);
+    expect(runner.calls[0]?.args.at(-1)).toContain("Write-Output $s.SignerCertificate.Thumbprint");
+    expect(runner.calls[2]?.options.env).not.toHaveProperty("KEIKO_SIGNER_TARGET");
+    expect(runner.calls[0]?.options.env.KEIKO_SIGNER_TARGET).toBe(
+      realpathSync(join(installRoot, "Keiko.exe")),
+    );
+    expect(runner.calls[1]?.options.env.KEIKO_SIGNER_TARGET).toBe(
       realpathSync(join(resourceRoot, "runtime", "native", "keiko-runtime-attestation.exe")),
     );
   });

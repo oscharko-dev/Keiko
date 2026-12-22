@@ -162,28 +162,20 @@ export function windowsSystemEnvironment(
   return resolveWindowsAuthenticodeSystem(options).env;
 }
 
-function authenticodeResult(
+function signerCommand(
   executable: string,
-  run: WindowsAuthenticodeCommandRunner,
   systemOptions: WindowsAuthenticodeSystemOptions,
-): WindowsAuthenticodeCommandResult {
+): Parameters<WindowsAuthenticodeCommandRunner> {
   const system = resolveWindowsAuthenticodeSystem(systemOptions);
-  return run(
+  return [
     system.command,
-    [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      windowsAuthenticodeIdentityScript(),
-      executable,
-    ],
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsAuthenticodeIdentityScript()],
     {
-      env: system.env,
+      env: { ...system.env, KEIKO_SIGNER_TARGET: executable },
       timeout: WINDOWS_SIGNATURE_TIMEOUT_MS,
       windowsHide: true,
     },
-  );
+  ];
 }
 
 function acceptedSignerIdentity(result: WindowsAuthenticodeCommandResult): string | undefined {
@@ -196,10 +188,10 @@ function acceptedSignerIdentity(result: WindowsAuthenticodeCommandResult): strin
 
 export function windowsAuthenticodeIdentityScript(): string {
   return (
-    "$s=Get-AuthenticodeSignature -LiteralPath $args[0];" +
+    "$s=Get-AuthenticodeSignature -LiteralPath $env:KEIKO_SIGNER_TARGET;" +
     "if($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate" +
     " -or $null -eq $s.TimeStamperCertificate){exit 1};" +
-    "[Console]::Out.Write($s.SignerCertificate.Thumbprint)"
+    "Write-Output $s.SignerCertificate.Thumbprint"
   );
 }
 
@@ -288,7 +280,7 @@ export function windowsSignerIdentity(
   run: WindowsAuthenticodeCommandRunner = runWindowsAuthenticodeCommand,
   systemOptions: WindowsAuthenticodeSystemOptions = {},
 ): string | undefined {
-  return acceptedSignerIdentity(authenticodeResult(executable, run, systemOptions));
+  return acceptedSignerIdentity(run(...signerCommand(executable, systemOptions)));
 }
 
 export function windowsPublisherIdentityMatches(
@@ -322,27 +314,7 @@ async function windowsSignerIdentityAsync(
   run: WindowsAuthenticodeAsyncCommandRunner,
   systemOptions: WindowsAuthenticodeSystemOptions,
 ): Promise<string | undefined> {
-  const system = resolveWindowsAuthenticodeSystem(systemOptions);
-  const result = await run(
-    system.command,
-    [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      windowsAuthenticodeIdentityScript(),
-      executable,
-    ],
-    {
-      env: system.env,
-      timeout: WINDOWS_SIGNATURE_TIMEOUT_MS,
-      windowsHide: true,
-    },
-  );
-  const identity = result.stdout.trim().toUpperCase();
-  return result.status === 0 && result.stderr === "" && WINDOWS_SIGNER_THUMBPRINT.test(identity)
-    ? identity
-    : undefined;
+  return acceptedSignerIdentity(await run(...signerCommand(executable, systemOptions)));
 }
 
 function runWindowsAuthenticodeCommandAsync(
