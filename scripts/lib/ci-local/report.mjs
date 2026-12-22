@@ -6,7 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import { NOT_SELECTED } from "./plan.mjs";
 
-const EXIT = Object.freeze({ passed: 0, failed: 1 });
+const EXIT = Object.freeze({ passed: 0, failed: 1, nothing: 2 });
 
 function minutes(milliseconds) {
   return `${(milliseconds / 60_000).toFixed(1)} min`;
@@ -39,7 +39,12 @@ function uncheckedJobs(jobs) {
   return rows;
 }
 
-/** Splits the finished jobs into the three lists a reader needs. */
+function verdictOf(failed, green) {
+  if (failed.length > 0) return "failed";
+  return green.length > 0 ? "passed" : "nothing";
+}
+
+/** Splits the finished jobs into the lists a reader needs. */
 export function summarize(jobs) {
   const ran = jobs.filter((job) => job.result !== undefined);
   const failed = ran.filter((job) => job.result === "failure");
@@ -48,8 +53,9 @@ export function summarize(jobs) {
     failed,
     passed: green.filter((job) => !isPartial(job)),
     partial: green.filter(isPartial),
+    skipped: ran.filter((job) => job.result === "skipped"),
     unchecked: [...uncheckedJobs(jobs), ...ran.flatMap(uncheckedSteps)],
-    verdict: failed.length > 0 ? "failed" : "passed",
+    verdict: verdictOf(failed, green),
   };
 }
 
@@ -64,6 +70,7 @@ export function logTail(path, count = 25) {
 
 function headline(summary) {
   if (summary.failed.length > 0) return `RED: ${String(summary.failed.length)} job(s) failed.`;
+  if (summary.verdict === "nothing") return "NOTHING CHECKED: no job ran here.";
   if (summary.unchecked.length === 0) return "PASSED: every job of this pull request ran here.";
   return "PASSED HERE, BUT NOT COMPLETE: the items under NOT CHECKED still need GitHub.";
 }
@@ -97,6 +104,10 @@ export function renderReport(run) {
   ]) {
     if (jobs.length === 0) continue;
     rows.push("", title, ...jobs.map((job) => `  ${job.name} (${minutes(job.elapsed)})`));
+  }
+  if (summary.skipped.length > 0) {
+    const names = summary.skipped.map(({ name }) => `  ${name}`);
+    rows.push("", "SKIPPED (the job's condition is false, or a job it needs failed)", ...names);
   }
   return `${rows.join("\n")}\n`;
 }

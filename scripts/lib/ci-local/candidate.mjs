@@ -18,13 +18,25 @@ const IDENTITY = {
 /** A reason the run cannot start that the developer can act on; printed without a stack. */
 export class CandidateError extends Error {}
 
+/**
+ * This process's environment without the variables that point git at a repository. Git sets them for
+ * its hooks; with them, a command meant for the private repository would change the developer's.
+ */
+function gitEnvironment(executable) {
+  const names = execFileSync(executable, ["rev-parse", "--local-env-vars"], { encoding: "utf8" });
+  const bound = new Set(names.split("\n"));
+  const free = Object.entries(process.env).filter(([name]) => !bound.has(name));
+  return { ...Object.fromEntries(free), ...IDENTITY };
+}
+
 export function gitIn(cwd) {
   const executable = resolveHostExecutable("git");
+  const env = gitEnvironment(executable);
   return (...args) =>
     execFileSync(executable, args, {
       cwd,
       encoding: "utf8",
-      env: { ...process.env, ...IDENTITY },
+      env,
       maxBuffer: 64 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();

@@ -10,6 +10,7 @@ import {
   globSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -121,15 +122,22 @@ function restoreCache(inputs, job) {
 function saveCache(inputs, job) {
   const { stored, target } = cacheEntry(inputs, job);
   if (existsSync(stored) || !existsSync(target)) return;
-  const partial = `${stored}.${job.id}.partial`;
-  rmSync(partial, { recursive: true, force: true });
-  cpSync(target, partial, { recursive: true, verbatimSymlinks: true });
   try {
-    renameSync(partial, stored);
+    storeCopy(target, stored);
   } catch (error) {
-    // Another job stored the same key first. Its copy stands; anything else is a real failure.
-    rmSync(partial, { recursive: true, force: true });
-    if (!existsSync(stored)) throw error;
+    // As on GitHub, a cache that could not be stored does not fail the job. The next run stores it.
+    console.log(`${inputs.path} was not stored for the next run: ${error.message}`);
+  }
+}
+
+/** Moves a complete copy into place. The legs of a matrix can store the same key at the same moment. */
+function storeCopy(target, stored) {
+  const own = mkdtempSync(join(dirname(stored), "partial-"));
+  try {
+    cpSync(target, join(own, "copy"), { recursive: true, verbatimSymlinks: true });
+    renameSync(join(own, "copy"), stored);
+  } finally {
+    rmSync(own, { recursive: true, force: true });
   }
 }
 

@@ -153,6 +153,36 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     ]);
   });
 
+  it("names the job outputs an unchecked step leaves empty", async () => {
+    const steps = [
+      { id: "ask", run: "true", env: { TOKEN: "${{ secrets.X }}" } },
+      { id: "known", run: "echo a=1 >> $GITHUB_OUTPUT" },
+    ];
+    const spec = specOf(steps);
+    spec.job.outputs = {
+      open: "${{ steps.ask.outputs.a }}",
+      quoted: "${{ steps['ask'].outputs.a }}",
+      known: "${{ steps.known.outputs.a }}",
+    };
+    const { outputs, openOutputs } = await runJob(spec);
+    expect(openOutputs).toEqual(["open", "quoted"]);
+    expect(outputs.known).toBe("1");
+  });
+
+  it("answers no step of a job whose variables are unknown here", async () => {
+    const result = await runJob(specOf([{ run: "true" }], { env: { A: "${{ secrets.X }}" } }));
+    expect(result.steps[0].unchecked).toContain("secret");
+  });
+
+  it("evaluates the directory and the time limit of a step", async () => {
+    const steps = [
+      { run: "mkdir below" },
+      { run: 'test "$(basename "$PWD")" = below', "working-directory": "${{ 'below' }}" },
+      { run: "sleep 30", "timeout-minutes": "${{ fromJSON('0.005') }}" },
+    ];
+    expect(outcomes(await runJob(specOf(steps)))).toEqual(["success", "success", "failure"]);
+  });
+
   it("does not answer a step the plan marks as unavailable", async () => {
     const result = await runJob(specOf([{ run: "true", unavailable: "the title" }]));
     expect(result.steps[0].unchecked).toContain("the title");
@@ -229,6 +259,12 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     const excused = await runJob(specOf([secret, upload]));
     expect(excused.result).toBe("success");
     expect(excused.steps[1].unchecked).toContain("unchecked step");
+  });
+
+  it("does not fail a job whose cache could not be stored", async () => {
+    const cache = { uses: "actions/cache@x", with: { path: "tool", key: "k-2" } };
+    const fill = { run: `mkdir tool && rmdir "${join(root, "cache")}"` };
+    expect((await runJob(specOf([cache, fill]))).result).toBe("success");
   });
 
   it("restores a cache only after a green job stored it", async () => {
@@ -342,6 +378,19 @@ describe.skipIf(process.platform === "win32")("the merge candidate", () => {
     rmSync(join(root, "workspace", ".git"), { recursive: true });
     await runJob(spec);
     expect(existsSync(left)).toBe(false);
+  });
+
+  it("leaves the developer's repository alone when git runs it as a hook", () => {
+    const { directory, git } = repository();
+    const before = [git("config", "--list", "--local"), git("show-ref")];
+    process.env.GIT_DIR = join(directory, ".git");
+    try {
+      create(directory);
+    } finally {
+      delete process.env.GIT_DIR;
+    }
+    expect([git("config", "--list", "--local"), git("show-ref")]).toEqual(before);
+    expect(git("rev-parse", "--is-bare-repository")).toBe("false");
   });
 
   it("refuses a base that GitHub has already left behind", () => {

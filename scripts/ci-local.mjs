@@ -24,10 +24,12 @@ import {
   sealOrigin,
 } from "./lib/ci-local/candidate.mjs";
 import { LinuxLane, MacLane } from "./lib/ci-local/lanes.mjs";
-import { ancestors, triggeredWorkflows } from "./lib/ci-local/plan.mjs";
+import { ancestors, NOT_SELECTED, triggeredWorkflows } from "./lib/ci-local/plan.mjs";
 import { exitCode, isPartial, renderReport, summarize } from "./lib/ci-local/report.mjs";
 import { containerBudget, LEAST_MACHINE_BYTES, LoadMonitor } from "./lib/ci-local/resources.mjs";
 import { LocalRun } from "./lib/ci-local/run.mjs";
+import { createShutdown } from "./lib/ci-local/shutdown.mjs";
+import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
 const REPOSITORY = "oscharko-dev/Keiko";
@@ -44,8 +46,16 @@ const OPTIONS = {
   "work-directory": { type: "string", default: join(homedir(), "keiko-ci-local") },
 };
 
+function parseOptions(argv) {
+  try {
+    return parseArgs({ args: argv, options: OPTIONS }).values;
+  } catch (error) {
+    throw new CandidateError(error.message);
+  }
+}
+
 export function readOptions(argv) {
-  const { values } = parseArgs({ args: argv, options: OPTIONS });
+  const values = parseOptions(argv);
   const parallel = values["max-parallel"];
   if (parallel !== undefined && !/^[1-9]\d?$/u.test(parallel)) {
     throw new CandidateError("--max-parallel needs a number from 1 to 99.");
@@ -64,18 +74,18 @@ function readTimings(path) {
 }
 
 function workflowFiles(reader) {
-  const names = reader.list(".github/workflows").filter((name) => name.endsWith(".yml"));
+  const names = reader.list(".github/workflows").filter((name) => /\.ya?ml$/u.test(name));
   return Object.fromEntries(names.map((name) => [name, reader.read(`.github/workflows/${name}`)]));
 }
 
 /** Everything derived from the candidate commit, before any job runs. */
-function describeCandidate(options, directory) {
+function describeCandidate(options, repository, directory) {
   const origin = join(directory, "origin.git");
   const identity = createCandidate({
-    repository: process.cwd(),
+    repository,
     directory: origin,
     baseRef: BASE_REF,
-    baseRevision: options.base ?? currentBase(process.cwd(), BASE_REF),
+    baseRevision: options.base ?? currentBase(repository, BASE_REF),
     pullNumber: PULL_NUMBER,
   });
   const github = githubContext(identity, {
@@ -139,18 +149,35 @@ export function selection(wanted, plan, workflows) {
   return ({ key, id }) => keys.has(key) || needed.has(`${key.split("/")[0]}/${id}`);
 }
 
+function print(line) {
+  process.stdout.write(`${line}\n`);
+}
+
 function printPlan(jobs) {
-  const rows = jobs.map(({ lane = "not here", name, reason }) => {
-    const row = `${lane.padEnd(9)}${name}`;
-    return reason === undefined ? row : `${row}: ${reason}`;
-  });
-  process.stdout.write(`${rows.join("\n")}\n`);
+  print("The plan if the change scope selects everything. A real run can skip more jobs.");
+  for (const { lane, name, reason, result } of jobs) {
+    const place = result === "skipped" ? "skipped" : (lane ?? "not here");
+    const row = `${place.padEnd(9)}${name}`;
+    print(reason === undefined ? row : `${row}: ${reason}`);
+  }
+}
+
+/** A name the plan knew and the change scope then left out gets its own row, not silence. */
+export function unanswered(wanted, jobs) {
+  const chosen = jobs.filter(({ reason }) => reason !== NOT_SELECTED);
+  return wanted
+    .filter((text) => !chosen.some(({ name }) => name.toLowerCase().includes(text)))
+    .map((text) => ({
+      key: text,
+      name: `--job "${text}"`,
+      reason: "the change scope leaves no such job",
+    }));
 }
 
 function createLanes(candidate, context, directory, cacheRoot) {
-  const { contexts, limits, runId } = context;
+  const { contexts, limits, runId, docker } = context;
   return {
-    linux: new LinuxLane({ runId, directory, contexts, limits }),
+    linux: new LinuxLane({ runId, directory, contexts, limits, docker }),
     macos: new MacLane({
       directory,
       origin: candidate.origin,
@@ -168,16 +195,6 @@ async function prepareLinux(candidate, lane) {
   await lane.prepare({ origin: candidate.origin, manifests, sha: candidate.identity.candidate });
 }
 
-function disposeOnSignal(dispose) {
-  for (const [signal, code] of [
-    ["SIGHUP", 129],
-    ["SIGINT", 130],
-    ["SIGTERM", 143],
-  ]) {
-    process.once(signal, () => void dispose().finally(() => process.exit(code)));
-  }
-}
-
 async function measure(candidate, options, context, directory) {
   const timingFile = join(options.directory, "timings.json");
   const timings = readTimings(timingFile);
@@ -193,18 +210,19 @@ async function measure(candidate, options, context, directory) {
     directory,
     timings,
     selects: context.selects,
-    print: (line) => process.stdout.write(`${line}\n`),
+    print,
   });
-  const dispose = async () => {
+  // Before the first container starts: the preparation is the longest part of a first run.
+  const dispose = createShutdown(async () => {
     run.stop();
     await Promise.all([lanes.macos.dispose(), lanes.linux.dispose()]);
     rmSync(candidate.origin, { recursive: true, force: true });
-  };
-  // Before the first container starts: the preparation is the longest part of a first run.
-  disposeOnSignal(dispose);
+  }, print);
   try {
+    print(`Preparing the image and the dependencies. Log: ${join(directory, "prepare.log")}`);
     await prepareLinux(candidate, lanes.linux);
     const jobs = await run.run();
+    jobs.push(...unanswered(options.jobs, jobs));
     writeFileSync(timingFile, JSON.stringify(timings, null, 2));
     const { peak } = monitor;
     return { identity: candidate.identity, jobs, elapsed: Date.now() - started, peak, directory };
@@ -233,18 +251,20 @@ function writeRecord(run) {
   writeFileSync(join(run.directory, "result.json"), JSON.stringify(record, null, 2));
 }
 
-export async function main(argv) {
-  const options = readOptions(argv);
-  const machine = await LinuxLane.machine();
+async function dockerMachine(docker) {
+  const machine = await LinuxLane.machine(docker);
   if (machine === undefined) throw new CandidateError("Docker is not running. Start it first.");
   if (machine.memoryBytes < LEAST_MACHINE_BYTES) {
     throw new CandidateError(
       "Docker has less than 16 GB of memory. Raise it in Docker's settings.",
     );
   }
-  mkdirSync(options.directory, { recursive: true });
-  const directory = mkdtempSync(join(options.directory, "run-"));
-  const candidate = describeCandidate(options, directory);
+  return machine;
+}
+
+async function runIn(directory, options, { docker, repository }) {
+  const machine = await dockerMachine(docker);
+  const candidate = describeCandidate(options, repository, directory);
   const limits = { ...containerBudget(machine, options.parallel), arch: machine.arch };
   const contexts = { github: candidate.github, inputs: {}, vars: {} };
   const environment = {
@@ -255,28 +275,45 @@ export async function main(argv) {
   const plan = await dryRun(candidate, environment, directory);
   if (options.list) {
     printPlan(plan);
-    rmSync(directory, { recursive: true });
-    return 0;
+    return undefined;
   }
   const selects = selection(options.jobs, plan, candidate.workflows);
   const runId = directory.split("run-").at(-1).toLowerCase();
-  const run = await measure(
-    candidate,
-    options,
-    { contexts, environment, limits, runId, selects },
-    directory,
-  );
-  writeRecord(run);
-  process.stdout.write(`\n${renderReport(run)}`);
-  return exitCode(summarize(run.jobs));
+  const context = { contexts, environment, limits, runId, selects, docker };
+  return measure(candidate, options, context, directory);
+}
+
+export async function main(argv, host) {
+  const options = readOptions(argv);
+  mkdirSync(options.directory, { recursive: true });
+  const directory = mkdtempSync(join(options.directory, "run-"));
+  let started = true;
+  try {
+    const run = await runIn(directory, options, host);
+    started = run !== undefined;
+    if (!started) return 0;
+    writeRecord(run);
+    print(`\n${renderReport(run)}`);
+    return exitCode(summarize(run.jobs));
+  } catch (error) {
+    started = !(error instanceof CandidateError);
+    throw error;
+  } finally {
+    // A refused or listed run has no logs worth keeping.
+    if (!started) rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 if (isMainModule(import.meta.url)) {
   try {
-    process.exitCode = await main(process.argv.slice(2));
+    process.exitCode = await main(process.argv.slice(2), {
+      docker: resolveHostExecutable("docker"),
+      repository: process.cwd(),
+    });
   } catch (error) {
-    const known = error instanceof CandidateError;
-    process.stderr.write(`ci-local: ${known ? error.message : error.stack}\n`);
+    // A failed git command says best what is wrong; its stack only names this script.
+    const reason = error instanceof CandidateError ? error.message : error.stderr || error.stack;
+    process.stderr.write(`ci-local: ${reason.trimEnd()}\n`);
     process.exitCode = 2;
   }
 }

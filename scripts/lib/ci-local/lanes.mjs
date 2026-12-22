@@ -19,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "../host-executable.mjs";
@@ -41,8 +42,9 @@ const LINUX_PATHS = Object.freeze({
 });
 const KEPT_IMAGES = 3;
 const CACHE_VOLUME = "keiko-ci-cache";
-// bubblewrap creates user namespaces and mounts a fresh /proc; Docker's default profile refuses both,
-// a hosted runner does not. Local containers only (docs/qa/local-gates.md).
+const DISPOSE_ATTEMPTS = 5;
+// bubblewrap creates user namespaces and mounts a fresh /proc; Docker's default profile refuses both.
+// Only a job that prepares the sandbox gets them. Local containers only (docs/qa/local-gates.md).
 const SANDBOX_OPTIONS = ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"];
 
 /** Runs a command to its end, writes its output to `log`, and resolves with its exit code. */
@@ -52,8 +54,7 @@ function runLogged(command, args, { log, input, started, ...options }) {
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
   started?.(child);
-  child.stdout.pipe(log, { end: false });
-  child.stderr.pipe(log, { end: false });
+  for (const stream of [child.stdout, child.stderr]) stream.pipe(log, { end: false });
   if (input !== undefined) {
     // A child that ended early closes its input first; its exit code already says it failed.
     child.stdin.on("error", () => undefined);
@@ -65,8 +66,9 @@ function runLogged(command, args, { log, input, started, ...options }) {
   });
 }
 
-async function capture(command, args) {
+async function capture(command, args, started) {
   const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] });
+  started?.(child);
   const chunks = [];
   child.stdout.on("data", (chunk) => chunks.push(chunk));
   const code = await new Promise((resolveExit, reject) => {
@@ -138,8 +140,10 @@ async function closeLog(log) {
 
 /** Runs Linux jobs in containers that share one install of the dependencies. */
 export class LinuxLane {
-  constructor({ runId, directory, contexts, limits, docker = resolveHostExecutable("docker") }) {
+  constructor(options) {
+    const { runId, directory, contexts, limits, docker, retryMs = 1000 } = options;
     this.docker = docker;
+    this.retryMs = retryMs;
     this.runId = runId;
     this.directory = directory;
     this.contexts = contexts;
@@ -148,10 +152,11 @@ export class LinuxLane {
     this.artifacts = `keiko-ci-artifacts-${runId}`;
     this.label = `keiko-ci-run=${runId}`;
     this.prepared = false;
-    this.clients = new Set();
+    this.clients = new Map();
+    this.disposed = false;
   }
 
-  static async machine(docker = resolveHostExecutable("docker")) {
+  static async machine(docker) {
     const { code, text } = await capture(docker, [
       "info",
       "--format",
@@ -166,18 +171,32 @@ export class LinuxLane {
     };
   }
 
-  /** Runs one docker command that `dispose` can end. */
-  async client(args, log, input) {
+  /**
+   * Every docker command of the run goes through here: `dispose` ends it, and none starts or counts
+   * afterwards. The answer of an ended command means nothing, so it must not steer the preparation.
+   */
+  async tracked(run) {
+    if (this.disposed) throw new Error("the run was stopped");
     let client;
     const started = (child) => {
       client = child;
-      this.clients.add(child);
+      this.clients.set(child, new Promise((ended) => child.once("close", ended)));
     };
     try {
-      return await runLogged(this.docker, args, { log, input, started });
+      const answer = await run(started);
+      if (this.disposed) throw new Error("the run was stopped");
+      return answer;
     } finally {
       this.clients.delete(client);
     }
+  }
+
+  client(args, log, input) {
+    return this.tracked((started) => runLogged(this.docker, args, { log, input, started }));
+  }
+
+  capture(args) {
+    return this.tracked((started) => capture(this.docker, args, started));
   }
 
   async run(args, log, input) {
@@ -187,7 +206,7 @@ export class LinuxLane {
   }
 
   async exists(image) {
-    return (await capture(this.docker, ["image", "inspect", image])).code === 0;
+    return (await this.capture(["image", "inspect", image])).code === 0;
   }
 
   /** Starts an idle container of `image`, lets `use` work in it, and removes it. */
@@ -240,11 +259,11 @@ export class LinuxLane {
   async removeOldImages() {
     for (const name of ["keiko-ci-deps", "keiko-ci-runner"]) {
       const list = ["image", "ls", "--filter", `reference=${name}`, "--format"];
-      const { text } = await capture(this.docker, [...list, "{{.Repository}}:{{.Tag}}"]);
+      const { text } = await this.capture([...list, "{{.Repository}}:{{.Tag}}"]);
       const old = text.split("\n").filter((image) => image !== this.image);
       // Docker lists the newest first and refuses to remove an image a container still uses.
       for (const image of old.slice(KEPT_IMAGES)) {
-        await capture(this.docker, ["image", "rm", image]);
+        await this.capture(["image", "rm", image]);
       }
     }
   }
@@ -261,14 +280,15 @@ export class LinuxLane {
     const machine = { os: "Linux", arch: this.limits.arch.toUpperCase() };
     const tools = { git: "/usr/bin/git", node: "/usr/local/bin/node", prepared: this.prepared };
     const spec = agentSpec(job, this.contexts, LINUX_PATHS, machine, tools);
-    const code = await this.client(this.containerArguments(name), log, JSON.stringify(spec));
+    const options = this.containerArguments(name, job.sandbox === true);
+    const code = await this.client(options, log, JSON.stringify(spec));
     const result = join(this.directory, `${digest(job.key)}.json`);
-    await capture(this.docker, ["cp", `${name}:${LINUX_PATHS.result}`, result]);
-    await capture(this.docker, ["rm", "-f", name]);
+    await this.capture(["cp", `${name}:${LINUX_PATHS.result}`, result]);
+    await this.capture(["rm", "-f", name]);
     return readResult(result, code);
   }
 
-  containerArguments(name) {
+  containerArguments(name, sandbox) {
     return [
       "run",
       "-i",
@@ -281,7 +301,7 @@ export class LinuxLane {
       `--memory=${String(this.limits.memory)}`,
       `--memory-swap=${String(this.limits.memory)}`,
       "--shm-size=2g",
-      ...SANDBOX_OPTIONS.flatMap((option) => ["--security-opt", option]),
+      ...(sandbox ? SANDBOX_OPTIONS : []).flatMap((option) => ["--security-opt", option]),
       "--volume",
       `${this.shared}:${SHARED}:ro`,
       "--volume",
@@ -296,10 +316,23 @@ export class LinuxLane {
 
   /** Removes what this run created. The runner and dependency images and the cache stay. */
   async dispose() {
-    for (const client of this.clients) client.kill("SIGTERM");
+    this.disposed = true;
+    const running = [...this.clients];
+    for (const [client] of running) client.kill("SIGTERM");
+    await Promise.all(running.map(([, ended]) => ended));
+    // The daemon can still finish a start whose client was ended. A volume that is in use says so.
+    for (let attempt = 1; attempt <= DISPOSE_ATTEMPTS; attempt += 1) {
+      if (await this.removeOwn()) return;
+      await delay(this.retryMs);
+    }
+    throw new Error(`could not remove the containers or volumes with the label ${this.label}`);
+  }
+
+  async removeOwn() {
     const { text } = await capture(this.docker, ["ps", "-aq", "--filter", `label=${this.label}`]);
     if (text !== "") await capture(this.docker, ["rm", "-f", ...text.split("\n")]);
-    await capture(this.docker, ["volume", "rm", "-f", this.artifacts, this.shared]);
+    const volumes = ["volume", "rm", "-f", this.artifacts, this.shared];
+    return (await capture(this.docker, volumes)).code === 0;
   }
 }
 

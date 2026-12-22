@@ -174,6 +174,17 @@ describe("the plan for ci.yml", () => {
     expect(absent).toEqual(["hotfix-lane", "reused-required-checks", "sbom-provenance"]);
   });
 
+  it("lifts Docker's restrictions only for the jobs that prepare the sandbox", () => {
+    const sandboxed = [...new Set(legs.filter(({ sandbox }) => sandbox).map(({ id }) => id))];
+    const { jobs } = workflow("ci.yml").definition;
+    const preparing = Object.keys(jobs).filter((id) =>
+      jobs[id].steps?.some(({ uses }) => uses?.endsWith("/setup-sandbox-isolation")),
+    );
+    expect(sandboxed).toEqual(preparing.filter((id) => legs.some((leg) => leg.id === id)));
+    expect(sandboxed).toContain("core-quality");
+    expect(named("Secret scan").sandbox).toBe(false);
+  });
+
   it("starts no container job from the prepared install unless the job installs itself", () => {
     expect(named("Core quality").prepared).toBe(true);
     expect(named("Secret scan").prepared).toBe(false);
@@ -217,6 +228,30 @@ describe("the register of local answers", () => {
       "google/osv-scanner-action/osv-scanner-action",
       "zizmorcore/zizmor-action",
     ]);
+  });
+});
+
+describe("a repository action", () => {
+  const planWith = (action, step = {}) => {
+    const steps = [{ uses: "./.github/actions/x", ...step }];
+    const definition = { jobs: { a: { "runs-on": "ubuntu-latest", steps } } };
+    const environment = { ...ENVIRONMENT, readAction: () => JSON.stringify(action) };
+    return planJob({ file: "w.yml", definition }, "a", new Map(), environment)[0].steps[0];
+  };
+  const runs = { using: "composite", steps: [{ run: "true" }] };
+
+  it("gets the defaults of its inputs", () => {
+    const inputs = { mode: { default: "fast" }, level: { default: 1 }, name: {} };
+    expect(planWith({ inputs, runs }, { with: { level: 2 } }).with).toEqual({
+      mode: "fast",
+      level: 2,
+      name: "",
+    });
+  });
+
+  it("is not answered when it has outputs or its step sets variables", () => {
+    expect(planWith({ outputs: { a: {} }, runs }).unavailable).toContain("outputs");
+    expect(planWith({ runs }, { env: { A: "1" } }).unavailable).toContain("variables");
   });
 });
 
@@ -300,6 +335,24 @@ describe("jobs that depend on others", () => {
     },
   );
 
+  it.each([
+    [{ if: "needs.probe.outputs.relevant == 'true'" }, true],
+    [{ if: "needs['probe'].outputs.relevant == 'true'" }, true],
+    [{ if: "contains(needs.*.outputs.relevant, 'true')" }, true],
+    [{ if: "always()", env: { ALL: "${{ toJSON(needs) }}" } }, true],
+    [{ strategy: { matrix: { a: "${{ fromJSON(needs.probe.outputs.relevant) }}" } } }, true],
+    [{ if: "needs.probe.outputs.known == 'yes'" }, false],
+    [{ if: "needs.probe.result == 'success'" }, false],
+  ])("keeps %j in the report when it reads an unanswered output: %s", (settings, held) => {
+    const reader = { "runs-on": "ubuntu-latest", needs: "probe", steps: [], ...settings };
+    const file = { file: "w.yml", definition: { jobs: { probe: { steps: [] }, reader } } };
+    const probe = combineLegs([
+      { result: "success", outputs: { known: "yes", relevant: "" }, openOutputs: ["relevant"] },
+    ]);
+    const [leg] = planJob(file, "reader", new Map([["probe", probe]]), ENVIRONMENT);
+    expect(leg.reason).toBe(held ? "reads what probe could not answer here" : undefined);
+  });
+
   it("does not run a workflow whose defaults change its steps", () => {
     const changed = { file: "w.yml", definition: { ...definition, defaults: { run: {} } } };
     expect(planJob(changed, "first", new Map(), ENVIRONMENT)[0].reason).toContain("defaults");
@@ -315,7 +368,11 @@ describe("jobs that depend on others", () => {
 
   it("reports a job as failed when one of its legs failed", () => {
     const legs = [{ result: "success", outputs: { a: "1" } }, { result: "failure" }];
-    expect(combineLegs(legs)).toEqual({ result: "failure", outputs: { a: "1" }, unchecked: false });
+    expect(combineLegs(legs)).toMatchObject({
+      result: "failure",
+      outputs: { a: "1" },
+      unchecked: false,
+    });
     expect(combineLegs([]).result).toBe("skipped");
   });
 });

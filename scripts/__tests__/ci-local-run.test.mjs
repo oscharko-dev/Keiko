@@ -13,8 +13,8 @@ import {
   RUNNER_MEMORY_BYTES,
 } from "../lib/ci-local/resources.mjs";
 import { LocalRun } from "../lib/ci-local/run.mjs";
-import { triggeredWorkflows } from "../lib/ci-local/plan.mjs";
-import { readOptions, selection } from "../ci-local.mjs";
+import { NOT_SELECTED, triggeredWorkflows } from "../lib/ci-local/plan.mjs";
+import { readOptions, selection, unanswered } from "../ci-local.mjs";
 
 const GIB = 1024 ** 3;
 const WORKFLOW = `
@@ -140,7 +140,7 @@ describe("the scheduler", () => {
     const jobs = byName(await run.run());
     expect(printed).toContain("✘ Slow suite");
     expect(printed).toContain("output of slow");
-    expect(jobs["After the slow suite"]).toBeUndefined();
+    expect(jobs["After the slow suite"].result).toBe("skipped");
     expect(jobs["Quick check"].result).toBe("success");
   });
 
@@ -177,8 +177,27 @@ describe("a run narrowed with --job", () => {
     expect(() => selection(["slow", "typo"], plan, workflows)).toThrow('"typo"');
   });
 
+  it("reports a chosen name the change scope left without a job", async () => {
+    const jobs = await planOf();
+    expect(unanswered(["slow"], jobs)).toEqual([]);
+    expect(unanswered(["(macos-latest, install)"], jobs)[0].reason).toContain("change scope");
+    for (const job of jobs) job.reason = NOT_SELECTED;
+    expect(unanswered(["slow"], jobs)).toHaveLength(1);
+  });
+
   it("selects everything without --job", () => {
     expect(selection([], [], [])({ id: "ui" })).toBe(true);
+  });
+});
+
+describe("the progress line", () => {
+  it("does not mark a partly checked job as passed", async () => {
+    const steps = [{ name: "CodeQL", outcome: "skipped", unchecked: "the action" }];
+    const lane = { execute: async () => ({ result: "success", outputs: {}, steps }) };
+    const { run, printed } = localRun(lane);
+    await run.run();
+    expect(printed).toContain("◐ Slow suite (partly checked)");
+    expect(printed.join("\n")).not.toContain("✔");
   });
 });
 
@@ -231,6 +250,15 @@ describe("the report", () => {
       expect(text).toContain("PASSED HERE, BUT NOT COMPLETE");
       expect(text).not.toContain("PASSED: every job");
     }
+  });
+
+  it("lists skipped jobs and does not call a run without any job passed", () => {
+    const skipped = { name: "Hotfix", result: "skipped" };
+    expect(render([passed, skipped])).toMatch(/SKIPPED .*\n {2}Hotfix\n$/u);
+    const text = render([skipped]);
+    expect(text).toContain("NOTHING CHECKED");
+    expect(text).not.toContain("PASSED");
+    expect(exitCode(summarize([skipped]))).toBe(2);
   });
 
   it("never lists a job with an unanswered step as passed", () => {

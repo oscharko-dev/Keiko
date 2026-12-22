@@ -132,7 +132,9 @@ class Job {
   unavailableReason(step) {
     if (step.unavailable !== undefined) return step.unavailable;
     const text = JSON.stringify(step);
-    const source = [...this.uncheckedIds].find((id) => text.includes(`steps.${id}.`));
+    const source = [...this.uncheckedIds].find((id) =>
+      [`steps.${id}.`, `steps['${id}']`, "toJSON(steps)"].some((read) => text.includes(read)),
+    );
     return source === undefined ? undefined : `the answer of the unchecked step ${source}`;
   }
 
@@ -184,7 +186,9 @@ class Job {
     const scope = this.scope({ ...extra, env: { ...this.env, ...env } });
     if (step.steps !== undefined) return this.composite(step, interpolateAll(step.with, scope));
     if (step.uses !== undefined) return this.action(step, interpolateAll(step.with, scope));
-    return this.shell({ ...step, run: toText(interpolate(step.run, scope)), env });
+    const keys = ["shell", "working-directory", "timeout-minutes"].filter((key) => key in step);
+    const settings = Object.fromEntries(keys.map((key) => [key, interpolate(step[key], scope)]));
+    return this.shell({ ...settings, run: toText(interpolate(step.run, scope)), env });
   }
 
   async composite(step, inputs) {
@@ -206,6 +210,13 @@ class Job {
       throw new UnavailableHereError("a file an earlier unchecked step writes");
     }
     return result;
+  }
+
+  /** The outputs of the job that read a step nobody answered here. They are empty, not known. */
+  openOutputs() {
+    return Object.entries(this.spec.job.outputs ?? {})
+      .filter(([, value]) => this.unavailableReason({ value }) !== undefined)
+      .map(([name]) => name);
   }
 
   shell(step) {
@@ -294,16 +305,28 @@ class Job {
     return parseCommandFile(readFileSync(files.GITHUB_OUTPUT, "utf8"));
   }
 
+  /** Every step sees the job's variables, so one that is unknown here leaves them all unanswered. */
+  readJobEnvironment() {
+    try {
+      Object.assign(this.env, interpolateAll(this.spec.env, this.scope()));
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof UnavailableHereError)) throw error;
+      return error.message;
+    }
+  }
+
   async run() {
     const { paths, contexts, job } = this.spec;
     for (const path of [paths.workspace, paths.temp]) mkdirSync(path, { recursive: true });
     writeFileSync(join(paths.temp, "event.json"), JSON.stringify(contexts.github.event));
-    Object.assign(this.env, interpolateAll(this.spec.env, this.scope()));
-    for (const step of job.steps) await this.runStep(step, {});
+    const unavailable = this.readJobEnvironment();
+    for (const step of job.steps) await this.runStep({ unavailable, ...step }, {});
     if (!this.failed) for (const post of this.posts) post();
     const outputs = interpolateAll(job.outputs, this.scope());
     for (const group of this.groups) killGroup(group);
-    return { result: this.failed ? "failure" : "success", outputs, steps: this.results };
+    const result = this.failed ? "failure" : "success";
+    return { result, outputs, openOutputs: this.openOutputs(), steps: this.results };
   }
 }
 

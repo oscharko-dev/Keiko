@@ -68,6 +68,7 @@ printf '%s\\n' "$*" >> "$state/calls"
 case "$1" in
   info) [ -f "$state/down" ] && exit 1; echo "\${FAKE_INFO:-12 100 aarch64}" ;;
   image)
+    if [ -f "$state/hang-inspect" ]; then touch "$state/hanging"; exec sleep 60; fi
     case "$2" in
       ls) cat "$state/images" 2>/dev/null; exit 0 ;;
       rm) exit 0 ;;
@@ -81,6 +82,7 @@ case "$1" in
   run) case "$*" in *job-agent.mjs*) cat > "$state/spec"; [ ! -f "$state/crash" ] || exit 137 ;; esac ;;
   cp) case "$2" in *result.json) [ -f "$state/crash" ] || cp "$state/result.json" "$3" ;; esac ;;
   ps) [ -f "$state/leftover" ] && echo abc; exit 0 ;;
+  volume) if [ -f "$state/in-use" ]; then rm "$state/in-use"; exit 1; fi ;;
 esac
 `;
   writeFileSync(path, body);
@@ -102,6 +104,7 @@ function linuxLane() {
     contexts: CONTEXTS,
     limits: LIMITS,
     docker: fakeDocker(),
+    retryMs: 1,
   });
 }
 
@@ -167,6 +170,7 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     await lane.prepare(PREPARE);
     expect(await lane.execute(jobOf([]), logFile())).toEqual(answer);
     const start = calls().find((call) => call.includes("job-agent.mjs") && call.startsWith("run"));
+    expect(start).not.toContain("unconfined");
     expect(start).toContain("--cpus=4 --memory=1024 --memory-swap=1024");
     const volumes = start.match(/--volume \S+/gu);
     expect(volumes).toHaveLength(3);
@@ -178,6 +182,16 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
       RUNNER_ARCH: "ARM64",
       RUNNER_OS: "Linux",
     });
+  });
+
+  it("lifts Docker's restrictions for a job that prepares the sandbox", async () => {
+    state("result.json", JSON.stringify({ result: "success", outputs: {}, steps: [] }));
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    await lane.execute(jobOf([], { sandbox: true }), logFile());
+    expect(calls().findLast((call) => call.startsWith("run -i"))).toContain(
+      "--security-opt systempaths=unconfined",
+    );
   });
 
   it("fails a job that ended without a result", async () => {
@@ -193,10 +207,27 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
   it("ends a docker command that is still running, such as the first install", async () => {
     state("hang");
     const lane = linuxLane();
-    const refused = expect(lane.prepare(PREPARE)).rejects.toThrow("docker build failed");
+    const refused = expect(lane.prepare(PREPARE)).rejects.toThrow("the run was stopped");
     await vi.waitUntil(() => existsSync(join(root, "state", "hanging")));
     await lane.dispose();
     await refused;
+  });
+
+  it("starts nothing more once it was stopped, whatever the ended command answered", async () => {
+    state("hang-inspect");
+    const lane = linuxLane();
+    const refused = expect(lane.prepare(PREPARE)).rejects.toThrow("the run was stopped");
+    await vi.waitUntil(() => existsSync(join(root, "state", "hanging")));
+    await lane.dispose();
+    await refused;
+    await expect(lane.execute(jobOf([]))).rejects.toThrow("the run was stopped");
+    expect(calls().filter((call) => /^(?:build|run)/u.test(call))).toEqual([]);
+  });
+
+  it("tries again while Docker still finishes a start", async () => {
+    state("in-use");
+    await linuxLane().dispose();
+    expect(calls().filter((call) => call.startsWith("ps"))).toHaveLength(2);
   });
 
   it("removes only its own containers and volumes", async () => {

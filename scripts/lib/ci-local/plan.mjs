@@ -47,6 +47,9 @@ export const INSTALL_COMMAND = "npm ci --ignore-scripts";
 /** Why a job the caller left out with `--job` has no verdict. */
 export const NOT_SELECTED = "not selected for this run";
 
+/** The repository action that lets a job create the namespaces of Keiko's Linux sandbox. */
+const SANDBOX_ACTION = "./.github/actions/setup-sandbox-isolation";
+
 const DEFAULT_TYPES = ["opened", "synchronize", "reopened"];
 
 function pullRequestTrigger(workflow) {
@@ -205,7 +208,20 @@ function resolveSteps(steps, readAction) {
     if (step.uses === undefined || !step.uses.startsWith("./")) return labelled;
     const action = parse(readAction(step.uses.slice(2)));
     if (action.runs.using !== "composite") return labelled;
-    return { ...labelled, uses: undefined, steps: resolveSteps(action.runs.steps, readAction) };
+    if (action.outputs !== undefined || step.env !== undefined) {
+      return { ...labelled, unavailable: "outputs or variables of a repository action" };
+    }
+    const defaults = Object.entries(action.inputs ?? {}).map(([key, input]) => [
+      key,
+      input.default ?? "",
+    ]);
+    return {
+      ...labelled,
+      uses: undefined,
+      action: step.uses,
+      with: { ...Object.fromEntries(defaults), ...step.with },
+      steps: resolveSteps(action.runs.steps, readAction),
+    };
   });
 }
 
@@ -278,21 +294,58 @@ function legOf(workflow, id, leg, context) {
     env: { ...workflow.definition.env, ...definition.env },
     timeoutMinutes: Number(interpolate(definition["timeout-minutes"], scope) ?? 360),
     prepared: steps.some((step) => step.run?.trim() === INSTALL_COMMAND),
+    // A hosted runner allows user namespaces only after this action; so does the container.
+    sandbox: steps.some((step) => step.action === SANDBOX_ACTION),
     declared: register(DECLARED_STEPS, workflow.file, id),
     standIns: register(STAND_INS, workflow.file, id),
     ...placement(job, leg, context.host),
   };
 }
 
+/** Every `needs` reference in a text. A part that is not spelled out stays undefined: it reads all. */
+function needsReferences(text) {
+  const dotted = text.replaceAll(/\['([\w-]+)'\]/gu, ".$1");
+  return [...dotted.matchAll(/\bneeds(?=[.[)])((?:\.[\w-]+)*)/gu)].map(([, path]) => {
+    const [, id, field, output] = path.split(".");
+    return { id, field, output };
+  });
+}
+
 /** True when the job's condition would read the answer of a job that was not checked. */
 function dependsOnUnchecked(condition, missing) {
   const text = String(condition ?? "");
-  return missing.some((id) => text.includes(`needs.${id}.`)) || /\bfailure\s*\(/u.test(text);
+  return (
+    /\bfailure\s*\(/u.test(text) ||
+    needsReferences(text).some(({ id }) => id === undefined || missing.includes(id))
+  );
+}
+
+/**
+ * The needed jobs whose unanswered outputs this job reads: a step this machine could not answer
+ * leaves them empty, and an empty value must not decide whether or how another job runs.
+ */
+function unansweredNeeds(definition, finished) {
+  const references = needsReferences(JSON.stringify({ ...definition, needs: undefined }));
+  return neededJobs(definition).filter((need) => {
+    const open = finished.get(need).openOutputs ?? [];
+    return references.some(
+      ({ id, field, output }) =>
+        open.length > 0 &&
+        (id === undefined || id === need) &&
+        (field === undefined || field === "outputs") &&
+        (output === undefined || open.includes(output)),
+    );
+  });
 }
 
 function wholeJob(workflow, id, reason) {
   const name = workflow.definition.jobs[id].name ?? id;
   return [{ id, key: `${workflow.file}/${id}`, name: name.includes("${{") ? id : name, reason }];
+}
+
+/** The report's entry for a job whose condition is false. It stays visible: nothing disappears. */
+export function skippedJob(workflow, id) {
+  return { ...wholeJob(workflow, id)[0], result: "skipped" };
 }
 
 /**
@@ -308,6 +361,10 @@ export function planJob(workflow, id, finished, environment) {
   const failed = before.map((need) => finished.get(need).result).filter((r) => r === "failure");
   const results = [...failed, ...Object.values(needs).map(({ result }) => result)];
   const scope = jobScope(contexts, needs, results);
+  const unanswered = unansweredNeeds(definition, finished);
+  if (unanswered.length > 0) {
+    return wholeJob(workflow, id, `reads what ${unanswered.join(", ")} could not answer here`);
+  }
   const undecided = missing.length > 0 && dependsOnUnchecked(definition.if, missing);
   if (!undecided && !evaluateCondition(definition.if, scope)) return [];
   if (missing.length > 0) {
@@ -338,5 +395,6 @@ export function combineLegs(legs) {
   const unchecked = legs.some((leg) => leg.result === undefined);
   const failed = legs.some((leg) => leg.result === "failure");
   const outputs = Object.assign({}, ...legs.map((leg) => leg.outputs ?? {}));
-  return { result: failed ? "failure" : "success", outputs, unchecked };
+  const openOutputs = legs.flatMap((leg) => leg.openOutputs ?? []);
+  return { result: failed ? "failure" : "success", outputs, unchecked, openOutputs };
 }

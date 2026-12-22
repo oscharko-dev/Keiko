@@ -4,12 +4,6 @@
 answers "will this pull request be green?" for everything a Mac with Docker can check, and it names
 what it could not check. The required checks on GitHub still decide.
 
-## Why
-
-Between 2026-12-20 and 2026-12-22, 22 of 39 completed pull-request runs of `ci.yml` were red, at a
-median of 49 minutes per run. In 13 of the 22 a deterministic Linux job failed, which this command
-reproduces before the push.
-
 ## Usage
 
 ```bash
@@ -26,17 +20,24 @@ current `dev`, as GitHub builds the merge candidate, and refuses an outdated `or
 to be pushed, and your repository is only read.
 
 **Run it only on code you trust.** The macOS jobs execute the branch's code as your user, as
-`npm test` does.
+`npm test` does. The Linux containers give a clean environment, not protection from the branch: the
+jobs have `sudo` there, and those that prepare Keiko's sandbox run without Docker's default system-call
+and `/proc` restrictions. On a Mac that reaches only Docker's virtual machine. On a Linux host it
+reaches the host's kernel settings, so use a virtual machine there.
+
+The base is `dev` of the remote named `origin`. In a fork, point `origin` at this repository or name
+the base with `--base`.
 
 | Exit | Meaning                                                               |
 | ---: | --------------------------------------------------------------------- |
 |    0 | Every check that ran here passed. Read the `NOT CHECKED` list.        |
 |    1 | A check failed. The report names the job, the step and the log.       |
-|    2 | The run could not be carried out: no Docker, a conflict, a dirty tree |
+|    2 | Nothing was checked: no Docker, a conflict, a dirty tree, no such job |
 
 The headline says `PASSED: every job` only when nothing was left unchecked. Otherwise it says
 `PASSED HERE, BUT NOT COMPLETE`. A job with a step that could not be answered is listed under `PARTLY
-CHECKED`, never under `PASSED`.
+CHECKED`, never under `PASSED`. A job whose condition is false is listed under `SKIPPED`, so every job of
+the workflows appears in the report.
 
 ## Where the checks come from
 
@@ -46,7 +47,7 @@ steps. A new job or step in a workflow is part of the next local run without a c
 jobs run first and select the rest, as on GitHub.
 
 An action, input, shell or job setting the command does not know is reported as not checked, and so is
-every step that reads the answer of an unchecked step. An expression it cannot parse ends the job or
+every step or job that reads the answer of an unchecked step. An expression it cannot parse ends the job or
 the run with an error. Nothing unknown counts as passed. `scripts/lib/ci-local/plan.mjs` holds the only
 special cases, each with its reason:
 
@@ -68,7 +69,7 @@ special cases, each with its reason:
 - **No folder of your machine is mounted** into a container. The candidate lives in a Docker volume,
   so a container holds no file of the host open.
 
-All containers together get at most 90 % of Docker's processors and memory. Another job starts only while
+Two or more containers together get at most 90 % of Docker's processors and memory. Another job starts only while
 the machine's processors are less than 70 % busy, 16 GB of memory are available on top of a 10 % reserve,
 and the previous job has had 20 seconds to settle. The report shows the peak of processors, memory
 and open files.
@@ -81,6 +82,8 @@ and open files.
   review. Run `npm run gates:sonar` as well ([`local-sonar.md`](local-sonar.md)); CodeQL runs only on
   GitHub.
 - The aggregate `ci` job, because it judges jobs that did not run here.
+- Repository variables. They read as empty here. While `KEIKO_CI_FULL_TESTS` is set on GitHub, the pull
+  request runs every test and this command only those the change selects.
 
 **arm64 instead of x64.** On a Mac the Linux containers are arm64, and GitHub's runners are x64. Native
 modules, browser builds and timing-sensitive tests can differ. A Linux job that passes here and fails

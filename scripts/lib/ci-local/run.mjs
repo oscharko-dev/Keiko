@@ -6,10 +6,15 @@ import { join } from "node:path";
 import { finished as streamFinished } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { combineLegs, NOT_SELECTED, planJob, readyJobs } from "./plan.mjs";
-import { logTail } from "./report.mjs";
+import { combineLegs, NOT_SELECTED, planJob, readyJobs, skippedJob } from "./plan.mjs";
+import { isPartial, logTail } from "./report.mjs";
 
 const POLL_MS = 5_000;
+
+function progressLine(job) {
+  if (job.result === "failure") return `✘ ${job.name}`;
+  return isPartial(job) ? `◐ ${job.name} (partly checked)` : `✔ ${job.name}`;
+}
 
 /** One workflow's progress: which jobs are planned and what each finished job answered. */
 class WorkflowProgress {
@@ -20,7 +25,7 @@ class WorkflowProgress {
     this.open = new Map();
   }
 
-  /** Plans every job whose needs are done and returns the legs that can start now. */
+  /** Plans every job whose needs are done and returns their legs, a skipped job included. */
   advance(environment) {
     const legs = [];
     for (;;) {
@@ -35,7 +40,7 @@ class WorkflowProgress {
     this.planned.add(id);
     this.open.set(id, legs);
     this.settle(id);
-    return legs;
+    return legs.length === 0 ? [skippedJob(this.workflow, id)] : legs;
   }
 
   /** Closes a job once none of its legs is still waiting or running. */
@@ -101,6 +106,7 @@ export class LocalRun {
 
   accept(leg, progress) {
     this.jobs.push(leg);
+    if (leg.result !== undefined) return;
     if (leg.reason === undefined && !this.selects(leg)) {
       leg.reason = NOT_SELECTED;
       progress.settle(leg.id);
@@ -124,8 +130,11 @@ export class LocalRun {
     await streamFinished(log);
     Object.assign(job, outcome, { elapsed: Date.now() - started });
     this.timings[job.key] = job.elapsed;
-    this.print(`${job.result === "success" ? "✔" : "✘"} ${job.name}`);
-    if (job.result === "failure") this.print(logTail(job.log).join("\n"));
+    // After a stop the job was ended from outside; what it answered says nothing.
+    if (!this.stopped) {
+      this.print(progressLine(job));
+      if (job.result === "failure") this.print(logTail(job.log).join("\n"));
+    }
     job.progress.settle(job.id);
     return job;
   }
