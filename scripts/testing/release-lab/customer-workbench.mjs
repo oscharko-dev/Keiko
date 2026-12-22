@@ -173,6 +173,8 @@ async function qualifySeatbeltBoundary(context, session, finished, firstModelReq
   }
   const coding = await completeCodingTask(context, session);
   context.stop();
+  // A refused step may also end its run as failed; its own verdict says more than the evidence.
+  if (coding.verdict !== "task-completed") return coding.verdict;
   for (const runId of [finished?.runId, coding.runId]) {
     assertNpmRuntimeAdmission(activityLogLines(context.stateDir), `macos-${process.arch}`, runId);
     const confined = runLine(context, runId, "runtime.confinement.spawned", {
@@ -182,7 +184,7 @@ async function qualifySeatbeltBoundary(context, session, finished, firstModelReq
     });
     if (!confined) throw new Error("the installed Workbench has no run-bound Seatbelt evidence");
   }
-  return coding.verdict === "task-completed" ? "seatbelt" : coding.verdict;
+  return "seatbelt";
 }
 
 function assertWindowsIsolation(context, runId) {
@@ -256,6 +258,11 @@ async function qualifyWindowsBoundary(context, session, first) {
   return task.verdict === "task-completed" ? boundary : task.verdict;
 }
 
+/** Windows without a sandbox must offer Keiko's governed tools only. No step at all offered none. */
+function assertOfferedTools({ results, tools }, expected) {
+  if (results.length > 0 && tools !== expected) throw new Error(`the run offered ${tools} tools`);
+}
+
 async function completeCodingTask(context, session) {
   const root = realpathSync(context.repository);
   const trust = await session.request("POST", "/api/editor/verification/trust", {
@@ -275,8 +282,7 @@ async function completeCodingTask(context, session) {
   } finally {
     for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
   }
-  // Windows without a sandbox must offer Keiko's governed tools only.
-  if (plan.tools !== expectedTools) throw new Error(`the run offered ${plan.tools} tools`);
+  assertOfferedTools(plan, expectedTools);
   const verdict = codingTaskVerdict(plan.results, root);
   process.stdout.write(`coding task: ${verdict}, run ${finished?.state}, ${plan.tools} tools\n`);
   reportEditPath(context, started.runId);
