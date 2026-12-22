@@ -30,6 +30,8 @@ function attempt(context, action, open = false) {
     return { ok: true, output: context.command(action, open) };
   } catch (error) {
     if (typeof error.status !== "number" && error.code !== "ETIMEDOUT") throw error;
+    // Keiko's own reason decides whether a refusal belongs to the product or to this lab.
+    process.stderr.write(`keiko ${action}: ${String(error.stderr ?? "").trim() || error.code}\n`);
     return { ok: false, output: "" };
   }
 }
