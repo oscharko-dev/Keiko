@@ -1,0 +1,209 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  resolveWindowsPowerShellExecutable,
+  resolveWindowsSystemDirectory,
+} from "@oscharko-dev/keiko-security";
+import { requireCreatedChild } from "./nativeChildCreation.js";
+
+export interface UnguardedProcessEntry {
+  readonly pid: number;
+  readonly parentPid: number;
+  /** Decimal FILETIME ticks exceed Number precision. */
+  readonly createdAt: string;
+}
+
+type Snapshot = readonly UnguardedProcessEntry[] | undefined;
+const MAX_BYTES = 16 * 1024 * 1024;
+const QUERY_MS = 30_000;
+
+// Keep only the Windows host warm. Each literal request runs CIM again. Framing uses the
+// count before enumeration and the host's own sequence. EOF also stops it if Keiko exits.
+const QUERY = `
+$ErrorActionPreference = 'Stop'
+$sequence = 0
+while ($null -ne ($request = [Console]::In.ReadLine())) {
+  if ($request -cne 'snapshot') { exit 1 }
+  $sequence += 1
+  $rows = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate)
+  $tag = "$sequence $($rows.Count)"
+  [Console]::Out.Write("snapshot $tag|")
+  foreach ($row in $rows) {
+    [Console]::Out.Write("$($row.ProcessId) $($row.ParentProcessId) $($row.CreationDate.ToFileTimeUtc())|")
+  }
+  [Console]::Out.WriteLine("done $tag")
+  $rows = $null
+}
+`;
+
+function startReader(): ChildProcessWithoutNullStreams {
+  const root = resolveWindowsSystemDirectory();
+  const child = spawn(
+    resolveWindowsPowerShellExecutable(),
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", QUERY],
+    {
+      cwd: root,
+      env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
+      windowsHide: true,
+      shell: false,
+      stdio: "pipe",
+    },
+  );
+  requireCreatedChild(child);
+  return child;
+}
+
+function parseEntry(line: string): UnguardedProcessEntry | undefined {
+  const match = /^(0|[1-9]\d{0,9}) (0|[1-9]\d{0,9}) (0|[1-9]\d{0,18})$/u.exec(line);
+  if (!match) return undefined;
+  const [, id, parent, createdAt] = match;
+  const pid = Number(id);
+  const parentPid = Number(parent);
+  if (pid > 0xffff_ffff || parentPid > 0xffff_ffff) return undefined;
+  if (createdAt === undefined || BigInt(createdAt) > 0x7fff_ffff_ffff_ffffn) return undefined;
+  return { pid, parentPid, createdAt };
+}
+
+// Reject a damaged row before materializing the rest of a potentially large table.
+export function parseProcessTable(output: string, separator: "\n" | "|" = "\n"): Snapshot {
+  const body = separator === "|" ? output : output.replaceAll("\r\n", "\n").replace(/\n$/u, "");
+  const text = body + separator;
+  const entries = new Map<number, UnguardedProcessEntry>();
+  let start = 0;
+  while (start < text.length) {
+    const end = text.indexOf(separator, start);
+    const entry = parseEntry(text.slice(start, end));
+    if (!entry || entries.has(entry.pid)) return undefined;
+    entries.set(entry.pid, entry);
+    start = end + 1;
+  }
+  return [...entries.values()];
+}
+
+function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined): Snapshot {
+  const text = bytes.toString("latin1");
+  const start = text.indexOf("|");
+  const end = text.lastIndexOf("|");
+  if (start < 0 || end <= start) return undefined;
+  const entries = parseProcessTable(text.slice(start + 1, end), "|");
+  if (!entries?.some((row) => row.pid === process.pid)) return undefined;
+  if (!entries.some((row) => row.pid === reader && row.parentPid === process.pid)) return undefined;
+  const tag = `${String(sequence)} ${String(entries.length)}`;
+  if (text.slice(0, start) !== `snapshot ${tag}` || text.slice(end + 1) !== `done ${tag}\r\n`)
+    return undefined;
+  return entries;
+}
+
+interface Request {
+  readonly resolve: (rows: Snapshot) => void;
+  readonly final: boolean;
+  readonly timer: NodeJS.Timeout;
+  readonly deadline: number;
+  readonly chunks: Buffer[];
+  size: number;
+  rows?: Snapshot;
+}
+
+/** One outstanding request on one private pipe pair for one unguarded tree. */
+export class WindowsProcessTable {
+  private child: ChildProcessWithoutNullStreams | undefined;
+  private pending: Request | undefined;
+  private sequence = 0;
+  private stopped = false;
+
+  public async read(final: boolean): Promise<Snapshot> {
+    if (this.stopped || this.pending !== undefined) {
+      this.stop();
+      return undefined;
+    }
+    let rows: Snapshot;
+    try {
+      const deadline = performance.now() + QUERY_MS;
+      this.child ??= this.launch();
+      const child = this.child;
+      rows = await new Promise<Snapshot>((resolve) => {
+        this.sequence += 1;
+        this.pending = {
+          resolve,
+          final,
+          deadline,
+          timer: setTimeout(() => {
+            this.stop();
+          }, deadline - performance.now()).unref(),
+          chunks: [],
+          size: 0,
+        };
+        if (final) child.stdin.end("snapshot\n");
+        else child.stdin.write("snapshot\n");
+      });
+      return rows;
+    } finally {
+      if (rows === undefined) this.stop();
+    }
+  }
+
+  private launch(): ChildProcessWithoutNullStreams {
+    const child = startReader();
+    const fail = (): void => {
+      this.stop();
+    };
+    child.on("error", fail);
+    for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe.on("error", fail);
+    for (const pipe of [child.stdout, child.stderr]) {
+      pipe.once("close", () => {
+        if (!pipe.readableEnded) fail();
+      });
+    }
+    child.stdin.once("close", () => {
+      if (!child.stdin.writableFinished) fail();
+    });
+    child.stderr.on("data", fail);
+    child.stdout.on("data", (chunk: Buffer) => {
+      this.receive(chunk);
+    });
+    child.stdout.once("end", () => {
+      if (!this.pending?.final || !this.pending.rows) fail();
+    });
+    child.once("close", (code) => {
+      this.stopped = true;
+      // Only a full final reply followed by a clean child close proves absence.
+      const clean = code === 0 && child.stdout.readableEnded && child.stderr.readableEnded;
+      this.finish(clean && this.pending?.final ? this.pending.rows : undefined);
+    });
+    return child;
+  }
+
+  private receive(chunk: Buffer): void {
+    const request = this.pending;
+    if (!request || request.rows || request.size + chunk.length > MAX_BYTES) {
+      this.stop();
+      return;
+    }
+    request.chunks.push(chunk);
+    request.size += chunk.length;
+    const newline = chunk.indexOf(10);
+    if (newline < 0) return;
+    if (newline !== chunk.length - 1) {
+      this.stop();
+      return;
+    }
+    request.rows = decodeFrame(Buffer.concat(request.chunks), this.sequence, this.child?.pid);
+    if (request.rows === undefined) this.stop();
+    else if (!request.final) this.finish(request.rows);
+  }
+
+  private finish(rows: Snapshot): void {
+    const request = this.pending;
+    if (!request) return;
+    this.pending = undefined;
+    clearTimeout(request.timer);
+    request.resolve(performance.now() < request.deadline ? rows : undefined);
+  }
+
+  public stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.finish(undefined);
+    this.child?.stdin.destroy();
+    this.child?.kill("SIGKILL");
+  }
+}

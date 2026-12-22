@@ -14,7 +14,6 @@ import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
-  resolveWindowsPowerShellExecutable,
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
 } from "@oscharko-dev/keiko-security";
@@ -23,6 +22,9 @@ import {
   RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
 } from "./codingRuntimeActivityOperations.js";
 import type { RuntimeProcessTree, RuntimeTreeSignal } from "./runtimeProcessSupervisor.js";
+import { WindowsProcessTable, type UnguardedProcessEntry } from "./windowsProcessTable.js";
+
+export { parseProcessTable, type UnguardedProcessEntry } from "./windowsProcessTable.js";
 
 export const PROCESS_GUARD_UNAVAILABLE = "process-guard-unavailable";
 export type RuntimeTreeIsolation = typeof PROCESS_GUARD_UNAVAILABLE;
@@ -123,13 +125,6 @@ export function recordProcessGuardUnavailable(
   );
 }
 
-export interface UnguardedProcessEntry {
-  readonly pid: number;
-  readonly parentPid: number;
-  /** Creation time as the operating system reports it; pairs with the id against reuse. */
-  readonly createdAt: string;
-}
-
 export interface UnguardedChildProcess {
   readonly pid: number | undefined;
   readonly stdin: Writable;
@@ -150,7 +145,8 @@ export interface UnguardedProcessHost {
   killTree(pid: number): Promise<void>;
   killProcess(pid: number): Promise<void>;
   /** Every process with its parent and creation time, or undefined when the table is unreadable. */
-  listProcesses(): Promise<readonly UnguardedProcessEntry[] | undefined>;
+  listProcesses(final?: boolean): Promise<readonly UnguardedProcessEntry[] | undefined>;
+  releaseProcessTable?(): void;
 }
 
 export interface UnguardedTreeLaunch {
@@ -218,7 +214,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   private startTracking(): void {
     const sample = (): void => {
-      this.polling ??= this.trackDescendants().finally(() => {
+      this.polling ??= this.trackDescendants(true).finally(() => {
         this.polling = undefined;
       });
     };
@@ -281,10 +277,12 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   // Concurrent callers share one attempt; a proven end is kept, an unproven one may be retried.
   private endTree(): Promise<boolean> {
-    this.proof ??= this.reap().then((proven) => {
-      if (!proven) this.proof = undefined;
-      return proven;
-    });
+    this.proof ??= this.reap()
+      .finally(() => this.host.releaseProcessTable?.())
+      .then((proven) => {
+        if (!proven) this.proof = undefined;
+        return proven;
+      });
     return this.proof;
   }
 
@@ -332,9 +330,12 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     });
   }
 
-  private async trackDescendants(): Promise<void> {
+  private async trackDescendants(polling = false): Promise<void> {
     const table = await this.host.listProcesses().catch(() => undefined);
     if (table !== undefined) this.observe(table);
+    // A later poll can try a new reader. During a reap a failed reader invalidates
+    // the whole attempt, including the final absence check.
+    else if (polling) this.host.releaseProcessTable?.();
   }
 
   private observe(table: readonly UnguardedProcessEntry[]): void {
@@ -379,7 +380,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   /** The tracked descendants still alive, or undefined when the table cannot be read. */
   private async liveDescendants(requireRootGone = false): Promise<readonly number[] | undefined> {
-    const table = await this.host.listProcesses().catch(() => undefined);
+    const table = await this.host.listProcesses(requireRootGone).catch(() => undefined);
     if (table === undefined) return undefined;
     // Scan the proof snapshot too. A new descendant can outlive a previously tracked parent.
     this.observe(table);
@@ -440,13 +441,9 @@ function knownParents(
   return parents;
 }
 
-const WINDOWS_PROCESS_TABLE_SCRIPT =
-  "$ErrorActionPreference = 'Stop'; " +
-  "Get-CimInstance Win32_Process | ForEach-Object { " +
-  '"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToFileTimeUtc())" }';
-
 /** Production host: Node child processes, `taskkill`, and the CIM process table. */
 export function windowsUnguardedProcessHost(): UnguardedProcessHost {
+  let reader = new WindowsProcessTable();
   return {
     startProcess: (executable, args, options): UnguardedChildProcess =>
       spawnUnguardedChild(executable, args, options),
@@ -464,31 +461,12 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
         process.kill(pid, "SIGKILL");
         resolve();
       }),
-    listProcesses: async (): Promise<readonly UnguardedProcessEntry[] | undefined> => {
-      const output = await runForOutput(resolveWindowsPowerShellExecutable(), [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        WINDOWS_PROCESS_TABLE_SCRIPT,
-      ]);
-      return output === undefined ? undefined : parseProcessTable(output);
+    listProcesses: (final = false) => reader.read(final),
+    releaseProcessTable: (): void => {
+      reader.stop();
+      reader = new WindowsProcessTable();
     },
   };
-}
-
-// A partial listing can never prove absence. A real Windows snapshot includes at least the
-// reader itself. Reject duplicate identities and missing or malformed FILETIME values.
-export function parseProcessTable(output: string): readonly UnguardedProcessEntry[] | undefined {
-  const entries = new Map<number, UnguardedProcessEntry>();
-  for (const line of output.trim().split(/\r?\n/u)) {
-    const match = /^(\d{1,10}) (\d{1,10}) (\d{1,20})$/u.exec(line);
-    if (match === null) return undefined;
-    const [, id, parent, createdAt] = match;
-    const pid = Number(id);
-    if (createdAt === undefined || entries.has(pid)) return undefined;
-    entries.set(pid, { pid, parentPid: Number(parent), createdAt });
-  }
-  return [...entries.values()];
 }
 
 function spawnUnguardedChild(

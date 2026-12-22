@@ -1129,6 +1129,259 @@ describe("the unguarded tree's root exit", () => {
   });
 });
 
+class ProcessTableChild extends EventEmitter {
+  public readonly pid = process.pid + 1;
+  public readonly stdin = new PassThrough();
+  public readonly stdout = new PassThrough();
+  public readonly stderr = new PassThrough();
+  public readonly stdio = [this.stdin, this.stdout, this.stderr];
+  public readonly kill = vi.fn(() => this.emit("close", null));
+  public readonly requests: string[] = [];
+  public readonly self = `${String(this.pid)} ${String(process.pid)} 133000000000000002`;
+  public readonly owner = `${String(process.pid)} 0 133000000000000001`;
+
+  public constructor(reply: (sequence: number) => void, code: number | null = 0) {
+    super();
+    this.stdin.on("data", (chunk: Buffer) => {
+      this.requests.push(chunk.toString("utf8"));
+      reply(this.requests.length);
+    });
+    if (code !== null) {
+      this.stdin.once("finish", () => {
+        this.stderr.end();
+        this.stdout.once("end", () => this.emit("close", code));
+        this.stdout.end();
+      });
+    }
+  }
+
+  public frame(sequence: number, rows = [this.owner, this.self]): string {
+    const tag = `${String(sequence)} ${String(rows.length)}`;
+    return `snapshot ${tag}|${rows.join("|")}|done ${tag}\r\n`;
+  }
+}
+
+describe("the production Windows process table", () => {
+  const originalSpawn = createProcess.getMockImplementation();
+  afterEach(() => {
+    createProcess.mockReset();
+    if (originalSpawn !== undefined) createProcess.mockImplementation(originalSpawn);
+  });
+
+  it("uses one Windows host for the poll and three independent ordered cleanup reads", async () => {
+    const root = new FakeChild(process.pid + 2);
+    const descendant = process.pid + 3;
+    const events: string[] = [];
+    const reader = new ProcessTableChild((sequence) => {
+      events.push("query");
+      const rows = [reader.owner, reader.self];
+      if (sequence <= 2) rows.push(`${String(root.pid)} 1 100`);
+      if (sequence === 3) rows.push(`${String(descendant)} ${String(root.pid)} 300`);
+      const output = reader.frame(sequence, rows);
+      reader.stdout.write(output.slice(0, -1));
+      reader.stdout.write(output.slice(-1));
+    });
+    createProcess.mockReturnValue(reader);
+    // Let the old one-shot entry finish too, so the regression fails on the host count.
+    execute.mockImplementation(
+      (_file, _args, _options, callback: (error: null, stdout: string) => void) => {
+        callback(null, `${String(root.pid)} 1 100\n`);
+      },
+    );
+    const tree = WindowsUnguardedRuntimeTree.start(
+      { runId: "run-4931", executable: "opencode.exe", args: [], cwd: "workspace", env: {} },
+      {
+        ...windowsUnguardedProcessHost(),
+        startProcess: () => root,
+        killTree: () => {
+          events.push("root");
+          root.emit("exit", 1);
+          return Promise.resolve();
+        },
+        killProcess: (pid) => {
+          events.push(`kill ${String(pid)}`);
+          return Promise.resolve();
+        },
+      },
+      createBufferedServerLogSink(),
+    );
+    const proven = await tree.reconcile();
+    expect(createProcess).toHaveBeenCalledOnce();
+    expect(createProcess).toHaveBeenCalledWith(
+      expect.stringMatching(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/iu),
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        expect.stringContaining("Win32_Process -Property ProcessId,ParentProcessId,CreationDate"),
+      ],
+      expect.objectContaining({ shell: false, windowsHide: true }),
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(reader.requests).toEqual(Array<string>(4).fill("snapshot\n"));
+    expect(events).toEqual([
+      "query",
+      "query",
+      "root",
+      "query",
+      `kill ${String(descendant)}`,
+      "query",
+    ]);
+    expect(reader.stdin.writableFinished).toBe(true);
+    expect(proven).toBe(true);
+  });
+
+  it.each([
+    ["replay", (child: ProcessTableChild): string => child.frame(1)],
+    ["future", (child: ProcessTableChild): string => child.frame(3)],
+    ["count", (child: ProcessTableChild): string => child.frame(2).replaceAll("2 2", "2 3")],
+    ["footer", (child: ProcessTableChild): string => child.frame(2).replace("done 2", "done 1")],
+    [
+      "duplicate",
+      (child: ProcessTableChild): string => child.frame(2, [child.owner, child.self, child.self]),
+    ],
+    ["orphan", (child: ProcessTableChild): string => child.frame(2, [child.owner])],
+    ["missing owner", (child: ProcessTableChild): string => child.frame(2, [child.self])],
+    [
+      "wrong parent",
+      (child: ProcessTableChild): string =>
+        child.frame(2, [child.owner, `${String(child.pid)} 0 1`]),
+    ],
+    [
+      "malformed",
+      (child: ProcessTableChild): string => child.frame(2, [child.owner, child.self, "bad"]),
+    ],
+    [
+      "invalid PID",
+      (child: ProcessTableChild): string =>
+        child.frame(2, [child.owner, child.self, "4294967296 1 1"]),
+    ],
+    [
+      "invalid time",
+      (child: ProcessTableChild): string =>
+        child.frame(2, [child.owner, child.self, "0 1 9223372036854775808"]),
+    ],
+    [
+      "padded time",
+      (child: ProcessTableChild): string => child.frame(2, [child.owner, child.self, "0 1 0001"]),
+    ],
+    ["partial", (child: ProcessTableChild): string => child.frame(2).slice(0, -1)],
+    ["trailing", (child: ProcessTableChild): string => child.frame(2) + child.frame(3)],
+  ] as const)("withholds a final table with a %s response", async (_reason, corrupt) => {
+    const child = new ProcessTableChild((n) => {
+      child.stdout.write(n === 1 ? child.frame(n) : corrupt(child));
+    });
+    createProcess.mockReturnValue(child);
+    const host = windowsUnguardedProcessHost();
+    await expect(host.listProcesses()).resolves.toHaveLength(2);
+    await expect(host.listProcesses(true)).resolves.toBeUndefined();
+    expect(createProcess).toHaveBeenCalledOnce();
+  });
+
+  it("discards unsolicited output between requests until a new attempt", async () => {
+    const child = new ProcessTableChild((n) => {
+      child.stdout.write(child.frame(n));
+    });
+    const next = new ProcessTableChild((n) => {
+      next.stdout.write(next.frame(n));
+    });
+    createProcess.mockReturnValueOnce(child).mockReturnValueOnce(next);
+    const host = windowsUnguardedProcessHost();
+    await expect(host.listProcesses()).resolves.toHaveLength(2);
+    child.stdout.write(child.frame(2));
+    await expect(host.listProcesses(true)).resolves.toBeUndefined();
+    expect(child.kill).toHaveBeenCalledOnce();
+    host.releaseProcessTable?.();
+    await expect(host.listProcesses(true)).resolves.toHaveLength(2);
+    expect(next.requests).toEqual(["snapshot\n"]);
+  });
+
+  it("refuses even a complete final frame if the host exits unsuccessfully", async () => {
+    const child = new ProcessTableChild((n) => {
+      child.stdout.write(child.frame(n));
+    }, 1);
+    createProcess.mockReturnValue(child);
+    await expect(windowsUnguardedProcessHost().listProcesses(true)).resolves.toBeUndefined();
+  });
+
+  it.each(["throw", "deferred"] as const)(
+    "fails closed on reader creation failure (%s)",
+    async (kind) => {
+      const failure = Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" });
+      const child = new EventEmitter();
+      createProcess.mockImplementation(() => {
+        if (kind === "throw") throw failure;
+        queueMicrotask(() => child.emit("error", failure));
+        return child;
+      });
+      const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+      const log = createBufferedServerLogSink();
+      const tree = WindowsUnguardedRuntimeTree.start(
+        { runId: "run-4931", executable: "opencode.exe", args: [], cwd: "workspace", env: {} },
+        {
+          ...windowsUnguardedProcessHost(),
+          startProcess: (...args) => os.host.startProcess(...args),
+          killTree: (pid) => os.host.killTree(pid),
+        },
+        log,
+      );
+      expect(await tree.reconcile()).toBe(false);
+      expect(createProcess).toHaveBeenCalledTimes(2);
+      expect(log.events.at(-1)).toMatchObject({
+        op: "runtime.process-guard.unguarded-reap",
+        correlationId: "run-4931",
+      });
+      expect(JSON.stringify(log.events)).not.toContain("UNKNOWN");
+    },
+  );
+
+  it.each(["stdin", "stdout", "stderr"] as const)("aborts on premature %s close", async (pipe) => {
+    const child = new ProcessTableChild(() => {
+      child[pipe].destroy();
+    });
+    createProcess.mockReturnValue(child);
+    await expect(windowsUnguardedProcessHost().listProcesses()).resolves.toBeUndefined();
+    expect(child.kill).toHaveBeenCalledOnce();
+  });
+
+  it.each(["error", "stdin", "stdout", "stderr", "diagnostic", "oversize"] as const)(
+    "stops the reader on %s and never uses a stale snapshot",
+    async (failure) => {
+      const child = new ProcessTableChild(() => {
+        if (failure === "oversize") child.stdout.write(Buffer.alloc(16 * 1024 * 1024 + 1));
+        else if (failure === "diagnostic") child.stderr.write("diagnostic");
+        else if (failure === "error") child.emit("error", new Error("failed"));
+        else child[failure].emit("error", new Error("pipe"));
+      });
+      createProcess.mockReturnValue(child);
+      const host = windowsUnguardedProcessHost();
+      await expect(host.listProcesses()).resolves.toBeUndefined();
+      await expect(host.listProcesses(true)).resolves.toBeUndefined();
+      expect(child.kill).toHaveBeenCalledOnce();
+      expect(createProcess).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("bounds the final reply and reader exit together", async () => {
+    vi.useFakeTimers();
+    try {
+      const child = new ProcessTableChild((n) => {
+        child.stdout.write(child.frame(n));
+      }, null);
+      createProcess.mockReturnValue(child);
+      const pending = windowsUnguardedProcessHost().listProcesses(true);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(child.kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toBeUndefined();
+      expect(child.kill).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("the production process host", () => {
   it("starts a real child process with its pipes and reports its exit code", async () => {
     const workspace = realpathSync(mkdtempSync(join(tmpdir(), "keiko-unguarded-host-")));

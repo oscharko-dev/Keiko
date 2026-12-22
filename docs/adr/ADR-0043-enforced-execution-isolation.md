@@ -1449,6 +1449,12 @@ or asynchronous error. Before a fallback launch the server rechecks admission an
 gateway and workspace binding. The plain child uses the host network policy and governed tools.
 Cleanup requires the spawned root's exit, a readable final process table, absence of the root
 identity and absence of known descendants, including descendants first observed in that table.
+The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
+every snapshot can consume the shutdown budget before the final query runs. Each request asks
+for a fresh CIM process table. Only the fixed snapshot request crosses stdin. The reader accepts
+no application commands. It checks sequence, count and process identities and requires a complete
+final response and a clean reader exit. Missing evidence still requires recovery. The graceful
+and forced shutdown deadlines are unchanged.
 Process snapshots cannot establish membership through an intermediate parent that was never
 observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.
 
