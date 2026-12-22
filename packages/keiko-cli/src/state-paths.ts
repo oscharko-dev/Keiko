@@ -135,6 +135,15 @@ export function resolveStateDir(cwd: string, env: EnvSource, stateDirArg?: strin
   return isAbsolute(value) ? value : resolve(cwd, value);
 }
 
+// Keiko keeps its data in the folder it starts from, and nothing in the top folder of a drive (`/`,
+// `C:\`). No choice of state directory helps there, so the refusal names the one step that does.
+function topFolderRefusal(cwd: string): string | undefined {
+  const startFolder = resolve(cwd);
+  return dirname(startFolder) === startFolder
+    ? `keiko: Keiko cannot be used from the top folder of a drive (${startFolder}). Change to another folder, for example your home folder, and run the command again.`
+    : undefined;
+}
+
 // Home-contained variant of `resolveStateDir` (#KEIKO-0330). When the state dir comes
 // from an explicit `--state-dir` argument or `KEIKO_STATE_DIR`, its resolved realpath
 // MUST live under the user's homedir or equal the default `<cwd>/.keiko`. Native restarts
@@ -165,7 +174,8 @@ export function resolveContainedStateDir(
     if (e instanceof LauncherError && e.code === "PATH_ESCAPE") {
       throw new LauncherError(
         "STATE_DIR_ESCAPE",
-        `keiko: ${selected.source} resolves outside ${workspaceBound ? "the selected working directory" : "the user's home directory"}; refusing to proceed.`,
+        (workspaceBound ? topFolderRefusal(cwd) : undefined) ??
+          `keiko: ${selected.source} resolves outside ${workspaceBound ? "the selected working directory" : "the user's home directory"}; refusing to proceed.`,
       );
     }
     throw e;
@@ -262,7 +272,8 @@ export function assertStateDirOutsideStartFolder(
   }
   throw new LauncherError(
     "STATE_DIR_IN_START_FOLDER",
-    `keiko: ${label} lies inside the folder Keiko starts from, where Keiko keeps no data. Choose a folder outside it, or its ${DEFAULT_STATE_DIR_NAME} folder; refusing to proceed.`,
+    topFolderRefusal(cwd) ??
+      `keiko: ${label} lies inside the folder Keiko starts from, where Keiko keeps no data. Choose a folder outside it, or its ${DEFAULT_STATE_DIR_NAME} folder; refusing to proceed.`,
   );
 }
 

@@ -1,6 +1,6 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, parse, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
@@ -59,6 +59,19 @@ describe("resolveStateDir", () => {
     expect(() => resolveContainedStateDir(cwd, {}, cwd)).toThrow(
       expect.objectContaining({ code: "STATE_DIR_ESCAPE" }),
     );
+  });
+
+  it("says from the top folder of a drive which step helps, whatever the state directory", () => {
+    const top = parse(process.cwd()).root;
+    const home = makeRoot();
+    const helps = expect.objectContaining({
+      message: expect.stringMatching(/top folder of a drive .*Change to another folder/u) as string,
+    }) as Error;
+    expect(() => resolveContainedStateDir(top, {}, home)).toThrow(helps);
+    const chosen = resolveContainedStateDir(top, {}, home, join(home, "state"));
+    expect(() => {
+      assertStateDirOutsideStartFolder(top, chosen, {});
+    }).toThrow(helps);
   });
 
   it("accepts an absent default state directory below a canonical working directory", () => {
