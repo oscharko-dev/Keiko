@@ -527,8 +527,10 @@ export interface CodingWorkbenchRuntimeLifecycleBody {
 export function getCodingWorkbenchRuntimeReadiness(
   requestedMode: CodingWorkbenchMode,
   workbenchSlot?: number,
+  opened = false,
 ): Promise<CodingWorkbenchRuntimeReadiness> {
   const query = new URLSearchParams({ requestedMode });
+  if (opened) query.set("opened", "1");
   return sendRuntimeRequest("readiness", undefined, (signal, correlationId) =>
     bffFetchJson(
       `${RUNTIME_ROOT}/readiness?${query.toString()}`,

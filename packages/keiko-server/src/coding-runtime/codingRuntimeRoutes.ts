@@ -897,15 +897,14 @@ export async function handleCodingRuntimeReadiness(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const values = ctx.url.searchParams.getAll("requestedMode");
+  const opened = ctx.url.searchParams.getAll("opened");
   const parsed = parseCodingWorkbenchRuntimeReadinessRequest({ requestedMode: values[0] });
-  if (
-    values.length !== 1 ||
-    [...ctx.url.searchParams.keys()].some((key) => key !== "requestedMode")
-  ) {
+  if (!validReadinessQuery(ctx.url.searchParams, values, opened))
     return failureResult("invalid-intent", ctx.correlationId);
-  }
   if (!parsed.ok) return failureResult("invalid-intent", ctx.correlationId);
   const availability = codingRuntimeAvailability(deps);
+  if (availability.runtimeAvailable && opened[0] === "1")
+    deps.codingRuntimeWarmWindowsSupervisor?.(ctx.correlationId);
   return {
     status: 200,
     body: {
@@ -919,6 +918,19 @@ export async function handleCodingRuntimeReadiness(
       ...composedProfileReadiness(deps),
     },
   };
+}
+
+function validReadinessQuery(
+  query: URLSearchParams,
+  modes: readonly string[],
+  openings: readonly string[],
+): boolean {
+  return (
+    modes.length === 1 &&
+    openings.length <= 1 &&
+    (openings.length === 0 || openings[0] === "1") &&
+    [...query.keys()].every((key) => key === "requestedMode" || key === "opened")
+  );
 }
 
 async function runtimeReadinessAuthority(

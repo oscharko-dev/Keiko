@@ -830,6 +830,7 @@ const WORKBENCH_DIAGNOSTIC_SUMMARIES = [
   // The Workbench uses the workspace package's contained descriptor. The closed error class
   // distinguishes a known absence from an OS refusal without recording a path or process text.
   "secure-read-contained",
+  "windows-program-probe",
 ] as const;
 
 // Compatibility summaries are accepted only by exact match. Existing producers may still supply

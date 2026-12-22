@@ -1,16 +1,17 @@
 import type { ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 
-// Provisional pending the throttled x64 Windows application-control measurements.
+// Ten x64 machines with application control: cold probes reached 1.3 s under load; usually <0.1 s.
 export const WINDOWS_PROGRAM_START_MS = 5_000;
 
-export type WindowsProgramStart = "ready" | "silent-exit" | "silent-timeout" | "unrecognized";
+export type WindowsProgramStart = "ready" | "silent-exit" | "unrecognized";
 
 interface WindowsProgramStartOptions {
   readonly output: Readable;
   readonly expected: readonly Buffer[];
   readonly signal: AbortSignal;
   readonly deadlineAt: number;
+  readonly onWaiting: () => void;
 }
 
 // Read only the first proof. Neither the deadline nor cancellation signals the process.
@@ -43,22 +44,18 @@ export function waitForWindowsProgramStart(
     const finish = (): void => {
       settle(received.length === 0 ? "silent-exit" : "unrecognized");
     };
-    const expire = (): void => {
-      settle(received.length === 0 ? "silent-timeout" : "unrecognized");
-    };
     const receive = (chunk: Buffer): void => {
-      if (performance.now() >= deadlineAt) {
-        expire();
-      } else if (received.length + chunk.length > limit) {
+      if (performance.now() >= deadlineAt) options.onWaiting();
+      if (received.length + chunk.length > limit) {
         settle("unrecognized");
-      } else {
-        received = Buffer.concat([received, chunk]);
-        if (expected.some((proof) => received.equals(proof))) settle("ready");
-        else if (!expected.some((proof) => received.equals(proof.subarray(0, received.length))))
-          settle("unrecognized");
+        return;
       }
+      received = Buffer.concat([received, chunk]);
+      if (expected.some((proof) => received.equals(proof))) settle("ready");
+      else if (!expected.some((proof) => received.equals(proof.subarray(0, received.length))))
+        settle("unrecognized");
     };
-    const timer = setTimeout(expire, Math.max(0, deadlineAt - performance.now()));
+    const timer = setTimeout(options.onWaiting, Math.max(0, deadlineAt - performance.now()));
     signal.addEventListener("abort", cancel, { once: true });
     output.on("data", receive).once("error", fail).once("end", finish).once("close", finish);
     if (output.readableEnded || output.destroyed) finish();

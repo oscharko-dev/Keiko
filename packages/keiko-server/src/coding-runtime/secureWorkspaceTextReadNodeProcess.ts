@@ -10,11 +10,13 @@ import {
   createSecureWorkspaceReadProcessPort,
   type SecureWorkspaceReadChild,
   type SecureWorkspaceReadProcessSpawn,
+  type SecureWorkspaceTextReadProcess,
   type SecureWorkspaceTextReadProcessFactory,
 } from "./secureWorkspaceTextReadProcess.js";
 import { encodeSecureWorkspaceReadResponse } from "./secureWorkspaceTextReadProtocol.js";
 import {
   probeWindowsProgram,
+  rememberWindowsProgramRefusal,
   type WindowsLaunchProbeOutcome,
   type WindowsProbeSource,
 } from "./windowsProgramProbe.js";
@@ -94,7 +96,7 @@ export function createNodeSecureWorkspaceReadProcessFactory(
     create: (artifact: SecureWorkspaceTextReadArtifact) => {
       if (!sameArtifact(options.binding.artifact, artifact))
         throw new Error("secure-workspace-read-artifact-mismatch");
-      return createSecureWorkspaceReadProcessPort({
+      const port = createSecureWorkspaceReadProcessPort({
         executable: options.binding.executable,
         cwd: options.safeCwd,
         spawn,
@@ -105,6 +107,7 @@ export function createNodeSecureWorkspaceReadProcessFactory(
           ? {}
           : { snapshotProtocol: artifact.snapshotProtocol }),
       });
+      return observeActualReaderStart(port, options, artifact);
     },
   });
 }
@@ -152,6 +155,29 @@ async function probeReader(
     source,
   );
   return source.identity === readerProbeSource(binding).identity ? verdict : "probe-failed";
+}
+
+function observeActualReaderStart(
+  port: SecureWorkspaceTextReadProcess,
+  options: NodeSecureWorkspaceReadProcessFactoryOptions,
+  artifact: SecureWorkspaceTextReadArtifact,
+): SecureWorkspaceTextReadProcess {
+  if (
+    artifact.target !== "win32-x64" ||
+    (options.spawn !== undefined && options.probeSpawn === undefined)
+  )
+    return port;
+  return {
+    run: async (request): Promise<Uint8Array> => {
+      const source = readerProbeSource(options.binding);
+      const response = await port.run(request);
+      // A clean exit carrying no reply is decisive. A pipe fault or cancelled invocation
+      // rejects above and cannot change the remembered verdict.
+      if (response.length === 0 && source.identity === readerProbeSource(options.binding).identity)
+        rememberWindowsProgramRefusal(source, "probe-silent-exit");
+      return response;
+    },
+  };
 }
 
 function spawnNodeChild(

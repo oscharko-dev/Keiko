@@ -1,3 +1,4 @@
+import { releaseAfterWindowsProbe, rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
 import {
   resolveWindowsPowerShellExecutable,
   WINDOWS_PROGRAM_START_MS,
@@ -491,7 +492,7 @@ describe("a Windows run whose supervisor is blocked", () => {
     },
   );
 
-  it("remembers a refusal of the real helper when its earlier probe passed", async () => {
+  it("does not remember a creation error after the probe passed", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
     const setup = windowsSetup(probeWindowsHelperLaunch, os.host, true);
     const child = quietHelperProbe();
@@ -510,10 +511,13 @@ describe("a Windows run whose supervisor is blocked", () => {
     await setup.backend.reconcileTreeExit(first.tree);
     expect(createProcess).toHaveBeenCalledTimes(2);
 
+    createProcess.mockImplementationOnce(() => {
+      throw Object.assign(new Error("spawn refused again"), { code: "UNKNOWN", syscall: "spawn" });
+    });
     const next = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
-    if (!next?.ok) throw new Error("expected cached fallback");
+    if (!next?.ok) throw new Error("expected fallback after the second creation failure");
     expect(next.processGuardUnavailable).toBe(true);
-    expect(createProcess).toHaveBeenCalledTimes(2);
+    expect(createProcess).toHaveBeenCalledTimes(3);
     expect(os.spawned).toHaveLength(2);
     await setup.backend.reconcileTreeExit(next.tree);
   });
@@ -600,8 +604,7 @@ describe("a Windows run whose supervisor is blocked", () => {
           abort.abort();
         }
         const control: unknown = (await stopped)[0];
-        if (!Buffer.isBuffer(control)) throw new Error("expected a binary control packet");
-        expect(Buffer.from(control)).toEqual(Buffer.from("4b5243310100030000000000", "hex"));
+        expect(control).toEqual(Buffer.from("4b5243310100030000000000", "hex"));
         expect(controlInput.writableEnded).toBe(false);
         if (scenario !== "stop-after-launch") controlOutput.write(jobReply(1));
         controlOutput.end(jobReply(2));
@@ -736,7 +739,7 @@ describe("a Windows run whose supervisor is blocked", () => {
       { pid: 100, parentPid: 1, createdAt: "100" },
       { pid: 300, parentPid: 100, createdAt: "300" },
     ]);
-    const setup = windowsSetup("probe-timeout", os.host);
+    const setup = windowsSetup("probe-waiting", os.host);
     const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
     if (result?.ok !== true) throw new Error("expected the unguarded run to start");
     // Pid 300 is tracked at the reap's first listing, then ends and the id is reused.
@@ -2073,7 +2076,7 @@ function quietHelperProbe(): EventEmitter & {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  return Object.assign(new EventEmitter(), {
+  const child = Object.assign(new EventEmitter(), {
     pid: 123,
     stdin,
     stdout,
@@ -2082,6 +2085,14 @@ function quietHelperProbe(): EventEmitter & {
     kill: vi.fn(),
     unref: vi.fn(),
   });
+  let exited = false;
+  child.once("exit", () => {
+    exited = true;
+  });
+  stdout.on("end", () => {
+    if (!exited) child.emit("exit", 0);
+  });
+  return child;
 }
 
 describe("the helper launch probe", () => {
@@ -2107,7 +2118,7 @@ describe("the helper launch probe", () => {
       createProcess.mockReturnValueOnce(child);
       const result = probeWindowsHelperLaunch("helper", admission.signal);
       await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
-      await expect(result).resolves.toBe("probe-timeout");
+      await expect(result).resolves.toBe("probe-waiting");
       expect(createProcess).toHaveBeenCalledOnce();
       expect(child.kill).not.toHaveBeenCalled();
       expect(child.unref).toHaveBeenCalledOnce();
@@ -2116,11 +2127,12 @@ describe("the helper launch probe", () => {
     }
   });
 
-  it("refuses foreign output immediately, before the process ends or the deadline elapses", async () => {
+  it("remembers foreign output once the process exits", async () => {
     const child = quietHelperProbe();
     createProcess.mockReturnValueOnce(child);
     const started = probeWindowsHelperLaunch("helper", admission.signal);
     child.stdout.write("different application");
+    child.emit("exit", 0);
     await expect(started).resolves.toBe("probe-mismatch");
     expect(child.kill).not.toHaveBeenCalled();
     expect(createProcess).toHaveBeenCalledOnce();
@@ -2141,6 +2153,113 @@ describe("the helper launch probe", () => {
       vi.useRealTimers();
     }
   });
+
+  it("uses a late answer from the same probe on the next run and retains its copy until close", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const child = quietHelperProbe();
+      createProcess.mockReturnValueOnce(child);
+      const { helper } = fixture();
+      const source = { path: helper, identity: "late" };
+      const first = probeWindowsHelperLaunch("slow-copy", admission.signal, source);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      await expect(first).resolves.toBe("probe-waiting");
+      const remove = vi.fn(() => Promise.resolve());
+      await releaseAfterWindowsProbe("slow-copy", remove);
+      expect(remove).not.toHaveBeenCalled();
+      await expect(probeWindowsHelperLaunch("other-copy", admission.signal, source)).resolves.toBe(
+        "probe-waiting",
+      );
+      child.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(probeWindowsHelperLaunch("next-copy", admission.signal, source)).resolves.toBe(
+        "started",
+      );
+      expect(remove).not.toHaveBeenCalled();
+      child.emit("close", 0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(remove).toHaveBeenCalledOnce();
+      expect(createProcess).toHaveBeenCalledOnce();
+      expect(child.kill).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a newer refusal even when the watched copy answers correctly", async () => {
+    const child = quietHelperProbe();
+    createProcess.mockReturnValueOnce(child);
+    const { helper } = fixture();
+    const source = { path: helper, identity: "newer-refusal" };
+    const pending = probeWindowsHelperLaunch("old-copy", admission.signal, source);
+    rememberWindowsProgramRefusal(source, "probe-silent-exit");
+    child.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    await expect(pending).resolves.toBe("started");
+    await expect(probeWindowsHelperLaunch("new-copy", admission.signal, source)).resolves.toBe(
+      "probe-silent-exit",
+    );
+    expect(createProcess).toHaveBeenCalledOnce();
+  });
+
+  it("tries a definite refusal again only when a Workbench opens", async () => {
+    const first = quietHelperProbe();
+    const second = quietHelperProbe();
+    createProcess.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const { helper } = fixture();
+    const source = { path: helper, identity: "open-retry" };
+    const refused = probeWindowsHelperLaunch(
+      "first-copy",
+      admission.signal,
+      source,
+      "workbench-open",
+    );
+    first.stdout.end();
+    await expect(refused).resolves.toBe("probe-silent-exit");
+    await expect(probeWindowsHelperLaunch("first-run", admission.signal, source)).resolves.toBe(
+      "probe-silent-exit",
+    );
+    const opened = probeWindowsHelperLaunch(
+      "opened-copy",
+      admission.signal,
+      source,
+      "workbench-open",
+    );
+    const joined = probeWindowsHelperLaunch(
+      "parallel-copy",
+      admission.signal,
+      source,
+      "workbench-open",
+    );
+    second.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    await expect(opened).resolves.toBe("started");
+    await expect(joined).resolves.toBe("started");
+    expect(createProcess).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["EBUSY", "ENOENT", "EPIPE"])(
+    "a transient %s never poisons the next probe",
+    async (code) => {
+      const first = quietHelperProbe();
+      const second = quietHelperProbe();
+      const { helper } = fixture();
+      const source = { path: helper, identity: code };
+      const error = Object.assign(new Error("transient error"), { code });
+      if (code === "EPIPE") createProcess.mockReturnValueOnce(first);
+      else
+        createProcess.mockImplementationOnce(() => {
+          throw error;
+        });
+      createProcess.mockReturnValueOnce(second);
+      const attempt = probeWindowsHelperLaunch("first-copy", admission.signal, source);
+      if (code === "EPIPE") first.stdin.emit("error", error);
+      if (code === "EPIPE") await expect(attempt).rejects.toBe(error);
+      else await expect(attempt).resolves.toBe("spawn-refused");
+      const retry = probeWindowsHelperLaunch("retry-copy", admission.signal, source);
+      second.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+      await expect(retry).resolves.toBe("started");
+      expect(createProcess).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("uses the installed file identity across different copies and probes a changed file", async () => {
     const child = quietHelperProbe();
@@ -2176,7 +2295,7 @@ describe("the helper launch probe", () => {
       const started = probeWindowsHelperLaunch("helper", admission.signal);
       clock.mockReturnValue(WINDOWS_PROGRAM_START_MS);
       child.stdout.write('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
-      await expect(started).resolves.toBe("probe-timeout");
+      await expect(started).resolves.toBe("probe-waiting");
     } finally {
       clock.mockRestore();
     }

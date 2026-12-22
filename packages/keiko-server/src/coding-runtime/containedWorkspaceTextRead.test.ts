@@ -351,7 +351,6 @@ async function expectWindowsText(
     text: "sample content",
     info: { type: "file", size: 14 },
   });
-  expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledTimes(2);
   expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledWith(
     undefined,
     expect.objectContaining({
@@ -459,7 +458,7 @@ function readerProbeChild(reply?: Uint8Array): {
   const input = vi.fn();
   const kill = vi.fn();
   stdin.on("data", input);
-  if (reply !== undefined) stdin.on("end", () => stdout.end(reply));
+
   const child = Object.assign(new EventEmitter(), {
     pid: 123,
     stdin,
@@ -469,6 +468,12 @@ function readerProbeChild(reply?: Uint8Array): {
     kill,
     unref: vi.fn(),
   }) as unknown as ChildProcessWithoutNullStreams;
+  if (reply !== undefined) {
+    stdin.on("end", () => {
+      stdout.end(reply);
+      child.emit("exit", 0);
+    });
+  }
   return { child, input, kill };
 }
 
@@ -487,7 +492,7 @@ describe("Windows Workbench reader identification before the request", () => {
     expect(probe.kill).not.toHaveBeenCalled();
   });
 
-  it("remembers a silent probe without killing the foreign process", async () => {
+  it("keeps a silent probe waiting without authorizing the fallback or killing the process", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       const probe = readerProbeChild();
@@ -501,15 +506,18 @@ describe("Windows Workbench reader identification before the request", () => {
       const pending = port.readText(request);
       await spawned.promise;
       await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
-      await expect(pending).resolves.toEqual({ ok: true, text: "sample content" });
-      await expect(port.readText(request)).resolves.toEqual({ ok: true, text: "sample content" });
+      await expect(pending).resolves.toEqual({ ok: false, reason: "process-failed" });
+      await expect(port.readText(request)).resolves.toEqual({
+        ok: false,
+        reason: "process-failed",
+      });
       expect(start).toHaveBeenCalledOnce();
       expect(launchRead).not.toHaveBeenCalled();
       expect(probe.input).not.toHaveBeenCalled();
       expect(probe.kill).not.toHaveBeenCalled();
       expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledWith(
         undefined,
-        expect.objectContaining({ errorClass: "ReaderProbeSilent" }),
+        expect.objectContaining({ code: "WAITING" }),
       );
     } finally {
       vi.useRealTimers();
@@ -543,7 +551,26 @@ describe("Windows Workbench reader identification before the request", () => {
     await expect(port.readText(request)).resolves.toEqual({ ok: false, reason: "process-failed" });
     expect(launchRead).toHaveBeenCalledOnce();
     expect(probe.input).not.toHaveBeenCalled();
-    expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
+    expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({ source: "secure-workspace-text-read.contained" }),
+    );
+  });
+
+  it("updates the remembered reader verdict after the real instance exits with no reply", async () => {
+    const probe = readerProbeChild(
+      encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+    );
+    const launchRead = vi.fn(() => readerClose("empty-success"));
+    const start = vi.fn(() => probe.child);
+    const port = windowsPort(launchRead, undefined, true, start);
+    await expect(port.readText(request)).resolves.toEqual({
+      ok: false,
+      reason: "protocol-invalid",
+    });
+    await expect(port.readText(request)).resolves.toEqual({ ok: true, text: "sample content" });
+    expect(start).toHaveBeenCalledOnce();
+    expect(launchRead).toHaveBeenCalledOnce();
   });
 
   it("keeps denied paths closed and rejects a junction under the admitted root", async () => {

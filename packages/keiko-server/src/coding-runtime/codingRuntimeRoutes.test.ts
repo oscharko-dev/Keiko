@@ -2320,6 +2320,24 @@ describe("coding runtime routes", () => {
     }
   });
 
+  it("kicks off the shared supervisor check only on a Workbench open", async () => {
+    const warm = vi.fn();
+    const deps = runtime({
+      codingRuntimeHostQualified: true,
+      codingRuntimeWarmWindowsSupervisor: warm,
+    });
+    const path = "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist";
+    await expect(handleCodingRuntimeReadiness(context("", {}, path), deps)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(warm).not.toHaveBeenCalled();
+    const opening = context("", {}, path + "&opened=1", undefined, "workbench-open");
+    await expect(handleCodingRuntimeReadiness(opening, deps)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(warm).toHaveBeenCalledExactlyOnceWith("workbench-open");
+  });
+
   it("reports the runtime unavailable when lifecycle collaborators exist without a qualified host", async () => {
     const result = await handleCodingRuntimeReadiness(
       context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist"),

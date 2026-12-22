@@ -87,7 +87,14 @@ import {
 } from "@oscharko-dev/keiko-sandbox";
 
 import type { OpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
-import type { ServerDiagnosticSink } from "../diagnostics-log.js";
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { probeWindowsHelperLaunch } from "./windowsUnguardedRuntime.js";
+import { reopenWindowsProgramProbes } from "./windowsProgramProbe.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
 import type { CodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { openCodeNativeEgress } from "./opencodeNativeEgress.js";
@@ -141,6 +148,8 @@ import {
 } from "./devLaneRuntimeProcessBackend.js";
 import {
   createNativeRuntimeProcessBackend,
+  discardVerifiedHelperCopy,
+  prepareVerifiedHelperExecutionCopy,
   WINDOWS_SUPERVISOR_LAUNCH_MS,
 } from "./nativeRuntimeProcessBackend.js";
 import { pathIsContained } from "./nativeRuntimeProcessPaths.js";
@@ -390,6 +399,7 @@ export function createProductionOpenCodeBackend(
     windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
+    warmWindowsSupervisor: windowsSupervisorWarmup(input),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
@@ -411,6 +421,60 @@ export function createProductionOpenCodeBackend(
       });
     },
   });
+}
+
+function windowsSupervisorWarmup(
+  input: ProductionOpenCodeBackendInput,
+): ProductionRuntimeBackendResolver["warmWindowsSupervisor"] {
+  const { nativeHelperPath } = input.portable;
+  const pin = windowsGatewayHelperPin(input.portable);
+  if (
+    process.platform !== "win32" ||
+    input.portable.target !== "windows-x64" ||
+    input.createSupervisor
+  )
+    return undefined;
+  let opening = false;
+  return (correlationId): void => {
+    if (opening) return;
+    reopenWindowsProgramProbes();
+    if (!nativeHelperPath || !pin) return;
+    opening = true;
+    void warmPinnedWindowsSupervisor(nativeHelperPath, pin, correlationId)
+      .catch((error: unknown) => {
+        emitServerDiagnostic(
+          input.diagnostics,
+          serverDiagnosticFromError({
+            correlationId: correlationIdOrUnknown(correlationId),
+            operation: "coding-runtime.windows-program-probe",
+            source: "workbench-open",
+            error,
+            redact: () => "The Windows supervisor start check could not run.",
+          }),
+        );
+      })
+      .finally(() => {
+        opening = false;
+      });
+  };
+}
+
+async function warmPinnedWindowsSupervisor(
+  executable: string,
+  pin: string,
+  correlationId: string | undefined,
+): Promise<void> {
+  const signal = AbortSignal.timeout(WINDOWS_SUPERVISOR_LAUNCH_MS);
+  const copy = await prepareVerifiedHelperExecutionCopy(executable, pin, { signal, correlationId });
+  try {
+    await probeWindowsHelperLaunch(copy.path, signal, copy.source, "workbench-open", correlationId);
+  } finally {
+    await discardVerifiedHelperCopy(copy, {
+      operation: "coding.runtime.native-helper.cleanup",
+      source: "workbench-open",
+      correlationId,
+    });
+  }
 }
 
 function nativeHostMemoryAdmission(

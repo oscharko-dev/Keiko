@@ -441,12 +441,12 @@ describe("privateStepNode: the run executes its own copy, proven against the pin
 
   it("disposes an attested copy that never identifies itself before granting it to a step", async () => {
     const files = new Map([[installed.executable, GOOD]]);
-    const probeStart = vi.fn(() => Promise.resolve("probe-timeout" as const));
+    const probeStart = vi.fn(() => Promise.resolve("probe-waiting" as const));
     const port = ports(files, { probeStart });
     const signal = new AbortController().signal;
     expect(await privateStepNode(installed, port, signal)).toMatchObject({
       outcome: "start-unavailable",
-      startReason: "probe-timeout",
+      startReason: "probe-waiting",
       stepNode: undefined,
     });
     expect(probeStart).toHaveBeenCalledOnce();

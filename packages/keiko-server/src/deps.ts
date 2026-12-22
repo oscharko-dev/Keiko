@@ -1056,6 +1056,7 @@ interface CodingWorkbenchReadinessDependencies {
   readonly codingRuntimeEvidenceClass?: CodingWorkbenchRuntimeEvidenceClass | undefined;
   readonly codingRuntimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly codingRuntimePortableTarget?: ProductionCodingRuntimePorts["backend"]["portableTarget"];
+  readonly codingRuntimeWarmWindowsSupervisor?: ProductionCodingRuntimePorts["backend"]["warmWindowsSupervisor"];
   readonly codingRuntimeConfiguredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   /** Readiness reports the same deployment ceiling that the runtime authority enforces. */
   readonly codingRuntimeDeploymentCeiling?: CodingWorkbenchMode | undefined;
@@ -7964,6 +7965,7 @@ interface CodingRuntimeControlPlaneDeps {
   codingRuntimeEvidenceClass?: UiHandlerDeps["codingRuntimeEvidenceClass"];
   codingRuntimeVersion?: UiHandlerDeps["codingRuntimeVersion"];
   codingRuntimePortableTarget?: UiHandlerDeps["codingRuntimePortableTarget"];
+  codingRuntimeWarmWindowsSupervisor?: UiHandlerDeps["codingRuntimeWarmWindowsSupervisor"];
   codingRuntimeConfiguredMcpSelection?: UiHandlerDeps["codingRuntimeConfiguredMcpSelection"];
   codingSidecarGatewayCancellationRegistry?: UiHandlerDeps["codingSidecarGatewayCancellationRegistry"];
   runtimeCapabilityAuthenticator?: UiHandlerDeps["runtimeCapabilityAuthenticator"];
@@ -8019,6 +8021,7 @@ function buildCodingRuntimeControlPlaneDeps(
     | "runtimeVersion"
     | "configuredMcpSelection"
     | "portableTarget"
+    | "warmWindowsSupervisor"
   >,
 ): CodingRuntimeControlPlaneDeps {
   if (controlPlane === undefined) return {};
@@ -8037,6 +8040,7 @@ function buildCodingRuntimeControlPlaneDeps(
           codingRuntimeEvidenceClass: evidenceClass ?? "functional-not-platform-qualified",
           codingRuntimeConfiguredMcpSelection: configuredMcpSelection,
           codingRuntimePortableTarget: composition.portableTarget,
+          codingRuntimeWarmWindowsSupervisor: composition.warmWindowsSupervisor,
           ...(runtimeVersion === undefined ? {} : { codingRuntimeVersion: runtimeVersion }),
         }),
     ...(controlPlane.cancellationRegistry !== undefined
@@ -8122,6 +8126,7 @@ interface ProductionRuntimeComposition {
   readonly evidenceClass: CodingWorkbenchRuntimeEvidenceClass | undefined;
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly portableTarget?: ProductionCodingRuntimePorts["backend"]["portableTarget"];
+  readonly warmWindowsSupervisor?: ProductionCodingRuntimePorts["backend"]["warmWindowsSupervisor"];
   readonly configuredMcpSelection?: ProductionCodingRuntimePorts["backend"]["configuredMcpSelection"];
   readonly runtimeMutationLease?: CodingRuntimeEditorMutationLeasePort | undefined;
   readonly materializedPatches?: MaterializedPatchRegistry | undefined;
@@ -8138,7 +8143,11 @@ interface ProductionRuntimePortResolution {
 
 type ActivatedRuntimeFacts = Pick<
   ProductionRuntimeComposition,
-  "evidenceClass" | "runtimeVersion" | "configuredMcpSelection" | "portableTarget"
+  | "evidenceClass"
+  | "runtimeVersion"
+  | "configuredMcpSelection"
+  | "portableTarget"
+  | "warmWindowsSupervisor"
 >;
 
 function unqualifiedComposition(
@@ -8538,6 +8547,7 @@ function activatedRuntimeFacts(resolution: ProductionRuntimePortResolution): Act
     // Fail-closed default: an unthreaded activation degrades to the weak class, never to verified.
     evidenceClass: resolution.evidenceClass ?? "functional-not-platform-qualified",
     runtimeVersion: resolution.runtimeVersion,
+    warmWindowsSupervisor: resolution.ports?.backend.warmWindowsSupervisor,
     configuredMcpSelection: resolution.ports?.backend.configuredMcpSelection,
     portableTarget: resolution.ports?.backend.portableTarget,
   };

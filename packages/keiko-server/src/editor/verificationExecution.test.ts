@@ -632,7 +632,7 @@ describe("planIsolationProbe (#4496)", () => {
     },
   );
 
-  it.each(["probe-silent-exit", "probe-timeout", "probe-mismatch"] as const)(
+  it.each(["probe-silent-exit", "probe-mismatch"] as const)(
     "selects the host without attempting a second supervisor after %s",
     async (outcome) => {
       const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
@@ -667,6 +667,40 @@ describe("planIsolationProbe (#4496)", () => {
       }
     },
   );
+
+  it("keeps a pending supervisor probe from starting either project-check path", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-waiting-")));
+    const selected = vi.fn();
+    const host = vi.fn(() => true);
+    const acquire = vi.fn(STEP_SUPERVISOR.acquire);
+    try {
+      await expect(
+        executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          windowsWorkbenchHost: host,
+          onWindowsWorkbenchHost: selected,
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            installed: NONE,
+            durationMs: 1,
+            windowsStep: {
+              supervisor: { ...STEP_SUPERVISOR, acquire },
+              probeWorkbench: () => Promise.resolve("probe-waiting"),
+            },
+          },
+        }),
+      ).rejects.toMatchObject({ code: "VERIFICATION_RUNNER_UNAVAILABLE" });
+      expect(selected).not.toHaveBeenCalled();
+      expect(host).not.toHaveBeenCalled();
+      expect(acquire).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   it.each(["probe-failed"] as const)(
     "keeps Windows isolation after a started supervisor probe returns %s",

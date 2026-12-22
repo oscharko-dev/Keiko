@@ -401,7 +401,11 @@ function useRuntimeRefresh(
     const mode = stateRef.current.requestedMode;
     dispatch({ kind: "resource-loading", resource: "runtime" });
     try {
-      const readiness = await getCodingWorkbenchRuntimeReadiness(mode, workbenchSlot);
+      const readiness = await getCodingWorkbenchRuntimeReadiness(
+        mode,
+        workbenchSlot,
+        sequence === 1,
+      );
       if (sequenceRef.current === sequence) dispatch({ kind: "runtime-set", readiness });
     } catch (error) {
       if (sequenceRef.current !== sequence) return;

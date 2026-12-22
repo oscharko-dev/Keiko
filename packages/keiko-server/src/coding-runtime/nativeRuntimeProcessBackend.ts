@@ -8,6 +8,7 @@ import {
   type HelperUnavailable,
 } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
+import { releaseAfterWindowsProbe } from "./windowsProgramProbe.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -110,7 +111,7 @@ import {
 
 import {
   probeWindowsHelperLaunch,
-  rememberWindowsHelperCreationRefusal,
+  rememberWindowsProgramRefusal,
   isCreationRefusal,
   recordProcessGuardUnavailable,
   windowsUnguardedProcessHost,
@@ -254,6 +255,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         copy.path,
         admission.signal,
         copy.source,
+        "use",
+        request.runId,
       );
       admission.signal.throwIfAborted();
       if (outcome !== "started") {
@@ -290,7 +293,6 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       if (!(error instanceof HelperNotCreated)) throw error;
       const failure = await error.creationError;
       if (!windowsCreationUnavailable(failure, "no-pid")) throw failure;
-      if (prepared.copy !== undefined) rememberWindowsHelperCreationRefusal(prepared.copy.source);
       return this.unguardedFallback(request, "spawn-refused", admission);
     }
     // Existing injected protocol fixtures drive the tree directly. The real Node spawn
@@ -322,7 +324,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       native.windowsStartEndedWithoutProof() &&
       verdict !== "probe-timeout"
     )
-      rememberWindowsHelperCreationRefusal(prepared.copy.source, verdict);
+      rememberWindowsProgramRefusal(prepared.copy.source, verdict);
     return native;
   }
 
@@ -331,7 +333,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   // Keiko's own controls, and the run's evidence and the Activity Log name the missing guard.
   private unguardedFallback(
     request: RuntimeSupervisorLaunchRequest,
-    outcome: Exclude<Awaited<ReturnType<HelperLaunchProbe>>, "started"> | HelperUnavailable,
+    outcome: Parameters<typeof recordProcessGuardUnavailable>[2],
     admission: RuntimeSpawnAdmission,
   ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
@@ -1283,6 +1285,17 @@ export function discardVerifiedHelperCopy(
     readonly operation: string;
     readonly source: string;
     /** The run that owns the helper; a status read outside a run has none and gets its own id. */
+    readonly correlationId?: string | undefined;
+  },
+): Promise<void> {
+  return releaseAfterWindowsProbe(copy.path, () => cleanupWithDiagnostic(copy, failure));
+}
+
+function cleanupWithDiagnostic(
+  copy: VerifiedHelperExecutionCopy,
+  failure: {
+    readonly operation: string;
+    readonly source: string;
     readonly correlationId?: string | undefined;
   },
 ): Promise<void> {

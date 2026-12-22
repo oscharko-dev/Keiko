@@ -59,6 +59,7 @@ import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/m
 import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
 import {
+  VerificationRunnerError,
   StepNodePinMismatchError,
   StepNodeStartUnavailableError,
 } from "./verificationRunnerErrors.js";
@@ -101,6 +102,7 @@ const VERIFICATION_WORKSPACE_OPERATION = defineActivityLogOperation({
         "runtime-target",
         "windows-workbench-host",
         "probe-failed",
+        "probe-waiting",
         "probe-timeout",
         "probe-mismatch",
         "probe-silent-exit",
@@ -132,6 +134,7 @@ function workspaceAdmission(
     | "runtime-target"
     | "windows-workbench-host"
     | "probe-failed"
+    | "probe-waiting"
     | "probe-timeout"
     | "probe-mismatch"
     | "probe-silent-exit",
@@ -862,8 +865,14 @@ async function workbenchBackend(
   args.signal.throwIfAborted();
   if (outcome === undefined) return "none";
   if (outcome === "started") return "probed";
-  // An indeterminate transport failure still cannot authorize a different execution path.
-  // Exit without identification, wrong output and a silent deadline are exact start verdicts.
+  if (outcome === "probe-waiting") {
+    workspaceAdmission(args, outcome);
+    throw new VerificationRunnerError(
+      "VERIFICATION_RUNNER_UNAVAILABLE",
+      "Keiko is still checking the Windows program that protects project checks. Nothing ran. Try again when the check is ready.",
+    );
+  }
+  // An indeterminate failure cannot authorize the host path.
   if (outcome === "probe-failed") {
     workspaceAdmission(args, outcome);
     return "isolated";

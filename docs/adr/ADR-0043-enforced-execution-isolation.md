@@ -1762,9 +1762,15 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     The host retains its reservation and copy until the supervisor closes. After the proof the
     supervisor has 30 seconds for cleanup before termination and its existing grace period.
     `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
-  The actual Windows supervisor start has 120 seconds for the profile, recovery sweeps, folder
-  grants and launch reply. Stop queues TERMINATE on the private control pipe and keeps the pipe
-  open for LAUNCHED and REAPED. Keiko retains ownership of that run while its cleanup is unsettled.
+  A Workbench open starts one shared Windows supervisor probe, which also runs on first use
+  if no window has opened it yet. The probe sends no project input and waits up to five seconds
+  in the foreground. Keiko continues to observe a silent probe and accepts a valid late reply
+  for a later run after rechecking the installed file. A project check leaves both execution
+  paths idle while the probe is still pending. Creation and transport errors apply to the
+  current attempt. A definite refusal can be checked again when a Workbench opens. The probe
+  holds its private copy until the child closes. The actual supervisor start has 120 seconds
+  for the profile, recovery sweeps, folder grants and launch reply. Stop can interrupt it, and
+  an elapsed deadline is never remembered as a refusal.
   - **Confined step Node.js (#4492).** Inside the AppContainer every official Node.js 26.13.1 hangs
     as soon as it spawns a child with piped stdio, forks or runs `node --test`: libuv 1.52.1 names
     its child pipes uniquely in the global pipe namespace, `CreateNamedPipeW` answers access denied
