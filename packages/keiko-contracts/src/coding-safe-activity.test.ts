@@ -296,6 +296,7 @@ describe("coding safe-activity contract", () => {
       "no-runnable-steps",
       "not-run",
       "isolation-unavailable",
+      "scripts-refused",
       "dependencies-unavailable",
     ]);
     const feed = availableFeed();

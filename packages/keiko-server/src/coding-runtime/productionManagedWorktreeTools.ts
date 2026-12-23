@@ -133,6 +133,8 @@ import { detectWorkspaceAt, readWorkspaceFile } from "@oscharko-dev/keiko-worksp
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
   closedWindowsStepIssue,
+  WINDOWS_SCRIPT_REFUSAL,
+  windowsScriptRefusal,
   windowsToolchainNotice,
   withoutToolchainNotice,
 } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -2314,7 +2316,7 @@ function passedVerificationOutcome(
   );
   return {
     status: "completed",
-    ...windowsToolchainOmission(report),
+    ...windowsNoticeOf(report),
     verification: { status: "passed", completed, ...(commit === undefined ? {} : { commit }) },
   };
 }
@@ -2371,12 +2373,22 @@ function executedResourceLimit(
   return undefined;
 }
 
-function windowsToolchainOmission(report: VerificationReport): { readonly windowsNotice?: string } {
-  for (const step of report.results) {
-    const windowsNotice = windowsToolchainNotice(step.detail);
-    if (windowsNotice !== undefined) return { windowsNotice };
-  }
-  return {};
+// Steps Windows kept from running their script file. The report counts them as failed, which every
+// authority decision reads; for the model and the person they are checks that did not run.
+function scriptRefusedCount(report: VerificationReport): number {
+  return report.results.filter((step) => windowsScriptRefusal(step.detail) !== undefined).length;
+}
+
+function windowsNoticeOf(report: VerificationReport): { readonly windowsNotice?: string } {
+  const omission = report.results
+    .map((step) => windowsToolchainNotice(step.detail))
+    .find((notice) => notice !== undefined);
+  // A check that ran and failed beside a refused one stays the finding to act on.
+  const refused = scriptRefusedCount(report);
+  const refusal =
+    refused > 0 && refused === failedCount(report) ? WINDOWS_SCRIPT_REFUSAL : undefined;
+  const parts = [omission, refusal].filter((part) => part !== undefined);
+  return parts.length === 0 ? {} : { windowsNotice: parts.join("\n") };
 }
 
 function failedVerificationOutcome(
@@ -2398,7 +2410,7 @@ function failedVerificationOutcome(
   return {
     status: "failed",
     reasonCode,
-    ...windowsToolchainOmission(report),
+    ...windowsNoticeOf(report),
     ...(verificationFailure === undefined ? {} : { verificationFailure }),
     ...(resourceLimit === undefined ? {} : { resourceLimit }),
     ...(notRun === undefined ? {} : { notRun }),
@@ -2997,7 +3009,7 @@ function publishVerification(
       status: verificationStatus(report.overallStatus),
       passedCount: report.counts.passed,
       failedCount: failedCount(report),
-      ...(report.counts.denied === 0 ? {} : { deniedCount: report.counts.denied }),
+      ...(neverBegunCount(report) === 0 ? {} : { deniedCount: neverBegunCount(report) }),
       ...(notRunCount(report) === 0 ? {} : { notRunCount: notRunCount(report) }),
       skippedCount: report.counts.skipped,
       durationMs: report.durationMs,
@@ -3317,7 +3329,11 @@ function verificationStatus(
 // Steps that never ran to a verdict: only a failed or timed-out step is a check that ran and did
 // not pass (#4491).
 function notRunCount(report: VerificationReport): number {
-  return report.counts.denied + report.counts.cancelled + report.counts["resource-exceeded"];
+  return neverBegunCount(report) + report.counts.cancelled + report.counts["resource-exceeded"];
+}
+
+function neverBegunCount(report: VerificationReport): number {
+  return report.counts.denied + scriptRefusedCount(report);
 }
 
 function failedCount(report: VerificationReport): number {

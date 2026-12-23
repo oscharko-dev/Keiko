@@ -26,6 +26,7 @@ import {
   type SpawnFn,
 } from "@oscharko-dev/keiko-tools";
 import {
+  WINDOWS_SCRIPT_REFUSAL,
   WindowsStepToolchainError,
   WindowsStepUnavailableError,
   defaultResolveExecutable,
@@ -42,6 +43,14 @@ import {
   type WorkspaceInfo,
 } from "@oscharko-dev/keiko-workspace";
 import { classifyOutcome, type AbortReason } from "./classify.js";
+import {
+  isScriptProbe,
+  SCRIPT_PROBE_COMMAND_RULES,
+  scriptProbeArgs,
+  scriptProbeOutcome,
+  silentScriptLauncher,
+  type WindowsScriptProbeOutcome,
+} from "./windowsScriptProbe.js";
 import {
   otherManagerBootstrapRefusal,
   planDependencyBootstrap,
@@ -168,6 +177,9 @@ export interface VerificationDeps {
   // Called once per script step with the closed outcome of binding it to the approved bytes, for the
   // body-free activity log line; it carries no script, name or path.
   readonly onScriptBinding?: ((outcome: ScriptBindingOutcome) => void) | undefined;
+  // Called once per probe of whether Windows runs script files where a silent step failed.
+  readonly onWindowsScriptProbe?:
+    ((outcome: WindowsScriptProbeOutcome, durationMs: number) => void) | undefined;
 }
 
 export interface VerificationStepOutput {
@@ -718,6 +730,14 @@ function stepPolicy(
   return bound === undefined ? policy : { ...policy, pinnedEnv: bound.env };
 }
 
+function stepCommandRules(
+  step: VerificationStep,
+  bound: Extract<BoundScript, { readonly kind: "bound" }> | undefined,
+): readonly CommandRule[] {
+  if (isScriptProbe(step)) return SCRIPT_PROBE_COMMAND_RULES;
+  return bound === undefined ? VERIFICATION_COMMAND_RULES : BOUND_SCRIPT_COMMAND_RULES;
+}
+
 function buildRunDeps(
   deps: VerificationDeps,
   step: VerificationStep,
@@ -733,7 +753,7 @@ function buildRunDeps(
     ...(admit === undefined
       ? {}
       : { windowsWorkbenchHost: () => admit() && scriptsMatchApproval(step, deps) }),
-    commandRules: bound === undefined ? VERIFICATION_COMMAND_RULES : BOUND_SCRIPT_COMMAND_RULES,
+    commandRules: stepCommandRules(step, bound),
     spawn,
     processEnv: deps.processEnv ?? process.env,
     now: deps.now ?? Date.now,
@@ -1414,7 +1434,45 @@ async function executeStep(
     if (input.signal?.aborted) return cancelledResult(step);
     return executeStep(step, host, started + step.limits.wallTimeMs);
   }
-  return settleStep(step, deps, run, monitor, boundRun !== undefined);
+  const settled = settleStep(step, deps, run, monitor, boundRun !== undefined);
+  return explainScriptRefusal(settled, step, { ...host, deps }, run, started, resolution.network);
+}
+
+const SCRIPT_PROBE_TIMEOUT_MS = 30_000;
+
+// A check that ended silently because Windows refused a script file is still a failed step for every
+// authority decision. Only its detail names the cause, so nobody repairs code that is not broken.
+async function explainScriptRefusal(
+  settled: VerificationResult,
+  step: VerificationStep,
+  host: StepHost,
+  run: StepRun,
+  started: number,
+  network: NetworkPolicy,
+): Promise<VerificationResult> {
+  const { deps } = host;
+  if ((deps.platform ?? process.platform) !== "win32" || settled.status !== "failed")
+    return settled;
+  const workspace = deps.stepWorkspace?.() ?? deps.workspace;
+  const launcher =
+    run.result &&
+    silentScriptLauncher(step, run.result, workspace.root, deps.fs ?? nodeWorkspaceFs);
+  if (run.result === undefined || launcher === undefined) return settled;
+  const probe: VerificationStep = { ...step, command: "npm", args: scriptProbeArgs(launcher) };
+  const asked = globalThis.performance.now();
+  const deadline = Math.min(started + step.limits.wallTimeMs, asked + SCRIPT_PROBE_TIMEOUT_MS);
+  const answer = await runStep(
+    probe,
+    deps,
+    host.baseSpawn,
+    host.monitor,
+    network,
+    undefined,
+    deadline,
+  );
+  const outcome = scriptProbeOutcome(run.result, answer.result);
+  deps.onWindowsScriptProbe?.(outcome, Math.round(globalThis.performance.now() - asked));
+  return outcome === "refused" ? { ...settled, detail: WINDOWS_SCRIPT_REFUSAL } : settled;
 }
 
 function settleStep(

@@ -59,6 +59,7 @@ import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/m
 import type { WindowsLaunchRefusal } from "../coding-runtime/windowsProgramProbe.js";
 import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
+import { windowsScriptProbeRecorder } from "./windowsScriptProbe.js";
 import {
   VerificationRunnerError,
   StepNodePinMismatchError,
@@ -1255,5 +1256,9 @@ function verificationDeps(
       : { approvedScriptsDigest: args.approvedScriptsDigest }),
     requireApprovedScripts: true,
     ...(args.onScriptBinding === undefined ? {} : { onScriptBinding: args.onScriptBinding }),
+    onWindowsScriptProbe: windowsScriptProbeRecorder(
+      args.activityLog ?? processServerLogSink(),
+      args.correlationId,
+    ),
   };
 }

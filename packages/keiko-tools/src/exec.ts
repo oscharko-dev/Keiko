@@ -109,7 +109,10 @@ import {
 
 export {
   closedWindowsStepIssue,
+  closedWindowsNotice,
   STEP_SUPERVISOR_WAITING,
+  WINDOWS_SCRIPT_REFUSAL,
+  windowsScriptRefusal,
   windowsStepRefusal,
   windowsToolchainNotice,
   withoutToolchainNotice,

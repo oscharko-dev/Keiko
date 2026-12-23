@@ -1056,6 +1056,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.toolState.no-runnable-steps": "Nothing to run",
   "codingWorkbench.activity.toolState.not-run": "Not run",
   "codingWorkbench.activity.toolState.isolation-unavailable": "Cannot run here",
+  "codingWorkbench.activity.toolState.scripts-refused": "Cannot run here",
   "codingWorkbench.activity.toolState.dependencies-unavailable": "Dependencies missing",
   "codingWorkbench.activity.toolState.not-done": "Not done",
   "codingWorkbench.activity.toolState.prepared": "Prepared",
@@ -2047,6 +2048,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Verification did not run to completion: a step was skipped, denied or cancelled. That is not a failing check.",
   "codingWorkbench.activity.verification.isolation-unavailable":
     "Keiko could not start a protected environment for this check. Any edits are preserved. If permitted, start Docker or Podman and try again, or run the check yourself.",
+  "codingWorkbench.activity.verification.scripts-refused":
+    "This check did not begin: Windows did not run a script file it starts, such as npm or a tool of the project. Usually a rule of your organization prevents that. It is not a failing check, and your changes are saved. Run the check where script files are allowed, for example in your build pipeline.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko could not install the project's dependencies, so no check ran. Review the project's dependency settings and resolve the installation issue before verifying again.",
   "codingWorkbench.activity.git.prepared": "Prepared here; no further decision is needed.",

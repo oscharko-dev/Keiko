@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c9e6a57cb545438bc4623685e11762bd60027399c1164d8b9d14825b556b690b"
+    "catalogDigest": "fafd84cd47d953077a407e848ee1148d22865061a51737f81c34ecfcd5446e64"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 859,
-    "proofCount": 885,
-    "resolvedProofCount": 885,
+    "operationCount": 860,
+    "proofCount": 886,
+    "resolvedProofCount": 886,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -810,6 +810,7 @@
         "editor.verification.dependencies",
         "editor.verification.execute",
         "editor.verification.script-binding",
+        "editor.verification.windows-script-probe",
         "editor.verification.windows-step-copy",
         "editor.verification.windows-step-drives",
         "editor.verification.windows-step-node",
@@ -2496,6 +2497,9 @@
     ],
     "editor.verification.script-binding.emitted-line": [
       "packages/keiko-server/src/editor/verificationRunner.test.ts"
+    ],
+    "editor.verification.windows-script-probe.emitted-line": [
+      "packages/keiko-server/src/editor/windowsScriptProbe.test.ts"
     ],
     "editor.verification.windows-step-copy.credentials-skipped": [
       "packages/keiko-server/src/editor/windowsStepWorkspace.test.ts"

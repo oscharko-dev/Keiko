@@ -10729,6 +10729,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLifecycleOperations: {
       start: [],
       state: [
+        "editor.verification.windows-script-probe",
         "editor.verification.windows-step-drives",
         "editor.verification.windows-step-node",
         "editor.verification.windows-step-npm",
@@ -10745,6 +10746,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       loss: [],
     },
     requiredCausalOperations: [
+      "editor.verification.windows-script-probe",
       "editor.verification.windows-step-drives",
       "editor.verification.windows-step-node",
       "editor.verification.windows-step-npm",
@@ -10758,6 +10760,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
+      "editor.verification.windows-script-probe",
       "editor.verification.windows-step-drives",
       "editor.verification.windows-step-node",
       "editor.verification.windows-step-npm",
@@ -10771,6 +10774,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
+      "editor.verification.windows-script-probe",
       "editor.verification.windows-step-drives",
       "editor.verification.windows-step-node",
       "editor.verification.windows-step-npm",

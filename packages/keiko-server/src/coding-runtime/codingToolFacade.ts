@@ -25,7 +25,9 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import { isVerificationKind } from "@oscharko-dev/keiko-contracts/runtime/editor-verification";
 import {
+  closedWindowsNotice,
   closedWindowsStepIssue,
+  windowsScriptRefusal,
   windowsToolchainNotice,
 } from "@oscharko-dev/keiko-tools/internal/exec";
 import {
@@ -621,8 +623,11 @@ export function codingToolVerificationPresentation(
       ? undefined
       : VERIFICATION_OUTCOME_BY_REASON.get(result.reasonCode);
   if (verificationOutcome === undefined) return limitNotice(result);
+  const scriptsRefused =
+    verificationOutcome === "failed-check" &&
+    windowsScriptRefusal(result.windowsNotice) !== undefined;
   return verificationIssue(
-    verificationOutcome,
+    scriptsRefused ? "scripts-refused" : verificationOutcome,
     WINDOWS_STEP_EXPLANATIONS.get(result) ?? windowsToolchainNotice(result.windowsNotice),
   );
 }
@@ -1276,7 +1281,7 @@ function validatedToolchainNotice(
   readonly windowsNotice?: string;
 } {
   if (request.action !== "verification") return {};
-  const windowsNotice = windowsToolchainNotice(value.windowsNotice);
+  const windowsNotice = closedWindowsNotice(value.windowsNotice);
   return windowsNotice === undefined ? {} : { windowsNotice };
 }
 

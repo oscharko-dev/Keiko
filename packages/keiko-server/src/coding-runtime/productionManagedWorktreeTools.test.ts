@@ -1,4 +1,7 @@
-import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
+import {
+  WINDOWS_SCRIPT_REFUSAL,
+  windowsStepRefusal,
+} from "@oscharko-dev/keiko-tools/internal/exec";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
@@ -2712,6 +2715,69 @@ describe("production managed worktree tools", () => {
       steps: ["test:isolation-unavailable"],
     });
     expect(observed?.errorKind).toBe("unavailable");
+  });
+
+  // ADR-0043 D21: Windows did not run the check's script file. The report stays a failed one, which
+  // is what a commit in Full access is decided on; model and person read a check that did not begin.
+  it("names a check whose script file Windows did not run, and calls it no failure", async () => {
+    const passed = verificationReport("passed");
+    const refused = passed.results.map((step) => ({
+      ...step,
+      status: "failed" as const,
+      exitCode: 1,
+      detail: WINDOWS_SCRIPT_REFUSAL,
+    }));
+    const report: VerificationReport = {
+      ...passed,
+      overallStatus: "failed",
+      results: refused,
+      counts: { ...passed.counts, passed: 0, failed: 1 },
+    };
+    const run = async (
+      reported: VerificationReport,
+      events: CodingWorkbenchRuntimeEvent[] = [],
+    ): Promise<CodingToolResult> =>
+      executeVerification(
+        verificationFacade({ runToReport: () => Promise.resolve(reported), records: [], events }),
+        "verification-script-refused",
+      );
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const result = await run(report, events);
+    expect(result).toMatchObject({
+      status: "failed",
+      reasonCode: "VERIFICATION_FAILED",
+      windowsNotice: WINDOWS_SCRIPT_REFUSAL,
+    });
+    expect(codingToolVerificationPresentation(result)).toEqual({
+      verificationOutcome: "scripts-refused",
+    });
+    expect(events.find((entry) => entry.kind === "verification-summarized")).toMatchObject({
+      verificationSummary: { status: "failed", failedCount: 1, deniedCount: 1, notRunCount: 1 },
+    });
+
+    // The Java folder left out as well: both facts reach the model, the person reads the folder too.
+    const omission =
+      "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME).";
+    const both = await run({
+      ...report,
+      results: refused.map((step) => ({ ...step, detail: `${omission}\n${step.detail}` })),
+    });
+    expect(both).toMatchObject({ windowsNotice: `${omission}\n${WINDOWS_SCRIPT_REFUSAL}` });
+    expect(codingToolVerificationPresentation(both)).toEqual({
+      verificationOutcome: "scripts-refused",
+      errorText: { text: omission, truncated: false },
+    });
+
+    // A check that did run and fail beside it is the finding, for the model and on the card.
+    const mixed = await run({
+      ...report,
+      results: [...refused, ...refused.map((step) => ({ ...step, detail: undefined }))],
+      counts: { ...report.counts, failed: 2 },
+    });
+    expect(mixed).not.toHaveProperty("windowsNotice");
+    expect(codingToolVerificationPresentation(mixed)).toEqual({
+      verificationOutcome: "failed-check",
+    });
   });
 
   it.each([

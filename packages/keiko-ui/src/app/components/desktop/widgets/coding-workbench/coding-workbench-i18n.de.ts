@@ -1101,6 +1101,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.toolState.no-runnable-steps": "Nichts auszuführen",
   "codingWorkbench.activity.toolState.not-run": "Nicht ausgeführt",
   "codingWorkbench.activity.toolState.isolation-unavailable": "Hier nicht möglich",
+  "codingWorkbench.activity.toolState.scripts-refused": "Hier nicht möglich",
   "codingWorkbench.activity.toolState.dependencies-unavailable": "Abhängigkeiten fehlen",
   "codingWorkbench.activity.toolState.not-done": "Nicht durchgeführt",
   "codingWorkbench.activity.toolState.prepared": "Vorbereitet",
@@ -2115,6 +2116,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Verifizierung ist nicht vollständig gelaufen: Ein Schritt wurde übersprungen, abgelehnt oder abgebrochen. Das ist keine fehlgeschlagene Prüfung.",
   "codingWorkbench.activity.verification.isolation-unavailable":
     "Keiko konnte für diese Prüfung keine geschützte Umgebung starten. Vorhandene Änderungen bleiben erhalten. Wenn erlaubt, starte Docker oder Podman und versuche es erneut oder führe die Prüfung selbst aus.",
+  "codingWorkbench.activity.verification.scripts-refused":
+    "Diese Prüfung hat nicht begonnen: Windows hat eine Skriptdatei, die sie startet, nicht ausgeführt, etwa npm oder ein Werkzeug des Projekts. Meist verhindert das eine Regel deiner Organisation. Das ist keine fehlgeschlagene Prüfung, und deine Änderungen sind gespeichert. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko konnte die Abhängigkeiten des Projekts nicht installieren, deshalb lief keine Prüfung. Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
   "codingWorkbench.activity.git.prepared":

@@ -202,6 +202,30 @@ export function windowsToolchainNotice(text: unknown): string | undefined {
   return first !== undefined && NOTICES.has(first) ? first : undefined;
 }
 
+/**
+ * Why a check ended before it began on a computer whose rules keep Windows from running script
+ * files. For the model as well, which would otherwise repair code that is not broken.
+ */
+export const WINDOWS_SCRIPT_REFUSAL =
+  "Windows did not run a script file (.cmd) this check starts, such as npm or a tool from " +
+  "node_modules, so the check did not begin. This is usually a rule of the organization and not a " +
+  "failing test. Do not change the project to get around it. Say that this check could not run here.";
+
+/** The script refusal a step's detail names, behind a toolchain notice or alone. */
+export function windowsScriptRefusal(detail: unknown): string | undefined {
+  if (typeof detail !== "string") return undefined;
+  return withoutToolchainNotice(detail) === WINDOWS_SCRIPT_REFUSAL
+    ? WINDOWS_SCRIPT_REFUSAL
+    : undefined;
+}
+
+/** The closed notice of a step that ran: the folders left out, the refused script file, or both. */
+export function closedWindowsNotice(text: unknown): string | undefined {
+  const parts = [windowsToolchainNotice(text), windowsScriptRefusal(text)];
+  const known = parts.filter((part) => part !== undefined);
+  return known.length === 0 ? undefined : known.join("\n");
+}
+
 interface WindowsOptionalGrants {
   readonly required: readonly string[];
   readonly optional: readonly string[];
