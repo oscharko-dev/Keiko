@@ -6144,7 +6144,7 @@
         "Fixed: Coding Workbench: tasks open again from History after an interrupted run, and a confirmed recovery no longer blocks the next message. #4944",
         "Fixed: Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it cannot put everything back, it says so and can show where a saved original is. #4931",
         "Fixed: Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer moves on to your own folder by itself. #4931",
-        "Fixed: Coding Workbench: a run keeps reading files and keeps its worktree while a build or another program creates files beside them. #4931",
+        "Fixed: Coding Workbench: files that a build or another program creates meanwhile no longer end a run or cost it its worktree. #4931",
         "Fixed: Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a run cannot start. #4630",
         "Fixed: Windows: runs and edits work on computers where application control blocks Keiko's own helper programs, and project checks can run after you allow them. #4931",
         "Fixed: Windows: Keiko opens in the browser, recognizes that it already runs, stops and keeps your models on computers that restrict PowerShell scripts. #4794 #4959 #4923",

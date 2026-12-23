@@ -63,8 +63,8 @@ described in the [release policy](docs/release/release-policy.md).
   cannot put everything back, it says so and can show where a saved original is. #4931
 - Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer
   moves on to your own folder by itself. #4931
-- Coding Workbench: a run keeps reading files and keeps its worktree while a build or another
-  program creates files beside them. #4931
+- Coding Workbench: files that a build or another program creates meanwhile no longer end a run or
+  cost it its worktree. #4931
 - Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a
   run cannot start. #4630
 - Windows: runs and edits work on computers where application control blocks Keiko's own helper
