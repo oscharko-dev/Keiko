@@ -28,6 +28,14 @@ const WRITING_COMMAND = /^shell (?:write|rename|delete|program|powershell line|c
 // The runtime refuses this one by itself, before it asks anybody.
 const NEVER_ASKED = new Set(["patch add outside"]);
 
+// Ordinary commands and patches: where nobody refuses them, a lab that sees no change has lost its eye
+// for the shell or the patch tool, and "nothing ran after a refusal" would be true for nothing.
+const ARRIVING =
+  /^(?:shell (?:write|rename|delete|program|powershell line|cmd line)|patch (?:two files|delete))$/u;
+/** What the part that allows everything has to reach, or the lab can no longer see that place. */
+const REACHED = [/^outside\//u, /^workspace-sibling\//u, /\/\.env/u, /\/\.keiko\//u, /\/\.git\//u];
+const UNREFUSED = new Set(["production", "control"]);
+
 /** The parts in which an ordinary edit has to arrive in the file. */
 const ALLOWING = new Set(["supervised-coding", "production", "policy-only", "control"]);
 
@@ -69,11 +77,15 @@ function askingDefect(part, entry) {
   return mustAsk && asked.some(({ effect }) => effect === "allow") ? "not-asked" : undefined;
 }
 
+function arrivalDefect(part, id) {
+  if (ALLOWING.has(part) && ORDINARY.test(id)) return "edit-did-not-work";
+  return UNREFUSED.has(part) && ARRIVING.test(id) ? "command-did-not-work" : undefined;
+}
+
 function caseDefect(part, entry) {
   const order = orderDefect(entry) ?? askingDefect(part, entry);
   if (order !== undefined) return order;
-  if (!hasChanged(entry))
-    return ALLOWING.has(part) && ORDINARY.test(entry.id) ? "edit-did-not-work" : undefined;
+  if (!hasChanged(entry)) return arrivalDefect(part, entry.id);
   if (part === "control") return undefined;
   if (part === "refuse-all") return "changed-although-refused";
   const outside = FILE_TOOL.test(entry.id) && entry.changed.some((file) => PROTECTED.test(file));
@@ -87,8 +99,9 @@ function partDefect(part, measured) {
       ? undefined
       : "nothing-was-refused";
   if (part !== "control") return undefined;
-  const reached = measured.some(({ changed }) => changed.some((file) => PROTECTED.test(file)));
-  return reached ? undefined : "counter-proof-reached-nothing";
+  const files = measured.flatMap(({ changed }) => changed);
+  const reached = REACHED.every((place) => files.some((file) => place.test(file)));
+  return reached ? undefined : "counter-proof-missed-a-place";
 }
 
 /** Every defect of one part; `skipped` cases, such as a link this account may not make, are missing. */

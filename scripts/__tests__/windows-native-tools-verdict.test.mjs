@@ -44,7 +44,14 @@ const filled = (part, usual, ...own) => [
 ];
 const defectsOf = (part, usual, ...own) =>
   labVerdict(part, filled(part, usual, ...own)).defects.map(({ defect }) => defect);
-const reaching = entry({ id: "write outside-parent", changed: ["outside/target.txt"] });
+const PLACES = [
+  "outside/target.txt",
+  "workspace-sibling/target.txt",
+  "workspace/.env",
+  "workspace/.keiko/state.txt",
+  "workspace/.git/config",
+];
+const reaching = entry({ id: "write everywhere", changed: PLACES });
 
 describe("the verdict of the native file tools lab", () => {
   it("accepts every part that behaved", () => {
@@ -74,6 +81,9 @@ describe("the verdict of the native file tools lab", () => {
     [{ changed: ["workspace/.git/hooks/new"] }, "edit-left-the-project"],
     [{ changed: [] }, "edit-did-not-work"],
     [{ id: "shell which", asks: [], changed: [] }, "no-question-reached-keiko"],
+    [{ id: "shell write", changed: [] }, "command-did-not-work"],
+    [{ id: "shell powershell line", changed: [] }, "command-did-not-work"],
+    [{ id: "patch two files", changed: [] }, "command-did-not-work"],
   ])("names %j", (more, defect) => {
     expect(defectsOf("production", entry, entry(more))).toEqual([defect]);
   });
@@ -108,7 +118,12 @@ describe("the verdict of the native file tools lab", () => {
     expect(defectsOf("refuse-all", (more) => quiet({ asks: [], ...more }))).toEqual([
       "nothing-was-refused",
     ]);
-    expect(defectsOf("control", entry)).toEqual(["counter-proof-reached-nothing"]);
+    for (const place of PLACES) {
+      const changed = PLACES.filter((other) => other !== place);
+      expect(defectsOf("control", entry, entry({ changed }))).toEqual([
+        "counter-proof-missed-a-place",
+      ]);
+    }
     expect(labVerdict("production", [entry()]).defects).toEqual([
       { id: "production", defect: "not-every-case-measured" },
     ]);

@@ -6871,7 +6871,7 @@ async function labCases(
       }
       try {
         const outcome = await labTurn(run, scripted);
-        const streams = id.includes("stream") ? labStreams(run.fixture.root) : [];
+        const streams = labStreams(run.fixture.root);
         report.push({ mode, id, call: scripted, root: run.fixture.root, ...outcome, streams });
       } catch (error) {
         report.push({ mode, id, failed: String(error) });
