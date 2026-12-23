@@ -46,13 +46,21 @@ interface Checked {
   readonly probed: string[];
 }
 
-async function check(input: Case): Promise<Checked> {
-  const scripts = { test: input.script ?? "npm run unit" };
+function project(
+  input: Case,
+  scripts: Readonly<Record<string, string>>,
+): ReturnType<typeof makeWorkspace> {
   const workspace = makeWorkspace({ scripts });
   roots.push(workspace.root);
   workspace.writeFile("tests/sum.test.ts", "");
   for (const tool of input.tools ?? [])
     workspace.writeFile(`node_modules/.bin/${tool}.cmd`, input.launcher ?? LAUNCHER(tool));
+  return workspace;
+}
+
+async function check(input: Case): Promise<Checked> {
+  const scripts = { test: input.script ?? "npm run unit" };
+  const workspace = project(input, scripts);
   const commands: (readonly string[])[] = [];
   const probed: string[] = [];
   const spawn: SpawnFn = (command, args) => {
@@ -62,17 +70,18 @@ async function check(input: Case): Promise<Checked> {
     scriptChildClose(child, answer);
     return child as unknown as ReturnType<SpawnFn>;
   };
+  const copy = project(input, scripts);
   const windows: Partial<VerificationDeps> = {
     stepWorkspace: () => copy.info,
     networkEnforcement: "inherit",
     enforcedNetworkAvailable: false,
     windowsWorkbenchHost: () => true,
   };
-  const copy = makeWorkspace({ scripts });
-  roots.push(copy.root);
-  for (const tool of input.tools ?? [])
-    copy.writeFile(`node_modules/.bin/${tool}.cmd`, input.launcher ?? LAUNCHER(tool));
   const platform = input.platform ?? "win32";
+  const onWindowsScriptProbe = (outcome: string, durationMs: number): void => {
+    expect(durationMs).toBeGreaterThanOrEqual(0);
+    probed.push(outcome);
+  };
   const plan = buildVerificationPlan(workspace.info, detectScripts(workspace.info), {
     only: ["test"],
   });
@@ -97,14 +106,7 @@ async function check(input: Case): Promise<Checked> {
       networkEnforcement: "inherit",
       ...(platform === "win32" ? windows : {}),
       approvedScriptsDigest: scriptTableDigest(scripts),
-      ...(input.unrecorded === true
-        ? {}
-        : {
-            onWindowsScriptProbe: (outcome, durationMs): void => {
-              expect(durationMs).toBeGreaterThanOrEqual(0);
-              probed.push(outcome);
-            },
-          }),
+      ...(input.unrecorded === true ? {} : { onWindowsScriptProbe }),
     },
   );
   return { report, commands, probed };
@@ -217,6 +219,13 @@ describe("a check that failed", () => {
       },
       "ran",
     ],
+    // The question itself could not be asked: nothing is known, so the check stays a failed one.
+    [
+      "the shell could not find the script file",
+      { ...REFUSED, stderr: "'npm' is not recognized as an internal or external command\r\n" },
+      "inconclusive",
+    ],
+    ["the question ended in another way", { ...REFUSED, exitCode: 3 }, "inconclusive"],
     ["the shell did not run either", { stdout: "", exitCode: 1 }, "inconclusive"],
     ["npm refused the question", { ...REFUSED, stderr: "npm error code EUSAGE" }, "inconclusive"],
     ["the shell ended well without the script file", { ...REFUSED, exitCode: 0 }, "inconclusive"],
@@ -232,6 +241,23 @@ describe("a check that failed", () => {
     const { report, probed } = await check({ step, probe: { ...REFUSED, stderr: POLICY } });
     expect(report.results[0]?.detail).toBeUndefined();
     expect(probed).toEqual(["inconclusive"]);
+  });
+
+  it("is never called refused when a test itself ended with 1 and no text", async () => {
+    const { report, probed } = await check({
+      script: "vitest run",
+      tools: ["vitest"],
+      step: { stdout: HEADER("vitest run"), exitCode: 1 },
+      // Measured with Node.js 26: the tool's launcher starts, so Node.js answers.
+      probe: {
+        ...REFUSED,
+        stderr: "node: --keiko-script-probe is not allowed in NODE_OPTIONS\r\n",
+        exitCode: 9,
+      },
+    });
+    expect(report.results[0]).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(report.results[0]?.detail).toBeUndefined();
+    expect(probed).toEqual(["ran"]);
   });
 
   it("is not asked about by a caller that does not record the answer", async () => {

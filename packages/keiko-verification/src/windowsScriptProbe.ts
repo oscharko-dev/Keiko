@@ -120,9 +120,14 @@ export function silentScriptLauncher(
   return hasToolLauncher(step, name, root, fs) ? { kind: "tool", name } : undefined;
 }
 
+function errorText(result: CommandResult): string {
+  return [...new Set(foreignErrors(result.stderr))].join("\n");
+}
+
 /**
- * Whether Windows refused the probe's script file and that explains the step. The shell must have
- * run, the script file must not, and the step may have reported nothing the probe did not.
+ * Whether Windows refused the script file. The shell must have run and the file must not, and the
+ * step must have ended as the question did, word for word: a check that really failed did start its
+ * file, so the question finds that file running, whatever the check printed or left out.
  */
 export function scriptProbeOutcome(
   step: CommandResult,
@@ -132,7 +137,6 @@ export function scriptProbeOutcome(
   const printed = lines(probe.stdout).filter((line) => line !== "");
   if (printed[0] !== SHELL_RAN) return "inconclusive";
   if (printed.length > 1 || probe.stderr.includes(NODE_REACHED)) return "ran";
-  if (probe.exitCode === 0 || /^npm error\b/imu.test(probe.stderr)) return "inconclusive";
-  const refusal = new Set(foreignErrors(probe.stderr));
-  return foreignErrors(step.stderr).every((line) => refusal.has(line)) ? "refused" : "inconclusive";
+  if (probe.exitCode !== 1 || /^npm error\b/imu.test(probe.stderr)) return "inconclusive";
+  return errorText(step) === errorText(probe) ? "refused" : "inconclusive";
 }

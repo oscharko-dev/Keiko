@@ -1894,8 +1894,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     Windows: it starts the same script file once more the same way, for at most 30 s of the step's
     own time. npm only reports its version. A tool never runs: its launcher starts Node.js with an
     option Node.js refuses before it reads a program, and a launcher that starts no Node.js is not
-    asked. Nothing is written. Only when the shell of that probe ran, its script file did not, and
-    the step reported nothing the probe did not, is the step named `scripts-refused` (ADR-0137). The
+    asked. Nothing is written. Only when the shell of that probe ran, its script file did not, and both ended with exit code 1 and the same error text or none, is the step named `scripts-refused` (ADR-0137). The
     rule is respected: Keiko starts nothing another way, and the step stays failed for every
     decision. A script that prints something itself before the refused file stays an ordinary
     failure. `editor.verification.windows-script-probe` records the answer.

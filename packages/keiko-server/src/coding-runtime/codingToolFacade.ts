@@ -618,18 +618,21 @@ export function codingToolVerificationPresentation(
     const issue = closedWindowsStepIssue(result.verificationFailure?.dependencies?.detail);
     return verificationIssue("dependencies-unavailable", issue);
   }
-  const verificationOutcome =
-    result.reasonCode === undefined
-      ? undefined
-      : VERIFICATION_OUTCOME_BY_REASON.get(result.reasonCode);
-  if (verificationOutcome === undefined) return limitNotice(result);
-  const scriptsRefused =
-    verificationOutcome === "failed-check" &&
-    windowsScriptRefusal(result.windowsNotice) !== undefined;
+  const outcome = failedVerificationOutcome(result);
+  if (outcome === undefined) return limitNotice(result);
   return verificationIssue(
-    scriptsRefused ? "scripts-refused" : verificationOutcome,
+    outcome,
     WINDOWS_STEP_EXPLANATIONS.get(result) ?? windowsToolchainNotice(result.windowsNotice),
   );
+}
+
+function failedVerificationOutcome(
+  result: Extract<CodingToolResult, { status: "failed" }>,
+): CodingSafeActivityVerificationOutcome | undefined {
+  if (result.reasonCode === undefined) return undefined;
+  const outcome = VERIFICATION_OUTCOME_BY_REASON.get(result.reasonCode);
+  const refused = windowsScriptRefusal(result.windowsNotice) !== undefined;
+  return outcome === "failed-check" && refused ? "scripts-refused" : outcome;
 }
 
 function limitNotice(

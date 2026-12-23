@@ -45,6 +45,7 @@ import {
 import { classifyOutcome, type AbortReason } from "./classify.js";
 import {
   isScriptProbe,
+  type ScriptLauncher,
   SCRIPT_PROBE_COMMAND_RULES,
   scriptProbeArgs,
   scriptProbeOutcome,
@@ -1445,6 +1446,16 @@ function runsOnWindowsItself(deps: VerificationDeps): boolean {
   return deps.windowsWorkbenchHost !== undefined || deps.windowsStepSupervisor !== undefined;
 }
 
+function startedLauncher(
+  step: VerificationStep,
+  run: StepRun,
+  deps: VerificationDeps,
+): ScriptLauncher | undefined {
+  if (run.result === undefined) return undefined;
+  const { root } = deps.stepWorkspace?.() ?? deps.workspace;
+  return silentScriptLauncher(step, run.result, root, deps.fs ?? nodeWorkspaceFs);
+}
+
 // A check that ended silently because Windows refused a script file is still a failed step for every
 // authority decision. Only its detail names the cause, so nobody repairs code that is not broken.
 async function explainScriptRefusal(
@@ -1456,13 +1467,10 @@ async function explainScriptRefusal(
   network: NetworkPolicy,
 ): Promise<VerificationResult> {
   const { deps } = host;
+  const record = deps.onWindowsScriptProbe;
   // A caller that does not record the answer is not asked for one, and a container runs no `.cmd`.
-  if (deps.onWindowsScriptProbe === undefined || !runsOnWindowsItself(deps)) return settled;
-  if (settled.status !== "failed") return settled;
-  const workspace = deps.stepWorkspace?.() ?? deps.workspace;
-  const launcher =
-    run.result &&
-    silentScriptLauncher(step, run.result, workspace.root, deps.fs ?? nodeWorkspaceFs);
+  if (record === undefined || !runsOnWindowsItself(deps)) return settled;
+  const launcher = settled.status === "failed" ? startedLauncher(step, run, deps) : undefined;
   if (run.result === undefined || launcher === undefined) return settled;
   const probe: VerificationStep = { ...step, command: "npm", args: scriptProbeArgs(launcher) };
   const asked = globalThis.performance.now();
@@ -1477,7 +1485,7 @@ async function explainScriptRefusal(
     deadline,
   );
   const outcome = scriptProbeOutcome(run.result, answer.result);
-  deps.onWindowsScriptProbe(outcome, Math.round(globalThis.performance.now() - asked));
+  record(outcome, Math.round(globalThis.performance.now() - asked));
   return outcome === "refused" ? { ...settled, detail: WINDOWS_SCRIPT_REFUSAL } : settled;
 }
 
