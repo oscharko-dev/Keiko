@@ -5,7 +5,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { URL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const spawnSyncMock = vi.fn();
 const existsSyncMock = vi.fn();
@@ -36,19 +36,7 @@ function vcvarsDump(lines) {
 }
 
 describe("resolveWindowsMsvcEnv", () => {
-  let exitSpy;
-  let errorSpy;
-
-  beforeEach(() => {
-    exitSpy = vi.spyOn(process, "exit").mockImplementation((code) => {
-      throw new Error(`process.exit(${String(code)})`);
-    });
-    errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  });
-
   afterEach(() => {
-    exitSpy.mockRestore();
-    errorSpy.mockRestore();
     spawnSyncMock.mockReset();
     existsSyncMock.mockImplementation((path) => realFs.existsSync(path));
   });
@@ -124,17 +112,15 @@ describe("resolveWindowsMsvcEnv", () => {
       return false;
     });
     expect(() => resolveWindowsMsvcEnv({ "ProgramFiles(x86)": "relative\\pf" })).toThrow(
-      "process.exit(1)",
+      /vswhere missing/u,
     );
     expect(probed.at(-1)?.startsWith("C:\\Program Files (x86)")).toBe(true);
-    expect(String(errorSpy.mock.calls.at(-1)?.[0])).toContain("vswhere missing");
   });
 
   it("fails closed when vswhere finds no C++ build tools installation", () => {
     existsSyncMock.mockImplementation((path) => String(path).endsWith("vswhere.exe"));
     spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: "\n" });
-    expect(() => resolveWindowsMsvcEnv({})).toThrow("process.exit(1)");
-    expect(String(errorSpy.mock.calls.at(-1)?.[0])).toContain("not installed");
+    expect(() => resolveWindowsMsvcEnv({})).toThrow(/are not installed/u);
   });
 
   it("fails closed when the vcvars64 import itself fails", () => {
@@ -142,8 +128,7 @@ describe("resolveWindowsMsvcEnv", () => {
     spawnSyncMock
       .mockReturnValueOnce({ status: 0, stdout: "C:\\VS\\2022\n" })
       .mockReturnValueOnce({ status: 1, stdout: "" });
-    expect(() => resolveWindowsMsvcEnv({})).toThrow("process.exit(1)");
-    expect(String(errorSpy.mock.calls.at(-1)?.[0])).toContain("vcvars64");
+    expect(() => resolveWindowsMsvcEnv({})).toThrow(/vcvars64\.bat/u);
   });
 
   it("fails closed when the imported environment still lacks INCLUDE and LIB", () => {
@@ -151,8 +136,7 @@ describe("resolveWindowsMsvcEnv", () => {
     spawnSyncMock
       .mockReturnValueOnce({ status: 0, stdout: "C:\\VS\\2022\n" })
       .mockReturnValueOnce(vcvarsDump(["Path=C:\\VS\\bin"]));
-    expect(() => resolveWindowsMsvcEnv({})).toThrow("process.exit(1)");
-    expect(String(errorSpy.mock.calls.at(-1)?.[0])).toContain("did not define INCLUDE and LIB");
+    expect(() => resolveWindowsMsvcEnv({})).toThrow(/did not define INCLUDE and LIB/u);
   });
 });
 
@@ -344,11 +328,24 @@ describe("resolveWindowsRuntimeMsvcEnv", () => {
   it.each(producers)("rejects an outside resource compiler for the %s", (_name, build) => {
     const root = realFs.mkdtempSync(join(tmpdir(), "keiko-admitted-msvc-"));
     mockNativeCompile(String.raw`C:\Outside\bin`);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("process.exit");
+    });
     try {
-      expect(() => build(join(root, "Keiko.exe"))).toThrow(/approved Windows SDK/u);
+      // Staging reports and exits; the setup builder throws its own error type.
+      let shown = "";
+      try {
+        build(join(root, "Keiko.exe"));
+      } catch (error) {
+        shown = `${error.message} ${errorSpy.mock.calls.flat().join(" ")}`;
+      }
+      expect(shown).toMatch(/approved Windows SDK/u);
       expect(spawnSyncMock).toHaveBeenCalledTimes(4);
       expect(realFs.readdirSync(root)).toEqual([]);
     } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
       realFs.rmSync(root, { recursive: true, force: true });
     }
   });
