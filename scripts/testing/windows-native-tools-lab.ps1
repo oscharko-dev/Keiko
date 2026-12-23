@@ -1,9 +1,10 @@
 # One account's part of the native file tools lab (#3897): every named part in its own process.
 param([string]$Repository, [string]$Reports, [string]$Node, [string]$Git, [string]$Parts)
 $ErrorActionPreference = 'Stop'
-$env:PATH = "$(Split-Path $Node);$(Split-Path $Git);$env:PATH"
+$runtime = Join-Path $Repository 'node_modules\@oscharko-dev\keiko-coding-runtime-win32-x64\runtime'
+$env:PATH = "$(Join-Path $runtime 'native');$(Split-Path $Node);$(Split-Path $Git);$env:PATH"
 $env:KEIKO_OS_KEYCHAIN = 'off'
-$env:KEIKO_OPENCODE_REAL_BINARY = Join-Path $Repository 'node_modules\@oscharko-dev\keiko-coding-runtime-win32-x64\runtime\opencode-compatible\payload\bin\opencode.exe'
+$env:KEIKO_OPENCODE_REAL_BINARY = Join-Path $runtime 'opencode-compatible\payload\bin\opencode.exe'
 Set-Location $Repository
 $suite = 'packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts'
 $running = foreach ($part in $Parts.Split(',')) {

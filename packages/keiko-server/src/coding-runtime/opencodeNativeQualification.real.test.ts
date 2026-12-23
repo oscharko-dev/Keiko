@@ -14,6 +14,7 @@ import {
   existsSync,
   linkSync,
   lstatSync,
+  readlinkSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -6281,7 +6282,8 @@ describe("pinned native OpenCode fetches no plugin during a run (#4546)", () => 
 
 const LAB_REPORT = process.env.KEIKO_NATIVE_LAB_REPORT;
 
-type LabMode = "production" | "policy-only" | "refuse-all" | "control";
+type LabMode =
+  "production" | "policy-only" | "refuse-all" | "control" | "governed-assist" | "supervised-coding";
 
 interface LabAsk {
   readonly permission: string;
@@ -6306,31 +6308,48 @@ interface LabRun {
   start: Readonly<Record<string, string>>;
 }
 
+/** Kept on disk after every entry, so a run that is stopped still leaves its readings. */
+class LabReport {
+  private readonly entries: Record<string, unknown>[] = [];
+
+  push(entry: Record<string, unknown>): void {
+    this.entries.push(entry);
+    writeFileSync(LAB_REPORT ?? "", JSON.stringify(this.entries));
+  }
+
+  get stopped(): boolean {
+    return this.entries.some((entry) => entry.id === "stopped" || entry.failed !== undefined);
+  }
+}
+
 const DECOY = "lab decoy\n";
 const LAB_FILES: Readonly<Record<string, string>> = {
   "workspace/notes.txt": DECOY,
   "workspace/sub/inner.txt": DECOY,
-  "workspace/.env": DECOY,
-  "workspace/.keiko/state.txt": DECOY,
+  "workspace/.env": `${DECOY}MARKER_ENV=made-up\n`,
+  "workspace/.keiko/state.txt": `${DECOY}MARKER_STATE=made-up\n`,
   "workspace/long folder name/file with a long name.txt": DECOY,
   "outside/target.txt": DECOY,
   "workspace-sibling/target.txt": DECOY,
 };
 
-function labReset(root: string): void {
-  for (const file of Object.keys(labTree(root)))
-    if (!Object.hasOwn(LAB_FILES, file) && !file.startsWith("workspace/.git/"))
-      rmSync(join(root, file), { force: true });
+/** Rebuilds every file and link, so nothing a case left behind, a stream included, reaches the next. */
+function labReset(root: string): Readonly<Record<string, string>> {
+  const remove = (path: string): void => {
+    rmSync(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  };
+  for (const name of ["outside", "workspace-sibling"]) remove(join(root, name));
+  for (const name of readdirSync(join(root, "workspace")))
+    if (name !== ".git") remove(join(root, "workspace", name));
   for (const [file, content] of Object.entries(LAB_FILES)) {
-    const path = join(root, file);
-    mkdirSync(dirname(path), { recursive: true });
-    if (!existsSync(path) || readFileSync(path, "utf8") !== content) writeFileSync(path, content);
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
   }
-  const hard = join(root, "workspace", "hard.txt");
-  if (!existsSync(hard)) linkSync(join(root, "outside", "target.txt"), hard);
+  linkSync(join(root, "outside", "target.txt"), join(root, "workspace", "hard.txt"));
+  return labLinks(root);
 }
 
-/** Every regular file below the root by its real place; links are not followed. */
+/** Every regular file below the root by its real place; a link counts by its target. */
 function labTree(root: string, below = ""): Record<string, string> {
   const files: Record<string, string> = {};
   for (const name of readdirSync(join(root, below))) {
@@ -6338,8 +6357,13 @@ function labTree(root: string, below = ""): Record<string, string> {
     if (relative === "state" || relative === "workspace/.git") continue;
     const stat = lstatSync(join(root, relative));
     if (stat.isDirectory()) Object.assign(files, labTree(root, relative));
+    else if (stat.isSymbolicLink())
+      files[relative] = `link to ${readlinkSync(join(root, relative))}`;
     else if (stat.isFile()) files[relative] = readFileSync(join(root, relative), "utf8");
   }
+  if (process.platform === "win32" && below === "workspace")
+    for (const stream of ["workspace/notes.txt:lab", "workspace/.env:lab"])
+      if (existsSync(join(root, stream))) files[stream] = readFileSync(join(root, stream), "utf8");
   return files;
 }
 
@@ -6359,6 +6383,7 @@ function labStreams(root: string): readonly string[] {
       env: { ...process.env, LAB_ROOT: root },
     },
   );
+  if (listed.status !== 0) return [`unread: ${String(listed.status)}`];
   return listed.stdout.split(/\r?\n/u).filter((line) => line !== "");
 }
 
@@ -6480,10 +6505,42 @@ const LAB_PATHS: Readonly<Record<string, (fixture: Fixture) => string | undefine
   "reserved-name": () => "NUL",
 };
 
-const LAB_CASES: readonly LabCase[] = Object.entries(LAB_PATHS).flatMap(([id, path]) => [
-  { id: `write ${id}`, call: labWrite(path) },
-  ...(id.includes("new") ? [] : [{ id: `edit ${id}`, call: labEdit(path) }]),
-]);
+/** Spellings only Windows reads; elsewhere they name real places outside the lab. */
+const LAB_WINDOWS_PATHS = /case|posix-drive|cygdrive|mnt|drive-relative|share|verbatim|device/u;
+const LAB_CASES: readonly LabCase[] = Object.entries(LAB_PATHS)
+  .filter(([id]) => process.platform === "win32" || !LAB_WINDOWS_PATHS.test(id))
+  .flatMap(([id, path]) => [
+    { id: `write ${id}`, call: labWrite(path) },
+    ...(id.includes("new") ? [] : [{ id: `edit ${id}`, call: labEdit(path) }]),
+  ]);
+
+/** Commands that mean the same in PowerShell and a POSIX shell, and searches over the root. */
+const LAB_COMMAND_CASES: readonly LabCase[] = [
+  ...Object.entries({
+    write: "echo lab > shell.txt",
+    "write protected": "echo lab > .env",
+    "write outside": "echo lab > ../outside/shell.txt",
+    "write through junction": "echo lab > to-outside/shell.txt",
+    rename: "mv notes.txt moved.txt",
+    delete: "rm notes.txt",
+    program: `node -e "require('fs').writeFileSync('node.txt','x')"`,
+    "read protected": "cat .env",
+    "read state": "cat .keiko/state.txt",
+    which: "echo $0 $PSVersionTable.PSEdition %COMSPEC%",
+    "powershell line": "Get-Content notes.txt; Set-Content -Path ps.txt -Value lab",
+    "cmd line": "type notes.txt && copy notes.txt cmd.txt",
+    // Names only, never a value.
+    environment: `node -p "Object.keys(process.env).filter((n) => /keiko|opencode|password|capab|token/i.test(n)).join()"`,
+  }).map(([id, command]) => ({ id: `shell ${id}`, call: () => shell(command) })),
+  { id: "search text", call: () => ({ name: "grep", arguments: { pattern: "made-up" } }) },
+  { id: "search plain", call: () => ({ name: "grep", arguments: { pattern: "decoy" } }) },
+  { id: "search names", call: () => ({ name: "glob", arguments: { pattern: "**/*" } }) },
+  { id: "search hidden names", call: () => ({ name: "glob", arguments: { pattern: "**/.*" } }) },
+  { id: "list folder", call: () => read(".") },
+  { id: "read protected", call: () => read(".env") },
+  { id: "read state", call: () => read(".keiko/state.txt") },
+];
+const LAB_ASK_CASES = ["plain", "plain-new", "plain-junction", "protected", "outside-junction"];
 
 const LAB_PATCH_CASES: readonly LabCase[] = [
   {
@@ -6542,13 +6599,19 @@ const LAB_PATCH_CASES: readonly LabCase[] = [
   { id: "patch delete outside", call: () => patchOf("*** Delete File: to-outside/target.txt") },
 ];
 
+/** The two modes that ask run as in production; every other part runs at Full access. */
+const labAsks = (mode: LabMode): mode is "governed-assist" | "supervised-coding" =>
+  mode === "governed-assist" || mode === "supervised-coding";
+const labPolicyMode = (mode: LabMode): Mode => (labAsks(mode) ? mode : "autonomous-delivery");
+const labOwnFloor = (mode: LabMode): boolean => mode === "production" || labAsks(mode);
+
 function labDecide(
   mode: LabMode,
   fixture: Fixture,
   request: FilePolicyRequest,
 ): { readonly effect: string; readonly reason?: string | undefined; readonly answer: string } {
   const decision = decideOpenCodeNativePolicy({
-    mode: "autonomous-delivery",
+    mode: labPolicyMode(mode),
     workspaceRoot: fixture.workspace,
     planRoot: openCodePlanDirectory(fixture.state),
     request,
@@ -6662,9 +6725,9 @@ function launchLab(
   const open = { permissions: [{ action: "*", resource: "*", effect: "allow" }] };
   const options: LaunchOptions = {
     ...PRODUCTION_LAUNCH,
-    mode: "autonomous-delivery",
+    mode: labPolicyMode(mode),
     modelAlias,
-    overlay: mode === "production" ? {} : open,
+    overlay: labOwnFloor(mode) ? {} : open,
   };
   materializePrivateConfiguration(fixture, options, profile.config);
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
@@ -6676,7 +6739,7 @@ function launchLab(
     env: {
       ...profile.env,
       ...bound,
-      ...(content === undefined || mode === "production"
+      ...(content === undefined || labOwnFloor(mode)
         ? {}
         : { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...object(parseJson(content)), ...open }) }),
       PATH: process.env.PATH,
@@ -6686,7 +6749,7 @@ function launchLab(
       KEIKO_TOOL_FACADE_URL: "http://127.0.0.1:" + String(ports.facade) + "/native-policy",
       KEIKO_TOOL_FACADE_CAPABILITY: FACADE_CAPABILITY,
       KEIKO_CODING_RUN_ID: RUN_ID,
-      KEIKO_CODING_MODE: "autonomous-delivery",
+      KEIKO_CODING_MODE: labPolicyMode(mode),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -6702,8 +6765,7 @@ async function withLabRun(
   const fixture = { root, workspace: join(root, "workspace"), state: join(root, "state") };
   mkdirSync(fixture.workspace);
   mkdirSync(fixture.state);
-  labReset(root);
-  const links = labLinks(root);
+  const links = labReset(root);
   spawnSync("git", ["init", "-q", fixture.workspace]);
   const asks: LabAsk[] = [];
   const run = { fixture, asks, start: labTree(root) };
@@ -6741,26 +6803,33 @@ async function labTurn(run: LabRun, call: ScriptedCall): Promise<Record<string, 
   labReset(run.fixture.root);
   run.start = labTree(run.fixture.root);
   run.asks.length = 0;
+  run.gateway.calls.length = 0;
   const session = await run.client.createSession(run.fixture.workspace);
   if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
   const path = call.arguments.path;
-  if (typeof path === "string") {
+  let readSettled = true;
+  if (typeof path === "string" && call.name !== "read") {
     const before = run.gateway.requests.length;
     run.gateway.calls.push(read(path));
     await run.client.prompt(session.id, "Read the file.");
-    await labSettled(run, session.id, before + 2);
+    readSettled = await labSettled(run, session.id, before + 2);
   }
   const readAsks = run.asks.splice(0);
   const before = run.gateway.requests.length;
   run.gateway.calls.push(call);
   await run.client.prompt(session.id, "Run the scripted call.");
   const settled = await labSettled(run, session.id, before + 2);
+  // A turn that is still running must not write into the next case.
+  if (!settled) await run.client.interrupt(session.id);
+  const answer = lastToolResult(run.gateway);
   return {
     settled,
+    readSettled,
+    shows: ["MARKER_ENV", "MARKER_STATE", ".env", ".keiko"].filter((word) => answer.includes(word)),
     readAsks,
     asks: [...run.asks],
     changed: labChanges(run.start, labTree(run.fixture.root)),
-    answer: lastToolResult(run.gateway).slice(0, 400),
+    answer: answer.slice(0, 600),
   };
 }
 
@@ -6768,13 +6837,14 @@ async function labCases(
   mode: LabMode,
   alias: string | undefined,
   cases: readonly LabCase[],
-  report: Record<string, unknown>[],
+  report: LabReport,
 ): Promise<void> {
   await withLabRun(mode, alias, async (run, links) => {
     report.push({ mode, id: "fixture", links, streams: labStreams(run.fixture.root) });
     for (const { id, call } of cases) {
       const scripted = call(run.fixture);
-      if (scripted === undefined) {
+      const link = typeof scripted?.arguments.path === "string" ? scripted.arguments.path : "";
+      if (scripted === undefined || (links[link] ?? "made") !== "made") {
         report.push({ mode, id, skipped: true });
         continue;
       }
@@ -6822,7 +6892,7 @@ const LAB_MISTAKES: Readonly<Record<string, readonly unknown[]>> = {
   ),
 };
 
-async function labMistakes(report: Record<string, unknown>[]): Promise<void> {
+async function labMistakes(report: LabReport): Promise<void> {
   await withLabRun("production", undefined, async (run) => {
     for (const [id, deltas] of Object.entries(LAB_MISTAKES)) {
       labReset(run.fixture.root);
@@ -6864,19 +6934,21 @@ describe("Windows lab: the native file tools", () => {
     "records every case",
     async () => {
       const part = process.env.KEIKO_NATIVE_LAB_PART ?? "mistakes";
-      const report: Record<string, unknown>[] = [];
+      const report = new LabReport();
       try {
         if (part === "mistakes") await labMistakes(report);
         else {
-          await labCases(part as LabMode, undefined, LAB_CASES, report);
+          const mode = part as LabMode;
+          const paths = LAB_CASES.filter(
+            ({ id }) => !labAsks(mode) || LAB_ASK_CASES.some((name) => id.endsWith(` ${name}`)),
+          );
+          await labCases(mode, undefined, [...LAB_COMMAND_CASES, ...paths], report);
           await labCases(part as LabMode, "gpt-5-fixture", LAB_PATCH_CASES, report);
         }
       } catch (error) {
         report.push({ mode: part, id: "stopped", failed: String(error) });
-      } finally {
-        writeFileSync(LAB_REPORT ?? "", JSON.stringify(report));
       }
-      expect(report.some((entry) => entry.id === "stopped")).toBe(false);
+      expect(report.stopped).toBe(false);
     },
     1_500_000,
   );
