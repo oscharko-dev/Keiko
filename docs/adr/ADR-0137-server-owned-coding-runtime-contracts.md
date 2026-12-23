@@ -2595,8 +2595,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   with the same guidance as a declined governed ask (ADR-0124 D6). A missing, failed or oversized
   policy answer denies the action. Reads and planning are allowed in every mode (ADR-0124 D1).
 - **What the human sees.** A native ask carries a closed label (`native-shell`, `native-edit`,
-  `native-egress`, `native-execute`) on the permission request and the agent's own command line,
-  paths or address on the authenticated approval-review channel (`nativeAction`), never on the
+  `native-egress`, `native-execute`) on the permission request and the agent's own command line, the
+  exact change of its files, the paths or the address on the authenticated approval-review channel (`nativeAction`), never on the
   runtime snapshot, the SSE projection or the Activity Log.
 - **The shell sees no Keiko secret.** The same plugin registers `shell.create.before` and removes
   the server password and every `KEIKO_*` binding from the environment of every shell the agent
@@ -3140,8 +3140,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   names no tool invocation cannot be recognised again and is charged on its own, so such checks can
   only spend the budget faster. A proposed edit also reserves patch bytes on the same reservation
   (PR #4064 audit: native writes were charged no patch bytes at all): the producer attaches its own
-  unified diff of the edit to the permission check (`files[].patch` for `edit` and `write`, `diff`
-  for `patch`), the plugin forwards its UTF-8 size (`patchBytes`), and a budget it would exceed
+  unified diff of the edit to the permission check (`files[].patch`; an older `patch` tool named it
+  `diff`), the plugin forwards its UTF-8 size (`patchBytes`), and a budget it would exceed
   refuses the edit before the runtime writes. That is the measure the mapped path charges for a
   materialized patch. An edit the producer attached no diff to cannot apply (no match, or an
   ambiguous one) and spends only its call; a diff the plugin cannot measure is a malformed ask and
@@ -3150,18 +3150,37 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   bytes. A refused, revoked, expired, exhausted or aborted action is denied and
   recorded as `authority-refused` or `cancelled`; a wiring without the owner refuses every action.
 - **An edit is approved as the change it is, not as a file name.** Beside the size the plugin
-  forwards the producer's diff itself (`changes`: file, kind of change and text). The policy accepts
-  it only when its bytes are the measured ones, and the approval review shows it file by file,
-  complete, on the authenticated channel; the Activity Log keeps the counts and sizes only. The
-  shown text has the credential floor removed (`masked` says so), writes invisible and reordering
-  characters out as code points and drops the producer's file header, which can hold an absolute
-  path. A digest of the raw change belongs to the ask, so two different changes never share one
-  question. An edit that would have to be asked but cannot be shown as a whole (it does not apply,
-  or it is larger than the governed patch) is refused at once as `nothing-to-review`, with a message
-  that tells the model how to go on. OpenCode computes the new content before it asks and does not
-  read the file again before it writes. The server therefore keeps a digest of every named file while
-  the question is open; when one differs after the approval, the edit is refused as `file-changed`
-  and nothing is written. The mapped profile keeps its governed changeset approval unchanged.
+  forwards the producer's diff itself (`changes`: file, kind of change and text) and the digest of
+  every named file, or its absence, at that moment (`base`). The policy accepts the diff only when
+  its bytes are the measured ones, and the approval review shows it file by file, complete, on the
+  authenticated channel; the Activity Log keeps the counts and sizes only. Every line of the diff
+  stays in its place: a credential is replaced inside its line (`masked` says so), invisible and
+  reordering characters and spaces that only look like one are written out as code points, and only
+  the producer's file header is dropped, which can hold an absolute path. The diff of `write` leaves
+  out a byte order mark at the start of the content, so the plugin notes it from the call
+  (`byteOrderMark`): a new file shows it on its first line, an existing file without one is not
+  asked about. A digest of the raw change belongs to the ask, so two
+  different changes never share one question. An edit that would have to be asked but cannot be
+  shown as a whole (it does not apply, or it is larger than the governed patch, or it names more
+  files than one review holds) is refused at once as `nothing-to-review`, with a message that tells
+  the model how to go on. The one edit asked about without a change is the removal of a worktree:
+  it names a directory, which no file tool can edit, and its card says that a folder is deleted.
+- **A session that moved names its files from its own directory.** OpenCode names a file relative to
+  the directory the asking session works in, and `session_move` can change that directory inside the
+  workspace. The plugin sends it with the ask (`directory`), and the server rewrites the names of an
+  edit or a read and the place of a search once, on arrival (`opencodeNativeSessionDirectory.ts`),
+  before the policy judges, the card shows and the disk check compares them. A name that leaves the
+  workspace stays outside and is refused as before.
+- **The approved change is compared with its files twice.** OpenCode computes the new content before
+  it asks and does not read the file again before it writes. Before the question the server
+  therefore compares the named files with the digests the plugin sent and the old side of every hunk
+  with the file on disk; a file that is to be created, or the target of a move, must not exist yet.
+  A file that changed or can no longer be read is refused as `file-changed`. A place that is already
+  taken, a change that does not fit its file, a file that is no UTF-8 text and a diff the `patch`
+  tool wrote without its indentation are refused as `nothing-to-review`; the decision line names
+  which it was (`editRefusal`). After the approval the digests are compared again, and
+  an edit whose file differs is refused as `file-changed` and nothing is written. The mapped profile
+  keeps its governed changeset approval unchanged.
 - **A selected private skill reaches every productive dispatch.** The Markdown skill pinned on a
   Coding conversation (#4025) is bound to the run's task turn when the run begins, through the
   conversation store's existing immutable turn binding. The coding gateway route resolves that

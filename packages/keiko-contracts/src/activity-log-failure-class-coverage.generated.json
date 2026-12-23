@@ -16324,6 +16324,12 @@
               "required": false
             },
             {
+              "name": "editRefusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "effect",
               "type": "string",
               "dataClass": "closed-enum",

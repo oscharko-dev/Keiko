@@ -9,13 +9,18 @@ import { parseUnifiedDiff } from "../cards/shared/diffParser";
 
 const LINE_SIGNS = { add: "+", del: "-", ctx: " ", meta: "" } as const;
 
+/** One file can be changed in several steps; the person is asked about the files. */
+export function changedFileCount(changes: readonly CodingWorkbenchNativeActionChange[]): number {
+  return new Set(changes.map(({ path }) => path)).size;
+}
+
 /**
  * One file of a pending edit in the shape the shared diff view renders. What the person approves is
- * the text the server sent, so the parsed lines must be exactly that text; a hunk the parser reads
- * in another way is shown unparsed instead of shown wrongly.
+ * the text the server sent, so the parsed lines must be exactly that text; a file the parser reads
+ * in another way is shown whole and unparsed, line by line, instead of shown wrongly.
  */
 export function nativeEditDiffFile(change: CodingWorkbenchNativeActionChange): GitEditorDiffFile {
-  const { path, previousPath, status, patch } = change;
+  const { path, previousPath, patch } = change;
   const text = patch.endsWith("\n") ? patch.slice(0, -1) : patch;
   const parsed = parseUnifiedDiff(patch, { maxBytes: Number.POSITIVE_INFINITY });
   const [file] = parsed.files;
@@ -26,13 +31,20 @@ export function nativeEditDiffFile(change: CodingWorkbenchNativeActionChange): G
     path,
     ...(previousPath === undefined ? {} : { oldPath: previousPath }),
     layer: "worktree",
-    status: previousPath === undefined ? status : "renamed",
+    status: movedStatus(change),
     binary: false,
     hunks,
     addedLines: lines.filter((line) => line.startsWith("+")).length,
     removedLines: lines.filter((line) => line.startsWith("-")).length,
     truncated: false,
   };
+}
+
+function movedStatus({
+  previousPath,
+  status,
+}: CodingWorkbenchNativeActionChange): GitEditorDiffFile["status"] {
+  return previousPath !== undefined && status === "modified" ? "renamed" : status;
 }
 
 function shownText(hunks: readonly GitEditorDiffHunk[]): string {

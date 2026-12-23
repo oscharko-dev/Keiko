@@ -1860,8 +1860,12 @@
                   </div>
                 </div>
               </div>
-              <p class="wf-spec-meta" data-de="Keiko schreibt genau diese Änderung, einmal.">
-                Keiko writes exactly this change, once.
+              <p
+                class="wf-spec-meta"
+                data-de="Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes die Datei, schreibt Keiko nichts."
+              >
+                Keiko writes exactly this change, once. If somebody else saves the file first, Keiko
+                writes nothing.
               </p>
               <div class="wf-spec-actions">
                 <button type="button" class="wf-spec-btn wf-spec-primary">
@@ -1928,9 +1932,17 @@
                 <a href="patterns.html#viewer">Viewer</a>, without answers there.
               </li>
               <li>
-                Allow is offered only while the whole change is shown. When a password or key in it
-                is hidden, one quiet line above the change says so; when the change cannot be shown,
-                the card says that and offers Deny.
+                Allow is offered only while the whole change is loaded and can be read to its end,
+                page by page if it is long. When a password or key in it is hidden, one quiet line
+                above the change says so, in the card and in the large view: "Passwords and keys are
+                hidden here. Keiko makes the change unaltered, also at the hidden places." When the
+                change cannot be shown, the card says why right above the answers and offers only
+                Deny.
+              </li>
+              <li>
+                Deleting a worktree folder is a question of its own, not a file change: the title
+                says what happens, the folder stands in mono, and one sentence says that changes
+                never committed go with it.
               </li>
               <li>
                 The title and the answers are in view from the first moment, also in a small window:

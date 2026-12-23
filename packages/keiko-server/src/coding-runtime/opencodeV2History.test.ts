@@ -474,7 +474,7 @@ describe("a call of a tool the run does not offer", () => {
       activityLog: undefined,
       toolProfile,
     });
-    const [user, assistant] = toolHistory(name);
+    const [user = {}, assistant] = toolHistory(name);
     const part = { type: "tool", id: "call_1", name, time: { created: 2 }, state };
     return projection
       .project("ses_unoffered", [user, { ...assistant, content: [part] }], undefined)

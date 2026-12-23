@@ -1986,6 +1986,7 @@
     "keiko-server/coding-runtime/opencodeNativePolicy",
     "keiko-server/coding-runtime/opencodeNativePolicyPlugin",
     "keiko-server/coding-runtime/opencodeNativeQuestions",
+    "keiko-server/coding-runtime/opencodeNativeSessionDirectory",
     "keiko-server/coding-runtime/opencodeNativeSessionTree",
     "keiko-server/coding-runtime/opencodeNativeShellPolicy",
     "keiko-server/coding-runtime/opencodeNativeTools",

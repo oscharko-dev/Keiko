@@ -770,7 +770,7 @@ interface ActiveRuntime {
    * beyond the bound. Transient and run-local: it never enters a runtime event, a snapshot, the
    * SSE projection or evidence, because the paths are model-selected content (#2644).
    */
-  pendingApprovalReviews: Map<string, CodingWorkbenchRuntimePendingApprovalReview>;
+  pendingApprovalReviews: Map<string, KeptApprovalReview>;
   shutdownBarrierComplete: boolean;
   /**
    * The run's process has provably ended and its result stands, but a clean-up step is still owed
@@ -1290,6 +1290,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       return { ok: false, failureCode: "approval-activation-failed", retryable: false };
     }
     rememberIssuedTaskApproval(active, binding, issued.approval.approvalId);
+    active.pendingApprovalReviews.delete(request.requestId);
     return {
       ok: true,
       approval: issued.approval,
@@ -1332,7 +1333,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const approvals = this.deps.codingToolApprovals;
     const settle =
       request.cause === "queue-full" ? approvals?.refuseProposal : approvals?.declineProposal;
-    if (this.active?.context.runId !== request.runId || !isOwnedGitApproval(request)) return false;
+    if (this.active?.context.runId !== request.runId) return false;
+    this.active.pendingApprovalReviews.delete(request.requestId);
+    if (!isOwnedGitApproval(request)) return false;
     if (settle === undefined) return false;
     settle(request.runId, request.requestId);
     return true;
@@ -1346,7 +1349,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     if (active?.context.runId !== runId) return undefined;
     const git = this.gitApprovalReview(runId, requestId);
     if (git !== undefined) return git;
-    return active.pendingApprovalReviews.get(requestId);
+    return active.pendingApprovalReviews.get(requestId)?.review;
   }
 
   private gitApprovalReview(
@@ -4034,6 +4037,49 @@ function unavailableRuntimeActionEvent(
   return undefined;
 }
 
+/** The most asks whose review facts a run keeps; the runtime's own pending-ask bound. */
+const MAX_PENDING_APPROVAL_REVIEWS = 64;
+/** The most change text those reviews keep together: asks wait in parallel, but not at full size. */
+const MAX_PENDING_APPROVAL_REVIEW_CHARS = 4 * GOVERNED_PATCH_MAX_BYTES;
+
+/** A review waits until its ask is answered or has expired. */
+interface KeptApprovalReview {
+  readonly review: CodingWorkbenchRuntimePendingApprovalReview;
+  readonly expiresAt: string;
+}
+
+function reviewedChars(review: CodingWorkbenchRuntimePendingApprovalReview): number {
+  return (review.nativeAction?.changes ?? []).reduce((sum, { patch }) => sum + patch.length, 0);
+}
+
+/**
+ * The change of a waiting ask is never taken back: the oldest one is the card on the screen. When
+ * the waiting changes fill their room, the new ask keeps its facts without its change instead, and
+ * a card without the change can only be denied.
+ */
+function rememberApprovalReview(
+  reviews: Map<string, KeptApprovalReview>,
+  review: CodingWorkbenchRuntimePendingApprovalReview | undefined,
+  { expiresAt, nowIso }: { readonly expiresAt: string; readonly nowIso: string },
+): void {
+  if (review === undefined) return;
+  reviews.delete(review.requestId);
+  for (const [requestId, kept] of reviews) if (kept.expiresAt <= nowIso) reviews.delete(requestId);
+  const [oldest] = reviews.keys();
+  if (oldest !== undefined && reviews.size >= MAX_PENDING_APPROVAL_REVIEWS) reviews.delete(oldest);
+  const waiting = [...reviews.values()].reduce((sum, kept) => sum + reviewedChars(kept.review), 0);
+  const fits = waiting + reviewedChars(review) <= MAX_PENDING_APPROVAL_REVIEW_CHARS;
+  reviews.set(review.requestId, { review: fits ? review : withoutChanges(review), expiresAt });
+}
+
+function withoutChanges(
+  review: CodingWorkbenchRuntimePendingApprovalReview,
+): CodingWorkbenchRuntimePendingApprovalReview {
+  if (review.nativeAction === undefined) return review;
+  const { permission, resources } = review.nativeAction;
+  return { ...review, nativeAction: { permission, resources } };
+}
+
 /**
  * Projects the reviewable changeset facts of a governed `file-edit` ask (#2802). The admission
  * projection has already fail-closed on every escaping, duplicated or oversized path shape, and the
@@ -4045,32 +4091,6 @@ function unavailableRuntimeActionEvent(
  * (#2644). Only the path, the file count and the line counts of a governed edit travel; its patch is
  * reviewed in the changeset card.
  */
-/** The most asks whose review facts a run keeps; the runtime's own pending-ask bound. */
-const MAX_PENDING_APPROVAL_REVIEWS = 64;
-/** The most change text those reviews keep together: asks wait in parallel, but not at full size. */
-const MAX_PENDING_APPROVAL_REVIEW_CHARS = 4 * GOVERNED_PATCH_MAX_BYTES;
-
-function reviewedChars(review: CodingWorkbenchRuntimePendingApprovalReview): number {
-  return (review.nativeAction?.changes ?? []).reduce((sum, { patch }) => sum + patch.length, 0);
-}
-
-function rememberApprovalReview(
-  reviews: Map<string, CodingWorkbenchRuntimePendingApprovalReview>,
-  review: CodingWorkbenchRuntimePendingApprovalReview | undefined,
-): void {
-  if (review === undefined) return;
-  reviews.delete(review.requestId);
-  reviews.set(review.requestId, review);
-  let chars = [...reviews.values()].reduce((sum, kept) => sum + reviewedChars(kept), 0);
-  for (const [requestId, oldest] of reviews) {
-    const fits =
-      reviews.size <= MAX_PENDING_APPROVAL_REVIEWS && chars <= MAX_PENDING_APPROVAL_REVIEW_CHARS;
-    if (fits || oldest === review) break;
-    chars -= reviewedChars(oldest);
-    reviews.delete(requestId);
-  }
-}
-
 function approvalReviewFacts(
   event: SidecarPermissionEvent,
   shown: CodingVerificationPreviewResult | undefined,
@@ -4420,7 +4440,10 @@ function observeAskWithReview(
   const review = approvalReviewFacts(event, shown);
   if (event.actionKind === "git-branch" && review === undefined) return false;
   if (!observeCodingToolApproval(active, event, actionKind, shown)) return false;
-  rememberApprovalReview(active.pendingApprovalReviews, review);
+  rememberApprovalReview(active.pendingApprovalReviews, review, {
+    expiresAt: event.expiresAt,
+    nowIso: active.nowIso(),
+  });
   return true;
 }
 

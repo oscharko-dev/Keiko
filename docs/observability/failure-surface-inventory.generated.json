@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d04157aed5a72eabe793ec1d7059e59398ed0f95386b96c8c533c236ed57de6c"
+    "catalogDigest": "20dbdc451cdd694cf173a3e515a80ca86bec411891cb207e1fd39ffa022f95b2"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 861,
-    "proofCount": 887,
-    "resolvedProofCount": 887,
+    "operationCount": 863,
+    "proofCount": 889,
+    "resolvedProofCount": 889,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -253,6 +253,7 @@
         "store.journey-outcomes.migration",
         "store.opened",
         "store.workspace-manifest.repaired",
+        "store.workspace-places.recorded",
         "support.report.ui.completed",
         "support.report.ui.delivered",
         "support.report.ui.delivery-released",
@@ -403,6 +404,7 @@
         "gateway.tool-arguments.redacted",
         "gateway.tool-calling.verification",
         "gateway.tool-catalog.call-bound",
+        "gateway.tool-catalog.handed-back",
         "gateway.tool-catalog.native-passthrough",
         "gateway.tool-catalog.projected",
         "gateway.tool-catalog.rejected",
@@ -2881,6 +2883,9 @@
     "gateway.tool-catalog.call-bound.emitted-line": [
       "packages/keiko-model-gateway/src/toolCatalogBridge.test.ts"
     ],
+    "gateway.tool-catalog.handed-back.emitted-line": [
+      "packages/keiko-model-gateway/src/gateway.tool-call-hand-back.test.ts"
+    ],
     "gateway.tool-catalog.native-passthrough.emitted-line": [
       "packages/keiko-model-gateway/src/toolCatalogBridge.test.ts"
     ],
@@ -3927,6 +3932,9 @@
     "store.opened.identity": ["packages/keiko-server/src/store/db.test.ts"],
     "store.workspace-manifest.repaired.count": [
       "packages/keiko-server/src/store/workspaceManifests.test.ts"
+    ],
+    "store.workspace-places.recorded.count": [
+      "packages/keiko-server/src/task-workspace/active-store.place.test.ts"
     ],
     "support.incident.created.emitted-line": [
       "packages/keiko-activity-log/src/support-incident-retention.test.ts",

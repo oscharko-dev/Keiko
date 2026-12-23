@@ -151,6 +151,66 @@ describe("an edit ask that arrives", () => {
     });
   });
 
+  it.each([
+    ["in another encoding", Buffer.from("gr\u00f6\u00dfe\n", "latin1")],
+    ["with zero bytes in a wrong place", Buffer.from([0x61, 0xff, 0xfe, 0x0a])],
+  ])(
+    "is refused for a file %s, whose lines would be shown and written wrong",
+    async (_n, bytes) => {
+      writeFileSync(join(root, "a.ts"), bytes);
+      const ask = producedEditAsk(root, [{ file: "a.ts", after: "x\n" }]);
+      expect(await verifyNativeEditArrival(ask, root, log)).toEqual({
+        ok: false,
+        reason: "unreadable",
+      });
+    },
+  );
+
+  it("is refused when the producer says that its lines lost their indentation", async () => {
+    const ask = producedEditAsk(root, [{ file: "a.ts", after: "x\n" }]);
+    const changes = ask.changes.map((change) => ({ ...change, reindented: true as const }));
+    expect(await verifyNativeEditArrival({ ...ask, changes }, root, log)).toEqual({
+      ok: false,
+      reason: "reindented",
+    });
+  });
+
+  it("knows a byte order mark only where a line shows it or the file already has it", async () => {
+    write("marked.ts", "\uFEFFone\n");
+    const arrive = async (file: string, after: string): Promise<unknown> => {
+      const ask = producedEditAsk(root, [{ file, after }]);
+      const changes = ask.changes.map((change) => ({ ...change, byteOrderMark: true as const }));
+      return await verifyNativeEditArrival({ ...ask, changes }, root, log);
+    };
+    const refused = { ok: false, reason: "byte-order-mark" };
+    expect(await arrive("a.ts", "x\n")).toEqual(refused);
+    expect(await arrive("empty.ts", "")).toEqual(refused);
+    expect(await arrive("marked.ts", "x\n")).toMatchObject({ ok: true });
+    expect(await arrive("new.ts", "x\n")).toMatchObject({ ok: true });
+  });
+
+  it("is refused when any hunk, also a later one or an unchanged line, is not in the file", async () => {
+    write("a.ts", `${LONG}\n`);
+    const ask = (patch: string): ProducedEditAsk => {
+      const whole = producedEditAsk(root, [{ file: "a.ts", after: "x\n" }]);
+      return { ...whole, changes: [{ file: "a.ts", status: "modified", patch }] };
+    };
+    const first = "@@ -1,2 +1,2 @@\n line 0\n-line 1\n+x\n";
+    const second = "@@ -10,2 +10,2 @@\n line 9\n-line 10\n+x\n";
+    expect(await verifyNativeEditArrival(ask(first + second), root, log)).toMatchObject({
+      ok: true,
+    });
+    for (const wrong of [
+      first + second.replace("-line 10", "-line 11"),
+      first + second.replace(" line 9", " line 8"),
+      first + second.replace("@@ -10,", "@@ -11,"),
+    ])
+      expect(await verifyNativeEditArrival(ask(wrong), root, log)).toEqual({
+        ok: false,
+        reason: "unfaithful",
+      });
+  });
+
   it("is refused when it names a file whose change it does not show, or the other way round", async () => {
     const ask = producedEditAsk(root, [{ file: "a.ts", after: "x\n" }]);
     for (const resources of [["a.ts", "b.ts"], ["b.ts"]])

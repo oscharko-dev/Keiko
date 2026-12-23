@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { describe, expect, it } from "vitest";
+import type { ReactElement } from "react";
+import { describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchNativeActionChange } from "@oscharko-dev/keiko-contracts";
 
 import {
@@ -9,6 +10,9 @@ import {
   nativeActionNamesResource,
   nativeActionTitle,
 } from "./CodingWorkbenchNativeActionReview";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
+import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { translateCodingWorkbench, type CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
 const en: CodingWorkbenchTranslate = (key, values) => translateCodingWorkbench("en", key, values);
@@ -64,8 +68,51 @@ describe("CodingWorkbenchNativeEditReview", () => {
   it("names hidden passwords and keys only when something is hidden", () => {
     const { container } = view([MODIFIED]);
     expect(container).not.toHaveTextContent("Passwords and keys");
+    cleanup();
     view([MODIFIED, { ...MODIFIED, path: "src/c.ts", masked: true }]);
-    expect(screen.getByText(/^Passwords and keys in this change are hidden/u)).toBeVisible();
+    expect(screen.getByText(/^Passwords and keys are hidden here/u)).toBeVisible();
+  });
+
+  it("says it in the large view too, where the card's line is out of sight", async () => {
+    view([{ ...MODIFIED, masked: true }], de);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Groß öffnen" }));
+    expect(
+      within(screen.getByRole("dialog")).getByText(/auch an den verdeckten Stellen/u),
+    ).toBeVisible();
+  });
+
+  it("shows no line numbers as facts for a file without line changes", () => {
+    view([{ path: "src/empty.ts", status: "added", patch: "" }]);
+    expect(screen.getByText("No line changes.")).toBeVisible();
+    expect(screen.queryByText("+0")).toBeNull();
+  });
+
+  it("offers no line action inside a decision, also where the window has a composer and an Editor", () => {
+    const action = { permission: "edit", resources: ["src/a.ts"], changes: [MODIFIED] };
+    render(
+      <CodingWorkbenchLineCommentProvider value={vi.fn()}>
+        <CodingWorkbenchOpenFileProvider root="/work" openEditorFile={vi.fn()}>
+          <CodingWorkbenchNativeActionReview action={action} t={en} />
+        </CodingWorkbenchOpenFileProvider>
+      </CodingWorkbenchLineCommentProvider>,
+    );
+    const region = screen.getByRole("region", { name: "The change Keiko would write" });
+    expect(within(region).queryByRole("button")).toBeNull();
+  });
+
+  it("gives every Workbench its own heading ids", () => {
+    const action = { permission: "edit", resources: ["src/a.ts"], changes: [MODIFIED] };
+    const { container } = render(
+      <>
+        <CodingWorkbenchNativeActionReview action={action} t={en} />
+        <WorkbenchSlotProvider slot={1}>
+          <CodingWorkbenchNativeActionReview action={action} t={en} />
+        </WorkbenchSlotProvider>
+      </>,
+    );
+    const ids = [...container.querySelectorAll("[id]")].map(({ id }) => id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("opens the same change large, without answers, and gives the focus back", async () => {
@@ -88,6 +135,34 @@ describe("CodingWorkbenchNativeEditReview", () => {
     expect(nativeActionTitle(two, en)).toBe("May Keiko change these 2 files?");
     expect(nativeActionTitle(action, de)).toBe("Darf Keiko diese Datei ändern?");
     expect(nativeActionTitle(two, de)).toBe("Darf Keiko diese 2 Dateien ändern?");
+    // Two steps in one file are one file.
+    expect(nativeActionTitle({ ...action, changes: [MODIFIED, MODIFIED] }, en)).toBe(
+      "May Keiko change this file?",
+    );
+  });
+
+  it("says what happens to one file and to several when somebody else saves first", () => {
+    const { container } = view([MODIFIED], de);
+    expect(container).toHaveTextContent("Speichert vorher jemand anderes die Datei,");
+    cleanup();
+    view([MODIFIED, { ...MODIFIED, path: "src/b.ts" }], de);
+    expect(screen.getByText(/jemand anderes eine der Dateien,/u)).toBeVisible();
+  });
+
+  it("gives the focus to the composer when the question was answered while it was open large", async () => {
+    const user = userEvent.setup();
+    const action = { permission: "edit", resources: ["src/a.ts"], changes: [MODIFIED] };
+    const page = (pending: boolean): ReactElement => (
+      <>
+        <textarea id="coding-workbench-task-intent" aria-label="Task" />
+        {pending ? <CodingWorkbenchNativeActionReview action={action} t={en} /> : null}
+      </>
+    );
+    const { rerender } = render(page(true));
+    await user.click(screen.getByRole("button", { name: "Open large" }));
+    rerender(page(false));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Task" })).toHaveFocus());
   });
 
   it.each(["edit", "write", "patch"])(
