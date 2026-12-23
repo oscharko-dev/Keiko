@@ -1,8 +1,10 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-import { lstatSync } from "node:fs";
+import { lstatSync, type BigIntStats } from "node:fs";
 import { relative, sep } from "node:path";
 import { proveWorkspacePathAbsent } from "./secureWorkspaceTextReadAbsence.js";
+import { emitServerDiagnostic } from "../diagnostics-log.js";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { requireCreatedChild } from "./nativeChildCreation.js";
 import { secureWorkspaceReadArtifactByteCap } from "./secureWorkspaceTextReadArtifact.js";
 import type { SecureWorkspaceTextReadArtifact } from "./secureWorkspaceTextReadArtifact.js";
@@ -145,6 +147,7 @@ async function probeReader(
   if (artifact.target !== "win32-x64" || !sameArtifact(binding.artifact, artifact))
     return "probe-failed";
   const source = readerProbeSource(binding);
+  const statBefore = lstatSync(binding.executable, { bigint: true });
   const spawn = options.probeSpawn ?? spawnNodeChild;
   const verdict = await probeWindowsProgram(
     {
@@ -156,7 +159,27 @@ async function probeReader(
     signal,
     source,
   );
+  noteProgramChange(statBefore, lstatSync(binding.executable, { bigint: true }), verdict);
   return source.identity === readerProbeSource(binding).identity ? verdict : "probe-failed";
+}
+
+// LAB ONLY: names which field of the program's file moved during the start check, never a value.
+function noteProgramChange(before: BigIntStats, after: BigIntStats, verdict: string): void {
+  const fields = ["dev", "ino", "nlink", "size", "mtimeNs", "ctimeNs", "birthtimeNs"] as const;
+  const moved = fields.filter((name) => before[name] !== after[name]);
+  if (moved.length === 0) return;
+  emitServerDiagnostic(undefined, {
+    correlationId: UNKNOWN_CORRELATION_ID,
+    timestamp: new Date().toISOString(),
+    operation: "coding-runtime.workspace-read",
+    source: "secure-workspace-text-read.contained",
+    errorClass: "WindowsProgramProbe",
+    message: "secure-read-contained",
+    code: `PROGRAM_MOVED_${moved.join("_").replaceAll("Ns", "")}_${verdict.replaceAll("-", "_")}`
+      .toUpperCase()
+      .slice(0, 60),
+    diagnosticOutcome: "routine",
+  });
 }
 
 function observeActualReaderStart(
