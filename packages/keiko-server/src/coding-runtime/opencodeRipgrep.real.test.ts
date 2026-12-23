@@ -207,9 +207,12 @@ async function startGateway(): Promise<GatewayStub> {
   return Object.assign(stub, { toolTurns: 0, call: { name: "glob", arguments: {} } });
 }
 
+/** Allows every action, and names none of the paths a search returned as one `read` refuses. */
+const ALLOW_EVERYTHING = '{"effect":"allow","excluded":[]}';
+
 async function startFacade(): Promise<Stub> {
   return await startStub((_self, _recorded, response) => {
-    response.writeHead(200, { "Content-Type": "application/json" }).end('{"effect":"allow"}');
+    response.writeHead(200, { "Content-Type": "application/json" }).end(ALLOW_EVERYTHING);
   });
 }
 
