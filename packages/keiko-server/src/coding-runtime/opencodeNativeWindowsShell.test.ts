@@ -17,6 +17,7 @@ let workspace = "";
 beforeAll(() => {
   workspace = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-winshell-")));
   mkdirSync(join(workspace, "src"));
+  mkdirSync(join(workspace, ".git"));
   mkdirSync(join(workspace, ".keiko"));
   // A junction needs no privilege on Windows; elsewhere the type is ignored.
   symlinkSync(join(workspace, ".keiko"), join(workspace, "settings"), "junction");
@@ -28,7 +29,11 @@ afterEach(() => {
   if (platform !== undefined) Object.defineProperty(process, "platform", platform);
 });
 
-function effectOn(os: NodeJS.Platform, line: string): OpenCodeNativePolicyDecision["effect"] {
+function effectOn(
+  os: NodeJS.Platform,
+  line: string,
+  workdir?: string,
+): OpenCodeNativePolicyDecision["effect"] {
   Object.defineProperty(process, "platform", { ...platform, value: os });
   return decideOpenCodeNativePolicy({
     mode: "supervised-coding",
@@ -37,6 +42,8 @@ function effectOn(os: NodeJS.Platform, line: string): OpenCodeNativePolicyDecisi
     request: {
       permission: "shell",
       resources: [line],
+      shellLines: [line],
+      ...(workdir === undefined ? {} : { shellDirectories: [workdir] }),
       runId: "run",
       sessionID: "ses_shell",
     },
@@ -60,7 +67,7 @@ describe("a Supervised shell line on Windows", () => {
     "npm test -- src/app.test.ts",
     "node --test src/app.test.js",
     "go vet ./...",
-    "git -C src status --porcelain",
+    "git --no-pager status --porcelain",
     "git log -5 --stat --since=2.weeks",
     "git blame -L 1,10 src/app.ts",
     "git branch --show-current",
@@ -118,6 +125,19 @@ describe("a Supervised shell line on Windows", () => {
     "git diff \u201cC:/Users/me/a\u201d \u201cC:/Users/me/b\u201d",
     "git log (type x)",
     "git diff .env.",
+    String.raw`git log --since=\" -p --output=C:/Users/me/x --since=\"`,
+    String.raw`git diff .\./other.yaml README.md`,
+    String.raw`git diff -- .e\nv`,
+    String.raw`node --test .e\nv`,
+    "git -C src status",
+    "git --git-dir evil status",
+    "git -c core.quotepath=false log",
+    "cd #x\ngit diff . Desktop",
+    "git status # later",
+    'git diff ".e""nv"',
+    "git log > C:/Users/me/x",
+    "cd .keiko && node --test keiko.config.json",
+    "cd settings && node --test keiko.config.json",
   ])("asks before %s", (line) => {
     expect(effectOn("win32", line)).toBe("ask");
   });
@@ -133,5 +153,42 @@ describe("a Supervised shell line on Windows", () => {
 describe("a link to a protected file on Windows", () => {
   it("asks before a check that reads through it", () => {
     expect(effectOn("win32", "node --test settings/keiko.config.json")).toBe("ask");
+  });
+});
+
+describe("what the permission question leaves out on Windows", () => {
+  it.each([".keiko", "settings", "..", "C:/Users/me"])(
+    "asks before a check run from %s",
+    (workdir) => {
+      expect(effectOn("win32", "node --test keiko.config.json", workdir)).toBe("ask");
+    },
+  );
+
+  it("runs a check from a folder of the task without a question", () => {
+    expect(effectOn("win32", "npm test", "src")).toBe("allow");
+  });
+
+  it("asks when the call was not seen", () => {
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    const decision = decideOpenCodeNativePolicy({
+      mode: "supervised-coding",
+      workspaceRoot: workspace,
+      nowMs: 0,
+      request: {
+        permission: "shell",
+        resources: ["npm test"],
+        runId: "run",
+        sessionID: "ses_shell",
+      },
+    });
+    expect(decision.effect).toBe("ask");
+  });
+});
+
+describe("outside a repository on Windows", () => {
+  it("asks before Git compares folders", () => {
+    rmSync(join(workspace, ".git"), { recursive: true });
+    expect(effectOn("win32", "git diff . src")).toBe("ask");
+    mkdirSync(join(workspace, ".git"));
   });
 });
