@@ -92,6 +92,16 @@ export function addFinishedProject(root) {
   commit(root, [SOURCE, TEST], "Finish the synthetic sum");
 }
 
+/** The finished project, whose test script starts npm again, as many projects do. */
+export function addNestedNpmProject(root) {
+  addFinishedProject(root);
+  const file = join(root, "package.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.scripts = { test: "npm run unit", unit: manifest.scripts.test };
+  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  commit(root, ["package.json"], "Let the test script start npm again");
+}
+
 /** A project whose tests need Java and Maven, and nothing else. */
 export function addMavenProject(root) {
   writeFileSync(

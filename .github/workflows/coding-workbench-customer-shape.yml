@@ -551,7 +551,8 @@ jobs:
   measure-guard:
     # Whether an edit and the project's tests run while Keiko's process guard is active, with a
     # policy that allows the runtime's programs and without any AppLocker rule, there
-    # also without the toolchain folders of the image's administrator and with a managed Java.
+    # also without the toolchain folders of the image's administrator and with a managed Java. The
+    # last machine is the ordinary PC of the gate under rules that refuse a person's own scripts.
     name: Measure the guarded coding task (${{ matrix.machine }})
     needs: stage-customer-candidate
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'guard' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
@@ -567,6 +568,7 @@ jobs:
           - without AppLocker
           - without AppLocker and tool homes
           - without AppLocker and with managed Java
+          - ordinary PC with script rules
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -604,6 +606,9 @@ jobs:
             GuardOnly = $true; WithoutPolicy = $env:MACHINE.StartsWith('without AppLocker')
             WithoutToolHomes = $env:MACHINE.EndsWith('tool homes')
             ManagedJava = $env:MACHINE.EndsWith('managed Java')
+          }
+          if ($env:MACHINE.StartsWith('ordinary PC')) {
+            $params = @{ OutputPath = $params.OutputPath; CustomerProfile = 'windows-ordinary-pc'; ScriptRules = $true }
           }
           if ($env:CANDIDATE_SHA256) {
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'

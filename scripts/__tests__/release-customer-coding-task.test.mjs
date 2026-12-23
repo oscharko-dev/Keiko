@@ -18,6 +18,7 @@ import {
 } from "../lib/customer-shape-litellm-twin.mjs";
 import {
   addCodingProject,
+  addNestedNpmProject,
   addTellingProject,
   addWrapperProject,
   codingTaskPlan,
@@ -260,6 +261,21 @@ describe("customer coding task", () => {
     expect(singleCheckDefect({ ...RED, verificationFailure: { excerpt } }, true)).toBe(
       "reported-as-failed",
     );
+  });
+
+  it("starts npm a second time from the test script, and those tests pass", () => {
+    const project = mkdtempSync(join(tmpdir(), "keiko-nested-npm-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: project });
+      addNestedNpmProject(project);
+      const { scripts } = JSON.parse(readFileSync(join(project, "package.json"), "utf8"));
+      expect(scripts.test).toBe("npm run unit");
+      const [, ...args] = scripts.unit.split(" ");
+      expect(scripts.unit).toMatch(/^node /u);
+      expect(spawnSync(process.execPath, args, { cwd: project }).status).toBe(0);
+    } finally {
+      rmSync(project, { force: true, recursive: true });
+    }
   });
 
   it("tells in the project itself that its script ran, also from a private copy", () => {

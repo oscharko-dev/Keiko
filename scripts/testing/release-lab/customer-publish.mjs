@@ -10,6 +10,7 @@ import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startBusyFolder } from "./busy-folder.mjs";
 import {
   addCodingProject,
+  addNestedNpmProject,
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
@@ -18,6 +19,8 @@ import {
   reportAnswer,
   resultCode,
   runTests,
+  singleCheckDefect,
+  singleCheckPlan,
   SOURCE,
   toolCall,
   withoutPaths,
@@ -37,6 +40,7 @@ import { ownWork } from "./own-folder.mjs";
 const TASK = `${CODING_TASK} Then commit the change and push it.`;
 const TASK_MS = 480_000;
 const SETTLED_MS = 1_000;
+const CHECK_MS = 240_000;
 const PASSED = "commit-on-server";
 /** No failure of the edit, but no finished task either: the person has to answer first. */
 const ASKED = "asked-where-to-work";
@@ -313,6 +317,24 @@ export function npmCopiesIn(folder) {
   return readdirSync(folder).filter((name) => NPM_COPY.test(name));
 }
 
+/**
+ * A project whose test script starts npm again. That second npm comes from its launcher, a script
+ * file, which this machine may treat otherwise than the program Keiko starts itself.
+ */
+async function judgeNestedNpm(context, session, guarded) {
+  if (!guarded) return [];
+  const way = { ...WAYS[0], name: "nested-npm" };
+  const { planned, told } = await runWay(context, session, way, {
+    repository: createProject(context, way.name, addNestedNpmProject),
+    text: "Run the tests.",
+    budgetMs: CHECK_MS,
+    plan: () => singleCheckPlan(way.name),
+  }).catch((error) => ({ told: withoutPaths(`${error.name} ${error.message.split("\n")[0]}`) }));
+  const defect = singleCheckDefect(planned?.answer);
+  process.stdout.write(`${way.name}: ${told}, ${defect ?? "as expected"}\n`);
+  return defect === undefined ? [] : [`${way.name}-${defect}`];
+}
+
 /** Whether Keiko's log says that it copied npm. */
 const copiedNpm = (lines) =>
   lines.some(
@@ -375,6 +397,7 @@ export async function qualifyPublish(context, { guarded = false } = {}) {
     }
     process.stdout.write(`failed ${String(defects.length)} of ${String(ways.length)}\n`);
     process.stdout.write(`${JSON.stringify({ outcomes: countOutcomes(outcomes) })}\n`);
+    defects.push(...(await judgeNestedNpm(context, session, guarded)));
     defects.push(...(await judgeAfterRestart(context, { server, guarded, before })));
     process.stdout.write(`${JSON.stringify({ gitServer: server.facts })}\n`);
     if (holdsLogin(activityLogLines(context.stateDir), server.login)) return "login-in-log";

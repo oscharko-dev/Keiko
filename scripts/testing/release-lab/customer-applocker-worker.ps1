@@ -138,7 +138,7 @@ try {
         }
         # Asked in this very case: a policy that is only configured proves nothing about the account.
         $powershell = if ($config.Shell) { $config.Shell } else { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
-        $expected = if ($Case -like '*-script-rules') { 'ConstrainedLanguage' } else { 'FullLanguage' }
+        $expected = if ($Case -like '*-script-rules' -or $config.ScriptRules) { 'ConstrainedLanguage' } else { 'FullLanguage' }
         for ($attempt = 0; $attempt -lt 60; $attempt++) {
             $mode = "$(& $powershell -NoProfile -NonInteractive -Command '$ExecutionContext.SessionState.LanguageMode')"
             if ($mode -eq $expected) { break }

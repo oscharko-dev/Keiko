@@ -23,6 +23,9 @@ param(
     # 'tells-why' also writes a sentence to the error output; 'step-node' replaces only the Node.js of project checks, and with '-open' until somebody closes it.
     # 'refused' leaves the refusal to AppLocker, 'nothing' is the same machine without protection.
     [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'step-node-open', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
+    # The ordinary PC as a measurement, with rules that refuse every script the account writes. They
+    # allow the programs of the runtime, so only a script can be refused.
+    [switch]$ScriptRules,
     # JAVA_HOME names a copy below Program Files, as a software distribution installs it.
     [switch]$ManagedJava,
     # A measurement without Keiko's server: how long its two native programs need to answer, where the
@@ -44,6 +47,7 @@ $ErrorActionPreference = 'Stop'
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
 if (($WithoutPolicy -or $WithoutToolHomes -or $ManagedJava) -and !$GuardOnly) { throw 'Only the guard measurement changes the machine of a case' }
+if ($ScriptRules -and !$ordinary) { throw 'The other profiles name their script rules as a case' }
 if ($ordinary -and ($GuardOnly -or $Cleanup -or $HostFacts -or $ColdStart -or $LargeProject)) { throw 'The ordinary PC is a profile of its own' }
 if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
 if ([bool]$Replaced -ne ($CustomerProfile -eq 'windows-replaced-programs')) { throw 'Replaced programs are a profile of their own' }
@@ -374,6 +378,11 @@ function Write-Refusals([datetime]$Began) {
                 $name
             })
         Write-Host "programs AppLocker refused: $(($names | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
+        if (!$ScriptRules) { return }
+        # Windows keeps the refused scripts in a log of their own.
+        $scripts = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-AppLocker/MSI and Script'; Id = 8007; StartTime = $Began } -ErrorAction SilentlyContinue |
+            ForEach-Object { "$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)" -replace '^.*\\', '' })
+        Write-Host "scripts AppLocker refused: $(($scripts | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
     } catch { Write-Host "no list of refused programs: $($_.Exception.GetType().Name)" }
 }
 
@@ -471,7 +480,7 @@ function Install-LabPrerequisites([string]$Sid) {
         WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject -or $ordinary); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
         PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject) { Add-PlainDrive } else { '' })
         Shell = $labShell; Answer = $Replaced; ColdStart = $ColdStart; LargeProject = $LargeProject; Repeats = $Repeats; FolderPauseMs = $FolderPauseMs
-        CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
+        ScriptRules = [bool]$ScriptRules; CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
 
@@ -524,10 +533,24 @@ try {
     if ($ordinary) {
         Assert-WithoutPolicy
         # Otherwise both states would be the same machine, and the first would prove nothing.
+        # A person's PC scans every file a program writes and reads, and so the copies Keiko makes.
+        Enable-FileScanner
         $access = (Get-Acl -LiteralPath (Join-Path $env:ProgramFiles 'nodejs')).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
         if ($access.IdentityReference.Value -contains 'S-1-15-2-1') { throw 'not measured: the installed Node.js is already shared with the sandbox' }
+        if ($ScriptRules) {
+            $cases = @($cases)[0]
+            $allowed = Get-RuntimeHashRules "$env:COMPUTERNAME\$userName" -AllPrograms
+            Expand-AppLockerLog
+            $policyApplied = $true
+            Use-LabPolicy (New-LabPolicy $sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) $allowed -WithScripts)
+            Start-AppLockerEnforcement
+            Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
+            Invoke-CustomerCase 'language' $sid '' $password
+            Invoke-CustomerCase 'allowed' $sid '' $password
+        }
         $failed = @()
         foreach ($case in $cases) {
+            $caseBegan = Get-Date
             if ($case -like '*-shared-node') {
                 # What an administrator can do about the installer's rights: let sandboxed programs read it.
                 & icacls.exe (Join-Path $env:ProgramFiles 'nodejs') /grant '*S-1-15-2-1:(OI)(CI)(RX)'
@@ -539,6 +562,7 @@ try {
                 Write-Host $_.Exception.Message
                 $failed += $case
             }
+            if ($ScriptRules) { Write-Refusals $caseBegan }
             $changed = @(Compare-Object $before (Get-InstalledNodeState))
             Write-Host "installed Node.js after ${case}: $($before.Count) entries, $($changed.Count) differences"
             if ($changed) { $failed += "$case changed the installed Node.js" }
