@@ -434,6 +434,19 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     expect(calls().filter((call) => call.startsWith("ps"))).toHaveLength(2);
   });
 
+  it("copies what the jobs uploaded out of the volume, without starting a container", async () => {
+    const lane = linuxLane();
+    lane.image = "keiko-ci-deps:x";
+    await lane.copyArtifacts(join(root, "kept"));
+    expect(existsSync(join(root, "kept"))).toBe(true);
+    expect(calls()).toEqual([
+      "create --name keiko-ci-copy-r1 --label keiko-ci-run=r1 --pull=never " +
+        "--volume keiko-ci-artifacts-r1:/home/runner/artifacts:ro keiko-ci-deps:x true",
+      `cp keiko-ci-copy-r1:/home/runner/artifacts/. ${join(root, "kept")}`,
+      "rm -f keiko-ci-copy-r1",
+    ]);
+  });
+
   it("removes only its own containers and volumes", async () => {
     state("leftover");
     await linuxLane().dispose();

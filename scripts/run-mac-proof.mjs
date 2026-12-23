@@ -64,7 +64,7 @@ export function running(folder = CLONE) {
 const HOSTED_ONLY = ["release/", "hotfix/", "dependabot/"];
 
 // Spelled out in full: a tag may carry the name `dev` or `origin/dev`.
-const DEV = "refs/remotes/origin/dev";
+export const DEV = "refs/remotes/origin/dev";
 
 function output(cwd, args) {
   return execFileSync(GIT, args, {
@@ -75,17 +75,17 @@ function output(cwd, args) {
   });
 }
 
-const git = (cwd, ...args) => output(cwd, args).trim();
+export const git = (cwd, ...args) => output(cwd, args).trim();
 
 // Byte for byte, as the verifier reads it: the proof names a digest of these bytes.
-const file = (cwd, object) => output(cwd, ["show", object]);
+export const file = (cwd, object) => output(cwd, ["show", object]);
 
 /** The address the VM fetches from: the repository is public, and the VM has no key for it. */
 export function publicAddress(url) {
   return url.replace(/^(?:ssh:\/\/)?git@github\.com[:/]/u, "https://github.com/");
 }
 
-function requireProvableBranch(cwd, head) {
+export function requireProvableBranch(cwd, head) {
   const names = git(cwd, "ls-remote", "--heads", "origin")
     .split("\n")
     .map((line) => line.split("\t"))
@@ -99,7 +99,7 @@ function requireProvableBranch(cwd, head) {
   }
 }
 
-function mergeTree(cwd, base, head) {
+export function mergeTree(cwd, base, head) {
   try {
     return git(cwd, "merge-tree", "--write-tree", base, head).split("\n")[0];
   } catch {
@@ -108,12 +108,12 @@ function mergeTree(cwd, base, head) {
 }
 
 /** The key is used only by dev's own code, and only for a proof the verifier would accept. */
-function requireAcceptable(cwd, { dev, merged, tree, workflow }) {
+export function requireAcceptable(cwd, { dev, merged, tree, workflow, more }) {
   if (git(cwd, "rev-parse", "HEAD") !== dev || git(cwd, "status", "--porcelain") !== "") {
     throw new NotCheckedError("sign only from a clean checkout of the current dev");
   }
   const changed = git(cwd, "diff", "--name-only", "--no-renames", "-z", merged, tree);
-  const guarded = guardedChange(changed.split("\0").filter(Boolean));
+  const guarded = guardedChange(changed.split("\0").filter(Boolean), more);
   if (releasesVersion(merged, tree, cwd)) {
     throw new NotCheckedError("a release is checked on GitHub only");
   }
@@ -351,7 +351,7 @@ const FLAGS = ["head", "pull", "base", "check", ...PATH_FLAGS];
 
 // A path named on the command line is used only inside the working directory, the home folder or
 // the temporary folder, never where a crafted argument or a link points (SonarCloud S8707).
-function confined(flag, path) {
+export function confined(flag, path) {
   const inside = permittedNewPath(path);
   if (inside !== undefined) return inside;
   throw new NotCheckedError(
@@ -385,7 +385,7 @@ function options(argv) {
   return { ...values, ...confinedPaths(values), sign, pull, check };
 }
 
-function outputFolder(out) {
+export function outputFolder(out) {
   if (out !== undefined) {
     mkdirSync(out, { recursive: true });
     return out;
@@ -396,7 +396,7 @@ function outputFolder(out) {
 }
 
 // A closed terminal or a lost remote session must not leave the VM running.
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+export const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 async function proveOne(cwd, values, tools, out) {
   const at = new Date().toISOString();

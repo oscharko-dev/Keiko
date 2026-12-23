@@ -622,8 +622,12 @@ describe("dev quality workflows", () => {
       }
       expect(checkout, `${jobName} checkout must exist`).toBeDefined();
       expect(checkout.with.ref, `${jobName} must pin the run revision`).toBe("${{ github.sha }}");
+      // A coverage job our Mac proved runs nothing of the candidate but the restore, whose files are
+      // bound to the tree by a signed statement; without them it verifies and measures as always.
+      const provable = ["coverage-packages", "coverage-ui", "coverage-scripts"].includes(jobName);
+      const unproven = provable ? "steps.mac-proof.outputs.restored != 'true' && " : "";
       expect(candidateCheck, `${jobName} must verify its candidate`).toMatchObject({
-        if: "${{ github.event_name == 'pull_request' }}",
+        if: `\${{ ${unproven}github.event_name == 'pull_request' }}`,
         env: {
           KEIKO_CANDIDATE_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
           KEIKO_CANDIDATE_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
@@ -636,7 +640,13 @@ describe("dev quality workflows", () => {
       expect(
         candidateCheckAt,
         `${jobName} must verify before another action or candidate command runs`,
-      ).toBe(setupNodeAt + 1);
+      ).toBe(setupNodeAt + (provable ? 3 : 1));
+      if (provable) {
+        expect(steps.slice(setupNodeAt + 1, candidateCheckAt).map((step) => step.name)).toEqual([
+          "Restore what our Mac measured",
+          "Fetch the history after a failed restore",
+        ]);
+      }
       expect(steps.some((step) => step.name === "Verify candidate tree remains immutable")).toBe(
         false,
       );

@@ -867,6 +867,44 @@ jobs:
           KEIKO_NEW_CODE_BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: npm run check:sonar-rules -- --scope=engine
 
+  # The coverage jobs our own Mac proves while this run goes on (docs/qa/local-ci.md). Verifier and
+  # register are dev's. The job waits only while a signed claim, a few minutes old at most, says that
+  # the Mac works on exactly this tree. Off unless the repository variable says otherwise; only into
+  # dev, never for a fork, a release, a hotfix or a dependency update. Without an answer the coverage
+  # jobs measure here as before.
+  mac-coverage:
+    name: Mac coverage proof
+    needs: [change-scope, verified-tree]
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && vars.KEIKO_MAC_COVERAGE == 'on' && needs.change-scope.outputs.hotfix-lane != 'true' && !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'hotfix/') && !startsWith(github.head_ref, 'dependabot/') }}
+    runs-on: ubuntu-latest
+    # Above the longest wait of the verifier, which ends by itself.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      proofs: ${{ steps.verify.outputs.proofs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      # Nothing of the change runs in this job, as in `mac-proof`.
+      - id: verify
+        name: Wait for the proofs with the verifier of dev
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
+          TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
+          TEST_COMPLEMENT: ${{ needs.verified-tree.outputs.coverage-complement }}
+        run: |
+          git fetch --quiet --no-tags origin refs/heads/dev
+          mkdir "$RUNNER_TEMP/verifier"
+          for file in verify-mac-coverage.mjs verify-mac-proof.mjs; do
+            git show "FETCH_HEAD:scripts/$file" > "$RUNNER_TEMP/verifier/$file"
+          done
+          node "$RUNNER_TEMP/verifier/verify-mac-coverage.mjs" --base "$BASE_SHA"
+
   # Issue #2704: the three coverage suites used to run serially inside `coverage-sonar`, and that one
   # step was the whole clean-pull-request critical path (1649 s of a 1936 s job on run 30156130977:
   # packages 1093 s, keiko-ui 383 s, scripts 161 s). They now execute as parallel jobs, with the
@@ -876,7 +914,7 @@ jobs:
   # compare a fraction of the suite against the whole suite's floors.
   coverage-packages:
     name: Coverage shard (packages ${{ matrix.shard }}/6)
-    needs: [change-scope, verified-tree]
+    needs: [change-scope, verified-tree, mac-coverage]
     # The coverage chain feeds the SonarCloud analysis, which files under the branch the scanner
     # names: a proven tree's pull-request analysis never advances `dev`'s branch history. So this
     # chain runs on every push to `dev` even when the tree is proven (ADR-0178 D1, 2026-09-25).
@@ -890,11 +928,16 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
+    # The commit of our Mac's signed proof for this job and exactly this tree, or empty
+    # (docs/qa/local-ci.md). `Mac coverage proof` checked it with dev's verifier.
+    env:
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs)[format('linux-coverage-packages-{0}', matrix.shard)] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Unchanged from the serial job: package tests read real repository history.
-          fetch-depth: 0
+          # A proven job needs only the script that restores its files.
+          fetch-depth: ${{ env.MAC_PROOF != '' && 1 || 0 }}
           persist-credentials: false
           # Every run, a dispatched one included, measures its own immutable commit, so its coverage
           # cannot be mixed with a checkout of another revision.
@@ -903,15 +946,28 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Restore what our Mac measured
+        id: mac-proof
+        if: ${{ env.MAC_PROOF != '' }}
+        # Whatever cannot be restored digest for digest is measured here, by the steps below.
+        continue-on-error: true
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/restore-mac-coverage.mjs --check "linux-coverage-packages-$SHARD" --proof "$MAC_PROOF"
+      - name: Fetch the history after a failed restore
+        if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
+        run: git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*"
       - name: Verify pull-request merge candidate consistency
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' }}
         env:
           KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Restore the npm download cache
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         # Restore-only. The measuring jobs sit on the critical path, and on a cold key all six
         # would otherwise tar and compress a several-hundred-megabyte `~/.npm` in their post-job
         # step for exactly one of them to win the reservation. `coverage-sonar` runs last and owns
@@ -928,11 +984,14 @@ jobs:
           path: ~/.npm
           key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
       - run: npm ci --ignore-scripts
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
       # Coverage executes the same live isolation proofs as the core test job. Ubuntu 24.04
       # otherwise exposes bubblewrap while AppArmor prevents it from creating the namespace.
       - name: Setup Linux sandbox isolation
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Restore the provisioned USearch runtime
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # `provision:usearch` recomputes the runtime's SHA-256 and compares it against the
@@ -941,6 +1000,7 @@ jobs:
           path: .usearch
           key: usearch-${{ runner.os }}-${{ hashFiles('scripts/provision-usearch.mjs', 'packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts') }}
       - name: Provision the USearch HNSW runtime (Epic #2556)
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         # Not an npm dependency: USearch publishes an invalid SPDX license string, which both the
         # dependency-review policy and check:workspace-supply-chain reject — the latter by design has
         # no exception mechanism. Fetched here and verified against a pinned SHA-256 instead, the
@@ -955,12 +1015,12 @@ jobs:
       # Node 26 is the sole runtime. These six shards replace the duplicate compatibility
       # matrix. Editor fast-path PRs skip coverage instrumentation, but still owe every test.
       - name: Run complete test shard for editor fast-path PRs
-        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor' }}
+        if: ${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor' }}
         env:
           NODE_OPTIONS: --max-old-space-size=3072
         run: npm test -- --shard=${{ matrix.shard }}/6
       - name: Measure package coverage shard
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ steps.mac-proof.outputs.restored != 'true' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') }}
         # `--reporter` on the command line REPLACES the reporter list, and vitest only auto-appends
         # `default` + `github-actions` when that list is empty. The npm script carries `default` so a
         # local shard run still prints its failures; the annotation reporter is added here, where
@@ -1014,17 +1074,21 @@ jobs:
 
   coverage-ui:
     name: Coverage suite (keiko-ui)
-    needs: [change-scope, verified-tree]
+    needs: [change-scope, verified-tree, mac-coverage]
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+    # See coverage-packages.
+    env:
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs)['linux-coverage-ui'] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # A proven job needs only the script that restores its files.
+          fetch-depth: ${{ env.MAC_PROOF != '' && 1 || 0 }}
           persist-credentials: false
           # Every run, a dispatched one included, measures its own immutable commit, so its coverage
           # cannot be mixed with a checkout of another revision.
@@ -1033,29 +1097,44 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Restore what our Mac measured
+        id: mac-proof
+        if: ${{ env.MAC_PROOF != '' }}
+        # Whatever cannot be restored digest for digest is measured here, by the steps below.
+        continue-on-error: true
+        run: node scripts/restore-mac-coverage.mjs --check "linux-coverage-ui" --proof "$MAC_PROOF"
+      - name: Fetch the history after a failed restore
+        if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
+        run: git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*"
       - name: Verify pull-request merge candidate consistency
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' }}
         env:
           KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Restore the npm download cache
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         # Restore-only; `coverage-sonar` owns the save. See the note in `coverage-packages`.
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
           key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
       - run: npm ci --ignore-scripts
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
       - name: Setup Linux sandbox isolation
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Restore the provisioned USearch runtime
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .usearch
           key: usearch-${{ runner.os }}-${{ hashFiles('scripts/provision-usearch.mjs', 'packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts') }}
       - name: Provision the USearch HNSW runtime (Epic #2556)
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         run: npm run provision:usearch
       # Not optional and easy to lose in the split: while the three suites shared one step, the
       # package build came free with `test:coverage:packages`, which runs first in that chain. The
@@ -1063,11 +1142,12 @@ jobs:
       # checkout contains, so a standalone job has to build them itself — as the `ui` job below
       # already does for the same reason.
       - name: Build internal packages so workspace dist resolves
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         run: npm run build:packages
       # This suite declares no coverage thresholds, so it needs no measure/judge split: it produces
       # its final LCOV and summary directly and the finalizing job only relocates them.
       - name: Measure keiko-ui coverage
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ steps.mac-proof.outputs.restored != 'true' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') }}
         env:
           KEIKO_TEST_FAILURE_REPORT: ${{ runner.temp }}/ci-test-failures/ui.json
         run: npm run test:coverage:ui -- --reporter=default --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs
@@ -1096,7 +1176,7 @@ jobs:
 
   coverage-scripts:
     name: Coverage shard (scripts ${{ matrix.shard }}/3)
-    needs: [change-scope, verified-tree]
+    needs: [change-scope, verified-tree, mac-coverage]
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-packages == '' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
@@ -1108,10 +1188,14 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
+    # See coverage-packages.
+    env:
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs)[format('linux-coverage-scripts-{0}', matrix.shard)] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # A proven job needs only the script that restores its files.
+          fetch-depth: ${{ env.MAC_PROOF != '' && 1 || 0 }}
           persist-credentials: false
           # Every run, a dispatched one included, measures its own immutable commit, so its coverage
           # cannot be mixed with a checkout of another revision.
@@ -1120,36 +1204,53 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Restore what our Mac measured
+        id: mac-proof
+        if: ${{ env.MAC_PROOF != '' }}
+        continue-on-error: true
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/restore-mac-coverage.mjs --check "linux-coverage-scripts-$SHARD" --proof "$MAC_PROOF"
+      - name: Fetch the history after a failed restore
+        if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
+        run: git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*"
       - name: Verify pull-request merge candidate consistency
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' }}
         env:
           KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Restore the npm download cache
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         # Restore-only; `coverage-sonar` owns the save. See the note in `coverage-packages`.
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
           key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
       - run: npm ci --ignore-scripts
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
       - name: Setup Linux sandbox isolation
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Restore the provisioned USearch runtime
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .usearch
           key: usearch-${{ runner.os }}-${{ hashFiles('scripts/provision-usearch.mjs', 'packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts') }}
       - name: Provision the USearch HNSW runtime (Epic #2556)
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         run: npm run provision:usearch
       # Same reason as in `coverage-ui`: several `scripts/__tests__` suites import workspace
       # packages by bare specifier, which resolve to `dist`.
       - name: Build internal packages so workspace dist resolves
+        if: ${{ steps.mac-proof.outputs.restored != 'true' }}
         run: npm run build:packages
       - name: Measure script coverage shard
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ steps.mac-proof.outputs.restored != 'true' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') }}
         # #4288: the whole suite in one 30-minute job was cancelled at the limit. 2475 s is the
         # SUMMED per-file test time; the unsharded wall time was 1596 s at `maxWorkers: 2`, plus
         # about 4 min of setup. Vitest assigns WHOLE files to shards by a sha1 hash of the path, so

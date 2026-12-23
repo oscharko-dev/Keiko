@@ -158,6 +158,23 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(Object.keys(timings)).toEqual(["ci.yml/unit"]);
   });
 
+  it("keeps the uploads only when asked, and records outputs, log and image of the run", async () => {
+    const copies = () =>
+      readFileSync(join(root, "state", "calls"), "utf8")
+        .split("\n")
+        .filter((call) => call.startsWith("cp keiko-ci-copy-"));
+    expect(await runMain()).toBe(0);
+    expect(copies()).toEqual([]);
+    expect(await runMain("--keep-artifacts")).toBe(0);
+    expect(copies()).toHaveLength(1);
+    const kept = runs().find((name) => existsSync(join(root, "work", name, "artifacts")));
+    const record = JSON.parse(readFileSync(join(root, "work", kept, "result.json"), "utf8"));
+    const unit = record.jobs.find(({ name }) => name === "Unit tests");
+    expect(unit).toMatchObject({ outputs: {}, log: expect.stringMatching(/-unit\.log$/u) });
+    expect(existsSync(join(root, "work", kept, unit.log))).toBe(true);
+    expect(record.image).toMatch(/^keiko-ci-deps:/u);
+  });
+
   it("does not start next to another run", async () => {
     mkdirSync(join(root, "work"));
     const lock = join(root, "work", "run.lock");

@@ -8,12 +8,12 @@ import { join } from "node:path";
 
 import { GIT, NAMESPACE, proofRef, SSH_KEYGEN } from "./verify-mac-proof.mjs";
 
-export function signText(text, keyFile) {
+export function signText(text, keyFile, namespace = NAMESPACE) {
   const directory = mkdtempSync(join(tmpdir(), "keiko-sign-"));
   try {
     const file = join(directory, "proof.json");
     writeFileSync(file, text);
-    execFileSync(SSH_KEYGEN, ["-Y", "sign", "-q", "-f", keyFile, "-n", NAMESPACE, file], {
+    execFileSync(SSH_KEYGEN, ["-Y", "sign", "-q", "-f", keyFile, "-n", namespace, file], {
       stdio: ["ignore", "ignore", "pipe"],
     });
     return readFileSync(`${file}.sig`, "utf8");
@@ -35,19 +35,29 @@ function git(cwd, args, input) {
   return execFileSync(GIT, args, { cwd, encoding: "utf8", input, env }).trim();
 }
 
+/** Stores `files` (`{ name: content }`, names without a folder) as a commit without parents. */
+export function storeCommit(cwd, files, message) {
+  const rows = Object.entries(files).map(
+    ([name, content]) =>
+      `100644 blob ${git(cwd, ["hash-object", "-w", "--stdin"], content)}\t${name}\n`,
+  );
+  const tree = git(cwd, ["mktree"], rows.join(""));
+  return git(cwd, ["-c", "commit.gpgsign=false", "commit-tree", tree, "-m", message]);
+}
+
+// The repository's pre-push hook judges a push of the checked-out code; this pushes a proof.
+const PUSH = ["-c", "core.hooksPath=/dev/null", "push", "--quiet", "origin"];
+
+/** Pushes `{ ref: commit }` in one go; a ref without a commit is removed. */
+export function pushRefs(cwd, refs) {
+  const rows = Object.entries(refs).map(([ref, commit]) =>
+    commit === undefined ? `:${ref}` : `+${commit}:${ref}`,
+  );
+  git(cwd, [...PUSH, "--atomic", ...rows]);
+}
+
 /** Stores the two files as a commit of their own under the ref of tree and check, and pushes it. */
 export function publish(cwd, { tree, check, text, signature }) {
-  const blob = (content) => git(cwd, ["hash-object", "-w", "--stdin"], content);
-  const listing = `100644 blob ${blob(text)}\tproof.json\n100644 blob ${blob(signature)}\tproof.json.sig\n`;
-  const commit = git(cwd, [
-    "-c",
-    "commit.gpgsign=false",
-    "commit-tree",
-    git(cwd, ["mktree"], listing),
-    "-m",
-    `proof ${tree}`,
-  ]);
-  // The repository's pre-push hook judges a push of the checked-out code; this pushes a proof.
-  const push = ["-c", "core.hooksPath=/dev/null", "push", "--quiet", "origin"];
-  git(cwd, [...push, `+${commit}:${proofRef(tree, check)}`]);
+  const files = { "proof.json": text, "proof.json.sig": signature };
+  pushRefs(cwd, { [proofRef(tree, check)]: storeCommit(cwd, files, `proof ${tree}`) });
 }

@@ -6,6 +6,7 @@
 //   npm run ci:local -- --job "Core"      # only this job, or jobs whose name contains the text
 //   npm run ci:local -- --base <commit>   # another base than the current dev
 //   npm run ci:local -- --max-parallel 2  # fewer jobs at once
+//   npm run ci:local -- --keep-artifacts  # keep what the Linux jobs uploaded in the run's folder
 //
 // Exit 0: every check that ran here passed. Exit 1: a check failed. Exit 2: the run could not be
 // carried out. The report lists what was not checked; it still needs GitHub.
@@ -44,6 +45,7 @@ const PULL_NUMBER = 999_999;
 const OPTIONS = {
   base: { type: "string" },
   job: { type: "string", multiple: true, default: [] },
+  "keep-artifacts": { type: "boolean", default: false },
   list: { type: "boolean", default: false },
   "max-parallel": { type: "string" },
   "work-directory": { type: "string", default: join(homedir(), "keiko-ci-local") },
@@ -74,6 +76,7 @@ export function readOptions(argv) {
   return {
     base: values.base,
     jobs: values.job.map((name) => name.toLowerCase()),
+    keepArtifacts: values["keep-artifacts"],
     list: values.list,
     parallel: parallel === undefined ? undefined : Number(parallel),
     directory: workDirectory(values["work-directory"]),
@@ -290,12 +293,14 @@ async function measure(candidate, options, context, directory) {
     await prepareLinux(candidate, lanes.linux);
     const jobs = await run.run();
     jobs.push(...unanswered(options.jobs, jobs));
+    if (options.keepArtifacts) await lanes.linux.copyArtifacts(join(directory, "artifacts"));
     writeFileSync(timingFile, JSON.stringify(timings, null, 2));
     const { peak } = monitor;
     const names = ({ name }) => isNamed(options.jobs, name);
     const elapsed = Date.now() - started;
     const { identity } = candidate;
-    return { identity, jobs, names, elapsed, peak, directory, limits: context.limits };
+    const { image } = lanes.linux;
+    return { identity, jobs, names, elapsed, peak, directory, image, limits: context.limits };
   } finally {
     // The answers stand although something could not be removed; the warning says what to look for.
     await dispose().catch((error) => print(`Warning: ${error.message}`));
@@ -317,10 +322,12 @@ function writeRecord(run) {
     elapsed: job.elapsed,
     memory: job.memory,
     cpuSeconds: job.cpuSeconds,
+    outputs: job.outputs,
+    log: job.log === undefined ? undefined : basename(job.log),
     steps: job.steps,
   }));
-  const { identity, elapsed, peak, limits } = run;
-  const record = { version: 1, identity, elapsed, peak, limits, jobs };
+  const { identity, elapsed, peak, limits, image } = run;
+  const record = { version: 1, identity, elapsed, peak, limits, image, jobs };
   writeFileSync(join(run.directory, "result.json"), JSON.stringify(record, null, 2));
 }
 

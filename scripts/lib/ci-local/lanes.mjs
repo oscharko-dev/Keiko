@@ -378,6 +378,24 @@ export class LinuxLane {
     ];
   }
 
+  /**
+   * Copies what the jobs uploaded out of the run's volume into `target`, one folder per workflow. The
+   * container that reaches the volume is never started. The files are the jobs' own: a link among them
+   * is copied as a link, and a reader must not follow it.
+   */
+  async copyArtifacts(target) {
+    const log = createWriteStream(join(this.directory, "artifacts.log"));
+    await once(log, "open");
+    const name = `keiko-ci-copy-${this.runId}`;
+    const volume = ["--volume", `${this.artifacts}:${LINUX_PATHS.artifacts}:ro`];
+    const identity = ["--name", name, "--label", this.label, "--pull=never"];
+    mkdirSync(target, { recursive: true });
+    await this.run(["create", ...identity, ...volume, this.image, "true"], log);
+    await this.run(["cp", `${name}:${LINUX_PATHS.artifacts}/.`, target], log);
+    await this.run(["rm", "-f", name], log);
+    await closeLog(log);
+  }
+
   /** Removes what this run created. The runner and dependency images and the cache stay. */
   async dispose() {
     this.disposed = true;
