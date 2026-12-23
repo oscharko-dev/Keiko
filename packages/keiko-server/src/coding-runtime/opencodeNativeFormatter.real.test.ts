@@ -34,6 +34,8 @@ import {
   expectNativeFixtureHost,
   fixtureHostGit,
   fixtureRuntimeCommand,
+  fixtureSearchPath,
+  writeFixtureTool,
 } from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
@@ -215,30 +217,58 @@ function writeHostToolchain(state: string): string {
   const bin = join(state, "toolchain", "bin");
   mkdirSync(bin, { recursive: true, mode: 0o700 });
   // A custom formatter a project configures by command (#3900 AC4): upper-cases the file.
-  writeFileSync(
-    join(bin, "keiko-upper"),
+  writeFixtureTool(
+    bin,
+    "keiko-upper",
     [
       "#!/bin/sh",
       'tmp="$1.upper.$$"',
       '/usr/bin/tr a-z A-Z < "$1" > "$tmp" && /bin/mv "$tmp" "$1"',
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
+    ],
+    [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      "const file = process.argv[2];",
+      'writeFileSync(file, readFileSync(file, "utf8").toUpperCase());',
+    ],
   );
   // Another custom formatter, whose whole output is the environment it inherited (#4271).
-  writeFileSync(join(bin, "keiko-env"), '#!/bin/sh\n/usr/bin/env > "$1"\n', { mode: 0o755 });
-  writeFileSync(
-    join(bin, "gofmt"),
+  writeFixtureTool(
+    bin,
+    "keiko-env",
+    ["#!/bin/sh", '/usr/bin/env > "$1"'],
+    [
+      'import { writeFileSync } from "node:fs";',
+      "const lines = Object.entries(process.env).map(([name, value]) => `${name}=${value}\\n`);",
+      'writeFileSync(process.argv[2], lines.join(""));',
+    ],
+  );
+  writeFixtureTool(
+    bin,
+    "gofmt",
     [
       "#!/bin/sh",
       '[ "$1" = "-w" ] || exit 2',
       'tmp="$2.gofmt.$$"',
       '/usr/bin/sed -e "s/  */ /g" "$2" > "$tmp" && /bin/mv "$tmp" "$2"',
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
+    ],
+    [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      'if (process.argv[2] !== "-w") process.exit(2);',
+      "const file = process.argv[3];",
+      'writeFileSync(file, readFileSync(file, "utf8").replace(/ {2,}/g, " "));',
+    ],
   );
   return bin;
+}
+
+/** What npm leaves in `.bin`: a link on POSIX; Windows lets no standard account create one. */
+function linkRepositoryPrettier(path: string): void {
+  if (process.platform !== "win32") {
+    symlinkSync("../prettier/bin/prettier.cjs", path);
+    return;
+  }
+  writeFileSync(path, 'require("../prettier/bin/prettier.cjs");\n');
+  writeFileSync(`${path}.cmd`, `@"${process.execPath}" "%~dp0prettier" %*\r\n`);
 }
 
 /**
@@ -257,7 +287,13 @@ function installRepositoryPrettier(workspace: string): void {
   );
   const prettier = dirname(createRequire(import.meta.url).resolve("prettier/package.json"));
   cpSync(prettier, join(workspace, "node_modules", "prettier"), { recursive: true });
-  symlinkSync("../prettier/bin/prettier.cjs", join(workspace, "node_modules", ".bin", "prettier"));
+  linkRepositoryPrettier(join(workspace, "node_modules", ".bin", "prettier"));
+}
+
+function hostTar(): string {
+  return process.platform === "win32"
+    ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+    : "/usr/bin/tar";
 }
 
 /**
@@ -284,7 +320,7 @@ async function startPrettierRegistry(root: string): Promise<Stub & { readonly ur
     { mode: 0o755 },
   );
   const tarball = join(root, "prettier-3.0.0.tgz");
-  const packed = spawnSync("/usr/bin/tar", ["-czf", tarball, "-C", dirname(source), "package"]);
+  const packed = spawnSync(hostTar(), ["-czf", tarball, "-C", dirname(source), "package"]);
   if (packed.status !== 0) throw new Error("fixture-tarball-failed");
   const bytes = readFileSync(tarball);
   const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
@@ -442,7 +478,7 @@ function launch(
   // It carries the host toolchain and the interpreter running this suite, which a repository's
   // prettier would need if the producer ever ran it.
   const toolchain = writeHostToolchain(fixture.state);
-  const path = `${toolchain}:${dirname(process.execPath)}:${dirname(git.path)}:/usr/bin:/bin`;
+  const path = fixtureSearchPath([toolchain, dirname(process.execPath), dirname(git.path)]);
   const command = fixtureRuntimeCommand(
     () =>
       createRuntimeGatewayConfinement({

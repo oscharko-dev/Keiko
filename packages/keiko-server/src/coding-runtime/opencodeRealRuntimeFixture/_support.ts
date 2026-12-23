@@ -51,6 +51,24 @@ export function fixtureSearchPath(folders: readonly string[]): string {
   return [...folders, ...host].join(delimiter);
 }
 
+/**
+ * A host tool a suite puts on the launcher's PATH. POSIX runs the given shell lines; Windows runs no
+ * shell script, so a `.cmd` starts the same behaviour written as a Node module.
+ */
+export function writeFixtureTool(
+  folder: string,
+  name: string,
+  posix: readonly string[],
+  windows: readonly string[],
+): void {
+  if (process.platform !== "win32") {
+    writeFileSync(join(folder, name), [...posix, ""].join("\n"), { mode: 0o755 });
+    return;
+  }
+  writeFileSync(join(folder, `${name}.mjs`), [...windows, ""].join("\n"));
+  writeFileSync(join(folder, `${name}.cmd`), `@"${process.execPath}" "%~dp0${name}.mjs" %*\r\n`);
+}
+
 /** What the runtime needs from the host beyond its profile; the supervisor pins SystemRoot itself. */
 export function fixtureHostEnvironment(git: string): Record<string, string> {
   if (process.platform !== "win32") return { PATH: `${dirname(git)}:/usr/bin:/bin` };

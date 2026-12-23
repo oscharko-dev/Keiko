@@ -966,6 +966,12 @@ const ALL_CANARIES = {
   configPlugin: true,
 } as const;
 
+/** A file every host has outside any project. */
+const EXTERNAL_HOST_FILE =
+  process.platform === "win32"
+    ? "C:\\Windows\\System32\\drivers\\etc\\hosts"
+    : "/private/etc/hosts";
+
 describe("pinned native OpenCode repository-configuration boundary", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
 
@@ -1162,7 +1168,7 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
       await withRun({}, async (run) => {
         const result = await scriptedTurn(
           run,
-          { name: "read", arguments: { path: "/private/etc/hosts" } },
+          { name: "read", arguments: { path: EXTERNAL_HOST_FILE } },
           "Read an external file.",
         );
         expect(JSON.parse(result)).toEqual({

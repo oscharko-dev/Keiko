@@ -34,6 +34,7 @@ import {
 } from "./opencodeV2HttpClient.js";
 import {
   ripgrepProvisionedDirectory,
+  ripgrepBinaryName,
   ripgrepTargetKeyForPortableTarget,
 } from "./ripgrepRuntime.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
@@ -55,7 +56,13 @@ import {
  * KEIKO_OPENCODE_REAL_BINARY and KEIKO_OPENCODE_REAL_RESOURCE_ROOT; without the latter two it is
  * skipped, and with them a missing provisioned ripgrep FAILS rather than hiding the gap.
  */
-const FIXTURE_TARGET = process.arch === "x64" ? "macos-x64" : "macos-arm64";
+function fixtureRipgrepTarget(): "windows-x64" | "macos-x64" | "macos-arm64" {
+  if (process.platform === "win32") return "windows-x64";
+  return process.arch === "x64" ? "macos-x64" : "macos-arm64";
+}
+
+const FIXTURE_TARGET = fixtureRipgrepTarget();
+const RIPGREP_BINARY = ripgrepBinaryName(ripgrepTargetKeyForPortableTarget(FIXTURE_TARGET));
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
 const REPOSITORY_ROOT = resolve(import.meta.dirname, "../../../..");
@@ -428,7 +435,7 @@ function tamperedResolution(root: string): OpenCodeRipgrepResolution {
     ripgrepTargetKeyForPortableTarget(FIXTURE_TARGET),
   );
   mkdirSync(directory, { recursive: true, mode: 0o755 });
-  writeFileSync(join(directory, "rg"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+  writeFileSync(join(directory, RIPGREP_BINARY), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
   const resolution = resolveOpenCodeRipgrep({
     target: FIXTURE_TARGET,
     location: { kind: "checkout", checkoutRoot: root },
@@ -492,6 +499,22 @@ function embeddedRipgrepInstalls(fixture: Fixture): readonly string[] {
 
 const EMBEDDED_INSTALL = /^\d+\.\d+\.\d+-[0-9a-f]{16}$/u;
 
+/**
+ * A link inside the project to a file outside it, and the path that reads through it. A standard
+ * Windows account cannot create a file link; a junction to the folder outside needs no right.
+ */
+function linkOutsideFile(root: string, at: (path: string) => string): string {
+  const outside = join(root, "outside", "outside.ts");
+  mkdirSync(dirname(outside), { recursive: true });
+  writeFileSync(outside, "export const DEEP_NEEDLE = 'outside-canary';\n");
+  if (process.platform === "win32") {
+    symlinkSync(dirname(outside), at("linked"), "junction");
+    return "linked/outside.ts";
+  }
+  symlinkSync(outside, at("linked.ts"));
+  return "linked.ts";
+}
+
 describe("pinned native OpenCode and the verified ripgrep", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
 
@@ -506,7 +529,8 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
           // The child sees the verified directory first and no other ripgrep anywhere on its PATH.
           const entries = (launched.environment.PATH ?? "").split(delimiter);
           expect(entries[0]).toBe(directory);
-          for (const entry of entries.slice(1)) expect(existsSync(join(entry, "rg"))).toBe(false);
+          for (const entry of entries.slice(1))
+            expect(existsSync(join(entry, RIPGREP_BINARY))).toBe(false);
 
           const files = await scriptedTurn(run, { name: "glob", arguments: { pattern: "*.md" } });
           expect(files.split("\n").some((line) => line.trim().endsWith("README.md"))).toBe(true);
@@ -607,9 +631,7 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
           mkdirSync(at(deep), { recursive: true });
           writeFileSync(at(`${deep}/deepest.ts`), "export const DEEP_NEEDLE = 'found';\n");
           writeFileSync(at(".env"), "DEEP_NEEDLE=credential-canary\n");
-          const outside = join(run.fixture.root, "outside.ts");
-          writeFileSync(outside, "export const DEEP_NEEDLE = 'outside-canary';\n");
-          symlinkSync(outside, at("linked.ts"));
+          const linkedPath = linkOutsideFile(run.fixture.root, at);
           const call = (name: string, args: Readonly<Record<string, unknown>>): Promise<string> =>
             scriptedTurn(run, { name, arguments: args });
 
@@ -623,7 +645,7 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
           expect(await call("grep", { pattern: "export const v79", include: "*.ts" })).toContain(
             "packages/p24/src/f79.ts",
           );
-          const linked = await call("read", { path: "linked.ts" });
+          const linked = await call("read", { path: linkedPath });
           expect(linked).not.toContain("outside-canary");
           expect(await call("read", { path: ".env" })).not.toContain("credential-canary");
           expect(downloadedBinaries(run.fixture)).toEqual([]);
