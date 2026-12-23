@@ -6,8 +6,9 @@
 //
 // The scope of the pull request's tests comes from the environment (`TEST_PACKAGES`, `TEST_UI`,
 // `TEST_COMPLEMENT`), as the jobs before this one decided it. The command waits only while the Mac says,
-// signed and at most a few minutes old, that it is working on exactly this tree. A Mac that stopped, a
-// failed test and anything unreadable end the wait, and GitHub runs the job. Like verify-mac-proof.mjs,
+// signed and at most a few minutes old, that it is working on exactly this tree. A Mac that finished or
+// stopped and a claim nobody can read end the wait, and GitHub runs every job without an accepted
+// proof. Like verify-mac-proof.mjs,
 // whose rules for signer, register, base and changed files hold here too, a workflow runs dev's copy
 // of both files. Node built-ins only.
 
@@ -47,7 +48,7 @@ const LONGEST_WAIT_MS = 40 * 60_000;
 /** A claim that promises more than this ahead was not written by our runner. */
 const LONGEST_PROMISE_MS = 10 * 60_000;
 const CLOCK_SKEW_MS = 5 * 60_000;
-/** So many looks in a row may fail to reach the repository before GitHub runs the jobs. */
+/** So many looks in a row may fail to fetch what is published before GitHub runs the jobs. */
 const FAILED_LOOKS = 4;
 const UNREACHABLE = "it cannot be fetched";
 
@@ -59,6 +60,11 @@ export function coverageChecks(register) {
       return { ...JSON.parse(filled), leg };
     }),
   );
+}
+
+/** What a job uploads under this scope: the failure inventory exists only for a full run. */
+export function filesUnder(check, scope) {
+  return check.files.filter(({ whenFull }) => whenFull !== true || scope.packages === "");
 }
 
 /** What the change selects, as the jobs read it. Other tests make another coverage. */
@@ -120,7 +126,8 @@ function published(tree, cwd) {
 /** Whether the Mac still works on this tree, by its newest signed word. */
 function stillWorking(commit, context) {
   if (commit === undefined) return false;
-  const { value } = signedText(commit, context);
+  const { value, reason } = signedText(commit, context);
+  if (reason === UNREACHABLE) throw new Error(`the claim: ${UNREACHABLE}`);
   const ahead = Date.parse(value?.aliveUntil) - context.now;
   const own = value?.schema === 1 && value.check === CLAIM && value.tree === context.tree;
   return own && value.done === false && ahead > 0 && ahead <= LONGEST_PROMISE_MS;
@@ -136,17 +143,26 @@ function judge(check, commit, context) {
   }
 }
 
-/** One look at the published proofs. A commit that could be read is judged once. */
+/**
+ * One look at the published proofs. A commit that could be read is judged once. A published one that
+ * cannot be fetched fails the look: it says nothing about the proof or about the Mac.
+ */
 function look(checks, context, { proofs, judged, log }) {
   const commits = published(context.tree, context.cwd);
+  const unreachable = [];
   for (const check of checks) {
     const commit = commits.get(check.id);
     if (commit === undefined || judged.has(commit)) continue;
     const reason = judge(check, commit, context);
-    if (reason !== UNREACHABLE) judged.add(commit);
+    if (reason === UNREACHABLE) {
+      unreachable.push(check.id);
+      continue;
+    }
+    judged.add(commit);
     log(reason === undefined ? `${check.id}: proven.` : `${check.id}: not covered, ${reason}.`);
     if (reason === undefined) proofs[check.id] = commit;
   }
+  if (unreachable.length > 0) throw new Error(`${unreachable.join(", ")}: ${UNREACHABLE}`);
   return stillWorking(commits.get(CLAIM), context);
 }
 

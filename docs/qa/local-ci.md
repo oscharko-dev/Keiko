@@ -255,51 +255,71 @@ What stays open:
 
 ## Coverage jobs proven while GitHub runs (built, switched off)
 
-The ten required coverage jobs (six package shards, three script shards and `keiko-ui`) can be measured
-by the project's own Mac, in the Linux containers of `ci:local`, while the pull request's run does
-everything else. A proven job keeps its name, puts the Mac's files where it would have written them,
-checks every digest and uploads them as always. `Coverage and SonarCloud` then merges and judges them as if
-they had been measured there: the floors, the 85 % and SonarCloud stay on GitHub. It is off: the repository
-variable `KEIKO_MAC_COVERAGE` is not `on`, no signing key is registered, and the comparison below is
-still open.
+The ten coverage jobs behind the required `ci` check (six package shards, three script shards and
+`keiko-ui`) can be measured by the project's own Mac, in the Linux containers of `ci:local`, while the
+pull request's run does everything else. A proven job keeps its name, puts the Mac's files where it
+would have written them, checks every digest and uploads them as always. `Coverage and SonarCloud` then
+merges and judges them as if they had been measured there: the floors, the 85 % and SonarCloud stay on
+GitHub. It is off: the repository variable `KEIKO_MAC_COVERAGE` is not `on`, no signing key is
+registered, and the comparison below is still open.
 
 ```bash
 node scripts/run-mac-coverage-proof.mjs --head <commit> --key <signing key>
 ```
 
-Sign from a clean checkout of the current `dev`. The head must be the tip of a branch of this repository,
-so push it to a branch of its own first; the sooner the Mac starts, the less the pull request waits.
+Sign from a clean checkout of the current `dev` with its packages installed (`npm ci --ignore-scripts`)
+and Docker running as described above; unlike the secure-read command it uses them. The head must be the
+tip of a branch of this repository: push it to a branch of its own, start the command, and push it to the
+pull request's branch once the command says that the claim is out. A job that finds no claim at its first
+look ends, and GitHub measures everything.
 
 1. The command publishes a signed claim for the tree of head merged onto `dev` and renews it every
-   minute. A claim promises six minutes at most.
+   minute. A claim promises six minutes. It reads only `ci.yml` of the change and runs its jobs only in
+   containers, never on the Mac itself, where the key is. The jobs run in the usual work directory of
+   `ci:local`, so only one run of either goes at a time.
 2. The job `Mac coverage proof` looks every 15 seconds. It waits only while such a claim holds, and
-   never longer than 40 minutes. Without a claim it ends at once. A Mac that stops costs six minutes.
-3. The results travel through Git, as packed files under `refs/mac-coverage-files/<day>/`, and are removed
-   after two days. `scripts/lib/mac-proof/pack.mjs` says how 900 MB become about 25 MB.
+   starts no new wait after 40 minutes. Without a claim it ends at once. A Mac that dies costs up to six
+   minutes more. The Mac publishes all proofs together, after its last job.
+3. The results travel through Git, as packed files under `refs/mac-coverage-files/<day>/`. A signed run
+   removes those of three or more days ago; `scripts/lib/mac-proof/pack.mjs` says how they are packed.
 4. The signed statement under `refs/mac-coverage/<tree>/<check>` names the tree, the definition of the
    job, the tests the change selects, the processor, each step's result and the digest of each file.
    Signatures of the secure-read proof above are not accepted here, nor the other way round.
-5. A coverage job restores the files only when its proof was accepted. When a digest does not fit or the
-   files cannot be fetched, it measures itself.
+5. A coverage job restores the files only when its proof was accepted and carries every file the job
+   uploads. When that fails, a digest does not fit or the files cannot be fetched, it measures itself.
 
 The conditions of the secure-read proof hold here too: `dev`'s verifier, register and workflow, the same
 tree, 24 hours, no fork, no release, no `hotfix/` or `dependabot/` branch, no change of the verification
 itself. That includes `ci-local` and its image, because they decide what a container run means. A job that
-is red on the Mac is not a verdict: GitHub runs it.
+is red on the Mac is not a verdict: GitHub runs it. While `KEIKO_CI_FULL_TESTS` is set, a change for
+which `ci:local` would select only some packages gets no accepted proof, so do not start the Mac for it.
 
 Before the variable is set, one run of the Mac is compared with GitHub's for the same tree, and the red
-control has to go red:
+control has to go red. GitHub keeps its uploads for one day; fetch them in time with
+`gh run download <run> --dir <folder>`.
 
 ```bash
-node scripts/run-mac-coverage-proof.mjs --head <commit> --base <its base> --no-sign --out <folder>
-node scripts/compare-mac-coverage.mjs summarize <folder>/ci-local/run-<id>/artifacts/ci.yml ours.json.gz
+node scripts/run-mac-coverage-proof.mjs --head <commit> --base <its base> --no-sign
+node scripts/compare-mac-coverage.mjs summarize <run folder>/artifacts/ci.yml ours.json.gz
 node scripts/compare-mac-coverage.mjs summarize <folder of GitHub's uploads> github.json.gz
 node scripts/compare-mac-coverage.mjs compare ours.json.gz github.json.gz
-node scripts/run-mac-coverage-proof.mjs --head <commit> --no-sign --red-control
+node scripts/run-mac-coverage-proof.mjs --head <commit> --base <its base> --no-sign --red-control
 ```
 
-The comparison is equal only when the same tests ran with the same outcome. The control adds one failing
-test to each of the three suites; exit 0 means that exactly these three were reported.
+The command names the run's folder. The comparison is equal only when in all nine package and script
+shards the same tests ran with the same outcome and both sides hold the UI job's coverage. That job
+uploads no list of its tests: compare their number in the two logs. The control adds one failing test to
+each of the three suites; exit 0 means that each made its job red and was named. Then record the
+compared tree as `calibration.tree` in the `coverage.history` of [`mac-proof.json`](mac-proof.json),
+register the public key in `signers` and set `KEIKO_MAC_COVERAGE` to `on`; `off` stops it for new runs.
 
-What stays open: the Mac's containers are arm64, GitHub's runners x64. A test that fails only on x64
-is seen on GitHub when a job measures there, which every release pull request does.
+What stays open:
+
+- The Mac's containers are arm64, GitHub's runners x64. A test that fails only on x64 is seen when a job
+  measures on GitHub: in every release pull request except a hotfix, which runs no coverage job. The
+  `dev` run after the merge reuses the pull request's uploads (ADR-0178) and does not see it.
+- The step results and files are written inside the containers, where the change's code has `sudo`. A
+  head's own code can forge them, so only a head that the coordinator or the pull request's thread named
+  is measured there.
+- The containers of all runs share one npm cache volume. npm checks its contents against the lockfile.
+- Nothing compares Mac and GitHub regularly after the switch-on.

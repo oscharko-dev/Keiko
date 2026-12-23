@@ -1,8 +1,8 @@
 // Packs the files the coverage jobs upload for their way through Git (docs/qa/local-ci.md). The nine
 // blob reports of a run are 900 MB, and most of that is one description of every source file that each
-// of them repeats. The pack keeps the descriptions of each package in a file of their own. Every job
-// writes the same bytes there, so Git stores them once for all jobs, and again only for a package that
-// changed. Whoever unpacks compares the digest of the file: the pack decides how the bytes travel,
+// of them repeats. The pack keeps the descriptions of each package in a file of their own. Jobs that
+// loaded the same files write the same bytes there, so Git stores them once, and again only for a
+// package that changed. Whoever unpacks compares the digest of the file: the pack decides how the bytes travel,
 // never what they are. Node built-ins only.
 
 import { Buffer } from "node:buffer";
@@ -34,7 +34,8 @@ export function sha256(bytes) {
 
 /** The package a source file belongs to, as the name of its shared description. */
 function groupOf(path) {
-  return /\/packages\/([^/]+)\//u.exec(path)?.[1] ?? "root";
+  // Only a plain name: it becomes the name of a file.
+  return /\/packages\/([\w.-]+)\//u.exec(path)?.[1] ?? "root";
 }
 
 /** One source file's entry without its counters, which keep their places. */
@@ -81,11 +82,12 @@ function join({ rest, counters }, texts) {
   return Buffer.from(stringifyFlat(report));
 }
 
+const isObject = (value) => typeof value === "object" && value !== null;
+
 function reportIn(bytes) {
   try {
     const report = parseFlat(bytes.toString("utf8"));
-    const coverage = Array.isArray(report) ? report[COVERAGE] : undefined;
-    return typeof coverage === "object" && coverage !== null ? report : undefined;
+    return Array.isArray(report) && isObject(report[COVERAGE]) ? report : undefined;
   } catch {
     // Not a blob report, such as an LCOV file: it travels as it is.
     return undefined;
@@ -95,7 +97,8 @@ function reportIn(bytes) {
 /** The packed form of a report, or undefined when it would not come back byte for byte. */
 function packReport(bytes) {
   const report = reportIn(bytes);
-  if (report === undefined) return undefined;
+  const counted = (entry) => isObject(entry) && COUNTERS.every((key) => isObject(entry[key]));
+  if (report === undefined || !Object.values(report[COVERAGE]).every(counted)) return undefined;
   const groups = describe(report);
   const parts = split(report, placesIn(groups));
   if (!join(parts, groups).equals(bytes)) return undefined;

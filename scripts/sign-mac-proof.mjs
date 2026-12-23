@@ -1,5 +1,6 @@
-// Signs a statement about a run in the disposable macOS VM and publishes it for the tree it ran on
-// (docs/qa/local-ci.md). Used by run-mac-proof.mjs on the Mac host; the key never enters the VM.
+// Signs a statement about a run on our own Mac and publishes it for the tree it ran on
+// (docs/qa/local-ci.md). Used on the Mac host by run-mac-proof.mjs and run-mac-coverage-proof.mjs; the
+// key enters neither the VM nor a container.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

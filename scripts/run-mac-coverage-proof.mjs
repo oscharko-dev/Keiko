@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Runs the ten coverage jobs of one commit on the project's own Mac, in the containers of the local
 // CI, and publishes a signed proof for each green one while GitHub runs the other jobs
-// (docs/qa/local-ci.md). Start it before the push, from an up-to-date checkout of dev.
+// (docs/qa/local-ci.md). Push the head to a branch of its own, start this from an up-to-date checkout
+// of dev with its packages installed, and push to the pull request's branch once the claim is out.
 //
 //   node scripts/run-mac-coverage-proof.mjs --head <commit> (--key <signing key> | --no-sign)
 //     [--base <older dev commit>] [--out <folder>] [--work-directory <folder>] [--red-control]
@@ -9,26 +10,29 @@
 // For a signature, `--head` must be the tip of a branch of this repository. The key stays with this
 // process: the code of the pull request runs only in the containers, which see no folder of this
 // machine. While the jobs run, a signed claim says so every minute; the pull request's run waits only
-// for such a claim. With --no-sign nothing is claimed or published. --red-control adds one failing test to each of the three
-// suites: exit 0 then means that all three suites reported exactly theirs.
+// for such a claim. With --no-sign nothing is claimed or published. --red-control adds one failing
+// test to each of the three suites: exit 0 then means that each made its job red and was named.
 
 import { spawn, execFileSync } from "node:child_process";
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { clearInterval, setInterval } from "node:timers";
+import { clearInterval, setImmediate, setInterval } from "node:timers";
 import { fileURLToPath, URL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { inOrder } from "./lib/ci-local/in-order.mjs";
+import { WORK_DIRECTORY } from "./ci-local.mjs";
 import { NotCheckedError } from "./lib/mac-proof/guest.mjs";
+import { uploadedFile } from "./lib/mac-proof/uploads.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   confined,
@@ -48,6 +52,7 @@ import {
   COVERAGE_NAMESPACE,
   coverageChecks,
   coverageRef,
+  filesUnder,
   scopeOf,
 } from "./verify-mac-coverage.mjs";
 import { definitionDigest, GIT, REGISTER_PATH, WORKFLOW_PATH } from "./verify-mac-proof.mjs";
@@ -58,7 +63,7 @@ const BEAT_MS = 60_000;
 /** Long enough for a push in between, short enough that a Mac that stopped costs little. */
 const PROMISE_MS = 6 * 60_000;
 const PACKERS = 4;
-/** The results are read within minutes and never again; the small signed statements stay. */
+/** A proof is accepted for a day, so nobody reads its results later; the signed statements stay. */
 const KEPT_DAYS = 2;
 const DAY_MS = 86_400_000;
 const FILES_PREFIX = "refs/mac-coverage-files/";
@@ -114,9 +119,14 @@ function damage(candidate) {
   plainGit(candidate, ...author, "commit", "--quiet", "--message", "red control, never pushed");
 }
 
-function localCiArguments({ checks, base }, work) {
+/**
+ * The change may bring workflows of its own. Only ci.yml is read, whose jobs a signed run shares with
+ * dev, and no job may run on this machine itself, next to the key.
+ */
+export function localCiArguments({ checks, base }, work) {
   const jobs = checks.flatMap(({ name }) => ["--job", name]);
-  return ["--base", base, "--work-directory", work, "--keep-artifacts", ...jobs];
+  const limits = ["--workflow", WORKFLOW, "--containers-only"];
+  return ["--base", base, "--work-directory", work, "--keep-artifacts", ...limits, ...jobs];
 }
 
 /** Runs dev's local CI on the candidate and returns the folder of the run. */
@@ -140,9 +150,25 @@ async function runJobs(prepared, { candidate, work, program, onStart }) {
   return folder;
 }
 
+/** The record of a registered job, by its place in ci.yml: another job may carry the same name. */
+function recordOf(record, { job, leg }) {
+  const key = [WORKFLOW, job, ...Object.values(leg)].join("/");
+  return record.jobs.find((own) => own.key === key);
+}
+
+/** Whether the change selects no such job, so GitHub does not run it either. */
+function isLeftOut(record, check) {
+  const whole = record.jobs.find(({ key }) => key === `${WORKFLOW}/${check.job}`);
+  return (recordOf(record, check) ?? whole ?? { result: "skipped" }).result === "skipped";
+}
+
 /** The scope this run's own first jobs decided, read as GitHub's jobs read it. */
 function scopeIn(record) {
-  const outputs = (id) => record.jobs.find(({ key }) => key === `${WORKFLOW}/${id}`)?.outputs ?? {};
+  const outputs = (id) => {
+    const job = record.jobs.find(({ key }) => key === `${WORKFLOW}/${id}`);
+    if (job?.result !== "success") throw new NotCheckedError(`the job ${id} gave no answer`);
+    return job.outputs ?? {};
+  };
   const change = outputs("change-scope");
   return scopeOf({
     TEST_PACKAGES: change["test-packages"],
@@ -151,31 +177,24 @@ function scopeIn(record) {
   });
 }
 
-function packFile(path) {
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
-    throw new NotCheckedError(`a job left no regular file ${path}`);
-  }
+function packFile(folder, ...parts) {
+  const path = uploadedFile(folder, "artifacts", WORKFLOW, ...parts);
+  if (path === undefined) throw new Error(`it left no regular file ${parts.join("/")}`);
   return new Promise((resolve, reject) => {
     const program = new URL("lib/mac-proof/pack-worker.mjs", import.meta.url);
     const worker = new Worker(program, { workerData: { path } });
     worker.once("message", resolve);
     worker.once("error", reject);
-    worker.once("exit", () => reject(new NotCheckedError(`${path} could not be packed`)));
+    worker.once("exit", () => reject(new Error(`${parts.join("/")} could not be packed`)));
   });
-}
-
-/** What a job uploads under this scope: the failure inventory exists only for a full run. */
-export function expectedFiles(check, scope) {
-  return check.files.filter(({ whenFull }) => whenFull !== true || scope.packages === "");
 }
 
 /** Packs what one green job uploaded into the commit that carries it, and describes it. */
 async function collectFiles(cwd, check, { folder, scope }) {
   const content = {};
   const list = [];
-  await inOrder(expectedFiles(check, scope), async ({ artifact, name }) => {
-    const path = join(folder, "artifacts", WORKFLOW, artifact, name);
-    const { kind, packed, shared, sha256, size } = await packFile(path);
+  await inOrder(filesUnder(check, scope), async ({ artifact, name }) => {
+    const { kind, packed, shared, sha256, size } = await packFile(folder, artifact, name);
     content[`file-${String(list.length)}`] = packed;
     for (const [group, bytes] of Object.entries(shared)) content[`shared-${group}`] = bytes;
     list.push({ artifact, name, kind, sha256, size });
@@ -183,10 +202,13 @@ async function collectFiles(cwd, check, { folder, scope }) {
   return { commit: storeCommit(cwd, content, `coverage ${check.id}`), list };
 }
 
-/** The statement about one green job. It says only what this process established or observed. */
+/**
+ * The statement about one green job. Tree, base and definition were established here; the outcomes,
+ * the scope and the files are what the local CI recorded from the job's container.
+ */
 function statement(prepared, check, { record, scope, files, at }) {
   const { tree, head, base, workflow } = prepared;
-  const job = record.jobs.find(({ name }) => name === check.name);
+  const job = recordOf(record, check);
   const steps = job.steps.map(({ name, outcome, unchecked }) => ({ name, outcome, unchecked }));
   return {
     schema: 1,
@@ -266,49 +288,61 @@ function removeOutdated(cwd) {
   }
 }
 
-/** The failing test files each suite named in its own inventory. */
-export function reportedFailures(folder) {
-  const root = join(folder, "artifacts", WORKFLOW);
-  const names = existsSync(root) ? readdirSync(root) : [];
-  return names
-    .filter((name) => name.startsWith("ci-test-failures-"))
-    .flatMap((name) => readdirSync(join(root, name)).map((entry) => join(root, name, entry)))
-    .filter((path) => lstatSync(path).isFile())
+/** The failing test files a red job named in its own inventory. */
+function reportedFailures(folder, check) {
+  return check.files
+    .filter(({ whenFull }) => whenFull === true)
+    .map(({ artifact, name }) => uploadedFile(folder, "artifacts", WORKFLOW, artifact, name))
+    .filter((path) => path !== undefined)
     .flatMap((path) => JSON.parse(readFileSync(path, "utf8")));
 }
 
-function controlResult(folder) {
-  const failures = reportedFailures(folder);
+/**
+ * The control is red when every planted test turned the job that ran it red. Other tests may fail
+ * with it, such as one that counts test files; they are listed.
+ */
+function controlResult(checks, folder) {
+  const record = recordIn(folder);
+  const red = checks.filter((check) => recordOf(record, check)?.result === "failure");
+  const failures = red.flatMap((check) => reportedFailures(folder, check));
   const missing = CONTROL_TESTS.filter((path) => !failures.includes(path));
   const others = failures.filter((path) => !CONTROL_TESTS.includes(path));
-  return {
-    result: missing.length === 0 && others.length === 0 ? "red" : "failed",
-    missing,
-    others,
-  };
+  return { result: missing.length === 0 ? "red" : "failed", missing, others };
 }
 
-async function statementsOf(cwd, prepared, folder, at) {
-  const record = JSON.parse(readFileSync(join(folder, "result.json"), "utf8"));
+function recordIn(folder) {
+  return JSON.parse(readFileSync(join(folder, "result.json"), "utf8"));
+}
+
+/** What the green jobs prove. A job whose files cannot be used is left to GitHub like a red one. */
+async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
+  const record = recordIn(folder);
   const { base, tree } = record.identity;
   if (tree !== prepared.tree || base !== prepared.base) {
     throw new NotCheckedError("the local CI measured another tree");
   }
   const scope = scopeIn(record);
-  const green = prepared.checks.filter(({ name }) =>
-    record.jobs.some((job) => job.name === name && job.result === "success"),
-  );
+  const waiting = prepared.checks.filter((check) => recordOf(record, check)?.result === "success");
   const statements = [];
-  const waiting = [...green];
   const next = async () => {
     const check = waiting.shift();
     if (check === undefined) return;
-    const files = await collectFiles(cwd, check, { folder, scope });
-    statements.push(statement(prepared, check, { record, scope, files, at }));
+    requireGoingOn();
+    try {
+      const files = await collectFiles(cwd, check, { folder, scope });
+      statements.push(statement(prepared, check, { record, scope, files, at }));
+    } catch (error) {
+      console.warn(`${check.name} is not proven: ${error.message.split("\n")[0]}`);
+    }
     await next();
   };
   await Promise.all(Array.from({ length: PACKERS }, next));
-  return statements;
+  const open = prepared.checks.filter(({ id }) => !statements.some(({ check }) => check === id));
+  return {
+    statements,
+    missing: open.filter((check) => !isLeftOut(record, check)).map(({ name }) => name),
+    leftOut: open.filter((check) => isLeftOut(record, check)).map(({ name }) => name),
+  };
 }
 
 const PATHS = ["key", "out", "work-directory"];
@@ -336,52 +370,92 @@ function options(argv) {
 }
 
 /** The candidate's checkout. The local CI reads commits of it; no program of it runs here. */
-function withCandidate(cwd, head, out, use) {
-  const candidate = join(out, "candidate");
+async function withCandidate(cwd, head, out, use) {
+  const candidate = join(mkdtempSync(join(out, "candidate-")), "tree");
   plainGit(cwd, "worktree", "add", "--quiet", "--detach", candidate, head);
-  return use(candidate).finally(() => plainGit(cwd, "worktree", "remove", "--force", candidate));
+  try {
+    return await use(candidate);
+  } finally {
+    try {
+      plainGit(cwd, "worktree", "remove", "--force", candidate);
+    } catch (error) {
+      // Only disk space is lost; what was measured stands.
+      console.warn(`The checkout ${candidate} was not removed: ${error.message.split("\n")[0]}`);
+    }
+  }
 }
 
-async function measure(cwd, prepared, values, { out, program, onStart }) {
-  const work = values["work-directory"] ?? join(out, "ci-local");
+async function measure(cwd, prepared, values, { out, program, work: usual, onStart }) {
+  const work = values["work-directory"] ?? usual;
   return withCandidate(cwd, prepared.head, out, async (candidate) => {
     if (values.control) damage(candidate);
     return runJobs(prepared, { candidate, work, program, onStart });
   });
 }
 
-async function proveAll(cwd, values, { program, beatMs }) {
+/** Stops the local CI, and whatever would follow it, once this process is told to end. */
+function stoppable() {
+  let child;
+  let stopped = false;
+  const stop = (signal) => {
+    stopped = true;
+    // The local CI removes its containers before it ends.
+    child?.kill(signal);
+  };
+  for (const signal of SIGNALS) process.on(signal, stop);
+  return {
+    onStart: (started) => {
+      child = started;
+      if (stopped) child.kill();
+    },
+    requireGoingOn: () => {
+      if (stopped) throw new NotCheckedError("the run was stopped");
+    },
+    release: () => {
+      for (const signal of SIGNALS) process.removeListener(signal, stop);
+    },
+  };
+}
+
+/** Signals arrive between two steps of this process, so it has to let them in. */
+const letSignalsIn = () => new Promise((resolve) => setImmediate(resolve));
+
+async function proveAll(cwd, values, { program, work, beatMs }) {
   const at = new Date().toISOString();
   const out = outputFolder(values.out);
   const prepared = prepare({ ...values, cwd });
   const { tree, checks } = prepared;
   const { key, sign, control } = values;
-  let child;
-  const onStart = (started) => {
-    child = started;
-  };
-  const stopClaiming = sign ? keepClaiming(cwd, tree, { key, beatMs }) : () => undefined;
-  const stop = (signal) => {
-    // The local CI removes its containers first; then its missing result ends this run.
-    child?.kill(signal);
-  };
-  for (const signal of SIGNALS) process.on(signal, stop);
+  const { onStart, requireGoingOn, release } = stoppable();
+  let stopClaiming = () => undefined;
   try {
-    const folder = await measure(cwd, prepared, values, { out, program, onStart });
-    if (control) return { out, folder, control: controlResult(folder) };
-    const statements = await statementsOf(cwd, prepared, folder, at);
+    if (sign) {
+      stopClaiming = keepClaiming(cwd, tree, { key, beatMs });
+      console.log("The claim is out: push the head to the pull request's branch now.");
+    }
+    const folder = await measure(cwd, prepared, values, { out, program, work, onStart });
+    console.log(`The run's folder: ${folder}`);
+    requireGoingOn();
+    if (control) return { out, control: controlResult(checks, folder) };
+    const answer = await statementsOf(cwd, prepared, { folder, at, requireGoingOn });
+    const { statements } = answer;
     writeFileSync(join(out, "statements.json"), `${JSON.stringify(statements, null, 2)}\n`);
-    if (sign) publishProofs(cwd, statements, { tree, key, at });
-    const missing = checks.filter(({ id }) => !statements.some(({ check }) => check === id));
-    return { out, folder, tree, missing: missing.map(({ name }) => name) };
+    await letSignalsIn();
+    requireGoingOn();
+    if (sign) {
+      publishProofs(cwd, statements, { tree, key, at });
+      // About 1 GB, and packed in the published commits. An unsigned run keeps it to be compared.
+      rmSync(join(folder, "artifacts"), { recursive: true, force: true });
+    }
+    return { out, tree, ...answer };
   } finally {
     stopClaiming();
-    for (const signal of SIGNALS) process.removeListener(signal, stop);
+    release();
     if (sign) removeOutdated(cwd);
   }
 }
 
-function report({ out, tree, missing, control }, sign) {
+function report({ out, tree, statements, missing, leftOut, control }, sign) {
   if (control !== undefined) {
     const { result, missing: silent, others } = control;
     console.log(`Red control: ${result === "red" ? "red as planted" : "FAILED"} (${out}).`);
@@ -389,15 +463,16 @@ function report({ out, tree, missing, control }, sign) {
     for (const path of others) console.log(`  also red: ${path}`);
     return result === "red" ? 0 : 1;
   }
-  const published = sign ? "proofs published" : "nothing published";
-  console.log(`Coverage jobs for tree ${tree}: ${published} (${out}).`);
+  const proofs = `${String(statements.length)} proven, ${sign ? "published" : "nothing published"}`;
+  console.log(`Coverage jobs for tree ${tree}: ${proofs} (${out}).`);
+  for (const name of leftOut) console.log(`  not selected by the change: ${name}`);
   for (const name of missing) console.log(`  not green here, GitHub decides: ${name}`);
   return missing.length === 0 ? 0 : 1;
 }
 
-const TOOLS = { program: join(HERE, "ci-local.mjs"), beatMs: BEAT_MS };
+const TOOLS = { program: join(HERE, "ci-local.mjs"), work: WORK_DIRECTORY, beatMs: BEAT_MS };
 
-/** 0: all jobs green, or the red control red; 1: not so; 2: not checked. */
+/** 0: every job the change selects is green, or the red control red; 1: not so; 2: not checked. */
 export async function main(argv, cwd, tools = TOOLS) {
   try {
     const values = options(argv);

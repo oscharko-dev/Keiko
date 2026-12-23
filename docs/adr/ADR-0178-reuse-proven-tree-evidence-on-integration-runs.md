@@ -135,6 +135,11 @@ and that every other reused gate already trusts. The release-required
 checks are unaffected: none of the coverage jobs is one, and `ci` still requires the analysis to
 succeed.
 
+**Amendment (2026-12-23, #4947), switched off.** A coverage job of a pull request may restore the
+files the project's own Mac measured and signed for exactly the same tree instead of executing its
+suite. The job still concludes `success` under its name and uploads the same artifacts, so D2 accepts it
+as executed and `dev` may reuse those uploads. Conditions: `docs/qa/local-ci.md`.
+
 ### D2 — Reuse requires a complete, unambiguous evidence chain
 
 `scripts/resolve-verified-tree-evidence.mjs` answers `true` only when every one of these holds:

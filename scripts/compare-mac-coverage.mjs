@@ -7,20 +7,26 @@
 //
 // The folder holds one folder per upload, as `gh run download` and `ci:local --keep-artifacts` leave
 // them. A summary holds every test with its outcome and the covered numbers of every source file, so
-// it is small enough to pass on. Exit 0: the same tests ran, passed and were skipped. Exit 1: not so.
+// it is small enough to pass on. Exit 0: in all nine package and script shards the same tests ran with
+// the same outcome, and both sides hold the UI job's coverage. That job uploads no list of its tests,
+// so compare their number in the two logs. Exit 1: not so. Exit 2: nothing could be compared.
 // Coverage that differs is listed and not judged: GitHub's own gates judge the numbers of a proof.
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { URL } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import { permittedDirectoryPath, permittedNewPath } from "./lib/json-argument.mjs";
 import { COVERAGE, parseFlat, testOutcomes } from "./lib/mac-proof/blob.mjs";
+import { uploadedFile, uploadedNames } from "./lib/mac-proof/uploads.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
+import { coverageChecks } from "./verify-mac-coverage.mjs";
+import { REGISTER_PATH } from "./verify-mac-proof.mjs";
 
 const WORKSPACE = "/home/runner/work/Keiko/Keiko";
 const BLOB = /^coverage-blob-(?:packages|scripts)-\d+$/u;
 const UI = "coverage-report-ui";
+const REGISTER = new URL(`../${REGISTER_PATH}`, import.meta.url);
 const LISTED = 40;
 
 /** Which statements, functions and branches of a file any shard reached. */
@@ -40,8 +46,8 @@ function counted(hits) {
 }
 
 function summarizeUi(folder) {
-  const path = join(folder, UI, "coverage-summary.json");
-  if (!existsSync(path)) return {};
+  const path = uploadedFile(folder, UI, "coverage-summary.json");
+  if (path === undefined) return {};
   const { total: _total, ...files } = JSON.parse(readFileSync(path, "utf8"));
   return Object.fromEntries(
     Object.entries(files).map(([name, { statements, functions, branches }]) => [
@@ -54,11 +60,13 @@ function summarizeUi(folder) {
 export function summarize(folder) {
   const tests = {};
   const suites = new Map();
-  for (const name of readdirSync(folder).filter((entry) => BLOB.test(entry))) {
+  for (const name of uploadedNames(folder).filter((entry) => BLOB.test(entry))) {
     const suite = name.replace(/-\d+$/u, "");
     if (!suites.has(suite)) suites.set(suite, new Map());
-    for (const file of readdirSync(join(folder, name))) {
-      const report = parseFlat(readFileSync(join(folder, name, file), "utf8"));
+    for (const file of uploadedNames(folder, name)) {
+      const path = uploadedFile(folder, name, file);
+      if (path === undefined) throw new Error(`${name}/${file} is no regular file`);
+      const report = parseFlat(readFileSync(path, "utf8"));
       tests[name] = Object.fromEntries(testOutcomes(report, WORKSPACE));
       addHits(suites.get(suite), report[COVERAGE]);
     }
@@ -74,8 +82,9 @@ export function summarize(folder) {
 
 /** The keys whose value differs, a missing one included. */
 function differences(ours, theirs) {
-  const keys = new Set([...Object.keys(ours), ...Object.keys(theirs)]);
-  return [...keys].filter((key) => JSON.stringify(ours[key]) !== JSON.stringify(theirs[key]));
+  return union(ours, theirs).filter(
+    (key) => JSON.stringify(ours[key]) !== JSON.stringify(theirs[key]),
+  );
 }
 
 function tally(outcomes) {
@@ -92,13 +101,19 @@ function listed(rows) {
   return more > 0 ? [...shown, `    and ${String(more)} more`] : shown;
 }
 
+/** The test lists a complete run uploads, by the register of the coverage jobs. */
+export function registeredShards() {
+  const register = JSON.parse(readFileSync(REGISTER, "utf8"));
+  const artifacts = coverageChecks(register).flatMap(({ files }) => files);
+  return [...new Set(artifacts.map(({ artifact }) => artifact))].filter((name) => BLOB.test(name));
+}
+
 /** A test may run in another shard only if the tree differs, so each shard is compared by itself. */
-function compareTests(ours, theirs) {
-  const jobs = [...new Set([...Object.keys(ours), ...Object.keys(theirs)])].toSorted((a, b) =>
-    a.localeCompare(b, "en"),
-  );
-  return jobs.map((job) => {
+function compareTests(ours, theirs, shards) {
+  return shards.map((job) => {
     const [mine, other] = [ours[job] ?? {}, theirs[job] ?? {}];
+    const absent = [mine, other].some((outcomes) => Object.keys(outcomes).length === 0);
+    if (absent) return { equal: false, lines: [`  ${job}: missing on one side or both`] };
     const rows = differences(mine, other).map(
       (name) => `${name}: ours ${mine[name] ?? "missing"}, GitHub ${other[name] ?? "missing"}`,
     );
@@ -108,28 +123,34 @@ function compareTests(ours, theirs) {
   });
 }
 
-const share = ([covered, total]) => `${String(covered)}/${String(total)}`;
+const shares = (parts) =>
+  parts?.map(([covered, total]) => `${String(covered)}/${String(total)}`).join(" ") ?? "missing";
+
+const union = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])];
 
 function compareCoverage(ours, theirs) {
-  return Object.keys(theirs).flatMap((suite) => {
-    const [mine, other] = [ours[suite] ?? {}, theirs[suite]];
+  return union(ours, theirs).flatMap((suite) => {
+    const [mine, other] = [ours[suite] ?? {}, theirs[suite] ?? {}];
     const names = differences(mine, other);
     const rows = names.map(
-      (name) =>
-        `${name}: ours ${mine[name]?.map(share).join(" ")}, GitHub ${other[name]?.map(share).join(" ")}`,
+      (name) => `${name}: ours ${shares(mine[name])}, GitHub ${shares(other[name])}`,
     );
-    const total = Object.keys(other).length;
+    const total = union(mine, other).length;
     const head = `  ${suite}: ${String(total - names.length)} of ${String(total)} files equal`;
     return [head, ...listed(rows)];
   });
 }
 
-export function compare(ours, theirs) {
-  const jobs = compareTests(ours.tests, theirs.tests);
-  const equal = jobs.length > 0 && jobs.every((job) => job.equal);
+export function compare(ours, theirs, shards = registeredShards()) {
+  const jobs = compareTests(ours.tests, theirs.tests, shards);
+  const measured = [ours, theirs].every(
+    ({ coverage }) => Object.keys(coverage[UI] ?? {}).length > 0,
+  );
+  const equal = jobs.length > 0 && jobs.every((job) => job.equal) && measured;
   const lines = [
     `Tests: ${equal ? "EQUAL" : "DIFFERENT"}`,
     ...jobs.flatMap((job) => job.lines),
+    `  ${UI}: ${measured ? "there on both sides, its tests are not named" : "missing on one side or both"}`,
     "Coverage (statements, functions, branches), not judged here:",
     ...compareCoverage(ours.coverage, theirs.coverage),
   ];
@@ -164,7 +185,12 @@ export function main([command, first, second]) {
     console.error("Usage: compare-mac-coverage.mjs summarize <folder> <out> | compare <a> <b>");
     return 2;
   }
-  return COMMANDS[command](first, second);
+  try {
+    return COMMANDS[command](first, second);
+  } catch (error) {
+    console.error(`compare-mac-coverage: nothing compared: ${error.message}`);
+    return 2;
+  }
 }
 
 if (startedDirectly(import.meta.url)) {

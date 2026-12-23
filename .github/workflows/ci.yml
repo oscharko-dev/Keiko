@@ -870,7 +870,7 @@ jobs:
   # The coverage jobs our own Mac proves while this run goes on (docs/qa/local-ci.md). Verifier and
   # register are dev's. The job waits only while a signed claim, a few minutes old at most, says that
   # the Mac works on exactly this tree. Off unless the repository variable says otherwise; only into
-  # dev, never for a fork, a release, a hotfix or a dependency update. Without an answer the coverage
+  # dev, never for a fork, a release, a hotfix or a Dependabot branch. Without an answer the coverage
   # jobs measure here as before.
   mac-coverage:
     name: Mac coverage proof
@@ -892,6 +892,10 @@ jobs:
       # Nothing of the change runs in this job, as in `mac-proof`.
       - id: verify
         name: Wait for the proofs with the verifier of dev
+        # A helper that cannot answer means "no proof", never a red run: the evidence of a run that is
+        # not green as a whole cannot be reused after the merge (ADR-0178 D2).
+        continue-on-error: true
+        timeout-minutes: 43
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
@@ -908,7 +912,8 @@ jobs:
   # Issue #2704: the three coverage suites used to run serially inside `coverage-sonar`, and that one
   # step was the whole clean-pull-request critical path (1649 s of a 1936 s job on run 30156130977:
   # packages 1093 s, keiko-ui 383 s, scripts 161 s). They now execute as parallel jobs, with the
-  # heaviest suite split into vitest shards. Every one of them MEASURES and none of them judges
+  # heaviest suite split into vitest shards. Every one of them MEASURES, or restores what
+  # our own Mac measured for the same tree (docs/qa/local-ci.md), and none of them judges
   # (ADR-0156 D1): a shard writes a vitest blob report, and `coverage-sonar` below merges the blobs
   # and evaluates every floor exactly once, against complete coverage. A per-shard verdict would
   # compare a fraction of the suite against the whole suite's floors.
@@ -931,7 +936,7 @@ jobs:
     # The commit of our Mac's signed proof for this job and exactly this tree, or empty
     # (docs/qa/local-ci.md). `Mac coverage proof` checked it with dev's verifier.
     env:
-      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs)[format('linux-coverage-packages-{0}', matrix.shard)] || '' }}
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs || '{}')[format('linux-coverage-packages-{0}', matrix.shard)] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -951,12 +956,18 @@ jobs:
         if: ${{ env.MAC_PROOF != '' }}
         # Whatever cannot be restored digest for digest is measured here, by the steps below.
         continue-on-error: true
+        timeout-minutes: 5
         env:
           SHARD: ${{ matrix.shard }}
         run: node scripts/restore-mac-coverage.mjs --check "linux-coverage-packages-$SHARD" --proof "$MAC_PROOF"
       - name: Fetch the history after a failed restore
         if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
-        run: git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*"
+        run: |
+          for attempt in 1 2 3; do
+            git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
+            sleep "$((attempt * 10))"
+          done
+          exit 1
       - name: Verify pull-request merge candidate consistency
         if: ${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' }}
         env:
@@ -1083,7 +1094,7 @@ jobs:
       contents: read
     # See coverage-packages.
     env:
-      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs)['linux-coverage-ui'] || '' }}
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs || '{}')['linux-coverage-ui'] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1102,10 +1113,16 @@ jobs:
         if: ${{ env.MAC_PROOF != '' }}
         # Whatever cannot be restored digest for digest is measured here, by the steps below.
         continue-on-error: true
+        timeout-minutes: 5
         run: node scripts/restore-mac-coverage.mjs --check "linux-coverage-ui" --proof "$MAC_PROOF"
       - name: Fetch the history after a failed restore
         if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
-        run: git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*"
+        run: |
+          for attempt in 1 2 3; do
+            git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
+            sleep "$((attempt * 10))"
+          done
+          exit 1
       - name: Verify pull-request merge candidate consistency
         if: ${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' }}
         env:
@@ -1190,7 +1207,7 @@ jobs:
         shard: [1, 2, 3]
     # See coverage-packages.
     env:
-      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs)[format('linux-coverage-scripts-{0}', matrix.shard)] || '' }}
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs || '{}')[format('linux-coverage-scripts-{0}', matrix.shard)] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1208,12 +1225,18 @@ jobs:
         id: mac-proof
         if: ${{ env.MAC_PROOF != '' }}
         continue-on-error: true
+        timeout-minutes: 5
         env:
           SHARD: ${{ matrix.shard }}
         run: node scripts/restore-mac-coverage.mjs --check "linux-coverage-scripts-$SHARD" --proof "$MAC_PROOF"
       - name: Fetch the history after a failed restore
         if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
-        run: git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*"
+        run: |
+          for attempt in 1 2 3; do
+            git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
+            sleep "$((attempt * 10))"
+          done
+          exit 1
       - name: Verify pull-request merge candidate consistency
         if: ${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' }}
         env:
@@ -1415,7 +1438,7 @@ jobs:
                 exit 1
               fi
             done
-            echo "Every coverage suite executed in run ${EVIDENCE_RUN_ID} on the identical tree."
+            echo "Every coverage suite was answered in run ${EVIDENCE_RUN_ID} on the identical tree."
             exit 0
           fi
           unexecuted=0
@@ -2818,7 +2841,7 @@ jobs:
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         run: npm sbom --sbom-format cyclonedx --omit dev --workspace @oscharko-dev/keiko-ui > ui-sbom.cdx.json
       # ADR-0158 D4: the keiko-ui coverage suite is measured exactly once per run, by the
-      # `coverage-ui` job, whose evidence `coverage-sonar` judges and SonarCloud ingests. This job
+      # `coverage-ui` job or for it by our Mac (docs/qa/local-ci.md), whose evidence `coverage-sonar` judges and SonarCloud ingests. This job
       # used to run the same jsdom suite a second time and throw the result away — its ratchet read a
       # summary no other step ever saw. The 85 lines ratchet it applied is strictly dominated by the
       # 88-strict release target that `check:coverage:quality` still evaluates on every pull request.

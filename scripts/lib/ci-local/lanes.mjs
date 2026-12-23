@@ -141,6 +141,7 @@ function runnerEnvironment(github, job, paths, machine) {
     RUNNER_OS: machine.os,
     RUNNER_TEMP: paths.temp,
     // Marks everything produced here as local; no evidence writer may treat it as authoritative.
+    // The signed coverage proof is made on the host, from a whole run (docs/qa/local-ci.md).
     KEIKO_LOCAL_GATE_CONTAINER: "1",
   };
 }

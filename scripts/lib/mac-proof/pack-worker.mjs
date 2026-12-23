@@ -5,7 +5,7 @@ import { parentPort, workerData } from "node:worker_threads";
 
 import { pack, sha256 } from "./pack.mjs";
 
-// The jobs wrote these files. A link among them could name any file of this account.
+// The caller has checked that no part of the path is a link; this holds for the file itself.
 const file = openSync(workerData.path, constants.O_RDONLY | constants.O_NOFOLLOW);
 try {
   const bytes = readFileSync(file);

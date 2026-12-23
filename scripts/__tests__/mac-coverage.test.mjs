@@ -3,18 +3,37 @@
 
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix as posixPath } from "node:path";
+
+import { createRequire } from "node:module";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
-import { compare, main as compareMain, summarize } from "../compare-mac-coverage.mjs";
+import { checkProperty } from "../../tests/support/property-testing.ts";
+
+import {
+  compare,
+  main as compareMain,
+  registeredShards,
+  summarize,
+} from "../compare-mac-coverage.mjs";
+import { readOptions } from "../ci-local.mjs";
 import { parseFlat, stringifyFlat, testOutcomes } from "../lib/mac-proof/blob.mjs";
 import { pack, sha256, unpack } from "../lib/mac-proof/pack.mjs";
 import { main as restoreMain } from "../restore-mac-coverage.mjs";
-import { CONTROL_TESTS, main as runMain } from "../run-mac-coverage-proof.mjs";
+import { CONTROL_TESTS, localCiArguments, main as runMain } from "../run-mac-coverage-proof.mjs";
 import { pushRefs, signText, storeCommit } from "../sign-mac-proof.mjs";
 import {
   awaitProofs,
@@ -147,6 +166,41 @@ describe("the packed files", () => {
     expect(stringifyFlat(value)).toBe(text);
   });
 
+  it("write and read what the flatted package does, for any report", async () => {
+    // Vitest writes its blob reports with this package.
+    const path = createRequire(import.meta.url).resolve("flatted");
+    const { parse: read, stringify: write } = createRequire(import.meta.url)(path);
+    const words = ["", "a", "1", '"', "\\", "\u2028", "__x", "same", "packages/one/a.ts"];
+    const value = (random, depth) => {
+      const kind = random.integer(0, depth > 3 ? 4 : 6);
+      if (kind === 0) return null;
+      if (kind === 1) return random.chance(0.5);
+      if (kind === 2) return random.integer(-5, 1e9) / random.pick([1, 3]);
+      if (kind < 5) return random.pick(words);
+      const inner = Array.from({ length: random.integer(0, 4) }, () => value(random, depth + 1));
+      return kind === 5 ? inner : Object.fromEntries(inner.map((own) => [random.pick(words), own]));
+    };
+    await checkProperty({
+      name: "flatted text",
+      generate: (random) => [value(random, 0), value(random, 0), value(random, 0)],
+      property: (report) => {
+        const text = write(report);
+        expect(stringifyFlat(report)).toBe(text);
+        expect(parseFlat(text)).toEqual(read(text));
+        expect(unpack(pack(Buffer.from(text))).toString()).toBe(text);
+      },
+    });
+  });
+
+  it.each([
+    ["an entry without counters", [["x"], [], [], { a: { path: "a" } }]],
+    ["an entry that is no object", [["x"], [], [], { a: 1 }]],
+  ])("carry what only resembles a report as it is: %s", (_, report) => {
+    const bytes = Buffer.from(stringifyFlat(report));
+    expect(pack(bytes).kind).toBe("plain");
+    expect(unpack(pack(bytes)).equals(bytes)).toBe(true);
+  });
+
   it("name every test once, equal names counted", () => {
     const report = parseFlat(blob(1, [["x", "pass"], ["x", "fail"], ["y"]]).toString());
     expect([...testOutcomes(report, WORKSPACE)]).toEqual([
@@ -162,6 +216,7 @@ const posix = describe.skipIf(process.platform === "win32");
 
 let root;
 let work;
+let fresh;
 let key;
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -198,6 +253,14 @@ function repository() {
 function cleanUp() {
   vi.restoreAllMocks();
   rmSync(root, { recursive: true, force: true });
+}
+
+/** A checkout as a proven job has it: one commit deep, with nothing the Mac left behind here. */
+function freshCheckout() {
+  fresh = mkdtempSync(join(root, "fresh-"));
+  git(work, "push", "-qf", "origin", "HEAD:refs/heads/merge");
+  const url = `file://${git(work, "remote", "get-url", "origin")}`;
+  git(fresh, "clone", "-q", "--depth", "1", "--branch", "merge", url, ".");
 }
 
 /** A pushed pull request, checked out as its run does: merged onto dev. */
@@ -286,6 +349,8 @@ posix("a proof of a coverage job", () => {
     ["another definition", { definition: "0".repeat(64) }],
     ["a failed job", { result: "failure" }],
     ["fewer packages", { scope: { ...SCOPE, packages: "one" } }],
+    ["no UI tests", { scope: { ...SCOPE, ui: "false" } }],
+    ["another complement", { scope: { ...SCOPE, complement: "one" } }],
     ["no scope", { scope: undefined }],
     ["another processor", { container: { arch: "amd64" } }],
     ["no container", { container: undefined }],
@@ -406,6 +471,45 @@ posix("a proof of a coverage job", () => {
     expect(long.text).toContain("The repository did not answer");
   });
 
+  it("looks again when a published commit cannot be fetched, and counts only looks in a row", async () => {
+    const pr = pullRequest();
+    // A ref whose objects are gone stands for a fetch that fails; the listing still answers.
+    const origin = git(work, "remote", "get-url", "origin");
+    const broken = join(origin, coverageRef(pr.tree, FIRST));
+    mkdirSync(dirname(broken), { recursive: true });
+    const lose = () => writeFileSync(broken, `${"1".repeat(40)}\n`);
+    lose();
+    let good;
+    const onSleep = (clock) => {
+      const at = (clock - NOW) / 15_000;
+      // Git refuses to move a ref whose object is gone, so it is taken away first.
+      if (at === 3 || at === 6) rmSync(broken);
+      if (at === 3) publish(pr, FIRST, statementFor(pr, { result: "failure" }));
+      if (at === 3) publish(pr, CLAIM, claimFor(pr));
+      if (at === 4) lose();
+      if (at === 6) good = publish(pr, FIRST, statementFor(pr));
+      if (at === 7) publish(pr, CLAIM, claimFor(pr, { done: true }));
+    };
+    // Three failed looks, a refused proof, two failed looks, and then the corrected proof.
+    expect(await verify(pr, { onSleep })).toMatchObject({
+      proofs: { [FIRST]: good },
+      waited: 7 * 15_000,
+    });
+  });
+
+  it("does not take a claim that cannot be fetched for a Mac that stopped", async () => {
+    const pr = pullRequest();
+    publish(pr, CLAIM, claimFor(pr));
+    const origin = git(work, "remote", "get-url", "origin");
+    writeFileSync(join(origin, coverageRef(pr.tree, CLAIM)), `${"1".repeat(40)}\n`);
+    expect((await verify(pr)).waited).toBe(45_000);
+  });
+
+  it("prints a path of the change as text, so it cannot write a workflow command", async () => {
+    const pr = pullRequest(".github/actions/::error::x");
+    expect((await verify(pr)).text).not.toContain("::");
+  });
+
   it("writes one output for the workflow, an empty one without a base", async () => {
     vi.spyOn(console, "log").mockReturnValue(undefined);
     const pr = pullRequest();
@@ -448,6 +552,7 @@ posix("restoring the files", () => {
   }
 
   function restore(proof, check = FIRST) {
+    freshCheckout();
     const temporary = join(root, "runner");
     mkdirSync(temporary, { recursive: true });
     const output = join(root, "output");
@@ -456,11 +561,11 @@ posix("restoring the files", () => {
     vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
     vi.spyOn(console, "error").mockImplementation((line) => lines.push(line));
     const environment = { RUNNER_TEMP: temporary, GITHUB_OUTPUT: output };
-    const code = restoreMain(["--check", check, "--proof", proof], work, environment);
+    const code = restoreMain(["--check", check, "--proof", proof], fresh, environment);
     return { code, output: readFileSync(output, "utf8"), text: lines.join("\n") };
   }
 
-  const measured = () => join(work, ".vitest-reports", "blob.json");
+  const measured = () => join(fresh, ".vitest-reports", "blob.json");
 
   it("puts each file where the job would have written it", () => {
     const proof = proofWith(pullRequest());
@@ -481,6 +586,8 @@ posix("restoring the files", () => {
       "does not upload",
     ],
     ["no file", () => [], "carries no file"],
+    ["no report", ([report, inventory]) => [{ ...inventory, at: report.name }], "digest"],
+    ["no inventory of a full run", (list) => [list[0]], "the proof lacks unit.json"],
     ["more files than it carries", (list) => [...list, list[0]], "file-2"],
   ])("writes nothing for %s", (_, change, reason) => {
     const result = restore(proofWith(pullRequest(), change));
@@ -502,38 +609,55 @@ posix("restoring the files", () => {
 // Stands in for dev's local CI: it writes the results a run of the two jobs leaves behind.
 const LOCAL_CI = `
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 const plan = JSON.parse(readFileSync(process.env.KEIKO_TEST_PLAN, "utf8"));
 const value = (name) => process.argv[process.argv.indexOf(name) + 1];
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const base = value("--base");
 const run = join(value("--work-directory"), "run-1");
 if (plan.crash) process.exit(2);
-mkdirSync(run, { recursive: true });
-const jobs = plan.jobs.map(({ shard, result, files }) => {
-  for (const [path, content] of Object.entries(files)) {
-    mkdirSync(join(run, "artifacts", "ci.yml", path, ".."), { recursive: true });
-    writeFileSync(join(run, "artifacts", "ci.yml", path), Buffer.from(content, "base64"));
+const refs = () => git("ls-remote", "origin", "refs/mac-coverage/*");
+const seen = [refs()];
+const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+if (plan.beats) for (let turn = 0; turn < 500 && refs() === seen[0]; turn += 1) wait();
+seen.push(refs());
+if (plan.hang) {
+  writeFileSync(plan.hang, "started");
+  setInterval(() => undefined, 1000);
+  await new Promise(() => undefined);
+}
+const uploads = join(run, "artifacts", "ci.yml");
+mkdirSync(uploads, { recursive: true });
+const put = (path, content) => {
+  mkdirSync(dirname(join(uploads, path)), { recursive: true });
+  writeFileSync(join(uploads, path), content);
+};
+const planted = plan.planted.filter((path) => existsSync(path));
+const jobs = plan.jobs.map(({ shard, result, files, key }) => {
+  for (const [path, content] of Object.entries(files)) put(path, Buffer.from(content, "base64"));
+  const red = planted.length > 0 && !plan.green;
+  if (red) {
+    const named = shard === 1 ? [...planted.slice(plan.silent), ...plan.others] : [];
+    put("ci-test-failures-unit-" + shard + "/unit.json", JSON.stringify(named));
   }
+  const own = red ? "failure" : result;
   return {
-    key: "ci.yml/coverage:" + shard, name: "Coverage shard (unit " + shard + "/2)", result,
-    elapsed: 61000, steps: [{ name: "Measure", outcome: result }],
+    key: key ?? "ci.yml/coverage/" + shard, name: "Coverage shard (unit " + shard + "/2)",
+    result: own, elapsed: 61000, steps: [{ name: "Measure", outcome: own }],
   };
 });
-const planted = plan.planted.filter((path) => existsSync(path));
-if (planted.length > 0) {
-  mkdirSync(join(run, "artifacts", "ci.yml", "ci-test-failures-all"), { recursive: true });
-  const all = [...planted.slice(plan.silent), ...plan.others];
-  writeFileSync(join(run, "artifacts/ci.yml/ci-test-failures-all/x.json"), JSON.stringify(all));
-}
+for (const [path, target] of Object.entries(plan.links)) symlinkSync(target, join(uploads, path));
+writeFileSync(join(run, "seen.json"), JSON.stringify(seen));
 writeFileSync(join(run, "result.json"), JSON.stringify({
   identity: { base, tree: plan.tree ?? git("merge-tree", "--write-tree", base, "HEAD") },
   image: "sha256:x", limits: { arch: "arm64" },
   jobs: [
-    { key: "ci.yml/change-scope", name: "scope", result: "success", outputs: { "test-packages": "", "test-ui": "true" } },
-    { key: "ci.yml/verified-tree", name: "tree", result: "success", outputs: { "coverage-complement": "" } },
     ...jobs,
+    { key: "ci.yml/change-scope", name: "scope", result: plan.scope.result ?? "success",
+      outputs: { "test-packages": plan.scope.packages, "test-ui": plan.scope.ui } },
+    { key: "ci.yml/verified-tree", name: "tree", result: "success",
+      outputs: { "coverage-complement": plan.scope.complement } },
   ],
 }));
 `;
@@ -550,9 +674,17 @@ posix("a run on the Mac", () => {
     [`ci-test-failures-unit-${shard}/unit.json`]: Buffer.from("[]\n").toString("base64"),
   });
   const green = (shard) => ({ shard, result: "success", files: uploads(shard) });
-  const PLAN = { jobs: [green(1), green(2)], planted: CONTROL_TESTS, silent: 0, others: [] };
+  const PLAN = {
+    jobs: [green(1), green(2)],
+    scope: SCOPE,
+    planted: CONTROL_TESTS,
+    silent: 0,
+    others: [],
+    links: {},
+  };
+  const TODAY = new Date().toISOString().slice(0, 10).replaceAll("-", "");
 
-  async function run(args, plan = {}) {
+  async function run(args, plan = {}, { beatMs = HOUR } = {}) {
     const program = join(root, "ci-local.mjs");
     writeFileSync(program, LOCAL_CI);
     writeFileSync(join(root, "plan.json"), JSON.stringify({ ...PLAN, ...plan }));
@@ -563,8 +695,9 @@ posix("a run on the Mac", () => {
       vi.spyOn(console, name).mockImplementation((line) => lines.push(line));
     }
     const out = mkdtempSync(join(root, "out-"));
-    const code = await runMain([...args, "--out", out], work, { program, beatMs: HOUR });
-    return { code, text: lines.join("\n"), out };
+    const usual = join(out, "work");
+    const code = await runMain([...args, "--out", out], work, { program, work: usual, beatMs });
+    return { code, text: lines.join("\n"), out, folder: join(usual, "run-1") };
   }
 
   const refs = () =>
@@ -582,16 +715,96 @@ posix("a run on the Mac", () => {
 
   it("publishes proofs the verifier accepts and whose files come back", async () => {
     const pr = pullRequest();
-    const { code, text } = await run(signing(pr));
-    expect(text).toContain("proofs published");
+    const { code, text, folder } = await run(signing(pr));
+    expect(text).toContain("2 proven, published");
     expect(code).toBe(0);
+    // They are published, and a run a day would fill the disk.
+    expect(existsSync(join(folder, "artifacts"))).toBe(false);
     asPullRequest(pr);
     const { proofs, waited } = await verify(pr, { start: Date.now() });
     expect(Object.keys(proofs)).toEqual([FIRST, SECOND]);
     expect(waited).toBe(0);
     const environment = { RUNNER_TEMP: root, GITHUB_OUTPUT: join(root, "output") };
-    expect(restoreMain(["--check", SECOND, "--proof", proofs[SECOND]], work, environment)).toBe(0);
-    expect(readFileSync(join(work, ".vitest-reports", "blob.json")).equals(blob(2))).toBe(true);
+    freshCheckout();
+    const options = ["--check", SECOND, "--proof", proofs[SECOND]];
+    expect(restoreMain(options, fresh, environment)).toBe(0);
+    expect(readFileSync(join(fresh, ".vitest-reports", "blob.json")).equals(blob(2))).toBe(true);
+  });
+
+  it("holds a claim the verifier waits for from before the jobs to after the proofs", async () => {
+    const pr = pullRequest();
+    const { code, folder } = await run(signing(pr), { beats: true }, { beatMs: 50 });
+    expect(code).toBe(0);
+    const [before, later] = JSON.parse(readFileSync(join(folder, "seen.json"), "utf8"));
+    expect(before).toContain(coverageRef(pr.tree, CLAIM));
+    expect(later).not.toBe(before);
+    // The first claim is what a run of the pull request would have found while the jobs ran.
+    asPullRequest(pr);
+    pushRefs(work, { [coverageRef(pr.tree, CLAIM)]: before.split("\t")[0] });
+    for (const id of [FIRST, SECOND]) pushRefs(work, { [coverageRef(pr.tree, id)]: undefined });
+    const { waited } = await verify(pr, { start: Date.now() });
+    expect(waited).toBeGreaterThan(5 * MINUTE);
+    expect(waited).toBeLessThanOrEqual(6 * MINUTE);
+  });
+
+  it("answers only with the job of ci.yml, not with another of the same name", async () => {
+    const pr = pullRequest();
+    const red = { shard: 1, result: "failure", files: uploads(1) };
+    const namesake = { ...green(1), key: "aaa.yml/coverage/1" };
+    const { code, text } = await run(signing(pr), { jobs: [namesake, red, green(2)] });
+    expect(code).toBe(1);
+    expect(text).toContain("1 proven, published");
+    expect(refs()).not.toContain(coverageRef(pr.tree, FIRST));
+    expect(refs()).toContain(coverageRef(pr.tree, SECOND));
+  });
+
+  it("signs the scope its first jobs decided and leaves out what the change does not select", async () => {
+    const pr = pullRequest();
+    const scope = { packages: '["one"]', ui: "false", complement: '["two"]' };
+    const { [`${BLOB}/blob.json`]: report } = uploads(1);
+    const files = { [`${BLOB}/blob.json`]: report };
+    const { code, text } = await run(signing(pr), { scope, jobs: [{ ...green(1), files }] });
+    expect(text).toContain("not selected by the change: Coverage shard (unit 2/2)");
+    expect(code).toBe(0);
+    asPullRequest(pr);
+    expect(Object.keys((await verify(pr, { scope, start: Date.now() })).proofs)).toEqual([FIRST]);
+    expect((await verify(pr, { start: Date.now() })).proofs).toEqual({});
+  });
+
+  it("proves nothing when the jobs that decide the scope gave no answer", async () => {
+    const scope = { ...SCOPE, result: "failure" };
+    const { code, text } = await run(signing(pullRequest()), { scope });
+    expect(code).toBe(2);
+    expect(text).toContain("change-scope gave no answer");
+  });
+
+  it("publishes nothing once it is told to stop, and ends its claim", async () => {
+    const pr = pullRequest();
+    const started = join(root, "started");
+    const running = run(signing(pr), { hang: started });
+    while (!existsSync(started)) await delay(20);
+    // As the terminal would, but to this program's own handlers only.
+    process.emit("SIGTERM", "SIGTERM");
+    const { code } = await running;
+    expect(code).toBe(2);
+    expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+    git(work, "fetch", "-q", "origin", coverageRef(pr.tree, CLAIM));
+    expect(JSON.parse(git(work, "show", "FETCH_HEAD:proof.json"))).toMatchObject({ done: true });
+  });
+
+  it("has only ci.yml read and only containers used, and keeps the uploads", () => {
+    const checks = coverageChecks(JSON.parse(readFileSync(join(ROOT, REGISTER_PATH), "utf8")));
+    const folder = join(root, "somewhere");
+    const read = readOptions(localCiArguments({ checks, base: "b" }, folder));
+    expect(read).toMatchObject({
+      base: "b",
+      containersOnly: true,
+      directory: folder,
+      jobs: checks.map(({ name }) => name.toLowerCase()),
+      keepArtifacts: true,
+      list: false,
+      workflow: "ci.yml",
+    });
   });
 
   it("claims the tree while it runs and ends the claim, also when nothing was measured", async () => {
@@ -616,32 +829,46 @@ posix("a run on the Mac", () => {
     expect(Object.keys(proofs)).toEqual([FIRST]);
   });
 
-  it("publishes nothing when a green job left no file, or another tree was measured", async () => {
+  it("leaves a green job without its files to GitHub and proves the others", async () => {
     const pr = pullRequest();
-    const missing = await run(signing(pr), { jobs: [{ ...green(1), files: {} }, green(2)] });
-    expect(missing.code).toBe(2);
-    expect(missing.text).toContain("no regular file");
-    const other = await run(signing(pr), { tree: "0".repeat(40) });
-    expect(other).toMatchObject({ code: 2 });
+    const { code, text } = await run(signing(pr), { jobs: [{ ...green(1), files: {} }, green(2)] });
+    expect(code).toBe(1);
+    expect(text).toContain("it left no regular file");
+    expect(refs()).not.toContain(coverageRef(pr.tree, FIRST));
+    expect(refs()).toContain(coverageRef(pr.tree, SECOND));
+  });
+
+  it("publishes nothing when another tree was measured", async () => {
+    const pr = pullRequest();
+    expect(await run(signing(pr), { tree: "0".repeat(40) })).toMatchObject({ code: 2 });
     expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
   });
 
-  it("removes results older than two days and keeps the statements", async () => {
+  it("removes results older than two days and keeps the rest", async () => {
     const pr = pullRequest();
-    const old = "refs/mac-coverage-files/20200101/tree/check";
-    const kept = coverageRef("0".repeat(40), FIRST);
+    const day = (age) => new Date(Date.now() - age * 24 * HOUR).toISOString().slice(0, 10);
+    const filesOf = (age) => `refs/mac-coverage-files/${day(age).replaceAll("-", "")}/tree/check`;
+    const kept = [coverageRef("0".repeat(40), FIRST), filesOf(1)];
     const stored = storeCommit(work, { x: "x" }, "old");
-    pushRefs(work, { [old]: stored, [kept]: stored });
+    pushRefs(work, Object.fromEntries([...kept, filesOf(4)].map((ref) => [ref, stored])));
     expect((await run(signing(pr))).code).toBe(0);
-    expect(refs()).toContain(kept);
-    expect(refs()).not.toContain(old);
+    const own = [FIRST, SECOND].map((id) => `refs/mac-coverage-files/${TODAY}/${pr.tree}/${id}`);
+    expect(refs()).toEqual(expect.arrayContaining([...kept, ...own]));
+    expect(refs()).not.toContain(filesOf(4));
   });
 
   it("claims and publishes nothing with --no-sign, also for a head no branch carries", async () => {
     const pr = pullRequest();
     git(work, "push", "-qf", "origin", "dev:feature");
     git(work, "push", "-q", "origin", `${pr.head}:refs/heads/later`);
-    const { code, text, out } = await run(["--head", pr.head, "--no-sign", "--base", pr.base]);
+    const { code, text, out, folder } = await run([
+      "--head",
+      pr.head,
+      "--no-sign",
+      "--base",
+      pr.base,
+    ]);
+    expect(existsSync(join(folder, "artifacts"))).toBe(true);
     expect(text).toContain("nothing published");
     expect(code).toBe(0);
     expect(refs()).toEqual([]);
@@ -656,8 +883,10 @@ posix("a run on the Mac", () => {
     const silent = await run(args, { silent: 1 });
     expect(silent.code).toBe(1);
     expect(silent.text).toContain(`not reported: ${CONTROL_TESTS[0]}`);
+    const green = await run(args, { green: true });
+    expect(green.code).toBe(1);
     const more = await run(args, { others: ["packages/x.test.ts"] });
-    expect(more.code).toBe(1);
+    expect(more.code).toBe(0);
     expect(more.text).toContain("also red: packages/x.test.ts");
     expect(refs()).toEqual([]);
   });
@@ -683,28 +912,21 @@ posix("a run on the Mac", () => {
     expect(refs()).toEqual([]);
   });
 
-  it("reads no link a job left in place of a file", async () => {
+  it.each([
+    ["the file", { [`${BLOB}/blob.json`]: "secret/blob.json" }],
+    ["its folder", { [BLOB]: "secret" }],
+  ])("reads nothing through a link a job left in place of %s", async (_, links) => {
     const pr = pullRequest();
-    const link = join(root, "link.mjs");
-    const { [`${BLOB}/blob.json`]: _left, ...rest } = uploads(1);
-    writeFileSync(join(root, "secret"), "secret");
-    const program = `${LOCAL_CI}
-import { symlinkSync } from "node:fs";
-mkdirSync(join(run, "artifacts/ci.yml/${BLOB}"), { recursive: true });
-symlinkSync(${JSON.stringify(join(root, "secret"))}, join(run, "artifacts/ci.yml/${BLOB}/blob.json"));
-`;
-    writeFileSync(link, program);
-    writeFileSync(
-      join(root, "plan.json"),
-      JSON.stringify({ ...PLAN, jobs: [{ ...green(1), files: rest }, green(2)] }),
-    );
-    vi.stubEnv("KEIKO_TEST_PLAN", join(root, "plan.json"));
-    git(work, "checkout", "-q", "dev");
-    const error = vi.spyOn(console, "error").mockReturnValue(undefined);
-    const out = join(root, "linked");
-    const args = ["--head", pr.head, "--no-sign", "--out", out];
-    expect(await runMain(args, work, { program: link, beatMs: HOUR })).toBe(2);
-    expect(error.mock.calls.join("\n")).toContain("no regular file");
+    mkdirSync(join(root, "secret"));
+    writeFileSync(join(root, "secret", "blob.json"), "secret");
+    const { [`${BLOB}/blob.json`]: _left, ...files } = uploads(1);
+    if (Object.keys(links)[0] !== BLOB) files[`${BLOB}/other`] = "";
+    const targets = Object.entries(links).map(([path, to]) => [path, join(root, to)]);
+    const plan = { jobs: [{ ...green(1), files }, green(2)], links: Object.fromEntries(targets) };
+    const { code, text } = await run(["--head", pr.head, "--no-sign"], plan);
+    expect(code).toBe(1);
+    expect(text).toContain("it left no regular file");
+    expect(text).toContain("1 proven");
   });
 });
 
@@ -716,31 +938,80 @@ posix("the comparison with GitHub", () => {
   });
   afterEach(cleanUp);
 
-  function uploaded(name, bytes) {
-    mkdirSync(join(folder, name, BLOB), { recursive: true });
-    writeFileSync(join(folder, name, BLOB, "blob.json"), bytes);
+  /** One upload per name: a report, or the UI job's summary. */
+  function uploaded(name, reports, ui = { "a.tsx": [1, 2] }) {
+    mkdirSync(join(folder, name), { recursive: true });
+    for (const [artifact, bytes] of Object.entries(reports)) {
+      mkdirSync(join(folder, name, artifact), { recursive: true });
+      writeFileSync(join(folder, name, artifact, "blob.json"), bytes);
+    }
+    if (ui !== null) {
+      const part = ([covered, total]) => ({ covered, total });
+      const row = (own) => ({ statements: part(own), functions: part(own), branches: part(own) });
+      const files = Object.entries(ui).map(([path, own]) => [`${WORKSPACE}/${path}`, row(own)]);
+      mkdirSync(join(folder, name, "coverage-report-ui"));
+      writeFileSync(
+        join(folder, name, "coverage-report-ui", "coverage-summary.json"),
+        JSON.stringify({ total: row([9, 9]), ...Object.fromEntries(files) }),
+      );
+    }
     return summarize(join(folder, name));
   }
 
+  const OTHER = "coverage-blob-packages-2";
+  const SHARDS = [BLOB, OTHER];
+  const complete = { [BLOB]: blob(), [OTHER]: blob(0) };
+
   it("finds the same tests equal and lists every one that differs", () => {
-    const github = uploaded("github", blob());
-    expect(compare(uploaded("same", blob(3)), github).equal).toBe(true);
-    const other = compare(uploaded("other", blob(0, [["passes", "fail"], ["left out"]])), github);
+    const github = uploaded("github", complete);
+    // What one shard reached counts for the suite, whatever the others did.
+    expect(github.coverage["coverage-blob-packages"]["packages/one/a.ts"][0]).toEqual([1, 1]);
+    expect(github.coverage["coverage-report-ui"]).toEqual({
+      "a.tsx": [
+        [1, 2],
+        [1, 2],
+        [1, 2],
+      ],
+    });
+    expect(compare(github, github, SHARDS).equal).toBe(true);
+    const red = { ...complete, [BLOB]: blob(0, [["passes", "fail"], ["left out"]]) };
+    const other = compare(uploaded("other", red, { "b.tsx": [1, 1] }), github, SHARDS);
     expect(other.equal).toBe(false);
     const text = other.lines.join("\n");
     expect(text).toContain("a > passes: ours fail, GitHub pass");
     expect(text).toContain("packages/one/a.ts: ours 0/1");
-    expect(compare({ tests: {}, coverage: {} }, github).equal).toBe(false);
-    expect(compare({ tests: {}, coverage: {} }, { tests: {}, coverage: {} }).equal).toBe(false);
+    expect(text).toContain("coverage-report-ui: 0 of 2 files equal");
+    expect(text).toContain("b.tsx: ours 1/1 1/1 1/1, GitHub missing");
   });
 
-  it("works from the command line and refuses anything else", () => {
+  it("is never equal while a shard or the UI report is missing, on both sides too", () => {
+    const github = uploaded("github", complete);
+    const [first] = Object.entries(complete);
+    const short = uploaded("short", Object.fromEntries([first]));
+    const noUi = uploaded("no-ui", complete, null);
+    expect(compare(short, github, SHARDS).equal).toBe(false);
+    expect(compare(short, short, SHARDS).equal).toBe(false);
+    expect(compare(noUi, noUi, SHARDS).equal).toBe(false);
+    expect(compare(github, github).equal).toBe(false);
+    expect(registeredShards()).toHaveLength(9);
+  });
+
+  it("reads nothing through a link", () => {
+    uploaded("elsewhere", complete);
+    mkdirSync(join(folder, "linked"));
+    symlinkSync(join(folder, "elsewhere", BLOB), join(folder, "linked", BLOB));
+    expect(summarize(join(folder, "linked")).tests).toEqual({});
+  });
+
+  it("works from the command line and tells an unreadable input from a difference", () => {
     vi.spyOn(console, "log").mockReturnValue(undefined);
     vi.spyOn(console, "error").mockReturnValue(undefined);
-    uploaded("github", blob());
+    uploaded("github", Object.fromEntries(registeredShards().map((name) => [name, blob()])));
     const summary = join(folder, "summary.json.gz");
     expect(compareMain(["summarize", join(folder, "github"), summary])).toBe(0);
     expect(compareMain(["compare", summary, summary])).toBe(0);
+    writeFileSync(join(folder, "broken"), "x");
+    expect(compareMain(["compare", summary, join(folder, "broken")])).toBe(2);
     expect(compareMain(["toString", summary, summary])).toBe(2);
     expect(compareMain(["compare", summary])).toBe(2);
   });

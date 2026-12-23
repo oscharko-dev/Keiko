@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 
 import { sha256, unpack } from "./lib/mac-proof/pack.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
-import { coverageChecks } from "./verify-mac-coverage.mjs";
+import { coverageChecks, filesUnder } from "./verify-mac-coverage.mjs";
 import { GIT, REGISTER_PATH } from "./verify-mac-proof.mjs";
 
 const LARGEST_PACK = 256 * 1024 * 1024;
@@ -68,6 +68,9 @@ export function restore({ check, proof, cwd, temporary }) {
     return { folder: targetOf(entry, { cwd, temporary }), name, bytes };
   });
   if (files.length === 0) throw new Error("the proof carries no file");
+  const carried = (own) => list.some((e) => e.artifact === own.artifact && e.name === own.name);
+  const lacking = filesUnder(registered, statement.scope).find((own) => !carried(own));
+  if (lacking !== undefined) throw new Error(`the proof lacks ${lacking.name}`);
   for (const { folder, name, bytes } of files) {
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, name), bytes);
