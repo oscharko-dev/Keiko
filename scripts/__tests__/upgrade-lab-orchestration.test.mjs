@@ -13,6 +13,7 @@ const fakes = vi.hoisted(() => ({
   seedError: undefined,
   closeError: undefined,
   screenshotError: undefined,
+  shots: [],
   runError: undefined,
   leftServers: 0,
   realDigests: [],
@@ -56,9 +57,11 @@ vi.mock("../testing/upgrade-lab/session/browser.mjs", () => ({
     await beforeFirstNavigation({}, { route: async () => undefined });
     return {
       page: {
-        screenshot: async () => {
+        screenshot: async ({ path }) => {
           if (fakes.screenshotError !== undefined) throw fakes.screenshotError;
-          fakes.stops.push("screenshot");
+          const name = path.split(/[\\/]/u).at(-1);
+          if (name === "failure.png") fakes.stops.push("screenshot");
+          else fakes.shots.push(name);
         },
       },
       pairedVia: "launcher-attestation",
@@ -88,7 +91,9 @@ vi.mock("../testing/upgrade-lab/verify.mjs", async (importOriginal) => {
     // The damaged check of a damage start is lost, everything else kept; the label comes from the
     // scenario's own progress line.
     verifyThroughUi: async ({ report }) => {
-      report("chat", "read", new Error("seen"));
+      await report("chat", "read", new Error("seen"));
+      await report("model-connection", "before-recovery", "the model is not active");
+      await report("chat", "lost", "missing");
       const damaged = /damage-(.+)$/u.exec(fakes.label)?.[1];
       return {
         checks: CHECK_IDS.map((id) => ({
@@ -178,6 +183,7 @@ beforeEach(() => {
     seedError: undefined,
     closeError: undefined,
     screenshotError: undefined,
+    shots: [],
     runError: undefined,
     leftServers: 0,
     killError: undefined,
@@ -271,6 +277,8 @@ describe("runStartVersion", () => {
     expect(
       readFileSync(join(context.root, "1.6.0-clean", "logs", "verify-clean.log"), "utf8"),
     ).toContain("chat read");
+    expect(fakes.shots).toContain("verify-clean-chat.png");
+    expect(fakes.shots).toContain("verify-clean-model-connection-before-recovery.png");
   });
 
   it("skips the damage starts without the negative control", async () => {

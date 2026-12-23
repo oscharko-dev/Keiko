@@ -129,7 +129,7 @@ async function gatewayFollowUp(context) {
 }
 
 /** The model connection of a start that asked for the gateway setup: lost, nothing to read. */
-async function gatewayLostCheck(context, recovery) {
+async function gatewayLostCheck(context, recovery, started) {
   const expected = context.expected["model-connection"];
   const verdict = judge({ expected, observed: undefined, usable: false });
   await context.report("model-connection", "lost", verdict.part);
@@ -140,17 +140,17 @@ async function gatewayLostCheck(context, recovery) {
       expectedDigest: recordDigest(expected),
       observedDigest: recordDigest(undefined),
       recovery,
-      durationMs: 0,
+      durationMs: context.now() - started,
     },
     next: expected,
   };
 }
 
 /** The lost model connection of a start that shows the gateway setup, or undefined. */
-async function gatewayLoss(check, readable, context) {
+async function gatewayLoss(check, readable, context, started) {
   if (check !== "model-connection" || readable) return undefined;
   const recovery = await gatewayFollowUp(context);
-  return recovery === undefined ? undefined : gatewayLostCheck(context, recovery);
+  return recovery === undefined ? undefined : gatewayLostCheck(context, recovery, started);
 }
 
 async function verifyOne(check, context) {
@@ -161,7 +161,7 @@ async function verifyOne(check, context) {
     (error) => context.report(check, "read", error),
   );
   const readable = read.error === undefined;
-  const lostGateway = await gatewayLoss(check, readable, context);
+  const lostGateway = await gatewayLoss(check, readable, context, started);
   if (lostGateway !== undefined) return lostGateway;
   const observed = readable ? read.value : undefined;
   const extra =
@@ -218,7 +218,8 @@ async function askedAgain(checks, context) {
  * threw and every lost check (phase `lost`, detail the part), for a person's log; the result keeps
  * only the status. `readinessRequests()` counts the model's readiness checks, `readinessAtStart`
  * its value when the start began. Phase `before-recovery` comes right before the lab repairs a
- * lost model connection, so a person still sees the page that showed the loss. `mockBaseUrl` is the gateway a lost setup is repaired with.
+ * lost model connection, so a person still sees the page that showed the loss. `mockBaseUrl` is
+ * the gateway a lost setup is repaired with.
  */
 export async function verifyThroughUi(context) {
   const { missing = {}, now = () => Date.now(), report = async () => undefined } = context;

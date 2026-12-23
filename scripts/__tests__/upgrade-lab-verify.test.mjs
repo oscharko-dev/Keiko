@@ -249,6 +249,8 @@ describe("verifyThroughUi", () => {
     });
     expect(checks[0].recovery).toBe("set-up-again");
     expect(checks[0].reason).toBeUndefined();
+    // The read, the probe and the repair took time: the fake clock ticks once per call.
+    expect(checks[0].durationMs).toBeGreaterThan(0);
     expect(calls.slice(0, 8)).toEqual([
       "read:model-connection",
       "report:model-connection read",
