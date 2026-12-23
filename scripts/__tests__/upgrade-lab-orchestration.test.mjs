@@ -209,6 +209,7 @@ function side(version) {
 
 function scenarioContext(negativeControl = true) {
   const lines = [];
+  const ports = [4100, 4200];
   return {
     lines,
     context: {
@@ -217,7 +218,7 @@ function scenarioContext(negativeControl = true) {
       root: tempRoot(),
       mock: { baseUrl: "http://127.0.0.1:1/v1", readinessRequests: () => 0 },
       proxyUrl: "http://127.0.0.1:9",
-      ports: { clean: 4100, unclean: 4200 },
+      reservePort: async () => ports.shift(),
       negativeControl,
       progress: (line) => {
         lines.push(line);
@@ -338,6 +339,15 @@ describe("runStartVersion", () => {
     await expect(runStartVersion(context)).rejects.toMatchObject({
       reason: "negative-control",
       message: "the chat damage could not be planted",
+    });
+  });
+
+  it("voids the run when the model mock stopped during a start", async () => {
+    const { context } = scenarioContext();
+    context.mock.alive = () => false;
+    await expect(runStartVersion(context)).rejects.toMatchObject({
+      reason: "service-lost",
+      message: "the model mock stopped during clean",
     });
   });
 

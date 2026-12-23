@@ -257,6 +257,10 @@ async function stopClean(state, deps, timeoutMs = CLEAN_STOP_TIMEOUT_MS) {
   await confirmGone(state, deps, "clean stop");
   // `keiko stop` removes its request once the process is gone; so does the bench.
   rmSync(request, { force: true });
+  // A server that crashed on its way down did not stop cleanly: the clean scenario would test a
+  // dirty stop.
+  if (finished.code !== 0)
+    throw new BenchError("stop-clean", `the server ended with code ${String(finished.code)}`);
   return finished;
 }
 

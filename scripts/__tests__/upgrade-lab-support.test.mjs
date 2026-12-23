@@ -136,9 +136,11 @@ describe("startModelMock", () => {
       expect(mock.chatRequests()).toBe(3);
       // Only the two probes offered the readiness tool; the ordinary chat is no readiness check.
       expect(mock.readinessRequests()).toBe(2);
+      expect(mock.alive()).toBe(true);
     } finally {
       await mock.stop();
     }
+    expect(mock.alive()).toBe(false);
   }, 60_000);
 
   it("stops its mock process and is a start failure when the front's port is taken", async () => {

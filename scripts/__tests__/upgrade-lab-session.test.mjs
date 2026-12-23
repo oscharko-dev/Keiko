@@ -244,7 +244,7 @@ describe("server arguments and secret handoff", () => {
     expect(calls[0][0]).toBe("taskkill");
     expect(calls[0][1]).toEqual(["/PID", "42", "/T", "/F"]);
     expect(calls[0][2]).toMatchObject({ windowsHide: true });
-    // 128: the process is gone already.
+    // 128: the root or a member of its tree was not found.
     expect(() => killTree(42, "win32", taskkill(128))).not.toThrow();
     expect(() => killTree(42, "win32", taskkill(1))).toThrow("taskkill ended with 1");
     const missing = () => ({ status: null, error: new Error("spawn taskkill ENOENT") });
@@ -278,6 +278,7 @@ function fakeWorld({
   exitsOnShutdown = true,
   killable = true,
   portFreeAfterExit = true,
+  exitAfterKill = "at-once",
 } = {}) {
   const child = new EventEmitter();
   child.pid = 4242;
@@ -304,13 +305,20 @@ function fakeWorld({
     },
     sleep: async (ms) => {
       state.now += ms;
+      if (state.pendingExit) {
+        state.pendingExit = false;
+        exit(1);
+      }
     },
     now: () => state.now,
     alive: () => state.alive,
     // The port is free before the start, and after the exit unless the test keeps it taken.
     portFree: () => !state.started || (!state.alive && portFreeAfterExit),
     killTree: () => {
-      if (killable) exit(1);
+      if (!killable) return;
+      // A real kill's exit event comes later, on another turn of the event loop.
+      if (exitAfterKill === "next-poll") state.pendingExit = true;
+      else exit(1);
     },
   };
   return { child, deps, state, written, exit, exitsOnShutdown };
@@ -389,7 +397,7 @@ describe("startKeiko", () => {
 
   it("waits for the killed server's exit, so the run's end does not find it running", async () => {
     killLiveServers(); // servers earlier tests left to their fakes
-    const world = fakeWorld({ readyAfter: 1_000_000 });
+    const silent = fakeWorld({ readyAfter: 1_000_000, exitAfterKill: "next-poll" });
     const starting = startKeiko(
       {
         artifact: { bin: "/k" },
@@ -397,10 +405,31 @@ describe("startKeiko", () => {
         port: 4116,
         readinessTimeoutMs: 1_000,
       },
-      world.deps,
+      silent.deps,
     );
     await expect(starting).rejects.toMatchObject({ reason: "readiness" });
     expect(killLiveServers()).toBe(0);
+    const deaf = fakeWorld({ exitAfterKill: "next-poll" });
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4119 },
+      deaf.deps,
+    );
+    await expect(server.stopClean(1_000)).rejects.toMatchObject({ reason: "stop-clean" });
+    expect(killLiveServers()).toBe(0);
+  });
+
+  it("does not count a server that crashed on its way down as a clean stop", async () => {
+    const world = fakeWorld();
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4120 },
+      world.deps,
+    );
+    const stopping = server.stopClean();
+    world.exit(3);
+    await expect(stopping).rejects.toMatchObject({
+      reason: "stop-clean",
+      message: "the server ended with code 3",
+    });
   });
 
   it("keeps the readiness and clean-stop reasons when their kill fails, with the kill as cause", async () => {

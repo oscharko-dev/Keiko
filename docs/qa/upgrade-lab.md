@@ -41,7 +41,8 @@ again; a package file and the checkout are installed fresh on every run.
 ## What a run does
 
 For every start version the lab runs these scenarios. Every start of one scenario uses the same
-port and the same browser profile, for the old and for the new version alike.
+port and the same browser profile, for the old and for the new version alike. Each port is reserved
+right before the first start that uses it.
 
 | Scenario        | Steps                                                                                    |
 | --------------- | ---------------------------------------------------------------------------------------- |
@@ -53,7 +54,8 @@ port and the same browser profile, for the old and for the new version alike.
 The lab starts `keiko ui` itself with `--experimental-sqlite`, so the process it stops is the
 server. A clean stop writes the pid-bound `ui.shutdown` request that `keiko stop` writes; an
 unclean stop kills the process tree. Both stops wait until the process is gone and its port is free,
-and fail the run otherwise.
+and fail the run otherwise. A clean stop must also end with code 0: a server that crashes on its
+way down did not stop cleanly.
 
 ### The checks
 
@@ -134,9 +136,10 @@ package file counts as the same only at the same path: its label holds a digest 
 A new version that does not start, answer or pair on the old data ends with exit 2 under its own
 reason, `target-start`. That can be the upgrade defect itself, for example a migration that throws:
 read the server log before you call it a lab fault, and never retry it away. A port another process
-holds before a start is `port-left`, a lab fault. Once the result is written the lab ends its
-process, at the latest a few seconds later, so a lab service that did not stop cannot keep it
-running.
+holds before a start is `port-left`, a lab fault. A model mock that stops during a start is
+`service-lost`: every model use after it would fail and read as a loss. Once the result is written
+the lab ends its process, at the latest a few seconds later, so a lab service that did not stop
+cannot keep it running.
 
 A usage error or an output folder the lab refuses also ends with exit 2, before the lab writes any
 `result.json`: the error goes to the console only.

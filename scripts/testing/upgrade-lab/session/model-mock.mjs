@@ -199,7 +199,7 @@ async function startMockProcess(spawn, port, fetchImpl) {
   });
   const origin = `http://127.0.0.1:${String(port)}`;
   for (let waited = 0; waited < READY_TIMEOUT_MS && !exited; waited += POLL_MS) {
-    if (await healthy(origin, fetchImpl)) return { child, gone }; // NOSONAR typescript:S9382 -- a poll
+    if (await healthy(origin, fetchImpl)) return { child, gone, exited: () => exited }; // NOSONAR typescript:S9382 -- a poll
     await delay(POLL_MS); // NOSONAR typescript:S9382 -- a poll is sequential
   }
   child.kill();
@@ -208,7 +208,7 @@ async function startMockProcess(spawn, port, fetchImpl) {
 
 /**
  * Starts the mock and its front (on `port`, default any free one). Returns
- * `{ baseUrl, origin, port, chatRequests(), readinessRequests(), stop() }`; `baseUrl` ends in `/v1`
+ * `{ baseUrl, origin, port, chatRequests(), readinessRequests(), alive(), stop() }`; `baseUrl` ends in `/v1`
  * and is what a person enters as the gateway's Base URL. `readinessRequests()` counts the model
  * readiness checks Keiko started (the requests that offer the readiness tool).
  */
@@ -238,6 +238,7 @@ export async function startModelMock({
     baseUrl: `${origin}/v1`,
     chatRequests: () => counts.chat,
     readinessRequests: () => counts.readiness,
+    alive: () => !mock.exited(),
     stop: async () => {
       front.closeAllConnections();
       await new Promise((resolveClose) => front.close(() => resolveClose()));

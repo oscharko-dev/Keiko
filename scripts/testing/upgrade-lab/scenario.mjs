@@ -136,6 +136,9 @@ async function verifyNew(context, job) {
   } catch (error) {
     throw targetStartFailure(context, job.label, error);
   }
+  // Without the model mock every model use fails: that would read as a loss, but proves nothing.
+  if (mock.alive?.() === false)
+    throw new BenchError("service-lost", `the model mock stopped during ${job.label}`);
   return { ...run.value, record: startRecord(`${to.label}:${job.label}`, run) };
 }
 
@@ -192,12 +195,13 @@ async function damageCases(context, clean) {
 
 /** Runs every scenario of one start version and returns its section of the result. */
 export async function runStartVersion(context) {
-  const { from, root, ports, negativeControl } = context;
+  const { from, root, negativeControl } = context;
+  const cleanPort = await context.reservePort();
   const sandbox = createSandbox({ root, label: `${from.label}-clean`, proxyUrl: context.proxyUrl });
-  const seeded = await seedOld(context, sandbox, ports.clean, "clean");
+  const seeded = await seedOld(context, sandbox, cleanPort, "clean");
   const snapshotDir = join(root, `${from.label}-snapshot`);
   takeSnapshot(sandbox, snapshotDir);
-  const base = { sandbox, port: ports.clean, fixtures: seeded.fixtures };
+  const base = { sandbox, port: cleanPort, fixtures: seeded.fixtures };
   const clean = await verifyNew(context, { ...base, expected: seeded.expected, label: "clean" });
   const second = await verifyNew(context, {
     ...base,
@@ -218,10 +222,11 @@ export async function runStartVersion(context) {
     label: `${from.label}-unclean`,
     proxyUrl: context.proxyUrl,
   });
-  const killed = await seedOld(context, uncleanBox, ports.unclean, "unclean");
+  const uncleanPort = await context.reservePort();
+  const killed = await seedOld(context, uncleanBox, uncleanPort, "unclean");
   const unclean = await verifyNew(context, {
     sandbox: uncleanBox,
-    port: ports.unclean,
+    port: uncleanPort,
     fixtures: killed.fixtures,
     expected: killed.expected,
     label: "unclean",

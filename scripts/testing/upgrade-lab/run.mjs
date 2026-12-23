@@ -142,10 +142,6 @@ function prepareTarget(target, out) {
   return side;
 }
 
-async function reservePorts() {
-  return { clean: await reserveLoopbackPort(), unclean: await reserveLoopbackPort() };
-}
-
 /** Fills `state` as it goes, so a failure still reports every start version that finished. */
 async function runAll(options, out, services, state) {
   // Reset first, so a failed install leaves no earlier run's sandbox logs behind.
@@ -160,7 +156,8 @@ async function runAll(options, out, services, state) {
       root,
       mock: services.mock,
       proxyUrl: services.proxy.url,
-      ports: await reservePorts(), // NOSONAR typescript:S9382 -- start versions run one after another
+      // Each port is reserved right before its first start, so no other socket takes it meanwhile.
+      reservePort: reserveLoopbackPort,
       negativeControl: options.negativeControl,
       progress: services.progress,
     };
@@ -227,7 +224,7 @@ async function bounded(action, ms) {
   }
 }
 
-/** Kills every server still running, notes how many and which kills failed; returns how many. */
+/** Kills every server still running and notes how many, and how many kills failed; returns how many. */
 function killLeftovers(problems, onKillError) {
   let left;
   let unkilled = 0;
