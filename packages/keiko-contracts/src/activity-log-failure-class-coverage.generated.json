@@ -19686,6 +19686,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "holdEnded",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "pressure",
               "type": "string",
               "dataClass": "closed-enum",
@@ -19710,13 +19716,25 @@
               "required": true
             },
             {
+              "name": "waitedMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
               "name": "waitingCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

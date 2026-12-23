@@ -1677,11 +1677,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.taken-over": "Übernommen",
   "codingWorkbench.runState.recovery-required": "Wiederherstellung erforderlich",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
-    "Wartet auf freien Arbeitsspeicher. Unter macOS startet der Lauf, sobald das System nicht mehr unter Speicherdruck steht, unter Windows, sobald genug Speicher frei ist, höchstens etwa 3 GB. Schließe andere Apps oder brich ab.",
+    "Es ist wenig Arbeitsspeicher frei. Der Lauf startet, sobald genug da ist, spätestens nach einer Minute. Andere Apps zu schließen hilft, oder brich ab.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Wartet, bis die anderen Läufe gestartet sind.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":
-    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Die Messung wird wiederholt.",
+    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Keiko versucht es erneut und startet den Lauf spätestens nach einer Minute.",
   "codingWorkbench.runStatus.elapsed": "Läuft seit {duration}",
   "codingWorkbench.runStatus.duration": "Dauer {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",

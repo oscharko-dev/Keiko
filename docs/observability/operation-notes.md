@@ -1300,7 +1300,9 @@ records the platform policies and qualification cases.
 record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
 asked for it: `normal`, `pressured`, or `unknown` when the level could not be read. An admission at
-`normal` can lie below the byte budget (ADR-0187).
+`normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
+`holdEnded: true` when the run went ahead because it had waited the longest hold of one minute, not
+because memory became available.
 The host records a queued reason when it changes. A queued recovery Retry has its successor
 correlation before it has a durable run row. Admission reuses the same reservation through native
 startup. An ordinary Start already has a durable row while queued. A caller cancellation before

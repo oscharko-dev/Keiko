@@ -1618,11 +1618,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.taken-over": "Taken over",
   "codingWorkbench.runState.recovery-required": "Recovery required",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
-    "Waiting for free memory. On macOS the run starts once the system is no longer under memory pressure, on Windows once enough memory is free, at most about 3 GB. Close other apps, or cancel.",
+    "Little memory is free. The run starts as soon as there is enough, after one minute at the latest. Closing other apps helps, or cancel.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Waiting for other runs to finish starting.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":
-    "Available memory could not be measured. Waiting to retry.",
+    "Available memory could not be measured. Keiko tries again and starts the run after one minute at the latest.",
   "codingWorkbench.runStatus.elapsed": "Elapsed {duration}",
   "codingWorkbench.runStatus.duration": "Took {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",

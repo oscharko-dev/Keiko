@@ -9,6 +9,12 @@ import type { CodingRuntimeStartupObservation } from "./codingRuntimeManager.js"
 import type { HostMemoryPressure } from "./hostMemoryPressure.js";
 
 const POLL_INTERVAL_MS = 1_000;
+/**
+ * No start waits without end for memory (#4936). When nothing else is starting, a run goes ahead
+ * after this long, however little memory is free: the person asked for it, and the operating system
+ * pages. Runs starting at the same moment still follow each other.
+ */
+export const LONGEST_MEMORY_HOLD_MS = 60_000;
 const WAIT_REASONS = ["memory-pressure", "in-flight-starts", "observation-unavailable"] as const;
 type WaitReason = (typeof WAIT_REASONS)[number];
 type PressureReading = HostMemoryPressure | "unknown";
@@ -34,6 +40,8 @@ const STARTUP_MEMORY_ADMISSION_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["normal", "pressured", "unknown"],
     },
+    waitedMs: { type: "integer", dataClass: "duration", required: false },
+    holdEnded: { type: "boolean", dataClass: "closed-enum", required: false },
     startingCount: { type: "integer", dataClass: "count", required: true },
     waitingCount: { type: "integer", dataClass: "count", required: true },
   },
@@ -61,7 +69,7 @@ interface StartupMemoryAdmissionOptions {
   readonly physicalBytes: number;
   readonly availableBytes: () => number;
   /**
-   * The OS's own judgement, where it has one: warn or critical holds every start, and normal lets a
+   * The OS's own judgement, where it has one: warn or critical holds a start, and normal lets a
    * single start go ahead. macOS keeps little memory unused even when it is not short, so there the
    * byte budget alone held a run without end. An unreadable level leaves the decision to the budget.
    */
@@ -73,6 +81,7 @@ interface StartupWaiter {
   readonly runId: string;
   readonly observation: CodingRuntimeStartupObservation | undefined;
   readonly settle: (release?: ReleaseRuntimeStartupMemory) => void;
+  readonly since: number;
   reason?: WaitReason;
 }
 
@@ -82,7 +91,7 @@ export interface StartupMemoryBudget {
 }
 
 const GIB = 1024 ** 3;
-/** The host keeps at most this much free beside starting runs, whatever its size. */
+/** The host keeps at most this much free beside runs that start together, whatever its size. */
 export const HOST_HEADROOM_CAP_BYTES = 2 * GIB;
 /** One native runtime start reserves at most this much while it starts. */
 export const RUN_START_RESERVATION_CAP_BYTES = GIB;
@@ -101,6 +110,22 @@ export function startupMemoryBudget(physicalBytes: number): StartupMemoryBudget 
     RUN_START_RESERVATION_CAP_BYTES,
   );
   return reservationBytes > 0 ? { headroomBytes, reservationBytes } : undefined;
+}
+
+/**
+ * What holds a run while nothing else is starting. It needs its own share only: the headroom keeps
+ * room beside several runs that start together. A single run that had to find 3 GiB free waited
+ * without end on an ordinary Windows computer with a few programs open (#4936).
+ */
+function singleStartWait(
+  availableBytes: number,
+  budget: StartupMemoryBudget,
+  pressure: PressureReading,
+): WaitReason | undefined {
+  if (pressure === "normal") return undefined;
+  if (pressure === "pressured" || availableBytes < budget.reservationBytes)
+    return "memory-pressure";
+  return undefined;
 }
 
 /** One host samples OS-available memory and starts waiting runs in admission order. */
@@ -134,6 +159,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
       const waiter: StartupWaiter = {
         runId,
         observation,
+        since: performance.now(),
         settle: (release): void => {
           signal.removeEventListener("abort", onAbort);
           this.waiters.delete(waiter);
@@ -175,6 +201,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     for (const waiter of this.waiters) {
       const reason = this.waitReason(availableBytes, pressure);
       if (reason === undefined) this.admit(waiter);
+      else if (this.holdEnded(waiter)) this.admit(waiter, true);
       else recordQueued(waiter, reason);
     }
     if (this.waiters.size !== 0) {
@@ -199,17 +226,17 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     const budget = this.budget;
     if (budget === undefined || !Number.isSafeInteger(availableBytes) || availableBytes <= 0)
       return "observation-unavailable";
-    const requiredBytes = budget.headroomBytes + budget.reservationBytes;
-    if (availableBytes < requiredBytes) {
-      if (pressure() !== "normal") return "memory-pressure";
-      return this.starting === 0 ? undefined : "in-flight-starts";
-    }
-    if (availableBytes < requiredBytes + this.starting * budget.reservationBytes)
-      return "in-flight-starts";
+    if (this.starting === 0) return singleStartWait(availableBytes, budget, pressure());
+    const requiredBytes = budget.headroomBytes + (this.starting + 1) * budget.reservationBytes;
+    if (availableBytes < requiredBytes) return "in-flight-starts";
     return pressure() === "pressured" ? "memory-pressure" : undefined;
   }
 
-  private admit(waiter: StartupWaiter): void {
+  private holdEnded({ since }: StartupWaiter): boolean {
+    return this.starting === 0 && performance.now() - since >= LONGEST_MEMORY_HOLD_MS;
+  }
+
+  private admit(waiter: StartupWaiter, holdEnded = false): void {
     this.starting += 1;
     let released = false;
     waiter.settle((): void => {
@@ -218,13 +245,17 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
       this.starting -= 1;
       this.drain();
     });
-    this.record(waiter.runId, "admitted");
+    this.record(waiter.runId, "admitted", undefined, {
+      waitedMs: Math.max(0, Math.round(performance.now() - waiter.since)),
+      holdEnded,
+    });
   }
 
   private record(
     runId: string,
     state: "queued" | "admitted" | "cancelled",
     reason?: WaitReason,
+    admission?: { readonly waitedMs: number; readonly holdEnded: boolean },
   ): void {
     const pressure = state === "cancelled" ? undefined : this.pressureReading;
     this.options.activityLog.write(
@@ -237,6 +268,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
           waitingCount: this.waiters.size,
           ...(reason === undefined ? {} : { reason }),
           ...(pressure === undefined ? {} : { pressure }),
+          ...admission,
         },
       ),
     );

@@ -68,6 +68,10 @@ described in the [release policy](docs/release/release-policy.md).
   again and no longer takes the worktree for damaged. #4931
 - Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a
   run cannot start. #4630
+- Coding Workbench: a run no longer waits for several gigabytes of free memory. It starts when
+  about 1 GB is available, on macOS also whenever the system reports that memory is not short, and
+  after one minute at the latest. Runs started at the same moment may still follow each other.
+  #4936 #4931
 - Windows: runs and edits work on computers where application control blocks Keiko's own helper
   programs, and project checks can run after you allow them. #4931
 - Windows: Keiko opens in the browser, recognizes that it already runs, stops and keeps your models
@@ -78,8 +82,6 @@ described in the [release policy](docs/release/release-policy.md).
   sandbox still applies. #4941
 - macOS: project checks can read the project's Git index and work with an npm installed through
   Homebrew. #4931
-- macOS: a Coding Workbench run no longer waits for free memory while macOS itself reports that
-  memory is not short. #4931
 - macOS: Keiko opens also in managed browsers that refuse local files. #4794 #4959
 - Chat and Coding Workbench: a picture you attach shows its preview above the input. #4931
 - Chat: queued messages keep their order when the computer's clock changes, and before you

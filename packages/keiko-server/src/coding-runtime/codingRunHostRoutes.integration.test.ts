@@ -580,7 +580,8 @@ it.each(["start", "retry"] as const)(
   async (kind) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const registry = createSessionRegistry();
-    const sample = vi.fn(() => 1_000);
+    // Below what this one start itself reserves; more than that admits it at once (#4936).
+    const sample = vi.fn(() => 200);
     const queue = new NativeRuntimeStartupMemoryAdmission({
       physicalBytes: 6_400,
       availableBytes: sample,

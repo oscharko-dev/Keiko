@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "542c8c4a7be98b91774ffae8e64aebe8bde78dd55028544026f3a0afd88caaf2",
+    "catalogDigest": "808c8b8d09c108fc2c0f67244e0306f6e3dd840d7c2b0fcb0a7ed8c85098aef8",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13769,6 +13769,16 @@
             "required": false,
             "values": ["normal", "pressured", "unknown"]
           },
+          "waitedMs": {
+            "type": "integer",
+            "dataClass": "duration",
+            "required": false
+          },
+          "holdEnded": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "startingCount": {
             "type": "integer",
             "dataClass": "count",
@@ -13786,9 +13796,9 @@
         "failureClasses": ["coding-runtime-runner-admission"],
         "proofIds": ["coding-runtime.host-memory-admission.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/nativeRuntimeStartupMemoryAdmission.ts:16",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/nativeRuntimeStartupMemoryAdmission.ts:22",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeStartupMemoryAdmission.ts:231"
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeStartupMemoryAdmission.ts:262"
         ]
       },
       {
@@ -69050,7 +69060,13 @@
           "coding-runtime.host-memory-admission",
           "coding-runtime.runner.admission"
         ],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredEvidenceClasses": [
+          "closed-enum",
+          "completeness-state",
+          "count",
+          "duration",
+          "loss-state"
+        ],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -99001,6 +99017,12 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "holdEnded",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "pressure",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -99025,13 +99047,25 @@
                   "required": true
                 },
                 {
+                  "name": "waitedMs",
+                  "type": "integer",
+                  "dataClass": "duration",
+                  "required": false
+                },
+                {
                   "name": "waitingCount",
                   "type": "integer",
                   "dataClass": "count",
                   "required": true
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "duration",
+                "loss-state"
+              ],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -148906,7 +148940,7 @@
     {
       "op": "coding-runtime.host-memory-admission",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeStartupMemoryAdmission.ts:19",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeStartupMemoryAdmission.ts:25",
       "package": "keiko-server"
     },
     {

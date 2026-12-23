@@ -13239,6 +13239,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["normal", "pressured", "unknown"],
       },
+      waitedMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      holdEnded: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       startingCount: {
         type: "integer",
         dataClass: "count",

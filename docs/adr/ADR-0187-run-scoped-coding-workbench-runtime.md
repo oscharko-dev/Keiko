@@ -112,14 +112,20 @@ The host reports a closed resource failure after the supervisor proves that the 
 has exited. A run whose exit cannot be proved keeps its recovery state. Concurrent runs retain
 their own limits and settlement paths.
 
-On macOS and Windows the local host admits starts from one ordered queue. At admission it checks
-that OS-available memory leaves one quarter of physical memory, at most 2 GiB, for the system and
-other work, plus one sixteenth of the remaining budget, at most 1 GiB, for each in-flight start. A
-start waits while available memory is too low, other starts reserve capacity or the host cannot
-observe available memory. macOS keeps little memory unused even when it is not short, so its own
-pressure level decides there: warn or critical holds every start, and at the normal level a start
-goes ahead below that amount while no other start is in flight. Without a readable level the
-amounts above decide alone.
+On macOS and Windows the local host admits starts from one ordered queue. While no other start is
+in flight, a run needs only its own share of OS-available memory: one sixteenth of the budget that
+remains after one quarter of physical memory, at most 2 GiB, is set aside, and at most 1 GiB. While
+other starts are in flight, the set-aside quarter and one such share for each of them must be
+available too. A start waits while that memory is missing or the host cannot observe it. macOS
+keeps little memory unused even when it is not short, so its own pressure level decides there: warn
+or critical holds a start, and at the normal level a start goes ahead whatever the amount while no
+other start is in flight. Without a readable level the amounts above decide alone.
+
+No start waits without end. The person asked for the run and the operating system pages, so once a
+start has waited one minute and no other start is in flight, it goes ahead whatever the reading
+says. An earlier version held a single start until about 3 GiB were available, which an ordinary
+Windows computer with a few programs open may never reach (#4936).
+
 The requesting Workbench shows the current reason on Start and Retry until the queue admits or
 cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
 The reservation ends when startup settles, and later samples
