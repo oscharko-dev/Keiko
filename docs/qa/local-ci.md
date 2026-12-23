@@ -42,9 +42,9 @@ the triggered workflows is accounted for. With `--job`, the jobs left out are on
 
 ## The quick check
 
-`npm run check:before-push` runs the repository checks of the same workflows without containers or lint,
-their secret scan, and the tests that only read the repository, in this checkout. On a 16-core Mac a run took 11.5 minutes and its
-first stage was done after 7. Those are the test files in
+`npm run check:before-push` runs in this checkout the repository checks of the same workflows that need
+no container, except lint, then their secret scan and the tests that only read the repository. On a
+16-core Mac a run takes a quarter of an hour or more. Those are the test files in
 `scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that
 themselves import no socket module and start no program but Git (a helper they import may), so a new guard
 is included by itself, and every test file whose head says `// quick-check: guard`, which a guard does that
@@ -53,11 +53,13 @@ the editor release evidence can only be judged on a fresh build. It finds stale 
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
 is a check: `npm run check:…`, `verify:…`, `typecheck`, `format:check` or `node scripts/check-…`. Commands of
-macOS and Windows jobs and of repository actions are not read. Coverage, package surface, checks that
-measure time and checks that need a token stay out; `-- --list` names each. The secret scan is the job
+macOS and Windows jobs and of repository actions are not read. Coverage, package surface, the latency
+and scale checks and checks that need a token stay out; `-- --list` names each. The context quality check
+holds time limits of its own, so it runs with nothing beside it. The secret scan is the job
 `secret-scan` of `ci.yml`: the same Gitleaks release, `.gitleaks.toml` and both scans, over the branch's
-commits and over the one commit a squash merge would add. Its archive is downloaded once, checked against
-the pinned SHA-256 and kept in `~/.cache/keiko/gitleaks`; a scan that cannot run is red. Commit first: it refuses uncommitted
+commits and over the one commit a squash merge would add, in a fresh checkout with none of your Git
+settings. Its archive is downloaded once, checked against the pinned SHA-256 and kept in
+`~/.cache/keiko/gitleaks`; a scan that cannot run, or that reports an error, is red. Commit first: it refuses uncommitted
 work, because that is not what you push. It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked. The result covers your branch as it is, so fetch and merge `dev`
@@ -210,8 +212,9 @@ published as a ref of its own (`refs/mac-proofs/<tree>/<check>`). The clone is r
 named with `--base`; that compares it with a run GitHub has already judged. Such a run takes the
 register from the checkout, so a new check can be tried before `dev` has it.
 
-Nothing repeats a proven leg on GitHub: the green run and the red control below are what the proof
-rests on. When a later run on GitHub contradicts a proof, set `KEIKO_MAC_PROOF` to `off`.
+No run is added on GitHub to compare: the green run and the red control below are what the proof
+rests on. The nightly full run of `ci.yml` uses no proof, so it runs the leg on a hosted Mac for the
+`dev` of that night. When it contradicts a proof, set `KEIKO_MAC_PROOF` to `off`.
 
 A check is calibrated only when it can also go red. `--red-control`, only with `--no-sign`, applies the
 check's registered damage (`docs/qa/mac-proof-controls/<check>.patch`) in the guest, right before the step
@@ -229,9 +232,11 @@ The job `mac-proof` of `ci.yml` asks which checks are proven:
   script of its tree. The verifier runs on the Node.js of the runner image.
 - A job that did not succeed covers nothing.
 - It runs for pull requests into `dev` from branches of this repository, never for a fork or for a
-  `release/`, `hotfix/` or `dependabot/` branch, and for the push run of `dev`. There it answers only
-  for one commit on the previous `dev`, under the same rules, so a merge whose tree was proven needs no
-  Mac there either. The tag and publish workflows run their own jobs
+  `release/`, `hotfix/` or `dependabot/` branch. It also runs for the push run of `dev`, unless that
+  run reuses the pull request's result anyway. There it answers only for one commit on the previous
+  `dev`, so a merge whose tree was proven needs no Mac there either. A push does not say which branch
+  was merged: there the rules on the tree, the version and the changed files decide. The tag and
+  publish workflows run their own jobs
   and never read a proof, but they rely on the `dev` run of the tagged commit, which may reuse the
   pull request's evidence. A pull request that changes the version
   in `package.json` is a release and uses no proof, whatever its branch is called. A pull request
@@ -252,5 +257,5 @@ What stays open:
 - The workflow is the pull request's own, as for every check of `ci.yml`: a change that removes a job
   or forges its answer is not stopped by the proof, only by the review of `ci.yml`.
 - The guest runs macOS 27, GitHub's runner macOS 26. Each proof states the guest's versions.
-- The `dev` run after the merge reuses the pull request's result for the identical tree (ADR-0178),
-  and with it a proof.
+- The `dev` run after the merge reuses the pull request's result for the identical tree (ADR-0178)
+  where that run is green as a whole, and with it a proof.

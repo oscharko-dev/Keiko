@@ -23,6 +23,7 @@ import {
   main,
   plan,
   PREPARATION,
+  runsAlone,
   serviceCommands,
   workflowCommands,
 } from "../check-before-push.mjs";
@@ -163,6 +164,29 @@ describe("the commands read from the workflows", () => {
       partly: true,
     });
     expect(PREPARATION.indexOf("npm run build:ui")).toBeGreaterThan(0);
+  });
+
+  it("runs the quality checks, and leaves out only those that measure time", () => {
+    const { run, leftOut } = plan(workflowCommands(FILES), "x64");
+    for (const name of [
+      "retrieval-quality",
+      "grounded-retrieval-quality",
+      "grounded-faithfulness",
+      "grounded-entailment",
+      "context-quality",
+      "knowledge-m2-closeout",
+    ]) {
+      expect(run).toContain(`npm run check:${name}`);
+    }
+    const timed = leftOut.filter(({ reason }) => reason === "it measures time on this machine");
+    expect(timed.map(({ command }) => command).sort()).toEqual([
+      "npm run check:grounded-retrieval-latency",
+      "npm run check:retrieval-latency",
+      "npm run check:retrieval-scale",
+    ]);
+    // Its own limits are milliseconds: nothing may run beside it.
+    expect(runsAlone("npm run check:context-quality", REPOSITORY)).toBe(true);
+    expect(runsAlone("npm run check:adr-index", REPOSITORY)).toBe(false);
   });
 
   it("finds every check that builds the packages again, however deep the build is hidden", () => {
@@ -521,6 +545,21 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const stage = printed.indexOf("Stage 1 of 2 finished");
     expect(printed.indexOf("✔ npm run check:workspace-supply-chain")).toBeGreaterThan(stage);
     expect(printed.split("✔ npm run check:workspace-supply-chain")).toHaveLength(2);
+  }, 60_000);
+
+  it("runs the Activity Log check before the first stage ends", async () => {
+    checkout({ "check:activity-log": 'node -e "" # build:packages', "format:check": 'node -e ""' });
+    writeFileSync(
+      join(root, ".github", "workflows", "ci.yml"),
+      workflow("npm run check:activity-log\nnpm run format:check"),
+    );
+    git("add", ".");
+    commitSigned();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(0);
+    const stage = printed.indexOf("Stage 1 of 2 finished");
+    expect(stage).toBeGreaterThan(printed.indexOf("✔ npm run check:activity-log"));
+    expect(printed.indexOf("✔ npm run check:activity-log")).toBeGreaterThan(0);
   }, 60_000);
 
   it("is red when the secret scan is red, and says when ci.yml has none", async () => {

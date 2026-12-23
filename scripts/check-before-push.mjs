@@ -132,6 +132,14 @@ export function serviceCommands(files) {
   return workflowCommands(files).filter((command) => !offline.has(command));
 }
 
+// Its time limits are a few milliseconds, so it runs with nothing beside it.
+const TIMED = /check:context-quality/u;
+
+/** Whether `command` needs the checkout or the machine to itself. */
+export function runsAlone(command, cwd) {
+  return TIMED.test(command) || rebuildsPackages(command, cwd);
+}
+
 function reasonToLeaveOut(command) {
   if (!CHECKS.some((check) => check.test(command))) return "a build, test, lint or setup step";
   return LEFT_OUT.find((entry) => entry.command.test(command))?.reason;
@@ -389,7 +397,7 @@ async function judge(planned, { base, evidence, git, cwd }) {
   const environment = { QUALITY_BASE_SHA: base, KEIKO_EVIDENCE_DIR: evidence };
   const context = { cwd, environment };
   // A command that builds the packages again would break the ones reading them, so it runs alone.
-  const alone = planned.run.filter((command) => rebuildsPackages(command, cwd));
+  const alone = planned.run.filter((command) => runsAlone(command, cwd));
   const later = alone.filter((command) => SECOND_STAGE.test(command));
   const early = alone.filter((command) => !later.includes(command));
   // First: it takes seconds, and needs no build.

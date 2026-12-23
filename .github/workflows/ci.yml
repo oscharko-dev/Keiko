@@ -1687,13 +1687,16 @@ jobs:
           retention-days: 7
 
   # Checks our own Mac has proven for exactly this tree (docs/qa/local-ci.md). Verifier and register
-  # are dev's. Off unless the repository variable says otherwise; only into dev, never for a fork, a
-  # release, a hotfix or a dependency update. Without an answer every job runs here as before.
+  # are dev's. Off unless the repository variable says otherwise. Without an answer every job runs
+  # here as before.
   mac-proof:
     name: Mac proof
-    # Pull requests into dev from branches of this repository, and the push run of dev that a merge
-    # starts, which repeats the matrix when the pull request left no complete green run to reuse.
-    if: ${{ vars.KEIKO_MAC_PROOF == 'on' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'hotfix/') && !startsWith(github.head_ref, 'dependabot/'))) }}
+    needs: verified-tree
+    # Pull requests into dev from branches of this repository, never for a fork or a release, hotfix
+    # or dependency branch; and the push run of dev that a merge starts, which repeats the matrix when
+    # the pull request left no complete green run to reuse. A push knows only its commit: there the
+    # verifier's rules for tree, version and changed files decide.
+    if: ${{ needs.verified-tree.outputs.tree-verified != 'true' && vars.KEIKO_MAC_PROOF == 'on' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'hotfix/') && !startsWith(github.head_ref, 'dependabot/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

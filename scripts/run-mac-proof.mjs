@@ -60,7 +60,7 @@ export function running(folder = CLONE) {
   }
 }
 
-// Proofs are never used for these (ci.yml, job `mac-proof`), so no VM is booted for them.
+// A pull request run uses no proof for these (ci.yml, job `mac-proof`), so no VM is booted for them.
 const HOSTED_ONLY = ["release/", "hotfix/", "dependabot/"];
 
 // Spelled out in full: a tag may carry the name `dev` or `origin/dev`.
