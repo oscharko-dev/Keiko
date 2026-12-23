@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { clearTimeout, setTimeout } from "node:timers";
 import { describe, expect, it } from "vitest";
 import {
   describeAnswer,
@@ -57,6 +58,27 @@ describe("what Windows answers a program", () => {
     const { starts, moves } = await movedByStarts(process.execPath, 1);
     expect(starts).toBeGreaterThan(0);
     expect(moves).toEqual([]);
+  });
+
+  it("names what moved during a start and after it", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "keiko-watched-program-"));
+    const program = join(folder, "program.exe");
+    writeFileSync(program, "");
+    let late;
+    const start = async () => {
+      writeFileSync(program, "longer");
+      late = setTimeout(() => writeFileSync(program, "longer still"), 10);
+      return { way: "thrown" };
+    };
+    try {
+      const { moves } = await movedByStarts(program, 300, start);
+      expect(moves[0]).toMatchObject({ start: 1, way: "thrown" });
+      expect(moves[0].moved).toContain("size");
+      expect(moves[1]).toMatchObject({ start: 1, way: "between-starts" });
+    } finally {
+      clearTimeout(late);
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it.each(["link-then-replace", "vacate-then-claim"])(

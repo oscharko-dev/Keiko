@@ -169,19 +169,23 @@ const FILE_FACTS = ["ino", "nlink", "size", "mtimeNs", "ctimeNs", "birthtimeNs"]
  * Whether Windows itself changes a program's file when it checks a start: each start of a fresh copy
  * that moved a fact, with the second it came in. The names say what moved, never a value.
  */
-export async function movedByStarts(executable, durationMs = WATCH_MS) {
+export async function movedByStarts(executable, durationMs = WATCH_MS, start = startAnswer) {
   const began = performance.now();
   const moves = [];
   let starts = 0;
-  while (starts === 0 || performance.now() - began < durationMs) {
-    const before = lstatSync(executable, { bigint: true });
-    const { way } = await startAnswer(executable);
-    const after = lstatSync(executable, { bigint: true });
-    starts += 1;
-    const moved = FILE_FACTS.filter((name) => before[name] !== after[name]);
+  let last = lstatSync(executable, { bigint: true });
+  const look = (way) => {
+    const now = lstatSync(executable, { bigint: true });
+    const moved = FILE_FACTS.filter((name) => last[name] !== now[name]);
     const second = Math.round((performance.now() - began) / 1_000);
     if (moved.length > 0) moves.push({ start: starts, second, way, moved });
+    last = now;
+  };
+  while (starts === 0 || performance.now() - began < durationMs) {
+    starts += 1;
+    look((await start(executable)).way);
     await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, durationMs)));
+    look("between-starts");
   }
   return { starts, moves };
 }

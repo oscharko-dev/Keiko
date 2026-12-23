@@ -1,5 +1,6 @@
 // The person's own folder beside a task that works in a worktree. They have an unsaved change in the
 // very file the task edits, so a task that lands in their folder cannot stay unseen.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -22,16 +23,29 @@ function digests(root) {
   );
 }
 
-/** Makes the person's change; the answer compares the folder with this moment, byte for byte. */
+const git = (root, ...args) =>
+  execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
+
+/** The files byte for byte, and what Git holds of the folder: its branch, commit and staged change. */
+function state(root) {
+  const facts = digests(root);
+  facts.set("(branch)", git(root, "symbolic-ref", "HEAD"));
+  facts.set("(commit)", git(root, "rev-parse", "HEAD"));
+  facts.set("(staged)", git(root, "diff", "--cached"));
+  return facts;
+}
+
+/** Makes the person's change; the answer compares the folder with this moment. */
 export function ownWork(root, file) {
   appendFileSync(join(root, file), OWN_LINE);
-  const before = digests(root);
+  const before = state(root);
   return () => {
-    const now = digests(root);
+    const now = state(root);
     const names = new Set([...before.keys(), ...now.keys()]);
     return {
       changed: [...names].filter((name) => before.get(name) !== now.get(name)).sort(),
-      ownChangeKept: now.has(file) && readFileSync(join(root, file), "utf8").endsWith(OWN_LINE),
+      ownChangeKept:
+        now.has(file) && readFileSync(join(root, file), "utf8").includes(OWN_LINE.trim()),
     };
   };
 }

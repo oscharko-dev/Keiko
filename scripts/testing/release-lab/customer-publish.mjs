@@ -165,14 +165,13 @@ function watchOwnFolder(repository) {
     afterwards: async (window, picture) => {
       await sleep(SETTLED_MS);
       facts = compare();
-      const report = { ownFolder: facts };
-      if (facts.changed.length > 0) {
-        report.undo = await undoLastTurn(window);
-        await sleep(SETTLED_MS);
-        report.afterUndo = compare();
-        await picture("after-undo.png");
-      }
-      process.stdout.write(`${JSON.stringify(report)}\n`);
+      // Told before anything else, so an undo that breaks cannot hide it.
+      process.stdout.write(`${JSON.stringify({ ownFolder: facts })}\n`);
+      if (facts.changed.length === 0) return;
+      const undo = await undoLastTurn(window);
+      await sleep(SETTLED_MS);
+      process.stdout.write(`${JSON.stringify({ undo, afterUndo: compare() })}\n`);
+      await picture("after-undo.png").catch(() => undefined);
     },
     // A task that broke has no window left to undo anything in.
     facts: () => {
@@ -203,8 +202,8 @@ async function runTask(context, session, way, repository) {
     if ((await neighbour?.end()) === 0) throw new Error("no other program worked beside the files");
     return { ...ended, plan, own: watched?.facts() };
   } finally {
-    watched?.facts();
     await reportTask(plan, neighbour);
+    watched?.facts();
   }
 }
 

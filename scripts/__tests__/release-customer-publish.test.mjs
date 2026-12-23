@@ -78,11 +78,13 @@ describe("repeating the task", () => {
 describe("the person's own folder", () => {
   it("names every file a task changed there and whether the person's change survived", () => {
     mkdirSync(join(folder, "src"));
-    mkdirSync(join(folder, ".git"));
     const file = join(folder, "src", "sum.js");
     writeFileSync(file, "a - b;\n");
+    const inFolder = (...args) => execFileSync("git", args, { cwd: folder, stdio: "pipe" });
+    inFolder("init", "-q");
+    inFolder("add", ".");
+    inFolder("-c", "user.name=Lab", "-c", "user.email=lab@example.invalid", "commit", "-qm", "one");
     const compare = ownWork(folder, "src/sum.js");
-    writeFileSync(join(folder, ".git", "index"), "not the person's");
     writeFileSync(join(folder, "file.keiko-lab-neighbour"), "");
     expect(compare()).toEqual({ changed: [], ownChangeKept: true });
     const own = readFileSync(file, "utf8");
@@ -94,6 +96,9 @@ describe("the person's own folder", () => {
     writeFileSync(file, own);
     rmSync(join(folder, "new.js"));
     expect(compare().changed).toEqual([]);
+    inFolder("add", "src/sum.js");
+    inFolder("checkout", "-qb", "other");
+    expect(compare().changed).toEqual(["(branch)", "(staged)"]);
   });
 });
 
