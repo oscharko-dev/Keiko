@@ -19,6 +19,7 @@ import {
   causeProblems,
   createDocumentTracker,
   INTERRUPTED_CODE,
+  closedCauses,
   isClosedCause,
   judge,
   mergeResumed,
@@ -447,5 +448,7 @@ describe("document corpus lab: the closed cause list follows the product", () =>
       ...INDEXING_EMBEDDING_STOPPED_ERROR_CODES,
     ];
     expect(codes.filter((code) => !isClosedCause(code))).toEqual([]);
+    // Both directions: a code the product drops must leave the lab's list too.
+    expect(closedCauses()).toEqual([...new Set(codes)].sort());
   });
 });

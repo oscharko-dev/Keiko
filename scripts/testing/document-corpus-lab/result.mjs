@@ -107,6 +107,14 @@ export function buildResult({ corpus, run, setup, benchFailure = null, runId }) 
   return { ...result, exitCode: exitCodeFor(result) };
 }
 
+// The all-documents job, if it ended before the failure: its status and problems, which may hold the
+// product's own finding.
+function partialAllDocuments(partial) {
+  const all = partial?.allDocuments;
+  if (all === undefined) return null;
+  return { status: all.status, problems: all.problems };
+}
+
 function partialRows(partial) {
   if (partial === undefined) return [];
   return partial.available
@@ -126,6 +134,7 @@ export function failedResult({ corpus, setup, reason, runId, partial }) {
     setup,
     benchFailure: { reason },
     partialDocuments: partialRows(partial),
+    partialAllDocuments: partialAllDocuments(partial),
     exitCode: EXIT_BENCH_FAILURE,
   };
 }
@@ -171,18 +180,29 @@ function wholeCorpusLines({ allDocuments, cancelResume }) {
   const at = cancelResume.cancelledAt;
   const where =
     at === undefined ? "not reached" : `${String(at.settled)} of ${String(at.corpus)} documents`;
+  const problems = cancelResume.problems ?? [];
+  const named = problems.length > 0 ? ` (${problems.join(", ")})` : "";
   return [
     `- All documents in one job: ${allDocuments.status}; differs from single jobs: ${(allDocuments.differsFromSingle ?? []).join(", ") || "none"}`,
-    `- Cancelled in the middle and resumed: ${cancelResume.status}; cancelled after ${where}; same state as uninterrupted: ${String(resumedSame)}`,
+    `- Cancelled in the middle and resumed: ${cancelResume.status}${named}; settled when the cancelled run ended: ${where}; same state as uninterrupted: ${String(resumedSame)}`,
   ];
 }
 
 function failedMarkdown(result) {
   const head = `# Document corpus lab\n\nBench failure: ${result.benchFailure.reason}\n\nExit code: ${String(result.exitCode)}\n`;
   const rows = result.partialDocuments ?? [];
-  if (rows.length === 0) return head;
+  const all = result.partialAllDocuments ?? null;
+  const allLine =
+    all === null
+      ? []
+      : [
+          `All documents in one job (not counted): ${all.status}; problems: ${all.problems.join(", ") || "none"}`,
+          "",
+        ];
+  if (rows.length === 0 && all === null) return head;
   return [
     head,
+    ...allLine,
     "## Documents observed before the failure (not counted)",
     "",
     "| Id | Properties | Expected | Observed | Problems | Verdict |",

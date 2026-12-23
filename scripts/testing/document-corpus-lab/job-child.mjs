@@ -201,15 +201,23 @@ export async function runOnce(product, store, options) {
   });
   let terminal;
   let escaped = null;
-  try {
-    for await (const event of product.lk.runIndexingJob(jobOptions)) {
-      heartbeat();
-      tracker.observe(event);
-      if (event.kind.startsWith("job-") && event.kind !== "job-started") terminal = event.result;
-      if (cancelAfter !== undefined && tracker.settledCount() >= cancelAfter) controller.abort();
+  // Only the product's own iterator is guarded: a throw from it is the job's `escaped` finding, while
+  // a fault in the lab's own tracking ends the child as a lab failure instead of blaming the product.
+  const iterator = product.lk.runIndexingJob(jobOptions)[Symbol.asyncIterator]();
+  for (;;) {
+    let step;
+    try {
+      step = await iterator.next(); // NOSONAR typescript:S9382 -- the product yields one event at a time.
+    } catch (error) {
+      escaped = errorName(error);
+      break;
     }
-  } catch (error) {
-    escaped = errorName(error);
+    if (step.done === true) break;
+    const event = step.value;
+    heartbeat();
+    tracker.observe(event);
+    if (event.kind.startsWith("job-") && event.kind !== "job-started") terminal = event.result;
+    if (cancelAfter !== undefined && tracker.settledCount() >= cancelAfter) controller.abort();
   }
   const notRunning = afterJob(
     errors,

@@ -113,6 +113,14 @@ function jobProblems(result) {
   return problems;
 }
 
+// Causes the discovery walk itself can report (walk.ts); the product leaves those failures out of
+// its majority count, so an expectation of one cannot fix the job's status.
+const WALK_CAUSES = new Set(
+  ["CANCELLED", "INVALID_SCOPE", "LIMIT_REACHED", "PATH_ESCAPE", "READ_FAILED", "STAT_FAILED"].map(
+    (code) => `DISCOVERY_FAILED:${code}`,
+  ),
+);
+
 /**
  * The status a job over these entries must end with, from their fixed expectations and the
  * product's own rule (orchestrator `resolveJobStatus`): every document failing ends `failed`; so
@@ -122,6 +130,8 @@ function jobProblems(result) {
  */
 export function expectedJobStatus(entries) {
   const outcomes = entries.map((entry) => entry.expected);
+  // A cause the discovery walk can also report may be counted apart by the product: leave it open.
+  if (outcomes.some((e) => e.outcome === "failed" && WALK_CAUSES.has(e.cause))) return undefined;
   const count = (test) => outcomes.filter(test).length;
   const healthy = count((e) => e.outcome === "indexed" || e.outcome === "skipped-unsupported");
   const failed = count((e) => e.outcome === "failed");
@@ -268,6 +278,23 @@ function sameCounts(left, right) {
   return ["documentCount", "chunkCount", "vectorCount"].every((key) => left[key] === right[key]);
 }
 
+/**
+ * A cancelled run that ended failed (a fatal failure, with or before the cancel) or that ignored a
+ * cancel the lab sent is the product's finding. A cancel never sent to a run that ended well, or one
+ * that landed before or after every document, means the lab could not test (null here).
+ */
+function cancelFinding(job, available) {
+  const { cancelled } = job.result;
+  const ignored = cancelled.job.status !== "cancelled" && cancelled.abortSent === true;
+  if (cancelled.job.status !== "failed" && !ignored) return null;
+  return {
+    status: "not-judged",
+    problems: unhonouredCancelProblems(job.result),
+    cancelledAt: { settled: settledAtCancel(cancelled.job), corpus: available.length },
+    job,
+  };
+}
+
 async function runCancelResume(ctx, available, uninterrupted) {
   const cancelAfter = Math.max(1, Math.floor(available.length / 2));
   const documents = available.map((entry) => ({ entry }));
@@ -276,11 +303,8 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const early = cancelResumeFindings(job.result);
   if (early.length > 0) return { status: "not-judged", problems: early, job };
   const { cancelled, resumed, counts } = job.result;
-  // A cancel the lab sent that the job did not end on is the product's finding; a cancel the lab
-  // never sent, or one that landed before or after every document, means the lab could not test.
-  if (cancelled.job.status !== "cancelled" && cancelled.abortSent === true) {
-    return { status: "not-judged", problems: unhonouredCancelProblems(job.result), job };
-  }
+  const productFinding = cancelFinding(job, available);
+  if (productFinding !== null) return productFinding;
   if (!cancelledMidway(cancelled, available.length)) {
     throw new BenchFailure("the cancelled job did not stop in the middle of the corpus");
   }
@@ -353,12 +377,15 @@ export async function runCorpus(corpus, options) {
   try {
     const records = await runSingles(ctx, available);
     const allDocuments = await runAllDocuments(ctx, available, records);
+    ctx.allDocuments = allDocuments;
     const cancelResume = await runCancelResume(ctx, available, allDocuments);
     const negativeControl = await runNegativeControl(ctx, available);
     return { available, unavailable, records, allDocuments, cancelResume, negativeControl, ctx };
   } catch (error) {
-    // The single-job rows gathered so far stay in the failed result.
-    if (error instanceof BenchFailure) error.partial = { available, records: ctx.records };
+    // The single-job rows and the all-documents job gathered so far stay in the failed result.
+    if (error instanceof BenchFailure) {
+      error.partial = { available, records: ctx.records, allDocuments: ctx.allDocuments };
+    }
     throw error;
   }
 }

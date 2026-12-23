@@ -9,7 +9,7 @@
 // stored are unique. No public reader exposes the stored paths, so they are not compared pairwise.
 //
 // Red proof: against a build of the parent of 6f46e0c9d (before #4834) this property fails with a
-// replayable seed; the pull request records it.
+// replayable seed; docs/qa/document-corpus-lab.md records it.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

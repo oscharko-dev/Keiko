@@ -22,12 +22,14 @@ import {
   labEmbeddingAdapter,
   labStoreOptions,
   refuseNetwork,
+  runOnce,
   throttledHeartbeat,
 } from "../testing/document-corpus-lab/job-child.mjs";
 import {
   childEnvironment,
   classifyExit,
   spawnJob,
+  storeSignature,
 } from "../testing/document-corpus-lab/job-runner.mjs";
 import {
   NEGATIVE_CONTROL_CAUSE,
@@ -412,6 +414,26 @@ describe("document corpus lab: run edge cases", () => {
     expect(failedRun.cancelResume.problems).toEqual([
       "cancelled-run-failed:INDEXING_INTERNAL_ERROR",
     ]);
+    // A fatal failure before half the documents settled: the lab never sent the cancel, yet the
+    // failure is still the product's finding, not a lab failure.
+    const fatalEarly = () => {
+      const job = fatal();
+      job.result.cancelled.abortSent = false;
+      return job;
+    };
+    const earlyRun = await runCorpus(
+      { documents: [pdf, docx] },
+      {
+        cacheDir,
+        runDir: join(cacheDir, "run5"),
+        log: () => undefined,
+        spawn: stubSpawn({ single, all: single, "cancel-resume": fatalEarly }),
+      },
+    );
+    expect(earlyRun.cancelResume.problems).toEqual([
+      "cancelled-run-failed:INDEXING_INTERNAL_ERROR",
+    ]);
+    expect(earlyRun.cancelResume.cancelledAt).toEqual({ settled: 2, corpus: 2 });
   });
 
   it("turns a damaged entry reported as indexed into an untrustworthy run", async () => {
@@ -501,6 +523,25 @@ describe("document corpus lab: progress, exits and environment", () => {
     };
     return child;
   }
+
+  it("counts a growing store as progress and stops a job whose store stays still", async () => {
+    const timers = manualTimers();
+    const silent = fakeChild();
+    const storeDir = join(dir, "store-grows");
+    mkdirSync(storeDir, { recursive: true });
+    const pending = spawnJob(
+      { mode: "single", docsDir: dir, storeDir },
+      { jobDir: join(dir, "j-grows"), forkImpl: () => silent, timers, noProgressMs: 1000 },
+    );
+    writeFileSync(join(storeDir, "knowledge.sqlite-wal"), "window 1");
+    timers.advance(1000);
+    expect(silent.killed).toBe(false);
+    timers.advance(1000);
+    expect(silent.killed).toBe(true);
+    silent.emit("close", null);
+    expect((await pending).status).toBe("hang");
+    expect(storeSignature(join(dir, "absent-store"))).toBeNull();
+  });
 
   it("keeps a job that reports progress alive past the no-progress limit and stops a silent one", async () => {
     const spec = { mode: "single", docsDir: dir, storeDir: dir };
@@ -702,6 +743,8 @@ describe("document corpus lab: after-job failures, attribution and partial resul
     });
     expect(result.exitCode).toBe(2);
     expect(result.partialDocuments.map((row) => row.id)).toEqual(["pdf-a", "doc-a"]);
+    expect(result.partialAllDocuments).toMatchObject({ problems: [] });
+    expect(toMarkdown(result)).toContain("All documents in one job (not counted)");
     expect(toMarkdown(result)).toContain("observed before the failure");
     expect(toMarkdown(failedResult({ setup: {}, reason: "r" }))).not.toContain("observed before");
   });
@@ -749,6 +792,10 @@ describe("document corpus lab: the job's own end is judged", () => {
     expect(expectedJobStatus([indexed, embed, embed])).toBe("failed");
     expect(expectedJobStatus([indexed, embed, open])).toBeUndefined();
     expect(expectedJobStatus([])).toBeUndefined();
+    // A cause the discovery walk can also report may be counted apart: the status stays open.
+    expect(
+      expectedJobStatus([indexed, expected("failed", "DISCOVERY_FAILED:READ_FAILED")]),
+    ).toBeUndefined();
   });
 
   it("flags a failed job behind an indexed document and a badly named job cause", () => {
@@ -850,5 +897,41 @@ describe("document corpus lab: the job's own setup", () => {
     expect(run.status).toBe(LAB_IO_EXIT);
     const exit = { hung: false, peakRssBytes: 1, memoryMarker: false, memoryLimitBytes: 10 };
     expect(classifyExit({ ...exit, code: LAB_IO_EXIT, result: undefined })).toBe("bench-error");
+  });
+});
+
+describe("document corpus lab: who a throw belongs to", () => {
+  // A product whose job yields the given events, then throws or ends.
+  function fakeProduct(events, failure) {
+    return {
+      lk: {
+        nullOcrAdapter: { ocrPage: () => undefined },
+        createDefaultParserRegistry: () => ({}),
+        createProgressivePdfExtractor: () => ({}),
+        findResumableJob: () => undefined,
+        async *runIndexingJob() {
+          yield* events;
+          if (failure !== undefined) throw failure;
+        },
+      },
+      testing: { scriptedAdapter: () => ({ request: async () => ({ ok: true, value: {} }) }) },
+      contracts: { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY: {} },
+      workspace: { nodeWorkspaceFs: {} },
+    };
+  }
+  const options = {
+    heartbeat: () => undefined,
+    extractionCapabilities: { ocr: "unavailable" },
+    errors: [],
+  };
+
+  it("records a throw from the product's iterator as the job's escaped finding", async () => {
+    const run = await runOnce(fakeProduct([], new RangeError("x")), {}, options);
+    expect(run.escaped).toBe("RangeError");
+    expect(run.job.status).toBe("no-terminal-event");
+  });
+
+  it("lets a fault in the lab's own tracking end the child instead of blaming the product", async () => {
+    await expect(runOnce(fakeProduct([null]), {}, options)).rejects.toThrow(TypeError);
   });
 });

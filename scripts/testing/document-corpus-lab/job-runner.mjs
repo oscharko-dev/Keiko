@@ -7,7 +7,7 @@
 // healthy large document may keep delivering for longer than the product's per-step bound.
 import { clearTimeout, setTimeout } from "node:timers";
 import { fork } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -89,14 +89,48 @@ export function childEnvironment(peakPath, memoryLimitBytes, source = process.en
 
 const SYSTEM_TIMERS = { setTimeout, clearTimeout };
 
-// Every message from the job restarts the no-progress timer: only silence ends a job as a hang.
-function watchProgress(child, noProgressMs, onHang, timers) {
+/**
+ * Sizes and change times of the job's store files: it grows while a large PDF is extracted and
+ * stored window by window, a stretch in which the product sends no event and no activity line.
+ * Null when the folder cannot be read.
+ */
+export function storeSignature(storeDir) {
+  try {
+    return readdirSync(storeDir)
+      .map((name) => {
+        const stats = statSync(join(storeDir, name));
+        return `${name}:${String(stats.size)}:${String(stats.mtimeMs)}`;
+      })
+      .sort()
+      .join("|");
+  } catch {
+    return null;
+  }
+}
+
+// Every message from the job restarts the no-progress timer. When it runs out, a store that changed
+// since the last restart counts as progress too: only a job with no message and no store change for
+// the whole limit ends as a hang.
+function watchProgress(child, noProgressMs, onHang, { timers, probe }) {
   let timer;
+  let seen = probe();
   const reset = () => {
     timers.clearTimeout(timer);
-    timer = timers.setTimeout(onHang, noProgressMs);
+    timer = timers.setTimeout(expire, noProgressMs);
   };
-  child.on("message", reset);
+  function expire() {
+    const now = probe();
+    if (now !== null && now !== seen) {
+      seen = now;
+      reset();
+      return;
+    }
+    onHang();
+  }
+  child.on("message", () => {
+    seen = probe();
+    reset();
+  });
   reset();
   return () => timers.clearTimeout(timer);
 }
@@ -137,13 +171,20 @@ export function spawnJob(spec, options = {}) {
   });
   return awaitEnd(
     child,
-    { resultPath, peakPath, memoryLimitBytes, noProgressMs, timers },
+    {
+      resultPath,
+      peakPath,
+      memoryLimitBytes,
+      noProgressMs,
+      timers,
+      probe: () => (spec.storeDir === undefined ? null : storeSignature(spec.storeDir)),
+    },
     () => now() - started,
   );
 }
 
 function awaitEnd(child, limits, elapsed) {
-  const { resultPath, peakPath, memoryLimitBytes, noProgressMs, timers } = limits;
+  const { resultPath, peakPath, memoryLimitBytes, noProgressMs, timers, probe } = limits;
   return new Promise((resolvePromise) => {
     let hung = false;
     let settled = false;
@@ -155,7 +196,7 @@ function awaitEnd(child, limits, elapsed) {
         hung = true;
         child.kill("SIGKILL");
       },
-      timers,
+      { timers, probe },
     );
     const finish = (code) => {
       if (settled) return;

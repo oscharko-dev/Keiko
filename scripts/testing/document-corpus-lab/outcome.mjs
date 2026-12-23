@@ -49,6 +49,11 @@ const CLOSED_CODES = new Set([
   ...DISCOVERY_CODES.map((code) => `DISCOVERY_FAILED:${code}`),
 ]);
 
+/** Every closed cause, sorted; a test pins it to the product's own sources in both directions. */
+export function closedCauses() {
+  return [...CLOSED_CODES].sort();
+}
+
 /** Whether a reported cause code belongs to the product's closed sets. */
 export function isClosedCause(code) {
   return typeof code === "string" && CLOSED_CODES.has(code);
