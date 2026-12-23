@@ -258,12 +258,23 @@ async function roundTrip(subject: AskHumanStoreContractSubject): Promise<void> {
   const open = requestRecord("contract-request-1", CHAT_RUN);
   const run = runRecord(CHAT_RUN, 1, { requestCount: 2, openRequestId: open.requestId });
   const answered = answeredRecord("contract-request-2", CHAT_RUN, open.createdAt - 1_000);
-  await store.commit({ run: { next: run }, requests: [{ next: open }, { next: answered }] });
+  // A request without any optional field: a store must not invent empty values for them.
+  const {
+    reference: _reference,
+    options: _options,
+    asker: _asker,
+    parentCorrelationId: _parent,
+    ...minimal
+  } = requestRecord("contract-request-3", { surface: "chat", runId: "contract-run-c" });
+  await store.commit({
+    run: { next: run },
+    requests: [{ next: open }, { next: answered }, { next: minimal }],
+  });
   const closed = runRecord({ surface: "workbench", runId: "contract-run-b" }, 1, {
     state: "stopped_asking",
   });
   await store.commit({ run: { next: closed }, requests: [] });
-  const written = { runs: [run, closed], requests: [open, answered] };
+  const written = { runs: [run, closed], requests: [open, answered, minimal] };
   await expectWritten(store, written, "before the restart");
   await expectWritten(await subject.reopen(), written, "after the restart");
 }
@@ -310,9 +321,25 @@ async function findSettled(subject: AskHumanStoreContractSubject): Promise<void>
     undefined,
     where(FIND_SETTLED, "a run without requests"),
   );
+  await expectSettledByUpdate(subject, store, unsettled);
+}
+
+/** A request settled by an update counts as well: it is then the latest settled one. */
+async function expectSettledByUpdate(
+  subject: AskHumanStoreContractSubject,
+  store: AskHumanStore,
+  unsettled: AskHumanRequestRecord,
+): Promise<void> {
+  const settled = answeredRecord(unsettled.requestId, CHAT_RUN, unsettled.createdAt);
+  await store.commit({ requests: [{ expectedRevision: unsettled.revision, next: settled }] });
+  deepStrictEqual(
+    await store.findSettled(CHAT_RUN, DIGEST),
+    settled,
+    where(FIND_SETTLED, "a request settled by an update"),
+  );
   deepStrictEqual(
     await (await subject.reopen()).findSettled(CHAT_RUN, DIGEST),
-    latest,
+    settled,
     where(FIND_SETTLED, "this run after a restart"),
   );
 }
@@ -335,9 +362,17 @@ async function listOpen(subject: AskHumanStoreContractSubject): Promise<void> {
   }
   deepStrictEqual(await store.listOpen("chat"), [first, second, third], where(LIST_OPEN, "chat"));
   deepStrictEqual(await store.listOpen("workbench"), [other], where(LIST_OPEN, "workbench"));
+  // A request settled by an update leaves the list.
+  const settledFirst = answeredRecord(first.requestId, CHAT_RUN, first.createdAt);
+  await store.commit({ requests: [{ expectedRevision: first.revision, next: settledFirst }] });
+  deepStrictEqual(
+    await store.listOpen("chat"),
+    [second, third],
+    where(LIST_OPEN, "chat after a request was settled by an update"),
+  );
   deepStrictEqual(
     await (await subject.reopen()).listOpen("chat"),
-    [first, second, third],
+    [second, third],
     where(LIST_OPEN, "chat after a restart"),
   );
 }

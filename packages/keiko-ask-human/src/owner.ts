@@ -453,9 +453,9 @@ function duplicateResult(
 }
 
 /**
- * A repeated question gets the earlier result. The repeat hands that result over to the run, so it
- * claims the request with the same compare-and-set as `resume`: a later `resume` gets
- * `resumed: false`, and the run continues once.
+ * A repeated question gets the earlier result: a repeat always answers its own call. It also claims
+ * the request with the same compare-and-set as `resume`, so exactly one `resume` gets
+ * `resumed: true`, and none once the repeat has claimed it.
  */
 async function repeatResult(
   deps: Deps,

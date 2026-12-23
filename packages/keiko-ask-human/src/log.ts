@@ -303,8 +303,8 @@ function causeOf(value: object): unknown {
 }
 
 // The Activity Log keeps only class-shaped cause entries (an upper-case letter, then up to 63 letters
-// or digits). A code such as `ERR_SQLITE_ERROR` is written in that shape (`ErrSqliteError`), so the
-// persisted line keeps it instead of dropping the whole chain.
+// or digits) and drops every other entry. A code such as `ERR_SQLITE_ERROR` is written in that shape
+// (`ErrSqliteError`), so the persisted line keeps it.
 const CLASS_SHAPED_KIND = /^[A-Z][A-Za-z0-9]{0,63}$/u;
 
 /** A kind in the class shape; anything that cannot take it becomes `Unknown`. Exported for tests. */

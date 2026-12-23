@@ -95,7 +95,10 @@ function ignoresRevisions(store: InMemoryAskHumanStore): AskHumanStore {
   return { ...store, commit: async (change) => store.commit(await current(change)) };
 }
 
-/** Rejects a second create, but writes an update whatever revision it expects. */
+/**
+ * A commit made only of creates goes through unchanged (a second create conflicts); any commit with
+ * an update is written whatever revisions it expects.
+ */
 function ignoresUpdateRevisions(store: InMemoryAskHumanStore): AskHumanStore {
   const wrapped = ignoresRevisions(store);
   return {
@@ -152,6 +155,39 @@ function openEverywhereReversed(store: InMemoryAskHumanStore): AskHumanStore {
   };
 }
 
+/** Indexes a request only when it is created, so a settle by update never moves it. */
+function indexedAtCreation(store: InMemoryAskHumanStore): AskHumanStore {
+  const created = new Map<string, AskHumanRequestRecord>();
+  const all = (): AskHumanRequestRecord[] =>
+    [...created.values()].sort((left, right) => left.createdAt - right.createdAt);
+  return {
+    ...store,
+    commit: async (change): Promise<"committed" | "conflict"> => {
+      const result = await store.commit(change);
+      const creates = change.requests.filter((write) => write.expectedRevision === undefined);
+      if (result === "committed")
+        for (const write of creates) created.set(write.next.requestId, write.next);
+      return result;
+    },
+    listOpen: (surface) =>
+      Promise.resolve(
+        all().filter((record) => record.surface === surface && record.settlement === undefined),
+      ),
+    findSettled: (key, digest) =>
+      Promise.resolve(
+        all()
+          .reverse()
+          .find(
+            (record) =>
+              record.surface === key.surface &&
+              record.runId === key.runId &&
+              record.repeatDigest === digest &&
+              record.settlement !== undefined,
+          ),
+      ),
+  };
+}
+
 function reloadWith(change: (snapshot: Snapshot) => Snapshot): (text: string) => string {
   return (text) => JSON.stringify(change(JSON.parse(text) as Snapshot));
 }
@@ -193,6 +229,27 @@ const BROKEN: readonly {
     build: { ...SOUND, wrap: openEverywhereReversed },
     breaks: "listOpen",
     scenario: true,
+  },
+  {
+    rule: "an index that never moves a request settled by an update",
+    build: { ...SOUND, wrap: indexedAtCreation },
+    breaks: "findSettled",
+    scenario: false,
+  },
+  {
+    rule: "a restart that turns an absent field into null",
+    build: {
+      ...SOUND,
+      reload: (text): string => {
+        const snapshot = JSON.parse(text) as { readonly requests: readonly object[] };
+        return JSON.stringify({
+          ...snapshot,
+          requests: snapshot.requests.map((record) => ({ reference: null, ...record })),
+        });
+      },
+    },
+    breaks: "every field reads back",
+    scenario: false,
   },
   {
     rule: "a restart that loses all run records",

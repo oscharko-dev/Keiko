@@ -93,8 +93,8 @@ continues or pauses as its surface decides; the request has no timeout.
 `resume(requestId)` returns `pending` until the person settles the request. After that, exactly one
 caller gets `resumed: true` through a compare-and-set claim; every later call gets the same result
 with `resumed: false`, so retrying clients see one answer. A repeated question that returns the
-earlier result (D5) hands it over too, so it takes the same claim: a later `resume` gets
-`resumed: false`, and the run continues once.
+earlier result (D5) always answers its own call and takes the same claim: exactly one `resume`
+gets `resumed: true`, and none once the repeat has claimed the request.
 
 `resume` keys on the request id. The caller's run id does not have to match, so a standalone client
 can collect an answer from a later MCP session after a restart. The surface must match: a request
@@ -161,7 +161,8 @@ budget-exhausted, run-ended, resumed, saved-to-pod, refused (a malformed call), 
 (with the closed `refusal` `unknown_request`, `already_settled` or `invalid_response`),
 resume-refused (always `unknown_request`), and recovered (with the open and unshown counts).
 Stopping or ending a run without an open request still writes its declined or run-ended line, with
-an open count of 0; stopping or ending a run that is already closed that way writes no line. A
+an open count of 0; stopping or ending a run that is already closed, stopped or ended, writes no
+line. A
 saved-to-pod line is written whenever the person asked to save material, with `savedToPod: false`
 when nothing was saved, also when the composition binds no `MaterialSink`.
 `ask-human.request.failed` records eight closed failure kinds:
@@ -192,13 +193,14 @@ that call's own parent, so every line of a turn stays in the turn's closure. A c
 that another call asked and that has no parent of its own (respond, resume, recover, or a run change
 outside a turn) takes the asking call's correlation id as parent, so the request's later lines join
 the turn that asked. The asking call, recognised by its correlation id, keeps the parent stored with
-the request. A failure of a call that has read its request (respond, resume, stop asking, end run)
-is logged on that request's lines, and a target or recovery scope lends only its correlation id;
-`requestId` joins every line of one request. A failing log sink never fails the request; the loss is
-counted as `port-sink-failed`. Cause-chain entries are written in the class shape the log keeps (a
-code such as `ERR_SQLITE_ERROR` becomes `ErrSqliteError`). A hostile error only shortens the cause
-chain; the failure line is still written. The failure class `ask-human-request` binds both
-operations, and a fault-injection test proves each failure kind with a persisted line.
+the request. A failure of a call that has read its request (a repeating ask, respond, resume, stop
+asking, end run) is logged on that request's lines, and a target or recovery scope lends only its
+correlation id; `requestId` joins every line of one request. A failing log sink never fails the
+request; the loss is counted as `port-sink-failed`. Cause-chain entries are written in the class
+shape the log keeps, which drops each entry that does not fit (a code such as `ERR_SQLITE_ERROR`
+becomes `ErrSqliteError`). A hostile error only shortens the cause chain; the failure line is still
+written. The failure class `ask-human-request` binds both operations, and a fault-injection test
+proves each failure kind with a persisted line.
 
 The `requestDigest` is an unsalted SHA-256 of the normalized call without its why (D5). It joins the
 lines of one request and must stay stable across processes, so it is not salted; it is a digest,

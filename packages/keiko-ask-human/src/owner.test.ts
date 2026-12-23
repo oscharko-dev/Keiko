@@ -645,7 +645,7 @@ describe("handing a result over once and taking stale cards away", () => {
     expect(channel.withdrawn).toEqual([{ requestId: id, reason: "settled" }]);
   });
 
-  it("hands an answer over once when a repeat and a resume race for it", async () => {
+  it("lets exactly one resume continue the run when a repeat and a resume race", async () => {
     const inner = createInMemoryAskHumanStore();
     const racing: { owner?: AskHumanOwner; armed: boolean; resumed?: boolean | undefined } = {
       armed: false,

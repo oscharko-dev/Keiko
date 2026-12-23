@@ -21,7 +21,7 @@
       "files": 15,
       "uncoveredFiles": 0,
       "uncoveredLines": 1,
-      "totalLines": 729,
+      "totalLines": 737,
       "coverage": {
         "lines": 99.86,
         "statements": 99.52,
