@@ -121,7 +121,7 @@ export class Guest {
       ) {
         return;
       }
-      await pause(this.tools.pollMs);
+      await pause(this.tools.pollMs); // NOSONAR javascript:S9382 -- the wait between two attempts
     }
     throw new NotCheckedError("the VM did not answer over SSH in time");
   }
@@ -173,7 +173,9 @@ export class Guest {
         clearTimeout(timer);
         output?.end();
         const text = Buffer.concat(chunks).toString();
-        resolve({ code: code ?? SSH_FAILED, expired, overflowed, output: text });
+        // An exit 0 that arrives after the time was up is no success of this run.
+        const status = expired ? SSH_FAILED : (code ?? SSH_FAILED);
+        resolve({ code: status, expired, overflowed, output: text });
       };
       child.once("error", () => done(SSH_FAILED));
       child.once("close", done);

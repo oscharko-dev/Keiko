@@ -199,6 +199,17 @@ node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <p
   --ssh-key <key of the VM> --key <signing key>
 ```
 
+The command needs a macOS VM it can clone:
+
+- `--vmtool` is a program that boots a VM folder when called as `run <folder>` and gives its network
+  card the address in the variable `VM_MAC`. It runs, with those words still in its command line, as
+  long as the VM does, and ends the VM on `SIGTERM`. The DHCP server of the Mac then lists the
+  address in `/var/db/dhcpd_leases`.
+- The guest runs the macOS the register names, has the Command Line Tools and has a user `ci` who
+  accepts `--ssh-key` over SSH.
+
+Without these the command answers `NOT CHECKED` and publishes nothing.
+
 Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`) must lie inside
 the working directory, the home folder or the temporary folder, after links are followed.
 
@@ -264,5 +275,6 @@ What stays open:
 - The workflow is the pull request's own, as for every check of `ci.yml`: a change that removes a job
   or forges its answer is not stopped by the proof, only by the review of `ci.yml`.
 - The guest runs macOS 27, GitHub's runner macOS 26. Each proof states the guest's versions.
-- The `dev` run after the merge reuses the pull request's result for the identical tree (ADR-0178)
-  where that run is green as a whole, and with it a proof.
+- The `dev` run after the merge reuses, for the identical tree, the successful jobs and matrix legs
+  that ADR-0178 lists, also from a pull request run that failed elsewhere. A leg answered by a proof
+  is among them, and is then not checked against the signer again.

@@ -371,6 +371,13 @@ export function statement(prepared, run, at) {
 
 function prove(cwd, prepared, run, { at, key }) {
   if (run.result !== "success") return false;
+  const { macos } = prepared.check;
+  if (!String(run.guest.macos).startsWith(macos)) {
+    // The verifier refuses such a proof, so publishing it would only look like success.
+    throw new NotCheckedError(
+      `the VM runs macOS ${run.guest.macos}, the register wants ${macos}; nothing was signed`,
+    );
+  }
   const text = `${JSON.stringify(statement(prepared, run, at), null, 2)}\n`;
   const { tree, check } = prepared;
   publish(cwd, { tree, check: check.id, text, signature: signText(text, key) });

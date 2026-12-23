@@ -51,9 +51,19 @@ const PROBE_IDENTITY = Object.freeze({
   GIT_COMMITTER_EMAIL: "ci@keiko.invalid",
 });
 
+/** The version and digest the job pins, or undefined when ci.yml has no secret scan. */
+function scanPins(workflow) {
+  const job = parse(workflow).jobs?.["secret-scan"];
+  if (job === undefined) return undefined;
+  if (job?.env?.GITLEAKS_VERSION === undefined) {
+    throw new Error("ci.yml has a secret-scan job that pins no Gitleaks version.");
+  }
+  return job.env;
+}
+
 /** The archive this machine needs, or undefined when ci.yml has no secret scan. */
 export function scannerFor(workflow, platform) {
-  const env = parse(workflow).jobs?.["secret-scan"]?.env;
+  const env = scanPins(workflow);
   if (env === undefined) return undefined;
   const version = String(env.GITLEAKS_VERSION);
   if (platform === "linux-x64") {

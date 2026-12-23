@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { expressionScope, interpolate } from "../lib/ci-local/expressions.mjs";
-import { CLONE, leaseAddress, macAddress } from "../lib/mac-proof/guest.mjs";
+import { CLONE, Guest, leaseAddress, macAddress } from "../lib/mac-proof/guest.mjs";
 import { jobPlan } from "../lib/mac-proof/job.mjs";
 import { pinnedParser } from "../lib/mac-proof/yaml.mjs";
 import { main as runProof, publicAddress, stepScript, running } from "../run-mac-proof.mjs";
@@ -685,6 +685,34 @@ posix("a run in the VM", () => {
     );
     expect(readdirSync(out)).not.toContain(CLONE);
     expect(existsSync(`${mac.vm}.lock`)).toBe(false);
+  });
+
+  it("never reads an exit 0 that comes after the time was up as success", async () => {
+    // The program ends at once; its child holds the output open until after the time is up.
+    const tools = { ssh: program("late-ssh", "sleep 2 &\nexit 0") };
+    const guest = new Guest({ tools, base: root, directory: root, sshKey: key.path });
+    const answer = await guest.run("true", { timeoutMs: 500 });
+    expect(answer).toMatchObject({ expired: true, code: 255 });
+  });
+
+  it("signs nothing for a macOS the register does not name, and says so", async () => {
+    const pr = pullRequest();
+    const mac = machine();
+    program("sw_vers", "echo 26.7.3");
+    const { code, report, text } = await prove(pr, mac);
+    expect(code).toBe(2);
+    expect(text).toContain("the VM runs macOS 26.7.3, the register wants 27.");
+    expect(report).toMatchObject({ result: "success", published: false });
+    expect(proofRefs()).toBe("");
+  });
+
+  it("still calibrates unsigned on another macOS", async () => {
+    const pr = pullRequest();
+    const mac = machine();
+    program("sw_vers", "echo 26.7.3");
+    const { code, report } = await prove(pr, mac, ["--no-sign"]);
+    expect(code).toBe(0);
+    expect(report).toMatchObject({ result: "success", published: false });
   });
 
   it("publishes nothing for a failed step, and skips what comes after it", async () => {

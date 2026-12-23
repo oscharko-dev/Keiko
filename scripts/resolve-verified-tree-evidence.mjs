@@ -451,7 +451,7 @@ export async function newestConclusions(repo, runId, token) {
     if (!Array.isArray(jobs)) throw new TypeError(`run ${runId} returned no job list`);
     for (const job of jobs) {
       if (typeof job?.name !== "string" || !Number.isInteger(job.run_attempt)) {
-        throw new Error(`run ${runId} returned an unreadable job`);
+        throw new TypeError(`run ${runId} returned an unreadable job`);
       }
       if (supersedes(job, newest.get(job.name))) newest.set(job.name, job);
     }

@@ -51,6 +51,13 @@ describe("the scanner the quick check takes", () => {
     expect(() => scannerFor(CI, "sunos-x64")).toThrow("No pinned Gitleaks archive");
   });
 
+  it("refuses a secret scan that pins no version, instead of counting it as absent", () => {
+    for (const bare of ["{ runs-on: x }", "{ env: {} }", "{ env: { OTHER: y } }", ""]) {
+      const workflow = `jobs:\n  secret-scan: ${bare}\n`;
+      expect(() => scannerFor(workflow, "linux-x64"), bare).toThrow("pins no Gitleaks version");
+    }
+  });
+
   it("is none when ci.yml has no secret scan", () => {
     expect(scannerFor("jobs: {}", "linux-x64")).toBeUndefined();
     expect(secretScan({ base: "x", cwd: tmpdir(), workflow: "jobs: {}" })).toBeUndefined();
