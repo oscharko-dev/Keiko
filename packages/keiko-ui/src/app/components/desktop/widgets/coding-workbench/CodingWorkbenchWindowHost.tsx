@@ -33,7 +33,13 @@ import {
   NEW_WORKBENCH_CFG_KEY,
 } from "../../hooks/codingWorkbenchSlots";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
-import { followedWorktreesAfter } from "./useWorkbenchExecutionLocation";
+import {
+  workPlacesAfter,
+  workPlacesOf,
+  workPlacesPatch,
+  workPlacesRefused,
+  workPlacesWithTask,
+} from "./workbenchWorkPlace";
 import {
   ConnectorWindowsProvider,
   useWorkspaceConnectorWindows,
@@ -113,6 +119,7 @@ function resolvedTargetBranch(
 // and `resolvedTargetBranch` dropped it, so the branch control did nothing (#4491). The pick now
 // pins the repository the window shows.
 function branchSelectionPatch(
+  cfg: WindowCfgRecord,
   branch: string,
   root: string | null | undefined,
   shownRoot: string | null,
@@ -124,6 +131,10 @@ function branchSelectionPatch(
     targetBranch: branch,
     targetBranchRoot: shownRoot,
     repositoryPinned: undefined,
+    // An older layout's Local named no repository. Naming one now is no choice of Local for it.
+    ...(cfg.executionLocation === "local" && cfg.executionLocationRoot === undefined
+      ? { executionLocation: undefined }
+      : {}),
   };
 }
 
@@ -131,11 +142,17 @@ function isHistoryRestore(selection: string | undefined): boolean {
   return selection !== undefined && !selection.startsWith("new:");
 }
 
-function handledHistoryPatch(restoringHistory: boolean): WindowCfgRecord {
+// A task from the history worked somewhere before this window opened it. A workspace that opens with
+// it says where; without one the window asks (#4931).
+function handledHistoryPatch(cfg: WindowCfgRecord, restoringHistory: boolean): WindowCfgRecord {
+  const { repositoryPath } = cfg;
   return {
     historySelection: undefined,
     ...(restoringHistory
       ? {
+          ...(typeof repositoryPath === "string"
+            ? workPlacesPatch(workPlacesWithTask(workPlacesOf(cfg), repositoryPath))
+            : {}),
           executionLocation: undefined,
           executionLocationRoot: undefined,
           targetBranch: undefined,
@@ -242,6 +259,8 @@ function useWindowRepository(
   readonly root: string | undefined;
   /** The repository on screen: the window's own, or the one of the workspace it follows. */
   readonly shownRoot: string | undefined;
+  /** A workspace is active in the window's slot. */
+  readonly following: boolean;
   readonly activationTrigger: ClientCodingWorkbenchActivationTrigger | undefined;
   /** Ends the window's repository for good: it returns to its setup, whatever seeded it. */
   readonly forgetRepository: () => void;
@@ -259,6 +278,7 @@ function useWindowRepository(
   return {
     root,
     shownRoot: root ?? active?.repositoryRoot,
+    following: active !== null,
     activationTrigger: activationTriggerOf(source, cfg.repositoryPinned === true),
     forgetRepository: (): void => {
       forgetSeed();
@@ -267,19 +287,29 @@ function useWindowRepository(
   };
 }
 
+// An older layout named no repository with the choice. It belongs to the window's own, unless a run
+// brought that one into the window: then nobody knows which one was meant.
+function locationChosenFor(cfg: WindowCfgRecord): WindowCfgRecord[string] {
+  const ownRoot = cfg.repositoryPinned === true ? undefined : cfg.repositoryPath;
+  return cfg.executionLocationRoot ?? ownRoot;
+}
+
 // Where to work is chosen for one repository, like the branch. A window that follows the active
 // workspace into another repository must not carry "Local" along: that would open the person's own
 // folder there unasked (#4931). A choice saved without its repository belongs to the window's own.
 function selectedLocationOf(
   cfg: WindowCfgRecord,
   shownRoot: string | undefined,
+  following: boolean,
   restoringHistory: boolean,
 ): WorkbenchExecutionLocation | undefined {
   const { executionLocation } = cfg;
   if (restoringHistory) return undefined;
-  const chosenFor = cfg.executionLocationRoot ?? cfg.repositoryPath;
-  // Older layouts kept "Worktree" without a repository. It opens nobody's own folder, so it stays.
-  if (executionLocation === "worktree" && chosenFor === undefined) return executionLocation;
+  const chosenFor = locationChosenFor(cfg);
+  // "Worktree" chosen before the window had a repository stays with the workspace it follows. An older
+  // window without one shows the folder Keiko was started from, and the choice was not made for that.
+  if (executionLocation === "worktree" && chosenFor === undefined)
+    return following || workPlacesOf(cfg).complete ? executionLocation : undefined;
   if (chosenFor !== shownRoot) return undefined;
   return executionLocation === "local" || executionLocation === "worktree"
     ? executionLocation
@@ -322,26 +352,11 @@ function useFollowedRepositoryPin(
     if (removedFrom.current === workspaceId) return;
     pinRepository(cfg, context, followed);
     // Written with the pin: the window never keeps a worktree's repository without knowing it.
-    const known = followedWorktreeRootsOf(cfg) ?? [];
-    context.updateCfg({ followedWorktreeRoots: followedWorktreesAfter(known, followed, true) });
+    context.updateCfg(workPlacesPatch(workPlacesAfter(workPlacesOf(cfg), followed, "worktree")));
   });
   useEffect(() => {
     pin();
   }, [followed, workspaceId, cfg.repositoryPath]);
-  // What an older version left open is written down once: it must outlive the pin it came from. The
-  // window below may have answered it in the same commit, and that answer stands.
-  const inherited = Array.isArray(cfg.followedWorktreeRoots)
-    ? undefined
-    : followedWorktreeRootsOf(cfg)?.[0];
-  const keepInherited = useEffectEvent((repositoryRoot: string): void => {
-    context.updateCfg(
-      { followedWorktreeRoots: [repositoryRoot] },
-      (current) => !Array.isArray(current.followedWorktreeRoots),
-    );
-  });
-  useEffect(() => {
-    if (inherited !== undefined) keepInherited(inherited);
-  }, [inherited]);
   return {
     forget: (): void => {
       removedFrom.current = workspaceId;
@@ -349,38 +364,50 @@ function useFollowedRepositoryPin(
   };
 }
 
-/**
- * The repositories in whose worktree the window worked. A window pinned by a version that did not
- * keep the list cannot say whether its last run worked in a worktree, so it asks instead of opening
- * the person's own folder (#4931).
- */
-function followedWorktreeRootsOf(cfg: WindowCfgRecord): readonly string[] | undefined {
-  const { followedWorktreeRoots, repositoryPath } = cfg;
-  if (Array.isArray(followedWorktreeRoots)) return followedWorktreeRoots;
-  return cfg.repositoryPinned === true && typeof repositoryPath === "string"
-    ? [repositoryPath]
-    : undefined;
-}
-
 /** What the window keeps about the repository on screen, each stored with that repository. */
 function repositoryMemoryProps(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
   shownRoot: string | undefined,
+  restoringHistory: boolean,
 ): Pick<
   ComponentProps<typeof CodingWorkbenchWindow>,
-  "followedWorktreeRoots" | "onFollowWorktree" | "onPinRepository" | "onSelectLocation"
+  | "workPlaces"
+  | "onRecordWorkPlace"
+  | "onOwnFolderRefused"
+  | "onHistorySelectionHandled"
+  | "onPinRepository"
+  | "onSelectLocation"
 > {
   return {
     onPinRepository: (repositoryPath): void => {
       pinRepository(cfg, context, repositoryPath);
     },
     onSelectLocation: (executionLocation): void => {
-      context.updateCfg({ executionLocation, executionLocationRoot: shownRoot });
+      const chosenLocal = executionLocation === "local" && shownRoot !== undefined;
+      context.updateCfg({
+        executionLocation,
+        executionLocationRoot: shownRoot,
+        ...(chosenLocal
+          ? workPlacesPatch(workPlacesAfter(workPlacesOf(cfg), shownRoot, "local"))
+          : {}),
+      });
     },
-    followedWorktreeRoots: followedWorktreeRootsOf(cfg),
-    onFollowWorktree: (followedWorktreeRoots): void => {
-      context.updateCfg({ followedWorktreeRoots });
+    onHistorySelectionHandled: (): void => {
+      context.updateCfg(handledHistoryPatch(cfg, restoringHistory));
+    },
+    workPlaces: workPlacesOf(cfg),
+    onRecordWorkPlace: (record): void => {
+      context.updateCfg(workPlacesPatch(record));
+    },
+    // The server knows better than a choice this window saved earlier.
+    onOwnFolderRefused: (root): void => {
+      context.updateCfg({
+        ...workPlacesPatch(workPlacesRefused(workPlacesOf(cfg), root)),
+        ...(locationChosenFor(cfg) === root
+          ? { executionLocation: undefined, executionLocationRoot: undefined }
+          : {}),
+      });
     },
   };
 }
@@ -405,7 +432,7 @@ function CodingWorkbenchSlotWindow({
   readonly cfg: WindowCfgRecord;
   readonly context: WindowRenderContext;
 }): ReactNode {
-  const { root, shownRoot, activationTrigger, forgetRepository } = useWindowRepository(
+  const { root, shownRoot, following, activationTrigger, forgetRepository } = useWindowRepository(
     cfg,
     context,
   );
@@ -413,7 +440,7 @@ function CodingWorkbenchSlotWindow({
     typeof cfg.historySelection === "string" ? cfg.historySelection : undefined;
   const restoringHistory = isHistoryRestore(historySelection);
   const targetBranch = restoringHistory ? undefined : resolvedTargetBranch(cfg, root);
-  const selectedLocation = selectedLocationOf(cfg, shownRoot, restoringHistory);
+  const selectedLocation = selectedLocationOf(cfg, shownRoot, following, restoringHistory);
   const connectorWindows = useWorkspaceConnectorWindows(context.openWindow);
   const taskSeed = useWindowTaskSeed(cfg, context);
   return (
@@ -424,7 +451,6 @@ function CodingWorkbenchSlotWindow({
         historySelection={historySelection}
         heldDraftTaskId={typeof cfg.heldDraftTaskId === "string" ? cfg.heldDraftTaskId : undefined}
         onDraftHoldChange={(heldDraftTaskId): void => context.updateCfg({ heldDraftTaskId })}
-        onHistorySelectionHandled={() => context.updateCfg(handledHistoryPatch(restoringHistory))}
         {...windowNavigation(context)}
         leftRun={typeof cfg.leftRunId === "string" ? cfg.leftRunId : undefined}
         onLeftRun={(leftRunId) => context.updateCfg({ leftRunId })}
@@ -432,7 +458,7 @@ function CodingWorkbenchSlotWindow({
         selectedRoot={root ?? undefined}
         selectedBranch={targetBranch}
         selectedLocation={selectedLocation}
-        {...repositoryMemoryProps(cfg, context, shownRoot)}
+        {...repositoryMemoryProps(cfg, context, shownRoot, restoringHistory)}
         onSelectRepository={(repositoryPath) => {
           // #A review: a selection is local window state until Start, not a failure — routine
           // diagnostics were removed here (they showed up server-side as warn-level client
@@ -444,7 +470,7 @@ function CodingWorkbenchSlotWindow({
           context.updateCfg(codingRepositorySelectionPatch(repositoryPath));
         }}
         onSelectBranch={(branch, shownRoot) => {
-          context.updateCfg(branchSelectionPatch(branch, root, shownRoot));
+          context.updateCfg(branchSelectionPatch(cfg, branch, root, shownRoot));
         }}
         onOpenGit={(target) => openGit(context, target)}
         onOpenEditorFile={context.openEditorFile}

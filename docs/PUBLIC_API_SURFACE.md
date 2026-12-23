@@ -121,8 +121,13 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 - 1.8.0: CLI entrypoints and root exports are unchanged. The server adds the authenticated route
   `/api/coding-workbench/protection-notice`, which remembers until the next start that a person
-  closed the notice about a missing process guard (#4931). The first start upgrades the UI store to
-  schema 112, which earlier versions refuse to open (#4931).
+  closed the notice about a missing process guard (#4931). The task-workspace routes `/active`,
+  `/local`, `/folder` and `/folder/attempt` accept `placeChosen: true`. Without it `/active`,
+  `/local` and `/folder` answer 409 `PLACE_CHOICE_REQUIRED` when the selection would move a Workbench
+  from a worktree into the person's own folder; `/folder/attempt` binds nothing, and its token is
+  valid only for a `/folder` request with the same choice. `/folder` names a repository with
+  `FOLDER_IS_REPOSITORY`; it answered `INVALID_REQUEST` before (#4931). The first start upgrades the
+  UI store to schema 113, which earlier versions refuse to open (#4931).
 - 1.7.2: CLI entrypoints, root exports and server routes are unchanged. A settled Chat turn
   releases its tool authority, and revoked authorities no longer hold live capacity (#4931). A
   runtime sandbox attestation may carry `isolation: "process-guard-unavailable"` when a Windows run

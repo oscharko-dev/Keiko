@@ -2369,9 +2369,12 @@ describe("the workflow", () => {
     expect(result.status).toBe(status);
     expect(result.output).toBe(nodeExit === 0 ? "calm=yes\n" : "");
     expect(result.calls).toContain("report-process-control.mjs --publish");
-    const warning = "::warning title=Process control alarm::";
-    expect(result.stdout.includes(warning)).toBe(nodeExit === 3);
-    expect(result.stdout.includes("https://example.invalid/issues/1")).toBe(nodeExit === 3);
+    const title = "::warning title=Process control alarm::";
+    const warnings = result.stdout.split("\n").filter((line) => line.startsWith(title));
+    expect(warnings).toHaveLength(nodeExit === 3 ? 1 : 0);
+    expect(warnings.every((line) => /https:\/\/example\.invalid\/issues\/1\b/u.test(line))).toBe(
+      true,
+    );
   });
 
   it("gives every step less time than the job, so a stalled one still raises the alarm", () => {

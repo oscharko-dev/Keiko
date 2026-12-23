@@ -902,6 +902,12 @@ export interface NormalizedToolCall {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  /**
+   * Only on a call the gateway hands back to the coding runtime because its arguments are no JSON
+   * object: text that no JSON parser accepts, sent in place of `arguments` (then empty), so the
+   * runtime answers the model with the mistake and never runs the call with empty arguments.
+   */
+  readonly unparsedArguments?: string | undefined;
 }
 
 // ─── Usage metadata (first-class, non-optional on every response) ─────────────

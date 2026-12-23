@@ -305,6 +305,11 @@
     "reason": "The logging reducer drops an invalid endpoint instead of retaining raw URL content."
   },
   {
+    "path": "packages/keiko-model-gateway/src/normalize.ts",
+    "owner": "parsesAsJson",
+    "reason": "A pure syntax question about the argument text of one tool call; the gateway.tool-catalog.handed-back line counts the mistaken call, and no parser diagnostic or argument text is kept."
+  },
+  {
     "path": "packages/keiko-sandbox/src/darwin-git.ts",
     "owner": "chooseAttestedDarwinGit",
     "reason": "A rejected selected Git retries only the fixed Command Line Tools candidate under identical attestation. The runtime.confinement.spawned line records the chosen closed source; a second refusal still throws."
@@ -508,6 +513,11 @@
     "path": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextReadAbsence.ts",
     "owner": "probeComponent",
     "reason": "A failed no-follow metadata probe is returned as the closed failed component and reported as the probe-failed verdict, which the secure read hands to the governed read's coding-runtime.workspace-read line as `absence`: only ENOENT below real directories is read as absent, the helper's own denial stays the answer for every other failure, and the log says which kind of probe failure left it standing without the path or the error text."
+  },
+  {
+    "path": "packages/keiko-server/src/coding-sidecar-model-mistakes.ts",
+    "owner": "parsedResult",
+    "reason": "A tool result that is not JSON is ordinary tool output and no refusal; it goes to the model unchanged, and neither the parser diagnostic nor the text is kept."
   },
   {
     "path": "packages/keiko-server/src/connected-document-reader.ts",

@@ -59,24 +59,35 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Coding Workbench: tasks open again from History after an interrupted run, and a confirmed
   recovery no longer blocks the next message. #4944
+- Coding Workbench: a finished run keeps its result when another program still holds one of its
+  files open, and no longer asks you to confirm a recovery for that. If Keiko does ask, it also says
+  what ended the run. #4944
+- Coding Workbench: when a model calls a tool that does not exist or leaves out a required value,
+  Keiko tells the model and the run goes on. #4944
 - Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it
   cannot put everything back, it says so and can show where a saved original is. #4931
-- Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer
-  moves on to your own folder by itself. #4931
+- Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no
+  longer moves on to your own folder by itself. It may also ask before it goes on with an old task
+  from History. After the update, a window may ask once for each repository or folder. #4931
 - Coding Workbench: when a build or another program creates files while Keiko reads, Keiko reads
   again and no longer takes the worktree for damaged. #4931
 - Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a
   run cannot start. #4630
+- Coding Workbench: a run no longer waits for several gigabytes of free memory. It starts when
+  about 1 GB is available, on macOS also whenever the system reports that memory is not short, and
+  otherwise after one minute, unless macOS itself reports critically low memory. Runs started at the
+  same moment may still follow each other.
+  #4936 #4931
 - Windows: runs and edits work on computers where application control blocks Keiko's own helper
   programs, and project checks can run after you allow them. #4931
 - Windows: Keiko opens in the browser, recognizes that it already runs, stops and keeps your models
   on computers that restrict PowerShell scripts. #4794 #4959 #4923
+- Windows: project checks with npm run on computers where Node.js was installed for all users.
+  Windows used to refuse such a check before it started. #4931
 - macOS: a Coding Workbench run starts also when Keiko's process supervisor is blocked; the macOS
   sandbox still applies. #4941
 - macOS: project checks can read the project's Git index and work with an npm installed through
   Homebrew. #4931
-- macOS: a Coding Workbench run no longer waits for free memory while macOS itself reports that
-  memory is not short. #4931
 - macOS: Keiko opens also in managed browsers that refuse local files. #4794 #4959
 - Chat and Coding Workbench: a picture you attach shows its preview above the input. #4931
 - Chat: queued messages keep their order when the computer's clock changes, and before you
@@ -103,6 +114,9 @@ described in the [release policy](docs/release/release-policy.md).
   stop a run during that time, you may have to confirm its recovery before the next message. #4931
 - On Windows, a project check that needs Java or Maven can fail when their folder cannot be opened
   for the sandbox, for example because an administrator installed them in a protected place. #4931
+- On Windows, where your organization does not let script files run, a project check that starts
+  npm again or another tool of the project cannot run. Keiko then usually shows "Cannot run here";
+  otherwise the check counts as failed. #4931
 - On Windows and Linux, the Coding Workbench cannot undo a turn yet, and the summary after a run
   does not show how many files and lines changed. Changes lists the changed files. #4931
 - Project checks exist for JavaScript and Maven projects. Keiko installs missing packages only with
@@ -112,6 +126,8 @@ described in the [release policy](docs/release/release-policy.md).
   it again. #4931
 - Keiko can fail to read a very large answer from Jira. Narrow the question, for example to one
   project. #4931
+- A Jira report in Chat can end as incomplete, and name a missing permission, at the first issue
+  whose type has no Story Points field, such as a bug. #4931
 - When a great many Knowledge Pod chats are asked and deleted within a day, Keiko can refuse further
   ones. Restart Keiko to go on. #4931
 - Keiko 1.7.2 or older cannot open the data of this version. It leaves the data untouched, but going

@@ -148,6 +148,8 @@ export interface CodingRuntimeSnapshot {
    * Stop and on a run settled before the column existed.
    */
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  /** What ended a `recovery-required` run first (#4944). Shares the `failure_code` column. */
+  readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly terminalAt?: string | undefined;
@@ -220,6 +222,8 @@ export interface CodingRuntimeSnapshotTransition {
   readonly verificationGapDetail?: CodingWorkbenchVerificationGapDetail | undefined;
   // Written on every transition, so only the cancellation that Keiko's shutdown made keeps a cause.
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  // Written on every transition, so only an open recovery names what ended the run first.
+  readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   readonly terminalAt?: string | undefined;
   readonly patchByteCount?: number | undefined;
   readonly modelRequestCount?: number | undefined;
@@ -863,6 +867,7 @@ export function createCodingRuntimeRunStore(
         pauseReason: transition.pauseReason,
         verificationGap: transition.verificationGap,
         stopCause: transition.stopCause,
+        recoveryCause: transition.recoveryCause,
         verificationGapDetail: transition.verificationGapDetail,
         terminalAt: SETTLED.has(transition.state)
           ? (transition.terminalAt ?? transition.updatedAt)
@@ -878,7 +883,7 @@ export function createCodingRuntimeRunStore(
         next.state,
         next.revision,
         next.updatedAt,
-        next.failureCode ?? null,
+        storedFailureCode(next),
         next.pauseReason ?? null,
         ...settlementReasonValues(next),
         next.terminalAt ?? null,
@@ -1061,6 +1066,21 @@ function markNonterminalRecoveryRequired(
   }
 }
 
+// A recovery always reads `recovery-required`, so its row has room for the cause that came first
+// (#4944). The state tells the two readings of the column apart.
+function storedFailureCode(
+  snapshot: CodingRuntimeSnapshot,
+): CodingWorkbenchRuntimeFailureCode | null {
+  return snapshot.recoveryCause ?? snapshot.failureCode ?? null;
+}
+
+function failureFromRow(row: Row): Pick<CodingRuntimeSnapshot, "failureCode" | "recoveryCause"> {
+  if (row.failure_code === null) return {};
+  return row.state === "recovery-required" && row.failure_code !== "recovery-required"
+    ? { failureCode: "recovery-required", recoveryCause: row.failure_code }
+    : { failureCode: row.failure_code };
+}
+
 // The values of the settlement-reason columns, in the order `update` binds them.
 function settlementReasonValues(snapshot: CodingRuntimeSnapshot): readonly SnapshotSqlValue[] {
   return [
@@ -1120,7 +1140,7 @@ function map(row: Row | undefined): CodingRuntimeSnapshot | undefined {
     provenanceDigest: row.provenance_digest,
     patchByteCount: row.patch_byte_count,
     modelRequestCount: row.model_request_count,
-    ...(row.failure_code ? { failureCode: row.failure_code } : {}),
+    ...failureFromRow(row),
     ...(row.pause_reason ? { pauseReason: row.pause_reason } : {}),
     ...settlementReasons(row),
     ...(row.terminal_at ? { terminalAt: row.terminal_at } : {}),
@@ -1388,7 +1408,7 @@ function values(v: CodingRuntimeSnapshot): readonly SnapshotSqlValue[] {
     v.requestedMode,
     v.runtimeSource,
     v.modelSource,
-    v.failureCode ?? null,
+    storedFailureCode(v),
     v.pauseReason ?? null,
     v.createdAt,
     v.updatedAt,
@@ -1490,6 +1510,7 @@ function assertSnapshot(v: CodingRuntimeSnapshot): void {
   assertPauseReason(v);
   assertVerificationGap(v);
   assertStopCause(v);
+  assertRecoveryCause(v);
   assertVerificationGapDetail(v);
 }
 
@@ -1534,6 +1555,12 @@ function assertStopCause(v: CodingRuntimeSnapshot): void {
   if (v.stopCause === undefined) return;
   if (!CODING_WORKBENCH_STOP_CAUSES.includes(v.stopCause)) throw new Error("invalid stopCause");
   if (v.state !== "cancelled") throw new Error("stopCause is only valid on a cancelled run");
+}
+
+function assertRecoveryCause(v: CodingRuntimeSnapshot): void {
+  if (v.recoveryCause === undefined) return;
+  if (v.state !== "recovery-required" || v.failureCode !== "recovery-required")
+    throw new Error("recoveryCause is only valid on a run that requires recovery");
 }
 
 function assertOptionalDraftDelivery(snapshot: CodingRuntimeSnapshot): void {

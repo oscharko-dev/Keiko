@@ -1141,6 +1141,12 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   runtime's `PATH`. A managed task worktree gets read through the capability
   `keiko.workspace.<32 hex>`, derived from the worktree's canonical path. The mapped tool profile
   changes files through Keiko's facade, so the confined runtime never writes the worktree itself.
+  The native profile's tools write files themselves (2026-12-23, #3897): its tree gets modify on the
+  workspace in place of that capability, revoked with the tree's other grants, and a linked
+  worktree's common Git directory becomes readable through a capability of its own. The relay still
+  reaches the gateway only, so a native run is admitted there with loopback-only egress in every
+  mode. These grants only add access, so they do not carry the write protection inside the workspace
+  that macOS and Linux have. Windows keeps the mapped profile until the native one is proven there.
   No other path is granted. The state directory is owner-private with inheritable entries, and a
   resumed run's database copy is handed back to that inherited DACL (ADR-0182), so the tree's grant
   reaches every file there.
@@ -1417,6 +1423,11 @@ including after waiting for a command slot. Project commands run on a private co
 temporary home. The person's file permissions and network policy apply. The report records
 inherited network access without OS enforcement. Keiko records the decision in
 `editor.verification.workspace` and the reason in `runtime.process-guard.unavailable`.
+
+A native Windows run (#3897) can also start without the supervisor when the composition reports, for
+that project, that the person chose the conditions of OpenCode alone. The run reads that answer at
+its start and records it as `chosen-standalone`. Until a composition supplies the choice, and
+whenever it reports none, the run uses the supervisor.
 
 A targeted test under enforced isolation keeps its synthesized invocation. On the Windows
 Workbench host, every mode including Full access requires a current human grant for package

@@ -477,6 +477,49 @@ describe("useActiveWorkspaceState", () => {
     expect(result.current.switching).toBe(false);
   });
 
+  // #4931: a click that names no place is no choice of the person's own folder.
+  it.each([
+    ["asks where to work and leaves the old workspace", "PLACE_CHOICE_REQUIRED", true, 1, null],
+    ["reports the refusal to a caller that cannot ask", "PLACE_CHOICE_REQUIRED", false, 0, "/wt/1"],
+    ["asks nothing after any other refusal", "RUN_ACTIVE", true, 0, "/wt/1"],
+  ])("%s", async (_what, code, asks, opened, root) => {
+    const first = instance("ws-1", "/wt/1");
+    const state: RouterState = {
+      active: { instance: first, binding: binding("ws-1", "/wt/1"), pointer: {} },
+      instances: [first],
+    };
+    const sent: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = requestMethod(init);
+        if (url.startsWith("/api/task-workspaces/active") && method === "POST") {
+          sent.push(JSON.parse(String(init?.body)));
+          return Promise.resolve(json({ error: { code, message: "redacted" } }, 409));
+        }
+        if (url.startsWith("/api/task-workspaces/active") && method === "DELETE") {
+          state.active = null;
+          return Promise.resolve(json({ active: null }));
+        }
+        return workspaceReadResponse(state, url, method) ?? Promise.resolve(json({}, 404));
+      }),
+    );
+    const { result } = renderHook(() => useActiveWorkspaceState());
+    await act(async () => {
+      await result.current.refresh();
+    });
+    const onPlaceOpen = vi.fn();
+    let switched = true;
+    await act(async () => {
+      switched = await result.current.switchTo("local:1", asks ? onPlaceOpen : undefined);
+    });
+    expect(switched).toBe(false);
+    expect(onPlaceOpen).toHaveBeenCalledTimes(opened);
+    expect(result.current.activeRoot).toBe(root);
+    expect(result.current.errorCode).toBe(opened === 1 ? null : code);
+    expect(sent).toEqual([{ workspaceId: "local:1", requestedBy: "studio-operator" }]);
+  });
+
   // Two refreshes issued back to back: the first is superseded before it lists the inventory, so
   // it performs no inventory request at all and reports `false`; only the newer one settles the
   // state. (Before the inventory went global this pin raced two root-scoped list responses; the

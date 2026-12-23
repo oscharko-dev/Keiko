@@ -249,7 +249,7 @@ function windowsSetup(
   outcome: HelperLaunchProbeOutcome | typeof probeWindowsHelperLaunch,
   host?: UnguardedProcessHost,
   productionSpawn = false,
-  unavailable?: "missing" | "policy-refused",
+  unavailable?: "missing" | "policy-refused" | "chosen-standalone",
   windowsWorkspaceOnAnotherVolume = false,
 ): WindowsSetup {
   const paths = fixture();
@@ -296,9 +296,13 @@ function windowsSetup(
 const admission = { signal: new AbortController().signal, beforeSpawn: (): void => undefined };
 
 describe("a Windows run whose supervisor is blocked", () => {
-  it.each(["missing", "policy-refused"] as const)(
-    "starts and settles once when verified discovery says %s",
-    async (reason) => {
+  it.each([
+    ["missing", "warn"],
+    ["policy-refused", "warn"],
+    ["chosen-standalone", "info"],
+  ] as const)(
+    "starts and settles once without the supervisor when the reason is %s",
+    async (reason, level) => {
       const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
       const setup = windowsSetup("started", os.host, false, reason);
       const beforeSpawn = vi.fn();
@@ -311,7 +315,9 @@ describe("a Windows run whose supervisor is blocked", () => {
       expect(setup.spawnHelper).not.toHaveBeenCalled();
       expect(os.spawned).toHaveLength(1);
       expect(beforeSpawn).toHaveBeenCalledOnce();
-      expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain(reason);
+      const proof = proofOf(setup, "runtime.process-guard.unavailable");
+      expect(proof.line).toContain(reason);
+      expect(proof.level).toBe(level);
       expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
     },
   );

@@ -5,7 +5,10 @@ import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
 import { RetryMessage } from "./CodingWorkbenchChanges";
-import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
+import {
+  folderUnsupportedKey,
+  type WorkbenchExecutionLocation,
+} from "./CodingWorkbenchRepositorySelector";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { workspaceHoldNoticeKey } from "./codingWorkbenchLabels";
 import {
@@ -16,6 +19,7 @@ import type {
   LocationFailureReason,
   WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
+import { asksForPlace, type StartPlaceQuestion } from "./workbenchWorkPlace";
 
 const WarningIcon = Icons.warning;
 
@@ -24,9 +28,44 @@ const WarningIcon = Icons.warning;
 const LOCATION_FAILURE_KEYS = {
   unregistered: "codingWorkbench.repository.locationUnregistered",
   "git-unreadable": "codingWorkbench.repository.locationGitUnreadable",
+  "unsafe-repository": "codingWorkbench.repository.locationUnsafe",
   unbound: "codingWorkbench.repository.locationUnbound",
   "run-active": "codingWorkbench.repository.locationRunActive",
 } as const satisfies Record<LocationFailureReason, Parameters<CodingWorkbenchTranslate>[0]>;
+
+type AnsweredQuestion = Exclude<StartPlaceQuestion, "unsupported">;
+
+const QUESTION_KEYS = {
+  lost: {
+    title: "codingWorkbench.repository.worktreeLostTitle",
+    body: "codingWorkbench.repository.worktreeLostBody",
+  },
+  "lost-worktree-only": {
+    title: "codingWorkbench.repository.worktreeLostTitle",
+    body: "codingWorkbench.repository.worktreeLostBodyWorktreeOnly",
+  },
+  unknown: {
+    title: "codingWorkbench.repository.startPlaceTitle",
+    body: "codingWorkbench.repository.startPlaceBody",
+  },
+  folder: {
+    title: "codingWorkbench.repository.startFolderTitle",
+    body: "codingWorkbench.repository.startFolderBody",
+  },
+} as const satisfies Record<
+  AnsweredQuestion,
+  Record<"title" | "body", Parameters<CodingWorkbenchTranslate>[0]>
+>;
+
+// Without Git nobody can say that this folder is no repository.
+function questionBodyKey(
+  question: AnsweredQuestion,
+  gitMissing: boolean,
+): Parameters<CodingWorkbenchTranslate>[0] {
+  return question === "folder" && gitMissing
+    ? "codingWorkbench.repository.startFolderBodyNoGit"
+    : QUESTION_KEYS[question].body;
+}
 
 /**
  * The one sentence that says why the checkout cannot start. A refused folder is named as that (the
@@ -34,10 +73,14 @@ const LOCATION_FAILURE_KEYS = {
  * sentence, and no failure carries a second sentence that guesses another cause (#4371).
  */
 export function locationBlockerKey(
-  state: Pick<WorkbenchExecutionLocationState, "error" | "denied" | "reason" | "worktreeLost">,
+  state: Pick<
+    WorkbenchExecutionLocationState,
+    "error" | "denied" | "reason" | "question" | "gitMissing"
+  >,
 ): Parameters<CodingWorkbenchTranslate>[0] {
   if (state.denied) return "codingWorkbench.repository.deniedBlocker";
-  if (state.worktreeLost) return "codingWorkbench.repository.worktreeLostBody";
+  if (state.question === "unsupported") return folderUnsupportedKey(state.gitMissing);
+  if (state.question !== undefined) return questionBodyKey(state.question, state.gitMissing);
   if (!state.error) return "codingWorkbench.repository.locationBinding";
   return state.reason === undefined
     ? "codingWorkbench.repository.locationError"
@@ -52,16 +95,19 @@ export interface LocationChoiceProps {
 }
 
 /**
- * The worktree this window worked in is gone or damaged. The person decides where the next run
- * works; until then nothing starts, so it waits on them (design-system/messages.html#mapping).
+ * The worktree this window worked in is gone, or nothing says where the window works. The person
+ * decides; until then nothing starts, so it waits on them (design-system/messages.html#mapping).
  */
-function WorktreeLostNotice({
+function StartPlaceNotice({
+  question,
   locationState,
   repositoryRoot,
   offeredLocations,
   onSelectLocation,
-}: LocationChoiceProps): ReactNode {
+}: LocationChoiceProps & { readonly question: AnsweredQuestion }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  // An ordinary folder has no worktree to offer, so its one answer is the folder itself.
+  const inFolder = question === "folder";
   const localOffered = offeredLocations === undefined || offeredLocations.includes("local");
   return (
     <InlineMessage
@@ -70,16 +116,18 @@ function WorktreeLostNotice({
       announce
       data-testid="coding-worktree-lost"
       icon={<WarningIcon size={18} />}
-      title={t("codingWorkbench.repository.worktreeLostTitle")}
-      body={t("codingWorkbench.repository.worktreeLostBody")}
+      title={t(QUESTION_KEYS[question].title)}
+      body={t(questionBodyKey(question, locationState.gitMissing))}
       actions={
         <>
-          <Button onClick={locationState.requestFreshWorktree}>
-            {t("codingWorkbench.repository.worktreeLostNew")}
-          </Button>
+          {inFolder ? null : (
+            <Button onClick={locationState.requestFreshWorktree}>
+              {t("codingWorkbench.repository.worktreeLostNew")}
+            </Button>
+          )}
           {localOffered ? (
             <Button
-              variant="ghost"
+              {...(inFolder ? {} : { variant: "ghost" as const })}
               onClick={() => {
                 locationState.requestSelection({
                   kind: "location",
@@ -101,10 +149,12 @@ function WorktreeLostNotice({
 export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
   const { locationState } = props;
   const t = useCodingWorkbenchTranslate();
-  // The selector explains a refused folder. While the checkout is being read the start control
+  // The selector explains a folder that Keiko or Git refuses, or in which no run can work. While the checkout is being read the start control
   // keeps its readiness explanation, and the dock stays steady.
-  if (locationState.worktreeLost) return <WorktreeLostNotice {...props} />;
-  if (locationState.denied || !locationState.error) return null;
+  if (asksForPlace(locationState.question))
+    return <StartPlaceNotice {...props} question={locationState.question} />;
+  if (locationState.denied || locationState.reason === "unsafe-repository") return null;
+  if (!locationState.error) return null;
   return (
     <RetryMessage
       text={t(locationBlockerKey(locationState))}

@@ -206,6 +206,7 @@ describe("lab repository (fail closed)", () => {
       root: "/repo",
       branch: "main",
       requestedBy: "studio-operator",
+      placeChosen: true,
     });
     expect(() => assertCheckoutSelected(200)).not.toThrow();
     expect(() => assertCheckoutSelected(204)).not.toThrow();
@@ -238,9 +239,13 @@ describe("lab repository (fail closed)", () => {
         "/api/task-workspaces/folder",
         "/api/task-workspaces/local",
       ]);
-      expect(Object.keys(selections[0][1])).toEqual(["root", "requestedBy"]);
+      expect(Object.keys(selections[0][1])).toEqual(["root", "requestedBy", "placeChosen"]);
       expect(selections[1][1]).toEqual({ ...selections[0][1], attemptToken: "a".repeat(43) });
-      expect(folderRequest("/f")).toEqual({ root: "/f", requestedBy: "studio-operator" });
+      expect(folderRequest("/f")).toEqual({
+        root: "/f",
+        requestedBy: "studio-operator",
+        placeChosen: true,
+      });
       const refused = async (path) => ({ status: path === "/api/projects" ? 201 : 409, json: {} });
       await expect(selectLabCheckout(refused, folder, "main")).rejects.toThrow(
         /did not reserve the folder selection/u,

@@ -447,7 +447,9 @@
   /* The compact dock gives the transcript the remaining height. If the composer wraps or
      readiness expands, the dock has room to show its controls and scrolls long notices. */
   --workbench-dock-share: 50%;
-  grid-template-rows: minmax(3rem, 1fr) fit-content(var(--workbench-dock-share, 50%));
+  grid-template-rows: minmax(var(--workbench-stream-floor, 3rem), 1fr) fit-content(
+      var(--workbench-dock-share, 50%)
+    );
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   overflow: hidden;
@@ -457,6 +459,13 @@
 /* The run stands still until the person decides, so the decision card may take more of the window. */
 .session:has(.cmpDockNotices[data-decision="true"]) {
   --workbench-dock-share: 75%;
+}
+
+/* A question about the place of work is shown whole. Without an answer there is no next run, so in
+   a small window it may take the room of the transcript as well. */
+.session:has(.cmpDockNotices[data-decision="notice"]) {
+  --workbench-dock-share: 100%;
+  --workbench-stream-floor: 0px;
 }
 
 /* Readiness can reflow without moving controls in the separate composer grid row. */
@@ -800,6 +809,12 @@ output.helpText {
   border-block-start: thin solid var(--border-subtle);
   padding-block: var(--space-3);
   background: var(--decision-surface, var(--surface-inset));
+}
+
+/* A message that waits on the person is short: it is shown whole, answers included, and the composer
+   below gives way. */
+.cmpDockNotices[data-decision="notice"] {
+  flex: none;
 }
 
 .cmpDecisionAnswers > p {
@@ -2829,7 +2844,7 @@ fieldset.questionOptions {
       var(--space-16)
     );
     grid-template-rows:
-      minmax(var(--space-10), 1fr)
+      minmax(var(--workbench-stream-floor, var(--space-10)), 1fr)
       fit-content(
         max(
           var(--workbench-dock-share, 50%),

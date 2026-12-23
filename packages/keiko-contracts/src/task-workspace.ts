@@ -626,10 +626,25 @@ export interface WorkspaceInstance {
 }
 
 /** The folder selection authorized by a paired Workbench. */
-export interface FolderWorkspaceSelectionIntent {
+export interface FolderWorkspaceSelectionIntent extends OwnFolderChoice {
   readonly root: string;
   readonly requestedBy: string;
 }
+
+/**
+ * Every request that can bind the person's own folder (a Local checkout or an ordinary folder) says
+ * whether the person chose it for this Workbench. Only their own click sets it, never a default, a
+ * restored layout or a retry of one (#4931). Without it the server refuses with
+ * {@link PLACE_CHOICE_REQUIRED} where the Workbench last worked in a worktree.
+ */
+export interface OwnFolderChoice {
+  readonly placeChosen?: true | undefined;
+}
+
+export const PLACE_CHOICE_REQUIRED = "PLACE_CHOICE_REQUIRED";
+
+/** The folder selected as an ordinary folder holds a Git repository. */
+export const FOLDER_IS_REPOSITORY = "FOLDER_IS_REPOSITORY";
 
 /** The opaque, single-use server receipt must stay private to the selection client. */
 export interface FolderWorkspaceSelectionAttempt {

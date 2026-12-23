@@ -165,6 +165,7 @@ type OptionalOrchestratorDeps = Pick<
   | "runEffort"
   | "runtimeVersion"
   | "taskHasShellTool"
+  | "runShellWithheld"
   | "toolBudgetExhausted"
 >;
 type ProjectMemoryRequest = Parameters<CodingRuntimeProjectMemoryPort["getContextForRun"]>[0];
@@ -232,6 +233,7 @@ function optionalOrchestratorDeps(input: {
   readonly runEffort?: ((runId: string) => CodingRuntimeHostRunEffort | undefined) | undefined;
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
 }): Partial<OptionalOrchestratorDeps> {
   return {
@@ -252,6 +254,7 @@ function optionalOrchestratorDeps(input: {
 // The run facts a test sets explicitly: unset reads as unknown, which is not the same as false.
 function runFactDeps(input: {
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly claimContinuingTask?: CodingRunAdmission["claim"] | undefined;
   readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
@@ -262,6 +265,7 @@ function runFactDeps(input: {
       ? {}
       : { claimContinuingTask: input.claimContinuingTask }),
     ...(input.taskHasShellTool === undefined ? {} : { taskHasShellTool: input.taskHasShellTool }),
+    ...(input.runShellWithheld === undefined ? {} : { runShellWithheld: input.runShellWithheld }),
     ...(input.toolBudgetExhausted === undefined
       ? {}
       : { toolBudgetExhausted: input.toolBudgetExhausted }),
@@ -376,6 +380,7 @@ interface FixtureOptions {
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   // Whether the composed tool profile hands the model a shell tool; unset reads as unknown.
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   // Whether the run's tool-call or patch budget is used up (#4491); unset reads as not.
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly claimContinuingTask?: CodingRunAdmission["claim"] | undefined;
@@ -581,6 +586,7 @@ function fixtureFrom({
   workspaceInventory,
   runtimeVersion,
   taskHasShellTool,
+  runShellWithheld,
   toolBudgetExhausted,
   noActiveWorkspace,
   workspaceBranch,
@@ -849,6 +855,7 @@ function fixtureFrom({
         runEffort,
         runtimeVersion,
         taskHasShellTool,
+        runShellWithheld,
         toolBudgetExhausted,
       }),
       ...(history === undefined ? {} : { history }),
@@ -3091,6 +3098,32 @@ describe("CodingRuntimeOrchestrator", () => {
     releaseSelection?.();
     expect(release).toHaveBeenCalledOnce();
     expect(f.manager.stop).toHaveBeenCalledTimes(3);
+  });
+
+  // #4944: the open question about the process end replaced the reason the start had failed with.
+  it("keeps what ended a start when the end of its process cannot be proven", async () => {
+    const f = fixture();
+    f.manager.start.mockResolvedValue({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+      retryable: false,
+      observedFailureCode: "start-timeout",
+    });
+    await f.orchestrator.start(start);
+    const cause = f.orchestrator.getSnapshot("run-1");
+    expect(cause).toMatchObject({ state: "recovery-required", failureCode: "recovery-required" });
+    expect(cause?.recoveryCause).toBeDefined();
+    expect(cause?.recoveryCause).not.toBe("recovery-required");
+  });
+
+  it("offers another folder in the same window while the ended run still cleans up", () => {
+    const f = fixture();
+    f.manager.health.mockReturnValue({
+      status: "stopping",
+      activeRunId: "run-1",
+      cleanupPending: true,
+    });
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
   });
 
   it("disposes minted authority if the first snapshot cannot be prepared", async () => {
@@ -12377,6 +12410,75 @@ describe("terminal run cause (F9, #3873)", () => {
     },
   );
 
+  // #4944: the open question about the process end replaced the reason the run had ended with.
+  it.each([
+    ["the end cannot be proven", { ok: false, failureCode: "runtime-reap-unproven" }],
+    ["the stop throws", new Error("reap failed")],
+  ] as const)("keeps the failed model step as the cause when %s", async (_name, stopped) => {
+    const { f, records } = settledWith("failed", terminalFacts("invalid-tool-call"));
+    if (stopped instanceof Error) f.manager.stop.mockRejectedValue(stopped);
+    else f.manager.stop.mockResolvedValue({ ...stopped, retryable: false });
+    await f.orchestrator.start(start);
+    await vi.waitFor(() => {
+      expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+        state: "recovery-required",
+        failureCode: "recovery-required",
+        recoveryCause: "model-turn-failed",
+      });
+    });
+    expect(records.find((event) => event.op === "coding-runtime.run.settled")).toMatchObject({
+      extra: {
+        state: "recovery-required",
+        failureCode: "recovery-required",
+        recoveryCause: "model-turn-failed",
+        failureBasis: "model-call-failure",
+        modelCallFailure: "invalid-tool-call",
+      },
+    });
+  });
+
+  it.each(["failed", "signalled"] as const)(
+    "settles a finished turn whose runtime ended as %s without asking for recovery",
+    async (status) => {
+      const { f } = settledWith("succeeded", terminalFacts(undefined));
+      f.manager.stop.mockResolvedValue({ ok: true, status: "stopped" });
+      const nothing = { byteCount: 0, lineCount: 0, sha256: "0".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({
+        status,
+        exitCode: status === "failed" ? 1 : null,
+        output: nothing,
+        error: nothing,
+      });
+      await f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+          state: "failed",
+          failureCode: "runtime-failed",
+        });
+      });
+    },
+  );
+
+  // Windows lab 2026-12-23: a runtime that ended from outside in the middle of a turn left the run
+  // `cancelled` without a word, as if a person had stopped it.
+  it.each(["failed", "signalled"] as const)(
+    "names the unexpected end of a runtime that ended as %s while its turn was cut off",
+    async (status) => {
+      const { f, records } = settledWith("cancelled", terminalFacts(undefined));
+      f.manager.stop.mockResolvedValue({ ok: true, status: "stopped" });
+      const nothing = { byteCount: 0, lineCount: 0, sha256: "0".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({ status, exitCode: 1, output: nothing, error: nothing });
+      await f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+          state: "failed",
+          failureCode: "runtime-failed",
+        });
+      });
+      expect(settledLine(records)).toMatchObject({ extra: { failureCode: "runtime-failed" } });
+    },
+  );
+
   it("settles a run whose model call the gateway cut at its output bound as output-limit-reached", async () => {
     const { f, records } = settledWith(
       "failed",
@@ -12808,6 +12910,7 @@ describe("verification truth at task settlement", () => {
   async function runningTask(
     taskHasShellTool?: boolean,
     toolBudgetExhausted?: (runId: string) => boolean,
+    runShellWithheld?: (runId: string) => boolean,
   ) {
     const log = captureActivityLog();
     const f = fixtureFrom({
@@ -12816,6 +12919,7 @@ describe("verification truth at task settlement", () => {
       activityLog: log.activityLog,
       taskHasShellTool,
       toolBudgetExhausted,
+      runShellWithheld,
     });
     let finish: ((outcome: CodingRuntimeTaskOutcome) => void) | undefined;
     const completion = new Promise<CodingRuntimeTaskOutcome>((resolve) => {
@@ -13277,8 +13381,11 @@ describe("verification truth at task settlement", () => {
   });
 
   describe("the continuation a run's tool profile can follow", () => {
-    async function continuedIntent(taskHasShellTool: boolean | undefined): Promise<string> {
-      const { f, finish } = await runningTask(taskHasShellTool);
+    async function continuedIntent(
+      taskHasShellTool: boolean | undefined,
+      runShellWithheld?: (runId: string) => boolean,
+    ): Promise<string> {
+      const { f, finish } = await runningTask(taskHasShellTool, undefined, runShellWithheld);
       f.orchestrator.observeEditOutcome("run-1", { kind: "applied" });
       await provenFailure(f);
       finish();
@@ -13296,6 +13403,12 @@ describe("verification truth at task settlement", () => {
       );
       expect(intent.toLowerCase()).not.toContain("shell");
       expect(intent).toContain("governed verification tool");
+    });
+
+    it("sends a sandboxed run back to the governed checks, though its profile has a shell", async () => {
+      const intent = await continuedIntent(true, (runId) => runId === "run-1");
+      expect(intent).toContain("governed verification tool");
+      expect(intent.toLowerCase()).not.toContain("shell");
     });
 
     it.each([true, undefined])(

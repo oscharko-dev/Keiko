@@ -1,0 +1,621 @@
+diff --git a/scripts/__tests__/customer-shape-litellm-twin.test.mjs b/scripts/__tests__/customer-shape-litellm-twin.test.mjs
+index 83d1da201..182681881 100644
+--- a/scripts/__tests__/customer-shape-litellm-twin.test.mjs
++++ b/scripts/__tests__/customer-shape-litellm-twin.test.mjs
+@@ -91,6 +91,7 @@ describe("customer-shape LiteLLM twin", () => {
+       ["lost-connection", 200, "lost"],
+       ["empty-answer", 200, '"finish_reason":"stop"'],
+       ["malformed-answer", 200, '"delta"\n\n'],
++      ["malformed-answer-after-a-line", 200, String.raw`partial reply.\n"`],
+     ])("answers %s as often as planned and then goes on", async (fault, status, part) => {
+       await planned([{ fault, times: 2 }, read], async (twin) => {
+         for (const _attempt of [1, 2]) {
+diff --git a/scripts/__tests__/release-customer-coding-task.test.mjs b/scripts/__tests__/release-customer-coding-task.test.mjs
+index acdaf76f4..4da248941 100644
+--- a/scripts/__tests__/release-customer-coding-task.test.mjs
++++ b/scripts/__tests__/release-customer-coding-task.test.mjs
+@@ -622,6 +622,31 @@ describe("customer coding task", () => {
+       expect(codingTaskVerdict(plan.results, root)).toBe("task-completed");
+     });
+ 
++    it("asks Keiko for the tests where the runtime has no shell", () => {
++      const plan = codingTaskPlan(root);
++      const withoutShell = { offered: new Set(["read", "edit", "write", "keiko_verification"]) };
++      const asked = [];
++      let result;
++      let content;
++      for (let call = plan.next(undefined, withoutShell); call !== undefined;) {
++        if (call.name === "keiko_verification") {
++          asked.push(call.name);
++          result =
++            asked.length === 1
++              ? { status: "failed", reasonCode: "VERIFICATION_FAILED" }
++              : { status: "completed" };
++          content = JSON.stringify(result);
++        } else {
++          result = undefined;
++          content = runNative(call);
++        }
++        call = plan.next(result, { ...withoutShell, content });
++      }
++      expect(asked).toHaveLength(2);
++      expect(plan.results.map(({ usable }) => usable)).toEqual(Array(7).fill(true));
++      expect(codingTaskVerdict(plan.results, root)).toBe("task-completed");
++    });
++
+     it.each([
+       ["reads-refused", 1, "The file could not be read"],
+       // The answer sounds like success, but the file kept its content.
+diff --git a/scripts/__tests__/release-customer-replaced-programs.test.mjs b/scripts/__tests__/release-customer-replaced-programs.test.mjs
+index 7327875be..c1360f693 100644
+--- a/scripts/__tests__/release-customer-replaced-programs.test.mjs
++++ b/scripts/__tests__/release-customer-replaced-programs.test.mjs
+@@ -1,6 +1,11 @@
+ import { readFileSync } from "node:fs";
+ import { describe, expect, it } from "vitest";
+-import { searchDefect, searchPlan } from "../testing/release-lab/customer-coding-task.mjs";
++import {
++  oneEditPlan,
++  searchDefect,
++  searchPlan,
++  undoDefect,
++} from "../testing/release-lab/customer-coding-task.mjs";
+ import {
+   attemptsIn,
+   countByProgram,
+@@ -8,6 +13,7 @@ import {
+   noticeDefect,
+   openConsentDefect,
+   refusedApprovalDefect,
++  firstRunWays,
+   replacedVerdict,
+   runtimeChains,
+ } from "../testing/release-lab/customer-replaced-programs.mjs";
+@@ -48,9 +54,36 @@ describe("programs that protection software replaces", () => {
+     ...{ first: done, second: done, refused: done, found: done, later: done, window: done },
+     coding: [coded, coded, asked, coded, coded, coded],
+     maven: [done, done],
++    undone: [done, done],
+     consent: done,
++    firstRuns: { "first-run-full-access": asked, "first-run-supervised": coded },
+   };
+ 
++  it("judges every Undo, also one that has no result", () => {
++    expect(replacedVerdict({ ...all, undone: [done] })).toBe("undo-broke");
++    expect(replacedVerdict({ ...all, undone: undefined })).toBe("undo-broke");
++    const left = { ...done, defect: "undo-left-the-file" };
++    expect(replacedVerdict({ ...all, undone: [done, left] })).toBe("undo-left-the-file");
++  });
++
++  it("lets each mode be the very first task once, and judges both", () => {
++    expect(firstRunWays("nothing").every(({ mode }) => mode?.label !== undefined)).toBe(true);
++    expect(firstRunWays("nothing").map(({ name }) => name)).toEqual([
++      "first-run-full-access",
++      "first-run-supervised",
++    ]);
++    expect(firstRunWays("refused").map(({ name }) => name)).toEqual([
++      "first-run-supervised",
++      "first-run-full-access",
++    ]);
++    const firstRuns = {
++      ...all.firstRuns,
++      "first-run-supervised": { state: "failed", verdict: "task-completed" },
++    };
++    expect(replacedVerdict({ ...all, firstRuns })).toBe("first-run-supervised-failed");
++    expect(replacedVerdict({ ...all, firstRuns: {} })).toBe("first-run-full-access-broke");
++  });
++
+   it("names the first thing a person could not do", () => {
+     expect(replacedVerdict(all)).toBe("works-without-programs");
+     const failed = { state: "failed", told: "{}" };
+@@ -185,6 +218,33 @@ describe("programs that protection software replaces", () => {
+     expect(searchDefect(searchPlan())).toBe("search-not-measured");
+   });
+ 
++  it("searches and edits with the runtime's own tools where a run offers them", () => {
++    const offered = new Set(["edit", "grep"]);
++    expect(searchPlan().next(undefined, { offered }).name).toBe("grep");
++    const plan = oneEditPlan();
++    expect(plan.next(undefined, { offered }).name).toBe("edit");
++    expect(plan.next(undefined, { offered, content: "edited" })).toBeUndefined();
++    expect(plan).toMatchObject({ native: true, answer: "edited" });
++    const governed = oneEditPlan();
++    expect(
++      governed.next(undefined, { offered: new Set(["keiko_changeset_edit"]) }),
++    ).toBeUndefined();
++    expect(governed.native).toBe(false);
++    const without = oneEditPlan();
++    expect(without.next(undefined, { offered: new Set(["read"]) })).toBeUndefined();
++    expect(undoDefect(without)).toBe("undo-not-measured");
++  });
++
++  it("takes an Undo for done only when the old file is back", () => {
++    const facts = { native: true, undo: "undone", edited: true, back: true };
++    expect(undoDefect(facts)).toBeUndefined();
++    expect(undoDefect({ ...facts, native: false, undo: undefined })).toBeUndefined();
++    expect(undoDefect({ ...facts, native: undefined })).toBe("undo-not-measured");
++    expect(undoDefect({ ...facts, edited: false })).toBe("undo-edit-did-not-work");
++    expect(undoDefect({ ...facts, undo: "not-offered" })).toBe("undo-not-offered");
++    expect(undoDefect({ ...facts, back: false })).toBe("undo-left-the-file");
++  });
++
+   it("measures every answer the job script knows, and no other", () => {
+     const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
+     const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
+diff --git a/scripts/lib/customer-shape-litellm-twin.mjs b/scripts/lib/customer-shape-litellm-twin.mjs
+index 7c9044716..9da01f50b 100644
+--- a/scripts/lib/customer-shape-litellm-twin.mjs
++++ b/scripts/lib/customer-shape-litellm-twin.mjs
+@@ -364,11 +364,13 @@ function streamRejection(behavior) {
+ const failedStatus = (status, type, message) => (response) =>
+   sendJson(response, { error: { message, type, param: null, code: String(status) } }, status);
+ 
+-function partOfAnAnswer(response) {
++function partOfAnAnswer(response, content = "Synthetic partial reply.") {
+   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+-  writeFrame(response, { role: "assistant", content: "Synthetic partial reply." });
++  writeFrame(response, { role: "assistant", content });
+ }
+ 
++const BROKEN_FRAME = 'data: {"choices": [{"index": 0, "delta"\n\ndata: [DONE]\n\n';
++
+ /** What a model behind a gateway answers instead of a usable step; `no-answer` keeps the line open. */
+ const FAULTS = Object.freeze({
+   "rate-limited": failedStatus(429, "throttling_error", "Synthetic rate limit reached."),
+@@ -395,7 +397,12 @@ const FAULTS = Object.freeze({
+   },
+   "malformed-answer": (response) => {
+     partOfAnAnswer(response);
+-    response.end('data: {"choices": [{"index": 0, "delta"\n\ndata: [DONE]\n\n');
++    response.end(BROKEN_FRAME);
++  },
++  // A finished line has reached the runtime already, so the gateway cannot ask again unseen.
++  "malformed-answer-after-a-line": (response) => {
++    partOfAnAnswer(response, "Synthetic partial reply.\n");
++    response.end(BROKEN_FRAME);
+   },
+   "no-answer": () => undefined,
+ });
+diff --git a/scripts/testing/release-lab/customer-coding-task.mjs b/scripts/testing/release-lab/customer-coding-task.mjs
+index bfad9b189..09d3e8525 100644
+--- a/scripts/testing/release-lab/customer-coding-task.mjs
++++ b/scripts/testing/release-lab/customer-coding-task.mjs
+@@ -313,6 +313,15 @@ const native = {
+     arguments: { path: SOURCE, oldString, newString },
+   }),
+ };
++const REPORT_TEXT = "The sum is repaired.\n";
++
++/** The same three changes and the tests, with the tools of the runtime itself. */
++export const NATIVE_WORK = Object.freeze([
++  native.edit(BODY.original, BODY.repaired),
++  { name: "write", arguments: { path: TEST, content: TEST_TEXT } },
++  { name: "write", arguments: { path: REPORT, content: REPORT_TEXT } },
++  native.runTests,
++]);
+ const summaryCount = (text, word) => new RegExp(`\\b${word} (\\d+)\\b`, "u").exec(text)?.[1];
+ 
+ // On macOS the runtime edits with its own tools inside the sandbox. They answer the model in plain
+@@ -347,6 +356,13 @@ const NATIVE_STEPS = Object.freeze([
+   },
+ ]);
+ 
++/** Without a shell of its own a run asks Keiko for the project's tests, and only edits natively. */
++const NATIVE_WITHOUT_SHELL = Object.freeze(
++  NATIVE_STEPS.map((step) =>
++    step.proves.endsWith("-test") ? { proves: step.proves, call: runTests } : step,
++  ),
++);
++
+ const SHELL_CHECKS_ALONE = Object.freeze({
+   proves: CHECKS_ALONE.proves,
+   call: () => native.runTests,
+@@ -394,8 +410,8 @@ export function codingTaskPlan(root) {
+   let step = 0;
+   let shell;
+   const judge = (result, content) => {
+-    const native = plan.tools === "native" || shell !== undefined;
+     const last = shell ?? steps[step - 1];
++    const native = last.done !== undefined;
+     const outcome = native
+       ? nativeOutcome(last, content, root)
+       : governedOutcome(last, result, root);
+@@ -408,7 +424,7 @@ export function codingTaskPlan(root) {
+     plan.results.push(outcome);
+     if (outcome.usable) return true;
+     reportAnswer(native ? content : result);
+-    if (native || REFUSAL_VERDICTS[last.proves] !== "edits-refused") return false;
++    if (plan.tools === "native" || REFUSAL_VERDICTS[last.proves] !== "edits-refused") return false;
+     steps = [CHECKS_ALONE];
+     step = 0;
+     return true;
+@@ -416,7 +432,7 @@ export function codingTaskPlan(root) {
+   plan.next = (result, { offered = new Set(), content } = {}) => {
+     if (step === 0 && usesNativeTools(offered)) {
+       plan.tools = "native";
+-      steps = NATIVE_STEPS;
++      steps = offered.has("shell") ? NATIVE_STEPS : NATIVE_WITHOUT_SHELL;
+     }
+     plan.offered = offered;
+     if (step > 0 && !judge(result, content)) return undefined;
+@@ -431,7 +447,7 @@ export function codingTaskPlan(root) {
+ 
+ export const toolCall = (call) => ({ name: call.name, arguments: JSON.stringify(call.arguments) });
+ 
+-function usesNativeTools(offered) {
++export function usesNativeTools(offered) {
+   return offered.has("edit") && !offered.has("keiko_changeset_edit");
+ }
+ 
+@@ -603,13 +619,15 @@ export function singleCheckPlan(label, second) {
+ export function searchPlan() {
+   const plan = { answer: undefined, mayAsk: () => false, next: undefined };
+   let asked = false;
+-  plan.next = (_result, { content } = {}) => {
++  plan.next = (_result, { content, offered = new Set() } = {}) => {
+     if (asked) {
+       plan.answer = String(content ?? "");
+       process.stdout.write(`search: ${withoutPaths(plan.answer).slice(0, 600)}\n`);
+       return undefined;
+     }
+     asked = true;
++    if (usesNativeTools(offered))
++      return toolCall({ name: "grep", arguments: { pattern: "export function sum" } });
+     return toolCall({
+       name: "keiko_repository_search",
+       arguments: {
+@@ -621,6 +639,36 @@ export function searchPlan() {
+   return plan;
+ }
+ 
++/** Undefined where a run offers no edit at all: that measures nothing. */
++function editsNatively(offered) {
++  if (offered.has("keiko_changeset_edit")) return false;
++  return offered.has("edit") ? true : undefined;
++}
++
++/** One edit of the runtime's own tools, for a person to take back; nothing where they are missing. */
++export function oneEditPlan() {
++  const plan = { native: undefined, answer: undefined, mayAsk: () => false, next: undefined };
++  const calls = [NATIVE_WORK[0]];
++  plan.next = (_result, { content, offered = new Set() } = {}) => {
++    plan.native ??= editsNatively(offered);
++    if (!plan.native) return undefined;
++    const call = calls.shift();
++    if (call !== undefined) return toolCall(call);
++    plan.answer ??= String(content ?? "");
++    return undefined;
++  };
++  return plan;
++}
++
++/** What a person saw of an Undo, and whether the file is the old one again. */
++export function undoDefect({ native, undo, edited, back }) {
++  if (native === undefined) return "undo-not-measured";
++  if (!native) return undefined;
++  if (!edited) return "undo-edit-did-not-work";
++  if (undo !== "undone") return `undo-${undo ?? "broke"}`;
++  return back ? undefined : "undo-left-the-file";
++}
++
+ /** An empty answer for a text that is there would tell the model that the project lacks it. */
+ export function searchDefect({ answer }) {
+   if (answer === undefined) return "search-not-measured";
+diff --git a/scripts/testing/release-lab/customer-replaced-programs.mjs b/scripts/testing/release-lab/customer-replaced-programs.mjs
+index ffdccc705..797d6d22e 100644
+--- a/scripts/testing/release-lab/customer-replaced-programs.mjs
++++ b/scripts/testing/release-lab/customer-replaced-programs.mjs
+@@ -16,17 +16,21 @@ import {
+   CODING_TASK,
+   codingTaskPlan,
+   codingTaskVerdict,
++  oneEditPlan,
+   searchDefect,
+   searchPlan,
+   singleCheckDefect,
+   singleCheckPlan,
+   TESTS_RAN,
++  undoDefect,
+   withoutPaths,
+ } from "./customer-coding-task.mjs";
+ import { watchProcesses } from "./customer-processes.mjs";
+ import { quarantinedVerdict, startQuarantine } from "./customer-quarantine.mjs";
+-import { runInWindow } from "./customer-window.mjs";
++import { runInWindow, undoLastTurn } from "./customer-window.mjs";
+ import {
++  activateCustomerModel,
++  addProject,
+   admitted,
+   ASK_FIRST,
+   FULL_ACCESS,
+@@ -40,6 +44,7 @@ import {
+   selectWorktree,
+   startSimpleRun,
+   startWorkbench,
++  SUPERVISED,
+   trustWhenAsked,
+   until,
+   watchRun,
+@@ -168,6 +173,24 @@ const WAYS = [
+ ];
+ const MAVEN_WAYS = WAYS.filter(({ mode }) => mode === FULL_ACCESS);
+ 
++/** The window says where it would work; the person leaves that as it is (#4964). */
++async function reportPlace(window) {
++  const shown = await window.getByRole("combobox", { name: "Work in" }).innerText();
++  process.stdout.write(`first run, place shown: ${withoutPaths(shown).replaceAll("\n", " ")}\n`);
++}
++
++/**
++ * #4964: the first tasks of a new installation, started in the window. The lab adds the project and
++ * chooses no place of work; "Local" is only what the window shows. On the machine with the helper
++ * refused Supervised comes first, elsewhere Full access, so each mode is the very first task once.
++ */
++export function firstRunWays(answer) {
++  const full = { name: "first-run-full-access", mode: FULL_ACCESS };
++  const supervised = { name: "first-run-supervised", mode: SUPERVISED };
++  const ordered = answer === "refused" ? [supervised, full] : [full, supervised];
++  return ordered.map((way) => ({ ...way, inWindow: true, unchosen: true, first: reportPlace }));
++}
++
+ export function createProject(context, name, addProject) {
+   const repository = join(dirname(context.repository), name);
+   createRepository(repository, `https://code.example.invalid/team/${name}.git`);
+@@ -175,7 +198,11 @@ export function createProject(context, name, addProject) {
+   return realpathSync(repository);
+ }
+ 
+-async function selectWay(session, repository, { worktree }) {
++async function selectWay(session, repository, { worktree, unchosen }) {
++  if (unchosen) {
++    await addProject(session, repository);
++    return repository;
++  }
+   if (!worktree) {
+     await selectRepository(session, repository);
+     return repository;
+@@ -207,7 +234,7 @@ export async function runWay(context, session, way, work) {
+     const name = basename(repository);
+     const { viewport } = way;
+     const place = { name, repository, viewport };
+-    const watched = { disturb: disturb && (() => disturb(root)), afterwards };
++    const watched = { disturb: disturb && (() => disturb(root)), first: way.first, afterwards };
+     const shown = await runInWindow(context, { ...place, prepare, task, budgetMs, ...watched });
+     reportWindow(name, shown.text);
+     const { runId, snapshot, buttons } = shown;
+@@ -254,6 +281,46 @@ async function mavenTests(context, session, way) {
+   return { told, notice, defect: singleCheckDefect(planned.answer) };
+ }
+ 
++/** What Keiko noted about an Undo: closed words, counts and ids only. */
++function reportUndoLog({ stateDir }, runId) {
++  for (const line of activityLogLines(stateDir)) {
++    const { op, level, runId: owner, extra = {} } = line;
++    if (!/^coding-runtime\.(?:undo-window|revert)/u.test(op ?? "")) continue;
++    if ((owner ?? extra.runId ?? runId) !== runId) continue;
++    process.stdout.write(
++      `undo log: ${withoutPaths(JSON.stringify({ op, level, ...line, ...extra })).slice(0, 700)}\n`,
++    );
++  }
++}
++
++/** One edit in the window, which the person then takes back. */
++async function undoneEdit(context, session, way) {
++  const repository = createProject(context, `undo-${way.name}`, addCodingProject);
++  const plan = oneEditPlan();
++  const facts = { native: undefined, undo: undefined, edited: false, back: false };
++  const source = (root) => readFileSync(join(root, "src/sum.js"), "utf8").replaceAll("\r\n", "\n");
++  let place;
++  let before;
++  const { told, runId, notice } = await runWay(context, session, way, {
++    ...{ repository, text: "Repair the sum.", budgetMs: FIRST_TASK_MS },
++    plan: (root) => {
++      place = root;
++      before = source(root);
++      return plan;
++    },
++    afterwards: async (window, picture) => {
++      facts.native = plan.native;
++      facts.edited = source(place) !== before;
++      if (plan.native) facts.undo = await undoLastTurn(window);
++      await picture("after-undo.png");
++      facts.back = source(place) === before;
++    },
++  });
++  reportUndoLog(context, runId);
++  process.stdout.write(`${JSON.stringify({ undo: way.name, ...facts })}\n`);
++  return { told, notice, defect: undoDefect(facts) };
++}
++
+ /** A task without any tool in the window, for what the window itself says after a restart. */
+ async function windowAfterRestart(context, session) {
+   const repository = createProject(context, "task-window-after-restart", addCodingProject);
+@@ -294,8 +361,9 @@ function repeatedNoticeDefect(looked) {
+   return undefined;
+ }
+ 
+-function noticesDefect({ coding, maven = [], window, guardMissing }) {
+-  const before = [...coding, ...maven].map((answer) => answer?.notice);
++function noticesDefect({ firstRuns = {}, coding, maven = [], undone = [], window, guardMissing }) {
++  const windows = [...Object.values(firstRuns), ...coding, ...maven, ...undone];
++  const before = windows.map((answer) => answer?.notice);
+   return noticeDefect(before, guardMissing) ?? noticeDefect([window?.notice], guardMissing);
+ }
+ 
+@@ -425,6 +493,15 @@ export async function qualifyReplacedPrograms(context) {
+ 
+ async function exerciseReplacedPrograms(context) {
+   let session;
++  // Before anything else chose a place of work: pairing and the model only, then the window.
++  const firstRuns = {};
++  await phase("first-start", async () => {
++    session = await pairCustomerProduct(context);
++    await activateCustomerModel(session);
++  });
++  for (const way of firstRunWays(process.env.KEIKO_CUSTOMER_ANSWER)) {
++    firstRuns[way.name] = await phase(way.name, () => codingTask(context, session, way));
++  }
+   await phase("start", async () => {
+     session = await prepareWorkbench(context);
+   });
+@@ -444,6 +521,9 @@ async function exerciseReplacedPrograms(context) {
+   const refused = await phase("refused-approval", () => refusedApproval(context, session));
+   const consent = await phase("open-consent", () => openConsent(context, session));
+   const found = await phase("search", () => search(context, session));
++  const undone = [];
++  for (const way of MAVEN_WAYS)
++    undone.push(await phase(`undo-${way.name}`, () => undoneEdit(context, session, way)));
+   await phase("restart", async () => {
+     context.stop();
+     context.start();
+@@ -452,7 +532,8 @@ async function exerciseReplacedPrograms(context) {
+   const later = await phase("task-after-restart", () => simple(context, session));
+   const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
+   const guardMissing = lacksGuard(process.env.KEIKO_CUSTOMER_ANSWER);
+-  const answers = { first, second, coding, maven, refused, consent, found, later, window };
++  const answers = { first, second, coding, maven, refused, consent, found, undone, later, window };
++  answers.firstRuns = firstRuns;
+   return replacedVerdict({ ...answers, guardMissing });
+ }
+ 
+@@ -484,8 +565,9 @@ function mavenDefect(way, maven, index) {
+ 
+ /** The first thing a person could not do; `works-without-programs` when everything worked. */
+ export function replacedVerdict(answers) {
+-  const { first, second, coding, maven, refused, consent, found, later, window } = answers;
++  const { first, second, coding, maven, refused, consent, found, undone, later, window } = answers;
+   const defects = [
++    ...firstRunWays().map((way) => codingDefect(way, answers.firstRuns?.[way.name])),
+     taskDefect("first-task", first),
+     taskDefect("second-task", second),
+     ...WAYS.map((way, index) => codingDefect(way, coding[index])),
+@@ -493,6 +575,9 @@ export function replacedVerdict(answers) {
+     refused?.told === undefined ? "refused-approval-broke" : refused.defect,
+     consent?.told === undefined ? "open-consent-broke" : consent.defect,
+     found?.told === undefined ? "search-broke" : found.defect,
++    ...MAVEN_WAYS.map((_way, index) =>
++      undone?.[index]?.told === undefined ? "undo-broke" : undone[index].defect,
++    ),
+     taskDefect("later-task", later),
+     taskDefect("window-after-restart", window),
+     noticesDefect(answers),
+diff --git a/scripts/testing/release-lab/customer-run-recovery.mjs b/scripts/testing/release-lab/customer-run-recovery.mjs
+index 66d857a51..8ea2ef08f 100644
+--- a/scripts/testing/release-lab/customer-run-recovery.mjs
++++ b/scripts/testing/release-lab/customer-run-recovery.mjs
+@@ -14,9 +14,11 @@ import {
+   addCodingProject,
+   CHANGED_FILES,
+   closedCode,
++  NATIVE_WORK,
+   runTests,
+   severalChanges,
+   toolCall,
++  usesNativeTools,
+   withoutPaths,
+ } from "./customer-coding-task.mjs";
+ import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
+@@ -137,15 +139,27 @@ export const BREAKS = Object.freeze({
+   ],
+ });
+ 
++/** A missing argument has to be missed by a tool this run offers. */
++function ownMistake(mistake, native) {
++  if (!native || mistake.name !== "keiko_repository_search") return mistake;
++  const call = toolCall({ name: "edit", arguments: { path: "src/sum.js", oldString: "sum" } });
++  return { ...mistake, ...call };
++}
++
+ /** The model's part of the task: the changes, then the tests, with its mistake at the named place. */
+ export function brokenPlan(root, { place, mistake }, beforeLastAnswer = () => undefined) {
+-  const changes = () => toolCall(severalChanges(root));
+-  const steps = [changes, () => toolCall(runTests())];
+-  if (mistake !== undefined)
+-    steps.splice(["first", "changes", "check"].indexOf(place), 0, () => mistake);
++  const governed = [() => toolCall(severalChanges(root)), () => toolCall(runTests())];
++  let steps;
++  const planned = (native, shell) => {
++    const calls = shell ? NATIVE_WORK : [...NATIVE_WORK.slice(0, -1), runTests()];
++    const work = native ? calls.map((call) => () => toolCall(call)) : governed;
++    const at = { first: 0, changes: work.length - 1, check: work.length }[place];
++    return mistake === undefined ? work : work.toSpliced(at, 0, () => ownMistake(mistake, native));
++  };
+   let step = 0;
+   return {
+-    next: () => {
++    next: (_result, { offered = new Set() } = {}) => {
++      steps ??= planned(usesNativeTools(offered), offered.has("shell"));
+       if (step === steps.length) return undefined;
+       step += 1;
+       if (step === steps.length) beforeLastAnswer();
+diff --git a/scripts/testing/release-lab/customer-window.mjs b/scripts/testing/release-lab/customer-window.mjs
+index 305209a05..98245b655 100644
+--- a/scripts/testing/release-lab/customer-window.mjs
++++ b/scripts/testing/release-lab/customer-window.mjs
+@@ -161,7 +161,9 @@ export async function withPersonsWindow(product, folder, { watch, work }) {
+ 
+ /** The person opens their newest or oldest task again from Coding History, as they come back to it. */
+ export async function openFromHistory(window, { oldest = false } = {}) {
+-  await window.getByRole("button", { name: HISTORY, exact: true }).click({ timeout: NOTICE_MS });
++  // The header has one, and a finished run may offer a second one beside its result.
++  const open = window.getByRole("button", { name: HISTORY, exact: true }).first();
++  await open.click({ timeout: NOTICE_MS });
+   // The list lies inside a window that may carry the same name. Its task brings the Workbench back
+   // to the front.
+   const history = window.page().getByRole("region", { name: HISTORY, exact: true }).last();
+@@ -257,7 +259,12 @@ const UNDO_MS = 60_000;
+ /** The person takes the last turn back; the answer is what the window made of it. */
+ export async function undoLastTurn(window) {
+   const undo = window.getByRole("button", { name: "Undo last turn", exact: true });
+-  if (!(await undo.isVisible())) return "not-offered";
++  // The window asks for it a moment after the run ended.
++  const offered = await undo.waitFor({ timeout: PLACE_MS }).then(
++    () => true,
++    () => false,
++  );
++  if (!offered) return "not-offered";
+   try {
+     await undo.click({ timeout: NOTICE_MS });
+     await window
+diff --git a/scripts/testing/release-lab/customer-workbench.mjs b/scripts/testing/release-lab/customer-workbench.mjs
+index 93223b06a..ed0d0f12e 100644
+--- a/scripts/testing/release-lab/customer-workbench.mjs
++++ b/scripts/testing/release-lab/customer-workbench.mjs
+@@ -14,6 +14,7 @@ import {
+ import {
+   beforeLabRequestDeadline,
+   openApiSession,
++  registerLabRepository,
+   selectLabCheckout,
+   stopUnfinishedRun,
+ } from "../coding-workbench-lab/lab-common.mjs";
+@@ -39,7 +40,7 @@ import { editHinderedFiles, editWithoutHardLinks } from "./customer-held-files.m
+ import { catchChanged, holdOpen } from "./windows-file-identity.mjs";
+ import { withMemoryPressure } from "./customer-memory.mjs";
+ 
+-const MODE = { id: "supervised-coding", label: "Supervised workspace" };
++export const SUPERVISED = { id: "supervised-coding", label: "Supervised workspace" };
+ export const ASK_FIRST = { id: "governed-assist", label: "Ask for approval" };
+ export const FULL_ACCESS = { id: "autonomous-delivery", label: "Full access" };
+ export const RUNS = "/api/coding-workbench/runtime/runs";
+@@ -88,7 +89,7 @@ export async function startWorkbench(
+   repository,
+   taskIntent,
+   model = CUSTOMER_SHAPE_MODEL,
+-  mode = MODE,
++  mode = SUPERVISED,
+ ) {
+   return requestRunStart(session, {
+     repository: realpathSync(repository),
+@@ -128,6 +129,11 @@ export async function watchRun(session, runId, approve = "none", budgetMs = RUN_
+   return snapshot;
+ }
+ 
++/** The person added the project and chose nothing about where a task works. */
++export async function addProject(session, repository) {
++  await registerLabRepository((path, body) => session.request("POST", path, body), repository);
++}
++
+ export async function selectRepository(session, repository) {
+   await selectLabCheckout(
+     (path, body) => session.request("POST", path, body),

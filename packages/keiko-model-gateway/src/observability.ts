@@ -34,6 +34,7 @@ import {
 import {
   ProviderEmptyAnswerError,
   ProviderOutputExhaustedError,
+  ProviderResponseInvalidError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
@@ -385,11 +386,15 @@ const ACTIVITY_LOG_ERROR_KIND_RULES: readonly Readonly<{
 ];
 
 export function activityLogErrorKind(error: unknown): ActivityLogErrorKind {
-  // Both inherit the generic provider error code, so only the class tells a healthy provider whose
-  // model produced nothing usable (an empty answer, an exhausted output budget) from a provider
-  // fault. The closed vocabulary's model-output value is `validation-failed`, as for a tool call
+  // All three inherit the generic provider error code, so only the class tells a provider that
+  // answered with nothing usable (an empty answer, an exhausted output budget, an answer that
+  // cannot be read) from a provider fault. The closed vocabulary's model-output value is `validation-failed`, as for a tool call
   // that did not match its schema; `internal` would send support analysis to a Keiko defect.
-  if (error instanceof ProviderEmptyAnswerError || error instanceof ProviderOutputExhaustedError) {
+  if (
+    error instanceof ProviderEmptyAnswerError ||
+    error instanceof ProviderOutputExhaustedError ||
+    error instanceof ProviderResponseInvalidError
+  ) {
     return "validation-failed";
   }
   // A caller's paused run held the send at its last preparation: nothing left, never a fault.

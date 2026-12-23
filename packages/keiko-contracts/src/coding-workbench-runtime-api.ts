@@ -1684,6 +1684,11 @@ export interface CodingWorkbenchRuntimeSnapshot {
    * person's own Stop and on a run settled by an older Keiko.
    */
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  /**
+   * Present only on a `recovery-required` run whose first cause is on record (#4944): what ended the
+   * run before its process end could not be confirmed. `failureCode` keeps naming the open question.
+   */
+  readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   /** Honest runtime/provider accounting; unavailable never implies a guessed model limit. */
   readonly contextUsage?: CodingWorkbenchContextUsage | undefined;
   /** Present only when durable server truth records acknowledgement for a recovery-required run. */
@@ -2128,6 +2133,7 @@ export const CODING_WORKBENCH_SLOT_HOLDS = [
   "windows-cleanup-unconfirmed",
   "recovery-unacknowledged",
   "runtime-slot-held",
+  "action-finishing",
   "run-executing",
   "run-starting",
   "task-held-elsewhere",
@@ -2455,6 +2461,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "verificationGap",
   "verificationGapDetail",
   "stopCause",
+  "recoveryCause",
   "contextUsage",
   "recoveryAcknowledged",
   "windowsCleanup",
@@ -3105,6 +3112,7 @@ function validateSnapshotFields(value: Record<string, unknown>, errors: string[]
   validateVerificationGap(value, errors);
   validateVerificationGapDetail(value, errors);
   validateStopCause(value, errors);
+  validateRecoveryCause(value, errors);
   validateRecoveryAcknowledgement(value, errors);
   validatePendingPermission(value, errors);
   validatePauseReason(value, errors);
@@ -3232,6 +3240,18 @@ function validateStopCause(value: Record<string, unknown>, errors: string[]): vo
     return;
   }
   if (value.state !== "cancelled") errors.push("stopCause is only allowed on a cancelled run");
+}
+
+// The first cause explains an open recovery; on any other state `failureCode` already is the cause.
+function validateRecoveryCause(value: Record<string, unknown>, errors: string[]): void {
+  if (value.recoveryCause === undefined) return;
+  if (
+    value.recoveryCause === "recovery-required" ||
+    !isOneOf(value.recoveryCause, CODING_WORKBENCH_RUNTIME_FAILURE_CODES)
+  )
+    errors.push("recoveryCause is invalid");
+  if (value.state !== "recovery-required")
+    errors.push("recoveryCause is only allowed when state is recovery-required");
 }
 
 function validateFailureCode(value: unknown, errors: string[]): void {

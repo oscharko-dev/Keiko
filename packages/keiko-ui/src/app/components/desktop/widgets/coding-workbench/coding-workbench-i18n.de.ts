@@ -741,6 +741,16 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.worktreeLostTitle": "Dieser Worktree ist nicht mehr verfügbar",
   "codingWorkbench.repository.worktreeLostBody":
     "Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner.",
+  "codingWorkbench.repository.worktreeLostBodyWorktreeOnly":
+    "Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Der nächste Lauf braucht einen neuen.",
+  "codingWorkbench.repository.startPlaceTitle": "Wo soll der nächste Lauf arbeiten?",
+  "codingWorkbench.repository.startPlaceBody":
+    "In deinem eigenen Ordner arbeitet Keiko hier erst, wenn du es wählst. Lokal ist dein eigener Ordner.",
+  "codingWorkbench.repository.startFolderTitle": "Direkt in diesem Ordner arbeiten?",
+  "codingWorkbench.repository.startFolderBody":
+    "Keiko hat hier kein Git-Repository gefunden, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner. Du kannst auch ein Repository wählen.",
+  "codingWorkbench.repository.startFolderBodyNoGit":
+    "Git ist nicht installiert, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner.",
   "codingWorkbench.repository.worktreeLostNew": "Neuer Worktree",
   "codingWorkbench.repository.worktreeLostLocal": "Lokal arbeiten",
   "codingWorkbench.repository.locationUnregistered":
@@ -751,6 +761,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Verbinde dieses Repository in Git erneut und wähle dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git konnte diesen Checkout nicht öffnen. Prüfe, ob Git installiert ist und ob du den obersten Ordner des Repositorys gewählt hast, und versuche es dann erneut.",
+  "codingWorkbench.repository.locationUnsafe":
+    "Git öffnet dieses Repository nicht, weil sein Ordner einem anderen Konto gehört. Wähle ein Repository, dessen Ordner dir gehört.",
   "codingWorkbench.repository.cloneAction": "Repository klonen…",
   "codingWorkbench.repository.openFolderAction": "Ordner öffnen…",
   "codingWorkbench.repository.removeAction": "Repository entfernen…",
@@ -809,8 +821,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Git-Status dieses Ordners konnte nicht gelesen werden – möglicherweise ist er kein Git-Repository. Öffne Git, um das zu prüfen.",
   "codingWorkbench.repository.folderModeHint":
     "Kein Git-Repository: Der Agent bearbeitet, führt aus und prüft hier, ohne Commits oder Pushes.",
+  "codingWorkbench.repository.folderModeHintNoGit":
+    "Git ist nicht installiert: Der Agent bearbeitet, führt aus und prüft hier, ohne Commits oder Pushes.",
   "codingWorkbench.repository.folderModeUnsupported":
     "Auf dieser Installation führt Keiko eine Coding-Aufgabe nur in einem neuen Worktree eines Git-Repositorys aus und kann daher nicht in diesem Ordner arbeiten. Wähle ein Git-Repository.",
+  "codingWorkbench.repository.folderModeUnsupportedNoGit":
+    "Git ist nicht installiert. Auf dieser Installation führt Keiko eine Coding-Aufgabe nur in einem neuen Worktree aus, und der braucht Git. Installiere Git und starte Keiko danach neu.",
   "codingWorkbench.repository.deniedHelp":
     "Keiko darf diesen Ordner nicht lesen: Sein Ort ist aus Sicherheitsgründen von der Leseoberfläche ausgeschlossen, etwa weil er im eigenen Zustandsordner eines Werkzeugs liegt, oder der Zugriff wurde verweigert. Das ist eine Richtlinienentscheidung, kein fehlendes Git-Repository. Wähle ein Repository außerhalb dieses Orts oder öffne Git, um die Ablehnung zu sehen.",
   "codingWorkbench.repository.deniedBlocker":
@@ -1663,11 +1679,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.taken-over": "Übernommen",
   "codingWorkbench.runState.recovery-required": "Wiederherstellung erforderlich",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
-    "Wartet auf freien Arbeitsspeicher. Unter macOS startet der Lauf, sobald das System nicht mehr unter Speicherdruck steht, unter Windows, sobald genug Speicher frei ist, höchstens etwa 3 GB. Schließe andere Apps oder brich ab.",
+    "Es ist wenig Arbeitsspeicher frei. Der Lauf startet, sobald genug da ist, spätestens nach einer Minute. Andere Apps zu schließen hilft, oder brich ab.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Wartet, bis die anderen Läufe gestartet sind.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":
-    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Die Messung wird wiederholt.",
+    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Keiko versucht es erneut und startet den Lauf spätestens nach einer Minute.",
   "codingWorkbench.runStatus.elapsed": "Läuft seit {duration}",
   "codingWorkbench.runStatus.duration": "Dauer {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1775,7 +1791,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko hat den Lauf beendet, weil die Änderungen des Modells mehrmals hintereinander abgelehnt wurden, etwa weil sie nicht mehr zur Datei passten. Starte die Aufgabe erneut, formuliere sie um oder teile sie auf, oder wähle ein anderes Modell; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.failure.runtime":
-    "Keiko hat den Lauf nach den angezeigten Aktionen wegen eines internen Fehlers beendet. Starte die Aufgabe erneut. Tritt der Fehler wieder auf, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
+    "Der Lauf wurde nach den angezeigten Aktionen unerwartet beendet. Deine bisherigen Änderungen sind noch da. Schicke deine nächste Nachricht, um weiterzumachen. Passiert es wieder, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.invalid-intent":
     "Keiko hat die Aufgabe abgelehnt, bevor sie lief, zum Beispiel weil eine mit @ referenzierte Datei fehlt, außerhalb des Arbeitsbereichs liegt oder geschützt ist, weil eine angehängte Datei kein Bild oder PDF ist, das das gewählte Modell annimmt, oder weil der Slash-Befehl nicht verfügbar ist. Prüfe die referenzierten und angehängten Dateien und den Befehl und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.workspace-unqualified":
@@ -2284,6 +2300,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} Der unterbrochene Lauf bleibt im Coding-Verlauf. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko kann das Aufräumen nach dem letzten Lauf noch nicht bestätigen. Versuche es später erneut ({code}).",
+  "codingWorkbench.hold.action-finishing":
+    "Die vorige Aufgabe ist beendet, aber eine ihrer Aktionen läuft in diesem Ordner noch aus. Der Ordner wird von selbst frei. Versuche es gleich noch einmal oder wähle einen anderen Branch oder Worktree ({code}).",
   "codingWorkbench.hold.run-executing":
     "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder stoppe ihn ({code}).",
   "codingWorkbench.hold.run-starting": "Ein Coding-Lauf startet. Warte auf seinen Status ({code}).",

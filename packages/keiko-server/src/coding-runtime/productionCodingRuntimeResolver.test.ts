@@ -1032,6 +1032,31 @@ describe("production coding runtime resolver", () => {
       expect(agentHost(profile).host.taskHasShellTool).toBe(shell);
     });
 
+    it("reads a run's isolation once and gives the backend the same value", () => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const runIsolation = vi.fn(() => "sandbox" as const);
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", runIsolation },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = launchRequest(fixture.workspace);
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+      );
+      expect(host.runShellWithheld?.(request.runId)).toBe(false);
+      host.launchResolver.resolve(request);
+      expect(runIsolation).toHaveBeenCalledTimes(1);
+      expect(runIsolation).toHaveBeenCalledWith(createRun.mock.calls[0]?.[0].context);
+      expect(createRun.mock.calls[0]?.[0].toolIsolation).toBe("sandbox");
+      expect(host.runShellWithheld?.(request.runId)).toBe(true);
+    });
+
     it("sends a Windows repair back to governed checks even with a stale shell capability", () => {
       expect(agentHost("direct", undefined, "windows-x64", true).host.taskHasShellTool).toBe(false);
     });

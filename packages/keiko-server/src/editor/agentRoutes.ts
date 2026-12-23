@@ -2256,15 +2256,21 @@ function changesetCleanup(
   };
 }
 
+/** One attempt to write a changeset: what may end it, and what it did to the workspace. */
+interface ChangesetAttempt {
+  readonly signal: AbortSignal | undefined;
+  readonly write: RuntimeWrite | undefined;
+  /** The runtime mutation is already claimed by an earlier attempt. */
+  readonly retry?: boolean | undefined;
+}
+
 function applyChangeset(
   action: EditorAgentAction,
   snapshot: EditorAgentSessionSnapshot,
   projection: ChangesetProjection,
   runtimeMutation: RuntimeMutationClassification,
-  deps?: EditorAgentRouteDeps,
-  signal?: AbortSignal,
-  write?: RuntimeWrite,
-  retry = false,
+  deps: EditorAgentRouteDeps | undefined,
+  attempt: ChangesetAttempt,
 ): EditorAgentActionResult {
   // The commit writes synchronously, so it cannot wait in the native-write gate: while a runtime
   // revert write of this workspace is queued or running it refuses instead (retryable), and being
@@ -2273,15 +2279,21 @@ function applyChangeset(
     recordWriteGateBusy(undefined, actionCorrelationId(action));
     return withEditCause(failedResult(action, CODING_RUN_WRITING_MESSAGE), "EDIT_WRITE_BUSY");
   }
-  if (signal?.aborted === true) return runtimeMutationLeaseDeniedResult(action, "aborted");
-  const claim = retry ? "claimed" : claimRuntimeMutation(action, runtimeMutation, deps);
+  if (attempt.signal?.aborted === true) return runtimeMutationLeaseDeniedResult(action, "aborted");
+  const claim =
+    attempt.retry === true ? "claimed" : claimRuntimeMutation(action, runtimeMutation, deps);
   if (claim !== "claimed") return runtimeMutationLeaseDeniedResult(action, claim);
   const fs = changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
   if (!fs.ok) return runtimeMutationLeaseDeniedResult(action, fs.reason);
-  return applyProjectedChangeset(action, snapshot, projection, runtimeMutation, fs.fs, deps, {
-    signal,
-    write,
-  });
+  return applyProjectedChangeset(
+    action,
+    snapshot,
+    projection,
+    runtimeMutation,
+    fs.fs,
+    deps,
+    attempt,
+  );
 }
 
 function applyProjectedChangeset(
@@ -2291,10 +2303,7 @@ function applyProjectedChangeset(
   runtimeMutation: RuntimeMutationClassification,
   fs: WorkspaceFs,
   deps: EditorAgentRouteDeps | undefined,
-  {
-    signal,
-    write,
-  }: { readonly signal: AbortSignal | undefined; readonly write: RuntimeWrite | undefined },
+  { signal, write }: ChangesetAttempt,
 ): EditorAgentActionResult {
   if (write) write.started = true;
   try {
@@ -2648,7 +2657,10 @@ function attemptApprovedProjection(
 ): RouteResult | Promise<RouteResult> {
   const write: RuntimeWrite | undefined = runtimeMutation.kind === "local" ? undefined : {};
   const until = performance.now() + SHARING_RETRY_WINDOW_MS;
-  const result = applyChangeset(action, snapshot, projection, runtimeMutation, deps, signal, write);
+  const result = applyChangeset(action, snapshot, projection, runtimeMutation, deps, {
+    signal,
+    write,
+  });
   if (deps && runtimeMutation.kind === "runtime" && retryableSharing(result, write)) {
     const owner = deps.runtimeMutationLease?.claimedSignal?.(runtimeMutation.request);
     if (owner)
@@ -2750,7 +2762,11 @@ function retryAttempt(
   const projection = retryProjection(retry);
   if (projection.kind === "conflict") return projection.result;
   if (performance.now() >= retry.until) return undefined;
-  return applyChangeset(action, snapshot, projection, runtimeMutation, deps, signal, write, true);
+  return applyChangeset(action, snapshot, projection, runtimeMutation, deps, {
+    signal,
+    write,
+    retry: true,
+  });
 }
 
 async function retrySharingConflict(
@@ -4569,9 +4585,7 @@ async function admitEditorAction(
   return queueAndEmitAction(
     action,
     requestHash,
-    snapshot,
-    decision,
-    admitted.inspection,
+    { snapshot, decision, inspection: admitted.inspection },
     runtimeMutation,
     deps,
     correlationId,
@@ -4669,12 +4683,17 @@ function expireRuntimeAction(
     completeRuntimeMutation(action, runtimeMutation, deps, { refused: "TIMED_OUT" });
 }
 
+/** What the policy admitted the action on. */
+interface ActionAdmission {
+  readonly snapshot: EditorAgentSessionSnapshot | undefined;
+  readonly decision: EditorAgentActionPolicyDecision;
+  readonly inspection: AdmissionInspection;
+}
+
 function queueAndEmitAction(
   action: EditorAgentAction,
   requestHash: string,
-  snapshot: EditorAgentSessionSnapshot | undefined,
-  decision: EditorAgentActionPolicyDecision,
-  inspection: AdmissionInspection,
+  { snapshot, decision, inspection }: ActionAdmission,
   runtimeMutation: RuntimeMutationClassification,
   deps: EditorAgentRouteDeps | undefined,
   correlationId: string | undefined,

@@ -124,6 +124,7 @@ export interface CodingRuntimeHost {
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   /** Whether the composed tool profile hands the model a shell tool (only `native` does). */
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   readonly runtimeCapabilityAuthenticator?:
     | {
         readonly authenticate: (
@@ -245,6 +246,9 @@ export interface CodingRuntimeControlPlaneInput {
   readonly reserveStartingWorkspace?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["reserveStartingWorkspace"];
+  readonly holdFinishingWorkspace?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["holdFinishingWorkspace"];
   /** Process-wide ledger used once at bootstrap before further Workbench views are created. */
   readonly startupSnapshots?: CodingRuntimeSnapshotStore | undefined;
   readonly startupReconciled?: boolean | undefined;
@@ -445,11 +449,12 @@ function hostRunFacts(
   runtimeHost: CodingRuntimeHost | undefined,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "runEffort" | "taskHasShellTool" | "toolBudgetExhausted"
+  "runEffort" | "taskHasShellTool" | "runShellWithheld" | "toolBudgetExhausted"
 > {
   return {
     runEffort: runtimeHost?.runEffort?.read,
     taskHasShellTool: runtimeHost?.taskHasShellTool,
+    runShellWithheld: runtimeHost?.runShellWithheld,
     toolBudgetExhausted: runtimeHost?.toolBudgetExhausted,
   };
 }
@@ -514,6 +519,7 @@ function parallelWorkbenchGuards(
   | "claimContinuingTask"
   | "claimRecoveryRetry"
   | "reserveStartingWorkspace"
+  | "holdFinishingWorkspace"
 > {
   return {
     taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
@@ -521,6 +527,7 @@ function parallelWorkbenchGuards(
     claimContinuingTask: input.claimContinuingTask,
     claimRecoveryRetry: input.claimRecoveryRetry,
     reserveStartingWorkspace: input.reserveStartingWorkspace,
+    holdFinishingWorkspace: input.holdFinishingWorkspace,
   };
 }
 

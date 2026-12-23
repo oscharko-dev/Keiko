@@ -1,4 +1,5 @@
 import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
+import { openCodeNativeResultFilterSource } from "./opencodeNativeExcludedResults.js";
 import {
   GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS,
   GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
@@ -158,10 +159,12 @@ export function createGeneratedOpenCodeNativePolicyPlugin(
 ): string {
   const programReviewed = options.programReviewed ?? true;
   return [
+    'import { resolve as resolvePath } from "node:path";',
     ...pluginConstantsSource(programReviewed),
     ...mcpMutationSource(),
     ...facadeFetchSource(),
     ...policyEvaluationSource(),
+    ...openCodeNativeResultFilterSource(),
     ...pluginBodySource(options.mcpOnly === true, options.windowsShell === true),
   ].join("\n");
 }
@@ -410,14 +413,11 @@ function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
   return [
     '    await ctx.shell.hook("create.before", (event) => {',
     "      for (const name of Object.keys(event.env ?? {})) {",
-    ...(windowsShell
-      ? [
-          "        const key = name.toUpperCase();",
-          '        if (ENV_DENYLIST.has(key) || key.startsWith("KEIKO_")) delete event.env[name];',
-        ]
-      : [
-          '        if (ENV_DENYLIST.has(name) || name.startsWith("KEIKO_")) delete event.env[name];',
-        ]),
+    // Windows reads an environment name without its case, so the strip does too.
+    windowsShell
+      ? "        const key = name.toUpperCase();"
+      : '        const key = process.platform === "win32" ? name.toUpperCase() : name;',
+    '        if (ENV_DENYLIST.has(key) || key.startsWith("KEIKO_")) delete event.env[name];',
     "      }",
     "      // The runtime's own package manager stays offline; a shell may reach registries at Full access",
     "      // or, below it, only the relay that a bound npm registry of the person names.",
@@ -425,6 +425,7 @@ function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
       ? '      if (event.env) event.env.npm_config_offline = "true";'
       : "      if ((fullAccess || npmRelayBound) && event.env) delete event.env.npm_config_offline;",
     "    });",
+    '    await ctx.tool.hook("execute.after", (event) => filterResult(ctx, event));',
     "    // Code Mode stays available. The producer asserts no permission for a Code Mode program",
     "    // (`execute`) nor for the nested management tools that change state, so the same policy",
     "    // decides them here; a refusal blocks the call with the policy's message.",

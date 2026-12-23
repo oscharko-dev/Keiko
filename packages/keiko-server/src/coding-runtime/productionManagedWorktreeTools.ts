@@ -1,3 +1,4 @@
+import type { OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { approvalRequestSignal, bindApprovalRequest } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { runtimeEditSession } from "./runtimeEditIdentity.js";
@@ -573,6 +574,8 @@ export interface ProductionManagedWorktreeToolInput {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   /** The backend's server-owned shell capability, independent of the verification command backend. */
   readonly windowsMappedShell?: boolean | undefined;
+  /** The run's isolation on Windows (`opencodeToolIsolation.ts`). */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;
   readonly ciObservationService?: CiObservationService;
   readonly draftDeliveryService?: DraftDeliveryService;
@@ -825,6 +828,7 @@ export function createProductionManagedWorktreeToolFacade(
     {
       toolProfile: input.toolProfile,
       windowsMappedShell: input.windowsMappedShell,
+      toolIsolation: input.toolIsolation,
       nativeTextRead: readEdit.nativeTextRead,
       nativeFileIO: readEdit.nativeFileIO,
       invocationRegistry: input.invocationRegistry,
@@ -2521,7 +2525,10 @@ function isolationUnavailable(
   return status === "denied" && report.results.some(isIsolationUnavailableDenial);
 }
 
-type RunShell = Pick<ProductionManagedWorktreeToolInput, "toolProfile" | "windowsMappedShell">;
+type RunShell = Pick<
+  ProductionManagedWorktreeToolInput,
+  "toolProfile" | "windowsMappedShell" | "toolIsolation"
+>;
 
 // The host cannot isolate the governed verifier. A run whose model has no shell has no way left to
 // verify, so the run itself is blocked and the model is told to stop looking for one. A run with a

@@ -10,6 +10,9 @@ import { windowsOwnerInspectionDidNotStart } from "@oscharko-dev/keiko-security/
  * A digest mismatch, malformed file or failed protocol never counts as a missing helper. */
 export type HelperUnavailable = "missing" | "policy-refused";
 
+/** Why a run starts without the helper: it cannot be used, or the person chose that for the project. */
+export type WindowsSupervisorAbsence = HelperUnavailable | "chosen-standalone";
+
 export interface WorkbenchHelperStatus {
   readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
   readonly readerUnavailable?: HelperUnavailable | undefined;

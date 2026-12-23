@@ -36,6 +36,12 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi, type Mock } from "vitest";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, rmSync: vi.fn(actual.rmSync) };
+});
+
 import { planLongLivedRuntimeSandbox } from "@oscharko-dev/keiko-sandbox";
 
 import type { CodingRuntimeTurnOrigin } from "./codingRuntimeRevert.js";
@@ -823,6 +829,7 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly toolIsolation?: "sandbox" | "standalone";
   readonly bindWindowsShell?: ((runId: string) => void) | undefined;
   readonly portableTarget?: "windows-x64";
   readonly runId?: string;
@@ -1957,6 +1964,7 @@ async function startBridgeFixture(
     return Promise.resolve(new Response("", { status: 404 }));
   }) as unknown as typeof globalThis.fetch;
   const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
+    toolIsolation: control?.toolIsolation,
     get toolProfile(): "direct" | "code-mode" | "native" | undefined {
       return control?.readToolProfile?.();
     },
@@ -5670,6 +5678,97 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       });
       // A check that names no tool invocation (no `source`) carries no invocation identity.
       expect(admitted?.invocation).toBeUndefined();
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // A search or listing returns files no permission question named: the plugin asks which of them
+  // a `read` of the run would refuse.
+  // One fact per run: a sandboxed native run has no shell, in its config, policy and formatter.
+  it.each(["sandbox", "standalone"] as const)(
+    "gives a %s native run the shell its isolation allows",
+    async (toolIsolation) => {
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "autonomous-delivery",
+        readToolProfile: () => "native",
+        toolIsolation,
+      });
+      try {
+        const config = join(
+          fixture.stateBaseRoot,
+          FIXTURE_RUN_ID,
+          "config",
+          "opencode",
+          "opencode.json",
+        );
+        const { permissions, formatter } = JSON.parse(readFileSync(config, "utf8")) as {
+          permissions: readonly { action: string; effect: string }[];
+          formatter: unknown;
+        };
+        const sandboxed = toolIsolation === "sandbox";
+        expect(permissions.some(({ action }) => action === "shell")).toBe(sandboxed);
+        expect(formatter === false).toBe(sandboxed);
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({
+            action: "native-policy",
+            runId: FIXTURE_RUN_ID,
+            sessionID: "ses_tool",
+            permission: "shell",
+            configured: "ask",
+            resources: ["npm test"],
+            source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+          }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: sandboxed ? "deny" : "allow",
+        });
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
+  it("says which returned paths a read of the run would refuse, and records the count", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      activityLog,
+    });
+    const ask = (
+      sessionID: string,
+      paths: readonly string[],
+    ): ReturnType<typeof fixture.runtime.toolBridge.handle> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          action: "native-result-paths",
+          runId: FIXTURE_RUN_ID,
+          sessionID,
+          paths,
+        }),
+      });
+    try {
+      const paths = ["src/index.ts", ".env", "../outside.txt", "config/.env.local"];
+      await expect(ask("ses_tool", paths)).resolves.toMatchObject({
+        status: 200,
+        body: '{"excluded":[1,2,3]}',
+      });
+      await expect(ask("ses_other", paths)).resolves.toMatchObject({ status: 403 });
+      const line = activityLog.events.find(
+        (event) => event.op === "coding-runtime.native-result.filtered",
+      );
+      if (line === undefined) throw new Error("log");
+      expect(
+        expectActivityLogProof(
+          "coding-runtime.native-result.filtered.emitted-line",
+          formatActivityLogProofLine(line),
+        ),
+      ).toMatchObject({ checkedCount: 4, excludedCount: 3 });
+      expect(JSON.stringify(activityLog.events)).not.toContain(".env.local");
     } finally {
       await fixture.stop();
     }
@@ -10300,7 +10399,8 @@ it("retains private state and authority release until the real admitted facade e
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
     // The stop's idle reads of the native turn, then the bounded disposal.
     await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
-    expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
+    expect(await stopping).toEqual({ ok: true, status: "stopped" });
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
     expect(effectSettled).toBe(false);
     expect((): void => {
       accessSync(runRoot);
@@ -10454,7 +10554,8 @@ it("never removes private state after a timed-out adapter close eventually compl
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
     // The stop's idle reads of the native turn, then the bounded disposal.
     await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
-    expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
+    expect(await stopping).toEqual({ ok: true, status: "stopped" });
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
     expect(closing).toHaveBeenCalledOnce();
     expect(onRelease).not.toHaveBeenCalled();
     finish();
@@ -10815,7 +10916,8 @@ it("retains private state while the actual canonical native snapshot producer re
       expect(f.process).toHaveBeenCalledOnce();
     });
     const stopped = await fixture.runtime.manager.stop(FIXTURE_RUN_ID);
-    expect(stopped).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
+    expect(stopped).toEqual({ ok: true, status: "stopped" });
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
     expect((): void => {
       accessSync(runRoot);
     }).not.toThrow();
@@ -13794,9 +13896,9 @@ it.each(["cancel", "deadline", "stop"] as const)(
       });
       if (cause === "cancel") signal.abort();
       if (cause === "stop")
-        expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toMatchObject({
-          ok: false,
-          failureCode: "runtime-reap-unproven",
+        expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toEqual({
+          ok: true,
+          status: "stopped",
         });
       expect((await read).ok).toBe(false);
       expect(physicalSettled).toBe(false);
@@ -13810,10 +13912,11 @@ it.each(["cancel", "deadline", "stop"] as const)(
           ok: false,
           reason: "busy",
         });
-        expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toMatchObject({
-          ok: false,
-          failureCode: "runtime-reap-unproven",
+        expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toEqual({
+          ok: true,
+          status: "stopped",
         });
+        expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
       }
       expect(existsSync(runRoot)).toBe(true);
       expect(onRelease).not.toHaveBeenCalled();
@@ -14128,10 +14231,11 @@ it("retains initial raw IO through callback failure, interrupted preparation and
     await vi.waitFor(() => {
       expect(f.read).toHaveBeenCalledOnce();
     });
-    expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toMatchObject({
-      ok: false,
-      failureCode: "runtime-reap-unproven",
+    expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toEqual({
+      ok: true,
+      status: "stopped",
     });
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
     expect(await pending).toEqual({ ok: false, reason: "cancelled" });
     expect(() => {
       accessSync(root);
@@ -15300,6 +15404,47 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         formatActivityLogProofLine(written ?? {}),
       );
     } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4944: on Windows a virus scanner that holds one file made a finished run "recovery required".
+  it("keeps a finished run's result and session while a program holds its private folder", async () => {
+    const world = continuedWorld();
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+    const fixture = await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+    });
+    const runRoot = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    let refusals = 2;
+    vi.mocked(rmSync).mockImplementation((path, options) => {
+      if (path === runRoot && refusals > 0) {
+        refusals -= 1;
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      }
+      actual.rmSync(path, options);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID, "succeeded")).toEqual({
+        ok: true,
+        status: "stopped",
+      });
+      expect(fixture.runtime.manager.health()).toEqual({ status: "stopped" });
+      expect(world.calls.retains).toHaveLength(1);
+      expect(existsSync(runRoot)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(existsSync(runRoot)).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(existsSync(runRoot)).toBe(false);
+      // Only the removal is repeated: a second pass over the session would drop the kept one.
+      expect(world.calls.retains).toHaveLength(1);
+      expect(world.calls.removed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(rmSync).mockImplementation(actual.rmSync);
       await fixture.stop();
     }
   });
