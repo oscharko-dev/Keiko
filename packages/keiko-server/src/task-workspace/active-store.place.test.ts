@@ -303,6 +303,7 @@ describe("the first start after an older Keiko", () => {
         expect.objectContaining({
           operation: "store.workspace-places.recorded",
           source: "store.workspace-places.real-path",
+          correlationId: recorded.correlationId,
         }),
       );
       expect(JSON.stringify(failures.mock.calls)).not.toContain(base);
@@ -345,15 +346,22 @@ describe("the first start after an older Keiko", () => {
       if (sql === `PRAGMA user_version = ${String(SCHEMA_VERSION)}`) throw new Error("power lost");
       exec(sql);
     });
+    const events: ServerLogEvent[] = [];
+    const activityLog = { write: (event: ServerLogEvent): void => void events.push(event) };
+    const recorded = (): number =>
+      events.filter(({ op }) => op === "store.workspace-places.recorded").length;
     expect(() => {
-      runMigrations(db);
+      runMigrations(db, activityLog);
     }).toThrow("power lost");
+    // Nothing was recorded, so the log does not say so.
+    expect(recorded()).toBe(0);
     interrupted.mockRestore();
     expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: RELEASED });
     expect(
       db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_workspace_slot_place'").get(),
     ).toBeUndefined();
-    runMigrations(db);
+    runMigrations(db, activityLog);
+    expect(recorded()).toBe(1);
     expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
     expect(places()).toEqual(everySlot(ROOT, "worktree"));
     expect(

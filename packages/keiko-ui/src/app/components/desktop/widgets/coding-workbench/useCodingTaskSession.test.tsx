@@ -1722,11 +1722,15 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
     ["Local", "before", "ws-one", "chat-one"],
     ["a new worktree", "after", "ws-new", undefined],
     ["a new worktree", "before", "ws-new", undefined],
+    ["Local", "by a reload", "ws-one", "chat-one"],
+    ["a new worktree", "by a reload", "ws-new", undefined],
   ])("asks where a picked task goes on: %s, settled %s", async (_answer, settles, next, shown) => {
     const refused = vi.fn();
     const onDraftReset = vi.fn();
-    const input = { ...pick(), onDraftReset };
+    const onDraftHeld = vi.fn();
+    const input = { ...pick(), onDraftReset, onDraftHeld };
     const settled = deferred<boolean>();
+    const picks = settles !== "by a reload";
     const workspace = {
       ...input.workspace,
       switchTo: vi.fn((_id: string, onPlaceOpen?: () => void) => {
@@ -1744,19 +1748,21 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
       ({ current, picking = false }) =>
         useCodingTaskSession({
           ...input,
+          // The window asks for as long as no workspace is open.
+          placeOpen: current.activeInstance === null,
           // The window hands the pick over once.
           selection: picking ? input.selection : undefined,
           workspace: current,
           onOwnFolderRefused: refused,
         }),
       {
-        initialProps: { current: at("ws-other"), picking: true } as {
+        initialProps: { current: at(picks ? "ws-other" : undefined), picking: picks } as {
           current: ActiveWorkspaceApi;
           picking?: boolean;
         },
       },
     );
-    await waitFor(() => expect(refused).toHaveBeenCalledExactlyOnceWith("/repo"));
+    if (picks) await waitFor(() => expect(refused).toHaveBeenCalledExactlyOnceWith("/repo"));
     if (settles === "after") rerender({ current: at(undefined) });
     await act(async () => settled.resolve(false));
     // A task accepted before the window sees the release is read again then: that is no answer.
@@ -1767,16 +1773,64 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
     await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
     expect(result.current).toMatchObject({ preview: undefined, error: false, pending: false });
     onDraftReset.mockClear();
+    onDraftHeld.mockClear();
     // The answer settles the question by itself, also when the background refresh fails.
     read.mockRejectedValue(new Error("Unavailable"));
     rerender({ current: at(next) });
     await waitFor(() => expect(result.current.conversationId).toBe(shown));
-    expect(workspace.switchTo).toHaveBeenCalledOnce();
+    expect(workspace.switchTo).toHaveBeenCalledTimes(picks ? 1 : 0);
     // What was typed beside the question stays with the answer. Later it leaves with its task.
     expect(onDraftReset).not.toHaveBeenCalled();
+    // The new worktree takes the text over: no task holds it any more.
+    expect(onDraftHeld.mock.calls).toEqual(shown === undefined ? [[undefined]] : []);
     rerender({ current: at("ws-later") });
     await waitFor(() => expect(result.current.conversationId).toBeUndefined());
     expect(onDraftReset).toHaveBeenCalledTimes(shown === undefined ? 0 : 1);
+  });
+
+  // Only the answer to the open question carries the text over. A question that ended without this
+  // task, or one answered in another repository, says nothing about what was typed for the task.
+  it.each([
+    "the question was over before",
+    "the answer came while the draft was loading",
+    "another repository opened",
+  ])("leaves the text of a task behind when %s", async (reason) => {
+    const onDraftReset = vi.fn();
+    const input = { ...pick(), selection: undefined, onDraftReset };
+    const bound = input.workspace.activeInstance;
+    const at = (workspaceId: string | undefined, root = "/repo"): ActiveWorkspaceApi => ({
+      ...input.workspace,
+      activeInstance:
+        bound === null || workspaceId === undefined
+          ? null
+          : { ...bound, workspaceId, repositoryRoot: root },
+    });
+    const { result, rerender } = renderHook(
+      ({ current, root = "/repo", loading = false }) =>
+        useCodingTaskSession({
+          ...input,
+          waitingForDraft: loading,
+          root,
+          placeOpen: current.activeInstance === null,
+          workspace: current,
+        }),
+      {
+        initialProps: { current: at(undefined) } as {
+          current: ActiveWorkspaceApi;
+          root?: string;
+          loading?: boolean;
+        },
+      },
+    );
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    if (reason === "another repository opened")
+      rerender({ current: at("ws-new", "/elsewhere"), root: "/elsewhere" });
+    else {
+      rerender({ current: at("ws-one"), loading: reason !== "the question was over before" });
+      rerender({ current: at("ws-new") });
+    }
+    await waitFor(() => expect(result.current.conversationId).toBeUndefined());
+    expect(onDraftReset).toHaveBeenCalledOnce();
   });
 
   it("keeps the transcript after a failed retry until a fresh activation succeeds", async () => {

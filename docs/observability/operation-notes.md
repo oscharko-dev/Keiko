@@ -1626,7 +1626,9 @@ a worktree, is refused with `PLACE_CHOICE_REQUIRED` on `task-workspace.lifecycle
 Workbench's own question is the client stage `worktree-choice-asked`, followed by the answer. The
 first start after an older version writes `store.workspace-places.recorded` once when the store
 pointed to a worktree: how many repositories and places it recorded, and how many folders could not
-be reached at that moment, whose link or short name then has no record of its own.
+be reached at that moment. Such a folder is recorded only under its stored spelling: when that is a
+link or a short name, the real folder has no record. The reason for the first one is reported under
+the same correlation.
 
 ## Coding Workbench request deadlines, Editor and window binding
 

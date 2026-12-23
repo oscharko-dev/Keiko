@@ -183,8 +183,6 @@ interface TaskLoader {
   readonly retryOperation: { current: (() => void) | undefined };
   /** The task read still under way, and the repository it reads in; none once it settled. */
   readonly reading: { current: PendingTaskRead | undefined };
-  /** The displayed task that waits for the person's answer about its place of work (#4931). */
-  readonly awaitsPlace: { current: string | undefined };
 }
 
 interface PendingTaskRead {
@@ -664,8 +662,7 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
     reading,
     state.setError,
   );
-  const awaitsPlace = useRef<string | undefined>(undefined);
-  const controls = { ...state, ...preview, sequence, retryOperation, reading, awaitsPlace };
+  const controls = { ...state, ...preview, sequence, retryOperation, reading };
   const reader = { ...controls, latest, scopeRevision };
   const current = useRef(reader);
   current.current = reader;
@@ -726,7 +723,7 @@ async function loadHistoryTask(
   retry: () => void,
   onAccepted: (() => void) | undefined,
 ): Promise<TaskReadOutcome> {
-  const { latest, reading, preview, scopeRevision, sequence, awaitsPlace } = reader;
+  const { latest, reading, preview, scopeRevision, sequence } = reader;
   const { setDetail, setPreview, setPending, setError } = reader;
   if (!activate && holdsHistorySelection(reader)) return "superseded";
   const seq = ++sequence.current;
@@ -745,7 +742,6 @@ async function loadHistoryTask(
       scopeRevision,
       setDetail,
       setPreview,
-      awaitsPlace,
       isCurrent,
       onAccepted,
       followed,
@@ -766,7 +762,6 @@ async function loadHistoryTask(
 
 interface TaskReadContext {
   readonly setPreview: TaskLoader["setPreview"];
-  readonly awaitsPlace: TaskLoader["awaitsPlace"];
   readonly latest: { current: SessionInput };
   readonly scopeRevision: { current: HistoryScopeState };
   readonly setDetail: TaskLoader["setDetail"];
@@ -838,8 +833,6 @@ function settleActivation(
   context: TaskReadContext,
 ): TaskAcceptance {
   if (activated === true || activated === "place-open") {
-    // A later read of the same task answers nothing; an open workspace does (`placeAnswered`).
-    if (activated === "place-open") context.awaitsPlace.current = result.task.id;
     showAcceptedTask(result, operation, context);
     return "accepted";
   }
@@ -1281,6 +1274,10 @@ function useSettledDraftOwner(
   return offScreen && !nothingHeld;
 }
 
+interface AwaitedPlace {
+  current: string | undefined;
+}
+
 interface DraftOwnership {
   readonly latest: { readonly current: SessionInput };
   readonly shown: { readonly current: CodingHistoryDetail | null };
@@ -1340,9 +1337,26 @@ function useReleaseDraftOf(
   );
 }
 
+/**
+ * The displayed task beside which the window asks where to work. It is read from what is on screen,
+ * so it holds however the task came there, also after a reload, and ends with that task's display or
+ * once the task is at home in the workspace that opened.
+ */
+function taskAwaitingPlace(
+  awaiting: string | undefined,
+  task: CodingHistoryDetail | null,
+  input: SessionInput,
+): string | undefined {
+  if (task === null) return undefined;
+  const opened = Boolean(input.workspace?.activeInstance);
+  if (input.placeOpen === true && !opened) return task.task.id;
+  if (opened && taskScopeMatches(task, input, false)) return undefined;
+  return awaiting === task.task.id ? awaiting : undefined;
+}
+
 /** Whether the workspace that opened is the answer to the question this task was waiting for. */
 function placeAnswered(
-  awaitsPlace: TaskLoader["awaitsPlace"],
+  awaitsPlace: AwaitedPlace,
   task: CodingHistoryDetail,
   input: SessionInput,
 ): boolean {
@@ -1353,7 +1367,7 @@ function placeAnswered(
 }
 
 function useSyncScope(
-  awaitsPlace: TaskLoader["awaitsPlace"],
+  awaitsPlace: AwaitedPlace,
   ownership: DraftOwnership,
 ): TaskSwitch["syncScope"] {
   const { latest, shown, left, draftOwner, forgetDraftOwner } = ownership;
@@ -1402,6 +1416,8 @@ function useTaskSwitch(
   shown.current = controller.detail;
   // Once another task, or none, is on screen, a later display of the left task is a new one.
   if (left.current !== shown.current) left.current = null;
+  const awaitsPlace = useRef<string | undefined>(undefined);
+  awaitsPlace.current = taskAwaitingPlace(awaitsPlace.current, shown.current, latest.current);
   const [, showOwnerChange] = useReducer((changes: number) => changes + 1, 0);
   const forgetDraftOwner = useCallback((): void => {
     if (draftOwner.current === undefined) return;
@@ -1411,7 +1427,7 @@ function useTaskSwitch(
   const ownership = { latest, shown, left, draftOwner, slotTask, forgetDraftOwner };
   const switchTo = useSwitchTo(controller.load, ownership);
   const releaseDraftOf = useReleaseDraftOf(latest, draftOwner, forgetDraftOwner);
-  const syncScope = useSyncScope(controller.awaitsPlace, ownership);
+  const syncScope = useSyncScope(awaitsPlace, ownership);
   const draftHeld = useSettledDraftOwner(
     draftOwner,
     forgetDraftOwner,

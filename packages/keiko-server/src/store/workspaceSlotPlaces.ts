@@ -79,20 +79,20 @@ const WORKSPACE_SLOT_LOCAL_SQL = `UPDATE task_workspace_slot_place SET place = '
 
 // Undefined for a folder that cannot be reached now: only its stored spelling is known then. The
 // upgrade goes on without it. The first failure says why, the count on the line says how many.
-function reachableRealPath(path: string, firstFailure: boolean): string | undefined {
+function reachableRealPath(path: string, correlationId: string | undefined): string | undefined {
   try {
     return realpathSync.native(path);
   } catch (error) {
-    if (firstFailure) reportUnreachable(error);
+    if (correlationId !== undefined) reportUnreachable(error, correlationId);
     return undefined;
   }
 }
 
-function reportUnreachable(error: unknown): void {
+function reportUnreachable(error: unknown, correlationId: string): void {
   emitServerDiagnostic(
     undefined,
     serverDiagnosticFromError({
-      correlationId: randomUUID(),
+      correlationId,
       operation: "store.workspace-places.recorded",
       source: "store.workspace-places.real-path",
       error,
@@ -103,6 +103,8 @@ function reportUnreachable(error: unknown): void {
 
 /** What the first start after an older Keiko recorded; counts only. */
 export interface WorkspaceSlotPlacesRecorded {
+  /** Joins the line about this upgrade with the reason a folder could not be reached. */
+  readonly correlationId: string;
   readonly repositoryCount: number;
   readonly worktreePlaceCount: number;
   readonly localPlaceCount: number;
@@ -128,14 +130,16 @@ export function settleWorkspaceSlotPlaces(db: DatabaseSync): WorkspaceSlotPlaces
   const copy = db.prepare(`INSERT INTO task_workspace_slot_place (slot, repository_root, place)
     SELECT slot, ?, place FROM task_workspace_slot_place WHERE repository_root = ?
     ON CONFLICT(slot, repository_root) DO NOTHING`);
+  const correlationId = randomUUID();
   let unreachableCount = 0;
   for (const { repository_root: stored } of roots) {
-    const real = reachableRealPath(stored, unreachableCount === 0);
+    const real = reachableRealPath(stored, unreachableCount === 0 ? correlationId : undefined);
     if (real === undefined) unreachableCount += 1;
     else if (real !== stored) copy.run(real, stored);
   }
   db.exec(WORKSPACE_SLOT_LOCAL_SQL);
   return {
+    correlationId,
     repositoryCount: roots.length,
     worktreePlaceCount: countPlaces(db, "worktree"),
     localPlaceCount: countPlaces(db, "local"),
@@ -145,14 +149,14 @@ export function settleWorkspaceSlotPlaces(db: DatabaseSync): WorkspaceSlotPlaces
 
 /** After the commit: says what an older store led to. A store that pointed to no worktree is silent. */
 export function logWorkspaceSlotPlaces(
-  recorded: WorkspaceSlotPlacesRecorded,
+  { correlationId, ...recorded }: WorkspaceSlotPlacesRecorded,
   activityLog: ServerLogSink | undefined,
 ): void {
   if (recorded.repositoryCount === 0) return;
   activityLog?.write(
     activityLogEvent(
       STORE_WORKSPACE_PLACES_OPERATION,
-      {},
+      { correlationId },
       { storeSchemaVersion: WORKSPACE_SLOT_PLACE_SCHEMA_VERSION, ...recorded },
     ),
   );
