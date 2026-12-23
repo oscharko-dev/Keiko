@@ -189,6 +189,8 @@ export interface ModelActivationMemory {
    * its entry of that model no longer counts, so a later read never brings the model back.
    */
   readonly forget: (modelId: string, reason: ActivationRemovalReason) => void;
+  /** A connection changed again while the record was unread: an undone change must reach it. */
+  readonly changedAgain: (modelId: string) => void;
   /**
    * Whether the durable record equals the activated set the last `sync` was given. False after a
    * write that failed: the old record may still hold a model a person took out of use, and the
@@ -490,6 +492,12 @@ class FileModelActivationMemory implements ModelActivationMemory {
       this.forgotten.set(modelDigest(this.options.installationId, modelId), reason);
   }
 
+  /** A changed connection changes once more: it may now match the stored binding again. */
+  public changedAgain(modelId: string): void {
+    const digest = modelDigest(this.options.installationId, modelId);
+    if (this.forgotten.get(digest) === "configuration-changed") this.rewritePending = true;
+  }
+
   public recorded(): boolean {
     return !this.unrecorded;
   }
@@ -532,7 +540,8 @@ class FileModelActivationMemory implements ModelActivationMemory {
     const removed = this.removalsByReason(next, reason, removalReasons);
     const removedCount = [...removed.values()].reduce((sum, count) => sum + count, 0);
     // Still unread, the record is given up only for a change that must reach the disk. A changed
-    // connection need not: its stored binding no longer matches when the record is read.
+    // connection need not as long as it stays changed: its stored binding no longer matches when the
+    // record is read (`changedAgain` covers a change that is undone).
     const mustReachDisk = [...this.forgotten.values()].some(
       (why) => why !== "configuration-changed",
     );
