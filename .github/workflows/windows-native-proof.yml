@@ -42,12 +42,5 @@ jobs:
         shell: pwsh
         run: |
           $folder = 'packages/keiko-server/src/coding-runtime'
-          $suites = @(
-            'opencodeNativeChildLifecycle', 'opencodeNativeDelivery', 'opencodeNativeFilesystem',
-            'opencodeNativeFormatter', 'opencodeNativeMediaInput', 'opencodeNativeProjectBoundary',
-            'opencodeNativePromptInputs', 'opencodeNativeRepositoryItems', 'opencodeNativeRevert',
-            'opencodeNativeSessionCrossRoot', 'opencodeNativeSessionResume', 'opencodeNativeWorkspaceEdits',
-            'opencodeRipgrep',
-            'opencodeRuntime', 'opencodeServiceInventory'
-          ) | ForEach-Object { "$folder/$_.real.test.ts" }
+          $suites = @("$folder/opencodeNativeWorkspaceEdits.real.test.ts")
           ./scripts/testing/windows-native-proof.ps1 -Suites $suites

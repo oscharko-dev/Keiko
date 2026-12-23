@@ -484,7 +484,8 @@ describe("pinned native OpenCode changes project files as Keiko's policy decides
         const after = Object.fromEntries(
           Object.keys(expected.after).map((name) => [name, read(run.workspace, name)]),
         );
-        expect(after).toEqual(expected.after);
+        // A call that did not take effect says why in its result.
+        expect(after, run.stubs.results.join("\n")).toEqual(expected.after);
         // The list of changed files comes from the runtime's Git snapshots, as in standalone
         // OpenCode: a plain folder has none.
         const changed = kind === "git" ? Object.keys(expected.after) : [];
