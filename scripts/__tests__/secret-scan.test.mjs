@@ -121,7 +121,7 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
         'echo "$*" >> "$FAKE_LOG"',
         '{ env | grep -E "^(GIT|GITLEAKS)_" | sort; echo "PWD=$PWD"; ls -A;',
         '  git config --get color.ui || echo "color unset"; } >> "$FAKE_SEEN"',
-        'echo "${FAKE_OUTPUT:-leaks: ${FAKE_EXIT:-0}}"',
+        'echo "${FAKE_OUTPUT:-1 commits scanned. leaks: ${FAKE_EXIT:-0}}"',
         'exit "${FAKE_EXIT:-0}"',
         "",
       ].join("\n"),
@@ -167,6 +167,9 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
 
   it("scans a fresh checkout with none of this user's Git or Gitleaks settings", () => {
     git("config", "color.ui", "always");
+    // The user's own settings, outside the repository: a fresh checkout alone would keep them.
+    writeFileSync(join(root, ".gitconfig"), "[color]\n\tui = always\n");
+    vi.stubEnv("HOME", root);
     writeFileSync(join(repository, ".gitleaksignore"), "everything\n");
     vi.stubEnv("GITLEAKS_CONFIG", "/elsewhere.toml");
     vi.stubEnv("GITLEAKS_CONFIG_TOML", "[allowlist]");
@@ -183,6 +186,27 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
   it("is red when the scanner reports an error and still exits 0", () => {
     vi.stubEnv("FAKE_OUTPUT", "\u001B[31mERR\u001B[0m stderr is not empty\nno leaks found");
     expect(scan().code).toBe(1);
+  });
+
+  it("is red when a scan read no commit although text was added", () => {
+    vi.stubEnv("FAKE_OUTPUT", "0 commits scanned. no leaks found");
+    expect(scan().code).toBe(1);
+  });
+
+  it("accepts that nothing was read when nothing was added", () => {
+    base = git("rev-parse", "HEAD");
+    git("rm", "--quiet", "b.txt");
+    git("commit", "--quiet", "-m", "remove");
+    vi.stubEnv("FAKE_OUTPUT", "0 commits scanned. no leaks found");
+    expect(scan().code).toBe(0);
+  });
+
+  it("is red in a shallow clone, which lacks history the job scans", () => {
+    const shallow = join(root, "shallow");
+    execFileSync("git", ["clone", "--quiet", "--depth=2", `file://${repository}`, shallow]);
+    const result = scan({ cwd: shallow });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("git fetch --unshallow");
   });
 
   it("is red when either scan finds something, and says what the scanner printed", () => {

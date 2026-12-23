@@ -146,22 +146,34 @@ function freshCheckout({ cwd, folder, env, run }) {
   return { checkout, options, inCheckout: (...args) => at(checkout, ...args) };
 }
 
+/**
+ * Whether a scan failed to read the range. Gitleaks exits 0 when `git log` gives it nothing, and says
+ * so only in its error lines, or not at all when Git dies silently.
+ */
+function unread(output, addsText) {
+  const plain = stripVTControlCharacters(output);
+  return /\bERR\b/u.test(plain) || (addsText && /\b0 commits scanned\b/u.test(plain));
+}
+
 /** Both scans of the job; returns the exit code and what they printed. */
 function scan(gitleaks, { base, cwd, folder, run }) {
   const env = jobEnvironment(folder);
   const { checkout, options, inCheckout } = freshCheckout({ cwd, folder, env, run });
+  if (inCheckout("rev-parse", "--is-shallow-repository") === "true") {
+    throw new Error("This clone is shallow. Run: git fetch --unshallow");
+  }
   const tree = inCheckout("rev-parse", "HEAD^{tree}");
   const squash = inCheckout("commit-tree", tree, "-p", base, "-m", "squash-equivalent scan probe");
-  const results = ["HEAD", squash].map((head) =>
-    run(gitleaks, ["git", ...FLAGS, `--log-opts=${base}..${head}`, "."], {
-      ...options,
-      cwd: checkout,
-    }),
-  );
-  const output = results.map(({ stdout, stderr }) => `${stdout ?? ""}${stderr ?? ""}`).join("");
-  // Gitleaks exits 0 after it failed to read the commits; only its error lines say so.
-  const failed = /\bERR\b/u.test(stripVTControlCharacters(output));
-  return { code: !failed && results.every(({ status }) => status === 0) ? 0 : 1, output };
+  const results = ["HEAD", squash].map((head) => {
+    const range = `${base}..${head}`;
+    const addsText = /^[1-9]\d*\t/mu.test(inCheckout("log", "--numstat", "--format=", range));
+    const args = ["git", ...FLAGS, `--log-opts=${range}`, "."];
+    const { status, stdout, stderr } = run(gitleaks, args, { ...options, cwd: checkout });
+    const output = `${stdout ?? ""}${stderr ?? ""}`;
+    return { output, clean: status === 0 && !unread(output, addsText) };
+  });
+  const output = results.map((result) => result.output).join("");
+  return { code: results.every(({ clean }) => clean) ? 0 : 1, output };
 }
 
 /**

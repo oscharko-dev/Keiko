@@ -59,7 +59,8 @@ holds time limits of its own, so it runs with nothing beside it. The secret scan
 `secret-scan` of `ci.yml`: the same Gitleaks release, `.gitleaks.toml` and both scans, over the branch's
 commits and over the one commit a squash merge would add, in a fresh checkout with none of your Git
 settings. Its archive is downloaded once, checked against the pinned SHA-256 and kept in
-`~/.cache/keiko/gitleaks`; a scan that cannot run, or that reports an error, is red. Commit first: it refuses uncommitted
+`~/.cache/keiko/gitleaks`. A scan that cannot run, reports an error or reads no commit where text was
+added is red, and so is a shallow clone, which lacks history the job scans. Commit first: it refuses uncommitted
 work, because that is not what you push. It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked. The result covers your branch as it is, so fetch and merge `dev`
@@ -185,8 +186,8 @@ The red one must fail in the same job for the same reason.
 One required check, `Portable secure-read smoke (macos-arm64)`, can be answered by the project's own
 Mac. With a valid proof the job's leg keeps its name, runs on a Linux runner and only says that it was
 proven; no macOS runner is requested. Without one it runs on GitHub as always. It is off: the
-repository variable `KEIKO_MAC_PROOF` is not `on`, and [`docs/qa/mac-proof.json`](mac-proof.json)
-registers no signing key.
+repository variable `KEIKO_MAC_PROOF` is not `on`. Keys, checks and calibrations are in
+[`docs/qa/mac-proof.json`](mac-proof.json).
 
 ```bash
 node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <program> \
