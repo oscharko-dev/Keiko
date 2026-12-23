@@ -2311,7 +2311,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.trust.runWaitingNotice":
     "This run is waiting for you. To check its work, Keiko needs to run this repository's build files (for example pom.xml or package.json). Allow this when you trust this repository; only you can decide. The run continues by itself as soon as you do.",
   "codingWorkbench.trust.driftNotice":
-    "You already trusted this repository, but this task has changed its build files (for example pom.xml or package.json). Allow this once you have looked at the change; only you can decide.",
+    "You already trusted this repository, but this task has changed the package.json in its top folder. Allow this once you have looked at the change; only you can decide.",
   "codingWorkbench.trust.allow": "Trust this repository's build files",
   "codingWorkbench.trust.allowing": "Allowing…",
   "codingWorkbench.revert.region": "Last turn",
