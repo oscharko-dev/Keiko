@@ -46,8 +46,3 @@ export function useCodingRunNoteClose(
   }, [runId, taskId]);
   return { closed: runId !== undefined && hidden.has(runId), close };
 }
-
-/** Test seam: forgets what this page knows, so each test starts like a fresh page. */
-export function resetCodingRunNotesForTests(): void {
-  closed = new Set();
-}
