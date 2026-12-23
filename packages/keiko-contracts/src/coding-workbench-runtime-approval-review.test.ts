@@ -287,12 +287,12 @@ describe("the exact change of a native edit", () => {
     expect(errorsFor(review(changes))).toContain(CHANGES_ERROR);
   });
 
-  it("refuses a change beside another kind of review", () => {
-    expect(
-      errorsFor(
-        review([change()], { githubThread: { repository: "a/b", number: 1, threadId: "T" } }),
-      ),
-    ).toContain(CHANGES_ERROR);
+  it.each([
+    ["a GitHub thread", { githubThread: { repository: "a/b", number: 1, threadId: "T" } }],
+    ["a GitHub review", { githubReview: {} }],
+    ["a Jira write", { jira: {} }],
+  ])("refuses a change beside %s", (_name, other) => {
+    expect(errorsFor(review([change()], other))).toContain(CHANGES_ERROR);
   });
 });
 

@@ -11,8 +11,8 @@ const LINE_SIGNS = { add: "+", del: "-", ctx: " ", meta: "" } as const;
 
 /**
  * One file of a pending edit in the shape the shared diff view renders. What the person approves is
- * the text the server sent, so the parsed lines must be exactly that text; a hunk the parser reads
- * in another way is shown unparsed instead of shown wrongly.
+ * the text the server sent, so the parsed lines must be exactly that text; a file the parser reads
+ * in another way is shown whole and unparsed, line by line, instead of shown wrongly.
  */
 export function nativeEditDiffFile(change: CodingWorkbenchNativeActionChange): GitEditorDiffFile {
   const { path, previousPath, status, patch } = change;
@@ -26,7 +26,7 @@ export function nativeEditDiffFile(change: CodingWorkbenchNativeActionChange): G
     path,
     ...(previousPath === undefined ? {} : { oldPath: previousPath }),
     layer: "worktree",
-    status: previousPath === undefined ? status : "renamed",
+    status: previousPath !== undefined && status === "modified" ? "renamed" : status,
     binary: false,
     hunks,
     addedLines: lines.filter((line) => line.startsWith("+")).length,

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import {
   nativeActionNamesResource,
   nativeActionTitle,
 } from "./CodingWorkbenchNativeActionReview";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { translateCodingWorkbench, type CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
 const en: CodingWorkbenchTranslate = (key, values) => translateCodingWorkbench("en", key, values);
@@ -64,8 +65,44 @@ describe("CodingWorkbenchNativeEditReview", () => {
   it("names hidden passwords and keys only when something is hidden", () => {
     const { container } = view([MODIFIED]);
     expect(container).not.toHaveTextContent("Passwords and keys");
+    cleanup();
     view([MODIFIED, { ...MODIFIED, path: "src/c.ts", masked: true }]);
-    expect(screen.getByText(/^Passwords and keys in this change are hidden/u)).toBeVisible();
+    expect(screen.getByText(/^Passwords and keys are hidden here/u)).toBeVisible();
+  });
+
+  it("says it in the large view too, where the card's line is out of sight", async () => {
+    view([{ ...MODIFIED, masked: true }], de);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Groß öffnen" }));
+    expect(
+      within(screen.getByRole("dialog")).getByText(/auch an den verdeckten Stellen/u),
+    ).toBeVisible();
+  });
+
+  it("shows no line numbers as facts for a file without line changes", () => {
+    view([{ path: "src/empty.ts", status: "added", patch: "" }]);
+    expect(screen.getByText("No line changes.")).toBeVisible();
+    expect(screen.queryByText("+0")).toBeNull();
+  });
+
+  it("offers no line action inside a decision", () => {
+    view([MODIFIED]);
+    const region = screen.getByRole("region", { name: "The change Keiko would write" });
+    expect(within(region).queryByRole("button")).toBeNull();
+  });
+
+  it("gives every Workbench its own heading ids", () => {
+    const action = { permission: "edit", resources: ["src/a.ts"], changes: [MODIFIED] };
+    const { container } = render(
+      <>
+        <CodingWorkbenchNativeActionReview action={action} t={en} />
+        <WorkbenchSlotProvider slot={1}>
+          <CodingWorkbenchNativeActionReview action={action} t={en} />
+        </WorkbenchSlotProvider>
+      </>,
+    );
+    const ids = [...container.querySelectorAll("[id]")].map(({ id }) => id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("opens the same change large, without answers, and gives the focus back", async () => {
