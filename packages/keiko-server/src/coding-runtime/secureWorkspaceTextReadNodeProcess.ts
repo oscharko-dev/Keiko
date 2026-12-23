@@ -160,7 +160,11 @@ async function probeReader(
     signal,
     source,
   );
-  const after = await readerProbeSource(binding, correlationId);
+  // Whatever keeps the program from being proven again, its absence included, voids the verdict.
+  const after = await readerProbeSource(binding, correlationId).catch((error: unknown) => {
+    discardWindowsProgramProbe(source);
+    throw error;
+  });
   if (source.identity === after?.identity) return verdict;
   discardWindowsProgramProbe(source);
   if (after !== undefined) recordWindowsProgramExchanged(correlationId);

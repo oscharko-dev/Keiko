@@ -492,16 +492,21 @@ describe("the start check of the Windows reader", () => {
   });
 
   // The answer came from the time in which another program lay there: it says nothing about ours.
-  it("asks again once the shipped program is back in its place", async () => {
+  it.each([
+    ["other bytes lay there", "the swapped reader", undefined],
+    ["the same bytes lay there as another file", BYTES, undefined],
+    ["the program was gone", undefined, "ENOENT"],
+  ])("asks again once the shipped program is back: %s", async (_what, meanwhile, code) => {
     const reader = installedReader();
     recordedCodes();
     const kept = `${reader.executable}.kept`;
     try {
       const exchanged = reader.probe((path) => {
         renameSync(path, kept);
-        writeFileSync(path, "the swapped reader");
+        if (meanwhile !== undefined) writeFileSync(path, meanwhile);
       });
-      await expect(exchanged).resolves.toBe("probe-failed");
+      if (code === undefined) await expect(exchanged).resolves.toBe("probe-failed");
+      else await expect(exchanged).rejects.toMatchObject({ code });
       renameSync(kept, reader.executable);
       await expect(reader.probe(() => undefined)).resolves.toBe("started");
       expect(reader.starts).toHaveBeenCalledTimes(2);
@@ -516,6 +521,8 @@ describe("the start check of the Windows reader", () => {
     reader.remove();
     await expect(reader.probe(() => undefined)).rejects.toMatchObject({ code: "ENOENT" });
     expect(codes()).toEqual(["PROGRAM_UNREADABLE_ENOENT"]);
+    const [refusal] = vi.mocked(diagnostics.emitServerDiagnostic).mock.calls;
+    expect(refusal?.[1]).not.toHaveProperty("diagnosticOutcome");
   });
 
   it("never starts a file that is not the shipped program", async () => {
