@@ -181,11 +181,12 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    that the cancel really landed in the middle (at least one document settled, not all of them).
    Only one other outcome means the lab could not test, and then the run's result does not count
    (exit code 2): the lab sent the cancel, the run ended `cancelled`, and it settled every document
-   only through work already under way when the cancel came, and neither run shows any other problem
-   (if one does, the step reports it as the product's finding). The product checks for the cancel
+   only through work already under way when the cancel came, neither run shows any other problem, and
+   the resumed state equals the uninterrupted job (if either does not hold, the step reports it as the
+   product's finding). The product checks for the cancel
    before every flush group, so only the rest of the group already settled may follow the cancel; the
    lab counts each document first reported (a discovery included) and each embedding request made through its own adapter
-   after the cancel, wherever the run stopped, and either one is new work; both counts stand in the
+   after the cancel, wherever the run stopped and whether or not it reached its end, and either one is new work; both counts stand in the
    result next to where the run stopped. Every other outcome is the product's
    finding, fail-closed, reported with every other problem of both runs and never as a lab failure:
    a cancelled run that ends `failed` is `cancelled-run-failed:<code>`, whether the fatal failure came
