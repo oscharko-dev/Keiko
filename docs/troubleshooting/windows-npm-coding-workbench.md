@@ -68,6 +68,13 @@ not appear as error messages in the Workbench.
   manages the machine to make the installation available to the signed-in user.
   A second refusal ends the step in the sandbox. The helper does not identify
   which folder it refused.
+- `WindowsStepNpmGrantError` is an internal signal for the same refusal of an npm step.
+  Keiko then runs the step in the same sandbox from its own copy of the installed npm.
+  `editor.verification.windows-step-npm` with `confirmed` means the check ran that way and
+  needs no action. `unavailable` names why no copy could be made. The check then reports
+  that Windows could not grant the required folder access and names the next step: run the check again, then use a tool
+  installed for the signed-in user, or ask the administrator to let application packages read
+  its folder. Repair the Node.js installation when the reason is `missing`.
 
 ## Resolution
 

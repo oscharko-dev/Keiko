@@ -6351,12 +6351,6 @@
     },
     {
       "path": "packages/keiko-tools/src/exec.ts",
-      "owner": "runCommand",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/exec.ts",
       "owner": "runSpawnedChild",
       "kind": "unregistered-catch",
       "count": 1

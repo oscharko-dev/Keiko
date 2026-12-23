@@ -29,6 +29,8 @@ export interface WindowsStepLaunch {
   readonly recoveryHandle: string;
   /** The patched Node.js folder that leads the step's `PATH` (#4492); absent for a step without it. */
   readonly pathPrefix?: string | undefined;
+  /** Keiko's copy of the installed npm, next on `PATH`, so a script finds `npm` again. */
+  readonly npmCopy?: string | undefined;
 }
 
 const ENVIRONMENT_NAME = /^[A-Za-z_]\w{0,127}$/u;
@@ -521,7 +523,7 @@ export function windowsStepFrames(
       ? launch.args((part) => throughWindowsStepDrives(part, drives, true))
       : launch.args.map(through);
   const carried = Object.fromEntries(
-    withStepNodeFirst(env, launch.pathPrefix)
+    withStepNodeFirst(Object.fromEntries(withStepNodeFirst(env, launch.npmCopy)), launch.pathPrefix)
       .filter(
         ([name]) =>
           ENVIRONMENT_NAME.test(name) &&
@@ -657,7 +659,10 @@ const WINDOWS_STEP_REFUSALS: ReadonlyMap<number, string> = new Map([
   [5, "Windows could not confirm that all processes had ended"],
   [6, "the supervisor could not validate the directory grants"],
   [7, "a directory the step needs is missing or is a link"],
-  [8, "Windows could not grant the required folder access"],
+  [
+    8,
+    "Windows could not grant the required folder access, so nothing ran. Run the check again. If Windows still refuses and a tool the check uses, such as Maven, is installed for all users, use one installed for your own account or ask your administrator to let application packages read its folder",
+  ],
   [12, "the user environment could not be closed to the step"],
   [14, "Windows could not create an AppContainer profile for the step"],
   // The words a Coding run gives refusals 18 and 19 (supervisorRefusal.ts, #4495).
@@ -684,6 +689,9 @@ const STEP_WORDS: ReadonlySet<string> = new Set([
   ...Object.values(STEP_UNAVAILABLE),
   STEP_SUPERVISOR_WAITING,
   ...Array.from(WINDOWS_STEP_REFUSALS.keys(), windowsStepRefusal),
+  // The words for code 8 in reports stored by 1.7.2 and earlier.
+  "Windows execution isolation refused the step: this account may not grant the step a directory " +
+    "it needs, such as a toolchain an administrator installed outside Program Files",
 ]);
 
 export function closedWindowsStepIssue(detail: unknown): string | undefined {
