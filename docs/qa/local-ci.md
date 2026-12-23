@@ -208,8 +208,9 @@ named with `--base`; that compares it with a run GitHub has already judged. Such
 register from the checkout, so a new check can be tried before `dev` has it.
 
 While the variable is `on`, the workflow `Mac proof comparison` runs the same commands on a hosted
-Mac after every merge into `dev` and once a night. No check requires it. When it is red for a tree a
-proof called green, set `KEIKO_MAC_PROOF` to `off`.
+Mac after a merge into `dev` (a newer merge supersedes the run) and once a night for that night's
+`dev`. No check requires it and it alerts nobody by itself. When it is red for a tree a proof called
+green, set `KEIKO_MAC_PROOF` to `off`.
 
 A check is calibrated only when it can also go red. `--red-control`, only with `--no-sign`, applies the
 check's registered damage (`docs/qa/mac-proof-controls/<check>.patch`) in the guest, right before the step
@@ -230,8 +231,10 @@ The job `mac-proof` of `ci.yml` asks which checks are proven:
   `release/`, `hotfix/` or `dependabot/` branch. The tag and publish workflows run their own jobs
   and never read a proof, but they rely on the `dev` run of the tagged commit, which may reuse the
   pull request's evidence. A pull request that changes the version
-  in `package.json` is a release and uses no proof, whatever its branch is called, so the macOS
-  evidence its `dev` run reuses comes from GitHub.
+  in `package.json` is a release and uses no proof, whatever its branch is called. A pull request
+  merged after it, before that version is published, may use one, and its `dev` commit can be the
+  one that is tagged: the release then rests on the proof for the typecheck and the source
+  qualification, and runs its own secure-read harness on what it ships.
 - A proof counts only for the same tree, when `ci.yml` of the merge commit equals `dev`'s byte for
   byte, for 24 hours, and when no file of the verification itself changed. What the job runs from the
   tree is the code under test, as on a hosted runner.

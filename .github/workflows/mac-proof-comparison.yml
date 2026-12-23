@@ -2,8 +2,9 @@ name: Mac proof comparison
 
 # A pull request may answer the macOS arm64 secure-read leg with a signed proof from the project's
 # own Mac, and the `dev` run of the same tree then reuses that answer. So this runs the leg's commands
-# on a GitHub-hosted Mac after each merge and once a night, beside every other check and required by
-# none. A red run here while the proof said green switches the proof off (docs/qa/local-ci.md).
+# on a GitHub-hosted Mac after merges and once a night, beside every other check and required by
+# none. A red run here where the proof said green is the reason to set the proofs off by hand
+# (docs/qa/local-ci.md).
 on:
   push:
     branches:
