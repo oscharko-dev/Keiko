@@ -140,9 +140,9 @@ export function eventFlaw(event) {
 
 function trackerHandlers({ pathById, stateOf, settled }) {
   return {
-    "document-extracted": (event) => {
-      pathById.set(String(event.documentId), baseName(event.relativePath));
-      stateOf(baseName(event.relativePath));
+    "document-extracted": (event, name) => {
+      pathById.set(String(event.documentId), name);
+      stateOf(name);
     },
     "document-chunked": (event, name) => {
       stateOf(name).chunks = event.chunkCount;
@@ -168,13 +168,22 @@ function trackerHandlers({ pathById, stateOf, settled }) {
   };
 }
 
+/** Where an event goes that names no document the lab placed or learned. */
+export const UNATTRIBUTED = "(unattributed)";
+
 /**
  * Collects one job's events per document file. Only counts, closed codes and digests are kept.
  * `settled` counts documents that reached a final event, which the cancel step waits for. `names`
  * seeds document id to file name pairs an earlier run on the same store learned (see `names()`).
+ * `placed` holds the file names the lab put into the job's folder: an event naming any other file
+ * is kept under `(unattributed)`, a finding, so a name the product made up never enters the result.
  */
-export function createDocumentTracker({ names = [] } = {}) {
+export function createDocumentTracker({ names = [], placed } = {}) {
   const pathById = new Map(names);
+  const knownName = (relativePath) => {
+    const name = baseName(relativePath);
+    return placed === undefined || placed.has(name) ? name : UNATTRIBUTED;
+  };
   const states = new Map();
   const settled = new Set();
   const stateOf = (name) => {
@@ -184,13 +193,13 @@ export function createDocumentTracker({ names = [] } = {}) {
   const nameFor = (event) =>
     event.relativePath === undefined
       ? pathById.get(String(event.documentId))
-      : baseName(event.relativePath);
+      : knownName(event.relativePath);
   const handlers = trackerHandlers({ pathById, stateOf, settled });
   return {
     observe(event) {
       const handler = handlers[event.kind];
       if (handler === undefined) return;
-      const name = nameFor(event) ?? "(unattributed)";
+      const name = nameFor(event) ?? UNATTRIBUTED;
       handler(event, name);
     },
     settledCount: () => settled.size,

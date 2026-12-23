@@ -24,7 +24,7 @@
 // hang. Its `indexing` message, sent right before each `runIndexingJob`, tells the parent that the
 // lab's own setup is done, so an exit or silence before the first one is the lab's failure. The result is written to the spec's result file.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -258,8 +258,8 @@ function runRecord(watch, { escaped, malformed, notRunning }) {
  */
 export async function runOnce(product, store, options) {
   const { heartbeat, cancelAfter, resume, extractionCapabilities, names, errors } = options;
-  const { onIndexing = () => undefined } = options;
-  const watch = startWatch(createDocumentTracker({ names }), cancelAfter);
+  const { onIndexing = () => undefined, placed } = options;
+  const watch = startWatch(createDocumentTracker({ names, placed }), cancelAfter);
   const jobOptions = indexingOptions(product, store, {
     signal: watch.controller.signal,
     onEmbeddingRequest: watch.onEmbeddingRequest,
@@ -369,7 +369,9 @@ export async function runJobSpec(
   { product, heartbeat = () => undefined, onIndexing = () => undefined },
 ) {
   const extractionCapabilities = await discoverCapabilities(product);
-  const setup = { heartbeat, extractionCapabilities, onIndexing };
+  // The files the lab placed: an event naming any other file is unattributed.
+  const placed = new Set(readdirSync(spec.docsDir));
+  const setup = { heartbeat, extractionCapabilities, onIndexing, placed };
   if (spec.mode === "cancel-resume") return await runCancelResume(product, spec, setup);
   const errors = [];
   const store = prepareStore(product, spec);

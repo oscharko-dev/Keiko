@@ -32,6 +32,7 @@ import {
   classifyExit,
   spawnJob,
   storeBytes,
+  watchdogStopped,
 } from "../testing/document-corpus-lab/job-runner.mjs";
 import {
   NEGATIVE_CONTROL_CAUSE,
@@ -459,7 +460,12 @@ describe("document corpus lab: run edge cases", () => {
     expect(earlyRun.cancelResume.problems).toEqual([
       "cancelled-run-failed:INDEXING_INTERNAL_ERROR",
     ]);
-    expect(earlyRun.cancelResume.cancelledAt).toEqual({ settled: 2, corpus: 2 });
+    expect(earlyRun.cancelResume.cancelledAt).toEqual({
+      settled: 2,
+      corpus: 2,
+      startedAfterCancel: 0,
+      embeddingsAfterCancel: 0,
+    });
   });
 
   it("turns a damaged entry reported as indexed into an untrustworthy run", async () => {
@@ -596,6 +602,16 @@ describe("document corpus lab: progress, exits and environment", () => {
     timers.advance(300);
     unstarted.emit("close", null);
     expect((await neverStarted).status).toBe("bench-error");
+  });
+
+  it("takes a memory-limit stop only from the watchdog's own last line with this job's budget", () => {
+    const line = "peak-rss: resident memory 300 bytes exceeded the budget of 256; stopping\n";
+    expect(watchdogStopped(`some output\n${line}`, 256)).toBe(true);
+    expect(watchdogStopped(line, 256)).toBe(true);
+    // Product text that quotes the marker, another budget, or more output after the line: no stop.
+    expect(watchdogStopped("parser: peak-rss: in document text\n", 256)).toBe(false);
+    expect(watchdogStopped(line, 512)).toBe(false);
+    expect(watchdogStopped(`${line}later output\n`, 256)).toBe(false);
   });
 
   it("calls a result without its peak memory the lab's failure", async () => {
@@ -792,6 +808,16 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       status: "not-judged",
       problems: ["job-left-running"],
       cancelledAt: { settled: 2, corpus: 2 },
+    });
+    // Work started after the cancel is the product's finding wherever the run stopped.
+    const lateMidway = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 1, startedAfterAbort: 1 }),
+    );
+    expect(lateMidway.cancelResume).toMatchObject({
+      status: "not-judged",
+      problems: ["cancel-not-honoured"],
+      cancelledAt: { settled: 1, startedAfterCancel: 1, embeddingsAfterCancel: 0 },
     });
     // A group embedded after the cancel is new work, even with no new document reported.
     const lateGroup = await runStubbed(
@@ -1253,6 +1279,24 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(run.job.lastErrorCode).toMatch(/^open:[0-9a-f]{16}$/u);
     expect(run.escaped).toMatch(/^unnamed-error:[0-9a-f]{16}$/u);
     expect(JSON.stringify(run)).not.toContain("someone");
+  });
+
+  it("keeps an event for a file the lab never placed apart, without its name", async () => {
+    const product = fakeProduct([]);
+    product.lk.runIndexingJob = async function* () {
+      yield { kind: "document-extracted", documentId: "a", relativePath: "doc-1.pdf" };
+      yield { kind: "document-embedded", documentId: "a", vectorCount: 1 };
+      yield {
+        kind: "document-failed",
+        relativePath: "C:/x/Quarterly list of someone.pdf",
+        error: { code: "DISCOVERY_FAILED:PARSER_FAILED" },
+      };
+    };
+    const run = await runOnce(product, {}, { ...options, placed: new Set(["doc-1.pdf"]) });
+    expect(Object.keys(run.documents)).toEqual(["(unattributed)", "doc-1.pdf"]);
+    expect(JSON.stringify(run)).not.toContain("someone");
+    const job = completed({ ...run, counts: null, afterJobErrors: [] });
+    expect(observeSingle(job, "doc-1.pdf", undefined).problems).toContain("unattributed-event");
   });
 
   it("counts the embedding requests a job makes after the cancel", async () => {

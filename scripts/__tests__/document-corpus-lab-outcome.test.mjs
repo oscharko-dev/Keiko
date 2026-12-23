@@ -262,7 +262,7 @@ function runOf({ records, unavailable = [], control = true, batch = {} }) {
       statusEqual: true,
       countsEqual: true,
       differsFromUninterrupted: [],
-      cancelledAt: { settled: 1, corpus: 2 },
+      cancelledAt: { settled: 1, corpus: 2, startedAfterCancel: 0, embeddingsAfterCancel: 0 },
       job: { durationMs: 2 },
       ...batch.cancel,
     },
@@ -312,6 +312,9 @@ describe("document corpus lab: result", () => {
     expect(markdown).toContain("| encrypted-user-password | 1 | 1 | 0 | 0 |");
     expect(markdown).toContain("| xfa | 1 | 0 | 0 | 1 |");
     expect(markdown).toContain("red at the right place");
+    expect(markdown).toContain(
+      "1 of 2 documents, then 0 documents and 0 embedding requests started after the cancel",
+    );
     expect(markdown).not.toContain("| rotated-pages |");
   });
 

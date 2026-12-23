@@ -21,7 +21,17 @@ const BENCH_ERROR_EXIT = 3;
 // The job could not read its spec or write its result: kept equal to LAB_IO_EXIT in job-child.mjs.
 const LAB_IO_EXIT = 74;
 const STDERR_TAIL_BYTES = 4096;
-const MEMORY_MARKER = "peak-rss:";
+// The watchdog's own line (scripts/lib/peak-rss-reporter.mjs), whole, with this job's budget and as
+// the last thing the killed process wrote, so product text on stderr that merely mentions it cannot
+// make a job a memory-limit stop.
+export function watchdogStopped(stderrTail, memoryLimitBytes) {
+  const budget = String(memoryLimitBytes);
+  const line = new RegExp(
+    `(?:^|\\n)peak-rss: resident memory \\d+ bytes exceeded the budget of ${budget}; stopping\\n?$`,
+    "u",
+  );
+  return line.test(stderrTail);
+}
 
 // The only variables a job inherits: what Node and the OS need to start a process and find a
 // temporary folder, plus the path of the digest-checked usearch runtime. Everything else, the
@@ -230,7 +240,7 @@ function classifyFinished(code, state, { limits, stderrTail, elapsed }) {
     ...state,
     code,
     peakRssBytes,
-    memoryMarker: stderrTail().includes(MEMORY_MARKER),
+    memoryMarker: watchdogStopped(stderrTail(), limits.memoryLimitBytes),
     result,
     memoryLimitBytes: limits.memoryLimitBytes,
   });

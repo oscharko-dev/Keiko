@@ -172,14 +172,18 @@ function controlLines(negativeControl) {
   );
 }
 
+function cancelPointText(at) {
+  if (at === undefined) return "not reached";
+  const late = `${String(at.startedAfterCancel ?? 0)} documents and ${String(at.embeddingsAfterCancel ?? 0)} embedding requests`;
+  return `${String(at.settled)} of ${String(at.corpus)} documents, then ${late} started after the cancel`;
+}
+
 function wholeCorpusLines({ allDocuments, cancelResume }) {
   const resumedSame =
     cancelResume.statusEqual === true &&
     cancelResume.countsEqual === true &&
     (cancelResume.differsFromUninterrupted ?? []).length === 0;
-  const at = cancelResume.cancelledAt;
-  const where =
-    at === undefined ? "not reached" : `${String(at.settled)} of ${String(at.corpus)} documents`;
+  const where = cancelPointText(cancelResume.cancelledAt);
   const problems = cancelResume.problems ?? [];
   const named = problems.length > 0 ? ` (${problems.join(", ")})` : "";
   return [

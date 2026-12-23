@@ -10,7 +10,7 @@ import { fileNameFor } from "./corpus.mjs";
 import { cachePathFor, sha256OfFile } from "./download.mjs";
 import { MEMORY_LIMIT_BYTES, NO_PROGRESS_LIMIT_MS, spawnJob } from "./job-runner.mjs";
 import { isRedAtRightPlace, selectControlEntries } from "./negative-control.mjs";
-import { causeProblems, outcomeKey } from "./outcome.mjs";
+import { UNATTRIBUTED, causeProblems, outcomeKey } from "./outcome.mjs";
 
 /** Raised for a condition that makes the run's result untrustworthy (exit code 2). */
 export class BenchFailure extends Error {
@@ -122,7 +122,7 @@ function afterJobProblems(result) {
 
 function jobProblems(result) {
   const problems = [...runProblems(result), ...afterJobProblems(result)];
-  if (result.documents["(unattributed)"] !== undefined) problems.push("unattributed-event");
+  if (result.documents[UNATTRIBUTED] !== undefined) problems.push("unattributed-event");
   return problems;
 }
 
@@ -138,8 +138,9 @@ const WALK_CAUSES = new Set(
  * The status a job over these entries must end with, from their fixed expectations and the
  * product's own rule (orchestrator `resolveJobStatus`): every document failing ends `failed`; so
  * do more failed documents than documents indexed or skipped. The product leaves only walk-level
- * scope errors out of that count, and those are never an entry's expectation, so every failed entry
- * counts. Undecided entries that could tip the rule leave the status open.
+ * scope errors out of that count; an entry expected to fail with a cause the walk can also report
+ * may fall on either side, so it leaves the status open, as do undecided entries that could tip
+ * the rule.
  */
 export function expectedJobStatus(entries) {
   const outcomes = entries.map((entry) => entry.expected);
@@ -295,17 +296,18 @@ function cancelBreach(cancelled, corpusSize, cancelAfter) {
 }
 
 // A run that ended `cancelled` on the lab's cancel: its counters must fit the corpus and what the lab
-// saw; past every document it must have started nothing new after the cancel.
+// saw, and it must have started nothing new after the cancel. Only the rest of the group already
+// settled when the cancel came may follow it: a document first reported or an embedding requested
+// after the cancel is new work, wherever the run stopped.
 function cancelledRunBreach(cancelled, corpusSize, cancelAfter) {
   const settled = settledAtCancel(cancelled.job);
   const fits = settled >= cancelAfter && settled <= corpusSize;
   if (!fits || countersContradictEvents(cancelled)) return "job-counters-inconsistent";
-  if (settled < corpusSize) return null;
-  // Past every document, only the rest of the group already settled when the cancel came may follow
-  // it: a document first reported or an embedding requested after the cancel is new work.
-  const lateWork = (cancelled.startedAfterAbort ?? 0) + (cancelled.embeddingAfterAbort ?? 0);
-  if (lateWork > 0) return "cancel-not-honoured";
-  return null;
+  return lateWork(cancelled) > 0 ? "cancel-not-honoured" : null;
+}
+
+function lateWork(cancelled) {
+  return (cancelled.startedAfterAbort ?? 0) + (cancelled.embeddingAfterAbort ?? 0);
 }
 
 function unhonouredCancelProblems(result, named) {
@@ -333,7 +335,7 @@ function bothRunsProblems(result, available) {
     // The cancelled run's status is "cancelled" by design; only its cause is judged.
     ...jobStatusProblems(cancelled.job, undefined),
   ];
-  if (result.documents["(unattributed)"] !== undefined) problems.push("unattributed-event");
+  if (result.documents[UNATTRIBUTED] !== undefined) problems.push("unattributed-event");
   return [...new Set(problems)];
 }
 
@@ -349,8 +351,18 @@ function cancelFinding(job, available, cancelAfter) {
   return {
     status: "not-judged",
     problems: unhonouredCancelProblems(job.result, named),
-    cancelledAt: { settled: settledAtCancel(cancelled.job), corpus: available.length },
+    cancelledAt: cancelPoint(cancelled, available.length),
     job,
+  };
+}
+
+// Where the cancelled run stopped, and the work it started after the cancel (0 when healthy).
+function cancelPoint(cancelled, corpus) {
+  return {
+    settled: settledAtCancel(cancelled.job),
+    corpus,
+    startedAfterCancel: cancelled.startedAfterAbort ?? 0,
+    embeddingsAfterCancel: cancelled.embeddingAfterAbort ?? 0,
   };
 }
 
@@ -365,7 +377,7 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const productFinding = cancelFinding(job, available, cancelAfter);
   if (productFinding !== null) return productFinding;
   const problems = bothRunsProblems(job.result, available);
-  const cancelledAt = { settled: settledAtCancel(cancelled.job), corpus: available.length };
+  const cancelledAt = cancelPoint(cancelled, available.length);
   if (!cancelledMidway(cancelled, available.length)) {
     // The lab could not test the cancel itself, but any other problem of both runs is still the
     // product's finding; only a step with none ends the run as a lab failure, and stays visible.
