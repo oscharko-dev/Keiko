@@ -39,7 +39,11 @@ import {
   OPENCODE_NATIVE_POLICY_MAX_RESOURCES,
   OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
 } from "./opencodeNativePolicyPlugin.js";
-import { physicalWorkspacePath, workspaceRelative } from "./opencodeNativePaths.js";
+import {
+  physicalWorkspacePath,
+  windowsAliasingSpelling,
+  workspaceRelative,
+} from "./opencodeNativePaths.js";
 import {
   ASSIGNMENT_WORD,
   commandTokens,
@@ -1549,6 +1553,11 @@ interface PathRefusal {
   readonly message: string;
 }
 
+const PATH_ALIASED: PathRefusal = Object.freeze({
+  reason: "path-unresolvable",
+  message:
+    "Keiko refused this action: Windows can read this spelling as another name. Use the file's plain path inside the task workspace, without a trailing dot or space, a colon after the file name or a device name.",
+});
 const PATH_ESCAPE: PathRefusal = Object.freeze({
   reason: "workspace-escape",
   message: "Keiko refused this action: the path is outside the task workspace.",
@@ -1655,11 +1664,27 @@ function multiplyLinked(stat: Stats | undefined): boolean {
 }
 
 /** The path-bearing actions; `undefined` for every other action. */
+/** The paths a path action names; `undefined` for every other action. */
+function namedPaths(request: OpenCodeNativePolicyRequest): readonly string[] | undefined {
+  const { permission, resources, searchPath } = request;
+  if (permission === "external_directory") return externalDirectoryPaths(resources);
+  if (SEARCH_ACTIONS.has(permission)) return searchPath === undefined ? [] : [searchPath];
+  return READ_ACTIONS.has(permission) || EDIT_ACTIONS.has(permission) ? resources : undefined;
+}
+
+function aliasedOnWindows(request: OpenCodeNativePolicyRequest): boolean {
+  if (process.platform !== "win32") return false;
+  const target = request.externalTarget === undefined ? [] : [request.externalTarget];
+  const named = namedPaths(request);
+  return named !== undefined && [...named, ...target].some(windowsAliasingSpelling);
+}
+
 function classifyPathAction(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified | undefined {
   const { permission, resources } = request;
+  if (aliasedOnWindows(request)) return PATH_ALIASED;
   if (permission === "external_directory") return externalDirectory(resources, roots);
   // A glob/grep resource is a search pattern (`/api/users`, `*.pem`), not a path: only the searched
   // directory is a path, and the kernel boundary keeps credential files unreadable regardless.
