@@ -53,8 +53,9 @@ const continuedInWorktree = ({ asked, place }) => !asked && place === "worktree"
 function askedFirst({ asked, bound, state, place, task, toldWhy }, gone) {
   if (asked) return askedInTime(bound, gone);
   // Where no answer could help, a reason the person can act on takes the place of the question.
-  if (state === undefined && toldWhy) return "told-why";
-  return state === undefined ? (task ?? "broke") : `not-asked-${place}`;
+  if (state !== undefined) return `not-asked-${place}`;
+  if (toldWhy) return "told-why";
+  return bound?.includes("own-folder") ? "own-folder-bound" : (task ?? "broke");
 }
 
 /** Once the worktree is gone, no place Keiko knew before can be the one the person means. */

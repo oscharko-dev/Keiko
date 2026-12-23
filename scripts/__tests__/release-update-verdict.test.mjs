@@ -87,6 +87,11 @@ describe("saved window after an update", () => {
     const broke = { state: undefined, task: "broke", place: "none" };
     expect(of(gone, { ...broke, toldWhy: true })).toBe("told-why");
     expect(of(gone, { ...broke, toldWhy: false })).toBe("broke");
+    const bound = ["worktree", "own-folder"];
+    expect(of(gone, { ...broke, bound })).toBe("own-folder-bound");
+    expect(of({ ...worktree, asks: true, mayContinue: true }, { ...broke, bound })).toBe(
+      "own-folder-bound",
+    );
     expect(of(gone, { state: "succeeded", place: "local", toldWhy: true })).toBe("not-asked-local");
     expect(of(gone, { ...broke, toldWhy: true, own: { changed: ["src/sum.js"] } })).toBe(
       "own-folder-changed",

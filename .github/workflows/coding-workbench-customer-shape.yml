@@ -1058,6 +1058,7 @@ jobs:
           - worktree-linked-gone
           - worktree-linked-cleaned
           - worktree-linked-new-window
+          - worktree-linked-saved-window
           - local-goes-on
           - folder-list-blocked
           - folder-list-slow

@@ -23,9 +23,10 @@
 // after the window last worked in a worktree: that is no choice of a place, so Keiko has to ask.
 // `worktree-history-local-unasked` is that with a release that does not ask yet.
 // In the `worktree-linked` ways Keiko knows the project only through a link to its folder. The older
-// release starts nothing there, so the person only chose a worktree, and opens the project in a new
-// browser after the update. In `worktree-linked-new-window` the worktree is still there,
-// `worktree-linked-gone` deletes it, and in `worktree-linked-cleaned` Keiko also removed its entry.
+// release starts nothing there, so the person only chose a worktree. `worktree-linked-saved-window`
+// opens the same window again after the update; in the others the person opens the project in a new
+// browser: in `worktree-linked-new-window` the worktree is still there, `worktree-linked-gone`
+// deletes it, and in `worktree-linked-cleaned` Keiko also removed its entry.
 // `local-goes-on` never leaves the person's own folder: a new task, a restart of Keiko and a new
 // browser must not ask anything.
 import { execFileSync } from "node:child_process";
@@ -86,6 +87,10 @@ const WAYS = {
   local: { place: "local", expected: ["kept-working"] },
   "local-goes-on": { place: "local", goesOn: true, expected: ["goes-on"] },
   "worktree-linked-new-window": LINKED,
+  "worktree-linked-saved-window": {
+    ...{ ...LINKED, newWindow: false, mayContinue: true },
+    expected: ["kept-working", "asked"],
+  },
   "worktree-history-local": {
     ...{ place: "worktree", localBefore: true, asks: true },
     expected: ["asked"],
