@@ -172,6 +172,11 @@ unconfirmed startup Keiko closes its input pipes. It may fall back within the sa
 after clean native reaping is proven, or if Windows denied process creation. Unproven cleanup
 leaves the run in recovery. A process ID alone grants no permission to signal the process.
 
+1.24 — #4931 amends D21 (2026-12-23): an npm step whose Node.js folder Windows does not open to the
+step starts again, in the same sandbox, from Keiko's checked copy of that npm. The official Node.js
+installer sets the access list of its folder without an entry for application packages, so a
+standard user's npm checks were refused with code 8 on every such machine.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -1763,7 +1768,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     the run removes it when it ends. The copy is shared with the assured pre-filter
     (`linkFreeCopy.ts`), and `editor.verification.windows-step-copy` records its counts.
   - **Closed refusals.** A grant the user may not write (a toolchain an administrator installed
-    outside `Program Files`), a protected environment and a step without free drive letters refuse
+    outside `Program Files`, or one whose installer replaced the access list it would inherit
+    there; for npm see "npm the step cannot read" below), a protected environment and a step without free drive letters refuse
     the step with a closed reason. Windows PowerShell 5.1 and
     PowerShell 7 fail inside the tree on registry access, and a stock Node.js child that opens pipes
     hangs until a Node.js release ships libuv 1.53 (#4493); the first is a recorded limitation, not
@@ -1838,6 +1844,36 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     the check did not start.
     This is a check on the copied image; the supervisor's process receipt reports ownership of the subsequent
     step, and does not identify a Node.js process launched in that step.
+  - **npm the step cannot read (#4931).** The official Node.js installer sets the access list of
+    `C:\Program Files\nodejs` itself, without the entry for application packages the folder would
+    inherit. A standard user cannot add one, so the supervisor answers code 8 before the step
+    starts. When the first start proves that it left nothing behind (nothing written, every pipe
+    closed, every drive letter gone, supervisor exit 1), Keiko starts the step once more within the
+    command's own time and authority, with a copy of that npm in place of the install folder. The
+    sandbox and the other grants stay the same. A start without the sandbox was rejected.
+    - *An openable folder is unchanged.* The copy holds npm only. A version manager's folder also
+      holds globally installed tools a script may call, so an install folder Windows opens is still
+      granted itself. After the copy cured the refusal of one twice, later steps start from the copy
+      at once until Keiko exits; one cure can be a passing refusal of another folder.
+    - *The copy* is npm's package and its own launchers, laid out as an install folder is, in a new
+      folder beside the private step Node.js. Its launchers follow the step Node.js on `PATH`, so a
+      script that calls `npm` finds it. Only the person's temporary folder is written, never the
+      installation. Every file is compared with what was read; the expected digests stay in memory.
+      Before each step that uses it, install and copy are read again in full, so an updated npm or a changed or incomplete
+      copy is replaced before use. A copy of another Keiko process is never used, and the next copy
+      removes those whose process number no running process has. A link anywhere in the package refuses the copy.
+    - *Settings.* The person's, project's and global npm settings are read as before. npm's built-in
+      `npmrc` is carried over line by line, only where a line plainly names a setting without a
+      login; comments, settings for a single registry and an `npmrc.*` kept beside the file stay behind. A token
+      inside the path of a registry address cannot be told from the address and is carried over.
+    - *Cost.* npm 11.20 is 1,931 files and 12.5 MB. On Linux the first copy took 0.4 s and the
+      comparison before a step 0.3 s; Windows is not measured yet. An updated npm leaves the earlier copy
+      in place, because another check may still read it; the next Keiko that makes a copy removes it.
+    - *Limits.* Only npm and npx started through the step Node.js are covered. Without a step
+      Node.js, for a Corepack, Yarn or pnpm launcher in such a folder, and for a Java, Maven or
+      Gradle folder with such an access list, the refusal stands (JDK and Maven homes named by the
+      environment are left out as described above). `editor.verification.windows-step-npm` records
+      the copy and, once a step ran from it, that the copy cured the refusal.
     This preflight is sufficient for 1.8.0. Confirmation from the Node.js instance inside the step
     is planned for the next runtime version.
   - **Maven projects (#4492).** Without a container runtime a Maven project had no verification

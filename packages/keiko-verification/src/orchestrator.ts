@@ -613,6 +613,8 @@ async function runStep(
   let stop: (() => void) | undefined;
   const spawn: SpawnFn = (cmd, args, opts) => {
     const child = baseSpawn(cmd, args, opts);
+    // A Windows step refused before it ran may be started once more inside the same command.
+    stop?.();
     stop = monitor.watch(child.pid, step.limits.maxMemoryBytes, () => {
       abortReason ??= "memory";
       ac.abort();
@@ -748,9 +750,14 @@ function hostRunDeps(
   deps: VerificationDeps,
 ): Pick<
   RunCommandDeps,
-  "sandboxAvailability" | "platform" | "windowsStepSupervisor" | "onDescendantsSwept"
+  | "sandboxAvailability"
+  | "platform"
+  | "windowsStepSupervisor"
+  | "windowsStepRetry"
+  | "onDescendantsSwept"
 > {
   return {
+    windowsStepRetry: deps.windowsWorkbenchNarrow,
     ...(deps.onDescendantsSwept === undefined
       ? {}
       : { onDescendantsSwept: deps.onDescendantsSwept }),

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3972f6d8a24f173b3c788c4f01f08f21e82f0bd83b7a98498c4a880dbe720656",
+    "catalogDigest": "0db274df1c21e2f55e8cb37b92b9d5c4821807af1c7bfaf2c01e664e64c20268",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -25374,7 +25374,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["step-node", "install-cmd", "not-npm"]
+            "values": ["step-node", "npm-copy", "install-cmd", "not-npm"]
           },
           "npmFallback": {
             "type": "string",
@@ -25402,6 +25402,90 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/editor/windowsStepNode.ts:35",
         "emitterSites": ["packages/keiko-server/src/editor/windowsStepNode.ts:257"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "editor.verification.windows-step-npm",
+        "category": "process",
+        "owner": "keiko-server",
+        "emitter": "editor.windowsStepNpm.record",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["copied", "reused", "unavailable", "confirmed"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "none",
+              "missing",
+              "outside-install",
+              "link",
+              "too-large",
+              "changed",
+              "copy-failed"
+            ]
+          },
+          "refusedFolder": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["unknown", "toolchain"]
+          },
+          "fileCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "byteCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "omittedSettingCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "removedCopyCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "retainedCopyCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "durationMs": {
+            "type": "number",
+            "dataClass": "duration",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "capability",
+        "failureClasses": ["runtime-confinement-unavailable"],
+        "proofIds": ["editor.verification.windows-step-npm.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/editor/windowsStepNpm.ts:38",
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepNpm.ts:445"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -25439,8 +25523,8 @@
         "failureClasses": ["runtime-confinement-unavailable"],
         "proofIds": ["editor.verification.windows-step-refused.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:137",
-        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:683"]
+        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:138",
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:684"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -25528,8 +25612,8 @@
         "failureClasses": ["runtime-confinement-unavailable"],
         "proofIds": ["editor.verification.windows-step-supervisor.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:76",
-        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:733"]
+        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:77",
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:734"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -25561,8 +25645,8 @@
         "failureClasses": ["runtime-confinement-unavailable"],
         "proofIds": ["editor.verification.windows-step-toolchain-roots.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:161",
-        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:182"]
+        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:162",
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:183"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -76714,6 +76798,7 @@
           "state": [
             "editor.verification.windows-step-drives",
             "editor.verification.windows-step-node",
+            "editor.verification.windows-step-npm",
             "editor.verification.windows-step-refused",
             "editor.verification.windows-step-supervisor",
             "editor.verification.windows-step-toolchain-roots",
@@ -76729,6 +76814,7 @@
         "requiredCausalOperations": [
           "editor.verification.windows-step-drives",
           "editor.verification.windows-step-node",
+          "editor.verification.windows-step-npm",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
           "editor.verification.windows-step-toolchain-roots",
@@ -76741,6 +76827,7 @@
         "requiredProofOperations": [
           "editor.verification.windows-step-drives",
           "editor.verification.windows-step-node",
+          "editor.verification.windows-step-npm",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
           "editor.verification.windows-step-toolchain-roots",
@@ -76753,6 +76840,7 @@
         "requiredResourceOperations": [
           "editor.verification.windows-step-drives",
           "editor.verification.windows-step-node",
+          "editor.verification.windows-step-npm",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
           "editor.verification.windows-step-toolchain-roots",
@@ -76765,6 +76853,7 @@
           "closed-enum",
           "completeness-state",
           "count",
+          "duration",
           "loss-state",
           "safe-platform-class"
         ],
@@ -134319,6 +134408,7 @@
             "state": [
               "editor.verification.windows-step-drives",
               "editor.verification.windows-step-node",
+              "editor.verification.windows-step-npm",
               "editor.verification.windows-step-refused",
               "editor.verification.windows-step-supervisor",
               "editor.verification.windows-step-toolchain-roots",
@@ -134338,6 +134428,10 @@
             },
             {
               "op": "editor.verification.windows-step-node",
+              "mode": "correlation"
+            },
+            {
+              "op": "editor.verification.windows-step-npm",
               "mode": "correlation"
             },
             {
@@ -134373,6 +134467,7 @@
           "resourceSignals": [
             "editor.verification.windows-step-drives",
             "editor.verification.windows-step-node",
+            "editor.verification.windows-step-npm",
             "editor.verification.windows-step-refused",
             "editor.verification.windows-step-supervisor",
             "editor.verification.windows-step-toolchain-roots",
@@ -134464,6 +134559,84 @@
                 "causeChain": false
               },
               "proofIds": ["editor.verification.windows-step-node.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "editor.verification.windows-step-npm",
+              "owner": "keiko-server",
+              "category": "process",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "capability",
+              "safeContextFields": [
+                {
+                  "name": "byteCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "durationMs",
+                  "type": "number",
+                  "dataClass": "duration",
+                  "required": true
+                },
+                {
+                  "name": "fileCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "omittedSettingCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "refusedFolder",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "removedCopyCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "retainedCopyCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "duration",
+                "loss-state"
+              ],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["editor.verification.windows-step-npm.emitted-line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -149905,21 +150078,27 @@
       "package": "keiko-server"
     },
     {
+      "op": "editor.verification.windows-step-npm",
+      "category": "process",
+      "site": "packages/keiko-server/src/editor/windowsStepNpm.ts:41",
+      "package": "keiko-server"
+    },
+    {
       "op": "editor.verification.windows-step-refused",
       "category": "process",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:140",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:141",
       "package": "keiko-server"
     },
     {
       "op": "editor.verification.windows-step-supervisor",
       "category": "process",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:79",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:80",
       "package": "keiko-server"
     },
     {
       "op": "editor.verification.windows-step-supervisor.copy-refused",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:618",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:619",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149933,14 +150112,14 @@
     {
       "op": "editor.verification.windows-step-supervisor.unreadable",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:586",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:587",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "editor.verification.windows-step-toolchain-roots",
       "category": "process",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:164",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:165",
       "package": "keiko-server"
     },
     {
@@ -153348,6 +153527,7 @@
     "editor.verification.windows-step-drives",
     "editor.verification.windows-step-drives.release-failed",
     "editor.verification.windows-step-node",
+    "editor.verification.windows-step-npm",
     "editor.verification.windows-step-refused",
     "editor.verification.windows-step-supervisor",
     "editor.verification.windows-step-supervisor.copy-refused",

@@ -29,6 +29,8 @@ export interface WindowsStepLaunch {
   readonly recoveryHandle: string;
   /** The patched Node.js folder that leads the step's `PATH` (#4492); absent for a step without it. */
   readonly pathPrefix?: string | undefined;
+  /** Keiko's copy of the installed npm, next on `PATH`, so a script finds `npm` again. */
+  readonly npmCopy?: string | undefined;
 }
 
 const ENVIRONMENT_NAME = /^[A-Za-z_]\w{0,127}$/u;
@@ -521,7 +523,7 @@ export function windowsStepFrames(
       ? launch.args((part) => throughWindowsStepDrives(part, drives, true))
       : launch.args.map(through);
   const carried = Object.fromEntries(
-    withStepNodeFirst(env, launch.pathPrefix)
+    withStepNodeFirst(Object.fromEntries(withStepNodeFirst(env, launch.npmCopy)), launch.pathPrefix)
       .filter(
         ([name]) =>
           ENVIRONMENT_NAME.test(name) &&
