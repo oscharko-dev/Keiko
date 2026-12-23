@@ -450,6 +450,8 @@ interface Fixture {
   readonly root: string;
   readonly workspace: string;
   readonly state: string;
+  /** A lab control: Git keeps to its 260 characters for a path on Windows. */
+  readonly withoutLongPaths?: boolean | undefined;
 }
 
 function createFixture(files: Readonly<Record<string, string>>): Fixture {
@@ -6933,6 +6935,8 @@ function launchLab(
     executable: binary,
     stateRoot: fixture.state,
     toolProfile: "native",
+    // As a customer's Windows run with a shell starts.
+    ...(process.platform === "win32" ? { toolIsolation: "standalone" as const } : {}),
     contextGeometry: {
       contextWindowTokens: 128_000,
       maxInputTokens: 100_000,
@@ -6971,6 +6975,7 @@ function launchLab(
       KEIKO_TOOL_FACADE_CAPABILITY: FACADE_CAPABILITY,
       KEIKO_CODING_RUN_ID: RUN_ID,
       KEIKO_CODING_MODE: labPolicyMode(mode),
+      ...(fixture.withoutLongPaths === true ? { GIT_CONFIG_COUNT: "0" } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -6982,13 +6987,20 @@ async function withLabRun(
   modelAlias: string | undefined,
   body: (run: LabRun, links: Readonly<Record<string, string>>) => Promise<void>,
   folder: (root: string) => string = (root) => join(root, "workspace"),
+  place: { readonly state?: string; readonly withoutLongPaths?: boolean } = {},
 ): Promise<void> {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-native-lab-")));
   mkdirSync(join(root, "workspace"));
-  mkdirSync(join(root, "state"));
+  const state = join(root, place.state ?? "state");
+  mkdirSync(state, { recursive: true });
   const links = labReset(root);
   spawnSync("git", ["init", "-q", join(root, "workspace")]);
-  const fixture = { root, workspace: folder(root), state: join(root, "state") };
+  const fixture = {
+    root,
+    workspace: folder(root),
+    state,
+    withoutLongPaths: place.withoutLongPaths,
+  };
   const asks: LabAsk[] = [];
   const run = { fixture, asks, start: labTree(root) };
   const gateway = await startLabGateway();
@@ -7187,7 +7199,11 @@ const LAB_UNDO_PLACES: Readonly<Record<string, (root: string) => string>> = {
     return linked;
   },
   "folder without Git": (root) => labUndoFolder(join(root, "undo")),
+  "deep state": (root) => labRepository(join(root, "undo")),
+  "deep state without long paths": (root) => labRepository(join(root, "undo")),
 };
+// The state directory of a customer's run, as long as Keiko makes it below the person's profile.
+const LAB_DEEP_STATE = join("state", "coding-runtime", "opencode", `run-${"1".repeat(39)}`);
 
 function labUndoFolder(path: string): string {
   mkdirSync(path);
@@ -7260,6 +7276,9 @@ async function labUndo(report: LabReport): Promise<void> {
         report.push({ mode: "undo", id, steps });
       },
       folder,
+      id.startsWith("deep state")
+        ? { state: LAB_DEEP_STATE, withoutLongPaths: id.endsWith("without long paths") }
+        : {},
     );
 }
 

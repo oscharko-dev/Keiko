@@ -160,11 +160,14 @@ describe("the verdict of the native file tools lab", () => {
       };
       return { mode: "undo", id, steps: { ...steps, ...more } };
     };
+    let control = undo("deep state without long paths", 0, { undone: { failed: "Error" } });
     const verdict = (...first) =>
       labVerdict("undo", [
         ...first,
         undo("worktree", 3),
         undo("folder without Git", 0),
+        undo("deep state", 3),
+        control,
       ]).defects.map(({ defect }) => defect);
     const changed = (more) => verdict(undo("repository", 3, more));
     expect(changed({})).toEqual([]);
@@ -185,6 +188,9 @@ describe("the verdict of the native file tools lab", () => {
     expect(changed({ undone: { files: work } })).toEqual(["files-not-as-expected"]);
     expect(changed({ restored: { files: start } })).toEqual(["files-not-as-expected"]);
     expect(verdict()).toEqual(["not-every-case-measured"]);
+    // The control proves the cause only while Git without long paths still records nothing.
+    control = undo("deep state without long paths", 3);
+    expect(changed({})).toEqual(["control-was-recorded"]);
   });
 
   it("ends with a failure for a defect and for a call without any part", () => {

@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 /** How many cases each part has; a part that measured fewer proves nothing. */
 export const CASES = Object.freeze({
   mistakes: 9,
-  undo: 3,
+  undo: 5,
   "governed-assist": 37,
   "supervised-coding": 37,
   production: 128,
@@ -131,6 +131,8 @@ const UNDO_STEPS = Object.freeze([
 ]);
 const UNDONE = new Set(["undone", "undone again", "final"]);
 const WITHOUT_GIT = "folder without Git";
+// The control: with Git held to 260 characters the record of a deep state directory stays empty.
+const HELD_SHORT = "deep state without long paths";
 const UNDO_FILES = "gone.txt,new folder/added.txt,notes.txt";
 const sameFiles = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 
@@ -146,11 +148,17 @@ const wholeTurnDone = (start, work) =>
  * the runtime records nothing, alone as in Keiko: there the list is empty and no file may move.
  */
 function undoDefect({ id, steps }) {
-  if (UNDO_STEPS.some((name) => steps[name] === undefined || steps[name].failed !== undefined))
+  const needed = id === HELD_SHORT ? UNDO_STEPS.slice(0, 2) : UNDO_STEPS;
+  if (needed.some((name) => steps[name] === undefined || steps[name].failed !== undefined))
     return "a-step-failed";
   if (steps.settled.answer !== true) return "turn-did-not-end";
   const work = steps.settled.files;
   if (!wholeTurnDone(steps.start, work)) return "work-not-done";
+  if (id === HELD_SHORT) return steps.diff.answer.length === 0 ? undefined : "control-was-recorded";
+  return recordDefect(id, steps, work);
+}
+
+function recordDefect(id, steps, work) {
   const recorded = id !== WITHOUT_GIT;
   const listed = steps.diff.answer.map(({ file }) => file).sort();
   if (listed.join() !== (recorded ? UNDO_FILES : "")) return "changes-not-listed";
