@@ -46,8 +46,8 @@ The `keiko` that starts when you type `keiko` is the one marked **the first one 
 the first Keiko on PATH** when that install was also found another way, for example as the running
 Keiko). A `keiko` marked **hidden by an earlier
 PATH folder** never starts while the earlier one is there. The list **Not checked** names the
-places Keiko did not look at, for example a `PATH` folder that does not exist or a runtime state
-folder that was never created. A line **Could not read** counts places that are there but could
+places Keiko did not look at, for example a `PATH` folder that does not exist or that Keiko cannot open (then **Could not
+read** says why) or a runtime state folder that was never created. A line **Could not read** counts places that are there but could
 not be read, such as a folder Keiko may not look into or a `package.json` that is not JSON, with
 the step and the kind of error. Where this affects an install, that install is marked in the list;
 otherwise the list is not affected.

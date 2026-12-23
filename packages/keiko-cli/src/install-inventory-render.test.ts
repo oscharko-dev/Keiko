@@ -266,7 +266,7 @@ describe("text for people", () => {
       { home: "C:\\Users\\dev", platform: "win32" },
     );
     expect(text).toContain("No Keiko install found in the places checked.");
-    expect(text).toContain("PATH (~\\bin): the folder does not exist");
+    expect(text).toContain("PATH (~\\bin): the folder does not exist or Keiko cannot open it");
     expect(text).toContain(
       "Portable registration and launcher records (C:\\w\\.keiko): there is no runtime state folder yet",
     );

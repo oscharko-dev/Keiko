@@ -55,6 +55,13 @@ function writeCheckout(root: string, version: string): string {
   return root;
 }
 
+// A project install: npm writes the project's package.json beside its node_modules.
+function writeProject(project: string, version: string): string {
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "some-project" }), "utf8");
+  return writePackage(join(project, "node_modules", "@oscharko-dev", "keiko"), version);
+}
+
 function writePackage(root: string, version: string, built = true): string {
   mkdirSync(root, { recursive: true });
   writeFileSync(
@@ -102,7 +109,7 @@ afterEach(() => {
 describe("classifyInstallFolder", () => {
   it("recognizes an installed package root and compares it with the running version", () => {
     const root = makeRoot();
-    const packageRoot = writePackage(join(root, "node_modules", "@oscharko-dev", "keiko"), "1.6.0");
+    const packageRoot = writeProject(root, "1.6.0");
     expect(classifyInstallFolder(packageRoot, context(root))).toMatchObject({
       kind: "project-package",
       layout: "project",
@@ -155,8 +162,7 @@ describe("classifyInstallFolder", () => {
     "does not take a project in a folder named lib for a global npm prefix",
     () => {
       const root = makeRoot();
-      const packageRoot = join(root, "lib", "node_modules", "@oscharko-dev", "keiko");
-      writePackage(packageRoot, "1.7.2");
+      const packageRoot = writeProject(join(root, "lib"), "1.7.2");
       expect(classifyInstallFolder(packageRoot, context(root))).toMatchObject({
         layout: "project",
       });
@@ -197,7 +203,7 @@ describe("classifyInstallFolder", () => {
     const bin = join(root, "node_modules", ".bin");
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, process.platform === "win32" ? "keiko.cmd" : "keiko"), "", "utf8");
-    writePackage(join(root, "node_modules", "@oscharko-dev", "keiko"), "1.7.2");
+    writeProject(root, "1.7.2");
     expect(classifyInstallFolder(bin, context(root))).toMatchObject({
       layout: "project",
       kind: "path-shim",
@@ -230,7 +236,7 @@ describe("classifyInstallFolder", () => {
 
   it("recognizes a project that has Keiko installed, and a relative folder", () => {
     const root = makeRoot();
-    writePackage(join(root, "app", "node_modules", "@oscharko-dev", "keiko"), "1.7.2");
+    writeProject(join(root, "app"), "1.7.2");
     expect(classifyInstallFolder("app", context(root))).toMatchObject({
       kind: "project-package",
       status: "current",
@@ -453,7 +459,7 @@ describe("classifyInstallFolder", () => {
     () => {
       const root = makeRoot();
       writeFileSync(join(root, "keiko"), "", "utf8");
-      writePackage(join(root, "node_modules", "@oscharko-dev", "keiko"), "1.7.2");
+      writeProject(root, "1.7.2");
       expect(classifyInstallFolder(root, context(root))).toMatchObject({
         layout: "project",
         kind: "project-package",
@@ -461,6 +467,25 @@ describe("classifyInstallFolder", () => {
       });
     },
   );
+
+  it("does not call a global npm folder whose commands are gone a project", () => {
+    // An interrupted install or uninstall leaves the package without its commands, and the folder
+    // holds no project package.json: a project's next step would install into the global npm folder.
+    const root = makeRoot();
+    const prefix = join(root, "npm-global");
+    const packageRoot = writePackage(
+      process.platform === "win32"
+        ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
+        : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
+      "1.6.0",
+    );
+    for (const folder of [packageRoot, prefix]) {
+      expect(classifyInstallFolder(folder, context(root))).toMatchObject({
+        layout: "unrecognized",
+        reason: "layout-unrecognized",
+      });
+    }
+  });
 
   it("calls any other folder layout-unrecognized", () => {
     const root = makeRoot();

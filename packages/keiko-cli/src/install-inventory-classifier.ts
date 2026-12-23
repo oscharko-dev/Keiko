@@ -78,12 +78,14 @@ function isPosixGlobalPrefix(
 }
 
 // npm puts a global package in `<prefix>/lib/node_modules` on POSIX and in `<prefix>\node_modules`
-// beside the shims on Windows; anything else is a project's `node_modules`.
+// beside the shims on Windows, and a project's in `node_modules` beside the `package.json` that a
+// project install writes. Without either sign the layout is unknown, for example a global npm folder
+// whose commands are gone: a project's next step there would install into the global npm folder.
 function installedPackageLayout(
   folder: string,
   platform: NodeJS.Platform,
   readFailureLog: InstallReadFailureLog,
-): InstallFolderLayout {
+): InstallFolderLayout | undefined {
   const api = pathApiFor(platform);
   const modulesParent = api.dirname(api.dirname(api.dirname(folder)));
   const globalPrefix =
@@ -91,7 +93,16 @@ function installedPackageLayout(
       ? hasShim(modulesParent, platform, regularFileProbe(readFailureLog))
       : baseName(modulesParent, platform) === "lib" &&
         isPosixGlobalPrefix(api.dirname(modulesParent), platform, readFailureLog);
-  return globalPrefix ? "global-package" : "project";
+  if (globalPrefix) return "global-package";
+  return hasProjectManifest(modulesParent, platform, readFailureLog) ? "project" : undefined;
+}
+
+function hasProjectManifest(
+  folder: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): boolean {
+  return regularFileProbe(readFailureLog)(pathApiFor(platform).join(folder, "package.json"));
 }
 
 function classified(layout: InstallFolderLayout, candidate: InstallCandidate): ClassifiedFolder {
@@ -180,13 +191,16 @@ function projectFolder(
 ): ClassifiedFolder | undefined {
   const root = pathApiFor(context.platform).join(folder, "node_modules", "@oscharko-dev", "keiko");
   if (!existsSync(root)) return undefined;
+  if (!hasProjectManifest(folder, context.platform, context.readFailureLog)) return undefined;
   return classified("project", packageCandidate({ kind: "project-package", root, context }));
 }
 
 function classifyFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder {
   if (isInstalledPackageRoot(folder, context.platform)) {
+    const layout = installedPackageLayout(folder, context.platform, context.readFailureLog);
+    if (layout === undefined) return unrecognized(folder, context);
     return {
-      layout: installedPackageLayout(folder, context.platform, context.readFailureLog),
+      layout,
       candidate: packageCandidate({ kind: "project-package", root: folder, context }),
     };
   }

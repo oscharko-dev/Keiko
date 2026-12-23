@@ -20,7 +20,7 @@ const SKIP_TEXT: Readonly<Record<InstallInventorySkip["reason"], string>> = {
   "running-entry-unavailable": "the running entry is not known",
   "state-dir-absent": "there is no runtime state folder yet",
   "path-unset": "PATH is empty",
-  "path-entry-missing": "the folder does not exist",
+  "path-entry-missing": "the folder does not exist or Keiko cannot open it",
   "path-entry-relative": "the entry is not an absolute folder",
   "path-entry-unexpanded": "the entry holds a variable that was never expanded",
   "path-entries-truncated": "PATH has more entries than Keiko reads",
