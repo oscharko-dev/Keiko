@@ -615,6 +615,7 @@ function releaseResolvedRuntime(
   authorities.release(runId);
   shared.contextUsage.releaseRun(runId);
   shared.runEffort.releaseRun(runId);
+  shared.isolations.delete(runId);
 }
 
 function runtimeInteractionPorts(
@@ -1551,8 +1552,10 @@ function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
 
 /** The one read of a run's isolation; kept by run id for what is asked about the run later. */
 function readRunIsolation(
-  args: Pick<RunToolSurfaceInput, "input" | "context" | "request" | "isolations">,
+  args: Pick<RunToolSurfaceInput, "toolProfile" | "input" | "context" | "request" | "isolations">,
 ): OpenCodeToolIsolation | undefined {
+  // Only OpenCode's own tools have two isolations; any other profile has none to choose.
+  if (args.toolProfile !== "native") return undefined;
   const isolation = args.input.backend.runIsolation?.(args.context);
   if (isolation !== undefined) args.isolations.set(args.request.runId, isolation);
   return isolation;

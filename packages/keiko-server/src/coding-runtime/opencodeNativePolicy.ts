@@ -1087,7 +1087,7 @@ function reviewableAsk(
     return {
       effect: "deny",
       reason: "nothing-to-review",
-      message: NOTHING_TO_REVIEW_MESSAGE,
+      message: nothingToReviewMessage(input.shellWithheld === true),
       classification,
     };
   return {
@@ -1099,8 +1099,9 @@ function reviewableAsk(
   };
 }
 
-const NOTHING_TO_REVIEW_MESSAGE =
-  "Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in `code`), or use the shell, read or edit tool.";
+function nothingToReviewMessage(shellWithheld: boolean): string {
+  return `Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in \`code\`), or use the ${shellWithheld ? "read" : "shell, read"} or edit tool.`;
+}
 
 /**
  * The classification, or the closed `path-unresolvable` refusal when the filesystem cannot answer

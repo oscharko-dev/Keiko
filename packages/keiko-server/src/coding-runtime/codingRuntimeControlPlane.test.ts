@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
+import * as orchestratorModule from "./codingRuntimeOrchestrator.js";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
@@ -473,6 +474,19 @@ describe("coding runtime control plane", () => {
       runtimeHost,
     });
     expect(control.mintDescriptionAuthority).toBe(mint);
+  });
+
+  it("hands the orchestrator the host's answer about a run without a shell", () => {
+    const orchestrator = vi.spyOn(orchestratorModule, "createCodingRuntimeOrchestrator");
+    const runShellWithheld = vi.fn(() => true);
+    createCodingRuntimeControlPlane({
+      ...minimalControlPlaneSnapshots(),
+      workspaceLifecycle: { getActive: () => undefined } as never,
+      serverPrincipal: () => "local-operator",
+      runtimeHost: { ...minimalRuntimeHost(), runShellWithheld },
+    });
+    expect(orchestrator.mock.calls.at(-1)?.[0].runShellWithheld).toBe(runShellWithheld);
+    orchestrator.mockRestore();
   });
 
   // #3401 CI-repair notify: before this change `CodingRuntimeHost` had no

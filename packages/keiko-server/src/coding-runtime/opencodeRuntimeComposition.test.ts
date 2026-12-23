@@ -129,6 +129,7 @@ import type { CodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepository
 import type { OperatorPluginsPort } from "./opencodeOperatorPlugins.js";
 import type { RemoteSkillsPort } from "./opencodeRemoteSkills.js";
 import { withJiraWriteReview } from "./opencodeRuntimeComposition.js";
+import { openCodeNativeContextFacts } from "./opencodeNativeContext.js";
 import type {
   McpOAuthIssuerPort,
   OpenCodeRuntimeCompositionInput,
@@ -5679,14 +5680,27 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
 
   // A search or listing returns files no permission question named: the plugin asks which of them
   // a `read` of the run would refuse.
-  // One fact per run: a sandboxed native run has no shell, in its config, policy and formatter.
+  // One fact per run: a sandboxed native run has no shell, in its config, policy,
+  // formatter, guidance and local programs.
   it.each(["sandbox", "standalone"] as const)(
     "gives a %s native run the shell its isolation allows",
     async (toolIsolation) => {
+      const activityLog = createBufferedServerLogSink();
       const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
         mode: "autonomous-delivery",
         readToolProfile: () => "native",
         toolIsolation,
+        activityLog,
+        mcpPlatform: "darwin",
+        mcpServers: () => [
+          {
+            name: "docs",
+            description: undefined,
+            enabled: true,
+            transport: { kind: "local", command: ["docs-mcp"], environment: {} },
+            tools: { search: "read" },
+          },
+        ],
       });
       try {
         const config = join(
@@ -5700,7 +5714,24 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
           permissions: readonly { action: string; effect: string }[];
           formatter: unknown;
         };
+        const { mcp } = JSON.parse(fixture.preparation.env.OPENCODE_CONFIG_CONTENT ?? "null") as {
+          mcp: { servers: Readonly<Record<string, unknown>> };
+        };
         const sandboxed = toolIsolation === "sandbox";
+        expect(Object.keys(mcp.servers)).toEqual(sandboxed ? [] : ["docs"]);
+        const lines = activityLog.events;
+        expect(
+          lines.find((line) => line.op === "coding-runtime.native-mcp-local.refused")?.extra
+            ?.reason,
+        ).toBe(sandboxed ? "sandboxed-run" : undefined);
+        expect(
+          lines
+            .map((line) => line.extra?.nativeContextSha256)
+            .find((digest) => digest !== undefined),
+        ).toBe(
+          openCodeNativeContextFacts(sandboxed ? "native-without-shell" : "native")
+            .nativeContextSha256,
+        );
         expect(permissions.some(({ action }) => action === "shell")).toBe(sandboxed);
         expect(formatter === false).toBe(sandboxed);
         const response = await fixture.runtime.toolBridge.handle({

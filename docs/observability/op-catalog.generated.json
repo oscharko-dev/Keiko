@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f242d543a6e5d44e974a24b882d61aac4a97a5a9bb2842dd899eff85ad8c14e7",
+    "catalogDigest": "ba0bdb93a5179993ba0f1d27d9a77a7a2e9fb731170704b708fba6f9cb43f1ce",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -15551,8 +15551,8 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-policy.decided.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3053",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3301"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3062",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3310"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -148669,7 +148669,7 @@
     {
       "op": "coding-runtime.backend-run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1986",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1989",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149062,7 +149062,7 @@
     {
       "op": "coding-runtime.native-policy.decided",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3056",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3065",
       "package": "keiko-server"
     },
     {
@@ -149158,7 +149158,7 @@
     {
       "op": "coding-runtime.operator-decision",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2290",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2293",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

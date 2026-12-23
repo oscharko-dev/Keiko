@@ -133,6 +133,7 @@ const editOutcomeCapture = vi.hoisted(() => ({
 // PR #3876 review: the registry of rendered diffs the resolver hands each run's managed tool facade,
 // captured at the same composition site.
 const materializedPatchesCapture = vi.hoisted(() => ({ registries: [] as unknown[] }));
+const isolationCapture = vi.hoisted(() => ({ facades: [] as unknown[] }));
 
 vi.mock("./productionManagedWorktreeTools.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./productionManagedWorktreeTools.js")>();
@@ -150,6 +151,7 @@ vi.mock("./productionManagedWorktreeTools.js", async (importOriginal) => {
       if (args[0].verificationAdmitted !== undefined)
         editOutcomeCapture.admitted.push(args[0].verificationAdmitted);
       materializedPatchesCapture.registries.push(args[0].materializedPatches);
+      isolationCapture.facades.push(args[0].toolIsolation);
       return original.createProductionManagedWorktreeToolFacade(...args);
     },
   };
@@ -1054,8 +1056,34 @@ describe("production coding runtime resolver", () => {
       expect(runIsolation).toHaveBeenCalledTimes(1);
       expect(runIsolation).toHaveBeenCalledWith(createRun.mock.calls[0]?.[0].context);
       expect(createRun.mock.calls[0]?.[0].toolIsolation).toBe("sandbox");
+      expect(isolationCapture.facades.at(-1)).toBe("sandbox");
       expect(host.runShellWithheld?.(request.runId)).toBe(true);
     });
+
+    it.each(["direct", "code-mode"] as const)(
+      "reads no isolation for the governed %s profile",
+      (toolProfile) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+          backendRun(input.request.runId),
+        );
+        const runIsolation = vi.fn(() => "sandbox" as const);
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: { createRun, toolProfile, runIsolation },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = launchRequest(fixture.workspace);
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+        );
+        host.launchResolver.resolve(request);
+        expect(runIsolation).not.toHaveBeenCalled();
+        expect(createRun.mock.calls[0]?.[0].toolIsolation).toBeUndefined();
+      },
+    );
 
     it("sends a Windows repair back to governed checks even with a stale shell capability", () => {
       expect(agentHost("direct", undefined, "windows-x64", true).host.taskHasShellTool).toBe(false);

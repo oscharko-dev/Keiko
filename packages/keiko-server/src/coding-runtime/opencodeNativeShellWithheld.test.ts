@@ -1,3 +1,4 @@
+import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,5 +88,14 @@ describe("a sandboxed native run", () => {
   it("counts as a run without a shell", () => {
     expect(runHasShell({ toolProfile: "native", toolIsolation: "sandbox" })).toBe(false);
     expect(runHasShell({ toolProfile: "native" })).toBe(true);
+  });
+});
+
+describe("the plugins of a native run", () => {
+  it("carry guidance without a shell only where the run has none", () => {
+    const sandboxed = createGeneratedOpenCodeV2Plugins("native", false, false, "sandbox");
+    const standalone = createGeneratedOpenCodeV2Plugins("native", false, false, "standalone");
+    expect(sandboxed.keiko_native_context).toContain("no shell");
+    expect(standalone).toEqual(createGeneratedOpenCodeV2Plugins("native"));
   });
 });
