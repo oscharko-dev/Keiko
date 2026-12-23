@@ -462,11 +462,12 @@ describe("records of the isolation of checks", () => {
 });
 
 describe("the failures of a case's own server", () => {
-  const read = (code) => ({
+  const observed = (diagnosticOperation, code) => ({
     op: "server.diagnostic.observation",
     level: "info",
-    extra: { diagnosticOperation: "coding-runtime.workspace-read", code },
+    extra: { diagnosticOperation, code },
   });
+  const read = (code) => observed("coding-runtime.workspace-read", code);
 
   it("keeps the first failure of a long case and counts what repeats", () => {
     const refused = { op: "coding-runtime.workspace-read", level: "warn", reason: "unstable" };
@@ -482,6 +483,12 @@ describe("the failures of a case's own server", () => {
     expect(failureTimeline(lines).map((line) => JSON.parse(line).code)).toEqual([
       "TEXT_REFUSED_EBUSY",
     ]);
+  });
+
+  it("shows a program file that Windows touched while it decided about a start", () => {
+    const check = (code) => observed("coding-runtime.windows-program-probe", code);
+    const shown = failureTimeline([check("PROBE_ANSWERED"), check("SAME_PROGRAM_NEW_TIME")]);
+    expect(shown.map((line) => JSON.parse(line).code)).toEqual(["SAME_PROGRAM_NEW_TIME"]);
   });
 });
 

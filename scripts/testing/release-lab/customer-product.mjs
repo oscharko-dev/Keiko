@@ -68,10 +68,16 @@ function closedFields(line) {
 
 const FILE_READ = "coding-runtime.workspace-read";
 const READ_DONE = /_READ$/u;
+const PROGRAM_CHECK = "coding-runtime.windows-program-probe";
+const PROGRAM_TOUCHED = "SAME_PROGRAM_NEW_TIME";
 
-/** A file that was not read. Without the reader program the cause stands on a routine line. */
+/**
+ * A file that was not read. Without the reader program the cause stands on a routine line, and so
+ * does a program file that Windows touched while it decided about a start.
+ */
 function refusedRead({ op, extra = {}, ...line }) {
   const { diagnosticOperation, code } = { ...line, ...extra };
+  if (diagnosticOperation === PROGRAM_CHECK) return code === PROGRAM_TOUCHED;
   if (op === FILE_READ) return (line.state ?? extra.state) === "failed";
   return diagnosticOperation === FILE_READ && code !== undefined && !READ_DONE.test(code);
 }
