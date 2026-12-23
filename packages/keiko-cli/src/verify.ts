@@ -125,7 +125,8 @@ async function runPlan(parsed: VerifyArgs): Promise<VerificationReport> {
 async function renderText(report: VerificationReport, io: CliIo): Promise<void> {
   const { buildVerificationSummary } = await loadVerification();
   const summary = buildVerificationSummary(report);
-  io.out(`Verification: ${summary.overallStatus} (${String(summary.durationMs)}ms)\n`);
+  const verdict = summary.overallStatus === "skipped" ? "not fully checked" : summary.overallStatus;
+  io.out(`Verification: ${verdict} (${String(summary.durationMs)}ms)\n`);
   io.out("KIND\tSTATUS\tEXIT\tMS\tCOMMAND\tDETAIL\n");
   for (const r of summary.results) {
     const exit = r.exitCode === null ? "-" : String(r.exitCode);

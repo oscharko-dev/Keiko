@@ -573,31 +573,51 @@ function isStatusCounts(
   return true;
 }
 
-// Shared across the package (KEIKO-0159): editor-agent-verification.ts re-exports no local copy of
-// this rule and imports it directly instead, so a change to what counts as a passing verification
-// report cannot drift between the canonical contract and the agent-facing guard. The parameter is
-// deliberately the minimal projected shape (not VerificationResult) so it also accepts
-// RedactedVerificationStep, the agent-facing surface's own step shape, without coupling the two
-// report types together.
+function wasCancelled(
+  items: readonly { readonly status: VerificationStatus }[],
+  dependencies: Pick<VerificationDependencySummary, "state"> | undefined,
+  cancelled: boolean,
+): boolean {
+  return (
+    cancelled ||
+    dependencies?.state === "cancelled" ||
+    items.some((item) => item.status === "cancelled")
+  );
+}
+
+// The one verdict over a plan's steps (KEIKO-0159): the orchestrator computes a report with it and
+// every wire guard checks a report against it, so a change to what counts as passed cannot drift.
+// Passed means every planned step ran and passed. A step that did not run leaves the report
+// "skipped" (not checked), even beside passed ones: it proves nothing about the change. The
+// parameter is the minimal projected shape, so RedactedVerificationStep is accepted as well.
+export function verificationOverallStatus(
+  items: readonly { readonly status: VerificationStatus }[],
+  dependencies?: Pick<VerificationDependencySummary, "state">,
+  cancelled = false,
+): VerificationStatus {
+  if (wasCancelled(items, dependencies, cancelled)) return "cancelled";
+  // A bootstrap that left the steps without their dependencies fails the report whatever the steps
+  // (all skipped) would otherwise say (ADR-0043 D17). An empty plan proved nothing and fails too
+  // (KEIKO-0848): `every` is vacuously true on it.
+  if (
+    items.length === 0 ||
+    (dependencies !== undefined && VERIFICATION_DEPENDENCY_FAILURE_STATES.has(dependencies.state))
+  ) {
+    return "failed";
+  }
+  if (items.some((item) => item.status !== "passed" && item.status !== "skipped")) return "failed";
+  return items.every((item) => item.status === "passed") ? "passed" : "skipped";
+}
+
 export function matchesOverallStatus(
   overallStatus: VerificationStatus,
   items: readonly { readonly status: VerificationStatus }[],
-  dependencies?: VerificationDependencySummary,
+  dependencies?: Pick<VerificationDependencySummary, "state">,
 ): boolean {
-  if (overallStatus === "cancelled") return true;
-  if (items.some((item) => item.status === "cancelled")) {
-    return false;
-  }
-  // A bootstrap that left the steps without their dependencies fails the report whatever the steps
-  // (all skipped) would otherwise say (ADR-0043 D17).
-  if (
-    dependencies !== undefined &&
-    VERIFICATION_DEPENDENCY_FAILURE_STATES.has(dependencies.state)
-  ) {
-    return overallStatus === "failed";
-  }
-  const allOk = items.every((item) => item.status === "passed" || item.status === "skipped");
-  return overallStatus === (allOk ? "passed" : "failed");
+  // A cancelled harness may have stopped between two steps, so no step needs to say so.
+  return (
+    overallStatus === verificationOverallStatus(items, dependencies, overallStatus === "cancelled")
+  );
 }
 
 const VERIFICATION_DEPENDENCY_STATES: readonly VerificationDependencyState[] = [

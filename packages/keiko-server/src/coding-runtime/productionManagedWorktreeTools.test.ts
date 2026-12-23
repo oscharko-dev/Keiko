@@ -2894,7 +2894,10 @@ describe("production managed worktree tools", () => {
       }),
     ).resolves.toMatchObject({ status: "failed", reasonCode: "VERIFICATION_NOT_RUN" });
     expect(completeVerification).not.toHaveBeenCalled();
-    expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun);
+    expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun, {
+      targets: [expect.any(String)],
+      editRevision: undefined,
+    });
   });
 
   // Owner decision (2026-11-02): script trust is a mode-dependent disposition. The tool hands the

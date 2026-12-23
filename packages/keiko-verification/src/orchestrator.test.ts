@@ -2,6 +2,7 @@ import { mkdtempSync, realpathSync, writeFileSync, rmSync, symlinkSync } from "n
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isVerificationReport } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { describe, expect, it } from "vitest";
 import { planMavenSteps } from "./maven.js";
@@ -404,7 +405,7 @@ describe("runVerification — outcomes", () => {
     expect(report.overallStatus).toBe("skipped");
   });
 
-  it("a skipped step beside a passed step still reports passed", async () => {
+  it("a skipped step beside a passed step leaves the change unchecked", async () => {
     const ws = makeWorkspace();
     const rec = recordingSpawn();
     scriptChildClose(rec.child, { stdout: "ok\n", exitCode: 0 });
@@ -420,7 +421,9 @@ describe("runVerification — outcomes", () => {
       depsWith(ws, rec.fn),
     );
     expect(report.results.map((result) => result.status)).toEqual(["skipped", "passed"]);
-    expect(report.overallStatus).toBe("passed");
+    expect(report.overallStatus).toBe("skipped");
+    expect(isVerificationReport(report)).toBe(true);
+    expect(isVerificationReport({ ...report, overallStatus: "passed" })).toBe(false);
   });
 
   it("a denied command → denied and never spawns", async () => {

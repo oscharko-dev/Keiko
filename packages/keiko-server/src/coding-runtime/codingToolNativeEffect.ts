@@ -332,6 +332,9 @@ function nativeVerificationTracker(
       const credited = passed ? creditedKinds(hooks, entry, input.ownWorkdir === true) : [];
       entry.commitProof?.settle({
         passed,
+        ...(input.checkScopeDigest === undefined
+          ? {}
+          : { checkScopeDigest: input.checkScopeDigest }),
         kinds: [entry.kind, ...credited],
         exitCode: input.exitCode,
         durationMs,

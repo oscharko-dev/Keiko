@@ -129,6 +129,28 @@ describe("verified commit outcome in the Code task", () => {
     ).toBeInTheDocument();
   });
 
+  it("names the red check that holds the commit and the next step", async () => {
+    const base = blocked();
+    Reflect.deleteProperty(base, "blockReason");
+    render(
+      <CodingWorkbenchCommitResult
+        result={{
+          ...base,
+          status: "verification-failed",
+          reason: "earlier-check-failed",
+          failedChecks: ["test", "lint"],
+        }}
+        runId="run-1"
+      />,
+    );
+    const message = screen.getByTestId("cwb-commit-red-check");
+    expect(message).toHaveAttribute("data-tone", "warn");
+    expect(message).toHaveTextContent("Failed on exactly this change: Tests, Lint");
+    expect(message).toHaveTextContent("Once it passes, you can commit.");
+    expect(screen.queryByRole("button", { name: /approve/iu })).not.toBeInTheDocument();
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
   it("removes an old receipt on a run switch and does not repeat its diagnostic on a reread", () => {
     const { rerender } = render(<CodingWorkbenchCommitResult result={receipt()} runId="run-1" />);
     rerender(<CodingWorkbenchCommitResult result={receipt()} runId="run-1" />);

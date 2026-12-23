@@ -29,6 +29,10 @@ import {
   commitObservationPath,
   type CommitFixtureOperation,
 } from "../support/coding-issue-commit.js";
+import {
+  COMMIT_CHECK_OPERATIONS,
+  type CommitCheckOperation,
+} from "../support/coding-issue-commit-checks.js";
 
 interface CommitFixtureInput {
   readonly deps: () => UiHandlerDeps;
@@ -67,7 +71,8 @@ export function createDeferredVerifiedCommitDependencies(
 
 interface Control {
   readonly id: number;
-  readonly operation: CommitFixtureOperation | DeliveryFixtureOperation | CiFixtureOperation;
+  readonly operation:
+    CommitFixtureOperation | CommitCheckOperation | DeliveryFixtureOperation | CiFixtureOperation;
   readonly proposalId?: string;
 }
 const CONTROL_KEYS = new Set(["id", "operation", "proposalId"]);
@@ -108,6 +113,7 @@ function readControl(stateDir: string, delivery: boolean, ci: boolean): Control 
 function allowedControls(delivery: boolean, ci: boolean): readonly Control["operation"][] {
   return [
     ...COMMIT_OPERATIONS,
+    ...COMMIT_CHECK_OPERATIONS,
     ...(delivery ? DELIVERY_OPERATIONS : []),
     ...(ci ? CI_OPERATIONS : []),
   ];
@@ -122,6 +128,7 @@ export interface CodingIssueCommitFixture {
 }
 type FixturePhase =
   | CommitFixtureOperation
+  | CommitCheckOperation
   | DeliveryFixtureOperation
   | CiFixtureOperation
   | "run-created"
@@ -216,6 +223,11 @@ class CommitFixture implements CodingIssueCommitFixture {
       );
       return false;
     }
+    if (operation === "verify-tests" || operation === "verify-typecheck") {
+      const verifierId = operation === "verify-tests" ? "test" : "typecheck";
+      this.completeControl(control, await this.verify(run, verifierId, control.id));
+      return false;
+    }
     if (operation !== "propose" && operation !== "execute") {
       this.completeControl(
         control,
@@ -244,6 +256,22 @@ class CommitFixture implements CodingIssueCommitFixture {
     if ("verifiedCommit" in result) this.proposalId = result.verifiedCommit.proposalId;
     this.completeControl(control, result);
     return false;
+  }
+  private async verify(
+    run: ProductionRuntimeBackendInput,
+    verifierId: "test" | "typecheck",
+    id: number,
+  ): Promise<CodingToolResult> {
+    const identity = `verify-fixture-${String(id)}`;
+    return await run.toolFacade.execute({
+      capability: run.minted.toolFacadeCapability,
+      body: JSON.stringify({
+        action: "verification",
+        verifierId,
+        actionId: identity,
+        idempotencyKey: identity,
+      }),
+    });
   }
   private completeControl(control: Control, result: CodingToolResult): void {
     this.completedControls.add(control.id);

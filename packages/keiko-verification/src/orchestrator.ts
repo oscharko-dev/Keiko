@@ -7,7 +7,7 @@
 import { redact } from "@oscharko-dev/keiko-security";
 import type { CommandTerminationEvidence } from "@oscharko-dev/keiko-contracts";
 import {
-  VERIFICATION_DEPENDENCY_FAILURE_STATES,
+  verificationOverallStatus,
   VERIFICATION_RUNAWAY_OUTPUT_BYTES,
   type VerificationDependencyConsumer,
   type VerificationDependencySummary,
@@ -921,41 +921,6 @@ function detailFor(status: VerificationStatus, run: StepRun): string | undefined
   return undefined;
 }
 
-function overallStatus(
-  results: readonly VerificationResult[],
-  cancelled: boolean,
-  dependencies: VerificationDependencySummary | undefined,
-): VerificationStatus {
-  if (cancelled || dependencies?.state === "cancelled") {
-    return "cancelled";
-  }
-  // A bootstrap that left the steps without their dependencies fails the report whatever the
-  // (all skipped) steps would otherwise say (ADR-0043 D17); the same rule the wire guard applies.
-  if (
-    dependencies !== undefined &&
-    VERIFICATION_DEPENDENCY_FAILURE_STATES.has(dependencies.state)
-  ) {
-    return "failed";
-  }
-  // Array.prototype.every is vacuously true on an empty array: without this guard, a plan with
-  // zero steps would report "passed" — the worst possible answer to "nothing ran" for a gate whose
-  // output decides whether generated code is considered correct (KEIKO-0848). Every caller reaches
-  // this function through finishReport (both the normal path and the root-mismatch path), so this
-  // one guard closes the gap for every runVerification caller, including SDK consumers that have
-  // no guard of their own.
-  if (results.length === 0) {
-    return "failed";
-  }
-  const allOk = results.every((r) => r.status === "passed" || r.status === "skipped");
-  if (!allOk) return "failed";
-  // The same KEIKO-0848 class one step further (#3390): a report whose EVERY step was skipped
-  // executed nothing either. Reporting it as "passed" told the coding model its verification had
-  // succeeded, while the verified-commit proof -- which requires at least one executed, passing
-  // step -- refused that very report; the model then abandoned the delivery (rehearsal run-16).
-  // "skipped" is the honest word: nothing failed, and nothing was proven.
-  return results.some((r) => r.status === "passed") ? "passed" : "skipped";
-}
-
 function countByStatus(results: readonly VerificationResult[]): Record<VerificationStatus, number> {
   const counts = Object.fromEntries(ALL_STATUSES.map((s) => [s, 0])) as Record<
     VerificationStatus,
@@ -978,7 +943,7 @@ function finishReport(
   return {
     workspaceRoot,
     results,
-    overallStatus: overallStatus(results, cancelled, dependencies),
+    overallStatus: verificationOverallStatus(results, dependencies, cancelled),
     startedAtMs,
     durationMs: now() - startedAtMs,
     counts: countByStatus(results),

@@ -1013,6 +1013,86 @@ describe("verified Code-task commit service", () => {
   // Owner decision 2026-10-30 (#3907 AC3, lab lane T6): Full access commits what the human asked
   // for even when the candidate's checks ran red, as standalone OpenCode does. The failing evidence
   // stays bound to the commit and its approval line; nothing reports it as a pass.
+  describe("a red check is not answered by another green one", () => {
+    async function verify(
+      verification: VerificationReport,
+      scope?: { targets?: string[]; editRevision?: number },
+    ): Promise<boolean> {
+      const ticket = ticketOf(await service.beginVerification());
+      if (ticket === undefined) throw new Error("verification ticket unavailable");
+      return service.completeVerification(ticket, verification, undefined, scope);
+    }
+    const lint = (): VerificationReport => {
+      const green = report();
+      return {
+        ...green,
+        results: green.results.map((r): VerificationResult => ({ ...r, kind: "lint" })),
+      };
+    };
+    const fullAccess = (): VerifiedCommitService =>
+      createVerifiedCommitService({ ...options, policyAllowsWithoutApproval: (): boolean => true });
+
+    it("keeps failing tests open after lint passes on the same candidate", async () => {
+      await verify(redReport({ kind: "test" }));
+
+      expect(await verify(lint())).toBe(false);
+
+      expect(service.heldByEarlierFailure?.()).toBe(true);
+      expect((await service.propose("feat: x"))?.status).toBe("verification-failed");
+      expect(events.filter((e) => e.extra?.phase === "verification").at(-1)).toMatchObject({
+        op: "git.verified-commit",
+        correlationId: "verified-commit-test",
+        extra: { passed: false, failedCheckCount: 0, openFailedCheckCount: 1 },
+      });
+    });
+
+    it("commits in Full access and records the candidate as failed, never as passed", async () => {
+      service = fullAccess();
+      await verify(redReport({ kind: "test" }));
+      await verify(lint());
+
+      const proposal = await service.propose("feat: x");
+
+      expect(proposal?.status).toBe("approval-required");
+      const id = proposal?.verificationEvidenceId ?? "";
+      expect(JSON.parse(evidence.get(id) ?? "{}")).toMatchObject({ status: "failed" });
+    });
+
+    it("clears once the same check passes", async () => {
+      await verify(redReport({ kind: "test" }), { targets: ["tests"] });
+      await verify(lint(), { targets: ["lint"] });
+
+      expect(await verify(report(), { targets: ["tests"] })).toBe(true);
+      expect(service.heldByEarlierFailure?.()).toBe(false);
+    });
+
+    it("holds a narrower check of the same kind apart from the red one", async () => {
+      await verify(redReport({ kind: "test" }), { targets: ["tests-package-a"] });
+
+      expect(await verify(report(), { targets: ["tests-package-b"] })).toBe(false);
+    });
+
+    it("holds a red check of unstaged work at the same edit revision", async () => {
+      service.observeVerification(redReport({ kind: "test" }), { editRevision: 3 });
+
+      expect(await verify(lint(), { editRevision: 3 })).toBe(false);
+      expect(await verify(lint(), { editRevision: 4 })).toBe(true);
+    });
+
+    it("starts over for a changed candidate", async () => {
+      await verify(redReport({ kind: "test" }));
+      writeFileSync(join(root, "code.js"), "export const fixed = 1;\n");
+      git(["add", "code.js"]);
+
+      expect(await verify(lint())).toBe(true);
+    });
+
+    it("never holds a commit for a check that did not run", async () => {
+      await verify(redReport({ kind: "test", status: "denied", exitCode: null }, "failed"));
+
+      expect(await verify(lint())).toBe(true);
+    });
+  });
   it("commits a candidate whose verification ran red in Full access and keeps the failing evidence", async () => {
     service = createVerifiedCommitService({
       ...options,

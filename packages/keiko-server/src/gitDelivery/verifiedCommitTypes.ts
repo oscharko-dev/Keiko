@@ -1,4 +1,5 @@
 import type { ReserveCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
+import type { VerificationCheckScope } from "./openFailedChecks.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   VerificationReport,
@@ -138,12 +139,15 @@ export interface VerifiedCommitService {
     ticket: object,
     report: VerificationReport,
     guard?: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined },
+    scope?: VerificationCheckScope,
   ): Promise<boolean>;
+  /** Whether the latest passing verification proves nothing because an earlier check is red. */
+  heldByEarlierFailure?(): boolean;
   /**
    * Keeps a completed verification that could not become a commit proof (the work was not fully
    * staged) in the run's verification history, for the pull request's check list (F57).
    */
-  observeVerification(report: VerificationReport): void;
+  observeVerification(report: VerificationReport, scope?: VerificationCheckScope): void;
   /**
    * In Full access, the untracked paths the latest verification ran beside: the staged candidate
    * may be committed without them, and the verification is recorded as not proving it (#3907).

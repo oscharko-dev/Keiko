@@ -20767,7 +20767,13 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["candidate-not-staged", "buffers-dirty", "candidate-drift", "proof-unavailable"],
+        values: [
+          "candidate-not-staged",
+          "buffers-dirty",
+          "candidate-drift",
+          "proof-unavailable",
+          "earlier-check-failed",
+        ],
       },
       proofStage: {
         type: "string",
@@ -37385,6 +37391,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "candidate-not-staged",
           "buffers-dirty",
           "verification-failed",
+          "earlier-check-failed",
           "verification-stale",
           "candidate-drift",
           "repository-drift",
@@ -37465,6 +37472,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       failedCheckCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      openFailedCheckCount: {
         type: "integer",
         dataClass: "count",
         required: false,
@@ -37566,6 +37578,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "candidate-not-staged",
           "buffers-dirty",
           "verification-failed",
+          "earlier-check-failed",
           "verification-stale",
           "candidate-drift",
           "repository-drift",

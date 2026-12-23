@@ -1349,6 +1349,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.title": "Commit result",
   "codingWorkbench.commitResult.head": "Created commit",
   "codingWorkbench.commitResult.findings": "Git checks",
+  "codingWorkbench.commitResult.redCheck.title": "Failed on exactly this change: {checks}",
   "codingWorkbench.commitResult.status.succeeded": "Commit created",
   "codingWorkbench.commitResult.status.approval-required": "Commit awaits approval",
   "codingWorkbench.commitResult.status.blocked": "Commit blocked",
@@ -1372,6 +1373,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Part of the change is not staged yet. Stage it, verify the staged change, then propose the commit again.",
   "codingWorkbench.commitResult.reason.verification-failed":
     "The required verification did not pass.",
+  "codingWorkbench.commitResult.reason.earlier-check-failed":
+    "Another check that passed does not replace it. Ask Keiko to run the failed check again. Once it passes, you can commit.",
   "codingWorkbench.commitResult.reason.verification-stale":
     "The verification no longer matches the staged change. Verify it again.",
   "codingWorkbench.commitResult.reason.candidate-drift":
