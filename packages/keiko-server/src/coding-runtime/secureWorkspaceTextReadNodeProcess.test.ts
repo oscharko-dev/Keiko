@@ -2,13 +2,13 @@
 import { spawn as spawnChild, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync,
   mkdtempSync,
   realpathSync,
   mkdirSync,
   renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -422,20 +422,27 @@ describe("the start check of the Windows reader", () => {
       });
       return factory.probeWindowsStart?.(reader, new AbortController().signal, "run-reader-1");
     };
-    return { executable, probe, starts, remove: () => rmSync(root, { recursive: true }) };
+    return {
+      executable,
+      probe,
+      starts,
+      remove: () => {
+        rmSync(root, { recursive: true });
+      },
+    };
   }
 
   it("stands when only the program's change time moved, and is asked once", async () => {
     const reader = installedReader();
     const codes = recordedCodes();
     try {
-      const before = statSync(reader.executable, { bigint: true }).ctimeNs;
+      const before = statSync(reader.executable, { bigint: true }).mtimeNs;
       const touch = (path: string): void => {
-        chmodSync(path, 0o600);
-        chmodSync(path, 0o644);
+        const later = new Date(statSync(path).mtimeMs + 2_000);
+        utimesSync(path, later, later);
       };
       await expect(reader.probe(touch)).resolves.toBe("started");
-      expect(statSync(reader.executable, { bigint: true }).ctimeNs).not.toBe(before);
+      expect(statSync(reader.executable, { bigint: true }).mtimeNs).not.toBe(before);
       touch(reader.executable);
       await expect(reader.probe(touch)).resolves.toBe("started");
       expect(reader.starts).toHaveBeenCalledOnce();
@@ -474,6 +481,30 @@ describe("the start check of the Windows reader", () => {
     try {
       await expect(reader.probe(exchange)).resolves.toBe("probe-failed");
       expect(codes()).toContain(code);
+      // Never an observation at the edge: the file in place is not the program Keiko shipped.
+      const refusal = vi
+        .mocked(diagnostics.emitServerDiagnostic)
+        .mock.calls.find(([, event]) => event.code === code);
+      expect(refusal?.[1]).not.toHaveProperty("diagnosticOutcome");
+    } finally {
+      reader.remove();
+    }
+  });
+
+  // The answer came from the time in which another program lay there: it says nothing about ours.
+  it("asks again once the shipped program is back in its place", async () => {
+    const reader = installedReader();
+    recordedCodes();
+    const kept = `${reader.executable}.kept`;
+    try {
+      const exchanged = reader.probe((path) => {
+        renameSync(path, kept);
+        writeFileSync(path, "the swapped reader");
+      });
+      await expect(exchanged).resolves.toBe("probe-failed");
+      renameSync(kept, reader.executable);
+      await expect(reader.probe(() => undefined)).resolves.toBe("started");
+      expect(reader.starts).toHaveBeenCalledTimes(2);
     } finally {
       reader.remove();
     }

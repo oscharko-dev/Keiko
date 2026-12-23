@@ -67,7 +67,7 @@ export async function pinnedWindowsProgramSource(
   try {
     return await pinnedSource(program, probe);
   } catch (error) {
-    recordProbe(probe, `PROGRAM_UNREADABLE${errorCodeSuffix(error)}`);
+    recordProgramRefusal(correlationId, `PROGRAM_UNREADABLE${errorCodeSuffix(error)}`);
     throw error;
   }
 }
@@ -78,8 +78,8 @@ async function pinnedSource(
 ): Promise<WindowsProbeSource | undefined> {
   const before = programFileStat(program);
   // The callers answer a closed refusal; which proof failed is told apart here.
-  const refuse = (code: string): undefined => {
-    recordProbe(probe, code);
+  const refuse = (code: string): WindowsProbeSource | undefined => {
+    recordProgramRefusal(probe.correlationId, code);
     return undefined;
   };
   if (before === undefined) return refuse("PROGRAM_OTHER_FILE");
@@ -230,21 +230,38 @@ function trackCopy(path: string | undefined, child: ChildProcessWithoutNullStrea
 }
 
 function recordProbe(probe: Pick<WindowsProbe, "correlationId">, code: string): void {
+  recordProgramFact(probe.correlationId, code, "routine");
+}
+
+// The shipped program is not the file in its place: a failure to look into, not an observation.
+function recordProgramRefusal(correlationId: string | undefined, code: string): void {
+  recordProgramFact(correlationId, code, undefined);
+}
+
+function recordProgramFact(
+  correlationId: string | undefined,
+  code: string,
+  diagnosticOutcome: "routine" | undefined,
+): void {
   emitServerDiagnostic(undefined, {
-    correlationId: correlationIdOrUnknown(probe.correlationId),
+    correlationId: correlationIdOrUnknown(correlationId),
     timestamp: new Date().toISOString(),
     operation: "coding-runtime.windows-program-probe",
     source: "windowsProgramProbe",
     message: "windows-program-probe",
     errorClass: "WindowsProgramProbe",
     code,
-    diagnosticOutcome: "routine",
+    ...(diagnosticOutcome === undefined ? {} : { diagnosticOutcome }),
   });
 }
 
-/** Another file took the program's place while its start was checked. */
+/** Another file took the program's place while its start was checked: that check proves nothing. */
+export function discardWindowsProgramProbe(source: WindowsProbeSource): void {
+  programProbes.delete(programProbeKey(source));
+}
+
 export function recordWindowsProgramExchanged(correlationId: string | undefined): void {
-  recordProbe({ correlationId }, "PROGRAM_EXCHANGED");
+  recordProgramRefusal(correlationId, "PROGRAM_EXCHANGED");
 }
 
 /** `_EBUSY` for a system error, nothing for any other: a closed diagnostic code may name it. */

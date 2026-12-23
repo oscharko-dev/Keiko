@@ -7,6 +7,7 @@ import {
   rmSync,
   symlinkSync,
   type Stats,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,7 +22,10 @@ import {
   readPersistedActivityLog,
 } from "../../../../tests/support/activity-log-proof.js";
 import { resolveWindowsStepSupervisor } from "./windowsStepSupervisor.js";
+import type { WindowsLaunchProbeOutcome } from "../coding-runtime/windowsProgramProbe.js";
+import * as diagnostics from "../diagnostics-log.js";
 import {
+  nodeStepNodeCopyPorts,
   privateStepNode,
   resolveStepNode,
   windowsStepNodePin,
@@ -453,6 +457,63 @@ describe("privateStepNode: the run executes its own copy, proven against the pin
     expect(probeStart).toHaveBeenCalledOnce();
     await node.dispose();
     expect(port.removed).toEqual(["/private/run-1"]);
+  });
+
+  // The installed file is the shipped program or it is not; its change time decides nothing (#4931).
+  describe.skipIf(process.platform === "win32")("the start check of the copy", () => {
+    const SCRIPT = Buffer.from("#!/bin/sh\necho v26.13.1\n");
+
+    interface InstalledStepNode {
+      readonly installedPath: string;
+      readonly start: () => Promise<WindowsLaunchProbeOutcome> | undefined;
+      readonly codes: () => readonly (string | undefined)[];
+    }
+
+    function installedStepNode(): InstalledStepNode {
+      const root = temporary("keiko-step-start-");
+      const [installedPath, executable] = [join(root, "installed"), join(root, "copy")];
+      writeFileSync(installedPath, SCRIPT, { mode: 0o755 });
+      writeFileSync(executable, SCRIPT, { mode: 0o755 });
+      const emit = vi
+        .spyOn(diagnostics, "emitServerDiagnostic")
+        .mockImplementation(() => undefined);
+      return {
+        installedPath,
+        start: (): Promise<WindowsLaunchProbeOutcome> | undefined =>
+          nodeStepNodeCopyPorts.probeStart?.({
+            installed: installedPath,
+            executable,
+            pin: { ...PIN, sha256: digest(SCRIPT), sizeBytes: SCRIPT.length },
+            signal: new AbortController().signal,
+            correlationId: "run-step-node-1",
+          }),
+        codes: (): readonly (string | undefined)[] => {
+          const events = emit.mock.calls.map(([, event]) => event);
+          expect(events.every((event) => event.correlationId === "run-step-node-1")).toBe(true);
+          return events.map((event) => event.code);
+        },
+      };
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("stands when only the change time of the installed program moved", async () => {
+      const node = installedStepNode();
+      await expect(node.start()).resolves.toBe("started");
+      const later = new Date(Date.now() + 5_000);
+      utimesSync(node.installedPath, later, later);
+      await expect(node.start()).resolves.toBe("started");
+      expect(node.codes()).toEqual(["READY", "SAME_PROGRAM_NEW_TIME"]);
+    });
+
+    it("is no answer for other bytes of the same size", async () => {
+      const node = installedStepNode();
+      writeFileSync(node.installedPath, "#!/bin/sh\necho v26.13.2\n");
+      await expect(node.start()).resolves.toBe("probe-failed");
+      expect(node.codes()).toEqual(["PROGRAM_OTHER_BYTES"]);
+    });
   });
 
   it.each([

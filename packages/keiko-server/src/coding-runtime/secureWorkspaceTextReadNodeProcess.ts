@@ -17,6 +17,7 @@ import {
   isWindowsProgramCreationRefusalCode,
   pinnedWindowsProgramSource,
   probeWindowsProgram,
+  discardWindowsProgramProbe,
   recordWindowsProgramExchanged,
   rememberWindowsProgramRefusal,
   type WindowsLaunchProbeOutcome,
@@ -160,9 +161,9 @@ async function probeReader(
     source,
   );
   const after = await readerProbeSource(binding, correlationId);
-  if (after === undefined) return "probe-failed";
-  if (source.identity === after.identity) return verdict;
-  recordWindowsProgramExchanged(correlationId);
+  if (source.identity === after?.identity) return verdict;
+  discardWindowsProgramProbe(source);
+  if (after !== undefined) recordWindowsProgramExchanged(correlationId);
   return "probe-failed";
 }
 
