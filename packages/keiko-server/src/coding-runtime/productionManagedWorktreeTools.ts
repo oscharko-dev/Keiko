@@ -138,7 +138,10 @@ import {
   windowsToolchainNotice,
   withoutToolchainNotice,
 } from "@oscharko-dev/keiko-tools/internal/exec";
-import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
+import {
+  openCodeNativeCreditedKinds,
+  openCodeNativeLineChecksOwnProject,
+} from "./opencodeNativePolicy.js";
 import {
   codingVerificationTargetDigest,
   ProjectCheckTargets,
@@ -3134,7 +3137,7 @@ function nativeCommitProof(
       const { checkScopeDigest } = outcome;
       void settleNativeCommitProof(input, opened, outcome, {
         targetOf: (kind) => checkTargets.native({ kind, checkScopeDigest }).digest,
-        commandLine: checkScopeDigest !== undefined,
+        answeredByWholeCheck: openCodeNativeLineChecksOwnProject(checkScopeDigest),
         editRevision,
       });
     },

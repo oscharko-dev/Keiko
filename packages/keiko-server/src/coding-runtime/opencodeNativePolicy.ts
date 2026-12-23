@@ -465,15 +465,40 @@ export function openCodeNativeVerificationScope(command: string, windows = false
   return check === undefined ? command : [...directories, check].join(" && ");
 }
 
+// Words that point a check at another package, module or configuration than the project's own.
+const OTHER_PROJECT_SELECTOR =
+  /^(?:-w|-F|-C|-c|-f|-p|-pl|:.+|workspaces?|--(?:workspaces?|filter|prefix|cwd|dir|config|project|projects|file)(?:=.*)?)$/u;
+const OWN_PROJECT_LINE = "own-project:";
+
+/**
+ * Whether a check digest names one check command in the run's own directory that selects no other
+ * package or configuration. The project's whole check of that kind answers such a line; a line
+ * with a second check, another directory or a package selector is answered only by itself.
+ */
+export function openCodeNativeLineChecksOwnProject(checkScopeDigest: string | undefined): boolean {
+  return checkScopeDigest?.startsWith(OWN_PROJECT_LINE) === true;
+}
+
+function checksOwnProject(command: string, workdir: string): boolean {
+  const segments = statusPreservingSegments(command);
+  const only = segments?.length === 1 ? segments[0] : undefined;
+  return (
+    workdir === "." &&
+    only !== undefined &&
+    !only.split(/[ \t]+/u).some((word) => OTHER_PROJECT_SELECTOR.test(word))
+  );
+}
+
 /** The in-memory identity of a check line: the directory it started in and its scope. */
 export function openCodeNativeCheckDigest(
   command: string,
   workdir: string,
   windows = false,
 ): string {
-  return createHash("sha256")
+  const digest = createHash("sha256")
     .update(JSON.stringify([workdir, openCodeNativeVerificationScope(command, windows)]), "utf8")
     .digest("hex");
+  return checksOwnProject(command, workdir) ? `${OWN_PROJECT_LINE}${digest}` : digest;
 }
 
 /**

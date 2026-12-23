@@ -21,8 +21,8 @@ import type { VerifiedCommitFacts } from "./verifiedCommitTypes.js";
 export interface VerificationCheckScope {
   /** Which check a result of this report is; absent, its kind names it. */
   readonly targetOf?: ((kind: VerificationKind) => string) | undefined;
-  /** A shell line of its own, narrower or wider than the project's check of its kind. */
-  readonly commandLine?: boolean | undefined;
+  /** A shell line the project's whole check of its kind answers, such as a mistyped file name. */
+  readonly answeredByWholeCheck?: boolean | undefined;
   /** The run's code-edit revision when the check started. */
   readonly editRevision?: number | undefined;
 }
@@ -36,7 +36,7 @@ export interface CheckState {
 interface OpenFailure extends CheckState {
   readonly target: string;
   readonly kind: VerificationKind;
-  readonly commandLine: boolean;
+  readonly answeredByWholeCheck: boolean;
 }
 
 // A bound for memory alone: far above what the distinct checks of the states of one server reach.
@@ -79,11 +79,11 @@ function sameState(failure: OpenFailure, state: CheckState): boolean {
 }
 
 // A passing check answers its own earlier failure. The project's whole check of a kind also answers
-// a shell line of that kind, which may name a file or option that can never pass.
+// a single command of that kind on the same project, which may name a file that can never pass.
 function answers(target: string, kind: VerificationKind, failure: OpenFailure): boolean {
   return (
     failure.target === target ||
-    (failure.commandLine &&
+    (failure.answeredByWholeCheck &&
       failure.kind === kind &&
       target === codingVerificationTargetDigest(kind))
   );
@@ -104,7 +104,7 @@ export class OpenFailedChecks {
           ...state,
           target,
           kind: result.kind,
-          commandLine: scope.commandLine === true,
+          answeredByWholeCheck: scope.answeredByWholeCheck === true,
         },
       ].slice(-MAX_OPEN_FAILURES);
     }

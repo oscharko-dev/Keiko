@@ -15,6 +15,8 @@ import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-co
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 
 import {
+  openCodeNativeLineChecksOwnProject,
+  openCodeNativeCheckDigest,
   decideOpenCodeNativePolicy,
   nativeAuthorityReasonLogValue,
   parseOpenCodeNativePolicyRequest,
@@ -2041,5 +2043,33 @@ describe("a Jira Pod the human chose for the run (owner decision 2026-10-30)", (
       expect(
         jira("registry-only").actions.get(mcpToolAction("jira", tool))?.runGrantedRead,
       ).toBeUndefined();
+  });
+});
+
+describe("which shell lines the project's whole check answers", () => {
+  const answered = (command: string, workdir = "."): boolean =>
+    openCodeNativeLineChecksOwnProject(openCodeNativeCheckDigest(command, workdir));
+
+  it.each(["npm test", "npx vitest run src/typo.test.ts", "node --test missing.test.js"])(
+    "answers the single command %s",
+    (command) => {
+      expect(answered(command)).toBe(true);
+    },
+  );
+
+  it.each([
+    "npm run typecheck && npm test",
+    "cd packages/a && npm test",
+    "npm -w a test",
+    "npm test --workspace=a",
+    "pnpm --filter a test",
+    "npx vitest run -c e2e.config.ts",
+    "mvn -pl module test",
+  ])("leaves %s to the same line", (command) => {
+    expect(answered(command)).toBe(false);
+  });
+
+  it("leaves a line started in another directory to the same line", () => {
+    expect(answered("npm test", "packages/a")).toBe(false);
   });
 });

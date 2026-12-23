@@ -1121,7 +1121,7 @@ describe("verified Code-task commit service", () => {
     it("lets the whole check of a kind answer a shell line that can never pass", async () => {
       await verify(redReport({ kind: "test" }), {
         targetOf: () => "vitest-on-a-mistyped-file",
-        commandLine: true,
+        answeredByWholeCheck: true,
       });
 
       // Another kind's whole check says nothing about the failed tests.
