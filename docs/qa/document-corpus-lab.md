@@ -153,7 +153,10 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
 2. **Every failure names its real cause without content**: the code belongs to the product's closed
    sets (`DISCOVERY_FAILED:<DiscoveryErrorCode>`, `IndexingErrorCode`, `RESOURCE_POLICY_EXCEEDED`,
    `INDEXING_INTERNAL_ERROR`, the embedding-stopped codes; a test pins this list against the
-   product's sources) and is never `INDEXING_INTERRUPTED` for an in-process failure. A throw that
+   product's sources) and is never `INDEXING_INTERRUPTED` for an in-process failure. Product output is
+   untrusted: a code outside those sets, or an error name that is no plain identifier, could carry a
+   path or document text, so the result holds it only as `open:<digest>` or
+   `unnamed-error:<digest>`, still a finding. A throw that
    escapes the product's iterator is a finding, and so is a failure of any step after the job has
    started (reading the job row, the pod summary, closing or reopening the store), named by step and
    error name. A job failure that no event names for the document is a finding too.
