@@ -1,6 +1,7 @@
 // A run that breaks in the middle (#4931): the model gives a useless answer, or a program of the run
-// ends. The person works on in the same window, after a recovery where Keiko asks for one: it has to accept their next message, and the changes have to stay. A mistake of the model alone must
-// never ask for a recovery, because it leaves no doubt about what was written.
+// ends. The person works on in the same window, after a recovery where Keiko asks for one: it has to
+// accept their next message, and the changes have to stay. A mistake of the model alone must never
+// ask for a recovery, because it leaves no doubt about what was written.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import process from "node:process";
@@ -105,15 +106,16 @@ const broken = (name, ends, tries, more = {}) => ({ name, ends, tries, ...more }
 const AGAIN = "break-again";
 export const MORE = "change-again";
 const RELEASE = "after-release";
+const FIRST_TASK = "first-task-from-history";
 const REBOOT = "as-after-a-reboot";
 /** A way whose file stays held while the person goes on. */
 const held = (name, tries, more = {}) => ({ name, holds: true, untilStep: true, tries, ...more });
 
-/** Nobody has to confirm anything, and every one of these messages runs; `history` opens the same
- * task, and with it the same folder, in the second window. */
+/** Nobody has to confirm anything, and every one of these messages runs. The second
+ * window also opens the task that broke, and with it the same folder. */
 const free = (name, more) => ({
   ...{ name, asksNothing: true, all: true },
-  tries: ["same-window", "second-window", "history", "restart"],
+  tries: ["same-window", "second-window", FIRST_TASK, "restart"],
   ...more,
 });
 
@@ -484,7 +486,7 @@ export async function confirm(window) {
 async function noteOf(window) {
   const note = window.getByTestId("coding-run-note").first();
   if (!(await note.isVisible())) return undefined;
-  return withoutPaths(await note.innerText())
+  return withoutPaths(await note.innerText().catch(() => "gone while it was read"))
     .replaceAll("\n", " | ")
     .slice(0, 300);
 }
@@ -782,6 +784,10 @@ const STEPS = {
   },
   history: async (_bench, window) => {
     await openFromHistory(window);
+    return { window };
+  },
+  [FIRST_TASK]: async (_bench, window) => {
+    await openFromHistory(window, { oldest: true });
     return { window };
   },
   [RELEASE]: async (bench, window) => ({ window, released: await bench.release() }),
