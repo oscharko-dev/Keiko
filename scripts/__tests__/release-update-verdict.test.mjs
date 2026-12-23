@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { updateVerdict } from "../testing/release-lab/update-verdict.mjs";
+import {
+  placeOf,
+  savedWindow,
+  updateVerdict,
+  windowVerdict,
+} from "../testing/release-lab/update-verdict.mjs";
 
 const keptBefore = { chat: true, message: true, setting: true, tasks: 1 };
 const after = { runsNewVersion: true, kept: keptBefore, newTask: "succeeded" };
@@ -55,5 +60,68 @@ describe("measured update verdict", () => {
       asPublished: { offered: "1.7.2" },
     };
     expect(verdict("in-app", { update: allowed })).toBe("updated-with-added-entry");
+  });
+});
+
+describe("saved window after an update", () => {
+  const facts = {
+    taskBefore: "succeeded",
+    updated: true,
+    asked: false,
+    place: "worktree",
+    task: "task-completed",
+    own: { changed: [] },
+  };
+  const worktree = { place: "worktree" };
+  const gone = { place: "worktree", gone: true };
+  const of = (way, changed = {}) => windowVerdict(way, { ...facts, ...changed });
+
+  it("keeps working only in the place the person chose", () => {
+    expect(of(worktree)).toBe("kept-working");
+    expect(of({ place: "local" }, { place: "local", own: undefined })).toBe("kept-working");
+    expect(of(worktree, { place: "local" })).toBe("moved-to-local");
+    expect(of(worktree, { asked: true })).toBe("asked-needlessly");
+    expect(of(worktree, { task: "broke" })).toBe("broke");
+  });
+
+  it("names a change in the person's own folder before anything else", () => {
+    const own = { changed: ["src/sum.js"] };
+    expect(of(worktree, { own })).toBe("own-folder-changed");
+    expect(of(gone, { own, asked: true })).toBe("own-folder-changed");
+  });
+
+  it("requires the question once the worktree is gone", () => {
+    expect(of(gone, { asked: true, place: "none" })).toBe("asked");
+    expect(of(gone, { place: "local", state: "failed" })).toBe("not-asked-local");
+    expect(of(gone, { place: "local", task: "broke" })).toBe("broke");
+  });
+
+  it("judges no window without a task before and an installed update", () => {
+    expect(of(worktree, { taskBefore: "failed" })).toBe("lab-not-ready");
+    expect(of(worktree, { updated: false })).toBe("update-lost");
+  });
+
+  it("reads the place from the instance in use", () => {
+    const at = (executionLocation) => ({ active: { instance: { executionLocation } } });
+    expect(placeOf(at("local"))).toBe("local");
+    expect(placeOf(at("managed-worktree"))).toBe("worktree");
+    expect(placeOf({ active: null })).toBe("none");
+  });
+
+  it("reads what the older release saved, without the folder", () => {
+    const windowOf = (cfg) => JSON.stringify([{ type: "chat" }, { type: "coding", cfg }]);
+    const storage = (value) => ({
+      origins: [
+        {
+          localStorage: [
+            { name: "other", value: "not json" },
+            { name: "keiko.workspace.v4.x", value },
+          ],
+        },
+      ],
+    });
+    const cfg = { repositoryPath: "/a", repositoryPinned: true };
+    expect(savedWindow(storage(windowOf(cfg)))).toEqual({ pinned: true, place: "not-saved" });
+    expect(savedWindow(storage("[]"))).toBeUndefined();
   });
 });

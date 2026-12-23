@@ -128,7 +128,8 @@ function windowSize(page) {
 
 /**
  * Pairs the page with the launcher fragment and opens the Workbench on the lab copy. Keiko names its
- * data store only to a paired browser (#4673), so pairing comes before the window.
+ * data store only to a paired browser (#4673), so pairing comes before the window. Without a lab copy
+ * the browser opens the window it kept.
  */
 export async function openPairedWorkbench(page, fragment, repo) {
   const paired = page.waitForResponse(
@@ -139,7 +140,7 @@ export async function openPairedWorkbench(page, fragment, repo) {
   paired.catch(() => undefined);
   await page.goto(`/${fragment}`);
   if (!(await paired).ok()) throw new Error("the lab browser was not paired");
-  await seedWorkbenchWindow(page, repo);
+  if (repo !== undefined) await seedWorkbenchWindow(page, repo);
   await page.goto("/");
   return waitForWorkbench(page);
 }

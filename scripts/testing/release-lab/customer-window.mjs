@@ -23,11 +23,12 @@ const VIEWPORT = { width: 1600, height: 1300 };
  * is what the window shows them at the end, `notice` what became of the notice about the run's guard
  * and `buttons` whether they saw each button they needed without scrolling. `disturb` starts
  * once the window shows the place of work, and the window is loaded again after it. `afterwards` works
- * on in the window that is still open.
+ * on in the window that is still open. `kept` is the storage of the same person's browser from an
+ * earlier call: the window opens as they left it, and its answer carries the storage onwards.
  */
 export async function runInWindow(
   { port, pairingSecret },
-  { name, repository, prepare, task, budgetMs, viewport = VIEWPORT, disturb, afterwards },
+  { name, repository, prepare, task, budgetMs, viewport = VIEWPORT, disturb, afterwards, kept },
 ) {
   // Only here, because a measurement without a window needs neither of them.
   const { chromium } = await import("@playwright/test");
@@ -37,13 +38,11 @@ export async function runInWindow(
   let settle = async () => undefined;
   try {
     const baseURL = `http://localhost:${String(port)}`;
-    const context = await browser.newContext({ viewport, locale: "en-US", baseURL });
+    const person = { viewport, locale: "en-US", baseURL, storageState: kept };
+    const context = await browser.newContext(person);
     const page = await context.newPage();
-    const { fragment } = await mintPairing({
-      KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
-    });
     const shots = pictureFolder(name);
-    await workbench.openPairedWorkbench(page, fragment, repository);
+    await signIn(page, workbench, pairingSecret, kept === undefined ? repository : undefined);
     await prepare(pageSession(page));
     const window = await openPlace(page, workbench, disturb);
     const picture = async (file) => {
@@ -72,12 +71,20 @@ export async function runInWindow(
     // Keiko remembers the close, so a picture that fails must not lose it here.
     if (notice.closable) await picture("notice-closed.png").catch(() => undefined);
     await afterwards?.(window, picture);
-    return { runId, snapshot, text, notice, buttons };
+    return { runId, snapshot, text, notice, buttons, kept: await context.storageState() };
   } finally {
     // A run that is still going would refuse the next task, which then looks like Keiko's defect.
     await settle().catch(() => undefined);
     await browser.close();
   }
+}
+
+/** Without a project the browser opens the window it kept. */
+async function signIn(page, workbench, pairingSecret, repository) {
+  const { fragment } = await mintPairing({
+    KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
+  });
+  await workbench.openPairedWorkbench(page, fragment, repository);
 }
 
 /** The window lets nothing start until the person says where to work. */

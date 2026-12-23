@@ -22,7 +22,7 @@ try {
     # Windows PowerShell turns a native program's first stderr line into a terminating error under
     # 'Stop'. The exit code alone decides.
     $ErrorActionPreference = 'Continue'
-    & (Join-Path $config.Node 'node.exe') 'scripts/testing/release-lab/measure-update.mjs' $config.From $config.To $config.Way "$prefix.json" 2>&1 |
+    & (Join-Path $config.Node 'node.exe') "scripts/testing/release-lab/$($config.Script)" $config.From $config.To $config.Way "$prefix.json" 2>&1 |
         ForEach-Object { "$_" } | Out-File -LiteralPath "$prefix.log" -Encoding utf8
     $exit = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'

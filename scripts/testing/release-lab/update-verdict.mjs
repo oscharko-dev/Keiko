@@ -32,3 +32,46 @@ function lostState(before, { kept, newTask }, way) {
     newTask !== "succeeded"
   );
 }
+
+/**
+ * One closed word for a window that an older version saved and the next one opens again. The person's
+ * own folder comes first: nothing else about the update makes up for a change in it.
+ */
+export function windowVerdict({ place: chosen, gone = false }, facts) {
+  if (facts.taskBefore !== "succeeded") return "lab-not-ready";
+  if (!facts.updated) return "update-lost";
+  if (facts.own?.changed.length > 0) return "own-folder-changed";
+  if (gone) return askedFirst(facts);
+  return keptPlace(chosen, facts);
+}
+
+/** A window that broke before any run started proves neither a question nor a silent start. */
+function askedFirst({ asked, state, place, task }) {
+  if (asked) return "asked";
+  return state === undefined ? (task ?? "broke") : `not-asked-${place}`;
+}
+
+function keptPlace(chosen, { asked, place, task }) {
+  if (asked) return "asked-needlessly";
+  if (place !== chosen) return `moved-to-${place}`;
+  return task === "task-completed" ? "kept-working" : task;
+}
+
+/** Where Keiko works now, from its own answer about the workspace in use. */
+export function placeOf({ active }) {
+  if (!active) return "none";
+  return active.instance.executionLocation === "local" ? "local" : "worktree";
+}
+
+/** What the older release saved about the window: the words, never the folder. */
+export function savedWindow({ origins }) {
+  for (const { name, value } of origins.flatMap(({ localStorage }) => localStorage)) {
+    if (!name.startsWith("keiko.workspace.")) continue;
+    const saved = JSON.parse(value);
+    const windows = Array.isArray(saved) ? saved : (saved.windows ?? []);
+    const cfg = windows.find(({ type }) => type === "coding")?.cfg;
+    if (cfg === undefined) continue;
+    return { pinned: cfg.repositoryPinned === true, place: cfg.executionLocation ?? "not-saved" };
+  }
+  return undefined;
+}

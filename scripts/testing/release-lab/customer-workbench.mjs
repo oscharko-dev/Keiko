@@ -180,7 +180,7 @@ export async function prepareWorkbench(context) {
   return session;
 }
 
-const SIMPLE_TASK = "Reply briefly without using a tool or changing any file.";
+export const SIMPLE_TASK = "Reply briefly without using a tool or changing any file.";
 
 /** The raw answer, for a caller that measures when the window accepts a message again. */
 export function requestSimpleRun(session, repository) {

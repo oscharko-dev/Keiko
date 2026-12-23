@@ -1,5 +1,6 @@
-param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To, [Parameter(Mandatory)][string]$Way)
-# Runs measure-update.mjs as a fresh standard account with the Node.js of the official installer.
+param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To, [Parameter(Mandatory)][string]$Way,
+    [ValidateSet('measure-update.mjs', 'measure-update-window.mjs')][string]$Script = 'measure-update.mjs')
+# Runs the measurement as a fresh standard account with the Node.js of the official installer.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
@@ -16,13 +17,13 @@ try {
     & icacls.exe $results.FullName /grant "*${sid}:(OI)(CI)(M)" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not grant the standard account its output directory' }
     @{
-        UserSid = $sid; Checkout = $checkout; From = $From; To = $To; Way = $Way
+        UserSid = $sid; Checkout = $checkout; From = $From; To = $To; Way = $Way; Script = $Script
         Node = (Join-Path $env:ProgramFiles 'nodejs'); GitDirectory = (Split-Path (Get-Command git.exe).Source)
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
     $worker = Join-Path $labRoot 'measure-update-worker.ps1'
     Copy-Item "$PSScriptRoot\measure-update-worker.ps1" $worker
     $prefix = Join-Path $results.FullName $Way
-    Invoke-AccountScript $name $password ('"{0}" -LabRoot "{1}"' -f $worker, $labRoot) $prefix 25
+    Invoke-AccountScript $name $password ('"{0}" -LabRoot "{1}"' -f $worker, $labRoot) $prefix 30
     if (!(Test-Path "$prefix.ok")) { throw "The update measurement '$Way' broke before its verdict" }
 } finally {
     Remove-StandardAccount $name

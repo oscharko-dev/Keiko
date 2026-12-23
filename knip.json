@@ -25,6 +25,7 @@
         "scripts/testing/test-windows-step-confinement.mjs",
         "scripts/testing/release-lab/customer-cleanup.mjs",
         "scripts/testing/release-lab/measure-update.mjs",
+        "scripts/testing/release-lab/measure-update-window.mjs",
         "tests/e2e/**/*.spec.ts!",
         "tests/e2e/**/*.mts!",
         "tests/e2e/config/**/*.ts!",
