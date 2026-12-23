@@ -268,8 +268,13 @@ describe("nodeWorkspaceFs", () => {
     ).toThrow(WorkspaceDescriptorReadError);
   });
 
-  // A build, a test run or a watcher writes beside the file while it is read. mkdir moves a folder's
-  // link count too, so the time stamps' granule cannot hide the change.
+  // A build, a test run or a watcher writes beside the file while it is read. On Windows two changes
+  // within one tick of its clock leave the same time stamps behind, so each one sets its own.
+  function addNeighbour(folder: string, step: number): void {
+    mkdirSync(join(folder, `new-${String(step)}`));
+    utimesSync(folder, step, step);
+  }
+
   function readWhile(during: (open: () => number, nested: string, call: number) => number): {
     readonly read: () => string | undefined;
     readonly calls: () => number;
@@ -309,7 +314,7 @@ describe("nodeWorkspaceFs", () => {
     "reads a file again from the start when a neighbour appears in %s",
     (place) => {
       const subject = readWhile((open, nested, call) => {
-        if (call === 1) mkdirSync(join(place === "the root" ? join(nested, "..") : nested, "new"));
+        if (call === 1) addNeighbour(place === "the root" ? join(nested, "..") : nested, call);
         return open();
       });
       expect(subject.read()).toBe("alpha🙂omega");
@@ -319,7 +324,7 @@ describe("nodeWorkspaceFs", () => {
 
   it("ends a read beside a folder that never settles with its own reason", () => {
     const subject = readWhile((open, nested, call) => {
-      mkdirSync(join(nested, `new-${String(call)}`));
+      addNeighbour(nested, call);
       return open();
     });
     expect(subject.read).toThrow(
@@ -346,15 +351,33 @@ describe("nodeWorkspaceFs", () => {
     expect(subject.calls()).toBe(1);
   });
 
-  it("refuses at once when the folder stays exchanged after the read", () => {
+  function exchangeFolder(nested: string): void {
+    renameSync(nested, `${nested}-kept`);
+    mkdirSync(nested);
+    writeFileSync(join(nested, "fixture.txt"), "alpha🙂omega", "utf8");
+  }
+
+  it("refuses at once when the folder is exchanged before the file is opened", () => {
     const subject = readWhile((open, nested) => {
-      const descriptor = open();
-      renameSync(nested, `${nested}-kept`);
-      mkdirSync(nested);
-      writeFileSync(join(nested, "fixture.txt"), "alpha🙂omega", "utf8");
-      return descriptor;
+      exchangeFolder(nested);
+      return open();
     });
     expect(subject.read).toThrow(expect.objectContaining({ reason: "changed" }));
+    expect(subject.calls()).toBe(1);
+  });
+
+  it("refuses at once when the folder is exchanged while the file is open", () => {
+    const subject = readWhile((open, nested) => {
+      const descriptor = open();
+      exchangeFolder(nested);
+      return descriptor;
+    });
+    // Windows itself refuses to move a folder while a file in it is open.
+    expect(subject.read).toThrow(
+      expect.objectContaining(
+        process.platform === "win32" ? { code: "EPERM" } : { reason: "changed" },
+      ),
+    );
     expect(subject.calls()).toBe(1);
   });
 
@@ -365,12 +388,12 @@ describe("nodeWorkspaceFs", () => {
     const spy = vi.spyOn(fs, "readdirSync").mockImplementation(((path: string, options: never) => {
       const entries = originalRead(path, options);
       calls += 1;
-      if (calls === 1) mkdirSync(join(root, "late"));
+      if (calls === 1) addNeighbour(root, calls);
       return entries;
     }) as never);
     syncBuiltinESMExports();
     try {
-      expect(nodeWorkspaceFs.readDir(root).map(({ name }) => name)).toContain("late");
+      expect(nodeWorkspaceFs.readDir(root).map(({ name }) => name)).toContain("new-1");
     } finally {
       spy.mockRestore();
       syncBuiltinESMExports();

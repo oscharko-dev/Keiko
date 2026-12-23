@@ -155,6 +155,7 @@ export class CodingRuntimeOrchestratorState {
     Pick<
       PublicSnapshot,
       | "recoveryAcknowledged"
+      | "recoveryCause"
       | "windowsCleanup"
       | "pendingPermission"
       | "pauseReason"
@@ -260,10 +261,17 @@ export class CodingRuntimeOrchestratorState {
 
 function recoveryDetail({
   recoveryAcknowledgedAt,
+  recoveryCause,
   windowsCleanup,
-}: CodingRuntimeSnapshot): Pick<PublicSnapshot, "recoveryAcknowledged" | "windowsCleanup"> {
-  if (recoveryAcknowledgedAt) return { recoveryAcknowledged: true };
-  return windowsCleanup === undefined || windowsCleanup === "done" ? {} : { windowsCleanup };
+}: CodingRuntimeSnapshot): Pick<
+  PublicSnapshot,
+  "recoveryAcknowledged" | "recoveryCause" | "windowsCleanup"
+> {
+  const cause = recoveryCause === undefined ? {} : { recoveryCause };
+  if (recoveryAcknowledgedAt) return { ...cause, recoveryAcknowledged: true };
+  return windowsCleanup === undefined || windowsCleanup === "done"
+    ? cause
+    : { ...cause, windowsCleanup };
 }
 
 function contextUsageProjection(

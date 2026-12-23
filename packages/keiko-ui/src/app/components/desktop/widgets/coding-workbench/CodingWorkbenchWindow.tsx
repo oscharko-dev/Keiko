@@ -28,11 +28,16 @@ import {
   type WorkbenchExecutionLocation,
 } from "./CodingWorkbenchRepositorySelector";
 import {
-  activeExecutionLocation,
-  useFollowedWorktree,
+  useRecordedWorkPlace,
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
+import {
+  asksForPlace,
+  startPlaceOf,
+  type StartPlace,
+  type WorkPlaceRecord,
+} from "./workbenchWorkPlace";
 import { useDockEnd } from "./useDockEnd";
 import { useBoundSummaryDraft, type SummaryDraft } from "./useBoundSummaryDraft";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
@@ -817,25 +822,33 @@ function executionLocationsPending(
   return resourceUnread(state.runtime) || resourceUnread(state.run);
 }
 
-// A folder is always Local: there is no repository to put a worktree in. A repository takes the
-// locations the runtime can confine (#4068).
-function workbenchExecutionLocation(
+function branchReadFailed({ error, gitRefusal }: RepositoryBranchState): boolean {
+  return error !== null || gitRefusal !== undefined;
+}
+
+// Whether this is a repository or an ordinary folder decides what is asked, so the first answer is
+// waited for. Nothing is bound before it either.
+function branchUnread({ loading, response }: RepositoryBranchState): boolean {
+  return loading && response === null;
+}
+
+// A repository takes the locations the runtime can confine (#4068).
+function workbenchStartPlace(
   branchInventory: Pick<RepositoryBranchState, "ordinaryFolder" | "response">,
   activeWorkspace: WorkbenchWorkspaceApi,
   repositoryRoot: string | null,
   selected: WorkbenchExecutionLocation | undefined,
   offered: readonly WorkbenchExecutionLocation[] | undefined,
-  followedWorktreeRoots: readonly string[] | undefined,
-): WorkbenchExecutionLocation {
-  return workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot)
-    ? "local"
-    : activeExecutionLocation(
-        activeWorkspace.activeInstance,
-        repositoryRoot,
-        selected,
-        offered,
-        followedWorktreeRoots,
-      );
+  record: WorkPlaceRecord | undefined,
+): StartPlace {
+  return startPlaceOf({
+    root: repositoryRoot,
+    folder: workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot),
+    selected,
+    instance: activeWorkspace.activeInstance,
+    offered,
+    record,
+  });
 }
 
 function repositoryBranchReadRoot(
@@ -937,58 +950,58 @@ interface WorkbenchContextControlsProps {
   readonly onSelectBranch: (branch: string, repositoryRoot: string | null) => void;
   readonly onOpenGit: (target: CodingWorkbenchGitTarget) => void;
   readonly location: WorkbenchExecutionLocation;
+  /** The person has not said yet where the next run works, so no place is shown as chosen. */
+  readonly placeOpen: boolean;
+  /** This window treats the root as an ordinary folder: it has no worktree to choose. */
+  readonly folder: boolean;
   readonly offeredLocations: readonly WorkbenchExecutionLocation[] | undefined;
   readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
   readonly placement?: "composer" | "setup";
   readonly catalogRefresh: CatalogRefreshProps;
   readonly requestSelection: WorkbenchExecutionLocationState["requestSelection"];
+  readonly requestFreshWorktree: WorkbenchExecutionLocationState["requestFreshWorktree"];
 }
 
-function WorkbenchContextControls({
-  repositoryRoot,
-  selectedBranch,
-  runIsActive,
-  runWorkspace,
-  activeWorkspace,
-  mutationPending,
-  onSelectRepository,
-  onSelectBranch,
-  onOpenGit,
-  location,
-  offeredLocations,
-  onSelectLocation,
-  placement = "composer",
-  catalogRefresh,
-  requestSelection,
-}: WorkbenchContextControlsProps): ReactNode {
+/** The place control answers an open question in the same way as the question's own buttons. */
+function selectContextPlace(
+  props: WorkbenchContextControlsProps,
+  chosen: WorkbenchExecutionLocation,
+): void {
+  if (props.placeOpen && chosen === "worktree") return props.requestFreshWorktree();
+  props.requestSelection({ kind: "location", root: props.repositoryRoot, location: chosen });
+  props.onSelectLocation(chosen);
+}
+
+function WorkbenchContextControls(props: WorkbenchContextControlsProps): ReactNode {
+  const { repositoryRoot, runIsActive, activeWorkspace, placement = "composer" } = props;
   const branch = runIsActive
-    ? runDisplayedBranch(runWorkspace, activeWorkspace)
-    : displayedExecutionBranch(activeWorkspace, repositoryRoot, selectedBranch, placement);
+    ? runDisplayedBranch(props.runWorkspace, activeWorkspace)
+    : displayedExecutionBranch(activeWorkspace, repositoryRoot, props.selectedBranch, placement);
   return (
     <CodingWorkbenchRepositorySelector
       root={repositoryRoot}
       branch={branch}
       locked={runIsActive}
-      busy={mutationPending || activeWorkspace.switching}
+      busy={props.mutationPending || activeWorkspace.switching}
       onSelect={(root) => {
-        requestSelection({ kind: "repository", root });
-        onSelectRepository(root);
+        props.requestSelection({ kind: "repository", root });
+        props.onSelectRepository(root);
       }}
       // The branch is chosen for the repository this window shows, which may be the active
       // binding's rather than one the window selected itself (#4491).
       onSelectBranch={(chosen) => {
-        requestSelection({ kind: "branch", root: repositoryRoot, branch: chosen });
-        onSelectBranch(chosen, repositoryRoot);
+        props.requestSelection({ kind: "branch", root: repositoryRoot, branch: chosen });
+        props.onSelectBranch(chosen, repositoryRoot);
       }}
-      location={location}
-      offeredLocations={offeredLocations}
+      location={props.placeOpen ? null : props.location}
+      folder={props.folder}
+      offeredLocations={props.offeredLocations}
       onSelectLocation={(chosen) => {
-        requestSelection({ kind: "location", root: repositoryRoot, location: chosen });
-        onSelectLocation(chosen);
+        selectContextPlace(props, chosen);
       }}
-      onOpenGit={() => onOpenGit(repositoryGitTarget(repositoryRoot))}
+      onOpenGit={() => props.onOpenGit(repositoryGitTarget(repositoryRoot))}
       placement={placement}
-      {...catalogRefresh}
+      {...props.catalogRefresh}
     />
   );
 }
@@ -1240,22 +1253,23 @@ function welcomeEligible(
   );
 }
 
-function initialHistoryLocation(
+function initialHistoryPlace(
   workspace: UseCodingWorkbenchRuntimeInput["workspace"],
   selectedRoot: string | undefined,
   selectedLocation: WorkbenchExecutionLocation | undefined,
   offered: readonly WorkbenchExecutionLocation[] | undefined,
-  followedWorktreeRoots: readonly string[] | undefined,
-): WorkbenchExecutionLocation {
+  record: WorkPlaceRecord | undefined,
+): { readonly location: WorkbenchExecutionLocation; readonly placeOpen: boolean } {
   const { activeInstance } = workspace;
   const root = selectedRoot ?? activeInstance?.repositoryRoot ?? null;
-  return activeExecutionLocation(
-    activeInstance,
+  const { location, question } = startPlaceOf({
     root,
-    selectedLocation,
+    selected: selectedLocation,
+    instance: activeInstance,
     offered,
-    followedWorktreeRoots,
-  );
+    record,
+  });
+  return { location, placeOpen: question !== undefined };
 }
 
 function locationSelectionPending(
@@ -1618,8 +1632,9 @@ export function CodingWorkbenchWindow({
   selectedRoot,
   selectedBranch,
   selectedLocation,
-  followedWorktreeRoots,
-  onFollowWorktree,
+  workPlaces,
+  onRecordWorkPlace,
+  onOwnFolderRefused,
   onOpenGit = noopOpenGit,
   onSelectRepository = noopSelectRepository,
   onSelectBranch = noopSelectRepository,
@@ -1645,9 +1660,11 @@ export function CodingWorkbenchWindow({
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: WorkbenchExecutionLocation | undefined;
-  /** The repository whose worktree this window worked in last, persisted in its configuration. */
-  readonly followedWorktreeRoots?: readonly string[] | undefined;
-  readonly onFollowWorktree?: ((worktreeRepositoryRoots: readonly string[]) => void) | undefined;
+  /** Where this window worked, persisted in its configuration. Without it the window asks. */
+  readonly workPlaces?: WorkPlaceRecord | undefined;
+  readonly onRecordWorkPlace?: ((record: WorkPlaceRecord) => void) | undefined;
+  /** The server refused the person's own folder here: the window forgets what it thought it knew. */
+  readonly onOwnFolderRefused?: ((root: string) => void) | undefined;
   readonly historySelection?: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly onDraftHoldChange?: ((taskId: string | undefined) => void) | undefined;
@@ -1716,12 +1733,12 @@ export function CodingWorkbenchWindow({
     active: activeRunState(runtimeState.run.value?.state),
     workspace: workspaceContext,
     root: selectedRoot,
-    location: initialHistoryLocation(
+    ...initialHistoryPlace(
       activeWorkspace,
       selectedRoot,
       selectedLocation,
       offeredExecutionLocations(runtimeState),
-      followedWorktreeRoots,
+      workPlaces,
     ),
     selection: historySelection,
     heldDraftTaskId,
@@ -1733,6 +1750,7 @@ export function CodingWorkbenchWindow({
     draftEmpty,
     onDraftHeld: onDraftHoldChange,
     onSelectionHandled: onHistorySelectionHandled,
+    onOwnFolderRefused,
     onDraftReset,
     leftRun,
     onLeftRun: leaveRun,
@@ -1817,21 +1835,22 @@ export function CodingWorkbenchWindow({
   const branchInventory = useRepositoryBranchState(
     repositoryBranchReadRoot(runIsActive, repositoryRoot),
   );
-  // An ordinary folder (not a Git repository) is bound in place, always Local, without a branch.
+  // An ordinary folder (not a Git repository) is bound in place, without a branch.
   const folderMode = workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot);
-  const location = workbenchExecutionLocation(
+  const { location, question } = workbenchStartPlace(
     branchInventory,
     activeWorkspace,
     repositoryRoot,
     selectedLocation,
     offeredExecutionLocations(state),
-    followedWorktreeRoots,
+    workPlaces,
   );
-  useFollowedWorktree(
+  useRecordedWorkPlace(
     activeWorkspace.activeInstance,
     repositoryRoot,
-    followedWorktreeRoots,
-    onFollowWorktree,
+    selectedLocation,
+    workPlaces,
+    onRecordWorkPlace,
   );
   const refreshCheckout = useCheckoutRefresh(branchInventory.refresh, activeWorkspace.refresh);
   useWorkspaceReadAfterRun(
@@ -1853,10 +1872,14 @@ export function CodingWorkbenchWindow({
     location,
     folderMode,
     activeInstance: activeWorkspace.activeInstance,
-    followedWorktreeRoots,
+    question,
     branchLoading: branchInventory.loading,
-    branchError: branchInventory.error !== null,
+    branchUnread: branchUnread(branchInventory),
+    branchError: branchReadFailed(branchInventory),
+    branchRefusal: branchInventory.gitRefusal,
     branchDenied: branchInventory.denied,
+    gitMissing: branchInventory.gitMissing,
+    onOwnFolderRefused,
     workspaceLoading: locationSelectionPending(activeWorkspace, history, historySelection),
     workspaceError: activeWorkspace.readFailed,
     workspaceHold: activeWorkspace.runHold,
@@ -1952,6 +1975,7 @@ export function CodingWorkbenchWindow({
             onSelectRepository={onSelectRepository}
             onSelectBranch={onSelectBranch}
             location={location}
+            folderMode={folderMode}
             locationState={locationState}
             onSelectLocation={onSelectLocation}
             runWorkspace={runWorkspace}
@@ -2469,6 +2493,7 @@ interface WorkbenchContentProps {
   readonly selectedRoot: string | undefined;
   readonly selectedBranch: string | undefined;
   readonly location: WorkbenchExecutionLocation;
+  readonly folderMode: boolean;
   readonly locationState: WorkbenchExecutionLocationState;
   readonly taskIntent: string;
   /** Who the draft belongs to; counted up each time the task is left and the draft reset. */
@@ -3585,12 +3610,15 @@ function renderWorkbenchRepositoryControls(
       onSelectRepository={props.onSelectRepository}
       onSelectBranch={props.onSelectBranch}
       location={props.location}
+      placeOpen={locationState.placeOpen}
+      folder={props.folderMode}
       offeredLocations={offeredExecutionLocations(state)}
       onSelectLocation={props.onSelectLocation}
       onOpenGit={props.onOpenGit}
       placement={placement}
       catalogRefresh={catalogRefreshOf(locationState)}
       requestSelection={locationState.requestSelection}
+      requestFreshWorktree={locationState.requestFreshWorktree}
     />
   );
 }
@@ -3679,10 +3707,22 @@ function useWorkbenchColumnDraft(
 interface WorkbenchDecisionDock {
   readonly pendingReview: ReturnType<typeof useCodingWorkbenchEditorBridge>["pendingReview"];
   readonly questionCount: number;
-  readonly pendingDecision: boolean;
+  /** What the dock waits for: a decision card, a message that asks the person, or nothing. */
+  readonly dockDecision: "true" | "notice" | "false";
   readonly decisionKey: string;
   readonly dock: RefObject<HTMLDivElement | null>;
   readonly dockEnd: ReturnType<typeof useDockEnd>;
+}
+
+function dockWaitsFor(
+  pendingDecision: boolean,
+  asksWhereToWork: boolean,
+  decisionKey: string,
+): Pick<WorkbenchDecisionDock, "dockDecision"> & { readonly waitingKey: string | undefined } {
+  if (pendingDecision) return { dockDecision: "true", waitingKey: decisionKey };
+  return asksWhereToWork
+    ? { dockDecision: "notice", waitingKey: "start-place" }
+    : { dockDecision: "false", waitingKey: undefined };
 }
 
 function useWorkbenchDecisionDock({
@@ -3690,12 +3730,14 @@ function useWorkbenchDecisionDock({
   questions,
   editorBridge,
   actionNotice,
+  asksWhereToWork,
   t,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
   readonly questions: ReturnType<typeof useCodingWorkbenchQuestions>;
   readonly editorBridge: ReturnType<typeof useCodingWorkbenchEditorBridge>;
   readonly actionNotice: WorkbenchAlertNotice | null;
+  readonly asksWhereToWork: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): WorkbenchDecisionDock {
   const canWaitForDecision = runCanAwaitDecision(state.run.value?.state);
@@ -3713,8 +3755,9 @@ function useWorkbenchDecisionDock({
     pendingReview?.actionId,
   ]);
   const dock = useDockScroll(dockResetIdentity(decisionKey, actionNotice));
-  const dockEnd = useDockEnd(pendingDecision ? decisionKey : undefined);
-  return { pendingReview, questionCount, pendingDecision, decisionKey, dock, dockEnd };
+  const { dockDecision, waitingKey } = dockWaitsFor(pendingDecision, asksWhereToWork, decisionKey);
+  const dockEnd = useDockEnd(waitingKey);
+  return { pendingReview, questionCount, dockDecision, decisionKey, dock, dockEnd };
 }
 
 function useWorkbenchColumnStop({
@@ -3859,12 +3902,13 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     active: runIsActive && state.run.value?.state !== "stopping",
     runRoot: runBoundRoot,
   });
-  const { pendingReview, questionCount, pendingDecision, decisionKey, dock, dockEnd } =
+  const { pendingReview, questionCount, dockDecision, decisionKey, dock, dockEnd } =
     useWorkbenchDecisionDock({
       state,
       questions,
       editorBridge,
       actionNotice: props.actionNotice,
+      asksWhereToWork: asksForPlace(locationState.question),
       t,
     });
   const sessionStreamRef = useRef<HTMLDivElement>(null);
@@ -4265,7 +4309,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           />
         </div>
         <div ref={dockEnd} className={styles.composerDock}>
-          <div ref={dock} className={styles.cmpDockNotices} data-decision={pendingDecision}>
+          <div ref={dock} className={styles.cmpDockNotices} data-decision={dockDecision}>
             <WorkbenchAlert notice={props.actionNotice} />
             {questionCount > 0 ? (
               <CodingWorkbenchQuestionsSurface
@@ -5732,6 +5776,7 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
         {t(recovery.title)}
       </PanelTitle>
       {notice && <output className={styles.summary}>{notice}</output>}
+      <RecoveryCause cause={snapshot.recoveryCause} />
       <RecoveryButtons
         actions={actions}
         acknowledged={recovery.acknowledged}
@@ -5760,6 +5805,17 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
       />
     </section>
   );
+}
+
+/** What ended the run first (#4944). A bare internal error says nothing a person can act on. */
+function RecoveryCause({
+  cause,
+}: {
+  readonly cause: CodingWorkbenchRuntimeSnapshot["recoveryCause"];
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (cause === undefined || cause === "runtime-failed") return null;
+  return <p className={styles.summary}>{runFailureFact(cause, t)}</p>;
 }
 
 const RecoveryIcon = Icons.warning;

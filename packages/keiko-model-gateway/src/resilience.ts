@@ -11,6 +11,7 @@ import {
   ProviderEmptyAnswerError,
   ProviderError,
   ProviderOutputExhaustedError,
+  ProviderResponseInvalidError,
   RateLimitError,
   TimeoutError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
@@ -532,6 +533,8 @@ const NON_PROVIDER_FAULTS = [
   MalformedToolCallError,
   ProviderOutputExhaustedError,
   ProviderEmptyAnswerError,
+  // The provider answered, but not readably: one damaged answer, or one over the size limit.
+  ProviderResponseInvalidError,
   // A send its caller held after admission: nothing went out, the provider was never asked.
   SendHeldError,
 ] as const;

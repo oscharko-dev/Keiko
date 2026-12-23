@@ -336,18 +336,8 @@ for (const { width, height } of WINDOWS) {
   });
 }
 
-// #4931: the server lets go of a worktree it cannot open any more. The window used to take "Local"
-// as its default then and bound the person's own checkout, so the next run worked there unasked.
-test("a window whose worktree is gone asks where to work and binds nothing @smoke", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
-  const fixture = await installLiveCodingWorkbenchRuntime(page);
-  await fixture.open();
-  const start = fixture.workbench.getByRole("button", { name: "Start coding run" });
-  await fixture.workbench.getByLabel("Task instructions").fill("Continue");
-  await expect(start).not.toHaveAttribute("aria-disabled", "true");
-
+/** The server no longer has the worktree this window worked in; the returned list collects its writes. */
+async function loseWorktree(page: Page): Promise<string[]> {
   const writes: string[] = [];
   await page.route("**/api/task-workspaces**", async (route) => {
     const { pathname } = new URL(route.request().url());
@@ -360,6 +350,114 @@ test("a window whose worktree is gone asks where to work and binds nothing @smok
       json: pathname.endsWith("/active") ? { active: null } : { instances: [] },
     });
   });
+  return writes;
+}
+
+/** Git answers for the window's folder that it does not serve it. */
+async function refuseBranches(page: Page, state: string, reason: string): Promise<void> {
+  await page.route("**/api/git/branches**", async (route) => {
+    const root = new URL(route.request().url()).searchParams.get("root");
+    await route.fulfill({
+      json: { schemaVersion: "1", root, state, available: false, reason, branches: [] },
+    });
+  });
+}
+
+/**
+ * The layout of an older Keiko, which did not record where a window worked. `chosen`: the person
+ * picked "Worktree" there while the window followed a project, so it names no repository either.
+ */
+async function forgetWorkPlace(page: Page, chosen = false): Promise<void> {
+  await page.addInitScript((choice) => {
+    const recorded = new Set([
+      "executionLocation",
+      "followedWorktreeRoots",
+      "localWorkRoots",
+      "workPlacesRecorded",
+      ...(choice ? ["executionLocationRoot", "repositoryPath", "repositoryPinned"] : []),
+    ]);
+    // The key carries the owner of the layout behind this name.
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("keiko.workspace.v4")) continue;
+      const layout: unknown = JSON.parse(localStorage.getItem(key) ?? "null", (name, value) => {
+        if (recorded.has(name)) return undefined;
+        if (choice && name === "cfg")
+          return { ...(value as object), executionLocation: "worktree" };
+        return value as unknown;
+      });
+      localStorage.setItem(key, JSON.stringify(layout));
+    }
+  }, chosen);
+}
+
+const PLACE_QUESTIONS = {
+  lost: {
+    en: "This worktree is no longer available",
+    de: "Dieser Worktree ist nicht mehr verfügbar",
+  },
+  unknown: {
+    en: "Where should the next run work?",
+    de: "Wo soll der nächste Lauf arbeiten?",
+  },
+  folder: {
+    en: "Work directly in this folder?",
+    de: "Direkt in diesem Ordner arbeiten?",
+  },
+} as const;
+const PLACE_ANSWERS = {
+  en: ["New worktree", "Work in Local"],
+  de: ["Neuer Worktree", "Lokal arbeiten"],
+} as const;
+const PLACE_CASES = (["lost", "unknown", "folder"] as const).flatMap((question) =>
+  (["en", "de"] as const).map((locale) => ({ question, locale })),
+);
+
+for (const { question, locale } of PLACE_CASES) {
+  for (const { width, height } of WINDOWS) {
+    const size = `${String(width)}x${String(height)}`;
+    test(`${question} place of work: question and answers are in view at once ${locale} ${size} @smoke`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      const fixture = await installLiveCodingWorkbenchRuntime(page);
+      await fixture.open();
+      await loseWorktree(page);
+      if (question !== "lost") await forgetWorkPlace(page);
+      if (question === "folder") await refuseBranches(page, "unavailable", "not-a-repository");
+      await page.evaluate((next) => {
+        localStorage.setItem("keiko.locale", next);
+      }, locale);
+      await page.reload();
+
+      const title = PLACE_QUESTIONS[question][locale];
+      const notice = page.getByTestId("coding-worktree-lost");
+      await expect(notice.getByText(title, { exact: true })).toBeInViewport({ ratio: 1 });
+      const answers = PLACE_ANSWERS[locale].slice(question === "folder" ? 1 : 0);
+      await expect(notice.getByRole("button")).toHaveCount(answers.length);
+      for (const name of answers) {
+        const answer = notice.getByRole("button", { name, exact: true });
+        await expect(answer).toBeInViewport({ ratio: 1 });
+        await answer.click({ trial: true });
+        await answer.focus();
+        await expect(notice.getByText(title, { exact: true })).toBeInViewport({ ratio: 1 });
+      }
+    });
+  }
+}
+
+// #4931: the server lets go of a worktree it cannot open any more. The window used to take "Local"
+// as its default then and bound the person's own checkout, so the next run worked there unasked.
+test("a window whose worktree is gone asks where to work and binds nothing @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await fixture.open();
+  const start = fixture.workbench.getByRole("button", { name: "Start coding run" });
+  await fixture.workbench.getByLabel("Task instructions").fill("Continue");
+  await expect(start).not.toHaveAttribute("aria-disabled", "true");
+
+  const writes = await loseWorktree(page);
   await page.reload();
 
   const notice = fixture.workbench.getByTestId("coding-worktree-lost");
@@ -367,5 +465,52 @@ test("a window whose worktree is gone asks where to work and binds nothing @smok
   await expect(notice.getByRole("button", { name: "New worktree" })).toBeInViewport({ ratio: 1 });
   await expect(notice.getByRole("button", { name: "Work in Local" })).toBeInViewport({ ratio: 1 });
   await expect(start).toHaveAttribute("aria-disabled", "true");
+  expect(writes).toEqual([]);
+
+  // The draft lives on the server and outlives this test.
+  const cleared = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
+  );
+  await fixture.workbench.getByLabel("Task instructions").fill("");
+  expect((await cleared).ok()).toBe(true);
+});
+
+// The window followed a project whose worktree is gone, so it shows the folder Keiko was started
+// from. The worktree chosen for the other project is no choice for this one.
+for (const [folder, title] of [
+  ["repository", "Where should the next run work?"],
+  ["ordinary folder", "Work directly in this folder?"],
+] as const) {
+  test(`an older worktree choice opens nothing in the ${folder} Keiko was started from @smoke`, async ({
+    page,
+  }) => {
+    const fixture = await installLiveCodingWorkbenchRuntime(page);
+    await fixture.open();
+    const writes = await loseWorktree(page);
+    await forgetWorkPlace(page, true);
+    if (folder !== "repository") await refuseBranches(page, "unavailable", "not-a-repository");
+    await page.reload();
+
+    await expect(fixture.workbench.getByTestId("coding-worktree-lost")).toContainText(title);
+    expect(writes).toEqual([]);
+  });
+}
+
+test("a repository of another account is named once, without a question it cannot answer @smoke", async ({
+  page,
+}) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await fixture.open();
+  const writes = await loseWorktree(page);
+  await forgetWorkPlace(page);
+  await refuseBranches(page, "unsafe", "unsafe-repository");
+  await page.reload();
+
+  const cause = "Git does not open this repository because its folder belongs to another account.";
+  await expect(fixture.workbench.getByRole("alert").filter({ hasText: cause })).toHaveCount(1);
+  await expect(fixture.workbench.getByTestId("coding-worktree-lost")).toHaveCount(0);
+  await expect(fixture.workbench.getByText(/could not be opened/u)).toHaveCount(0);
   expect(writes).toEqual([]);
 });

@@ -3,7 +3,7 @@ export const ACTIVITY_LOG_REGISTRY_VERSION = 1 as const;
 export const ACTIVITY_LOG_SCHEMA_DIGEST =
   "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba" as const;
 export const ACTIVITY_LOG_CATALOG_DIGEST =
-  "204da6f9f4f2efe5f1f80970b5a6442bec84363fc4e060eeb8529eb63944c1eb" as const;
+  "2f22b2e64636306984fb74db6cee9f6b87e03cf7aee8b5acc0a3ac5487e59927" as const;
 export const ACTIVITY_LOG_FAILURE_SURFACES = [
   "ui",
   "bff",

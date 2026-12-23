@@ -703,6 +703,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.worktreeLostTitle": "This worktree is no longer available",
   "codingWorkbench.repository.worktreeLostBody":
     "This Coding Workbench no longer has the worktree it worked in. Choose where the next run works. Local is your own folder.",
+  "codingWorkbench.repository.worktreeLostBodyWorktreeOnly":
+    "This Coding Workbench no longer has the worktree it worked in. The next run needs a new one.",
+  "codingWorkbench.repository.startPlaceTitle": "Where should the next run work?",
+  "codingWorkbench.repository.startPlaceBody":
+    "Keiko works in your own folder here only after you choose it. Local is your own folder.",
+  "codingWorkbench.repository.startFolderTitle": "Work directly in this folder?",
+  "codingWorkbench.repository.startFolderBody":
+    "Keiko found no Git repository here, so there is no worktree. Local is your own folder. You can also choose a repository.",
+  "codingWorkbench.repository.startFolderBodyNoGit":
+    "Git is not installed, so there is no worktree. Local is your own folder.",
   "codingWorkbench.repository.worktreeLostNew": "New worktree",
   "codingWorkbench.repository.worktreeLostLocal": "Work in Local",
   "codingWorkbench.repository.locationUnregistered":
@@ -713,6 +723,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Reconnect this repository in Git, then choose Retry.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git could not open this checkout. Check that Git is installed and that you chose the repository's top folder, then try again.",
+  "codingWorkbench.repository.locationUnsafe":
+    "Git does not open this repository because its folder belongs to another account. Choose a repository in a folder of your own.",
   "codingWorkbench.repository.cloneAction": "Clone repository…",
   "codingWorkbench.repository.openFolderAction": "Open folder…",
   "codingWorkbench.repository.removeAction": "Remove repository…",
@@ -770,8 +782,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This folder's Git status could not be read, so it may not be a Git repository. Open Git to check it.",
   "codingWorkbench.repository.folderModeHint":
     "Not a Git repository: the agent edits, runs and verifies here, without commits or pushes.",
+  "codingWorkbench.repository.folderModeHintNoGit":
+    "Git is not installed: the agent edits, runs and verifies here, without commits or pushes.",
   "codingWorkbench.repository.folderModeUnsupported":
     "On this installation, Keiko runs a coding task only in a new worktree of a Git repository, so it cannot work in this folder. Choose a Git repository.",
+  "codingWorkbench.repository.folderModeUnsupportedNoGit":
+    "Git is not installed. On this installation, Keiko runs a coding task only in a new worktree, and that needs Git. Install Git, then restart Keiko.",
   "codingWorkbench.repository.deniedHelp":
     "Keiko may not read this folder: its location is excluded from the read surface for safety, for example because it lies inside a tool's own state directory, or access to it was denied. This is a policy decision, not a missing Git repository. Choose a repository outside that location, or open Git to see the refusal.",
   "codingWorkbench.repository.deniedBlocker":
@@ -1616,11 +1632,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.taken-over": "Taken over",
   "codingWorkbench.runState.recovery-required": "Recovery required",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
-    "Waiting for free memory. On macOS the run starts once the system is no longer under memory pressure, on Windows once enough memory is free, at most about 3 GB. Close other apps, or cancel.",
+    "Little memory is free. The run starts as soon as there is enough, after one minute at the latest. Closing other apps helps, or cancel.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Waiting for other runs to finish starting.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":
-    "Available memory could not be measured. Waiting to retry.",
+    "Available memory could not be measured. Keiko tries again and starts the run after one minute at the latest.",
   "codingWorkbench.runStatus.elapsed": "Elapsed {duration}",
   "codingWorkbench.runStatus.duration": "Took {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1723,7 +1739,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko stopped the run because the model's edits were refused several times in a row, for example because they no longer matched the file. Start the task again, rephrase or split it, or choose another model; your changes so far stay in the task workspace.",
   "codingWorkbench.event.failure.runtime":
-    "Keiko ended the run after the actions shown above because of an internal error. Start the task again. If the error recurs, create an error report below and pass it to your support.",
+    "The run ended unexpectedly after the actions shown above. Your changes so far are still there. Send your next message to continue. If it happens again, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.invalid-intent":
     "Keiko refused the task before it ran, for example because a file you referenced with @ is missing, outside the workspace or protected, because an attached file is not an image or PDF the selected model accepts, or because the slash command is not available. Check the referenced and attached files and the command, then start the task again.",
   "codingWorkbench.event.failure.workspace-unqualified":
@@ -2221,6 +2237,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} The interrupted run stays in Coding History. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko cannot confirm cleanup of the last run yet. Try again later ({code}).",
+  "codingWorkbench.hold.action-finishing":
+    "The previous task has ended, but one of its actions is still finishing in this folder. The folder becomes free by itself. Try again in a moment, or choose another branch or worktree ({code}).",
   "codingWorkbench.hold.run-executing":
     "A Coding run is still active. Wait for it to finish or stop it ({code}).",
   "codingWorkbench.hold.run-starting": "A Coding run is starting. Wait for its status ({code}).",

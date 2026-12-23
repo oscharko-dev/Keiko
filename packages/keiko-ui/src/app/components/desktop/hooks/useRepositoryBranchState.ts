@@ -33,18 +33,41 @@ export interface RepositoryBranchState extends BranchReadState {
    * a branch (owner decision 2026-10-30).
    */
   readonly ordinaryFolder: boolean;
+  /** Git answered that it does not serve this root, although it may well be a repository. */
+  readonly gitRefusal: GitRefusal | undefined;
+  /** Git is not installed, so nobody can say whether this root is a repository. */
+  readonly gitMissing: boolean;
   readonly refresh: () => Promise<void>;
 }
 
+/** "unsafe-repository": the repository belongs to another account, so Git leaves it alone. */
+export type GitRefusal = "unsafe-repository" | "git-unreadable";
+
 const EMPTY_BRANCHES: readonly GitBranchListEntry[] = [];
 
+const GIT_REFUSALS: Readonly<Record<string, GitRefusal>> = {
+  "unsafe-repository": "unsafe-repository",
+  "git-error": "git-unreadable",
+  // Git found a repository around the folder, or gave no reason: neither says that there is none.
+  "repository-root-outside-root": "git-unreadable",
+  unknown: "git-unreadable",
+  timeout: "git-unreadable",
+};
+
+function gitRefusalOf(state: BranchReadState): GitRefusal | undefined {
+  const reason = state.response?.available === false ? state.response.reason : undefined;
+  return reason === undefined ? undefined : GIT_REFUSALS[reason];
+}
+
+// The last answer stands while the same root is read again: a folder does not turn into a repository
+// and back whenever the window regains focus.
 function isOrdinaryFolder(state: BranchReadState): boolean {
   return (
     state.root !== null &&
-    !state.loading &&
     state.error === null &&
     !state.denied &&
-    state.response?.available === false
+    state.response?.available === false &&
+    gitRefusalOf(state) === undefined
   );
 }
 
@@ -140,6 +163,8 @@ export function useRepositoryBranchState(root: string | null): RepositoryBranchS
     branches: current.response?.branches ?? EMPTY_BRANCHES,
     currentBranch: currentBranchOf(current.response),
     ordinaryFolder: isOrdinaryFolder(current),
+    gitRefusal: gitRefusalOf(current),
+    gitMissing: current.response?.available === false && current.response.reason === "git-missing",
     refresh,
   };
 }

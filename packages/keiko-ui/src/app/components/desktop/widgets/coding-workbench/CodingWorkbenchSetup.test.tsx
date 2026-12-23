@@ -1347,6 +1347,7 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
           body: JSON.stringify({
             root: "/repos/plain-folder",
             requestedBy: "studio-operator",
+            placeChosen: true,
             attemptToken: "test-folder-attempt",
           }),
         }),
@@ -1517,6 +1518,7 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
       {
         root: "/repos/plain-folder",
         requestedBy: "studio-operator",
+        placeChosen: true,
       },
       { isCurrent: expect.any(Function), onUnsettled: expect.any(Function) },
     );
@@ -1541,6 +1543,7 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
       {
         root: "/repos/plain-folder",
         requestedBy: "studio-operator",
+        placeChosen: true,
         workbenchSlot: 3,
       },
       { isCurrent: expect.any(Function), onUnsettled: expect.any(Function) },

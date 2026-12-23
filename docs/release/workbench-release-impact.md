@@ -15,6 +15,7 @@ are in the [changelog](../../CHANGELOG.md) and in
 | 110              | Rebuilds the runtime snapshot table to store session read failures |
 | 111              | Tracks remaining patch cleanup by token and digests                |
 | 112              | Renames the cleanup ID and records process and file recovery       |
+| 113              | Remembers per window and repository where it last worked           |
 
 The npm clients shipped with 1.7.1 and 1.7.2 consult their bundled release list. Neither
 list covers a later target, so the clients cannot authorize its installation. A newer GitHub

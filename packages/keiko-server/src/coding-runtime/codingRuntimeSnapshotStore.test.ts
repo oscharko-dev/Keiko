@@ -1,5 +1,5 @@
 import { privateWorkspaceId, type PrivateWorkspaceId } from "./runtimeIdentifiers.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1287,6 +1287,54 @@ describe("stopCause persistence (schema v85)", () => {
       });
     }).toThrow("stopCause is only valid on a cancelled run");
     db.close();
+  });
+});
+
+describe("the first cause of an open recovery (#4944)", () => {
+  function recovered(
+    recoveryCause?: CodingRuntimeSnapshot["recoveryCause"],
+  ): ReturnType<typeof createCodingRuntimeSnapshotStore> {
+    const db = new DatabaseSync(":memory:");
+    onTestFinished(() => {
+      db.close();
+    });
+    runMigrations(db);
+    const store = createCodingRuntimeSnapshotStore(db);
+    store.create(snapshot());
+    store.transition("run-1", {
+      state: "recovery-required",
+      revision: 1,
+      updatedAt: at,
+      failureCode: "recovery-required",
+      recoveryCause,
+    });
+    return store;
+  }
+
+  it("keeps the cause beside the open question", () => {
+    expect(recovered("model-turn-failed").get("run-1")).toMatchObject({
+      failureCode: "recovery-required",
+      recoveryCause: "model-turn-failed",
+    });
+  });
+
+  it("reads a recovery without a recorded cause as one", () => {
+    const row = recovered().get("run-1");
+    expect(row?.failureCode).toBe("recovery-required");
+    expect(row).not.toHaveProperty("recoveryCause");
+  });
+
+  it("refuses a first cause on any other state", () => {
+    const store = recovered("model-turn-failed");
+    expect(() =>
+      store.transition("run-1", {
+        state: "failed",
+        revision: 2,
+        updatedAt: at,
+        failureCode: "runtime-failed",
+        recoveryCause: "model-turn-failed",
+      }),
+    ).toThrow("recoveryCause is only valid on a run that requires recovery");
   });
 });
 

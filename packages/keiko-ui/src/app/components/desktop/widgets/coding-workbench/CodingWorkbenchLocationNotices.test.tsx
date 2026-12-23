@@ -8,6 +8,7 @@ import {
   locationBlockerKey,
   type LocationChoiceProps,
 } from "./CodingWorkbenchLocationNotices";
+import { translateCodingWorkbench } from "./coding-workbench-i18n";
 import type { WorkbenchExecutionLocationState } from "./useWorkbenchExecutionLocation";
 
 function state(
@@ -19,7 +20,9 @@ function state(
     error: false,
     denied: false,
     unbound: false,
-    worktreeLost: false,
+    question: undefined,
+    placeOpen: overrides.question !== undefined,
+    gitMissing: false,
     requestFreshWorktree: vi.fn(),
     retry: vi.fn(),
     retrySelection: overrides.retry ?? vi.fn(),
@@ -89,6 +92,20 @@ describe("LocationBindingNotices", () => {
   });
 });
 
+// Without Git nobody knows whether the folder is a repository: no text may say that it is none.
+it.each([
+  ["folder", false, /found no Git repository here/u],
+  ["folder", true, /^Git is not installed, so there is no worktree/u],
+  ["unsupported", false, /cannot work in this folder/u],
+  ["unsupported", true, /^Git is not installed\. .*Install Git/u],
+] as const)("explains the %s question, Git missing: %s", (question, gitMissing, text) => {
+  const locationState = state({ question, gitMissing });
+  expect(translateCodingWorkbench("en", locationBlockerKey(locationState))).toMatch(text);
+  if (question === "unsupported") return;
+  render(<Notices locationState={locationState} />);
+  expect(screen.getByText(text)).toBeVisible();
+});
+
 // #4404: a closed server code with one plain cause replaces the generic sentence and its guess.
 describe("a checkout failure the server named", () => {
   it.each([
@@ -127,6 +144,15 @@ describe("a checkout refused by the server", () => {
     expect(screen.queryByText(/Choose a branch in Git/u)).not.toBeInTheDocument();
   });
 
+  it("leaves a repository of another account to the selector's own explanation", () => {
+    const reason = "unsafe-repository";
+    const { container } = render(<Notices locationState={state({ error: true, reason })} />);
+    expect(container).toBeEmptyDOMElement();
+    expect(locationBlockerKey(state({ error: true, reason }))).toBe(
+      "codingWorkbench.repository.locationUnsafe",
+    );
+  });
+
   it("names the one cause the start blocker reports", () => {
     expect(locationBlockerKey(state({ error: true, denied: true }))).toBe(
       "codingWorkbench.repository.deniedBlocker",
@@ -150,7 +176,7 @@ describe("a worktree that is gone", () => {
 
   it("offers a new worktree and the person's own folder, and starts neither by itself", () => {
     const onSelectLocation = vi.fn();
-    const locationState = state({ worktreeLost: true });
+    const locationState = state({ question: "lost" });
     render(<Notices locationState={locationState} onSelectLocation={onSelectLocation} />);
     const notice = screen.getByTestId("coding-worktree-lost");
     expect(notice).toHaveAttribute("data-tone", "warn");
@@ -173,10 +199,13 @@ describe("a worktree that is gone", () => {
   });
 
   it("does not offer the own folder where the server does not offer it", () => {
-    render(
-      <Notices locationState={state({ worktreeLost: true })} offeredLocations={["worktree"]} />,
-    );
+    const locationState = state({ question: "lost-worktree-only" });
+    render(<Notices locationState={locationState} offeredLocations={["worktree"]} />);
     expect(screen.getByRole("button", { name: "New worktree" })).toBeInTheDocument();
+    expect(screen.getByTestId("coding-worktree-lost")).not.toHaveTextContent("Local");
+    expect(locationBlockerKey(locationState)).toBe(
+      "codingWorkbench.repository.worktreeLostBodyWorktreeOnly",
+    );
     expect(screen.queryByRole("button", { name: "Work in Local" })).not.toBeInTheDocument();
   });
 
@@ -184,7 +213,7 @@ describe("a worktree that is gone", () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     render(
       <I18nProvider>
-        <Notices locationState={state({ worktreeLost: true })} />
+        <Notices locationState={state({ question: "lost" })} />
       </I18nProvider>,
     );
     expect(await screen.findByText("Dieser Worktree ist nicht mehr verfügbar")).toBeInTheDocument();
@@ -192,8 +221,39 @@ describe("a worktree that is gone", () => {
     expect(screen.getByRole("button", { name: "Lokal arbeiten" })).toBeInTheDocument();
   });
 
+  it("does not claim a lost worktree where it only does not know the place", () => {
+    const { container } = render(<Notices locationState={state({ question: "unknown" })} />);
+    expect(screen.getByTestId("coding-worktree-lost")).toHaveAttribute("data-tone", "warn");
+    expect(container).toHaveTextContent("Where should the next run work?");
+    expect(container).not.toHaveTextContent("no longer");
+    expect(screen.getByRole("button", { name: "New worktree" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Work in Local" })).toBeInTheDocument();
+  });
+
+  it("offers an ordinary folder itself and no worktree", () => {
+    const locationState = state({ question: "folder" });
+    render(<Notices locationState={locationState} />);
+    expect(screen.getByTestId("coding-worktree-lost")).toHaveTextContent(
+      "Work directly in this folder?",
+    );
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Work in Local" }));
+    expect(locationState.requestSelection).toHaveBeenCalledOnce();
+  });
+
+  it("asks nothing in a folder where no run can work, and names that as the reason", () => {
+    const locationState = state({ question: "unsupported" });
+    const { container } = render(
+      <Notices locationState={locationState} offeredLocations={["worktree"]} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+    expect(locationBlockerKey(locationState)).toBe(
+      "codingWorkbench.repository.folderModeUnsupported",
+    );
+  });
+
   it("names it as the reason the start waits", () => {
-    expect(locationBlockerKey(state({ worktreeLost: true }))).toBe(
+    expect(locationBlockerKey(state({ question: "lost" }))).toBe(
       "codingWorkbench.repository.worktreeLostBody",
     );
   });

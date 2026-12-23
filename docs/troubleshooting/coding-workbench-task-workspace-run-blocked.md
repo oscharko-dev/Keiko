@@ -836,7 +836,8 @@ F9; runs `run-65084062444586162471229658028402064666` and
   `deadline-exhausted`, which counts the same `maxRuntimeMs` over the repair.
 - `model-call-failure` — the coding sidecar gateway reported the run's most recent model call as
   failed, and no later call of the run was answered. `stream-incomplete` (a timeout, a refused or
-  dropped connection, a stream that broke before the answer completed) settles
+  dropped connection, a stream that broke before the answer completed or carried a damaged data line,
+  which the gateway logs as `errorKind=validation-failed`) settles
   `provider-unavailable`, and so does `provider-failed` when the gateway also found that the provider
   could not serve the call — a retryable provider status (408, 429, 5xx), a rate limit or an open
   breaker that outlasted the gateway's outage window; that call's
