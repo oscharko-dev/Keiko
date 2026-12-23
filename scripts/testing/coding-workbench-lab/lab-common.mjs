@@ -25,7 +25,8 @@ export const CSRF_HEADERS = Object.freeze({
 });
 /**
  * For requests that Playwright sends. It keeps connections open and uses them again, also one that
- * the server is closing just then, and that reads like a defect of the product.
+ * the server is closing just then, and that reads like a defect of the product. A single request
+ * without this header leaves such a connection behind for the others of its browser context.
  */
 export const OWN_CONNECTION = Object.freeze({ connection: "close" });
 export const OWN_CONNECTION_CSRF_HEADERS = Object.freeze({ ...CSRF_HEADERS, ...OWN_CONNECTION });

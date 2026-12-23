@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { stripVTControlCharacters } from "node:util";
 import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startBusyFolder } from "./busy-folder.mjs";
 import {
@@ -299,7 +300,8 @@ export function countOutcomes(outcomes) {
 
 /** The request that broke, from Playwright's call log; without it a lost connection has no place. */
 export function failedRequest({ message }) {
-  const [, method, path] = /→ ([A-Z]+) https?:\/\/[^/\s]+(\/[^\s?]*)/u.exec(message) ?? [];
+  const line = stripVTControlCharacters(message);
+  const [, method, path] = /→ ([A-Z]+) https?:\/\/[^/\s]+(\/[^\s?]*)/u.exec(line) ?? [];
   return method === undefined ? "" : ` (${method} ${path})`;
 }
 

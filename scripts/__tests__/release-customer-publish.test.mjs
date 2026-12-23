@@ -159,8 +159,10 @@ describe("the end of a coding task", () => {
 
   it("names the request that broke, without its query", () => {
     const message =
-      "apiRequestContext.fetch: read ECONNRESET\nCall log:\n  - → POST http://localhost:4100/api/projects?root=private\n";
+      "apiRequestContext.fetch: read ECONNRESET\nCall log:\n\u001b[2m  - → POST http://localhost:4100/api/projects\u001b[22m\n";
     expect(failedRequest({ message })).toBe(" (POST /api/projects)");
+    const withQuery = message.replace("projects", "projects?root=private");
+    expect(failedRequest({ message: withQuery })).toBe(" (POST /api/projects)");
     expect(failedRequest({ message: "locator.click: Timeout" })).toBe("");
   });
 

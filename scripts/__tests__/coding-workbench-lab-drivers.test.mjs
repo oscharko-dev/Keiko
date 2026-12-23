@@ -10,6 +10,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -25,6 +26,7 @@ import * as launcherPairing from "../../packages/keiko-server/dist/coding-app-se
 import * as sessionCookies from "../../packages/keiko-server/dist/coding-app-session/sessionCookie.js";
 import {
   CSRF_HEADERS,
+  OWN_CONNECTION,
   OWN_CONNECTION_CSRF_HEADERS,
   LAB_COMMANDS,
   LAB_REPOSITORY_NAME,
@@ -1307,6 +1309,16 @@ describe("pairing as the local operator", () => {
   });
 });
 
+/** Each call of `page.request` with the lines around it, where its options stand. */
+function requestsOfPlaywright(source) {
+  const lines = source.split("\n");
+  return lines.flatMap((line, index) =>
+    /\brequest\.(get|post|put|patch|delete|fetch)\(/u.test(line)
+      ? [lines.slice(Math.max(0, index - 1), index + 5).join("\n")]
+      : [],
+  );
+}
+
 describe("wb-ui.mjs: a task's scheduled continuations (T33 to T36)", () => {
   it("takes no schedule step unless asked, and defaults the wake wait to ten minutes", () => {
     expect(scheduleOptions({})).toBeUndefined();
@@ -1347,6 +1359,20 @@ describe("wb-ui.mjs: a task's scheduled continuations (T33 to T36)", () => {
 
     await expect(readSchedules(page, "task 1")).resolves.toEqual([{ id: "sch_a" }]);
     expect(requested).toEqual(["/api/coding-workbench/runtime/schedules?taskId=task%201"]);
+  });
+
+  it("sends each request of Playwright's client on a connection of its own", () => {
+    expect(OWN_CONNECTION).toEqual({ connection: "close" });
+    expect(OWN_CONNECTION_CSRF_HEADERS).toEqual({ ...CSRF_HEADERS, connection: "close" });
+    // One request without the header leaves a connection behind that the next one may use.
+    const calls = ["coding-workbench-lab", "release-lab"].flatMap((lab) => {
+      const folder = join(import.meta.dirname, "../testing", lab);
+      return readdirSync(folder)
+        .filter((name) => name.endsWith(".mjs"))
+        .flatMap((name) => requestsOfPlaywright(readFileSync(join(folder, name), "utf8")));
+    });
+    expect(calls.length).toBeGreaterThanOrEqual(7);
+    expect(calls.filter((call) => !call.includes("OWN_CONNECTION"))).toEqual([]);
   });
 
   it("fails loudly when the schedule route refuses", async () => {
