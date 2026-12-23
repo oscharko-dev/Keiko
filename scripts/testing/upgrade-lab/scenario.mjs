@@ -183,9 +183,10 @@ function verifyStart(context, { sandbox, port, fixtures, expected, label, readin
           join(sandbox.logDir, `verify-${label}.log`),
           `${check} ${phase}: ${inspect(detail, { depth: 4 })}\n`,
         );
-        if (phase !== "lost") return;
+        if (phase !== "lost" && phase !== "before-recovery") return;
+        const name = phase === "lost" ? check : `${check}-before-recovery`;
         await page
-          .screenshot({ path: join(sandbox.logDir, `verify-${label}-${check}.png`) })
+          .screenshot({ path: join(sandbox.logDir, `verify-${label}-${name}.png`) })
           .catch((error) =>
             appendFileSync(
               join(sandbox.logDir, `verify-${label}.log`),

@@ -92,6 +92,7 @@ function useOutcome(use, expected) {
 async function modelConnectionFollowUp(observed, context) {
   if (observed === undefined || observed.active) return {};
   context.readiness.beforeRecovery = context.readinessRequests();
+  await context.report("model-connection", "before-recovery", "the model is not active");
   const activated = await attempt(
     () => context.adapter.ui.activateModel(context.page),
     (error) => context.report("model-connection", "recovery", error),
@@ -114,6 +115,7 @@ async function gatewayFollowUp(context) {
   );
   if (shown.value !== true) return undefined;
   context.readiness.beforeRecovery = context.readinessRequests();
+  await context.report("model-connection", "before-recovery", "the gateway setup is shown");
   const repaired = await attempt(
     async () => {
       await adapter.ui.setupGateway(page, { baseUrl: context.mockBaseUrl, token: SEED.token });
@@ -215,7 +217,8 @@ async function askedAgain(checks, context) {
  * version did not have, with the reason. `report(check, phase, detail)` hears every read or use that
  * threw and every lost check (phase `lost`, detail the part), for a person's log; the result keeps
  * only the status. `readinessRequests()` counts the model's readiness checks, `readinessAtStart`
- * its value when the start began; `mockBaseUrl` is the gateway a lost setup is repaired with.
+ * its value when the start began. Phase `before-recovery` comes right before the lab repairs a
+ * lost model connection, so a person still sees the page that showed the loss. `mockBaseUrl` is the gateway a lost setup is repaired with.
  */
 export async function verifyThroughUi(context) {
   const { missing = {}, now = () => Date.now(), report = async () => undefined } = context;

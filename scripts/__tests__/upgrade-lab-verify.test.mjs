@@ -222,11 +222,23 @@ describe("verifyThroughUi", () => {
   it("loses the model connection when the gateway setup shows, sets it up again and reads the rest", async () => {
     // Without the rail the model connection's window does not open.
     const { adapter, calls } = fakeAdapter({ throwing: ["model-connection"] });
+    let probes = 5;
     adapter.ui.gatewaySetupShown = async () => true;
-    adapter.ui.setupGateway = async (_page, gateway) => calls.push(`setup:${gateway.baseUrl}`);
+    // Test & save and the activation each run a readiness check: those are the repair's.
+    adapter.ui.setupGateway = async (_page, gateway) => {
+      calls.push(`setup:${gateway.baseUrl}`);
+      probes += 1;
+    };
+    adapter.ui.activateModel = async () => {
+      calls.push("activate");
+      probes += 1;
+    };
     adapter.ui.waitForWorkspace = async () => calls.push("workspace");
     adapter.ui.closeAllWindows = async () => calls.push("close");
-    const { checks } = await verifyThroughUi(context(adapter, { mockBaseUrl: "http://mock/v1" }));
+    const report = async (check, phase) => calls.push(`report:${check} ${phase}`);
+    const { checks } = await verifyThroughUi(
+      context(adapter, { mockBaseUrl: "http://mock/v1", readinessRequests: () => probes, report }),
+    );
     expect(statusOf(checks)).toEqual({
       "model-connection": "lost:missing",
       "settings-server": "kept",
@@ -236,12 +248,16 @@ describe("verifyThroughUi", () => {
       "knowledge-pod": "kept",
     });
     expect(checks[0].recovery).toBe("set-up-again");
-    expect(calls.slice(0, 5)).toEqual([
+    expect(checks[0].reason).toBeUndefined();
+    expect(calls.slice(0, 8)).toEqual([
       "read:model-connection",
+      "report:model-connection read",
+      "report:model-connection before-recovery",
       "setup:http://mock/v1",
       "workspace",
       "close",
       "activate",
+      "report:model-connection lost",
     ]);
   });
 
@@ -323,13 +339,21 @@ describe("verifyThroughUi", () => {
       calls.push("activate");
       probes += 1;
     };
-    const { checks } = await verifyThroughUi(context(adapter, { readinessRequests: () => probes }));
+    const heard = [];
+    const report = async (check, phase) => {
+      heard.push(`${check} ${phase}`);
+      if (phase === "before-recovery") expect(calls).not.toContain("activate");
+    };
+    const { checks } = await verifyThroughUi(
+      context(adapter, { readinessRequests: () => probes, report }),
+    );
     expect(checks[0]).toMatchObject({
       status: "lost",
       part: "changed",
       recovery: "activated-again",
     });
     expect(checks[0].reason).toBeUndefined();
+    expect(heard).toEqual(["model-connection before-recovery", "model-connection lost"]);
     expect(calls).toContain("activate");
     expect(statusOf(checks).chat).toBe("kept");
   });
@@ -347,7 +371,11 @@ describe("verifyThroughUi", () => {
     const report = async (check, phase) => heard.push(`${check} ${phase}`);
     const { checks } = await verifyThroughUi(context(adapter, { report }));
     expect(checks[0]).toMatchObject({ status: "lost", part: "changed", recovery: "failed" });
-    expect(heard.slice(0, 2)).toEqual(["model-connection recovery", "model-connection lost"]);
+    expect(heard.slice(0, 3)).toEqual([
+      "model-connection before-recovery",
+      "model-connection recovery",
+      "model-connection lost",
+    ]);
   });
 
   it("marks a function the start version did not have as not applicable, without reading it", async () => {

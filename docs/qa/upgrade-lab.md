@@ -160,7 +160,9 @@ the sandboxes themselves. Each sandbox keeps its logs in `logs/`:
 `<out>/sandboxes/<version>-clean/` for the clean start, the second start and every damage case, and
 `<out>/sandboxes/<version>-unclean/` for the unclean stop. Both hold the server log,
 `verify-<start>.log` with every read or use that threw and every lost check,
-`verify-<start>-<check>.png`, the page when a check was lost, `failure.png`, the page when a step
+`verify-<start>-<check>.png`, the page when a check was lost,
+`verify-<start>-model-connection-before-recovery.png`, the page before the lab repaired a lost
+model connection, `failure.png`, the page when a step
 failed, and `failure.log`, every cleanup step after a failure that did not work.
 
 ## Isolation
