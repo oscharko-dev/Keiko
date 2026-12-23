@@ -963,41 +963,46 @@ describe("this repository", () => {
   it("compares on a hosted Mac what a proof may answer, command for command", () => {
     const root = join(import.meta.dirname, "..", "..");
     const read = (path) => parse(readFileSync(join(root, path), "utf8"));
-    const { steps } = read(WORKFLOW_PATH).jobs["portable-secure-read"];
+    const source = read(WORKFLOW_PATH).jobs["portable-secure-read"];
     const comparison = read(".github/workflows/mac-proof-comparison.yml");
     const { checks } = JSON.parse(readFileSync(join(root, REGISTER_PATH), "utf8"));
     const [{ steps: registered, leg }] = checks;
-    const commands = (list) =>
-      list
-        .filter((step) => step.run !== undefined && registered.includes(step.name))
-        // A pull request's merge candidate has no counterpart on `dev`.
-        .filter((step) => step.name !== "Verify pull-request merge candidate consistency")
-        .map((step) => [
-          step.name,
-          step.run.replace("${{ matrix.platform_target }}", leg.platform_target),
-        ]);
-    expect(commands(comparison.jobs["secure-read"].steps)).toEqual(commands(steps));
-    expect(commands(steps)).toHaveLength(registered.length - 1);
-    expect(comparison.jobs["secure-read"]["runs-on"]).toBe(
-      read(WORKFLOW_PATH).jobs["portable-secure-read"].strategy.matrix.include.find(
+    const action = (name) => source.steps.find((step) => step.uses?.startsWith(`${name}@`));
+    const [checkout, setupNode] = ["actions/checkout", "actions/setup-node"].map(action);
+    // A pull request's merge candidate has no counterpart on `dev`.
+    const commands = source.steps
+      .filter((step) => step.run !== undefined && registered.includes(step.name))
+      .filter((step) => step.name !== "Verify pull-request merge candidate consistency")
+      .map(({ name, run }) => ({
+        name,
+        run: run.replace("${{ matrix.platform_target }}", leg.platform_target),
+      }));
+    expect(commands).toHaveLength(registered.length - 1);
+    // The whole job and nothing else: a step, a key or an input that is not named here could let it
+    // pass without having run what the job runs.
+    expect(Object.keys(comparison).sort()).toEqual([
+      "concurrency",
+      "jobs",
+      "name",
+      "on",
+      "permissions",
+    ]);
+    expect(Object.keys(comparison.jobs)).toEqual(["secure-read"]);
+    expect(comparison.jobs["secure-read"]).toEqual({
+      name: "Secure-read on a hosted Mac (comparison)",
+      if: "${{ github.event_name == 'workflow_dispatch' || vars.KEIKO_MAC_PROOF == 'on' }}",
+      "runs-on": source.strategy.matrix.include.find(
         (entry) => entry.platform_target === leg.platform_target,
       ).runner,
-    );
-    // Nothing may let the comparison pass without having run what the job runs.
-    const job = comparison.jobs["secure-read"];
-    expect(job["continue-on-error"]).toBeUndefined();
-    expect(job.if).toBe(
-      "${{ github.event_name == 'workflow_dispatch' || vars.KEIKO_MAC_PROOF == 'on' }}",
-    );
-    for (const step of job.steps) {
-      expect(
-        Object.keys(step).filter((key) => !["name", "uses", "with", "run"].includes(key)),
-      ).toEqual([]);
-    }
-    const actions = (list) =>
-      list.filter((step) => step.uses !== undefined).map(({ uses }) => uses);
-    expect(actions(job.steps)).toEqual(actions(steps).slice(0, 2));
-    expect(comparison.on.push.branches).toEqual(["dev"]);
+      "timeout-minutes": 25,
+      permissions: { contents: "read" },
+      steps: [
+        { uses: checkout.uses, with: { "persist-credentials": false } },
+        { uses: setupNode.uses, with: setupNode.with },
+        ...commands,
+      ],
+    });
+    expect(comparison.on.push).toEqual({ branches: ["dev"] });
     expect(comparison.on.schedule).toHaveLength(1);
   });
 
