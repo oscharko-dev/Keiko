@@ -76,11 +76,21 @@ function httpsUrl(value) {
   }
 }
 
+// A malformed percent-escape names no file: the entry is refused as a list problem, not a crash.
+function decodedName(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The file extension the address names, lower case; undefined when it names none we index. */
 export function extensionOf(address) {
   const url = httpsUrl(address);
   if (url === undefined) return undefined;
-  const name = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+  const name = decodedName(url.pathname.split("/").pop() ?? "");
+  if (name === undefined) return undefined;
   const dot = name.lastIndexOf(".");
   const extension = dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
   return EXTENSIONS.includes(extension) ? extension : undefined;

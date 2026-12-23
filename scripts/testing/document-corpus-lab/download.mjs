@@ -50,6 +50,10 @@ function nextAddress(response, current) {
   if (target.protocol !== "https:") {
     throw new DownloadRefusal("redirect-refused", "redirect to a non-https address");
   }
+  // The list refuses credentials in an address; a redirect may not bring them in either.
+  if (target.username !== "" || target.password !== "") {
+    throw new DownloadRefusal("redirect-refused", "redirect to an address with credentials");
+  }
   return target;
 }
 

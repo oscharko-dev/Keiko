@@ -109,6 +109,9 @@ describe("document corpus lab: corpus list", () => {
     expect(
       problemsWith((list) => (list.documents[0].url = "https://example.test/a.exe")),
     ).toContain("entry 0: url must name a pdf/docx/xlsx/pptx file");
+    expect(
+      problemsWith((list) => (list.documents[0].url = "https://example.test/a%ZZ.pdf")),
+    ).toContain("entry 0: url must name a pdf/docx/xlsx/pptx file");
     expect(problemsWith((list) => (list.documents[0].termsUrl = "ftp://example.test"))).toContain(
       "entry 0: termsUrl must be an https address",
     );

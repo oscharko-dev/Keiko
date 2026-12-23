@@ -124,6 +124,14 @@ describe("document corpus lab: download", () => {
     expect(
       (await downloadEntry(entry(), { cacheDir: cacheDir(), fetchImpl: http.fetchImpl })).status,
     ).toBe("redirect-refused");
+    const credentials = scripted(
+      answer(302, { headers: { location: "https://user:secret@example.test/doc.pdf" } }),
+    );
+    expect(
+      (await downloadEntry(entry(), { cacheDir: cacheDir(), fetchImpl: credentials.fetchImpl }))
+        .status,
+    ).toBe("redirect-refused");
+    expect(credentials.calls).toHaveLength(1);
   });
 
   it("refuses more than the allowed number of redirects and a redirect without a target", async () => {
