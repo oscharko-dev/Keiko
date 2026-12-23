@@ -276,8 +276,9 @@ export class GitWorktreeReadError extends Error {
   public constructor(
     message: string,
     public readonly reason?: GitReadFailureReason,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "GitWorktreeReadError";
   }
 }
@@ -642,8 +643,11 @@ async function runReadResult(
       },
       runDeps,
     );
-  } catch {
-    throw new GitWorktreeReadError(`git ${argv[0] ?? "?"} failed to run`, "spawn-failed");
+  } catch (error) {
+    // The cause tells a cancelled caller from a refused or failed start; the log carries its class.
+    throw new GitWorktreeReadError(`git ${argv[0] ?? "?"} failed to run`, "spawn-failed", {
+      cause: error,
+    });
   }
   if (result.truncated)
     throw new GitWorktreeReadError("git inspection output was truncated", "truncated");
