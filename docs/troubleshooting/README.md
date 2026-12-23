@@ -985,7 +985,7 @@ where Authenticated Users have Modify by default, or a profile directory to whic
 accounts were added — makes every file inside it fail this check.
 
 The phase `resolve`, and the phase `inspect` with the level `error`, mean that the check itself gave no
-answer, and then every such file is refused (the record of activated models is still read). Mostly Windows PowerShell or `whoami.exe` is missing or
+answer, and then every such file is refused (only the activated models and the model chosen last are still read). Mostly Windows PowerShell or `whoami.exe` is missing or
 blocked by application control; the check may also have needed too long. The phase `inspect` with the
 level `warn` concerns single files that Keiko or Windows could not read or judge. In both cases
 `failureKind` names the cause, for example `EPERM` or `work-timeout`; for `account-unknown`, where `whoami.exe`

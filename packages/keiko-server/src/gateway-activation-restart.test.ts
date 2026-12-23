@@ -298,6 +298,8 @@ describe("activated models across a server restart", () => {
         holder.rememberActivations?.(
           {
             restore: () => [],
+            unread: () => false,
+            forget: (): void => undefined,
             sync: (): void => {
               if (failing) throw syncFailure;
             },

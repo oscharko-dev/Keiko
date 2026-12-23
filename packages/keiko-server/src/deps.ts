@@ -867,10 +867,12 @@ export interface RuntimeGatewayConfig {
   readonly settleObservations?: (<T>(change: () => T) => T) | undefined;
   /**
    * Retries a durable activation record that could not be written and says whether it is now in
-   * line. True when nothing is remembered or nothing is outstanding.
+   * line. True when nothing is remembered or nothing is outstanding. `modelId` names the model the
+   * person deactivated, which counts even when a record not read yet still holds it.
    */
   readonly settleActivationRecord?:
-    ((reason: ActivationRemovalReason, correlationId: string) => boolean) | undefined;
+    | ((reason: ActivationRemovalReason, correlationId: string, modelId?: string) => boolean)
+    | undefined;
 }
 
 /** What a recorded observation carries beyond its fields: why chat failed, and the causing check. */
@@ -2097,6 +2099,9 @@ function syncActivation(
     deferActivationSync(state, state.settling, reason, correlationId);
     return;
   }
+  // A record another program held at the start is read again before the change could replace it.
+  if (state.activation?.unread() === true)
+    restoreActivations(state, state.activation, correlationId);
   state.activation?.sync(liveActivations(state), reason, correlationId, removalReasons, additions);
 }
 
@@ -2162,17 +2167,37 @@ function rememberRuntimeActivations(
   correlationId: string,
 ): void {
   state.activation = memory;
+  restoreActivations(state, memory, correlationId);
+}
+
+function observationOfGeneration(
+  state: RuntimeGatewayState,
+  modelId: string,
+): VerifiedModelCapabilityObservation | undefined {
+  const known = state.observations.get(modelId);
+  return known?.generation === state.generation ? known : undefined;
+}
+
+function restoreActivations(
+  state: RuntimeGatewayState,
+  memory: ModelActivationMemory,
+  correlationId: string,
+): void {
   const restored = memory.restore(state.config?.providers ?? [], correlationId);
   const now = Date.now();
   for (const { modelId, activatedAt } of restored) {
     // A stored time in the future would present as unavailable; the restore moment is the bound.
     const stamp = Date.parse(activatedAt) > now ? new Date(now).toISOString() : activatedAt;
+    // On a later read this process may know the model already; what it found itself stands.
+    const proven = observationOfGeneration(state, modelId);
+    if (proven?.fields.conversationReady !== undefined) continue;
     state.observations.set(modelId, {
+      checkedAt: stamp,
+      ...proven,
       modelId,
       generation: state.generation,
-      checkedAt: stamp,
       conversationCheckedAt: stamp,
-      fields: { conversationReady: true },
+      fields: { ...proven?.fields, conversationReady: true },
     });
   }
 }
@@ -2247,9 +2272,38 @@ function setRuntimeGateway(
   state.observations.clear();
   state.generation++;
   for (const observation of kept) state.observations.set(observation.modelId, observation);
+  forgetChangedConnections(state, previous);
   syncActivation(state, "configuration-changed", correlationId);
   logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
+}
+
+/**
+ * A record not read yet may hold a model this process observed nothing about. Only a stated cause
+ * says that the model is not activated; a clear without one is bookkeeping before a new observation.
+ */
+function forgetUnreadActivation(
+  state: RuntimeGatewayState,
+  modelId: string,
+  cause: ActivationRemovalReason | undefined,
+): boolean {
+  if (cause === undefined || state.activation?.unread() !== true) return false;
+  state.activation.forget(modelId, cause);
+  return true;
+}
+
+/** A model that left or changed its connection ends its activation, also in a record not read yet. */
+function forgetChangedConnections(
+  state: RuntimeGatewayState,
+  previous: GatewayConfig | undefined,
+): void {
+  if (state.activation?.unread() !== true) return;
+  const next = new Map(state.config?.providers.map((provider) => [provider.modelId, provider]));
+  for (const provider of previous?.providers ?? []) {
+    const now = next.get(provider.modelId);
+    if (now === undefined || !sameActivationBinding(provider, now))
+      state.activation.forget(provider.modelId, "configuration-changed");
+  }
 }
 
 // Capabilities live beside the providers, so identical providers mean identical connections.
@@ -2304,6 +2358,7 @@ function replaceRuntimeCatalog(
       state.observations.set(id, { ...observation, generation: state.generation });
     } else state.observations.delete(id);
   }
+  forgetChangedConnections(state, previous);
   syncActivation(state, "configuration-changed", correlationId);
   logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
@@ -2398,21 +2453,25 @@ function runtimeObservationFacets(
       state.observations,
       () => state.generation,
       (id) => state.config?.providers.some((provider) => provider.modelId === id) === true,
-      (correlationId) => {
+      (modelId, fields, correlationId) => {
+        if (fields.conversationReady === false) state.activation?.forget(modelId, "invalidated");
         syncActivation(state, "invalidated", correlationId);
       },
     ),
     clearVerifiedCapability(id, generation, evidence): boolean {
       if (generation !== undefined && generation !== state.generation) return false;
       const cleared = state.observations.delete(id);
-      if (cleared) syncActivation(state, evidence?.cause ?? "invalidated", evidence?.correlationId);
+      const forgotten = forgetUnreadActivation(state, id, evidence?.cause);
+      if (cleared || forgotten)
+        syncActivation(state, evidence?.cause ?? "invalidated", evidence?.correlationId);
       return cleared;
     },
     rememberActivations(memory, correlationId): void {
       rememberRuntimeActivations(state, memory, correlationId);
     },
     settleObservations: <T>(change: () => T): T => settleObservationChange(state, change),
-    settleActivationRecord(reason, correlationId): boolean {
+    settleActivationRecord(reason, correlationId, modelId): boolean {
+      if (modelId !== undefined) state.activation?.forget(modelId, reason);
       // From the live activations, never from what the memory last heard: a restored set that no
       // sync has touched yet is still part of it.
       syncActivation(state, reason, correlationId);
@@ -2434,7 +2493,7 @@ function gatewayCapabilityRecorder(
   observations: Map<string, VerifiedModelCapabilityObservation>,
   generation: () => number,
   admitted: (modelId: string) => boolean,
-  changed: (correlationId?: string) => void,
+  changed: (modelId: string, fields: VerifiedModelCapabilityFields, correlationId?: string) => void,
 ): RuntimeGatewayConfig["recordVerifiedCapability"] {
   return (
     modelId,
@@ -2463,7 +2522,7 @@ function gatewayCapabilityRecorder(
         currentGeneration,
       ),
     });
-    changed(evidence?.correlationId);
+    changed(modelId, fields, evidence?.correlationId);
   };
 }
 

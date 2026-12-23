@@ -10,9 +10,10 @@ import {
   MODEL_CHOICE_FILES,
   type ModelChoice,
   type ModelChoiceSurface,
+  type RememberedChoice,
 } from "./model-choice.js";
 import { newCorrelationId } from "./correlation.js";
-import type { UiHandlerDeps } from "./deps.js";
+import { currentConversationReady, type UiHandlerDeps } from "./deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { readJsonObject } from "./files.js";
 import { processServerLogSink } from "./process-log-sink.js";
@@ -85,12 +86,13 @@ function configuredModels(deps: ChoiceDeps, kind?: "chat"): readonly ModelCapabi
  * The Chat's default election asks it first (`defaultChatModelId`); readiness stays its own check.
  */
 export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): string | undefined {
-  const saved =
-    choiceOf(deps, "chat", correlationId)?.read(configuredModelIds(deps, "chat"), correlationId) ??
-    undefined;
+  const read = readChoice(deps, "chat", configuredModelIds(deps, "chat"), correlationId);
+  const saved = read?.modelId ?? undefined;
   // What the file holds now is what the next turn compares against, so a lost or replaced record
   // is written again at the next turn instead of being skipped as unchanged.
   if (deps.uiDbPath !== undefined) {
+    if (read?.unread === true) unreadChatDefaults.set(deps.uiDbPath, undefined);
+    else unreadChatDefaults.delete(deps.uiDbPath);
     if (saved === undefined) savedChatChoices.delete(deps.uiDbPath);
     else savedChatChoices.set(deps.uiDbPath, saved);
   }
@@ -99,6 +101,35 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
 
 // The chat model this process last saved per file: a turn with the same model writes nothing.
 const savedChatChoices = new Map<string, string>();
+// Files whose last read failed because another program held them, with the default the Chat then
+// started with: a turn with that default must not replace the choice nobody could read.
+const unreadChatDefaults = new Map<string, string | undefined>();
+// A person's pick whose write failed, per file: the next turn with that model tries again.
+const unsavedChatPicks = new Map<string, string>();
+
+// The person did not choose the default; the same model as a pick that was not saved yet is chosen.
+function standsInForUnreadChoice(path: string, modelId: string): boolean {
+  return unreadChatDefaults.get(path) === modelId && unsavedChatPicks.get(path) !== modelId;
+}
+
+/** Names the default a new Chat starts with, while the person's stored choice could not be read. */
+export function noteDefaultWithoutChoice(deps: ChoiceDeps, modelId: string): void {
+  if (deps.uiDbPath !== undefined && unreadChatDefaults.has(deps.uiDbPath))
+    unreadChatDefaults.set(deps.uiDbPath, modelId);
+}
+
+function readChoice(
+  deps: ChoiceDeps,
+  surface: ModelChoiceSurface,
+  configured: readonly string[],
+  correlationId: string,
+): RememberedChoice | undefined {
+  return choiceOf(deps, surface, correlationId)?.read(
+    configured,
+    (modelId) => currentConversationReady(deps, modelId),
+    correlationId,
+  );
+}
 
 // A special-purpose (OCR) Chat never replaces the general choice: a configured model of a better
 // conversation-default rank exists, so the person's last general chat model stays remembered.
@@ -113,29 +144,46 @@ function outranked(models: readonly ModelCapability[], modelId: string): boolean
 
 /**
  * Remembers the chat model a person worked with last, so the next new Chat starts with it (#4849).
- * Every turn reports its model; only a change is written.
+ * Every turn reports its model; only a change is written. While the stored choice could not be read,
+ * a turn with the default that stood in for it is no pick and does not replace it.
  */
 export function rememberChatModelChoice(
   deps: ChoiceDeps,
   modelId: string,
   correlationId: string,
+  by: "turn" | "pick" = "turn",
 ): void {
-  if (deps.uiDbPath === undefined || savedChatChoices.get(deps.uiDbPath) === modelId) return;
+  if (deps.uiDbPath === undefined) return;
+  if (by === "turn" && standsInForUnreadChoice(deps.uiDbPath, modelId)) return;
+  if (savedChatChoices.get(deps.uiDbPath) === modelId) {
+    unsavedChatPicks.delete(deps.uiDbPath);
+    return;
+  }
   const models = configuredModels(deps, "chat");
   if (outranked(models, modelId)) return;
+  if (by === "pick") unsavedChatPicks.set(deps.uiDbPath, modelId);
   const outcome = choiceOf(deps, "chat", correlationId)?.write(
     modelId,
     models.map((model) => model.id),
     correlationId,
   );
-  if (outcome === "saved") savedChatChoices.set(deps.uiDbPath, modelId);
+  if (outcome !== "saved") return;
+  savedChatChoices.set(deps.uiDbPath, modelId);
+  unreadChatDefaults.delete(deps.uiDbPath);
+  unsavedChatPicks.delete(deps.uiDbPath);
 }
 
 /** The coding model the person chose last, while it is still configured (#4849). */
 export function handleGetCodingModelChoice(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const correlationId = ctx.correlationId ?? newCorrelationId();
-  const choice = choiceOf(deps, "coding-workbench", correlationId);
-  const modelId = choice?.read(configuredModelIds(deps), correlationId) ?? null;
+  const read = readChoice(deps, "coding-workbench", configuredModelIds(deps), correlationId);
+  // Not known is not "none": the page keeps its default and hands no older browser copy over.
+  if (read?.unread === true)
+    return {
+      status: 503,
+      body: errorBody("UNAVAILABLE", "Keiko cannot read the model choice right now."),
+    };
+  const modelId = read?.modelId ?? null;
   return { status: 200, body: { modelId }, headers: { "Cache-Control": "no-store" } };
 }
 

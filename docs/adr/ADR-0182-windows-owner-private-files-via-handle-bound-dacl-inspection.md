@@ -81,7 +81,8 @@ malformed output) proves nothing: every file of that read is refused with the
 existing closed reason. Refusals map onto the existing `not-owner-private` / `not-regular-file`
 reasons, so contracts and consumer evidence are unchanged; the detailed phase is a body-free
 `security.windows-owner-private.refused` event (`windows-owner-private` failure class). One exception
-(2026-12-23): the record of activated models is read without an answer of the check (ADR-0171 D2).
+(2026-12-23): the files that remember a person's models are read without an
+answer of the check; ADR-0171 names the complete list.
 
 ### D4 — Keiko protects the private files it writes
 

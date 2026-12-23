@@ -46,12 +46,24 @@ restored records and a count discarded per closed reason (`first-start`, `unread
 rest is counted under `capacity`), and a change that failed midway persists what it removed but never what it
 added. The credential is stored as a per-installation scrypt derivation, never a plain hash, and a
 record whose removal cannot be written is withdrawn whole and reported as a failed Deactivate.
-Amended 2026-12-23 (activated models lost on Windows): when the owner check of Windows has no answer
-for this one file (PowerShell refused, too slow or stopped, or the file could not be inspected), its
-content is used, because an activated model must survive a restart. The record holds digests only,
-every entry must still match the installation, the connection and the credential, and in
-the default location whoever can write it can also write `keiko.config.json` beside it. A record the check found not private is
-discarded as before, and every other file that needs the owner check stays refused.
+Amended 2026-12-23 (models forgotten on Windows): Keiko reads three files without an answer of the
+owner check of Windows, and this list is complete: the record of activated models
+(`model-activations.json`) and the model chosen last, one file per surface
+(`coding-model-choice.json`, `chat-model-choice.json`). A PC may refuse, delay or stop PowerShell at every start,
+and a person's models must survive that. The check has no answer when it could not run, and also when
+it ran but could not inspect this file: both say nothing about the file, and leaving the second case
+unused would keep an entry on disk that a later start could bring back after the person deactivated
+the model. The files hold digests only. An activation counts only while the installation, the
+connection and the credential match, a choice only while its model is configured and activated, and in
+the default location whoever can write these files can also write `keiko.config.json` beside them. A
+file the check found not private is refused as before, and so is every other file that needs the check.
+A file that could not be read just now, for example because a virus scanner holds it, is read again
+and left as it is: the record of activated models is read again before the next change of the
+activated set. Only when it is still unreadable then, and that change must reach the disk (an
+activation, a failed check or Deactivate), is it replaced, so that no model comes back that failed or
+was deactivated. A choice that could not be read is replaced by a
+model the person picked, not by a turn with the default that stood in for it. Once the choice was read
+again, or after a restart, the usual rule holds: the model of the last answered turn is remembered.
 
 ## Context
 

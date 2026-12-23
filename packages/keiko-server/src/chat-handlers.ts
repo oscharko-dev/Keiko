@@ -254,7 +254,11 @@ import {
   refusedMemoryStatement,
 } from "./memory-turn-enablement.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
-import { rememberChatModelChoice, savedChatModelChoice } from "./model-choice-handlers.js";
+import {
+  noteDefaultWithoutChoice,
+  rememberChatModelChoice,
+  savedChatModelChoice,
+} from "./model-choice-handlers.js";
 import {
   logChatCreationOpenedEvent,
   logChatCreationRejectionEvent,
@@ -427,10 +431,11 @@ function defaultChatModelId(deps: UiHandlerDeps, correlationId: string | undefin
     chatModels.find((model) => model.id === DEFAULT_CHAT_MODEL && conversationReady(model)) ??
     electConversationDefault(preferActivatedModels(deps, chatModels), readinessObservation);
   const saved = savedChatModelChoice(deps, correlationId ?? UNKNOWN_CORRELATION_ID);
-  return (
+  const modelId =
     (rememberedChatModel(chatModels, saved, elected, conversationReady) ?? elected)?.id ??
-    DEFAULT_CHAT_MODEL
-  );
+    DEFAULT_CHAT_MODEL;
+  noteDefaultWithoutChoice(deps, modelId);
+  return modelId;
 }
 
 /**
@@ -3695,7 +3700,7 @@ async function persistDesktopChat(
         : {}),
     });
     if (explicitChatModelId(body) !== undefined) {
-      rememberChatModelChoice(deps, modelId, ctx.correlationId ?? UNKNOWN_CORRELATION_ID);
+      rememberChatModelChoice(deps, modelId, ctx.correlationId ?? UNKNOWN_CORRELATION_ID, "pick");
     }
     const envelope = await chatEnvelope(deps, project, chat, ctx);
     logChatCreationOpenedEvent(
