@@ -118,12 +118,22 @@ export function addNpmAnswerProject(root) {
   commit(root, files, "Say what a second npm answers");
 }
 
+/** Two npm commands: each says that its shell ran, then starts a launcher that a rule may refuse. */
+export const SCRIPT_PROBES = {
+  "probe A": "echo KEIKO_SHELL_OK& npm --version",
+  "probe B": String.raw`cd /d %TEMP%&echo @echo KEIKO_SCRIPT_OK>keiko-script-probe.cmd&echo KEIKO_SHELL_OK&call .\keiko-script-probe.cmd`,
+};
+
 const NPM_ANSWER = String.raw`import { spawnSync } from "node:child_process";
 const kind = (line) =>
   /keiko-step-npm-/iu.test(line) ? "copy of npm" : /Program Files/iu.test(line) ? "Program Files" :
   /^[A-Z]:\\[^\\]+$/iu.test(line) ? "the root of a drive" : "elsewhere";
 const short = (text) => text.replace(/[A-Za-z]:\\(?:\S.*\\)?/gu, "").replace(/\s+/gu, " ").trim().slice(0, 200);
 const ask = (command) => spawnSync(command, { shell: true, encoding: "utf8", timeout: 60_000 });
+const say = (name, { status, stdout, stderr, error }) => {
+  const errors = short(stderr ?? "");
+  console.log(name + " ended with " + (error?.code ?? status) + ": " + short(stdout ?? "") + (errors && " stderr: " + errors));
+};
 const lines = ask("where npm.cmd").stdout.trim().split(/\r?\n/u).filter((line) => line !== "");
 console.log("npm.cmd found in: " + (lines.map(kind).join(", ") || "no folder"));
 for (const [name, command] of [
@@ -131,8 +141,11 @@ for (const [name, command] of [
   ["a second npm", "npm --version"],
   ["a tool of the project", ".\\keiko-lab-tool.cmd"],
 ]) {
-  const { status, stdout, stderr } = ask(command);
-  console.log(name + " ended with " + status + ": " + short(stdout + " " + stderr));
+  say(name, ask(command));
+}
+for (const [name, line] of Object.entries(${JSON.stringify(SCRIPT_PROBES)})) {
+  const args = [process.env.npm_execpath, "exec", "--offline", "-c", line];
+  say(name, spawnSync(process.execPath, args, { encoding: "utf8", timeout: 60_000 }));
 }
 process.exitCode = 1;
 `;

@@ -102,8 +102,8 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   starts. For published releases the job is green when the known refusal occurs again.
 - `guard-script-rules` is the ordinary PC under AppLocker rules that refuse every script the account
   writes: once with Node.js as its installer leaves it, once shared with the sandbox by an
-  administrator. Another check prints what Windows answers a project script that starts npm again
-  or a launcher of the project, and the job lists each script AppLocker judged. The comparison with a published
+  administrator. The job lists each script AppLocker judged. In every state of the ordinary PC another
+  check prints what Windows answers a project script that starts npm again or a launcher. The comparison with a published
   release tells a new refusal from an old one.
 - `artifact-gateway` works on Windows as a standard account that a firewall rule keeps away from
   every other machine. The only source of packages is a fresh Sonatype Nexus on the same machine that

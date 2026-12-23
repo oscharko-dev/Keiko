@@ -37,6 +37,7 @@ import {
   TESTS_RAN,
   WRAPPERS,
 } from "../testing/release-lab/customer-coding-task.mjs";
+import { locateNpmCli } from "./support/host-npm-cli.mjs";
 import { letGoAfterFirstTouch } from "../testing/release-lab/customer-held-files.mjs";
 
 const RED = { status: "failed", reasonCode: "VERIFICATION_FAILED" };
@@ -289,6 +290,7 @@ describe("customer coding task", () => {
       const [, ...args] = scripts.test.split(" ");
       const { status, stdout } = spawnSync(process.execPath, args, {
         cwd: project,
+        env: { ...process.env, npm_execpath: locateNpmCli() },
         encoding: "utf8",
       });
       expect(status).toBe(1);
@@ -296,6 +298,7 @@ describe("customer coding task", () => {
       expect(stdout).toMatch(/^a second npm ended with 0: \d+\.\d+\.\d+$/mu);
       expect(stdout).not.toContain(tmpdir());
       expect(stdout).toMatch(/^a launcher of Windows ended with /mu);
+      expect(stdout).toMatch(/^probe A ended with 0: KEIKO_SHELL_OK \d+\.\d+\.\d+$/mu);
       const script = readFileSync(join(project, "npm-answer.mjs"), "utf8");
       const [, body] = /const short = (.+);$/mu.exec(script);
       const short = runInNewContext(`(${body})`);

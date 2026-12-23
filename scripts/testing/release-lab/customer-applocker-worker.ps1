@@ -187,7 +187,6 @@ try {
             if ($started) { throw 'not measured: a launcher in the temporary folder could start' }
             if ($installed -notmatch '^\d+\.') { throw 'not measured: the installed npm launcher did not start' }
             Add-Content -LiteralPath (Join-Path $output "${Case}.log") -Value "a launcher in the temporary folder was refused with ${code}: $($words.Replace($launcher, 'the launcher'))" -Encoding utf8
-            $env:KEIKO_CUSTOMER_SCRIPT_RULES = 'enforced'
         }
         if ($config.Answer -eq 'temp-denied') {
             # Programs in the temporary folder may be written and read, but not started. Keiko's supervisor is
@@ -233,8 +232,8 @@ try {
         # Windows PowerShell turns a native program's first stderr line into a terminating error
         # under 'Stop'. The exit code alone decides the case.
         $ErrorActionPreference = 'Continue'
-        if ($config.ScriptRules) {
-            # Facts for the reader; they decide nothing.
+        if ($config.CustomerProfile -eq 'windows-ordinary-pc') {
+            # Facts for the reader, with script rules and without; they decide nothing.
             & $config.Node 'scripts/testing/release-lab/script-rule-facts.mjs' 2>&1 | ForEach-Object { "$_" } |
                 Out-File -LiteralPath (Join-Path $output "${Case}.log") -Encoding utf8 -Append
         }

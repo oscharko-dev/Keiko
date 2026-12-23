@@ -1,4 +1,4 @@
-// What Windows answers a standard account when a rule refuses a script file: the launcher itself, a
+// What Windows answers a standard account that starts a script file, which a rule may refuse: the launcher itself, a
 // copy of npm's launcher, a tool of the project and the installed npx.cmd named through a drive
 // letter, as Keiko's sandbox names folders (npx, so that the log tells it from npm.cmd). It runs
 // outside Keiko and judges nothing; the answers tell how a refusal can be recognised. Prints exit
@@ -9,7 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { withoutPaths } from "./customer-coding-task.mjs";
+import { SCRIPT_PROBES, withoutPaths } from "./customer-coding-task.mjs";
 
 const TOOL = "keiko-lab-tool";
 const LIMIT_MS = 120_000;
@@ -32,11 +32,11 @@ function addProject(folder, scripts) {
 /** Starts `line` as Node.js starts a launcher on Windows. */
 function commandLine(line, options) {
   const args = ["/d", "/s", "/c", `"${line}"`];
-  return spawnSync(process.env.ComSpec, args, {
-    ...{ windowsVerbatimArguments: true, encoding: "buffer", timeout: LIMIT_MS },
-    ...options,
-  });
+  return start(process.env.ComSpec, args, { windowsVerbatimArguments: true, ...options });
 }
+
+const start = (program, args, options) =>
+  spawnSync(program, args, { encoding: "buffer", timeout: LIMIT_MS, ...options });
 
 function measure(home, temp) {
   const installed = dirname(process.execPath);
@@ -50,10 +50,7 @@ function measure(home, temp) {
   const scripts = { test: "npm run unit", unit: "echo KEIKO_UNIT_OK", tool: TOOL };
   const cwd = addProject(join(home, "project"), scripts);
   const copyFirst = { ...process.env, PATH: `${temp}${delimiter}${process.env.PATH}` };
-  const npm = (script, env) =>
-    spawnSync(process.execPath, [npmCli, "run", script], {
-      ...{ cwd, env, encoding: "buffer", timeout: LIMIT_MS },
-    });
+  const npm = (script, env) => start(process.execPath, [npmCli, "run", script], { cwd, env });
   const starts = {
     "a launcher in the temporary folder": () => commandLine(`"${probe}"`),
     "npm run unit, npm.cmd is a copy in the temporary folder": () =>
@@ -62,14 +59,16 @@ function measure(home, temp) {
     "npm run test, its script finds the installed npm.cmd": () => npm("test", process.env),
     "npm run tool, a launcher in node_modules": () => npm("tool", process.env),
   };
-  for (const [name, start] of Object.entries(starts)) say(name, start());
+  for (const [name, run] of Object.entries(starts)) say(name, run());
+  for (const [name, line] of Object.entries(SCRIPT_PROBES))
+    say(name, start(process.execPath, [npmCli, "exec", "--offline", "-c", line], { cwd }));
   throughDriveLetter(installed, (drive) => {
     say("the installed npx.cmd through a drive letter", commandLine(`${drive}\\npx.cmd --version`));
   });
 }
 
 function say(name, result) {
-  process.stdout.write(`script rules, ${name}: ${JSON.stringify(answerOf(result))}\n`);
+  process.stdout.write(`script start, ${name}: ${JSON.stringify(answerOf(result))}\n`);
 }
 
 /** Names `folder` through a free drive letter for one measurement and gives the letter back. */
@@ -77,7 +76,7 @@ function throughDriveLetter(folder, measureIt) {
   const drive = ["R:", "S:", "T:", "V:"].find((letter) => !existsSync(`${letter}\\`));
   const mapped = drive && spawnSync("subst", [drive, folder], { timeout: LIMIT_MS });
   if (mapped?.status !== 0) {
-    process.stdout.write("script rules, no drive letter: not measured\n");
+    process.stdout.write("script start, no drive letter: not measured\n");
     return;
   }
   try {
