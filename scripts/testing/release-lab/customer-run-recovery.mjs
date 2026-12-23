@@ -288,6 +288,12 @@ function recoveryAsked(
   return `recovery-${confirmed ?? "not-offered"}`;
 }
 
+/** Whether an earlier run held the message back, even if a later press went through. An action of
+ * Keiko itself that still works in the folder may do so for a moment. */
+const heldBack = ({ outcome, why } = {}) =>
+  (outcome === "refused" && why !== "action-finishing") ||
+  ["another-run-active", "recovery-required"].includes(why);
+
 /** The person goes on at once: no confirmation is asked for, and no message is held back. */
 function notFree({ asksNothing }, { confirmed, answers }) {
   if (!asksNothing) return undefined;
@@ -295,7 +301,9 @@ function notFree({ asksNothing }, { confirmed, answers }) {
   if (asked.some((said) => ["confirmed", "not-accepted"].includes(said)))
     return "recovery-still-asked";
   const stuck = answers.find(({ outcome }) => outcome !== "ended");
-  return stuck && `${stuck.step}-${stuck.outcome}`;
+  if (stuck) return `${stuck.step}-${stuck.outcome}`;
+  const later = answers.find(({ refusedFirst }) => heldBack(refusedFirst));
+  return later && `${later.step}-first-held-back`;
 }
 
 /** Keiko names a check that failed or did not run at the end; that is no broken run. */
@@ -439,10 +447,16 @@ async function startAnswer(response) {
   const body = (await response.json().catch(() => undefined)) ?? {};
   const { runId } = body.snapshot ?? body;
   if (response.ok() && runId !== undefined) return { outcome: "started", runId };
-  return { outcome: "refused", code: closedCode(body.error?.code ?? String(response.status())) };
+  // `slotHold` names what holds the message back; older versions answer with a code alone.
+  const code = body.slotHold ?? body.error?.code ?? String(response.status());
+  return { outcome: "refused", code: closedCode(code) };
 }
 
-const whyNot = ({ code, lockedBy: locked, reason }) => code ?? locked ?? reason;
+/** Why the first press was not taken. A window that still loads is no reason of its own. */
+const firstTry = ({ outcome, code, lockedBy: locked, reason }) => ({
+  outcome,
+  why: code ?? locked ?? reason,
+});
 
 /** The next message, tried again as a person does, and then watched to its end. */
 async function sendNext(window, workbench) {
@@ -457,7 +471,7 @@ async function sendNext(window, workbench) {
       outcome: "broke",
       reason: shortly(error),
     }));
-    if (tries === 1 && answer.outcome !== "started") refusedFirst = whyNot(answer);
+    if (tries === 1 && answer.outcome !== "started") refusedFirst = firstTry(answer);
     // A message on its way must not be sent twice.
   } while (!["started", "unanswered"].includes(answer.outcome) && Date.now() - from < RETRY_MS);
   const facts = {
@@ -797,6 +811,8 @@ const STEPS = {
   },
   [FIRST_TASK]: async (_bench, window) => {
     await openFromHistory(window, { oldest: true });
+    // The second window's own task never says this, so the right one is open.
+    await window.getByText(TASK).first().waitFor({ timeout: BUTTON_MS });
     return { window };
   },
   [RELEASE]: async (bench, window) => ({ window, released: await bench.release() }),

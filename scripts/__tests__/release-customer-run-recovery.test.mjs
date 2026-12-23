@@ -125,6 +125,16 @@ describe("a run that breaks in the middle", () => {
     expect(recoveryDefect(way, { ...facts, answers: asked })).toBe("recovery-still-asked");
     const stuck = [answers[0], { ...answers[1], outcome: "locked" }, answers[2]];
     expect(recoveryDefect(way, { ...facts, answers: stuck })).toBe("second-window-locked");
+    const later = (refusedFirst) =>
+      recoveryDefect(way, { ...facts, answers: [{ ...answers[0], refusedFirst }] });
+    expect(later({ outcome: "refused", why: "active-run-conflict" })).toBe(
+      "same-window-first-held-back",
+    );
+    expect(later({ outcome: "locked", why: "another-run-active" })).toBe(
+      "same-window-first-held-back",
+    );
+    expect(later({ outcome: "refused", why: "action-finishing" })).toBeUndefined();
+    expect(later({ outcome: "locked", why: "unnamed" })).toBeUndefined();
   });
 
   it("counts a run that one bad answer ended, although the person can go on", () => {
