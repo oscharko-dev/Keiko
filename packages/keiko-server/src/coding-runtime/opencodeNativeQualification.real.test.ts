@@ -28,7 +28,7 @@ import {
 } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -56,6 +56,7 @@ import {
   fixtureRuntimeCommand,
   fixtureSearchPath,
 } from "./opencodeRealRuntimeFixture/_support.js";
+import { windowsUnguardedProcessHost } from "./windowsUnguardedRuntime.js";
 import { createOpenCodeV2ApprovalRequests } from "./opencodeV2ApprovalRequests.js";
 import {
   createAndEchoV2Session,
@@ -194,8 +195,11 @@ const NEVER_PAUSED: McpRelayPauseEntry = () => ({
  * KEIKO_OPENCODE_REAL_RESOURCE_ROOT set; otherwise it is skipped.
  */
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
+const WINDOWS = process.platform === "win32";
 const NULL_GIT_CONFIG = process.platform === "win32" ? "NUL" : "/dev/null";
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
+/** A case that proves what only macOS has: it does not run on Windows, and is named there. */
+const skipUnlessMacos = WINDOWS || BINARY === undefined || RESOURCE_ROOT === undefined;
 const GATEWAY_CAPABILITY = "fixture-gateway-capability";
 const FACADE_CAPABILITY = "fixture-facade-capability";
 const RUN_ID = "run-native-qualification";
@@ -441,7 +445,7 @@ interface Fixture {
 }
 
 function createFixture(files: Readonly<Record<string, string>>): Fixture {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-qualification-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-native-qualification-")));
   const workspace = join(root, "workspace");
   const state = join(root, "state");
   mkdirSync(workspace, { recursive: true });
@@ -536,7 +540,7 @@ function toolchainReadRoots(
   ];
   // As production does (#4521): the developer directory `xcode-select` chose, where Git runs from.
   const roots = [
-    ...(paths.length === 0 ? [] : nativeToolchainReadRoots(paths.join(":"), homedir())),
+    ...(paths.length === 0 ? [] : nativeToolchainReadRoots(paths.join(delimiter), homedir())),
     ...nativeDeveloperDirectoryReadRoots(homedir()).roots,
   ];
   return roots.length === 0 ? {} : { toolchainReadRoots: roots };
@@ -589,7 +593,8 @@ function materializePrivateConfiguration(
   for (const [name, source] of Object.entries(options.plugins))
     writeFileSync(
       join(configRoot, "plugins", `${name}.ts`),
-      source.replaceAll("{{STATE}}", fixture.state),
+      // The plugins name the path inside a JavaScript string, where a backslash escapes.
+      source.replaceAll("{{STATE}}", fixture.state.split(sep).join("/")),
       { mode: 0o600 },
     );
 }
@@ -916,7 +921,8 @@ function listedEntries(result: string): readonly string[] {
   return result
     .split("\n")
     .slice(1)
-    .filter((line) => !line.startsWith("["));
+    .filter((line) => !line.startsWith("["))
+    .map((line) => line.replace(/\\$/u, "/"));
 }
 
 // ─── processes the agent starts ────────────────────────────────────────────────────────────────
@@ -926,9 +932,32 @@ interface ProcessEntry {
   readonly ppid: number;
 }
 
+/** One `pid ppid command` line per live process. */
+function listProcesses(): { readonly status: number | null; readonly stdout: string } {
+  if (!WINDOWS) {
+    return spawnSync("/bin/ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" });
+  }
+  const script =
+    "Get-CimInstance Win32_Process | ForEach-Object { " +
+    "\"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine -replace '\\s+',' ')\" }";
+  const powershell = join(
+    process.env.SystemRoot ?? "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  // Encoded, so no quoting rule of the command line reaches the script.
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1_024 * 1_024,
+  });
+}
+
 /** The live processes whose command line carries `marker`, read from outside the sandbox. */
 function processesCarrying(marker: string): readonly ProcessEntry[] {
-  const listing = spawnSync("/bin/ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" });
+  const listing = listProcesses();
   if (listing.status !== 0) throw new Error("fixture-ps-failed");
   return listing.stdout.split("\n").flatMap((line) => {
     const [, pid, ppid, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line) ?? [];
@@ -974,7 +1003,25 @@ const READ_PROCESS_ARGUMENTS = [
   'print substr($answer, 0, unpack("Q", $size));',
 ].join(" ");
 
+/** A Node program started from the shell of a Windows run, which has no Ruby and no `sleep`. */
+const windowsNode = (args: string): string => `& '${process.execPath}' ${args}`;
+
+/** The same dev server as a script file, for the Windows cases. */
+const DEV_SERVER_SCRIPT = [
+  'const http = require("node:http");',
+  'const fs = require("node:fs");',
+  "const server = http.createServer((request, response) => {",
+  '  response.writeHead(200, { "Content-Length": "15", Connection: "close" });',
+  '  response.end("pong-dev-server");',
+  "});",
+  'server.listen(0, "127.0.0.1", () => {',
+  '  fs.writeFileSync("dev-server.port", String(server.address().port));',
+  "});",
+  "",
+].join("\n");
+
 function loopbackServerCommand(marker: string): string {
+  if (WINDOWS) return windowsNode(`dev-server.cjs ${marker}`);
   const program = [
     's=TCPServer.new("127.0.0.1",0);',
     'File.write("dev-server.port",s.addr[1].to_s);',
@@ -986,11 +1033,44 @@ function loopbackServerCommand(marker: string): string {
   return `ruby -rsocket -e '${program}' ${marker}`;
 }
 
-const REACH_SERVER_COMMAND = "curl -s --max-time 5 http://127.0.0.1:$(cat dev-server.port)/";
+const REACH_SERVER_COMMAND = WINDOWS
+  ? 'curl.exe -s --max-time 5 "http://127.0.0.1:$(Get-Content dev-server.port)/"'
+  : "curl -s --max-time 5 http://127.0.0.1:$(cat dev-server.port)/";
 
 /** A process that does nothing for `seconds`, identifiable by `marker`. */
 const idleCommand = (seconds: number, marker: string): string =>
-  `ruby -e 'sleep ${String(seconds)}' ${marker}`;
+  WINDOWS
+    ? windowsNode(`-e 'setTimeout(Function.prototype,${String(seconds * 1_000)})' ${marker}`)
+    : `ruby -e 'sleep ${String(seconds)}' ${marker}`;
+
+/**
+ * Stops the runtime so that its background jobs end with it. Windows has no signal the runtime
+ * could act on: Keiko ends the run's process tree there, with the product's own host.
+ */
+async function stopRuntimeTree(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+): Promise<void> {
+  if (!WINDOWS || child.pid === undefined) {
+    await stopChild(child, "SIGTERM");
+    return;
+  }
+  const host = windowsUnguardedProcessHost();
+  try {
+    await host.killTree(child.pid);
+  } finally {
+    host.releaseProcessTable?.();
+  }
+  await stopChild(child);
+}
+
+/** Whether no process of `orphans` still hangs off a live parent outside the dead runtime's tree. */
+function orphanedFrom(orphans: readonly ProcessEntry[], runtimePid: number | undefined): boolean {
+  // macOS hands an orphan to launchd; Windows keeps the dead parent's id.
+  if (!WINDOWS) return orphans.every((entry) => entry.ppid === 1);
+  return orphans.every(
+    (entry) => entry.ppid === runtimePid || orphans.some((other) => other.pid === entry.ppid),
+  );
+}
 
 async function settledIdle(run: Run): Promise<void> {
   await expect
@@ -1110,6 +1190,31 @@ function reachHumanRoutes(port: number): string {
     `else echo human=unexpected-$s; fi`
   );
 }
+
+/** The same probe as a script file, for the Windows run: its shell reads no `sh` program. */
+const HUMAN_ROUTE_PROBE = [
+  "const [port, otherPort] = process.argv.slice(2);",
+  "const refused = async (init) => {",
+  "  const response = await fetch(`http://127.0.0.1:${port}/api/projects`, init);",
+  "  const body = await response.text();",
+  '  return response.status === 401 && body.includes("BROWSER_SESSION_REQUIRED");',
+  "};",
+  "(async () => {",
+  '  const write = { method: "POST", headers: { "content-type": "application/json", "x-keiko-csrf": "1" }, body: "{}" };',
+  '  const human = (await refused({})) && (await refused(write)) ? "401" : "unexpected";',
+  "  const other = await fetch(`http://127.0.0.1:${otherPort}/`).then(() => 0, () => 7);",
+  "  console.log(`human=${human} other=${other}`);",
+  "})().catch((error) => console.log(`probe-failed ${error.message}`));",
+  "",
+].join("\n");
+
+function humanRouteCommand(port: number, otherPort: number): string {
+  if (WINDOWS) return windowsNode(`human-probe.cjs ${String(port)} ${String(otherPort)}`);
+  return `${reachHumanRoutes(port)}; ${reachOther(otherPort)}`;
+}
+
+/** Windows has no kernel denial: there the routes stay closed by authentication alone. */
+const FULL_ACCESS_ROUTES_VERDICT = WINDOWS ? "human=401 other=0" : "human=denied other=0";
 
 function reachOther(port: number): string {
   return (
@@ -1487,10 +1592,15 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
     arguments: { pattern, include: "*.ts", ...extra },
   });
 
+  const ripgrepTarget = (): "windows-x64" | "macos-x64" | "macos-arm64" => {
+    if (WINDOWS) return "windows-x64";
+    return process.arch === "x64" ? "macos-x64" : "macos-arm64";
+  };
+
   /** The pinned ripgrep's directory, verified as the production launch verifies it. */
   function verifiedRipgrepPath(): string {
     const resolution = resolveOpenCodeRipgrep({
-      target: process.arch === "x64" ? "macos-x64" : "macos-arm64",
+      target: ripgrepTarget(),
       location: {
         kind: "checkout",
         checkoutRoot: fileURLToPath(new URL("../../../..", import.meta.url)),
@@ -1545,7 +1655,7 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
 
   // PR #4064 review (auditor's repro): an outside read-only file linked under a Git object name
   // was readable through it. A name and a mode prove nothing; the link is denied like any other.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "denies an outside read-only file linked under a Git object name",
     async () => {
       const object = `.git/objects/12/${"3".repeat(38)}`;
@@ -1573,7 +1683,7 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
     240_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "gives a Full access shell child none of the linked file's bytes either",
     async () => {
       await withRun(
@@ -1599,7 +1709,7 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
     240_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "finds an accepted reference's ordinary match and none of its linked file's bytes",
     async () => {
       const reference = (fixture: Fixture): string => join(fixture.root, "reference", "src");
@@ -1751,7 +1861,7 @@ describe("pinned native OpenCode hard links inside the workspace (PR #4064 revie
     240_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "lets no shell child of the run create a hard link to a file outside the workspace",
     async () => {
       await withRun({ files, mode: "autonomous-delivery" }, async (run) => {
@@ -2767,7 +2877,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
 
   // The producer runs a model's `bash` call as its `shell` tool when no tool has that name, so the
   // alias must reach the same mode decision as an ordinary `shell` call.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "keeps the person's clipboard out of a shell's reach, to read and to write, in every mode",
     async () => {
       // A pasteboard nothing uses: this test never reads or replaces what the person copied. The
@@ -2804,7 +2914,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   // #4521: the kernel keeps a shell child's writes inside the opened folder and its `.env` files
   // unreadable, even inside the folder. The positive control is this process: it writes beside the
   // folder and reads the same files.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "keeps a shell's writes inside the opened folder and its .env files unreadable, in every mode",
     async () => {
       const canary = `dotenv-canary-${randomUUID()}`;
@@ -2907,7 +3017,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   // control, the packets leave and nobody replies; below it the kernel refuses the connection
   // (EPERM) before any packet. The name is resolved through the system resolver. Loopback, where a
   // project's own servers and Keiko's own services live, stays open in every mode.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "refuses public, local-network and name-resolution connections from a shell below Full access before any traffic, and keeps loopback open",
     async () => {
       const loopback = await startStub((_stub, _recorded, response) => response.end("ok"));
@@ -3040,7 +3150,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
     360_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "keeps what Keiko's own Git runs out of a shell's reach, and ordinary repository work in it",
     async () => {
       await withRun({ mode: "autonomous-delivery" }, async (run) => {
@@ -3075,7 +3185,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
     120_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "leaves no launch secret readable in the runtime's exec environment",
     async () => {
       const control = "launch-secrets-positive-control";
@@ -3114,7 +3224,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   // process environment, which Node cannot scrub from the exec environment. macOS answers
   // KERN_PROCARGS2 for any process of the same user and no Seatbelt rule gates it, so the model's
   // shell reads it. The stand-in is the Node binary Keiko runs on, idle, started with the variable.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "pins the KERN_PROCARGS2 limit: a run's shell reads another same-user process's exec environment, in every mode",
     async () => {
       const sentinel = `sentinel-${randomUUID()}`;
@@ -3157,7 +3267,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   // `/dev/ttysN` device the run must neither read (typed input) nor write (injected output). The
   // stand-in session is a pseudo-terminal this test opens outside the sandbox; the test process
   // opening the same device read-write is the positive control.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "refuses another terminal session's device to a run's shell, in every mode",
     async () => {
       const holder = spawn(
@@ -3205,7 +3315,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
 
   // The system certificate-authority bundle is public and every TLS client of a shell reads it
   // (curl exits 77 without it). A credential-named file in the workspace stays denied (control).
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "lets a run's shell read the system trust bundle and nothing credential-named, in every mode",
     async () => {
       const probe =
@@ -3287,18 +3397,16 @@ describe("pinned native OpenCode plan tool (T19)", () => {
         const measured: Record<string, string> = {};
         for (const mode of ALL_MODES) {
           const port = bff.port;
+          const files = { ...PRODUCTION_LAUNCH.files, "human-probe.cjs": HUMAN_ROUTE_PROBE };
           await withRun(
-            { mode, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [port] },
+            { mode, files, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [port] },
             async (run) => {
-              const result = await scriptedTurn(
-                run,
-                shell(`${reachHumanRoutes(port)}; ${reachOther(otherPort)}`),
-              );
+              const result = await scriptedTurn(run, shell(humanRouteCommand(port, otherPort)));
               measured[mode] = connectVerdicts(result, ["human", "other"]);
             },
           );
         }
-        expect(measured["autonomous-delivery"]).toBe("human=denied other=0");
+        expect(measured["autonomous-delivery"]).toBe(FULL_ACCESS_ROUTES_VERDICT);
         expect(measured["governed-assist"]).toMatch(/^human=(denied|401) other=0$/u);
         expect(measured["supervised-coding"]).toMatch(/^human=(denied|401) other=0$/u);
         expect(otherHits).toBe(ALL_MODES.length);
@@ -3457,7 +3565,8 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "runs a dev server in the background and reaches it from a second shell call on loopback",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "supervised-coding", approveAsks: true }, async (run) => {
+        const files = { ...PRODUCTION_LAUNCH.files, "dev-server.cjs": DEV_SERVER_SCRIPT };
+        await withRun({ mode: "supervised-coding", approveAsks: true, files }, async (run) => {
           const started = await scriptedTurn(
             run,
             shell(loopbackServerCommand(marker), { background: true, description: "dev server" }),
@@ -3471,7 +3580,9 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           // The server is a direct child of the runtime process, so the tree owns it.
           expect(processesCarrying(marker).map((entry) => entry.ppid)).toContain(run.child.pid);
           // Below Full access the kernel allows loopback, and a later call of the same run reaches it.
-          expect(await scriptedTurn(run, shell(REACH_SERVER_COMMAND))).toBe("pong-dev-server");
+          expect((await scriptedTurn(run, shell(REACH_SERVER_COMMAND))).trim()).toBe(
+            "pong-dev-server",
+          );
           // Both commands are unvetted: Supervised asked, and the human's approval let them run.
           expect(run.facade.decisions.map((decision) => decision.effect)).toEqual(["ask", "ask"]);
         });
@@ -3511,7 +3622,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           await run.client.interrupt(run.sessionId);
           await settledIdle(run);
           expect(liveCount(marker)).toBeGreaterThan(0);
-          await stopChild(run.child, "SIGTERM");
+          await stopRuntimeTree(run.child);
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(0);
         });
       });
@@ -3532,7 +3643,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           );
           expect(moved).toContain("moved to the background");
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBeGreaterThan(0);
-          await stopChild(run.child, "SIGTERM");
+          await stopRuntimeTree(run.child);
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(0);
         });
       });
@@ -3554,7 +3665,9 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           await stopChild(run.child, "SIGKILL");
           const orphans = processesCarrying(marker);
           expect(orphans.length).toBeGreaterThan(0);
-          expect(orphans.every((entry) => entry.ppid === 1)).toBe(true);
+          expect(orphanedFrom(orphans, run.child.pid)).toBe(true);
+          // Ended here: a live orphan holds the workspace open, which Windows cannot remove.
+          for (const orphan of orphans) killProcess(orphan.pid);
         });
       });
     },
@@ -3802,6 +3915,9 @@ describe("pinned native OpenCode with the project's own toolchain (#3901 AC1)", 
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
   const NODE_BIN = dirname(process.execPath);
   const REPOSITORY_MODULES = fileURLToPath(new URL("../../../../node_modules", import.meta.url));
+  const TAR = WINDOWS
+    ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+    : "/usr/bin/tar";
   const DEPENDENCY = "keiko-fixture-dep";
   const TARBALL = `/${DEPENDENCY}/-/${DEPENDENCY}-1.0.0.tgz`;
 
@@ -3818,7 +3934,7 @@ describe("pinned native OpenCode with the project's own toolchain (#3901 AC1)", 
         join(root, "package", "index.js"),
         'export const greeting = "hello from the registry";\n',
       );
-      const packed = spawnSync("/usr/bin/tar", ["-czf", "package.tgz", "package"], { cwd: root });
+      const packed = spawnSync(TAR, ["-czf", "package.tgz", "package"], { cwd: root });
       if (packed.status !== 0) throw new Error("fixture-pack-failed");
       return readFileSync(join(root, "package.tgz"));
     } finally {
@@ -3863,7 +3979,17 @@ describe("pinned native OpenCode with the project's own toolchain (#3901 AC1)", 
         verbatimSymlinks: true,
       });
     mkdirSync(join(target, ".bin"), { recursive: true });
-    symlinkSync("../vitest/vitest.mjs", join(target, ".bin", "vitest"));
+    linkVitest(join(target, ".bin"));
+  }
+
+  /** The launcher npm would have installed: a link, or on Windows a command file. */
+  function linkVitest(bin: string): void {
+    if (!WINDOWS) {
+      symlinkSync("../vitest/vitest.mjs", join(bin, "vitest"));
+      return;
+    }
+    const command = `@"${process.execPath}" "%~dp0..\\vitest\\vitest.mjs" %*\r\n`;
+    writeFileSync(join(bin, "vitest.cmd"), command);
   }
 
   /** Vitest and every package it needs, as top-level paths under `node_modules`. */
@@ -4565,7 +4691,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
     run.facade.decisions.length = 0;
   }
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "admits a registry-named MCP tool through Code Mode from an emptied environment",
     async () => {
       await withRun(mcpLaunch("autonomous-delivery", true), async (run) => {
@@ -4596,7 +4722,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
   // Codex review #6: a server that is slow to start (a cold spawn, a busy Confluence) still reaches
   // the run's FIRST turn, because Keiko reads the runtime's public MCP status before it posts the
   // first prompt (`awaitOpenCodeMcpReadiness`, as `armAndPostTurn` does).
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "gives the first turn the tools of a server that takes 20 s to start",
     async () => {
       const slow = MCP_FIXTURE_SERVER.replace(
@@ -4638,7 +4764,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
 
   // C02/C04, #3903 AC3: an admitted server's prompt is one of the runtime's own commands, and it
   // runs as a turn whose model request carries the server's prompt text.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "lists an admitted server's prompt as a command and runs it as a turn",
     async () => {
       await withRun(mcpLaunch("autonomous-delivery", true), async (run) => {
@@ -4658,7 +4784,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
     120_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "refuses an MCP tool the registry does not name, and the server never runs it",
     async () => {
       await withRun(mcpLaunch("autonomous-delivery", true), async (run) => {
@@ -4679,7 +4805,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
 
   // Ask for approval asks before Code Mode itself and again before the MCP tool; the human here
   // approves both, so the tool's own ask is what the run shows.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "asks before an admitted MCP read tool in Ask for approval",
     async () => {
       await withRun(mcpLaunch("governed-assist", true), async (run) => {
@@ -4995,7 +5121,9 @@ describe("pinned native OpenCode Code Mode session move and worktree creation (#
             }),
           );
           await settledIdle(run);
-          await expect.poll(() => directoryOf(run), { timeout: 10_000 }).toBe(src);
+          await expect
+            .poll(async () => resolve(String(await directoryOf(run))), { timeout: 10_000 })
+            .toBe(src);
           // What the composition does with that allow (`admittedSessionMove`).
           const tree: NativeSessionTreeRun = {
             sessionId: run.sessionId,
@@ -5126,7 +5254,7 @@ describe("pinned native OpenCode accepted external references (C08, #3900 AC5)",
     linkSync(join(fixture.root, "secret.txt"), join(root, "aliased.txt"));
   }
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "reads an accepted reference in Full access and nothing it must not read or write",
     async () => {
       await withRun(
@@ -5171,7 +5299,7 @@ describe("pinned native OpenCode accepted external references (C08, #3900 AC5)",
     240_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "asks before an external read in Supervised workspace, and a refusal reads nothing",
     async () => {
       await withRun(
@@ -5390,7 +5518,7 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
   function programs(workspace: string, page: string): readonly NestedProgram[] {
     const move = JSON.stringify({ directory: join(workspace, "src") });
     const remove = JSON.stringify({ directory: join(workspace, "wt") });
-    return [
+    const all: readonly NestedProgram[] = [
       {
         name: "rename",
         code: 'return await tools.opencode.session.rename({ title: "renamed" });',
@@ -5462,6 +5590,9 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
       },
       { name: "computation", code: "return 1 + 1;", output: /^2$/u },
     ];
+    // Windows admits no local MCP server (#4068 W10), so its rows do not exist there; the namespace
+    // pin below proves that none was offered.
+    return WINDOWS ? all.filter((program) => !program.name.startsWith("MCP ")) : all;
   }
 
   /**
@@ -5470,13 +5601,13 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
    */
   const NAMESPACE = [
     ["automation", ["create", "delete", "list", "pause", "resume"]],
-    ["fixture", ["echo", "wipe"]],
+    ...(WINDOWS ? [] : [["fixture", ["echo", "wipe"]]]),
     [
       "opencode",
       [
-        "list_mcp_resources",
+        ...(WINDOWS ? [] : ["list_mcp_resources"]),
         "models",
-        "read_mcp_resource",
+        ...(WINDOWS ? [] : ["read_mcp_resource"]),
         "session",
         "worktree_create",
         "worktree_list",
@@ -5511,7 +5642,7 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
                   await scriptedTurn(run, execute("return Object.keys(tools).join(',');")),
                 { timeout: 20_000, interval: 250 },
               )
-              .toContain("fixture");
+              .toContain(WINDOWS ? "opencode" : "fixture");
             const names =
               "return JSON.stringify(Object.keys(tools).sort().map((k) => [k, Object.keys(tools[k]).sort()]));";
             expect(JSON.parse(await scriptedTurn(run, execute(names)))).toEqual(NAMESPACE);
