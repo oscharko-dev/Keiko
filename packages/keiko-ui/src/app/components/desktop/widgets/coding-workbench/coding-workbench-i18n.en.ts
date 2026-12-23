@@ -1596,7 +1596,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.taken-over": "Taken over",
   "codingWorkbench.runState.recovery-required": "Recovery required",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
-    "Waiting for free memory. The run starts once enough memory is free, at most about 3 GB, and on macOS once the system is not under memory pressure. Close other apps, or cancel.",
+    "Waiting for free memory. On macOS the run starts once the system is no longer under memory pressure, on Windows once enough memory is free, at most about 3 GB. Close other apps, or cancel.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Waiting for other runs to finish starting.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":

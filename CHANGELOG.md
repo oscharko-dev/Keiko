@@ -71,6 +71,8 @@ described in the [release policy](docs/release/release-policy.md).
   sandbox still applies. #4941
 - macOS: project checks can read the project's Git index and work with an npm installed through
   Homebrew. #4931
+- macOS: a Coding Workbench run no longer waits for free memory while macOS itself reports that
+  memory is not short. #4931
 - macOS: Keiko opens also in managed browsers that refuse local files. #4794 #4959
 - Chat and Coding Workbench: a picture you attach shows its preview above the input. #4931
 - Chat: queued messages keep their order when the computer's clock changes, and before you

@@ -46,7 +46,7 @@ import { keikoDataFolders } from "../keiko-data-folders.js";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
 import { homedir, totalmem } from "node:os";
 import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
-import { darwinMemoryPressured } from "./hostMemoryPressure.js";
+import { darwinMemoryPressure } from "./hostMemoryPressure.js";
 import { delimiter, dirname, isAbsolute, join, win32 } from "node:path";
 import {
   environmentVariableNames,
@@ -485,7 +485,7 @@ function nativeHostMemoryAdmission(
   return new NativeRuntimeStartupMemoryAdmission({
     physicalBytes: totalmem(),
     availableBytes: () => process.availableMemory(),
-    ...(process.platform === "darwin" ? { pressured: () => darwinMemoryPressured() } : {}),
+    ...(process.platform === "darwin" ? { pressure: () => darwinMemoryPressure() } : {}),
     activityLog: input.activityLog ?? processServerLogSink(),
   });
 }

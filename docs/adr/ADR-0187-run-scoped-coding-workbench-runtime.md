@@ -113,9 +113,13 @@ has exited. A run whose exit cannot be proved keeps its recovery state. Concurre
 their own limits and settlement paths.
 
 On macOS and Windows the local host admits starts from one ordered queue. At admission it checks
-that OS-available memory leaves one quarter of physical memory for the system and other work, plus
-one sixteenth of the remaining budget for each in-flight start. A start waits while available
-memory is too low, other starts reserve capacity or the host cannot observe available memory.
+that OS-available memory leaves one quarter of physical memory, at most 2 GiB, for the system and
+other work, plus one sixteenth of the remaining budget, at most 1 GiB, for each in-flight start. A
+start waits while available memory is too low, other starts reserve capacity or the host cannot
+observe available memory. macOS keeps little memory unused even when it is not short, so its own
+pressure level decides there: warn or critical holds every start, and at the normal level a start
+goes ahead below that amount while no other start is in flight. Without a readable level the
+amounts above decide alone.
 The requesting Workbench shows the current reason on Start and Retry until the queue admits or
 cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
 The reservation ends when startup settles, and later samples

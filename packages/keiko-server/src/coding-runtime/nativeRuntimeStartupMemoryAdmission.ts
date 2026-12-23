@@ -6,6 +6,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { CodingRuntimeStartupObservation } from "./codingRuntimeManager.js";
+import type { HostMemoryPressure } from "./hostMemoryPressure.js";
 
 const POLL_INTERVAL_MS = 1_000;
 const WAIT_REASONS = ["memory-pressure", "in-flight-starts", "observation-unavailable"] as const;
@@ -52,8 +53,12 @@ export interface RuntimeStartupMemoryAdmission {
 interface StartupMemoryAdmissionOptions {
   readonly physicalBytes: number;
   readonly availableBytes: () => number;
-  /** The OS's own memory-pressure signal, where it has one: warn or critical holds every start. */
-  readonly pressured?: () => boolean;
+  /**
+   * The OS's own judgement, where it has one: warn or critical holds every start, and normal lets a
+   * single start go ahead. macOS keeps little memory unused even when it is not short, so there the
+   * byte budget alone held a run without end. An unreadable level leaves the decision to the budget.
+   */
+  readonly pressure?: () => HostMemoryPressure | undefined;
   readonly activityLog: ServerLogSink;
 }
 
@@ -157,9 +162,9 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     } catch {
       for (const waiter of this.waiters) recordQueued(waiter, "observation-unavailable");
     }
-    const pressured = this.pressureOnce();
+    const pressure = this.pressureOnce();
     for (const waiter of this.waiters) {
-      const reason = this.waitReason(availableBytes, pressured);
+      const reason = this.waitReason(availableBytes, pressure);
       if (reason === undefined) this.admit(waiter);
       else recordQueued(waiter, reason);
     }
@@ -170,21 +175,27 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     }
   }
 
-  /** Reads the OS pressure at most once per drain, and only when both byte checks would admit. */
-  private pressureOnce(): () => boolean {
-    let reading: boolean | undefined;
-    return (): boolean => (reading ??= this.options.pressured?.() === true);
+  /** Reads the OS pressure at most once per drain, and only when the answer can change the outcome. */
+  private pressureOnce(): () => HostMemoryPressure | "unknown" {
+    let reading: HostMemoryPressure | "unknown" | undefined;
+    return () => (reading ??= this.options.pressure?.() ?? "unknown");
   }
 
-  private waitReason(availableBytes: number, pressured: () => boolean): WaitReason | undefined {
+  private waitReason(
+    availableBytes: number,
+    pressure: () => HostMemoryPressure | "unknown",
+  ): WaitReason | undefined {
     const budget = this.budget;
     if (budget === undefined || !Number.isSafeInteger(availableBytes) || availableBytes <= 0)
       return "observation-unavailable";
     const requiredBytes = budget.headroomBytes + budget.reservationBytes;
-    if (availableBytes < requiredBytes) return "memory-pressure";
+    if (availableBytes < requiredBytes) {
+      if (pressure() !== "normal") return "memory-pressure";
+      return this.starting === 0 ? undefined : "in-flight-starts";
+    }
     if (availableBytes < requiredBytes + this.starting * budget.reservationBytes)
       return "in-flight-starts";
-    return pressured() ? "memory-pressure" : undefined;
+    return pressure() === "pressured" ? "memory-pressure" : undefined;
   }
 
   private admit(waiter: StartupWaiter): void {
