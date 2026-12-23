@@ -12,6 +12,7 @@ npm run ci:local -- --list                      # the plan, without running anyt
 npm run ci:local -- --job "Core" --job "ui"     # these jobs (whole name or a part of it) and their needs
 npm run ci:local -- --base <commit>             # another base than the current dev
 npm run ci:local -- --max-parallel 2            # fewer jobs at once
+npm run ci:local -- --keep-artifacts            # keep what the Linux jobs uploaded, below the run's folder
 ```
 
 You need Docker with at least 16 GB of memory and, for the macOS jobs, an Apple silicon Mac. The command
@@ -251,3 +252,54 @@ What stays open:
 - The guest runs macOS 27, GitHub's runner macOS 26. Each proof states the guest's versions.
 - The `dev` run after the merge reuses the pull request's result for the identical tree (ADR-0178),
   and with it a proof.
+
+## Coverage jobs proven while GitHub runs (built, switched off)
+
+The ten required coverage jobs (six package shards, three script shards and `keiko-ui`) can be measured
+by the project's own Mac, in the Linux containers of `ci:local`, while the pull request's run does
+everything else. A proven job keeps its name, puts the Mac's files where it would have written them,
+checks every digest and uploads them as always. `Coverage and SonarCloud` then merges and judges them as if
+they had been measured there: the floors, the 85 % and SonarCloud stay on GitHub. It is off: the repository
+variable `KEIKO_MAC_COVERAGE` is not `on`, no signing key is registered, and the comparison below is
+still open.
+
+```bash
+node scripts/run-mac-coverage-proof.mjs --head <commit> --key <signing key>
+```
+
+Sign from a clean checkout of the current `dev`. The head must be the tip of a branch of this repository,
+so push it to a branch of its own first; the sooner the Mac starts, the less the pull request waits.
+
+1. The command publishes a signed claim for the tree of head merged onto `dev` and renews it every
+   minute. A claim promises six minutes at most.
+2. The job `Mac coverage proof` looks every 15 seconds. It waits only while such a claim holds, and
+   never longer than 40 minutes. Without a claim it ends at once. A Mac that stops costs six minutes.
+3. The results travel through Git, as packed files under `refs/mac-coverage-files/<day>/`, and are removed
+   after two days. `scripts/lib/mac-proof/pack.mjs` says how 900 MB become about 25 MB.
+4. The signed statement under `refs/mac-coverage/<tree>/<check>` names the tree, the definition of the
+   job, the tests the change selects, the processor, each step's result and the digest of each file.
+   Signatures of the secure-read proof above are not accepted here, nor the other way round.
+5. A coverage job restores the files only when its proof was accepted. When a digest does not fit or the
+   files cannot be fetched, it measures itself.
+
+The conditions of the secure-read proof hold here too: `dev`'s verifier, register and workflow, the same
+tree, 24 hours, no fork, no release, no `hotfix/` or `dependabot/` branch, no change of the verification
+itself. That includes `ci-local` and its image, because they decide what a container run means. A job that
+is red on the Mac is not a verdict: GitHub runs it.
+
+Before the variable is set, one run of the Mac is compared with GitHub's for the same tree, and the red
+control has to go red:
+
+```bash
+node scripts/run-mac-coverage-proof.mjs --head <commit> --base <its base> --no-sign --out <folder>
+node scripts/compare-mac-coverage.mjs summarize <folder>/ci-local/run-<id>/artifacts/ci.yml ours.json.gz
+node scripts/compare-mac-coverage.mjs summarize <folder of GitHub's uploads> github.json.gz
+node scripts/compare-mac-coverage.mjs compare ours.json.gz github.json.gz
+node scripts/run-mac-coverage-proof.mjs --head <commit> --no-sign --red-control
+```
+
+The comparison is equal only when the same tests ran with the same outcome. The control adds one failing
+test to each of the three suites; exit 0 means that exactly these three were reported.
+
+What stays open: the Mac's containers are arm64, GitHub's runners x64. A test that fails only on x64
+is seen on GitHub when a job measures there, which every release pull request does.

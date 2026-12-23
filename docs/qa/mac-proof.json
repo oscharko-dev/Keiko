@@ -75,7 +75,7 @@
           "Verify governed Node.js and npm toolchain",
           "npm ci --ignore-scripts",
           "Setup Linux sandbox isolation",
-          "Provision the USearch HNSW runtime (Epic #2556)",
+          "Provision the USearch HNSW runtime (Epic",
           "Measure package coverage shard"
         ],
         "files": [
@@ -102,7 +102,7 @@
           "Verify governed Node.js and npm toolchain",
           "npm ci --ignore-scripts",
           "Setup Linux sandbox isolation",
-          "Provision the USearch HNSW runtime (Epic #2556)",
+          "Provision the USearch HNSW runtime (Epic",
           "Build internal packages so workspace dist resolves",
           "Measure keiko-ui coverage"
         ],
@@ -145,7 +145,7 @@
           "Verify governed Node.js and npm toolchain",
           "npm ci --ignore-scripts",
           "Setup Linux sandbox isolation",
-          "Provision the USearch HNSW runtime (Epic #2556)",
+          "Provision the USearch HNSW runtime (Epic",
           "Build internal packages so workspace dist resolves",
           "Measure script coverage shard"
         ],

@@ -1,0 +1,867 @@
+// The coverage jobs our Mac proves: what it states is accepted for exactly that tree, job, scope and
+// key, its files come back byte for byte, and whatever else happens GitHub measures itself.
+
+import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, posix as posixPath } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
+
+import { compare, main as compareMain, summarize } from "../compare-mac-coverage.mjs";
+import { parseFlat, stringifyFlat, testOutcomes } from "../lib/mac-proof/blob.mjs";
+import { pack, sha256, unpack } from "../lib/mac-proof/pack.mjs";
+import { main as restoreMain } from "../restore-mac-coverage.mjs";
+import { CONTROL_TESTS, main as runMain } from "../run-mac-coverage-proof.mjs";
+import { pushRefs, signText, storeCommit } from "../sign-mac-proof.mjs";
+import {
+  awaitProofs,
+  CLAIM,
+  COVERAGE_KEPT,
+  COVERAGE_NAMESPACE,
+  coverageChecks,
+  coverageRef,
+  main as verifyMain,
+} from "../verify-mac-coverage.mjs";
+import {
+  definitionDigest,
+  guardedChange,
+  NAMESPACE,
+  REGISTER_PATH,
+  WORKFLOW_PATH,
+} from "../verify-mac-proof.mjs";
+
+const ROOT = join(import.meta.dirname, "..", "..");
+const NOW = Date.parse("2026-12-23T12:00:00Z");
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const SCOPE = { packages: "", ui: "true", complement: "" };
+const FIRST = "linux-coverage-unit-1";
+const SECOND = "linux-coverage-unit-2";
+const BLOB = "coverage-blob-packages-1";
+
+const WORKFLOW = `name: CI
+jobs:
+  coverage:
+    name: Coverage shard (unit \${{ matrix.shard }}/2)
+    steps:
+      - name: Measure
+        run: echo measure
+`;
+
+const REGISTER = {
+  maxAgeHours: 24,
+  signers: [],
+  checks: [],
+  coverage: {
+    processors: ["arm64"],
+    jobs: [
+      {
+        id: "linux-coverage-unit-{shard}",
+        job: "coverage",
+        name: "Coverage shard (unit {shard}/2)",
+        legs: [{ shard: 1 }, { shard: 2 }],
+        steps: ["Measure"],
+        files: [
+          { artifact: "coverage-blob-packages-{shard}", name: "blob.json", to: ".vitest-reports" },
+          {
+            artifact: "ci-test-failures-unit-{shard}",
+            name: "unit.json",
+            to: "RUNNER_TEMP/failures",
+            whenFull: true,
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const source = (path, hits) => ({
+  path,
+  statementMap: { 0: { start: { line: 1, column: 0 }, end: { line: 1, column: null } } },
+  fnMap: {},
+  branchMap: {},
+  s: { 0: hits },
+  f: {},
+  b: { 0: [hits, 0] },
+  meta: { lastBranch: 1 },
+});
+
+const WORKSPACE = "/home/runner/work/Keiko/Keiko";
+
+/** A blob report in the shape Vitest 4 writes, with one test per outcome. */
+function blob(hits = 1, tasks = [["passes", "pass"], ["left out"]]) {
+  const inner = tasks.map(([name, state]) => ({
+    type: "test",
+    name,
+    ...(state === undefined ? {} : { result: { state } }),
+  }));
+  const paths = [`${WORKSPACE}/packages/one/a.ts`, `${WORKSPACE}/scripts/b.mjs`];
+  const report = [
+    "4.1.12",
+    [
+      {
+        filepath: `${WORKSPACE}/packages/one/a.test.ts`,
+        tasks: [{ type: "suite", name: "a", tasks: inner }],
+      },
+    ],
+    [],
+    Object.fromEntries(paths.map((path) => [path, source(path, hits)])),
+    12,
+    [],
+  ];
+  return Buffer.from(stringifyFlat(report));
+}
+
+describe("the packed files", () => {
+  it("bring a blob report back byte for byte, with its descriptions apart", () => {
+    const [one, two] = [blob(1), blob(7)].map((bytes) => ({ bytes, packed: pack(bytes) }));
+    for (const { bytes, packed } of [one, two]) {
+      expect(packed.kind).toBe("report");
+      expect(unpack(packed).equals(bytes)).toBe(true);
+    }
+    // Two shards that reached different lines share every description.
+    expect(one.packed.shared).toEqual(two.packed.shared);
+    expect(Object.keys(one.packed.shared)).toEqual(["one", "root"]);
+    expect(one.packed.bytes.equals(two.packed.bytes)).toBe(false);
+  });
+
+  it.each([
+    ["an LCOV file", "TN:\nSF:a.ts\nend_of_record\n"],
+    ["an empty file", ""],
+    ["other JSON", "[]"],
+    ["a report written in another way", blob().toString().replace("[", "[ ")],
+  ])("bring %s back unchanged", (_, text) => {
+    const packed = pack(Buffer.from(text));
+    expect(packed.kind).toBe("plain");
+    expect(unpack(packed).toString()).toBe(text);
+  });
+
+  it("read what the format holds: shared strings, null, numbers and an own __proto__", () => {
+    const text = '[{"a":"1","b":"1","c":null,"d":2,"__proto__":"2"},"same",["1",true]]';
+    const value = parseFlat(text);
+    expect([value.a, value.b, value.c, value.d]).toEqual(["same", "same", null, 2]);
+    expect(Object.getOwnPropertyDescriptor(value, "__proto__").value).toEqual(["same", true]);
+    expect(stringifyFlat(value)).toBe(text);
+  });
+
+  it("name every test once, equal names counted", () => {
+    const report = parseFlat(blob(1, [["x", "pass"], ["x", "fail"], ["y"]]).toString());
+    expect([...testOutcomes(report, WORKSPACE)]).toEqual([
+      ["packages/one/a.test.ts > a > x", "pass"],
+      ["packages/one/a.test.ts > a > x (2)", "fail"],
+      ["packages/one/a.test.ts > a > y", "skipped"],
+    ]);
+  });
+});
+
+// The programs call git at its POSIX path.
+const posix = describe.skipIf(process.platform === "win32");
+
+let root;
+let work;
+let key;
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+function newKey(name) {
+  const path = join(root, name);
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path]);
+  return { path, public: readFileSync(`${path}.pub`, "utf8").trim() };
+}
+
+function commit(file, content) {
+  mkdirSync(dirname(join(work, file)), { recursive: true });
+  writeFileSync(join(work, file), content);
+  git(work, "add", "-A");
+  git(work, "commit", "-qm", file);
+}
+
+function repository() {
+  root = mkdtempSync(join(tmpdir(), "mac-coverage-"));
+  work = join(root, "work");
+  const origin = join(root, "origin.git");
+  git(tmpdir(), "init", "-q", "--bare", origin);
+  git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true");
+  git(tmpdir(), "init", "-q", "-b", "dev", work);
+  const settings = { "user.name": "t", "user.email": "t@t", "commit.gpgsign": "false" };
+  for (const [name, value] of Object.entries(settings)) git(work, "config", name, value);
+  git(work, "remote", "add", "origin", origin);
+  key = newKey("key");
+  commit(WORKFLOW_PATH, WORKFLOW);
+  commit(REGISTER_PATH, JSON.stringify({ ...REGISTER, signers: [key.public] }));
+  git(work, "push", "-q", "origin", "dev");
+}
+
+function cleanUp() {
+  vi.restoreAllMocks();
+  rmSync(root, { recursive: true, force: true });
+}
+
+/** A pushed pull request, checked out as its run does: merged onto dev. */
+function pullRequest(file = "src/change.txt", content = "change") {
+  const base = git(work, "rev-parse", "dev");
+  git(work, "checkout", "-qB", "feature", "dev");
+  commit(file, content);
+  const head = git(work, "rev-parse", "HEAD");
+  git(work, "push", "-qf", "origin", "feature");
+  git(work, "checkout", "-q", "--detach", base);
+  git(work, "merge", "-q", "--no-ff", "--no-edit", head);
+  return { base, head, tree: git(work, "rev-parse", "HEAD^{tree}") };
+}
+
+const CHECKS = coverageChecks(REGISTER);
+
+function statementFor(pr, change = {}) {
+  return {
+    schema: 1,
+    check: FIRST,
+    tree: pr.tree,
+    definition: definitionDigest(WORKFLOW, CHECKS[0]),
+    scope: SCOPE,
+    container: { arch: "arm64", image: "sha256:x" },
+    result: "success",
+    steps: [{ name: "Measure", outcome: "success" }],
+    files: { commit: "0".repeat(40), list: [] },
+    at: new Date(NOW).toISOString(),
+    ...change,
+  };
+}
+
+function store(value, { signer = key.path, namespace = COVERAGE_NAMESPACE } = {}) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const files = { "proof.json": text, "proof.json.sig": signText(text, signer, namespace) };
+  return storeCommit(work, files, "proof");
+}
+
+function publish(pr, name, value, options) {
+  const stored = store(value, options);
+  pushRefs(work, { [coverageRef(pr.tree, name)]: stored });
+  return stored;
+}
+
+const claimFor = (pr, change = {}) => ({
+  schema: 1,
+  check: CLAIM,
+  tree: pr.tree,
+  done: false,
+  aliveUntil: new Date(NOW + 6 * MINUTE).toISOString(),
+  ...change,
+});
+
+/** Verifies with a clock that only the waiting moves; `onSleep` is what happens meanwhile. */
+async function verify(pr, { scope = SCOPE, onSleep = () => undefined, start = NOW } = {}) {
+  let clock = start;
+  const lines = [];
+  const timers = {
+    now: () => clock,
+    log: (line) => lines.push(line),
+    sleep: async (ms) => {
+      clock += ms;
+      onSleep(clock);
+    },
+  };
+  const proofs = await awaitProofs({ base: pr.base, cwd: work, scope }, timers);
+  return { proofs, waited: clock - start, text: lines.join("\n") };
+}
+
+posix("a proof of a coverage job", () => {
+  beforeEach(repository);
+  afterEach(cleanUp);
+
+  it("answers its job, and leaves the others to GitHub at once when no Mac claims the tree", async () => {
+    const pr = pullRequest();
+    const own = publish(pr, FIRST, statementFor(pr));
+    expect(await verify(pr)).toMatchObject({ proofs: { [FIRST]: own }, waited: 0 });
+    // Never before: another tree has no proof and nobody to wait for.
+    expect(await verify(pullRequest("src/other.txt"))).toMatchObject({ proofs: {}, waited: 0 });
+  });
+
+  it.each([
+    ["another format", { schema: 2 }],
+    ["another job", { check: SECOND }],
+    ["another tree", { tree: "0".repeat(40) }],
+    ["another definition", { definition: "0".repeat(64) }],
+    ["a failed job", { result: "failure" }],
+    ["fewer packages", { scope: { ...SCOPE, packages: "one" } }],
+    ["no scope", { scope: undefined }],
+    ["another processor", { container: { arch: "amd64" } }],
+    ["no container", { container: undefined }],
+    ["a missing step", { steps: [] }],
+    ["a skipped step", { steps: [{ name: "Measure", outcome: "skipped" }] }],
+    ["an unreadable step", { steps: [null] }],
+    ["no time", { at: undefined }],
+    ["an old time", { at: new Date(NOW - 25 * HOUR).toISOString() }],
+    ["a future time", { at: new Date(NOW + 6 * MINUTE).toISOString() }],
+  ])("answers nothing with %s", async (_, change) => {
+    const pr = pullRequest();
+    publish(pr, FIRST, statementFor(pr, change));
+    expect(await verify(pr)).toMatchObject({ proofs: {} });
+    const good = publish(pr, FIRST, statementFor(pr));
+    expect((await verify(pr)).proofs).toEqual({ [FIRST]: good });
+  });
+
+  it("answers nothing under a foreign key, the other proof's namespace, or as plain text", async () => {
+    const pr = pullRequest();
+    publish(pr, FIRST, statementFor(pr), { signer: newKey("foreign").path });
+    expect((await verify(pr)).text).toContain("no registered key signed it");
+    publish(pr, FIRST, statementFor(pr), { namespace: NAMESPACE });
+    expect((await verify(pr)).text).toContain("no registered key signed it");
+    publish(pr, FIRST, "nonsense");
+    expect((await verify(pr)).text).toContain("it cannot be read");
+    publish(pr, FIRST, "null");
+    expect((await verify(pr)).proofs).toEqual({});
+  });
+
+  it.each([...COVERAGE_KEPT, REGISTER_PATH, ".github/actions/x/action.yml"])(
+    "answers no change of %s",
+    async (path) => {
+      const file = path.endsWith("/") ? `${path}x.mjs` : path;
+      const registerText = JSON.stringify({ ...REGISTER, signers: [key.public], x: 1 });
+      const pr = pullRequest(file, path === REGISTER_PATH ? registerText : "x");
+      publish(pr, FIRST, statementFor(pr));
+      const { proofs, text } = await verify(pr);
+      expect(proofs).toEqual({});
+      expect(text).toContain("the change touches");
+    },
+  );
+
+  it("answers no change of the workflow, whatever definition it states", async () => {
+    const changed = WORKFLOW.replace("echo measure", "true");
+    const pr = pullRequest(WORKFLOW_PATH, changed);
+    publish(pr, FIRST, statementFor(pr, { definition: definitionDigest(changed, CHECKS[0]) }));
+    expect((await verify(pr)).proofs).toEqual({});
+  });
+
+  it("waits while the Mac says so, and takes the proofs as they come", async () => {
+    const pr = pullRequest();
+    publish(pr, CLAIM, claimFor(pr));
+    const second = { check: SECOND, definition: definitionDigest(WORKFLOW, CHECKS[1]) };
+    const done = {};
+    const { proofs, waited } = await verify(pr, {
+      onSleep: (clock) => {
+        const at = clock - NOW;
+        if (at === 30_000) done[FIRST] = publish(pr, FIRST, statementFor(pr));
+        if (at === MINUTE) done[SECOND] = publish(pr, SECOND, statementFor(pr, second));
+      },
+    });
+    expect(proofs).toEqual(done);
+    expect(waited).toBe(MINUTE);
+  });
+
+  it("stops waiting when a claim runs out, or says that the Mac has finished", async () => {
+    const pr = pullRequest();
+    publish(pr, CLAIM, claimFor(pr));
+    expect(await verify(pr)).toMatchObject({ proofs: {}, waited: 6 * MINUTE });
+    const finish = (clock) => {
+      if (clock - NOW === 45_000) publish(pr, CLAIM, claimFor(pr, { done: true }));
+    };
+    expect(await verify(pr, { onSleep: finish })).toMatchObject({ proofs: {}, waited: 45_000 });
+  });
+
+  it("never waits longer than forty minutes, however long the Mac goes on", async () => {
+    const pr = pullRequest();
+    publish(pr, CLAIM, claimFor(pr));
+    const onSleep = (clock) => {
+      if ((clock - NOW) % (5 * MINUTE) !== 0) return;
+      publish(pr, CLAIM, claimFor(pr, { aliveUntil: new Date(clock + 6 * MINUTE).toISOString() }));
+    };
+    expect((await verify(pr, { onSleep })).waited).toBe(40 * MINUTE);
+  });
+
+  it.each([
+    ["promises more than ten minutes", { aliveUntil: new Date(NOW + 11 * MINUTE).toISOString() }],
+    ["names another tree", { tree: "0".repeat(40) }],
+    ["is a proof of a job", { check: FIRST }],
+    ["leaves open whether it ended", { done: undefined }],
+    ["names no time", { aliveUntil: undefined }],
+  ])("does not wait for a claim that %s", async (_, change) => {
+    const pr = pullRequest();
+    publish(pr, CLAIM, claimFor(pr, change));
+    expect((await verify(pr)).waited).toBe(0);
+  });
+
+  it("does not wait for a claim of a foreign key", async () => {
+    const pr = pullRequest();
+    publish(pr, CLAIM, claimFor(pr), { signer: newKey("foreign").path });
+    expect((await verify(pr)).waited).toBe(0);
+  });
+
+  it("keeps what it has through a short outage, and gives up after four failed looks", async () => {
+    const pr = pullRequest();
+    publish(pr, CLAIM, claimFor(pr));
+    const url = git(work, "remote", "get-url", "origin");
+    const reach = (value) => git(work, "remote", "set-url", "origin", value);
+    const own = publish(pr, FIRST, statementFor(pr));
+    const outage = (until) => (clock) => {
+      if (clock - NOW === 15_000) reach(join(root, "gone.git"));
+      if (clock - NOW === until) reach(url);
+    };
+    const short = await verify(pr, { onSleep: outage(45_000) });
+    expect(short).toMatchObject({ proofs: { [FIRST]: own }, waited: 6 * MINUTE });
+    const long = await verify(pr, { onSleep: outage(HOUR) });
+    expect(long).toMatchObject({ proofs: { [FIRST]: own }, waited: MINUTE });
+    expect(long.text).toContain("The repository did not answer");
+  });
+
+  it("writes one output for the workflow, an empty one without a base", async () => {
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    const pr = pullRequest();
+    const own = publish(pr, FIRST, statementFor(pr, { at: new Date().toISOString() }));
+    const file = join(root, "output");
+    const environment = { GITHUB_OUTPUT: file, TEST_UI: "true" };
+    expect(await verifyMain(["--base", pr.base], work, environment)).toBe(0);
+    expect(await verifyMain(["--base", "dev"], work, environment)).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(`proofs={"${FIRST}":"${own}"}\nproofs={}\n`);
+  });
+});
+
+posix("restoring the files", () => {
+  beforeEach(repository);
+  afterEach(cleanUp);
+
+  const inventory = Buffer.from("[]\n");
+
+  function proofWith(pr, change = (list) => list, extra = {}) {
+    const report = blob();
+    const packed = pack(report);
+    const shared = Object.entries(packed.shared).map(([name, bytes]) => [`shared-${name}`, bytes]);
+    const files = storeCommit(
+      work,
+      { "file-0": packed.bytes, "file-1": pack(inventory).bytes, ...Object.fromEntries(shared) },
+      "files",
+    );
+    const list = [
+      { artifact: BLOB, name: "blob.json", kind: "report", sha256: sha256(report) },
+      {
+        artifact: "ci-test-failures-unit-1",
+        name: "unit.json",
+        kind: "plain",
+        sha256: sha256(inventory),
+      },
+    ];
+    pushRefs(work, { "refs/mac-coverage-files/20261223/x/y": files });
+    const statement = statementFor(pr, { files: { commit: files, list: change(list) }, ...extra });
+    return publish(pr, FIRST, statement);
+  }
+
+  function restore(proof, check = FIRST) {
+    const temporary = join(root, "runner");
+    mkdirSync(temporary, { recursive: true });
+    const output = join(root, "output");
+    writeFileSync(output, "");
+    const lines = [];
+    vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
+    vi.spyOn(console, "error").mockImplementation((line) => lines.push(line));
+    const environment = { RUNNER_TEMP: temporary, GITHUB_OUTPUT: output };
+    const code = restoreMain(["--check", check, "--proof", proof], work, environment);
+    return { code, output: readFileSync(output, "utf8"), text: lines.join("\n") };
+  }
+
+  const measured = () => join(work, ".vitest-reports", "blob.json");
+
+  it("puts each file where the job would have written it", () => {
+    const proof = proofWith(pullRequest());
+    expect(restore(proof)).toMatchObject({ code: 0, output: "restored=true\n" });
+    expect(readFileSync(measured()).equals(blob())).toBe(true);
+    expect(readFileSync(join(root, "runner", "failures", "unit.json"), "utf8")).toBe("[]\n");
+  });
+
+  it.each([
+    [
+      "a digest that does not fit",
+      (list) => list.with(1, { ...list[1], sha256: "0".repeat(64) }),
+      "another digest",
+    ],
+    [
+      "a file the job does not upload",
+      (list) => list.with(1, { ...list[1], name: "../../x" }),
+      "does not upload",
+    ],
+    ["no file", () => [], "carries no file"],
+    ["more files than it carries", (list) => [...list, list[0]], "file-2"],
+  ])("writes nothing for %s", (_, change, reason) => {
+    const result = restore(proofWith(pullRequest(), change));
+    expect(result).toMatchObject({ code: 1, output: "" });
+    expect(result.text).toContain("this job measures itself");
+    if (reason !== "file-2") expect(result.text).toContain(reason);
+    expect(existsSync(measured())).toBe(false);
+  });
+
+  it("writes nothing for a proof of another job, an unknown job, or a name instead of a commit", () => {
+    const proof = proofWith(pullRequest());
+    expect(restore(proof, SECOND).text).toContain("another job");
+    expect(restore(proof, "linux-coverage-none").text).toContain("names no such job");
+    expect(restore("refs/heads/dev").text).toContain("named by its commit id");
+    expect(existsSync(measured())).toBe(false);
+  });
+});
+
+// Stands in for dev's local CI: it writes the results a run of the two jobs leaves behind.
+const LOCAL_CI = `
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const plan = JSON.parse(readFileSync(process.env.KEIKO_TEST_PLAN, "utf8"));
+const value = (name) => process.argv[process.argv.indexOf(name) + 1];
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const base = value("--base");
+const run = join(value("--work-directory"), "run-1");
+if (plan.crash) process.exit(2);
+mkdirSync(run, { recursive: true });
+const jobs = plan.jobs.map(({ shard, result, files }) => {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(join(run, "artifacts", "ci.yml", path, ".."), { recursive: true });
+    writeFileSync(join(run, "artifacts", "ci.yml", path), Buffer.from(content, "base64"));
+  }
+  return {
+    key: "ci.yml/coverage:" + shard, name: "Coverage shard (unit " + shard + "/2)", result,
+    elapsed: 61000, steps: [{ name: "Measure", outcome: result }],
+  };
+});
+const planted = plan.planted.filter((path) => existsSync(path));
+if (planted.length > 0) {
+  mkdirSync(join(run, "artifacts", "ci.yml", "ci-test-failures-all"), { recursive: true });
+  const all = [...planted.slice(plan.silent), ...plan.others];
+  writeFileSync(join(run, "artifacts/ci.yml/ci-test-failures-all/x.json"), JSON.stringify(all));
+}
+writeFileSync(join(run, "result.json"), JSON.stringify({
+  identity: { base, tree: plan.tree ?? git("merge-tree", "--write-tree", base, "HEAD") },
+  image: "sha256:x", limits: { arch: "arm64" },
+  jobs: [
+    { key: "ci.yml/change-scope", name: "scope", result: "success", outputs: { "test-packages": "", "test-ui": "true" } },
+    { key: "ci.yml/verified-tree", name: "tree", result: "success", outputs: { "coverage-complement": "" } },
+    ...jobs,
+  ],
+}));
+`;
+
+posix("a run on the Mac", () => {
+  beforeEach(repository);
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    cleanUp();
+  });
+
+  const uploads = (shard) => ({
+    [`coverage-blob-packages-${shard}/blob.json`]: blob(shard).toString("base64"),
+    [`ci-test-failures-unit-${shard}/unit.json`]: Buffer.from("[]\n").toString("base64"),
+  });
+  const green = (shard) => ({ shard, result: "success", files: uploads(shard) });
+  const PLAN = { jobs: [green(1), green(2)], planted: CONTROL_TESTS, silent: 0, others: [] };
+
+  async function run(args, plan = {}) {
+    const program = join(root, "ci-local.mjs");
+    writeFileSync(program, LOCAL_CI);
+    writeFileSync(join(root, "plan.json"), JSON.stringify({ ...PLAN, ...plan }));
+    vi.stubEnv("KEIKO_TEST_PLAN", join(root, "plan.json"));
+    git(work, "checkout", "-q", "dev");
+    const lines = [];
+    for (const name of ["log", "warn", "error"]) {
+      vi.spyOn(console, name).mockImplementation((line) => lines.push(line));
+    }
+    const out = mkdtempSync(join(root, "out-"));
+    const code = await runMain([...args, "--out", out], work, { program, beatMs: HOUR });
+    return { code, text: lines.join("\n"), out };
+  }
+
+  const refs = () =>
+    git(work, "ls-remote", "origin", "refs/mac-coverage*")
+      .split("\n")
+      .filter(Boolean)
+      .map((row) => row.split("\t")[1]);
+
+  const signing = (pr) => ["--head", pr.head, "--key", key.path];
+
+  function asPullRequest(pr) {
+    git(work, "checkout", "-q", "--detach", pr.base);
+    git(work, "merge", "-q", "--no-ff", "--no-edit", pr.head);
+  }
+
+  it("publishes proofs the verifier accepts and whose files come back", async () => {
+    const pr = pullRequest();
+    const { code, text } = await run(signing(pr));
+    expect(text).toContain("proofs published");
+    expect(code).toBe(0);
+    asPullRequest(pr);
+    const { proofs, waited } = await verify(pr, { start: Date.now() });
+    expect(Object.keys(proofs)).toEqual([FIRST, SECOND]);
+    expect(waited).toBe(0);
+    const environment = { RUNNER_TEMP: root, GITHUB_OUTPUT: join(root, "output") };
+    expect(restoreMain(["--check", SECOND, "--proof", proofs[SECOND]], work, environment)).toBe(0);
+    expect(readFileSync(join(work, ".vitest-reports", "blob.json")).equals(blob(2))).toBe(true);
+  });
+
+  it("claims the tree while it runs and ends the claim, also when nothing was measured", async () => {
+    const pr = pullRequest();
+    const { code, text } = await run(signing(pr), { crash: true });
+    expect(code).toBe(2);
+    expect(text).toContain("left no result");
+    expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+    git(work, "fetch", "-q", "origin", coverageRef(pr.tree, CLAIM));
+    expect(JSON.parse(git(work, "show", "FETCH_HEAD:proof.json"))).toMatchObject({ done: true });
+    expect(git(work, "worktree", "list").split("\n")).toHaveLength(1);
+  });
+
+  it("proves the green job and leaves the red one to GitHub", async () => {
+    const pr = pullRequest();
+    const red = { shard: 2, result: "failure", files: {} };
+    const { code, text } = await run(signing(pr), { jobs: [green(1), red] });
+    expect(code).toBe(1);
+    expect(text).toContain("GitHub decides: Coverage shard (unit 2/2)");
+    asPullRequest(pr);
+    const { proofs } = await verify(pr, { start: Date.now() });
+    expect(Object.keys(proofs)).toEqual([FIRST]);
+  });
+
+  it("publishes nothing when a green job left no file, or another tree was measured", async () => {
+    const pr = pullRequest();
+    const missing = await run(signing(pr), { jobs: [{ ...green(1), files: {} }, green(2)] });
+    expect(missing.code).toBe(2);
+    expect(missing.text).toContain("no regular file");
+    const other = await run(signing(pr), { tree: "0".repeat(40) });
+    expect(other).toMatchObject({ code: 2 });
+    expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("removes results older than two days and keeps the statements", async () => {
+    const pr = pullRequest();
+    const old = "refs/mac-coverage-files/20200101/tree/check";
+    const kept = coverageRef("0".repeat(40), FIRST);
+    const stored = storeCommit(work, { x: "x" }, "old");
+    pushRefs(work, { [old]: stored, [kept]: stored });
+    expect((await run(signing(pr))).code).toBe(0);
+    expect(refs()).toContain(kept);
+    expect(refs()).not.toContain(old);
+  });
+
+  it("claims and publishes nothing with --no-sign, also for a head no branch carries", async () => {
+    const pr = pullRequest();
+    git(work, "push", "-qf", "origin", "dev:feature");
+    git(work, "push", "-q", "origin", `${pr.head}:refs/heads/later`);
+    const { code, text, out } = await run(["--head", pr.head, "--no-sign", "--base", pr.base]);
+    expect(text).toContain("nothing published");
+    expect(code).toBe(0);
+    expect(refs()).toEqual([]);
+    const statements = JSON.parse(readFileSync(join(out, "statements.json"), "utf8"));
+    expect(statements.map(({ check }) => check).toSorted()).toEqual([FIRST, SECOND]);
+  });
+
+  it("judges the red control by the failures the suites named", async () => {
+    const pr = pullRequest();
+    const args = ["--head", pr.head, "--no-sign", "--red-control"];
+    expect(await run(args)).toMatchObject({ code: 0 });
+    const silent = await run(args, { silent: 1 });
+    expect(silent.code).toBe(1);
+    expect(silent.text).toContain(`not reported: ${CONTROL_TESTS[0]}`);
+    const more = await run(args, { others: ["packages/x.test.ts"] });
+    expect(more.code).toBe(1);
+    expect(more.text).toContain("also red: packages/x.test.ts");
+    expect(refs()).toEqual([]);
+  });
+
+  it.each([
+    [["--no-sign"], "--head"],
+    [["--head", "0".repeat(40)], "--key"],
+    [["--head", "0".repeat(40), "--key", "/tmp/k", "--red-control"], "need --no-sign"],
+    [["--head", "0".repeat(40), "--key", "/tmp/k", "--base", "x"], "need --no-sign"],
+  ])("starts nothing with %j", async (args, reason) => {
+    const { code, text } = await run(args);
+    expect(code).toBe(2);
+    expect(text).toContain(reason);
+    expect(refs()).toEqual([]);
+  });
+
+  it("claims nothing for a change no proof may answer, or a head that is no branch tip", async () => {
+    const guarded = pullRequest("scripts/ci-local.mjs");
+    expect((await run(signing(guarded))).code).toBe(2);
+    const pr = pullRequest();
+    git(work, "push", "-qf", "origin", "dev:feature");
+    expect((await run(signing(pr))).code).toBe(2);
+    expect(refs()).toEqual([]);
+  });
+
+  it("reads no link a job left in place of a file", async () => {
+    const pr = pullRequest();
+    const link = join(root, "link.mjs");
+    const { [`${BLOB}/blob.json`]: _left, ...rest } = uploads(1);
+    writeFileSync(join(root, "secret"), "secret");
+    const program = `${LOCAL_CI}
+import { symlinkSync } from "node:fs";
+mkdirSync(join(run, "artifacts/ci.yml/${BLOB}"), { recursive: true });
+symlinkSync(${JSON.stringify(join(root, "secret"))}, join(run, "artifacts/ci.yml/${BLOB}/blob.json"));
+`;
+    writeFileSync(link, program);
+    writeFileSync(
+      join(root, "plan.json"),
+      JSON.stringify({ ...PLAN, jobs: [{ ...green(1), files: rest }, green(2)] }),
+    );
+    vi.stubEnv("KEIKO_TEST_PLAN", join(root, "plan.json"));
+    git(work, "checkout", "-q", "dev");
+    const error = vi.spyOn(console, "error").mockReturnValue(undefined);
+    const out = join(root, "linked");
+    const args = ["--head", pr.head, "--no-sign", "--out", out];
+    expect(await runMain(args, work, { program: link, beatMs: HOUR })).toBe(2);
+    expect(error.mock.calls.join("\n")).toContain("no regular file");
+  });
+});
+
+posix("the comparison with GitHub", () => {
+  let folder;
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "mac-compare-"));
+    root = folder;
+  });
+  afterEach(cleanUp);
+
+  function uploaded(name, bytes) {
+    mkdirSync(join(folder, name, BLOB), { recursive: true });
+    writeFileSync(join(folder, name, BLOB, "blob.json"), bytes);
+    return summarize(join(folder, name));
+  }
+
+  it("finds the same tests equal and lists every one that differs", () => {
+    const github = uploaded("github", blob());
+    expect(compare(uploaded("same", blob(3)), github).equal).toBe(true);
+    const other = compare(uploaded("other", blob(0, [["passes", "fail"], ["left out"]])), github);
+    expect(other.equal).toBe(false);
+    const text = other.lines.join("\n");
+    expect(text).toContain("a > passes: ours fail, GitHub pass");
+    expect(text).toContain("packages/one/a.ts: ours 0/1");
+    expect(compare({ tests: {}, coverage: {} }, github).equal).toBe(false);
+    expect(compare({ tests: {}, coverage: {} }, { tests: {}, coverage: {} }).equal).toBe(false);
+  });
+
+  it("works from the command line and refuses anything else", () => {
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    vi.spyOn(console, "error").mockReturnValue(undefined);
+    uploaded("github", blob());
+    const summary = join(folder, "summary.json.gz");
+    expect(compareMain(["summarize", join(folder, "github"), summary])).toBe(0);
+    expect(compareMain(["compare", summary, summary])).toBe(0);
+    expect(compareMain(["toString", summary, summary])).toBe(2);
+    expect(compareMain(["compare", summary])).toBe(2);
+  });
+});
+
+describe("the registered coverage jobs", () => {
+  const register = JSON.parse(readFileSync(join(ROOT, REGISTER_PATH), "utf8"));
+  const workflow = parse(readFileSync(join(ROOT, WORKFLOW_PATH), "utf8"));
+  const checks = coverageChecks(register);
+  const jobOf = ({ job }) => workflow.jobs[job];
+  const labelOf = (step) => step.name ?? step.run ?? step.uses;
+
+  it("are the legs of the three measuring jobs, each once", () => {
+    const names = checks.map(({ name }) => name);
+    const legs = Object.entries(workflow.jobs)
+      .filter(([id]) => ["coverage-packages", "coverage-ui", "coverage-scripts"].includes(id))
+      .flatMap(([, job]) =>
+        (job.strategy?.matrix.shard ?? [""]).map((shard) =>
+          job.name.replace("${{ matrix.shard }}", String(shard)),
+        ),
+      );
+    expect(names).toEqual(legs);
+    expect(new Set(checks.map(({ id }) => id)).size).toBe(10);
+  });
+
+  it("skip every measuring step after a restore, and nothing else", () => {
+    for (const id of ["coverage-packages", "coverage-ui", "coverage-scripts"]) {
+      const { steps } = workflow.jobs[id];
+      const restoreAt = steps.findIndex((step) => step.id === "mac-proof");
+      const uploads = steps.filter((step) => step.uses?.startsWith("actions/upload-artifact@"));
+      const measuring = steps
+        .slice(restoreAt + 2)
+        .filter((step) => !uploads.includes(step))
+        .map((step) => [labelOf(step), step.if]);
+      for (const [name, condition] of measuring) {
+        expect(condition, name).toMatch(/^\$\{\{ steps\.mac-proof\.outputs\.restored != 'true'/u);
+      }
+      for (const step of uploads) expect(step.if ?? "", step.name).not.toContain("mac-proof");
+      expect(steps[restoreAt]["continue-on-error"]).toBe(true);
+    }
+  });
+
+  it("require every step that decides the measurement, under its present name", () => {
+    for (const check of checks) {
+      const names = jobOf(check).steps.map(labelOf);
+      expect(names, check.id).toEqual(expect.arrayContaining(check.steps));
+      expect(check.steps.some((name) => name.startsWith("Measure "))).toBe(true);
+    }
+  });
+
+  it("restore exactly the files the job uploads, to where it uploads them from", () => {
+    const fill = (text, leg) =>
+      text
+        .replaceAll("${{ matrix.shard }}", String(leg.shard))
+        .replaceAll("${{ runner.temp }}", "RUNNER_TEMP");
+    for (const check of checks) {
+      const uploads = jobOf(check).steps.filter((step) =>
+        step.uses?.startsWith("actions/upload-artifact@"),
+      );
+      const names = uploads.map((step) => fill(step.with.name, check.leg));
+      expect([...new Set(check.files.map(({ artifact }) => artifact))].toSorted()).toEqual(
+        names.toSorted(),
+      );
+      for (const { artifact, name, to } of check.files) {
+        const upload = uploads.find((step) => fill(step.with.name, check.leg) === artifact);
+        const paths = fill(upload.with.path, check.leg).trim().split("\n");
+        const covering = paths.some(
+          (path) => `${to}/${name}` === path || `${to}/`.startsWith(`${path.replace(/\/$/u, "")}/`),
+        );
+        expect(covering, `${artifact}/${name}: ${paths.join(", ")}`).toBe(true);
+      }
+    }
+  });
+
+  it("get their answer only for a pull request into dev, and only once it is switched on", () => {
+    const job = workflow.jobs["mac-coverage"];
+    for (const part of [
+      "github.event_name == 'pull_request'",
+      "head.repo.full_name == github.repository",
+      "github.base_ref == 'dev'",
+      "vars.KEIKO_MAC_COVERAGE == 'on'",
+      "hotfix-lane != 'true'",
+      "'release/'",
+      "'hotfix/'",
+      "'dependabot/'",
+    ]) {
+      expect(job.if).toContain(part);
+    }
+    expect(job.permissions).toEqual({ contents: "read" });
+    // The verifier is dev's: what the change brings along never judges its own proof.
+    const run = job.steps.at(-1).run;
+    expect(run).toContain('git show "FETCH_HEAD:scripts/$file"');
+    expect(run).not.toMatch(/node scripts\//u);
+    expect(job["timeout-minutes"]).toBeGreaterThan(40);
+  });
+
+  it("are answered by nobody while their calibration is pending", () => {
+    const { history, processors } = register.coverage;
+    const pending = typeof history.at(-1).calibration?.tree !== "string";
+    expect(processors).toEqual(["arm64"]);
+    expect(pending ? register.signers : []).toEqual([]);
+  });
+
+  it("leave no change of a module that makes or judges a proof to a proof", () => {
+    const seen = new Set();
+    const walk = (path) => {
+      if (seen.has(path)) return;
+      seen.add(path);
+      const text = readFileSync(join(ROOT, path), "utf8");
+      const imports = /(?:\bfrom|\bimport|new URL\()\s*\(?\s*["']((?:\.|lib\/)[^"']+\.mjs)["']/gu;
+      for (const [, name] of text.matchAll(imports)) {
+        walk(posixPath.join(posixPath.dirname(path), name));
+      }
+    };
+    for (const path of COVERAGE_KEPT) expect(existsSync(join(ROOT, path)), path).toBe(true);
+    for (const name of ["run-mac-coverage-proof", "restore-mac-coverage", "ci-local"]) {
+      walk(`scripts/${name}.mjs`);
+    }
+    expect(seen).toContain("scripts/lib/mac-proof/pack-worker.mjs");
+    expect([...seen].filter((path) => guardedChange([path], COVERAGE_KEPT) === undefined)).toEqual(
+      [],
+    );
+  });
+});

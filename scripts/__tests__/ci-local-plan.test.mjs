@@ -218,7 +218,7 @@ describe("the plan for ci.yml", () => {
     const planned = new Set(legs.map(({ key }) => key.split("/")[1]));
     const absent = Object.keys(workflow("ci.yml").definition.jobs).filter((id) => !planned.has(id));
     // Their own `if` excludes these on a pull request that is measured in full.
-    expect(absent).toEqual(["mac-proof", "hotfix-lane", "sbom-provenance"]);
+    expect(absent).toEqual(["mac-coverage", "mac-proof", "hotfix-lane", "sbom-provenance"]);
   });
 
   it("lifts Docker's restrictions only for the jobs that prepare the sandbox", () => {
@@ -227,7 +227,8 @@ describe("the plan for ci.yml", () => {
     const preparing = Object.keys(jobs).filter((id) =>
       jobs[id].steps?.some(({ uses }) => uses?.endsWith("/setup-sandbox-isolation")),
     );
-    expect(sandboxed).toEqual(preparing.filter((id) => legs.some((leg) => leg.id === id)));
+    const planned = preparing.filter((id) => legs.some((leg) => leg.id === id));
+    expect(sandboxed.toSorted()).toEqual(planned.toSorted());
     expect(sandboxed).toContain("core-quality");
     expect(named("Secret scan").sandbox).toBe(false);
   });

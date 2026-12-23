@@ -444,11 +444,11 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
       "npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/6 --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs",
     );
     expect(coverage.if).toBe(
-      "${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}",
+      "${{ steps.mac-proof.outputs.restored != 'true' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') }}",
     );
     expect(plain.run).toBe("npm test -- --shard=${{ matrix.shard }}/6");
     expect(plain.if).toBe(
-      "${{ github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor' }}",
+      "${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor' }}",
     );
     for (const step of [coverage, plain]) expect(step["continue-on-error"]).toBeUndefined();
     expect(

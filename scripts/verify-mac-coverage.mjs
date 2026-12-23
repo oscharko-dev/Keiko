@@ -33,7 +33,7 @@ export const coverageRef = (tree, name) => `refs/mac-coverage/${tree}/${name}`;
 // What decides a coverage proof beside the files every proof depends on: the local runner, its image,
 // and the way the results travel (a test walks the imports and holds the list complete).
 export const COVERAGE_KEPT = [
-  "docker/gates/ci-runner.dockerfile",
+  "docker/gates/ci-runner.Dockerfile",
   "scripts/ci-local.mjs",
   "scripts/lib/ci-local/",
   "scripts/restore-mac-coverage.mjs",
