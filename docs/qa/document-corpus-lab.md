@@ -66,8 +66,10 @@ uses only public exports. The differences, stated again in every result's `setup
   store opens without the server's log sink, which only records recovery. The section paths
   property test opens its store the same way.
 - **No vector index options and no abandoned-job recovery on open**: the vector index serves only
-  retrieval, which the lab does not run; recovery only turns a job left `running` into a resumable
-  one, and the lab's cancelled job ends `cancelled`.
+  retrieval, which the lab does not run; on open the server keeps a valid resumable `running` job
+  and ends every other one left `running` as `failed` with `INDEXING_INTERRUPTED` (or `cancelled`),
+  marking the capsule `error`. The lab's jobs end on their own, so no healthy outcome changes; a job
+  the lab reports as `job-left-running` is one the server would end that way after a restart.
 - The operator variables the server reads (`KEIKO_LK_LARGE_DOC_THRESHOLD_BYTES`, discovery limits,
   contextual retrieval) never reach the job; the defaults apply.
 - **No audit sink** (the server passes `createSqliteAuditSink`), and the **log sink** only feeds the
@@ -152,7 +154,8 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    scope errors out of that count, so an expected cause the discovery walk can also report leaves
    the status open). A job whose documents are expected to index but which ends `failed` is
    a finding, and so is a job cause outside the closed sets or `INDEXING_INTERRUPTED`. Undecided
-   entries that could tip the rule leave the status open.
+   entries that could tip the rule leave the status open, but a job that never reached its end is
+   always a finding (`job-without-end`).
 4. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
    the documents have settled, then resumed with `resume: true` on a reopened store. In the shared
    flush lane documents settle in groups, so the cancel lands on the first event at or past half. The product
@@ -190,16 +193,18 @@ code 2 and its result does not count.
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                                                 |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | Every decided document as expected, every invariant held. Undecided entries are listed apart.                                                                                           |
-| 1    | At least one finding (`compare`: the two runs differ; `download`: a document is not verified in the cache).                                                                             |
-| 2    | The lab itself failed: invalid list, product not built, empty cache, a job that could not set itself up, cancel not in the middle, negative control not red. The result does not count. |
+| Code | Meaning                                                                                                                                                                                   |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Every decided document as expected, every invariant held. Undecided entries are listed apart.                                                                                             |
+| 1    | At least one finding (`compare`: the two runs differ; `download`: a document is not verified in the cache).                                                                               |
+| 2    | The lab itself failed: invalid list, product not built, empty cache, a job in which the lab itself failed, cancel not in the middle, negative control not red. The result does not count. |
 
-A job "could not set itself up" only when its process exits with code 3 **and** has written its own
-setup record (product modules, store, capsule or extraction capabilities failed before the first `runIndexingJob`, or building a run's options failed, which the resumed run repeats unchanged). A bare exit code 3, which a native `abort()` also gives on Windows, is a
-`crash`. A job that cannot read its spec or write its result (a full disk, a locked file) exits
-with code 74 and is a lab failure too, though it could write no record. When a run fails this way, `result.json` still lists the single-document rows and the
+The lab "failed inside a job" only when the job's process exits with code 3 **and** has written its
+own record (product modules, store, capsule or extraction capabilities failed before the first
+`runIndexingJob`, building a run's options failed, which the resumed run repeats unchanged, or the
+lab's own tracking of the events failed), or exits with code 74 because it could not read its spec
+or write its result (a full disk, a locked file). A bare exit code 3, which a native `abort()` also
+gives on Windows, is a `crash`. When a run fails this way, `result.json` still lists the single-document rows and the
 all-documents job gathered before the failure, marked as not counted.
 
 Any other error inside `run` or `download` (a full disk, a file held by another program, a list
