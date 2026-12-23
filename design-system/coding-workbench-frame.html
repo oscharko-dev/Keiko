@@ -1716,6 +1716,34 @@
               </div>
             </article>
           </div>
+          <p
+            class="wf-spec-meta"
+            data-de="Kleines Fenster: Eine Meldung, die auf dich wartet, ist ganz zu sehen."
+          >
+            Small window: a message that waits on you is shown whole.
+          </p>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning" id="wf-approval-notice-small">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Dieser Worktree ist nicht mehr verfügbar">
+                This worktree is no longer available
+              </span>
+            </h3>
+            <p
+              data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner."
+            >
+              This Coding Workbench no longer has the worktree it worked in. Choose where the next
+              run works. Local is your own folder.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
+                New worktree
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+                Work in Local
+              </button>
+            </div>
+          </div>
         </div>
         <div class="wf-rules">
           <div class="card">
@@ -1737,6 +1765,11 @@
                 or low window it may take all but a strip of the conversation, and the composer
                 below the card gives way first. Only a very low window with a title of several
                 lines, or with a message above the card, needs a scroll to the answers.
+              </li>
+              <li>
+                A message that asks where to go on ("This worktree is no longer available") holds
+                the run back like a decision. It is short, so the dock shows it whole with its
+                answers from the first moment, also in a small window; the composer below gives way.
               </li>
               <li>
                 When the options of a question are the answers, they start right under the title and
@@ -1962,6 +1995,28 @@ Please also check empty values.</textarea>
               </button>
             </div>
           </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Wo soll der nächste Lauf arbeiten?"
+                >Where should the next run work?</span
+              >
+            </h3>
+            <p
+              data-de="Keiko weiß nicht, wo diese Coding Workbench in diesem Repository gearbeitet hat. Lokal ist dein eigener Ordner."
+            >
+              Keiko does not know where this Coding Workbench worked in this repository. Local is
+              your own folder.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
+                New worktree
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+                Work in Local
+              </button>
+            </div>
+          </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="alert" aria-hidden="true"></span>
@@ -2019,10 +2074,14 @@ Please also check empty values.</textarea>
               <td>Info for an enforced boundary; amber when the person can act</td>
             </tr>
             <tr>
-              <td>The worktree this window worked in is gone or damaged</td>
               <td>
-                Compact warning in the dock with both choices; Start stays off until the person
-                chooses. Keiko never moves on to the person's own folder by itself.
+                The worktree this window worked in is gone or damaged, or nothing says where the
+                window worked in this repository
+              </td>
+              <td>
+                Compact warning in the dock with both choices, in its own words for each case; Start
+                stays off until the person chooses. Keiko never moves on to the person's own folder
+                by itself.
               </td>
               <td>Amber: blocked until you act</td>
             </tr>
