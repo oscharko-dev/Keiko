@@ -102,6 +102,39 @@ export function addNestedNpmProject(root) {
   commit(root, ["package.json"], "Let the test script start npm again");
 }
 
+/**
+ * A project whose test script says what Windows answers when a script starts npm again or a
+ * launcher of the project. It always fails, because Keiko shows the output of a failed check only. It names folders by their kind.
+ */
+export function addNpmAnswerProject(root) {
+  addFinishedProject(root);
+  writeFileSync(join(root, "npm-answer.mjs"), NPM_ANSWER);
+  const file = join(root, "package.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.scripts = { test: "node npm-answer.mjs" };
+  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(join(root, "keiko-lab-tool.cmd"), "@echo KEIKO_TOOL_OK\r\n");
+  const files = ["package.json", "npm-answer.mjs", "keiko-lab-tool.cmd"];
+  commit(root, files, "Say what a second npm answers");
+}
+
+const NPM_ANSWER = String.raw`import { spawnSync } from "node:child_process";
+const kind = (line) =>
+  /keiko-step-npm-/iu.test(line) ? "copy of npm" : /Program Files/iu.test(line) ? "Program Files" : "elsewhere";
+const short = (text) => text.replace(/[A-Za-z]:\\\S.*\\/gu, "").replace(/\s+/gu, " ").trim().slice(0, 200);
+const ask = (command) => spawnSync(command, { shell: true, encoding: "utf8" });
+const places = ask("where npm.cmd").stdout.trim().split(/\r?\n/u).map(kind);
+console.log("npm.cmd found in: " + places.join(", "));
+for (const [name, command] of [
+  ["a second npm", "npm --version"],
+  ["a tool of the project", ".\\keiko-lab-tool.cmd"],
+]) {
+  const { status, stdout, stderr } = ask(command);
+  console.log(name + " ended with " + status + ": " + short(stdout + " " + stderr));
+}
+process.exitCode = 1;
+`;
+
 /** A project whose tests need Java and Maven, and nothing else. */
 export function addMavenProject(root) {
   writeFileSync(

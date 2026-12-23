@@ -100,6 +100,11 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   Keiko names it. A candidate fails when a run offers a general shell or a check does not finish. After a refused edit the project
   is still tested once; before its first edit it has no test, so this shows only that the runner
   starts. For published releases the job is green when the known refusal occurs again.
+- `guard-script-rules` is the ordinary PC under AppLocker rules that refuse every script the account
+  writes: once with Node.js as its installer leaves it, once shared with the sandbox by an
+  administrator. If a project script that starts npm again fails, another check prints what Windows
+  answered, and the job lists each script AppLocker judged. The comparison with a published
+  release tells a new refusal from an old one.
 - `artifact-gateway` works on Windows as a standard account that a firewall rule keeps away from
   every other machine. The only source of packages is a fresh Sonatype Nexus on the same machine that
   asks everybody for a login. Keiko itself is installed from it, a Workbench task runs a

@@ -19,6 +19,7 @@ import {
 import {
   addCodingProject,
   addNestedNpmProject,
+  addNpmAnswerProject,
   addTellingProject,
   addWrapperProject,
   codingTaskPlan,
@@ -273,6 +274,26 @@ describe("customer coding task", () => {
       const [, ...args] = scripts.unit.split(" ");
       expect(scripts.unit).toMatch(/^node /u);
       expect(spawnSync(process.execPath, args, { cwd: project }).status).toBe(0);
+    } finally {
+      rmSync(project, { force: true, recursive: true });
+    }
+  });
+
+  it("says what a second npm answers, fails for that answer and names no folder", () => {
+    const project = mkdtempSync(join(tmpdir(), "keiko npm answer-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: project });
+      addNpmAnswerProject(project);
+      const { scripts } = JSON.parse(readFileSync(join(project, "package.json"), "utf8"));
+      const [, ...args] = scripts.test.split(" ");
+      const { status, stdout } = spawnSync(process.execPath, args, {
+        cwd: project,
+        encoding: "utf8",
+      });
+      expect(status).toBe(1);
+      expect(stdout).toMatch(/^npm\.cmd found in: /u);
+      expect(stdout).toMatch(/^a second npm ended with 0: \d+\.\d+\.\d+$/mu);
+      expect(stdout).not.toContain(tmpdir());
     } finally {
       rmSync(project, { force: true, recursive: true });
     }

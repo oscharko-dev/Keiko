@@ -12,6 +12,7 @@ import { startBusyFolder } from "./busy-folder.mjs";
 import {
   addCodingProject,
   addNestedNpmProject,
+  addNpmAnswerProject,
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
@@ -333,16 +334,24 @@ async function judgeNestedNpm(context, session, guarded) {
   if (!guarded) return [];
   const way = { ...WAYS[0], name: "nested-npm" };
   const before = activityLogLines(context.stateDir).length;
-  const { planned, told } = await runWay(context, session, way, {
-    repository: createProject(context, way.name, addNestedNpmProject),
+  const { planned, told } = await runTestsOnce(context, session, way, addNestedNpmProject);
+  const own = activityLogLines(context.stateDir).slice(before);
+  const defect = singleCheckDefect(planned?.answer) ?? guardDefect(own);
+  process.stdout.write(`${way.name}: ${told}, ${defect ?? "as expected"}\n`);
+  // Only prints what Windows answers a second npm and a tool of the project; the verdict stands.
+  if (defect !== undefined || process.env.KEIKO_CUSTOMER_SCRIPT_RULES === "enforced")
+    await runTestsOnce(context, session, { ...way, name: "npm-answer" }, addNpmAnswerProject);
+  return defect === undefined ? [] : [`${way.name}-${defect}`];
+}
+
+/** One task that only runs the tests of a new project. */
+function runTestsOnce(context, session, way, addProject) {
+  return runWay(context, session, way, {
+    repository: createProject(context, way.name, addProject),
     text: "Run the tests.",
     budgetMs: CHECK_MS,
     plan: () => singleCheckPlan(way.name),
   }).catch((error) => ({ told: withoutPaths(`${error.name} ${error.message.split("\n")[0]}`) }));
-  const own = activityLogLines(context.stateDir).slice(before);
-  const defect = singleCheckDefect(planned?.answer) ?? guardDefect(own);
-  process.stdout.write(`${way.name}: ${told}, ${defect ?? "as expected"}\n`);
-  return defect === undefined ? [] : [`${way.name}-${defect}`];
 }
 
 /** Whether Keiko's log says that it copied npm. */

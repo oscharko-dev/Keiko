@@ -26,6 +26,8 @@ param(
     # The ordinary PC as a measurement, with rules that refuse every script the account writes. They
     # allow the programs of the runtime, so only a script can be refused.
     [switch]$ScriptRules,
+    # With -ScriptRules: only the state in which an administrator shared Node.js with the sandbox.
+    [switch]$SharedNode,
     # JAVA_HOME names a copy below Program Files, as a software distribution installs it.
     [switch]$ManagedJava,
     # A measurement without Keiko's server: how long its two native programs need to answer, where the
@@ -48,6 +50,7 @@ Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
 if (($WithoutPolicy -or $WithoutToolHomes -or $ManagedJava) -and !$GuardOnly) { throw 'Only the guard measurement changes the machine of a case' }
 if ($ScriptRules -and !$ordinary) { throw 'The other profiles name their script rules as a case' }
+if ($SharedNode -and !$ScriptRules) { throw 'Without script rules the ordinary PC measures both states' }
 if ($ordinary -and ($GuardOnly -or $Cleanup -or $HostFacts -or $ColdStart -or $LargeProject)) { throw 'The ordinary PC is a profile of its own' }
 if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
 if ([bool]$Replaced -ne ($CustomerProfile -eq 'windows-replaced-programs')) { throw 'Replaced programs are a profile of their own' }
@@ -382,10 +385,21 @@ function Write-Refusals([datetime]$Began) {
             })
         Write-Host "programs AppLocker refused: $(($names | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
         if (!$ScriptRules) { return }
-        # Windows keeps the refused scripts in a log of their own.
-        $scripts = @(Get-WinEvent -FilterHashtable @{ LogName = $scriptLog; Id = 8007; StartTime = $Began } -ErrorAction SilentlyContinue |
-            ForEach-Object { "$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)" -replace '^.*\\', '' })
-        Write-Host "scripts AppLocker refused: $(($scripts | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
+        # Windows keeps its answers about scripts in a log of their own: 8005 allowed, 8006 only
+        # reported, 8007 refused. PowerShell asks with files of its own whether rules are in force.
+        $scripts = @(Get-WinEvent -FilterHashtable @{ LogName = $scriptLog; Id = 8005, 8006, 8007; StartTime = $Began } -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                $path = "$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)"
+                $place = switch -Wildcard ($path) {
+                    '*\keiko-step-npm-*' { 'copy of npm'; break }
+                    '%PROGRAMFILES%\*' { 'Program Files'; break }
+                    '%SYSTEM32%\*' { 'Windows'; break }
+                    '%WINDIR%\*' { 'Windows'; break }
+                    default { 'elsewhere' }
+                }
+                '{0} {1} ({2})' -f $_.Id, ($path -replace '^.*\\', ''), $place
+            } | Where-Object { $_ -notlike '* __PSScriptPolicyTest_*' })
+        Write-Host "scripts AppLocker judged: $(($scripts | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
     } catch { Write-Host "no list of refused programs: $($_.Exception.GetType().Name)" }
 }
 
@@ -541,7 +555,7 @@ try {
         $access = (Get-Acl -LiteralPath (Join-Path $env:ProgramFiles 'nodejs')).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
         if ($access.IdentityReference.Value -contains 'S-1-15-2-1') { throw 'not measured: the installed Node.js is already shared with the sandbox' }
         if ($ScriptRules) {
-            $cases = @($cases)[0]
+            $cases = @($cases | Where-Object { ($_ -like '*-shared-node') -eq [bool]$SharedNode })
             $allowed = Get-RuntimeHashRules "$env:COMPUTERNAME\$userName" -AllPrograms
             Expand-AppLockerLog
             $policyApplied = $true
