@@ -88,7 +88,7 @@ export async function runInWindow(
     const notice = await closeNotice(window);
     // Keiko remembers the close, so a picture that fails must not lose it here.
     if (notice.closable) await picture("notice-closed.png").catch(() => undefined);
-    await afterwards?.(window, picture);
+    await afterwards?.(window, picture, workbench);
     return { runId, snapshot, text, notice, buttons, kept: await context.storageState() };
   } finally {
     // A run that is still going would refuse the next task, which then looks like Keiko's defect.
@@ -172,6 +172,14 @@ export async function openFromHistory(window, { oldest = false } = {}) {
   process.stdout.write(`opened: ${withoutPaths(await task.innerText()).slice(0, 200)}\n`);
   await task.click({ timeout: PLACE_MS });
   await sleep(PLACE_SAVED_MS);
+}
+
+/** The person's browser on the same window after Keiko was started again. */
+export async function comeBack(window, product) {
+  const page = window.page();
+  const workbench = await import("../coding-workbench-lab/wb-ui.mjs");
+  await signIn(page, workbench, product);
+  return page.locator(workbench.WORKBENCH).first();
 }
 
 /** The person leaves the task in the window for a new one and changes nothing about its place. */

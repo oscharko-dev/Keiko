@@ -216,6 +216,24 @@ export const digestOf = (root, file) =>
     .digest("hex");
 const NOTE_DIGEST = createHash("sha256").update(NOTE_TEXT).digest("hex");
 
+const REPORT = "notes/report.md";
+export const CHANGED_FILES = Object.freeze([SOURCE, TEST, REPORT]);
+
+/** One edit call that repairs the sum, adds its test and writes a report. */
+export const severalChanges = (root) =>
+  changeset(
+    [
+      { file: SOURCE, oldString: BODY.original, newString: BODY.repaired },
+      { file: TEST, oldString: "", newString: TEST_TEXT },
+      { file: REPORT, oldString: "", newString: "The sum is repaired.\n" },
+    ],
+    [
+      { file: SOURCE, expectedContentHash: digestOf(root, SOURCE) },
+      { file: TEST, expectedContentHash: EMPTY_DIGEST },
+      { file: REPORT, expectedContentHash: EMPTY_DIGEST },
+    ],
+  );
+
 // Each step names what it proves and builds its call from the previous result. `refusal` marks an
 // edit that must not succeed, and `left` what a step has to leave on the disk.
 const STEPS = Object.freeze([

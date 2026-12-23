@@ -167,6 +167,7 @@ try {
         if ($config.CustomerProfile -eq 'windows-ordinary-pc') { $env:KEIKO_CUSTOMER_PICTURES += "\$Case" }
         $env:KEIKO_CUSTOMER_SHELL = $config.Shell
         $env:KEIKO_CUSTOMER_ANSWER = $config.Answer
+        $env:KEIKO_CUSTOMER_BREAKS = $config.Breaks
         if ($config.Repeats) { $env:KEIKO_CUSTOMER_REPEATS = $config.Repeats }
         if ($config.FolderPauseMs) { $env:KEIKO_CUSTOMER_FOLDER_PAUSE_MS = $config.FolderPauseMs }
         if ($env:KEIKO_CUSTOMER_SCRIPT_RULES -eq 'true') {

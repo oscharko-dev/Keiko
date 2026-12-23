@@ -92,6 +92,12 @@ const MEASUREMENTS = Object.freeze({
     positive: "works-without-programs",
     platform: "win32",
   },
+  // A run that breaks in the middle, and what the person can do afterwards in the same window.
+  "windows-run-recovery": {
+    negative: { version: "1.7.2", verdict: "stuck-after-a-break" },
+    positive: "works-on-after-a-break",
+    platform: "win32",
+  },
 });
 
 export function customerProfile(profile) {

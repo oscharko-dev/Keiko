@@ -149,6 +149,7 @@ describe("customer environment verdict", () => {
       "windows-publish",
       "windows-ordinary-pc",
       "windows-replaced-programs",
+      "windows-run-recovery",
     ]) {
       const [, names] = new RegExp(`'${profile}' = ('.*')`, "u").exec(script);
       const controls = names.split(",").map((name) => name.trim().replaceAll("'", ""));
@@ -644,6 +645,8 @@ describe("customer environment release workflow", () => {
         "replaced-programs-refused",
         "replaced-programs-other",
         "replaced-programs-short",
+        "replaced-programs-breaks",
+        "replaced-programs-faults",
         "publish-repeated",
         "publish-busy-folder",
         "cold-starts",

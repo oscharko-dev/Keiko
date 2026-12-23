@@ -1,0 +1,163 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MODEL_FAULTS } from "../lib/customer-shape-litellm-twin.mjs";
+import {
+  BREAKS,
+  brokenPlan,
+  recordedFacts,
+  recoveryDefect,
+} from "../testing/release-lab/customer-run-recovery.mjs";
+
+const answered = (outcome) => [{ step: "same-window", outcome }];
+const good = {
+  ...{ broke: true, changed: true, kept: true, state: "recovery-required" },
+  ...{ confirmed: "confirmed", answers: answered("ended") },
+};
+const killed = { ends: "outermost" };
+const mistake = { place: "changes", mistake: { times: 1 } };
+
+describe("a run that breaks in the middle", () => {
+  let root;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "keiko-breaks-"));
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "sum.js"), "return a - b;\n");
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  const namesOf = (way) => {
+    const plan = brokenPlan(root, way);
+    const names = [];
+    for (let step = plan.next(); step !== undefined; step = plan.next()) {
+      names.push(step.fault ?? step.name);
+    }
+    return names;
+  };
+
+  it("puts the model's mistake at the step the way names", () => {
+    const edit = "keiko_changeset_edit";
+    const check = "keiko_verification";
+    const at = (place) => namesOf({ place, mistake: { fault: "cut-stream", times: 1 } });
+    expect(at("first")).toEqual(["cut-stream", edit, check]);
+    expect(at("changes")).toEqual([edit, "cut-stream", check]);
+    expect(at("check")).toEqual([edit, check, "cut-stream"]);
+    expect(namesOf(killed)).toEqual([edit, check]);
+  });
+
+  it("measures every fault of the model once and lasting at every step", () => {
+    const names = Object.values(BREAKS).flatMap((ways) => ways.map(({ name }) => name));
+    expect(new Set(names).size).toBe(names.length);
+    for (const fault of MODEL_FAULTS) {
+      for (const place of ["first", "changes", "check"]) {
+        expect(names).toContain(`${fault}-${place}-once`);
+        expect(names).toContain(`${fault}-${place}-lasting`);
+      }
+    }
+    expect(BREAKS.tools[0]).toMatchObject({
+      name: "text-then-foreign-tool-changes-once",
+      mistake: { name: "bash", text: "I will run the tests now.", times: 1 },
+    });
+  });
+
+  it("gives every group a machine", () => {
+    const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
+    const used = [...workflow.matchAll(/"(?:closed-with-0|nothing)\.([a-z-]+)"/gu)].map(
+      ([, group]) => group,
+    );
+    expect([...new Set(used)].toSorted()).toEqual(Object.keys(BREAKS).toSorted());
+  });
+
+  it("accepts a run only after which the same window works on", () => {
+    expect(recoveryDefect(killed, good)).toBeUndefined();
+    expect(recoveryDefect(mistake, { ...good, state: "failed", confirmed: undefined })).toBe(
+      undefined,
+    );
+    const broken = [
+      [killed, { broke: false }, "not-measured"],
+      [killed, { changed: false }, "changes-not-made"],
+      [killed, { kept: false }, "changes-lost"],
+      [killed, { confirmed: undefined }, "recovery-not-offered"],
+      [killed, { confirmed: "not-accepted" }, "recovery-not-accepted"],
+      [killed, { answers: answered("refused") }, "next-message-refused"],
+      [mistake, {}, "recovery-without-a-reason"],
+    ];
+    for (const [way, facts, defect] of broken) {
+      expect(recoveryDefect(way, { ...good, ...facts })).toBe(defect);
+    }
+  });
+
+  it("hands the group of breaks through every script to the measurement", () => {
+    const lab = "scripts/testing/release-lab";
+    const text = (file) => readFileSync(file, "utf8");
+    expect(text(".github/workflows/coding-workbench-customer-shape.yml")).toContain(
+      "$params.CustomerProfile = 'windows-run-recovery'; $params.Breaks = $breaks",
+    );
+    expect(text(`${lab}/customer-applocker.ps1`)).toContain("Breaks = $Breaks;");
+    expect(text(`${lab}/customer-applocker-worker.ps1`)).toContain(
+      "$env:KEIKO_CUSTOMER_BREAKS = $config.Breaks",
+    );
+  });
+
+  it("judges a way out where the way names it", () => {
+    const way = { ...killed, unconfirmed: true, judged: "confirm-in-first" };
+    const refused = { step: "second-window", outcome: "refused" };
+    const confirmed = (outcome) => ({ step: "confirm-in-first", outcome });
+    const judge = (answers) => recoveryDefect(way, { ...good, answers });
+    expect(judge([refused, confirmed("ended")])).toBeUndefined();
+    expect(judge([{ ...refused, outcome: "ended" }])).toBeUndefined();
+    expect(judge([refused, confirmed("refused")])).toBe("next-message-refused");
+  });
+
+  it("counts a recovery that only a stop brought up, and a run nobody can stop", () => {
+    const running = { ...good, state: "running" };
+    expect(recoveryDefect(mistake, { ...running, stoppedAs: "recovery-required" })).toBe(
+      "recovery-without-a-reason",
+    );
+    expect(recoveryDefect(mistake, { ...running, stoppedAs: "not-stopped" })).toBe(
+      "run-not-stopped",
+    );
+  });
+
+  it("judges the first step of the person and no way out that worked later", () => {
+    const answers = [...answered("refused"), { step: "restart", outcome: "ended" }];
+    expect(recoveryDefect(killed, { ...good, answers })).toBe("next-message-refused");
+    const twice = (again) =>
+      recoveryDefect(killed, {
+        ...good,
+        answers: [{ step: "break-again", ...again }, ...answered("ended")],
+      });
+    expect(twice({ runId: "run-2", ended: "opencode.exe" })).toBeUndefined();
+    expect(twice({ runId: "run-2", outcome: "ended" })).toBe("not-measured");
+    expect(twice({ outcome: "refused" })).toBe("second-task-refused");
+  });
+
+  it("does not ask for changes before the model could make them, nor for an open recovery", () => {
+    const first = { ...mistake, place: "first" };
+    const facts = { ...good, state: "failed", confirmed: undefined, changed: false };
+    expect(recoveryDefect(first, facts)).toBeUndefined();
+    const held = { ...mistake, holds: true };
+    expect(recoveryDefect(held, good)).toBeUndefined();
+    const open = { ...killed, unconfirmed: true };
+    expect(recoveryDefect(open, { ...good, confirmed: undefined })).toBeUndefined();
+  });
+
+  it("prints closed facts of the run and of every refused start", () => {
+    const lines = [
+      {
+        op: "coding-runtime.run",
+        correlationId: "run-1",
+        outcome: "failed",
+        extra: { status: 429 },
+      },
+      { op: "coding-runtime.run", correlationId: "run-2", outcome: "failed" },
+      { op: "server.start", correlationId: "other", extra: { code: "stage=start-scope:reason=x" } },
+      { op: "editor.verification", correlationId: "run-1", outcome: "failed" },
+    ];
+    expect(recordedFacts(lines, "run-1")).toEqual([
+      "coding-runtime.run outcome=failed status=429",
+      "server.start code=stage=start-scope:reason=x",
+    ]);
+  });
+});

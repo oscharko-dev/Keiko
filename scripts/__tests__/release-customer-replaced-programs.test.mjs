@@ -189,7 +189,9 @@ describe("programs that protection software replaces", () => {
     const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
     const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
     const [line] = /^ {8}answer: .*$/mu.exec(workflow);
-    const measured = [...line.matchAll(/'(\[[^']+\])'/gu)].flatMap(([, list]) => JSON.parse(list));
+    const measured = [...line.matchAll(/'(\[[^']+\])'/gu)]
+      .flatMap(([, list]) => JSON.parse(list))
+      .map((name) => name.split(".")[0]);
     const [, known] = /\[ValidateSet\(([^)]*)\)\]\[string\]\$Replaced/u.exec(script);
     expect([...new Set(measured)].toSorted()).toEqual(
       [...known.matchAll(/'([^']+)'/gu)].map(([, name]) => name).toSorted(),

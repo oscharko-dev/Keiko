@@ -55,6 +55,8 @@ on:
           - replaced-programs-refused
           - replaced-programs-other
           - replaced-programs-short
+          - replaced-programs-breaks
+          - replaced-programs-faults
           - publish-repeated
           - publish-busy-folder
           - cold-starts
@@ -687,8 +689,9 @@ jobs:
       matrix:
         # The process supervisor alone, as the first profile, and everything else as the second; the
         # third repeats only the machine that refuses the start, the fourth refuses in other ways, and
-        # the last is the short repeat for a release head.
-        answer: ${{ fromJSON(inputs.customer_profile == 'replaced-programs' && '["closed-with-0","closed-with-1","nothing"]' || inputs.customer_profile == 'replaced-programs-refused' && '["refused"]' || inputs.customer_profile == 'replaced-programs-short' && '["tells-why","step-node","step-node-open"]' || inputs.customer_profile == 'replaced-programs-other' && '["libraries-refused","temp-denied","quarantined"]' || '["refused","ends-at-once","waits-30","waits-120","never-ends","shell-ends","shell-never-ends","runtime"]') }}
+        # the last is the short repeat for a release head. A name behind the dot is a group of runs
+        # that break in the middle, on a machine whose protection answers as the name before it says.
+        answer: ${{ fromJSON(inputs.customer_profile == 'replaced-programs' && '["closed-with-0","closed-with-1","nothing"]' || inputs.customer_profile == 'replaced-programs-refused' && '["refused"]' || inputs.customer_profile == 'replaced-programs-short' && '["tells-why","step-node","step-node-open"]' || inputs.customer_profile == 'replaced-programs-breaks' && '["closed-with-0.tools","nothing.tools","closed-with-0.leave","nothing.leave","closed-with-0.killed","nothing.killed","closed-with-0.held","nothing.held"]' || inputs.customer_profile == 'replaced-programs-faults' && '["closed-with-0.status-first","closed-with-0.status-changes","closed-with-0.status-check","closed-with-0.answers-first","closed-with-0.answers-changes","closed-with-0.answers-check"]' || inputs.customer_profile == 'replaced-programs-other' && '["libraries-refused","temp-denied","quarantined"]' || '["refused","ends-at-once","waits-30","waits-120","never-ends","shell-ends","shell-never-ends","runtime"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -721,10 +724,12 @@ jobs:
           CANDIDATE_SHA256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
           KEIKO_CUSTOMER_BUILD_COMMIT: ${{ needs.stage-customer-candidate.outputs.commit }}
         run: |
+          $answer, $breaks = $env:ANSWER -split '\.'
           $params = @{
             OutputPath = (Join-Path $env:RUNNER_TEMP 'replaced')
-            CustomerProfile = 'windows-replaced-programs'; Replaced = $env:ANSWER
+            CustomerProfile = 'windows-replaced-programs'; Replaced = $answer
           }
+          if ($breaks) { $params.CustomerProfile = 'windows-run-recovery'; $params.Breaks = $breaks }
           if ($env:CANDIDATE_SHA256) {
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
             $params.Sha256 = $env:CANDIDATE_SHA256

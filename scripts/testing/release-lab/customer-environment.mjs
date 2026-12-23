@@ -25,6 +25,7 @@ import {
 import { qualifyPodTurns } from "./customer-pod.mjs";
 import { qualifyPublish } from "./customer-publish.mjs";
 import { qualifyReplacedPrograms } from "./customer-replaced-programs.mjs";
+import { qualifyRunRecovery } from "./customer-run-recovery.mjs";
 import {
   qualifyRecovery,
   qualifySmallMachine,
@@ -38,6 +39,7 @@ const WINDOWS_ACCOUNT_PROFILES = new Set([
   "windows-publish",
   "windows-ordinary-pc",
   "windows-replaced-programs",
+  "windows-run-recovery",
 ]);
 const SCENARIOS = {
   "windows-application-control": (context) => qualifyWorkbenchBoundary(context, judgeScriptAnswers),
@@ -45,6 +47,7 @@ const SCENARIOS = {
   "windows-publish": qualifyPublish,
   "windows-ordinary-pc": (context) => qualifyPublish(context, { guarded: true }),
   "windows-replaced-programs": qualifyReplacedPrograms,
+  "windows-run-recovery": qualifyRunRecovery,
   "macos-seatbelt": qualifyWorkbenchBoundary,
   "macos-daily-start": qualifyDailyStart,
   "workbench-recovery": qualifyRecovery,
@@ -89,7 +92,12 @@ async function exercise(root, profile, artifact, condition) {
   });
   let context;
   try {
-    context = { ...(await setupProduct(root, profile, artifact, twin)), condition };
+    const another = async (name) => {
+      const folder = join(root, name);
+      mkdirSync(folder);
+      return setupProduct(folder, profile, artifact, twin);
+    };
+    context = { ...(await setupProduct(root, profile, artifact, twin)), condition, another };
     // Starting is what a daily start judges.
     if (SCENARIOS[profile] !== qualifyDailyStart) context.start();
     return await SCENARIOS[profile](context);

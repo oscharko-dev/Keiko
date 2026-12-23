@@ -149,6 +149,8 @@ function answerStream(response, body, plannedTool) {
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
   writeFrame(response, { role: "assistant", content: null });
   response.write(": ping\n\n");
+  // A model may say what it is about to do before it calls a tool.
+  if (plannedTool?.text !== undefined) writeFrame(response, { content: plannedTool.text });
   if (toolName !== undefined) {
     writeFrame(response, {
       tool_calls: [
@@ -231,15 +233,30 @@ function plannedSequenceCall(body, behavior) {
   const instructions = instructionsOf(body);
   if (sequence.current !== undefined) {
     const content = toolResultContent(body, sequence.current.id);
-    if (content === undefined) return sequence.current;
-    advanceSequence(sequence, decodedToolResult(content), { offered, instructions, content });
+    if (repeatsStep(sequence, content)) return deliverStep(sequence);
+    const result = content === undefined ? undefined : decodedToolResult(content);
+    advanceSequence(sequence, result, { offered, instructions, content });
   } else advanceSequence(sequence, undefined, { offered, instructions });
+  return deliverStep(sequence);
+}
+
+/**
+ * A usual step is asked again until its result is there. One with `times` is answered that often,
+ * whatever comes back: once as a passing mistake of the model, more often as a lasting one.
+ */
+function repeatsStep({ current, delivered }, content) {
+  return current.times === undefined ? content === undefined : delivered < current.times;
+}
+
+function deliverStep(sequence) {
+  if (sequence.current !== undefined) sequence.delivered += 1;
   return sequence.current;
 }
 
 function advanceSequence(sequence, result, request) {
   const call = sequence.plan.next(result, request);
   sequence.step += 1;
+  sequence.delivered = 0;
   sequence.ended = call === undefined;
   sequence.current = call === undefined ? undefined : { ...call, id: `call-twin-${sequence.step}` };
 }
@@ -344,6 +361,74 @@ function streamRejection(behavior) {
     : { code: "unsupported_parameter" };
 }
 
+const failedStatus = (status, type, message) => (response) =>
+  sendJson(response, { error: { message, type, param: null, code: String(status) } }, status);
+
+function partOfAnAnswer(response) {
+  response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  writeFrame(response, { role: "assistant", content: "Synthetic partial reply." });
+}
+
+/** What a model behind a gateway answers instead of a usable step; `no-answer` keeps the line open. */
+const FAULTS = Object.freeze({
+  "rate-limited": failedStatus(429, "throttling_error", "Synthetic rate limit reached."),
+  "server-error": failedStatus(500, "internal_server_error", "Synthetic provider failure."),
+  "bad-gateway": failedStatus(502, "bad_gateway", "Synthetic upstream failure."),
+  "context-too-long": failedStatus(
+    ...[400, "invalid_request_error"],
+    "ContextWindowExceededError: This model's maximum context length is exceeded.",
+  ),
+  "cut-stream": (response) => {
+    partOfAnAnswer(response);
+    response.end();
+  },
+  "lost-connection": (response) => {
+    partOfAnAnswer(response);
+    // The part has to reach the caller before the line drops.
+    response.write(": ping\n\n", () => response.destroy());
+  },
+  "empty-answer": (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    writeFrame(response, { role: "assistant", content: "" });
+    writeFrame(response, {}, "stop");
+    response.end("data: [DONE]\n\n");
+  },
+  "malformed-answer": (response) => {
+    partOfAnAnswer(response);
+    response.end('data: {"choices": [{"index": 0, "delta"\n\ndata: [DONE]\n\n');
+  },
+  "no-answer": () => undefined,
+});
+export const MODEL_FAULTS = Object.freeze(Object.keys(FAULTS));
+
+function answerFault(response, fault) {
+  if (!Object.hasOwn(FAULTS, fault)) throw new Error("unknown model fault");
+  FAULTS[fault](response);
+}
+
+async function answerStreaming(response, body, behavior, observed) {
+  if (behavior.truncateNextAcceptedStream) {
+    behavior.truncateNextAcceptedStream = false;
+    observed.truncated = true;
+    truncatedStream(response);
+    return;
+  }
+  if (behavior.acceptedStreamDelayMs > 0 && forcedToolName(body) === undefined) {
+    observed.delayed = true;
+    await delay(behavior.acceptedStreamDelayMs);
+  }
+  const plannedTool =
+    plannedSequenceCall(body, behavior) ?? plannedWorkspaceDiscovery(body, behavior);
+  // A plan names the steps the model gets wrong, by an unusable answer or a wrong call.
+  observed.mistake = plannedTool?.times !== undefined;
+  if (plannedTool?.fault !== undefined) {
+    answerFault(response, plannedTool.fault);
+    return;
+  }
+  observed.deliveredToolCall = plannedTool !== undefined;
+  answerStream(response, body, plannedTool);
+}
+
 async function handleTwinChat(request, response, requests, behavior) {
   try {
     const body = await requestBody(request);
@@ -368,22 +453,8 @@ async function handleTwinChat(request, response, requests, behavior) {
       return;
     }
     await holdModelRequest(behavior, body.model);
-    if (body.stream === true) {
-      if (behavior.truncateNextAcceptedStream) {
-        behavior.truncateNextAcceptedStream = false;
-        observed.truncated = true;
-        truncatedStream(response);
-        return;
-      }
-      if (behavior.acceptedStreamDelayMs > 0 && forcedToolName(body) === undefined) {
-        observed.delayed = true;
-        await delay(behavior.acceptedStreamDelayMs);
-      }
-      const plannedTool =
-        plannedSequenceCall(body, behavior) ?? plannedWorkspaceDiscovery(body, behavior);
-      observed.deliveredToolCall = plannedTool !== undefined;
-      answerStream(response, body, plannedTool);
-    } else answerBuffered(response, body);
+    if (body.stream === true) await answerStreaming(response, body, behavior, observed);
+    else answerBuffered(response, body);
   } catch {
     sendJson(response, { error: { type: "invalid_request_error" } }, 400);
   }

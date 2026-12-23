@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256,
-    [ValidateSet('windows-application-control', 'windows-daily-start', 'windows-publish', 'windows-ordinary-pc', 'windows-replaced-programs')]
+    [ValidateSet('windows-application-control', 'windows-daily-start', 'windows-publish', 'windows-ordinary-pc', 'windows-replaced-programs', 'windows-run-recovery')]
     [string]$CustomerProfile = 'windows-application-control',
     # A measurement instead of the gate's cases: how long the cleanup of a run takes. It may allow
     # the supervisor, by the hash of exactly that file. 'intercepted' also allows it, but Windows
@@ -23,6 +23,8 @@ param(
     # 'tells-why' also writes a sentence to the error output; 'step-node' replaces only the Node.js of project checks, and with '-open' until somebody closes it.
     # 'refused' leaves the refusal to AppLocker, 'nothing' is the same machine without protection.
     [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'step-node-open', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
+    # Which breaks of a run a machine measures; customer-run-recovery.mjs names the groups.
+    [string]$Breaks,
     # The ordinary PC as a measurement, with rules that refuse every script the account writes. They
     # allow the programs of the runtime, so only a script can be refused.
     [switch]$ScriptRules,
@@ -53,7 +55,8 @@ if ($ScriptRules -and !$ordinary) { throw 'The other profiles name their script 
 if ($SharedNode -and !$ScriptRules) { throw 'Without script rules the ordinary PC measures both states' }
 if ($ordinary -and ($GuardOnly -or $Cleanup -or $HostFacts -or $ColdStart -or $LargeProject)) { throw 'The ordinary PC is a profile of its own' }
 if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
-if ([bool]$Replaced -ne ($CustomerProfile -eq 'windows-replaced-programs')) { throw 'Replaced programs are a profile of their own' }
+if ([bool]$Replaced -ne ($CustomerProfile -in 'windows-replaced-programs', 'windows-run-recovery')) { throw 'Replaced programs are a profile of their own' }
+if ([bool]$Breaks -ne ($CustomerProfile -eq 'windows-run-recovery')) { throw 'Broken runs are a profile of their own' }
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($ColdStart -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced)) { throw 'The cold starts are a measurement of their own' }
 if ($LargeProject -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced -or $ColdStart)) { throw 'The large project is a measurement of its own' }
@@ -499,7 +502,7 @@ function Install-LabPrerequisites([string]$Sid) {
         ContainerClient = (Join-Path $nodeRoot 'container-client')
         WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject -or $ordinary); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
         PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject) { Add-PlainDrive } else { '' })
-        Shell = $labShell; Answer = $Replaced; ColdStart = $ColdStart; LargeProject = $LargeProject; Repeats = $Repeats; FolderPauseMs = $FolderPauseMs
+        Shell = $labShell; Answer = $Replaced; Breaks = $Breaks; ColdStart = $ColdStart; LargeProject = $LargeProject; Repeats = $Repeats; FolderPauseMs = $FolderPauseMs
         ScriptRules = [bool]$ScriptRules; CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
@@ -546,6 +549,7 @@ try {
         'windows-publish' = 'negative'
         'windows-ordinary-pc' = 'negative', 'negative-shared-node'
         'windows-replaced-programs' = 'negative'
+        'windows-run-recovery' = 'negative'
     }[$CustomerProfile]
     if ($GuardOnly) { $cases = @($cases -like '*-programs-allowed') }
     if (!$cases) { throw 'This profile has no case to measure' }

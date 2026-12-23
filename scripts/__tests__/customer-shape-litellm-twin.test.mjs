@@ -55,6 +55,80 @@ describe("customer-shape LiteLLM twin", () => {
     }
   });
 
+  describe("a model that makes mistakes", () => {
+    const ask = async (twin, messages = []) => {
+      const response = await fetch(`${twin.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-litellm-key": apiKeyHeaderValue("x-litellm-key", CUSTOMER_SHAPE_API_KEY),
+        },
+        body: JSON.stringify({
+          ...{ model: CUSTOMER_SHAPE_MODEL, messages, stream: true },
+          tools: [{ type: "function", function: { name: "read" } }],
+        }),
+      });
+      return { status: response.status, text: await response.text().catch(() => "lost") };
+    };
+    const planned = async (steps, run) => {
+      const twin = await startCustomerShapeLiteLlmTwin();
+      let step = 0;
+      twin.planToolSequence({ next: () => steps[step++] });
+      try {
+        return await run(twin);
+      } finally {
+        await twin.close();
+      }
+    };
+    const read = { name: "read", arguments: "{}" };
+
+    it.each([
+      ["rate-limited", 429, "throttling_error"],
+      ["server-error", 500, "internal_server_error"],
+      ["bad-gateway", 502, "bad_gateway"],
+      ["context-too-long", 400, "ContextWindowExceededError"],
+      ["cut-stream", 200, "Synthetic partial reply."],
+      ["lost-connection", 200, "lost"],
+      ["empty-answer", 200, '"finish_reason":"stop"'],
+      ["malformed-answer", 200, '"delta"\n\n'],
+    ])("answers %s as often as planned and then goes on", async (fault, status, part) => {
+      await planned([{ fault, times: 2 }, read], async (twin) => {
+        for (const _attempt of [1, 2]) {
+          const answer = await ask(twin);
+          expect(answer.status).toBe(status);
+          expect(answer.text).toContain(part);
+        }
+        expect((await ask(twin)).text).toContain('"name":"read"');
+        expect(twin.requests.map(({ mistake }) => mistake)).toEqual([true, true, false]);
+      });
+    });
+
+    it("repeats a lasting wrong call even after its result came back", async () => {
+      const wrong = { name: "bash", arguments: "{}", text: "I will run the tests now.", times: 2 };
+      await planned([wrong, read], async (twin) => {
+        const first = await ask(twin);
+        expect(first.text.indexOf("I will run")).toBeLessThan(first.text.indexOf('"name":"bash"'));
+        const [, id] = /"id":"(call-twin-\d+)"/u.exec(first.text);
+        const result = [{ role: "tool", tool_call_id: id, content: "unknown tool" }];
+        expect((await ask(twin, result)).text).toContain('"name":"bash"');
+        expect((await ask(twin, result)).text).toContain('"name":"read"');
+      });
+    });
+
+    it("keeps a request without an answer open", async () => {
+      await planned([{ fault: "no-answer", times: 1 }], async (twin) => {
+        const answer = ask(twin).then(
+          () => "answered",
+          () => "closed",
+        );
+        await vi.waitFor(() => expect(twin.requests[0]?.mistake).toBe(true));
+        await twin.close();
+        expect(await answer).toBe("closed");
+        twin.close = async () => undefined;
+      });
+    });
+  });
+
   it("requires the configured custom authentication header for chat", async () => {
     const seen = [];
     const twin = await startCustomerShapeLiteLlmTwin({ onChatRequest: (body) => seen.push(body) });

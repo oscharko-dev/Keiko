@@ -163,7 +163,8 @@ export async function openPairedWorkbench(page, fragment, repo, options) {
 }
 
 export async function waitForWorkbench(page) {
-  const workbench = page.locator(WORKBENCH);
+  // A person may have opened further Workbenches; the first one is the window of the lab.
+  const workbench = page.locator(WORKBENCH).first();
   await workbench.waitFor({ state: "visible", timeout: UI_TIMEOUT_MS });
   await sleep(SETTLE_MS);
   return workbench;

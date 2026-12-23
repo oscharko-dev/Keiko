@@ -1,0 +1,596 @@
+// A run that breaks in the middle (#4931): the model gives a useless answer, or a program of the run
+// ends. The person confirms the recovery where Keiko asks for it and works on in the same window: it
+// has to accept their next message, and the changes have to stay. A mistake of the model alone must
+// never ask for a recovery, because it leaves no doubt about what was written.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { URL } from "node:url";
+import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
+import { CUSTOMER_SHAPE_MODEL, MODEL_FAULTS } from "../../lib/customer-shape-litellm-twin.mjs";
+import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
+import {
+  addCodingProject,
+  CHANGED_FILES,
+  closedCode,
+  runTests,
+  severalChanges,
+  toolCall,
+  withoutPaths,
+} from "./customer-coding-task.mjs";
+import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
+import { createProject, runWay } from "./customer-replaced-programs.mjs";
+import {
+  comeBack,
+  openFromHistory,
+  startInWorktree,
+  startNewTask,
+  WORKTREE_SHOWN,
+} from "./customer-window.mjs";
+import { FULL_ACCESS, prepareWorkbench, until } from "./customer-workbench.mjs";
+import { holdOpen } from "./windows-file-identity.mjs";
+
+const HELPER = "keiko-runtime-supervisor.exe";
+const RUNTIME = "opencode.exe";
+const TASK = "Repair the sum in src/sum.js, add its test and a report, then run the tests.";
+const NEXT = "Reply briefly without using a tool or changing any file.";
+const RUN_MS = 240_000;
+const ANSWER_MS = 40_000;
+const NEXT_RUN_MS = 180_000;
+// As long as a person keeps trying before they do something else.
+const RETRY_MS = 60_000;
+const BUTTON_MS = 15_000;
+// A protected machine may take most of a minute before a run has started.
+const START_MS = 90_000;
+const POLL_MS = 3_000;
+const PLACE_MS = 20_000;
+// Until the window shows how a run ended.
+const SHOWN_MS = 5_000;
+// Leaves another program the time to open a file of the run before the model's next answer.
+const HOLD_MS = 8_000;
+// More often than Keiko or its runtime asks again for one step.
+const LASTING = 12;
+
+const SAID = "I will run the tests now.";
+const FOREIGN = { name: "bash", arguments: { command: "npm test", description: "Runs the tests" } };
+const FOREIGN_TOOLS = Object.freeze({
+  "text-then-foreign-tool": { ...toolCall(FOREIGN), text: SAID },
+  "foreign-tool": toolCall(FOREIGN),
+  // An offered tool without one of its required arguments.
+  "text-then-wrong-argument": {
+    ...toolCall({
+      name: "keiko_repository_search",
+      arguments: {
+        mode: "literal",
+        query: "sum",
+        includeGlobs: [],
+        excludeGlobs: [],
+        maxResults: 5,
+      },
+    }),
+    text: SAID,
+  },
+});
+const STATUS_FAULTS = ["rate-limited", "server-error", "bad-gateway", "context-too-long"];
+const ANSWER_FAULTS = MODEL_FAULTS.filter((fault) => !STATUS_FAULTS.includes(fault));
+
+/** Every mistake once and lasting; `place` is the step of the task the model makes it at. */
+const mistakes = (place, steps) =>
+  Object.entries(steps).flatMap(([name, step]) =>
+    [1, LASTING].map((times) => ({
+      name: `${name}-${place}-${times === 1 ? "once" : "lasting"}`,
+      place,
+      mistake: { ...step, times },
+    })),
+  );
+const faults = (place, names) =>
+  mistakes(place, Object.fromEntries(names.map((fault) => [fault, { fault }])));
+
+const broken = (name, ends, tries, more = {}) => ({ name, ends, tries, ...more });
+
+/**
+ * What one machine measures. `ends` is the process that is ended while the model answers after the
+ * changes: the outermost one of the run or only the runtime. `tries` is what the person does one
+ * after the other until a message runs; the first of them, or the one `judged` names, has to work. `unconfirmed` leaves the
+ * recovery open. `holds` keeps a file of the runtime's own folder open from the start of the run until
+ * the person confirmed, as a file scanner does: others may read and write it, but not remove it.
+ */
+export const BREAKS = Object.freeze({
+  tools: mistakes("changes", FOREIGN_TOOLS),
+  "status-first": faults("first", STATUS_FAULTS),
+  "status-changes": faults("changes", STATUS_FAULTS),
+  "status-check": faults("check", STATUS_FAULTS),
+  "answers-first": faults("first", ANSWER_FAULTS),
+  "answers-changes": faults("changes", ANSWER_FAULTS),
+  "answers-check": faults("check", ANSWER_FAULTS),
+  leave: [
+    broken("killed-new-worktree", "outermost", ["same-window", "new-worktree"]),
+    broken("killed-restart-new-worktree", "outermost", ["restart", "new-worktree"]),
+    broken("killed-second-window", "outermost", [
+      ...["same-window", "second-window", "second-window-new-worktree"],
+    ]),
+    broken("unconfirmed-second-window", "outermost", ["second-window", "confirm-in-first"], {
+      unconfirmed: true,
+      // Until the person confirmed it in the first window, Keiko may well refuse the second one.
+      judged: "confirm-in-first",
+    }),
+  ],
+  killed: [
+    broken("killed", "outermost", ["same-window", "restart"]),
+    broken("runtime-killed", "runtime", ["same-window", "restart"]),
+    broken("killed-twice", "outermost", ["break-again", "same-window", "restart"]),
+    broken("killed-new-task", "outermost", ["new-task", "restart"]),
+    broken("killed-history", "outermost", ["history", "restart"]),
+    { name: "finished", tries: ["same-window", "restart"] },
+  ],
+  held: [
+    {
+      ...mistakes("changes", {
+        "text-then-foreign-tool": FOREIGN_TOOLS["text-then-foreign-tool"],
+      })[0],
+      name: "held-after-mistake",
+      holds: true,
+    },
+    { name: "held-finished", holds: true },
+    { name: "held-new-worktree", holds: true, tries: ["same-window", "new-worktree"] },
+  ],
+});
+
+/** The model's part of the task: the changes, then the tests, with its mistake at the named place. */
+export function brokenPlan(root, { place, mistake }, beforeLastAnswer = () => undefined) {
+  const changes = () => toolCall(severalChanges(root));
+  const steps = [changes, () => toolCall(runTests())];
+  if (mistake !== undefined)
+    steps.splice(["first", "changes", "check"].indexOf(place), 0, () => mistake);
+  let step = 0;
+  return {
+    next: () => {
+      if (step === steps.length) return undefined;
+      step += 1;
+      if (step === steps.length) beforeLastAnswer();
+      return steps[step - 1]();
+    },
+  };
+}
+
+function recoveryAsked({ ends, holds, unconfirmed }, { state, stoppedAs = state, confirmed }) {
+  if (stoppedAs !== "recovery-required") return undefined;
+  if (ends === undefined && !holds) return "recovery-without-a-reason";
+  if (unconfirmed || confirmed === "confirmed") return undefined;
+  return `recovery-${confirmed ?? "not-offered"}`;
+}
+
+const AGAIN = "break-again";
+
+/** A second task that Keiko refused is a finding; one that ran without its break proves nothing. */
+function secondBreakDefect(answers) {
+  const again = answers.find(({ step }) => step === AGAIN);
+  if (again === undefined || again.ended !== undefined) return undefined;
+  return again.runId === undefined ? `second-task-${again.outcome}` : "not-measured";
+}
+
+/** The person has to get on by the step the way is judged at, which is their first one. */
+function nextMessageDefect({ judged }, answers) {
+  const tried = answers.filter(({ step }) => step !== AGAIN);
+  const at = tried.findIndex(({ step }) => step === judged);
+  const until = tried.slice(0, Math.max(at, 0) + 1);
+  if (until.some(({ outcome }) => outcome === "ended")) return undefined;
+  return `next-message-${until.at(-1)?.outcome ?? "not-tried"}`;
+}
+
+/** Why a way did not let the person work on, or `undefined`. */
+export function recoveryDefect(way, facts) {
+  if (facts.stoppedAs === "not-stopped") return "run-not-stopped";
+  if (!facts.broke) return "not-measured";
+  if (!facts.changed && way.place !== "first") return "changes-not-made";
+  if (!facts.kept) return "changes-lost";
+  return (
+    recoveryAsked(way, facts) ??
+    secondBreakDefect(facts.answers) ??
+    nextMessageDefect(way, facts.answers)
+  );
+}
+
+const RUN_PATH = /^\/api\/coding-workbench\/runtime\/runs(?:\/[^/]+\/follow-up)?$/u;
+const SEND = /^(?:Start coding run|Send follow-up)$/u;
+const shortly = (error) => withoutPaths(error.message.split("\n")[0]).slice(0, 200);
+
+/** One try of the person: they write the message and press the button. */
+async function pressSend(window) {
+  // The composer is the last field of the window; a change that waits for its delivery has another.
+  await window.locator("textarea").last().fill(NEXT, { timeout: BUTTON_MS });
+  const send = window.getByRole("button", { name: SEND }).first();
+  if (!(await send.isVisible())) return { outcome: "without-a-button" };
+  if ((await send.getAttribute("aria-disabled")) === "true" || !(await send.isEnabled()))
+    return { outcome: "locked" };
+  const isAnswer = (response) =>
+    response.request().method() === "POST" && RUN_PATH.test(new URL(response.url()).pathname);
+  const answered = window
+    .page()
+    .waitForResponse(isAnswer, { timeout: START_MS })
+    .catch(() => undefined);
+  await send.click({ timeout: BUTTON_MS });
+  return startAnswer(await answered);
+}
+
+async function startAnswer(response) {
+  if (response === undefined) return { outcome: "unanswered" };
+  const body = (await response.json().catch(() => undefined)) ?? {};
+  const { runId } = body.snapshot ?? body;
+  if (response.ok() && runId !== undefined) return { outcome: "started", runId };
+  return { outcome: "refused", code: closedCode(body.error?.code ?? String(response.status())) };
+}
+
+/** The next message, tried again as a person does, and then watched to its end. */
+async function sendNext(window, workbench) {
+  const from = Date.now();
+  let tries = 0;
+  let answer;
+  do {
+    if (tries > 0) await sleep(POLL_MS);
+    tries += 1;
+    answer = await pressSend(window).catch((error) => ({
+      outcome: "broke",
+      reason: shortly(error),
+    }));
+    // A message on its way must not be sent twice.
+  } while (!["started", "unanswered"].includes(answer.outcome) && Date.now() - from < RETRY_MS);
+  const facts = { ...answer, tries, seconds: Math.round((Date.now() - from) / 1_000) };
+  if (answer.outcome !== "started") return facts;
+  const deadline = Date.now() + NEXT_RUN_MS;
+  const ended = await workbench.watchRun(window.page(), answer.runId, { approve: "all", deadline });
+  const { state, failureCode } = ended;
+  const outcome = state === "succeeded" ? "ended" : `ended-${state ?? "unread"}`;
+  return { ...facts, outcome, state, failureCode };
+}
+
+const ACKNOWLEDGE = { name: "Acknowledge recovery", exact: true };
+
+/** The person confirms the recovery, where the window asks for it. */
+async function confirm(window) {
+  const button = window.getByRole("button", ACKNOWLEDGE).first();
+  if (!(await button.isVisible())) return undefined;
+  try {
+    // By the keyboard, because a second window may lie over the button.
+    await button.press("Enter", { timeout: BUTTON_MS });
+    await button.waitFor({ state: "hidden", timeout: 2 * BUTTON_MS });
+    return "confirmed";
+  } catch (error) {
+    if (error.name !== "TimeoutError") throw error;
+    return "not-accepted";
+  }
+}
+
+const reportOffered = async (window) =>
+  (await window.getByRole("button", { name: /\breport\b/iu }).count()) > 0;
+
+/** A run that is still going when nobody waits any longer; the person stops it. */
+async function stopRun(window) {
+  const isOver = async () => TERMINAL_STATES.includes(await window.getAttribute("data-state"));
+  try {
+    const stop = window.getByRole("button", { name: "Stop run", exact: true }).first();
+    await stop.click({ timeout: BUTTON_MS });
+    await until(isOver, RETRY_MS, "the run did not stop");
+    return await window.getAttribute("data-state");
+  } catch (error) {
+    process.stdout.write(`the person could not stop the run: ${shortly(error)}\n`);
+    return "not-stopped";
+  }
+}
+
+/** The lab's own chooser on one of several windows; the open list belongs to the page. */
+const chooserOf = (window) => ({
+  getByRole: (role, options) =>
+    (role === "combobox" ? window : window.page()).getByRole(role, options),
+  keyboard: window.page().keyboard,
+});
+
+async function secondWindow(window, workbench) {
+  const page = window.page();
+  const windows = page.locator(workbench.WORKBENCH);
+  if ((await windows.count()) === 1) {
+    const another = page.getByRole("button", { name: "Open another Workbench" }).last();
+    await another.click({ timeout: BUTTON_MS });
+    await until(async () => (await windows.count()) === 2, PLACE_MS, "no second window opened");
+    await sleep(PLACE_MS);
+  }
+  const second = windows.last();
+  const chooser = chooserOf(second);
+  await workbench.chooseOption(chooser, "Coding model", CUSTOMER_SHAPE_MODEL, { waitMs: RUN_MS });
+  await workbench.chooseOption(chooser, "Run authority", FULL_ACCESS.label);
+  return second;
+}
+
+/** One product of its own per way, so that no way inherits a held run, and its processes. */
+class Bench {
+  constructor(context, table) {
+    this.context = context;
+    this.table = table;
+  }
+
+  observe(table) {
+    this.table = table;
+    this.processes?.observe(table, Date.now());
+  }
+
+  /** From here on every new process below the server belongs to the next run; an earlier wait ends. */
+  begin() {
+    const file = join(this.context.stateDir, "ui.pid");
+    const pid = Number(readFileSync(file, "utf8").split(/\r?\n/u)[0]);
+    this.processes = new RunProcesses(pid, this.table);
+  }
+
+  /** Whether the current run asked its model and waits; `false` once another run began. */
+  async modelWaits() {
+    const { twin } = this.context;
+    const { processes } = this;
+    const from = twin.requests.length;
+    const isOver = () => this.processes !== processes;
+    await until(
+      () => isOver() || twin.requests.slice(from).some(({ delayed }) => delayed),
+      RUN_MS,
+      "the run never asked its model as planned",
+    );
+    return !isOver();
+  }
+
+  /** Ends the process of the run that the way names, once the model has its last question. */
+  async breakRun(ends) {
+    if (!(await this.modelWaits())) return undefined;
+    const victim =
+      (ends === "runtime" ? undefined : this.outermost(HELPER)) ?? this.outermost(RUNTIME);
+    this.processes.freeze();
+    if (victim === undefined) return undefined;
+    process.kill(victim.pid, "SIGKILL");
+    return victim.name.toLowerCase();
+  }
+
+  /** A confined run has two supervisors, of which the older one started the other. */
+  outermost(name) {
+    const [oldest] = this.processes
+      .live(this.table)
+      .filter((entry) => entry.name.toLowerCase() === name)
+      .toSorted((left, right) => (BigInt(left.created) < BigInt(right.created) ? -1 : 1));
+    return oldest;
+  }
+
+  /** Another program opens the runtime's database of this run, the only one its product has. */
+  async holdRun() {
+    if (!(await this.modelWaits())) return undefined;
+    const { stateDir } = this.context;
+    const found = readdirSync(stateDir, { recursive: true }).filter(
+      (file) =>
+        basename(file) === "opencode.db" && file.includes(join("coding-runtime", "opencode")),
+    );
+    if (found.length !== 1) throw new Error(`expected one runtime database, found ${found.length}`);
+    return holdOpen(join(stateDir, found[0]), "ReadWrite");
+  }
+
+  left() {
+    return (this.processes?.live(this.table) ?? []).map(({ name }) => name.toLowerCase());
+  }
+
+  /** As the person stops and starts Keiko; answers which programs of the run outlived the stop. */
+  async restart() {
+    this.context.stop();
+    await sleep(POLL_MS);
+    const left = this.left();
+    this.context.start();
+    return left;
+  }
+
+  /** One more message whose run breaks as the task did, also confirmed by the person. */
+  async breakAgain(window, workbench, ends) {
+    const { twin } = this.context;
+    this.begin();
+    twin.delayAcceptedStreamingBy(ANSWER_MS);
+    const breaks = this.breakRun(ends);
+    breaks.catch(() => undefined);
+    const answer = await sendNext(window, workbench);
+    twin.delayAcceptedStreamingBy(0);
+    if (answer.runId === undefined) {
+      // Ends the wait, which would otherwise end the process of the next run.
+      this.begin();
+      return answer;
+    }
+    await sleep(SHOWN_MS);
+    return { ...answer, ended: await breaks, confirmed: await confirm(window) };
+  }
+}
+
+/** What the person does before the next message; answers the window they go on in. */
+const STEPS = {
+  "same-window": async (_bench, window) => ({ window }),
+  "new-task": async (_bench, window) => {
+    await startNewTask(window);
+    return { window };
+  },
+  history: async (_bench, window) => {
+    await openFromHistory(window);
+    return { window };
+  },
+  "new-worktree": async (_bench, window, workbench) => {
+    await startInWorktree(window, workbench);
+    return { window };
+  },
+  restart: async (bench, window) => {
+    const leftAfterStop = await bench.restart();
+    return { window: await comeBack(window, bench.context), leftAfterStop };
+  },
+  "second-window": async (_bench, window, workbench) => ({
+    window: await secondWindow(window, workbench),
+  }),
+  "confirm-in-first": async (_bench, window, workbench) => {
+    const confirmed = await confirm(window.page().locator(workbench.WORKBENCH).first());
+    return { window, confirmed };
+  },
+  "second-window-new-worktree": async (_bench, window, workbench) => {
+    const second = await secondWindow(window, workbench);
+    await workbench.chooseOption(chooserOf(second), "Work in", WORKTREE_SHOWN);
+    await sleep(PLACE_MS);
+    return { window: second };
+  },
+};
+
+async function tryStep(bench, way, step, { window, workbench }) {
+  if (step === AGAIN) {
+    // Only a restart frees a window that refuses everything, and the second break needs a start.
+    const answer = await bench.breakAgain(window, workbench, way.ends);
+    if (answer.runId !== undefined) return { ...answer, window };
+    const { window: again } = await STEPS.restart(bench, window);
+    return { ...(await bench.breakAgain(again, workbench, way.ends)), window: again };
+  }
+  const { window: current, ...facts } = await STEPS[step](bench, window, workbench);
+  return { ...facts, ...(await sendNext(current, workbench)), window: current };
+}
+
+/** What the person does once the run is over, one step after the other until a message runs. */
+async function afterTheRun(bench, way, { window, picture, workbench, holding }) {
+  const facts = { answers: [], reportOffered: await reportOffered(window) };
+  if (!TERMINAL_STATES.includes(await window.getAttribute("data-state")))
+    facts.stoppedAs = await stopRun(window);
+  if (!way.unconfirmed) facts.confirmed = await confirm(window);
+  if (way.holds) facts.held = await (await holding)?.release();
+  await picture("confirmed.png");
+  facts.leftAfterRun = bench.left();
+  let current = window;
+  for (const step of way.tries ?? ["same-window", "restart"]) {
+    const answer = await tryStep(bench, way, step, { window: current, workbench }).catch(
+      (error) => ({ outcome: "broke", reason: shortly(error), window: current }),
+    );
+    current = answer.window;
+    facts.answers.push({ step, ...answer, window: undefined });
+    await picture(`${step}.png`);
+    if (answer.outcome === "ended" && step !== AGAIN) break;
+    const told = withoutPaths(await current.innerText().catch(() => "")).replaceAll("\n", " | ");
+    process.stdout.write(`window ${way.name} ${step}: ${told.slice(-1_500)}\n`);
+  }
+  return facts;
+}
+
+const changesOf = (root) =>
+  CHANGED_FILES.map((file) => {
+    const path = join(root, file);
+    return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  });
+
+async function runBrokenWay(bench, session, way) {
+  const { context } = bench;
+  const { twin } = context;
+  const repository = createProject(context, `break-${way.name}`, addCodingProject);
+  const from = twin.requests.length;
+  const beforeLastAnswer = () => way.ends && twin.delayAcceptedStreamingBy(ANSWER_MS);
+  if (way.holds) twin.delayAcceptedStreamingBy(HOLD_MS);
+  bench.begin();
+  const holding = way.holds ? bench.holdRun() : undefined;
+  holding?.catch(() => undefined);
+  const breaks = way.ends === undefined ? Promise.resolve() : bench.breakRun(way.ends);
+  breaks.catch(() => undefined);
+  let root;
+  let changes = [];
+  let asked;
+  let facts;
+  const place = { worktree: true, mode: FULL_ACCESS, inWindow: true };
+  const run = await runWay(context, session, place, {
+    ...{ repository, text: TASK, budgetMs: RUN_MS },
+    plan: (folder) => {
+      root = folder;
+      return brokenPlan(folder, way, beforeLastAnswer);
+    },
+    afterwards: async (window, picture, workbench) => {
+      asked = twin.requests.slice(from);
+      twin.delayAcceptedStreamingBy(0);
+      twin.planToolSequence({ next: () => undefined });
+      changes = changesOf(root);
+      facts = await afterTheRun(bench, way, { window, picture, workbench, holding });
+    },
+  }).finally(async () => {
+    twin.delayAcceptedStreamingBy(0);
+    // Also after a way that broke, so that no later one meets a held file.
+    await (await holding?.catch(() => undefined))?.release();
+  });
+  const ended = await breaks;
+  const { runId, state, told } = run;
+  const mistakesMade = asked.filter(({ mistake }) => mistake).length;
+  return {
+    ...{ runId, state, told, ended, mistakesMade },
+    broke:
+      (way.ends === undefined || ended !== undefined) &&
+      (way.mistake === undefined || mistakesMade > 0) &&
+      (!way.holds || facts.held === true),
+    changed: changes.every((text) => text !== undefined),
+    kept: changesOf(root).every((text, index) => text === changes[index]),
+    ...facts,
+  };
+}
+
+const RECORDED = /^(?:runtime\.|coding-runtime\.(?:run|operation|reap|start|turn)|gateway\.)/u;
+const FIELDS = ["outcome", "stage", "reason", "state", "code", "failureCode", "status", "attempt"];
+
+/** What Keiko recorded about one run and about every refused start: names, closed words, numbers. */
+export function recordedFacts(lines, runId) {
+  const recorded = [];
+  for (const line of lines) {
+    const all = { ...line, ...line.extra };
+    const refusedStart = /^stage=start-scope:/u.test(all.code ?? "");
+    if (!refusedStart && !(line.correlationId === runId && RECORDED.test(line.op))) continue;
+    const fields = FIELDS.filter((name) => all[name] !== undefined);
+    const words = fields.map((name) => `${name}=${withoutPaths(String(all[name]))}`);
+    recorded.push([line.op, ...words].join(" ").slice(0, 300));
+  }
+  return recorded;
+}
+
+async function measureWay(bench, way) {
+  const from = Date.now();
+  let facts;
+  let defect;
+  try {
+    bench.context.start();
+    facts = await runBrokenWay(bench, await prepareWorkbench(bench.context), way);
+    defect = recoveryDefect(way, facts);
+  } catch (error) {
+    facts = { reason: shortly(error) };
+    defect = "not-measured";
+  } finally {
+    bench.context.stop();
+  }
+  const seconds = Math.round((Date.now() - from) / 1_000);
+  process.stdout.write(`${JSON.stringify({ way: way.name, defect, seconds, ...facts })}\n`);
+  const recorded = recordedFacts(activityLogLines(bench.context.stateDir), facts.runId);
+  for (const line of recorded.slice(-40)) process.stdout.write(`  ${line}\n`);
+  return defect;
+}
+
+/** `another(name)` sets up the same installed package once more, with a state and project of its own. */
+export async function qualifyRunRecovery(context) {
+  const { KEIKO_CUSTOMER_BREAKS: group } = process.env;
+  if (!Object.hasOwn(BREAKS, group)) throw new Error("unknown group of broken runs");
+  context.stop();
+  let bench;
+  let table = [];
+  const watcher = watchProcesses(
+    (seen) => {
+      table = seen;
+      bench?.observe(seen);
+    },
+    () => process.stdout.write("the process table was not readable any more\n"),
+  );
+  const defects = [];
+  try {
+    await until(() => table.length > 0, BUTTON_MS, "the process table stayed unreadable");
+    for (const way of BREAKS[group]) {
+      bench = new Bench(await context.another(way.name), table);
+      const defect = await measureWay(bench, way);
+      if (defect !== undefined) defects.push({ way: way.name, defect });
+      // The model's late answer to a broken run must not meet the next one.
+      if (way.ends !== undefined) await sleep(ANSWER_MS);
+    }
+  } finally {
+    watcher.close();
+  }
+  process.stdout.write(`${JSON.stringify({ defects })}\n`);
+  if (defects.some(({ defect }) => defect !== "not-measured")) return "stuck-after-a-break";
+  return defects.length === 0 ? "works-on-after-a-break" : "not-measured";
+}

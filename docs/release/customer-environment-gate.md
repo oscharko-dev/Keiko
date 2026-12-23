@@ -133,6 +133,17 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   access while nobody answers whether its scripts may run: without the process guard they must not start before a person agrees. The job prints how often
   each program was started, how long each step took and which process started the runtime. Every
   release has to pass everything here, so the job of a published one can end red.
+- `replaced-programs-breaks` and `replaced-programs-faults` break a run in the middle on Windows, in a real
+  browser window, a new worktree and Full access. In the first the model calls a tool Keiko does not
+  offer, with and without a sentence before it, or an offered one with a wrong argument; or the
+  outermost program of the run, or only its runtime, is ended while the model answers; or another program keeps a file of the runtime's own folder open while Keiko cleans up. In the second
+  the model's gateway answers with 429, 500, 502 or a too long context, or the answer breaks off, is
+  empty, is malformed or never comes: before the first change, after the changes and after the
+  check, once and twelve times in a row. The person confirms a recovery where Keiko asks for one and
+  writes the next message in the same window, which has to run; no change may be lost, and a mistake of
+  the model alone must not ask for a recovery. Where the message is refused, the job also tells whether
+  a restart, a new worktree or a second Workbench helps. npm 1.7.2 is
+  the negative control; a machine on which it gets on after every one of its breaks ends red, which then is the finding.
 - `publish-repeated` repeats the first task of Windows publish 30 times on each of four machines and
   names how many failed, because a rare failure stays unseen in a gate that runs the task once.
 - `publish-busy-folder` repeats both tasks of Windows publish in turn, 30 times on each of four machines,
