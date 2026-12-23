@@ -143803,7 +143803,7 @@
   },
   "legacyDiscovery": {
     "dynamicCount": 123,
-    "unknownCategoryCount": 123,
+    "unknownCategoryCount": 124,
     "authoritative": false
   },
   "entries": [
@@ -144218,13 +144218,13 @@
     {
       "op": "ask-human.request",
       "category": "unknown",
-      "site": "packages/keiko-ask-human/src/scenario-table.ts:1065",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:1072",
       "package": "keiko-ask-human"
     },
     {
       "op": "ask-human.request",
       "category": "unknown",
-      "site": "packages/keiko-ask-human/src/scenario-table.ts:1097",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:1104",
       "package": "keiko-ask-human"
     },
     {
@@ -144236,13 +144236,13 @@
     {
       "op": "ask-human.request",
       "category": "unknown",
-      "site": "packages/keiko-ask-human/src/scenario-table.ts:1148",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:1155",
       "package": "keiko-ask-human"
     },
     {
       "op": "ask-human.request",
       "category": "unknown",
-      "site": "packages/keiko-ask-human/src/scenario-table.ts:1262",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:1269",
       "package": "keiko-ask-human"
     },
     {
@@ -144254,7 +144254,7 @@
     {
       "op": "ask-human.request",
       "category": "unknown",
-      "site": "packages/keiko-ask-human/src/scenario-table.ts:1285",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:1292",
       "package": "keiko-ask-human"
     },
     {
@@ -144266,19 +144266,19 @@
     {
       "op": "ask-human.request",
       "category": "unknown",
-      "site": "packages/keiko-ask-human/src/scenario-table.ts:1373",
-      "package": "keiko-ask-human"
-    },
-    {
-      "op": "ask-human.request",
-      "category": "unknown",
-      "site": "packages/keiko-ask-human/src/scenario-table.ts:1381",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:1380",
       "package": "keiko-ask-human"
     },
     {
       "op": "ask-human.request",
       "category": "unknown",
       "site": "packages/keiko-ask-human/src/scenario-table.ts:1388",
+      "package": "keiko-ask-human"
+    },
+    {
+      "op": "ask-human.request",
+      "category": "unknown",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:1395",
       "package": "keiko-ask-human"
     },
     {
@@ -144387,6 +144387,12 @@
       "op": "ask-human.request",
       "category": "unknown",
       "site": "packages/keiko-ask-human/src/scenario-table.ts:901",
+      "package": "keiko-ask-human"
+    },
+    {
+      "op": "ask-human.request",
+      "category": "unknown",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:907",
       "package": "keiko-ask-human"
     },
     {

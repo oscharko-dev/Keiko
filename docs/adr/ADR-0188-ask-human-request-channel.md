@@ -52,10 +52,11 @@ table covers isolation between runs and surfaces, the order of `recover`, and ev
 restart.
 
 Next to the runner, `./scenarios` exports the store contract: checks that a store conflicts on a
-stale revision and on a second create, writes nothing of a commit of which one part conflicts,
-reads every field back as written (also after a restart), keeps `findSettled` to its run, surface
-and digest, and lists the open requests of one surface oldest first. A composition runs these
-checks before the table; the package proves each check against a deliberately broken store.
+stale revision and on a second create, writes nothing of a commit of which one part conflicts, reads
+every field back as written (also after a restart), keeps `findSettled` to its run, surface and
+digest, and lists the open requests of one surface oldest first; a request settled by an update
+leaves the open list and becomes the latest settled one. A composition runs these checks before the
+table; the package proves each check against a deliberately broken store.
 
 ### D2 — Wire contract and closed results
 
@@ -90,11 +91,11 @@ request and carries no notice. A `needs_permission` call may not offer options
 `ask` stores the request before it shows it and returns `pending` with the request id. The run
 continues or pauses as its surface decides; the request has no timeout.
 
-`resume(requestId)` returns `pending` until the person settles the request. After that, exactly one
-caller gets `resumed: true` through a compare-and-set claim; every later call gets the same result
+`resume(requestId)` returns `pending` until the person settles the request. After that, at most one
+caller gets `resumed: true` through a compare-and-set claim; every other call gets the same result
 with `resumed: false`, so retrying clients see one answer. A repeated question that returns the
-earlier result (D5) always answers its own call and takes the same claim: exactly one `resume`
-gets `resumed: true`, and none once the repeat has claimed the request.
+earlier result (D5) always answers its own call and takes the same claim, so no `resume` gets
+`resumed: true` once the repeat has claimed the request.
 
 `resume` keys on the request id. The caller's run id does not have to match, so a standalone client
 can collect an answer from a later MCP session after a restart. The surface must match: a request
@@ -161,11 +162,11 @@ budget-exhausted, run-ended, resumed, saved-to-pod, refused (a malformed call), 
 (with the closed `refusal` `unknown_request`, `already_settled` or `invalid_response`),
 resume-refused (always `unknown_request`), and recovered (with the open and unshown counts).
 Stopping or ending a run without an open request still writes its declined or run-ended line, with
-an open count of 0; stopping or ending a run that is already closed, stopped or ended, writes no
-line. A
-saved-to-pod line is written whenever the person asked to save material, with `savedToPod: false`
-when nothing was saved, also when the composition binds no `MaterialSink`.
-`ask-human.request.failed` records eight closed failure kinds:
+an open count of 0. Stopping a run that is already stopped or ended, or ending a run that is already
+ended, writes no line; ending a stopped run writes its run-ended line. A saved-to-pod line is
+written whenever the person asked to save material, with `savedToPod: false` when nothing was saved,
+also when the composition binds no `MaterialSink`. `ask-human.request.failed` records eight closed
+failure kinds:
 
 | Failure kind        | Error kind          | Level | What happens                                                                                            |
 | ------------------- | ------------------- | ----- | ------------------------------------------------------------------------------------------------------- |

@@ -1,6 +1,6 @@
 // The one owner of Ask Human requests (ADR-0188). It validates a call, applies the per-run rules
 // (one open request, repeat, limit, stop asking, run end), stores every request before it is shown,
-// and lets exactly one caller resume a settled request. It holds no state between calls: every
+// and lets at most one caller resume a settled request. It holds no state between calls: every
 // decision reads the store, so an owner in another process over the same store behaves the same.
 
 import { randomUUID } from "node:crypto";
@@ -454,8 +454,8 @@ function duplicateResult(
 
 /**
  * A repeated question gets the earlier result: a repeat always answers its own call. It also claims
- * the request with the same compare-and-set as `resume`, so exactly one `resume` gets
- * `resumed: true`, and none once the repeat has claimed it.
+ * the request with the same compare-and-set as `resume`, so at most one `resume` gets
+ * `resumed: true`: none once the repeat has claimed the request.
  */
 async function repeatResult(
   deps: Deps,

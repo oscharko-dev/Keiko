@@ -309,8 +309,9 @@ export interface AskHumanUnknownRequest {
 }
 
 /**
- * What collecting a request by id returns. Exactly one caller gets `resumed: true` for a settled
- * request; every later caller gets the same result with `resumed: false`, so a run continues once.
+ * What collecting a request by id returns. At most one caller gets `resumed: true` for a settled
+ * request, none once a repeated question has handed the result over; every other caller gets the
+ * same result with `resumed: false`, so a run continues once.
  */
 export interface AskHumanResumption {
   readonly resumed: boolean;

@@ -245,7 +245,10 @@ async function expectWritten(
   },
   label: string,
 ): Promise<void> {
-  const runs = await Promise.all(written.runs.map((run) => store.readRun(run)));
+  // A run is read by its bare key, as the owner reads it.
+  const runs = await Promise.all(
+    written.runs.map((run) => store.readRun({ surface: run.surface, runId: run.runId })),
+  );
   deepStrictEqual(runs, written.runs, where(ROUND_TRIP, `runs ${label}`));
   const requests = await Promise.all(
     written.requests.map((record) => store.readRequest(record.requestId)),
@@ -266,14 +269,27 @@ async function roundTrip(subject: AskHumanStoreContractSubject): Promise<void> {
     parentCorrelationId: _parent,
     ...minimal
   } = requestRecord("contract-request-3", { surface: "chat", runId: "contract-run-c" });
-  await store.commit({
-    run: { next: run },
-    requests: [{ next: open }, { next: answered }, { next: minimal }],
-  });
+  await expectCommit(
+    store,
+    { run: { next: run }, requests: [{ next: open }, { next: answered }] },
+    "committed",
+    where(ROUND_TRIP, "a run with its requests"),
+  );
+  await expectCommit(
+    store,
+    { requests: [{ next: minimal }] },
+    "committed",
+    where(ROUND_TRIP, "a request without optional fields"),
+  );
   const closed = runRecord({ surface: "workbench", runId: "contract-run-b" }, 1, {
     state: "stopped_asking",
   });
-  await store.commit({ run: { next: closed }, requests: [] });
+  await expectCommit(
+    store,
+    { run: { next: closed }, requests: [] },
+    "committed",
+    where(ROUND_TRIP, "a stopped run"),
+  );
   const written = { runs: [run, closed], requests: [open, answered, minimal] };
   await expectWritten(store, written, "before the restart");
   await expectWritten(await subject.reopen(), written, "after the restart");
@@ -331,7 +347,12 @@ async function expectSettledByUpdate(
   unsettled: AskHumanRequestRecord,
 ): Promise<void> {
   const settled = answeredRecord(unsettled.requestId, CHAT_RUN, unsettled.createdAt);
-  await store.commit({ requests: [{ expectedRevision: unsettled.revision, next: settled }] });
+  await expectCommit(
+    store,
+    { requests: [{ expectedRevision: unsettled.revision, next: settled }] },
+    "committed",
+    where(FIND_SETTLED, "settling a request by an update"),
+  );
   deepStrictEqual(
     await store.findSettled(CHAT_RUN, DIGEST),
     settled,
@@ -364,7 +385,12 @@ async function listOpen(subject: AskHumanStoreContractSubject): Promise<void> {
   deepStrictEqual(await store.listOpen("workbench"), [other], where(LIST_OPEN, "workbench"));
   // A request settled by an update leaves the list.
   const settledFirst = answeredRecord(first.requestId, CHAT_RUN, first.createdAt);
-  await store.commit({ requests: [{ expectedRevision: first.revision, next: settledFirst }] });
+  await expectCommit(
+    store,
+    { requests: [{ expectedRevision: first.revision, next: settledFirst }] },
+    "committed",
+    where(LIST_OPEN, "settling a request by an update"),
+  );
   deepStrictEqual(
     await store.listOpen("chat"),
     [second, third],

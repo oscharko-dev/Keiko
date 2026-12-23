@@ -197,12 +197,15 @@ const BROKEN: readonly {
   readonly build: StoreBuild;
   /** The store check this defect breaks, by the start of its name. */
   readonly breaks: string;
+  /** The step of that check at which it fails. */
+  readonly failsAt: string;
   readonly scenario: boolean;
 }[] = [
   {
     rule: "a commit that ignores the expected revisions",
     build: { ...SOUND, wrap: ignoresRevisions },
     breaks: "a second create",
+    failsAt: "a second create of the request",
     // Only concurrent writers reach this defect; the store check does.
     scenario: false,
   },
@@ -210,31 +213,36 @@ const BROKEN: readonly {
     rule: "an update that ignores its expected revision",
     build: { ...SOUND, wrap: ignoresUpdateRevisions },
     breaks: "a commit with a stale revision",
+    failsAt: "a request write with a wrong revision",
     scenario: false,
   },
   {
     rule: "a commit that writes its parts until the first conflict",
     build: { ...SOUND, wrap: partWise },
     breaks: "a commit of which one part conflicts",
+    failsAt: "run",
     scenario: false,
   },
   {
     rule: "findSettled that ignores run and surface",
     build: { ...SOUND, wrap: settledAnywhere },
     breaks: "findSettled",
+    failsAt: "this run",
     scenario: true,
   },
   {
     rule: "listOpen that returns every surface, in reverse order",
     build: { ...SOUND, wrap: openEverywhereReversed },
     breaks: "listOpen",
+    failsAt: "chat",
     scenario: true,
   },
   {
     rule: "an index that never moves a request settled by an update",
     build: { ...SOUND, wrap: indexedAtCreation },
     breaks: "findSettled",
-    scenario: false,
+    failsAt: "a request settled by an update",
+    scenario: true,
   },
   {
     rule: "a restart that turns an absent field into null",
@@ -249,12 +257,14 @@ const BROKEN: readonly {
       },
     },
     breaks: "every field reads back",
-    scenario: false,
+    failsAt: "requests after the restart",
+    scenario: true,
   },
   {
     rule: "a restart that loses all run records",
     build: { ...SOUND, reload: reloadWith((snapshot) => ({ ...snapshot, runs: [] })) },
     breaks: "every field reads back",
+    failsAt: "runs after the restart",
     scenario: true,
   },
   {
@@ -272,6 +282,7 @@ const BROKEN: readonly {
       })),
     },
     breaks: "every field reads back",
+    failsAt: "requests after the restart",
     scenario: true,
   },
 ];
@@ -309,8 +320,12 @@ describe("the Ask Human store contract", () => {
     "rejects a store with %s in the check it breaks",
     async (_rule, broken) => {
       const check = checkNamed(broken.breaks);
-      await expect(check.run(subjectOf(broken.build))).rejects.toThrow(
-        `Ask Human store check "${check.name}"`,
+      const failure = await check.run(subjectOf(broken.build)).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(failure instanceof Error ? failure.message.split("\n")[0] : failure).toBe(
+        `Ask Human store check "${check.name}": ${broken.failsAt}`,
       );
       await expect(runAskHumanStoreContract(subjectOf(broken.build))).rejects.toThrow(
         /^Ask Human store check "/u,

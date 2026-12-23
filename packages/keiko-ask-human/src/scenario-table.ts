@@ -887,7 +887,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
     ],
   },
   {
-    name: "stopping or ending a run without an open request still leaves its line",
+    name: "stopping or ending a run without an open request still leaves its line, once",
     steps: [
       {
         step: "stop_asking",
@@ -900,6 +900,13 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-b",
         lines: [{ op: OP, phase: "run-ended", surface: "chat", openCount: 0 }],
       },
+      // Ending a stopped run still writes its line; stopping an ended run writes none.
+      {
+        step: "end_run",
+        run: "run-a",
+        lines: [{ op: OP, phase: "run-ended", surface: "chat", openCount: 0 }],
+      },
+      { step: "stop_asking", run: "run-b", lines: [] },
     ],
   },
   {
