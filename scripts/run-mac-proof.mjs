@@ -32,6 +32,7 @@ import {
   GIT,
   guardedChange,
   REGISTER_PATH,
+  releasesVersion,
   WORKFLOW_PATH,
 } from "./verify-mac-proof.mjs";
 
@@ -113,6 +114,9 @@ function requireAcceptable(cwd, { dev, merged, tree, workflow }) {
   }
   const changed = git(cwd, "diff", "--name-only", "--no-renames", "-z", merged, tree);
   const guarded = guardedChange(changed.split("\0").filter(Boolean));
+  if (releasesVersion(merged, tree, cwd)) {
+    throw new NotCheckedError("a release is checked on GitHub only");
+  }
   const own = file(cwd, `${dev}:${WORKFLOW_PATH}`);
   if (workflow !== own || guarded !== undefined) {
     throw new NotCheckedError("no proof would be accepted: the change touches the check itself");

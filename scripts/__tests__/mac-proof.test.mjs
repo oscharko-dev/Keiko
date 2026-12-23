@@ -371,6 +371,29 @@ posix("what covers nothing", () => {
   });
 });
 
+posix("a release", () => {
+  const release = () => {
+    commit("package.json", JSON.stringify({ version: "1.0.0" }));
+    git(work, "push", "-q", "origin", "dev");
+    return pullRequest(() => commit("package.json", JSON.stringify({ version: "1.1.0" })));
+  };
+
+  it("uses no proof, whatever its branch is called", () => {
+    const pr = release();
+    const lines = [];
+    const options = { base: pr.base, cwd: work, now: NOW, log: (line) => lines.push(line) };
+    expect(coveredChecks(options)).toEqual([]);
+    expect(lines.join("\n")).toContain("the change releases a version");
+  });
+
+  it("is not signed", async () => {
+    const { code, text } = await prove(release());
+    expect(code).toBe(2);
+    expect(text).toContain("a release is checked on GitHub only");
+    expect(proofRefs()).toBe("");
+  });
+});
+
 posix("a change to the check itself", () => {
   // The first three keep dev's text of the job where a reader of single blocks would look for it.
   it.each([
@@ -937,6 +960,33 @@ describe("the parts of a run", () => {
 });
 
 describe("this repository", () => {
+  it("compares on a hosted Mac what a proof may answer, command for command", () => {
+    const root = join(import.meta.dirname, "..", "..");
+    const read = (path) => parse(readFileSync(join(root, path), "utf8"));
+    const { steps } = read(WORKFLOW_PATH).jobs["portable-secure-read"];
+    const comparison = read(".github/workflows/mac-proof-comparison.yml");
+    const { checks } = JSON.parse(readFileSync(join(root, REGISTER_PATH), "utf8"));
+    const [{ steps: registered, leg }] = checks;
+    const commands = (list) =>
+      list
+        .filter((step) => step.run !== undefined && registered.includes(step.name))
+        // A pull request's merge candidate has no counterpart on `dev`.
+        .filter((step) => step.name !== "Verify pull-request merge candidate consistency")
+        .map((step) => [
+          step.name,
+          step.run.replace("${{ matrix.platform_target }}", leg.platform_target),
+        ]);
+    expect(commands(comparison.jobs["secure-read"].steps)).toEqual(commands(steps));
+    expect(commands(steps)).toHaveLength(registered.length - 1);
+    expect(comparison.jobs["secure-read"]["runs-on"]).toBe(
+      read(WORKFLOW_PATH).jobs["portable-secure-read"].strategy.matrix.include.find(
+        (entry) => entry.platform_target === leg.platform_target,
+      ).runner,
+    );
+    expect(comparison.on.push.branches).toEqual(["dev"]);
+    expect(comparison.on.schedule).toHaveLength(1);
+  });
+
   it("leaves no pull request that changes a module of the verification to a proof", () => {
     const root = join(import.meta.dirname, "..", "..");
     const seen = new Set();
