@@ -103,7 +103,7 @@ async function explainRefusedStart(window, error, picture, bound) {
   const told = await window.innerText().catch(() => "");
   process.stdout.write(`window: ${withoutPaths(told).replaceAll("\n", " | ").slice(-1_500)}\n`);
   if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion(bound);
-  throw Object.assign(error, { told });
+  throw Object.assign(error, { told, bound });
 }
 
 async function openBrowser() {

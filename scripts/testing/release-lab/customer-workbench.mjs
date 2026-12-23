@@ -151,8 +151,8 @@ export function activateWorktree(session, workspaceId) {
 }
 
 /** Work in a checkout of its own, as the window sets it up; answers the folder of that checkout. */
-export async function selectWorktree(session, repository, { asRegistered = false } = {}) {
-  const root = asRegistered ? repository : realpathSync(repository);
+export async function selectWorktree(session, repository) {
+  const root = realpathSync(repository);
   const requestedBy = REQUESTED_BY;
   const post = (path, body) => postWorkspace(session, path, body);
   await post("/api/projects", { path: root });

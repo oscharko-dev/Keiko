@@ -22,9 +22,10 @@
 // `worktree-history-local` opens an earlier task of the person's own folder from Coding History,
 // after the window last worked in a worktree: that is no choice of a place, so Keiko has to ask.
 // `worktree-history-local-unasked` is that with a release that does not ask yet.
-// `worktree-linked-gone` registers the project through a link to its folder and deletes the worktree;
-// in `worktree-linked-cleaned` Keiko itself also removed the entry of that worktree, and in
-// `worktree-linked-new-window` it is still there and the person opens the project in a new browser.
+// In the `worktree-linked` ways Keiko knows the project only through a link to its folder. The older
+// release starts nothing there, so the person only chose a worktree, and opens the project in a new
+// browser after the update. In `worktree-linked-new-window` the worktree is still there,
+// `worktree-linked-gone` deletes it, and in `worktree-linked-cleaned` Keiko also removed its entry.
 // `local-goes-on` never leaves the person's own folder: a new task, a restart of Keiko and a new
 // browser must not ask anything.
 import { execFileSync } from "node:child_process";
@@ -76,14 +77,15 @@ const LOCAL = "/api/task-workspaces/local";
 const LINK = "linked-project";
 /** What the window says about a repository that Git does not open for this account. */
 const FOREIGN_FOLDER = /belongs to another account/u;
+const LINKED = {
+  ...{ place: "worktree", linked: true, chosen: true, asks: true, newWindow: true },
+  expected: ["asked"],
+};
 const WAYS = {
   worktree: { place: "worktree", expected: ["kept-working"] },
   local: { place: "local", expected: ["kept-working"] },
   "local-goes-on": { place: "local", goesOn: true, expected: ["goes-on"] },
-  "worktree-linked-new-window": {
-    ...{ place: "worktree", linked: true, asks: true, newWindow: true },
-    expected: ["asked"],
-  },
+  "worktree-linked-new-window": LINKED,
   "worktree-history-local": {
     ...{ place: "worktree", localBefore: true, asks: true },
     expected: ["asked"],
@@ -92,11 +94,8 @@ const WAYS = {
     ...{ place: "worktree", localBefore: true, asks: true },
     expected: ["not-asked-local", "own-folder-changed"],
   },
-  "worktree-linked-gone": { place: "worktree", linked: true, gone: true, expected: ["asked"] },
-  "worktree-linked-cleaned": {
-    ...{ place: "worktree", linked: true, gone: true, cleaned: true },
-    expected: ["asked"],
-  },
+  "worktree-linked-gone": { ...LINKED, gone: true },
+  "worktree-linked-cleaned": { ...LINKED, gone: true, cleaned: true },
   "worktree-then-own-folder": {
     ...{ place: "worktree", askServer: true },
     expected: ["own-folder-by-choice-only"],
@@ -128,10 +127,9 @@ const WAYS = {
 };
 
 /** Selects the place of work as the window does and answers the folder the task works in. */
-async function choosePlace(session, repository, { place, linked }) {
+async function choosePlace(session, repository, { place }) {
   if (place === "worktree") {
-    const chosen = await selectWorktree(session, repository, { asRegistered: linked });
-    return chosen.managedWorktreePath;
+    return (await selectWorktree(session, repository)).managedWorktreePath;
   }
   await selectRepository(session, repository);
   return repository;
@@ -148,6 +146,21 @@ function folderInUse(repository) {
 }
 
 const SIMPLE_RUN = { text: SIMPLE_TASK, model: CUSTOMER_SHAPE_MODEL, mode: FULL_ACCESS };
+
+/** Registers the project under the link alone, which is then the only name Keiko knows. */
+async function registerLinked(session, repository) {
+  const { status } = await session.request("POST", "/api/projects", { path: repository });
+  if (status !== 201) throw new Error(`the linked project was answered with HTTP ${status}`);
+}
+
+async function useLinkedWorktree(server) {
+  const { repository } = server;
+  await registerLinked(await server.pair(), repository);
+  const prepare = () => undefined;
+  const kept = await chooseWorktree(server, { repository, prepare, ownRepository: true });
+  const placeBefore = await placeInUse(await server.pair());
+  return { root: folderInUse(repository), placeBefore, kept };
+}
 
 async function useChosenWorktree(server, { history = false }) {
   const { repository } = server;
@@ -196,6 +209,7 @@ async function useWorktreeAfterLocal(server) {
 }
 
 async function useWindow(server, way) {
+  if (way.linked) return useLinkedWorktree(server);
   if (way.chosen || way.history) return useChosenWorktree(server, way);
   if (way.localBefore) return useWorktreeAfterLocal(server);
   let root;
@@ -238,7 +252,8 @@ async function workOn(server, { kept }, { localBefore, newWindow }) {
   } catch (error) {
     if (error instanceof PlaceQuestion) return { asked: true, bound: error.bound };
     const reason = withoutPaths(error.message).slice(0, 300);
-    return { asked: false, task: "broke", reason, toldWhy: FOREIGN_FOLDER.test(error.told) };
+    const toldWhy = FOREIGN_FOLDER.test(error.told);
+    return { asked: false, task: "broke", reason, toldWhy, bound: error.bound };
   }
 }
 
