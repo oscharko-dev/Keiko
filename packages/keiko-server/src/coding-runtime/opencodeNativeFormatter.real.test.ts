@@ -666,6 +666,8 @@ describe("pinned native OpenCode built-in formatter governance", () => {
         formatterKey: "bound",
         egress: "loopback-only",
         repositoryPrettier: true,
+        // Closed: only a kernel egress block would otherwise keep the producer off the registry.
+        npmRegistry: "http://127.0.0.1:9/",
       } as const;
       await withRun(options, async (run) => {
         await scriptedTurn(run, writeCall("module.js", MIS_FORMATTED_JS));
