@@ -173,16 +173,23 @@ describe("accessibility lab target-size geometry (2.5.8)", () => {
       <section id="scroll" tabindex="0" aria-label="Commit draft"></section>
       <hr id="splitter" tabindex="0" style="cursor: col-resize" aria-label="Resize tree" />
       <div id="script" tabindex="-1" style="cursor: pointer"></div>
-      <div id="custom" role="button" tabindex="0"></div>`;
+      <div id="custom" role="button" tabindex="0"></div>
+      <div id="tokens" role="button foo" tabindex="-1"></div>
+      <div id="cell" role="gridcell" tabindex="0"></div>
+      <div id="roving" role="gridcell" tabindex="-1"></div>`;
     const verdict = (id) => acceptsPointer(document.getElementById(id));
-    expect(["plain", "drop", "scroll", "splitter", "script", "custom"].map(verdict)).toEqual([
-      true,
-      false,
-      false,
-      true,
-      false,
-      true,
-    ]);
+    const ids = [
+      "plain",
+      "drop",
+      "scroll",
+      "splitter",
+      "script",
+      "custom",
+      "tokens",
+      "cell",
+      "roving",
+    ];
+    expect(ids.map(verdict)).toEqual([true, false, false, true, false, true, true, true, false]);
   });
 
   it("measures the circle against the nearest point of a rectangle", () => {

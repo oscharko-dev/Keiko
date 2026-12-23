@@ -26,6 +26,8 @@ const INTERACTIVE_ROLES = [
   "textbox",
   "searchbox",
 ];
+// Roles that are widgets only as Tab stops: a focusable splitter, grid cell or header.
+const WIDGET_STOP_ROLES = ["separator", "gridcell", "row", "columnheader", "rowheader"];
 const TARGET_SELECTOR = `${FOCUSABLE}, ${INTERACTIVE_ROLES.map((item) => `[role="${item}"]`).join(", ")}`;
 // A native list box (a <select> the app drives from a search field) is a composite too.
 const COMPOSITE_SELECTOR = [
@@ -371,16 +373,19 @@ function positiveTabindex(root) {
 
 /**
  * Whether a focusable element takes pointer input as a 2.5.8 target. Never with pointer-events
- * none (a drop zone that wakes only during a drag). A plain element without a native or
- * interactive role (a scroll region only Tab reaches) counts only when its cursor says it acts,
- * and never as a script focus target (tabindex -1).
+ * none (a drop zone that wakes only during a drag). A Tab stop with a widget role (a splitter, a
+ * grid cell) always counts; a plain element without a native or interactive role (a scroll
+ * region only Tab reaches) only when its cursor says it acts; neither as a script focus target
+ * (tabindex -1).
  */
 export function acceptsPointer(element) {
   const style = getComputedStyle(element);
   if (style.pointerEvents === "none") return false;
-  if (element.matches(INTERACTIVE_SELECTOR) || element.isContentEditable === true) return true;
+  const elementRole = role(element);
+  if (element.matches(INTERACTIVE_SELECTOR) || INTERACTIVE_ROLES.includes(elementRole)) return true;
+  if (element.isContentEditable === true) return true;
   if (element.getAttribute("tabindex") === "-1") return false;
-  return !["", "auto", "default"].includes(style.cursor);
+  return WIDGET_STOP_ROLES.includes(elementRole) || !["", "auto", "default"].includes(style.cursor);
 }
 
 function isTarget(element) {
@@ -820,6 +825,7 @@ function constantsPrelude() {
     `const FOCUSABLE = ${JSON.stringify(FOCUSABLE)};`,
     `const INTERACTIVE_ROLES = ${JSON.stringify(INTERACTIVE_ROLES)};`,
     `const TARGET_SELECTOR = ${JSON.stringify(TARGET_SELECTOR)};`,
+    `const WIDGET_STOP_ROLES = ${JSON.stringify(WIDGET_STOP_ROLES)};`,
     `const COMPOSITE_SELECTOR = ${JSON.stringify(COMPOSITE_SELECTOR)};`,
     `const MEMBER_SELECTOR = ${JSON.stringify(MEMBER_SELECTOR)};`,
     `const STATE_CLASS = ${regex(STATE_CLASS)};`,
