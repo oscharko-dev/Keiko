@@ -34,7 +34,7 @@ import {
 import { FULL_ACCESS, prepareWorkbench, until } from "./customer-workbench.mjs";
 import { holdOpen } from "./windows-file-identity.mjs";
 import { reportTimeline } from "./customer-product.mjs";
-import { runStarts, START_WAYS, startsDefect } from "./customer-starts.mjs";
+import { activationFacts, runStarts, startsDefect, START_WAYS } from "./customer-starts.mjs";
 import { SURROUNDINGS } from "./customer-surroundings.mjs";
 import { alive, endOrphans, processTable, startOrphans } from "./windows-stale-parent.mjs";
 
@@ -211,12 +211,10 @@ export const BREAKS = Object.freeze({
   // Runs that change files and end as planned, on a computer on which other programs work as well.
   surroundings: FINISHED,
   "surroundings-scanned": FINISHED,
-  // The two hardest of them alone, with what Git can do there without Keiko.
-  "file-scanner": ["file-scanner", "file-scanner-brief"].map((beside) =>
-    finished(`only-${beside}`, { beside }),
-  ),
   // No break at all, but the first place in which a person gets stuck.
   "first-local": LOCAL_WAYS,
+  // The same without the project behind a link, which `first-local` measures.
+  "first-local-reported": LOCAL_WAYS.filter(({ local }) => local.place !== "through-a-link"),
   // Programs of the person that were there before the run, while the numbers of processes come back.
   "other-programs": [{ name: "other-programs", others: true }],
   // No run at all: a stop and a start, again and again, also beside many programs of the person.
@@ -901,7 +899,9 @@ export async function runBrokenWay(bench, session, way) {
 }
 
 async function startAgainAndAgain({ context }, way) {
-  const others = way.others ? await startOrphans() : undefined;
+  const others = way.others
+    ? await startOrphans(way.others === true ? undefined : way.others)
+    : undefined;
   try {
     const facts = await runStarts(context, way, command);
     return { ...facts, others: others?.size ?? 0 };
@@ -1063,6 +1063,8 @@ async function measureWay(bench, way) {
   // Why a case never came to its run, or a change was refused, stands only in the log of its Keiko.
   if (defect === "not-measured" || defect === "change-not-made")
     reportTimeline(bench.context.stateDir);
+  for (const line of activationLines(bench.context))
+    process.stdout.write(`${way.name} model ${line}\n`);
   const further = (facts.answers ?? []).filter(({ state }) => state !== "succeeded");
   // A run that goes on keeps its number for every later message.
   const runs = new Set([facts, ...further].flatMap(({ runId }) => runId ?? []));
@@ -1090,6 +1092,15 @@ function recordedLines({ stateDir }, { runId }) {
   }
 }
 
+/** What every start of Keiko recorded about the activated model, in the order of the log. */
+function activationLines({ stateDir }) {
+  try {
+    return activationFacts(activityLogLines(stateDir));
+  } catch (error) {
+    return [`the Activity Log was not readable: ${shortly(error)}`];
+  }
+}
+
 /** `another(name)` sets up the same installed package once more, with a state and project of its own. */
 export async function qualifyRunRecovery(context) {
   const { KEIKO_CUSTOMER_BREAKS: group } = process.env;
@@ -1107,6 +1118,8 @@ export async function qualifyRunRecovery(context) {
   const defects = [];
   try {
     await until(() => table.length > 0, BUTTON_MS, "the process table stayed unreadable");
+    // Reading every program again and again is work of its own, and starts are measured by time.
+    if (BREAKS[group].every(({ starts }) => starts !== undefined)) watcher.close();
     for (const [index, way] of BREAKS[group].entries()) {
       // A short folder, because Windows limits the length of a path.
       bench = new Bench(

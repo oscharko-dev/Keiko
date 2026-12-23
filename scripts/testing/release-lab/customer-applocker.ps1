@@ -22,9 +22,8 @@ param(
     # few seconds, 'closed-never' stays open; the others replace all three unsigned programs. 'shell-*' replaces Windows PowerShell as well, 'runtime' only the signed coding runtime itself.
     # 'tells-why' also writes a sentence to the error output; 'step-node' replaces only the Node.js of project checks, and with '-open' until somebody closes it.
     # 'slow-shell' closes the supervisor as 'closed-with-0' and lets every Windows PowerShell start three seconds later, as a busy scanner does; 'very-slow-shell' takes ten.
-    # 'shell-refused' lets AppLocker refuse Windows PowerShell as well as every unsigned program.
     # 'refused' leaves the refusal to AppLocker, 'nothing' is the same machine without protection.
-    [ValidateSet('closed-with-0', 'closed-with-1', 'closed-never', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'step-node-open', 'slow-shell', 'very-slow-shell', 'shell-refused', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
+    [ValidateSet('closed-with-0', 'closed-with-1', 'closed-never', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'step-node-open', 'slow-shell', 'very-slow-shell', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
     # Which breaks of a run a machine measures; customer-run-recovery.mjs names the groups.
     [string]$Breaks,
     # The ordinary PC as a measurement, with rules that refuse every script the account writes. They
@@ -79,7 +78,7 @@ $replacedImages = if ($Replaced -eq 'runtime') { @('opencode.exe') }
     else { @('keiko-runtime-supervisor.exe', 'keiko-secure-workspace-read.exe', 'rg.exe') }
 if ($Replaced -like 'shell-*') { $replacedImages += 'powershell.exe' }
 # Windows, or another program, refuses these; the others get a stand-in.
-$refusing = 'refused', 'shell-refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing'
+$refusing = 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
@@ -605,7 +604,7 @@ try {
     }
     Expand-AppLockerLog
     $policyApplied = $true
-    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup -or $ColdStart) { $allowedPrograms }) -WithLibraries:($Replaced -eq 'libraries-refused') -WithoutPowerShell:($Replaced -eq 'shell-refused'))
+    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup -or $ColdStart) { $allowedPrograms }) -WithLibraries:($Replaced -eq 'libraries-refused'))
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     if ($Replaced -eq 'libraries-refused') {

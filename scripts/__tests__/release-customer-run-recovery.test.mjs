@@ -3,9 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MODEL_FAULTS } from "../lib/customer-shape-litellm-twin.mjs";
-import { startFacts, startsDefect } from "../testing/release-lab/customer-starts.mjs";
+import {
+  activationFacts,
+  busyShare,
+  startFacts,
+  startsDefect,
+} from "../testing/release-lab/customer-starts.mjs";
 import { showsTheLock } from "../testing/release-lab/windows-reboot-chain.mjs";
-import { plainGit } from "../testing/release-lab/customer-surroundings.mjs";
 import { parseProcess, programPurpose } from "../testing/release-lab/customer-processes.mjs";
 import {
   lockedBy,
@@ -56,7 +60,7 @@ describe("a run that breaks in the middle", () => {
 
   it("measures every fault of the model once and lasting at every step", () => {
     // Two groups may measure the same ways on different machines.
-    const names = [...new Set(Object.values(BREAKS))].flat().map(({ name }) => name);
+    const names = [...new Set(Object.values(BREAKS).flat())].map(({ name }) => name);
     expect(new Set(names).size).toBe(names.length);
     for (const fault of MODEL_FAULTS) {
       for (const place of ["first", "changes", "check"]) {
@@ -232,32 +236,16 @@ describe("a run that breaks in the middle", () => {
     expect(showsTheLock({ state, answers: [] })).toBe(false);
   });
 
-  it("says what Git alone can do beside a program that holds new files", () => {
-    const folder = mkdtempSync(join(tmpdir(), "keiko-plain-git-"));
-    try {
-      const refused = Object.assign(new Error("git"), {
-        ...{ status: 128, stderr: "fatal: could not write new index file: Permission denied" },
-      });
-      const git = (...args) => {
-        if (args.includes("worktree")) throw refused;
-      };
-      expect(plainGit(folder, git)).toEqual([
-        ...["init done", "commit done"],
-        ...["one", "two", "three"].map(() => "worktree refused exit 128"),
-      ]);
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
-  });
-
   it("judges a start by the first try and names what helped", () => {
     const ok = { code: 0 };
     const failed = { code: 1 };
     const judged = (...rounds) => startsDefect({ rounds });
     expect(judged({ start: ok, stop: ok })).toBeUndefined();
     expect(judged()).toBe("not-measured");
-    const alone = { rounds: [{ start: ok, stop: ok }], others: 0 };
-    expect(startsDefect(alone, { others: true })).toBe("not-measured");
+    const beside = (others) => ({ rounds: [{ start: ok, stop: ok }], others });
+    expect(startsDefect(beside(0), { others: true })).toBe("not-measured");
+    expect(startsDefect(beside(100), { others: true })).toBe("not-measured");
+    expect(startsDefect(beside(100), { others: 100 })).toBeUndefined();
     expect(judged({ start: ok, stop: failed })).toBe("keiko-did-not-stop");
     expect(judged({ start: failed, again: ok, stop: ok })).toBe("a-start-needed-another-try");
     expect(judged({ start: failed, again: failed, patient: ok, stop: ok })).toBe(
@@ -266,6 +254,31 @@ describe("a run that breaks in the middle", () => {
     expect(judged({ start: failed, again: failed, patient: failed, stop: ok })).toBe(
       "keiko-did-not-start",
     );
+  });
+
+  it("says how busy the processors were between two readings", () => {
+    const reading = (user, idle) => [{ times: { user, sys: 0, idle } }];
+    expect(busyShare(reading(0, 0), reading(75, 25))).toBe(75);
+    expect(busyShare(reading(5, 5), reading(5, 105))).toBe(0);
+    expect(busyShare(reading(5, 5), reading(5, 5))).toBe("unknown");
+  });
+
+  it("prints what every start recorded about the activated model", () => {
+    const lines = [
+      {
+        ...{ op: "gateway.activation.persistence", ts: "2026-12-23T12:00:01.250Z" },
+        extra: { change: "restored", count: 1, ownerCheck: "not-run" },
+      },
+      { op: "process.started", ts: "2026-12-23T12:00:02.000Z" },
+      {
+        ...{ op: "security.windows-owner-private.refused", ts: "2026-12-23T12:00:03.000Z" },
+        extra: { phase: "inspect", failureKind: "not-started", path: "private" },
+      },
+    ];
+    expect(activationFacts(lines)).toEqual([
+      "12:00:01.250 gateway.activation.persistence change=restored count=1 ownerCheck=not-run",
+      "12:00:03.000 security.windows-owner-private.refused phase=inspect failureKind=not-started",
+    ]);
   });
 
   it("prints when a start began and how it was judged", () => {

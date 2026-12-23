@@ -14,7 +14,7 @@ const SYSTEM = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 const PING = join(SYSTEM, "PING.EXE");
 // Longer than any job, so that none of them ends by itself.
 const WAITS = ["-n", "9000", "127.0.0.1"];
-const ORPHANS = 300;
+export const ORPHANS = 300;
 const STARTS = 6_000;
 const WANTED = 5;
 const LISTING =

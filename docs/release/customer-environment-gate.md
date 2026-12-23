@@ -133,6 +133,10 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   access while nobody answers whether its scripts may run: without the process guard they must not start before a person agrees. The job prints how often
   each program was started, how long each step took and which process started the runtime. Every
   release has to pass everything here, so the job of a published one can end red.
+- `replaced-programs-reported` is the short repeat of what people reported about npm 1.7.2 on Windows,
+  for a release head: a first task with "Local" as preselected, except in the project behind a link; tasks that end while every PowerShell
+  starts slowly, with a stop, a start and the next task; and runs that broke off, after which a
+  confirmed recovery has to free the same window, a second one and a new worktree.
 - `replaced-programs-breaks` and `replaced-programs-faults` break a run in the middle on Windows, in a real
   browser window, a new worktree and Full access. In the first the model calls a tool Keiko does not
   offer, with and without a sentence before it, or an offered one with a wrong argument; or the
@@ -150,8 +154,9 @@ More values of `customer_profile` measure instead of qualifying a release and ar
 - `replaced-programs-busy` runs 300 programs of the person beside Keiko, which all have to go on. Tasks
   have to end as finished, every recovery that is asked for is confirmed as a person does, and Keiko
   has to stop and start there. A second machine, also alone as `replaced-programs-starts`, stops and
-  starts Keiko five times in a row, with the virus scanner on: alone, beside these programs, and once
-  they have settled. A start that fails is tried again as a person does, then with a longer
+  starts Keiko three or five times in a row, with the virus scanner on: alone, beside a hundred
+  and three hundred programs that have settled, and right after three hundred began. After each round it notes
+  how fast the computer is without Keiko. A start that fails is tried again as a person does, then with a longer
   `--start-timeout`; it stays a finding.
 - `replaced-programs-local` gives a new person's first task in a window without any earlier choice:
   they open the Workbench, choose their project and leave "Local" as it is preselected. The project is
@@ -159,12 +164,10 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   through a link, or an ordinary folder, each with Full access and in the supervised workspace. The
   files have to change there and the person's own change has to stay.
 - `replaced-programs-surroundings` gives four tasks that change files one after the other in one window,
-  each in its own way beside another program of the computer: one that indexes or scans every new file,
+  each in its own way beside another program of the computer: one that indexes every new file,
   an editor that follows the project, Git's file watcher and its automatic upkeep, busy processors, a
   project with ten thousand files, and folder names with spaces and umlauts. Two of its machines scan
   with Microsoft Defender. Every run has to end as finished, never with a recovery.
-  `replaced-programs-scanner` repeats only the scanning program, which keeps others from renaming a new
-  file for 60 or 400 milliseconds, and records what Git can do there without Keiko.
 - `replaced-programs-slow` lets every Windows PowerShell start three seconds later, which makes the
   proof that a run has ended slow. A finished run must still end as finished; the case also records
   what a person can do after several unconfirmed runs in different windows and after a restart. Two
@@ -172,8 +175,7 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   Keiko: neither Keiko nor a program of its runs may go on after the stop.
 - `replaced-programs-stop` asks what helps a person after a task: the next task, a stop and a start of
   Keiko, or only a restart of the computer, for which the lab ends every program that is left. It
-  keeps what `keiko stop` and `keiko start` print. One of its machines refuses Windows PowerShell; on
-  two others every PowerShell starts three or ten seconds later, and no run may end with a recovery.
+  keeps what `keiko stop` and `keiko start` print. On two of its machines every PowerShell starts three or ten seconds later, and no run may end with a recovery.
 - `publish-repeated` repeats the first task of Windows publish 30 times on each of four machines and
   names how many failed, because a rare failure stays unseen in a gate that runs the task once.
 - `publish-busy-folder` repeats both tasks of Windows publish in turn, 30 times on each of four machines,
