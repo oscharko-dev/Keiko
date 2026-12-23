@@ -24,7 +24,7 @@ import {
 import { failureTimeline } from "./customer-product.mjs";
 import { buttonsDefect, createProject, runWay } from "./customer-replaced-programs.mjs";
 import { ASK_FIRST, FULL_ACCESS, prepareWorkbench } from "./customer-workbench.mjs";
-import { undoLastTurn } from "./customer-window.mjs";
+import { PlaceQuestion, undoLastTurn } from "./customer-window.mjs";
 import { signInToGit, startGitServer } from "./git-server.mjs";
 import { ownWork } from "./own-folder.mjs";
 
@@ -32,6 +32,8 @@ const TASK = `${CODING_TASK} Then commit the change and push it.`;
 const TASK_MS = 480_000;
 const SETTLED_MS = 1_000;
 const PASSED = "commit-on-server";
+/** No failure of the edit, but no finished task either: the person has to answer first. */
+const ASKED = "asked-where-to-work";
 /** Both work in a new worktree, because Keiko never pushes the main branch of a project. */
 const WAYS = [
   { name: "publish-full-access", worktree: true, mode: FULL_ACCESS, inWindow: true },
@@ -185,31 +187,45 @@ function watchOwnFolder(repository) {
 
 /** The task in the window, on request with another program beside the files it reads. */
 async function runTask(context, session, way, repository) {
-  const { folderPauseMs } = way;
-  const watched = folderPauseMs === undefined ? undefined : watchOwnFolder(repository);
+  if (way.folderPauseMs !== undefined) return runBesideNeighbour(context, session, way, repository);
+  let plan;
+  try {
+    const work = { repository, text: TASK, budgetMs: TASK_MS };
+    const planned = (root) => (plan = publishPlan(root));
+    return { ...(await runWay(context, session, way, { ...work, plan: planned })), plan };
+  } finally {
+    reportTask(plan);
+  }
+}
+
+async function runBesideNeighbour(context, session, way, repository) {
+  const watched = watchOwnFolder(repository);
   let plan;
   let neighbour;
   try {
     const ended = await runWay(context, session, way, {
-      ...{ repository, text: TASK, budgetMs: TASK_MS, afterwards: watched?.afterwards },
-      plan: (root) => {
-        if (watched !== undefined)
-          neighbour = startBusyFolder(repository, [join(root, "src"), root], folderPauseMs);
-        // The change is staged and tested as it stands, so the other program ends before that.
-        return (plan = publishPlan(root, () => void neighbour?.end()));
+      ...{ repository, text: TASK, budgetMs: TASK_MS, afterwards: watched.afterwards },
+      disturb: (root) => {
+        neighbour = startBusyFolder(repository, [join(root, "src"), root], way.folderPauseMs);
       },
+      // The change is staged and tested as it stands, so the other program ends before that.
+      plan: (root) => (plan = publishPlan(root, () => void neighbour?.end())),
     });
     if ((await neighbour?.end()) === 0) throw new Error("no other program worked beside the files");
-    return { ...ended, plan, own: watched?.facts() };
+    return { ...ended, plan, own: watched.facts() };
+  } catch (error) {
+    // A task that broke may still have written into the person's folder first.
+    const own = watched.facts();
+    if (own.changed.length > 0) return { own };
+    throw error;
   } finally {
-    await reportTask(plan, neighbour);
-    watched?.facts();
+    const made = await neighbour?.end();
+    process.stdout.write(`files made beside the project's: ${made}\n`);
+    reportTask(plan);
   }
 }
 
-async function reportTask(plan, neighbour) {
-  const made = await neighbour?.end();
-  if (made !== undefined) process.stdout.write(`files made beside the project's: ${made}\n`);
+function reportTask(plan) {
   for (const result of [...(plan?.coding.results ?? []), ...(plan?.results ?? [])])
     process.stdout.write(`${JSON.stringify(result)}\n`);
 }
@@ -225,9 +241,9 @@ async function publish(context, session, way, server) {
     way,
     repository,
   );
+  if (own?.changed.length > 0) return "own-folder-changed";
   process.stdout.write(`${way.name}: ${told}\n`);
   if (holdsLogin(plan.answers, server.login)) return "login-shown-to-model";
-  if (own?.changed.length > 0) return "own-folder-changed";
   return publishDefect({
     ...{ state, buttons, results: plan.results },
     coding: codingTaskVerdict(plan.coding.results, root),
@@ -242,6 +258,13 @@ export function holdsLogin(written, { secrets }) {
   return secrets.some((secret) => text.includes(secret));
 }
 
+/** How often each outcome came, per mode, so that a question is never counted as a lost file. */
+export function countOutcomes(outcomes) {
+  const counted = {};
+  for (const outcome of outcomes) counted[outcome] = (counted[outcome] ?? 0) + 1;
+  return counted;
+}
+
 /** The first way that did not end with the commit on the server. */
 export async function qualifyPublish(context) {
   const folder = join(context.stateDir, "..", "git-server");
@@ -252,6 +275,7 @@ export async function qualifyPublish(context) {
     signOut = signInToGit(folder, server.login);
     const session = await prepareWorkbench(context);
     const defects = [];
+    const outcomes = [];
     const ways = waysOf(
       process.env.KEIKO_CUSTOMER_REPEATS,
       process.env.KEIKO_CUSTOMER_FOLDER_PAUSE_MS,
@@ -261,15 +285,17 @@ export async function qualifyPublish(context) {
       const defect = await publish(context, session, way, server).catch((error) => {
         const reason = withoutPaths(`${error.name} ${error.message.split("\n")[0]}`);
         process.stdout.write(`${way.name}: ${reason.slice(0, 300)}\n`);
-        return "broke";
+        return error instanceof PlaceQuestion ? ASKED : "broke";
       });
       process.stdout.write(`${way.name}: ${defect ?? "as expected"}\n`);
+      outcomes.push(`${way.mode.label}: ${defect ?? "as expected"}`);
       if (defect === undefined) continue;
       defects.push(`${way.name}-${defect}`);
       const own = activityLogLines(context.stateDir).slice(before);
       process.stdout.write(`${failureTimeline(own).join("\n")}\n`);
     }
     process.stdout.write(`failed ${String(defects.length)} of ${String(ways.length)}\n`);
+    process.stdout.write(`${JSON.stringify({ outcomes: countOutcomes(outcomes) })}\n`);
     process.stdout.write(`${JSON.stringify({ gitServer: server.facts })}\n`);
     if (holdsLogin(activityLogLines(context.stateDir), server.login)) return "login-in-log";
     return defects[0] ?? PASSED;

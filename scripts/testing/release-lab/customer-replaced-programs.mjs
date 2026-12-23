@@ -194,7 +194,7 @@ function reportWindow(name, text) {
  * the person allows the project's scripts and approves what they are asked.
  */
 export async function runWay(context, session, way, work) {
-  const { repository, text, plan, budgetMs, afterwards } = work;
+  const { repository, text, plan, budgetMs, disturb, afterwards } = work;
   const task = { text, model: CUSTOMER_SHAPE_MODEL, mode: way.mode };
   let root;
   let planned;
@@ -207,7 +207,8 @@ export async function runWay(context, session, way, work) {
     const name = basename(repository);
     const { viewport } = way;
     const place = { name, repository, viewport };
-    const shown = await runInWindow(context, { ...place, prepare, task, budgetMs, afterwards });
+    const watched = { disturb: disturb && (() => disturb(root)), afterwards };
+    const shown = await runInWindow(context, { ...place, prepare, task, budgetMs, ...watched });
     reportWindow(name, shown.text);
     const { runId, snapshot, buttons } = shown;
     const notice = { needed: snapshot.processGuardUnavailable === true, ...shown.notice };

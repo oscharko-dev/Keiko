@@ -17,6 +17,7 @@ import { URL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  countOutcomes,
   holdsLogin,
   publishDefect,
   publishPlan,
@@ -72,6 +73,16 @@ describe("repeating the task", () => {
     expect(await neighbour.end()).toBeGreaterThan(0);
     expect(readdirSync(src)).toEqual(["sum.js"]);
     expect(readdirSync(folder).sort()).toEqual([".git", "src"]);
+  });
+});
+
+describe("the count of the repeated tasks", () => {
+  it("keeps a question to the person apart from a changed folder", () => {
+    const question = "Full access: asked-where-to-work";
+    expect(countOutcomes([question, "Full access: own-folder-changed", question])).toEqual({
+      [question]: 2,
+      "Full access: own-folder-changed": 1,
+    });
   });
 });
 

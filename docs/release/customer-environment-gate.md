@@ -118,12 +118,14 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   release has to pass everything here, so the job of a published one can end red.
 - `publish-repeated` repeats the first task of Windows publish 30 times on each of four machines and
   names how many failed, because a rare failure stays unseen in a gate that runs the task once.
-- `publish-busy-folder` repeats both tasks of Windows publish in turn on two machines, while another program
-  keeps creating and removing files beside the ones Keiko reads, in the same folder and in the project
-  folder, until the last test has passed: 12 times with a change every 15 ms and 30 times with one
-  every 250 ms. The person's own folder holds a change of theirs in the file the task edits; a task that
-  changes a file, the branch, the commit or the staged change there fails, and the job tells whether their change survived and whether undoing the
-  last turn brings the folder back.
+- `publish-busy-folder` repeats both tasks of Windows publish in turn, 30 times on each of four machines,
+  while another program keeps creating and removing files beside the ones Keiko reads, in the same folder
+  and in the project folder, from the moment the window shows the worktree until the last test has
+  passed: on two machines with a change every 15 ms and on two with one every 250 ms. The person's own
+  folder holds a change of theirs in the file the task edits; a task that changes a file, the branch,
+  the commit or the staged change there fails, and the job tells whether their change survived and
+  whether undoing the last turn brings the folder back. A window that asks where to work instead of
+  starting is counted on its own.
 - `cold-starts` starts the process supervisor, the file reader and a private copy of the Node.js of the
   project checks twenty times each, with Microsoft Defender on, on an idle, a busy
   (one working thread per processor) and an overloaded (four) Windows machine whose policy allows them. It reports

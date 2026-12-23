@@ -21,12 +21,13 @@ const VIEWPORT = { width: 1600, height: 1300 };
  * Opens the window on a project, prepares the place of work through the same signed-in browser and
  * runs one task to its end. The person approves what they are asked and applies every change; `text`
  * is what the window shows them at the end, `notice` what became of the notice about the run's guard
- * and `buttons` whether they saw each button they needed without scrolling. `afterwards` works on in
- * the window that is still open.
+ * and `buttons` whether they saw each button they needed without scrolling. `disturb` starts
+ * once the window shows the place of work, and the window is loaded again after it. `afterwards` works
+ * on in the window that is still open.
  */
 export async function runInWindow(
   { port, pairingSecret },
-  { name, repository, prepare, task, budgetMs, viewport = VIEWPORT, afterwards },
+  { name, repository, prepare, task, budgetMs, viewport = VIEWPORT, disturb, afterwards },
 ) {
   // Only here, because a measurement without a window needs neither of them.
   const { chromium } = await import("@playwright/test");
@@ -44,7 +45,7 @@ export async function runInWindow(
     const shots = pictureFolder(name);
     await workbench.openPairedWorkbench(page, fragment, repository);
     await prepare(pageSession(page));
-    const window = await workbench.reopenWorkbench(page);
+    const window = await openPlace(page, workbench, disturb);
     const picture = async (file) => {
       if (shots !== undefined) await page.screenshot({ path: join(shots, file) });
     };
@@ -56,6 +57,7 @@ export async function runInWindow(
     const placed = { ...task, inSelectedPlace: true, look };
     const runId = await workbench.startRun(page, window, placed).catch(async (error) => {
       await picture("start-refused.png");
+      if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion();
       throw error;
     });
     settle = () => stopped(pageSession(page), runId);
@@ -78,6 +80,15 @@ export async function runInWindow(
   }
 }
 
+/** The window lets nothing start until the person says where to work. */
+export class PlaceQuestion extends Error {
+  name = "PlaceQuestion";
+  message = "the window asks where to work";
+}
+
+const WORKTREE_SHOWN = "New local worktree";
+const PLACE_MS = 30_000;
+const PLACE_SAVED_MS = 3_000;
 const NOTICE_MS = 5_000;
 const UNDO_MS = 60_000;
 
@@ -115,6 +126,17 @@ async function closeNotice(window) {
     if (error.name !== "TimeoutError") throw error;
     return { shown: true, closable: true, gone: false };
   }
+}
+
+/** The window on the selected place of work, and after `disturb` once more, as a person reloads it. */
+async function openPlace(page, workbench, disturb) {
+  const window = await workbench.reopenWorkbench(page);
+  if (disturb === undefined) return window;
+  await window.getByText(WORKTREE_SHOWN).first().waitFor({ timeout: PLACE_MS });
+  // The window keeps where it works, and saves that a moment later.
+  await sleep(PLACE_SAVED_MS);
+  disturb();
+  return workbench.reopenWorkbench(page);
 }
 
 async function stopped(session, runId) {
