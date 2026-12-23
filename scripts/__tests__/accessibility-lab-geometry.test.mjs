@@ -13,6 +13,7 @@ import {
 import { PLANTED, evaluateControl } from "../testing/accessibility-lab/negative-control.mjs";
 import {
   PAGE_LIBRARY_SOURCE,
+  acceptsPointer,
   accessibleName,
   anchor,
   colourAlpha,
@@ -165,6 +166,25 @@ describe("accessibility lab element signatures", () => {
 });
 
 describe("accessibility lab target-size geometry (2.5.8)", () => {
+  it("counts only elements that take pointer input as targets", () => {
+    document.body.innerHTML = `
+      <button id="plain">Go</button>
+      <button id="drop" tabindex="-1" style="pointer-events: none" aria-label="Drop tab left"></button>
+      <section id="scroll" tabindex="0" aria-label="Commit draft"></section>
+      <hr id="splitter" tabindex="0" style="cursor: col-resize" aria-label="Resize tree" />
+      <div id="script" tabindex="-1" style="cursor: pointer"></div>
+      <div id="custom" role="button" tabindex="0"></div>`;
+    const verdict = (id) => acceptsPointer(document.getElementById(id));
+    expect(["plain", "drop", "scroll", "splitter", "script", "custom"].map(verdict)).toEqual([
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
+
   it("measures the circle against the nearest point of a rectangle", () => {
     expect(circleHitsRect(10, 10, 12, rect(21, 0, 10, 10))).toBe(true);
     expect(circleHitsRect(10, 10, 12, rect(22, 0, 10, 10))).toBe(false);

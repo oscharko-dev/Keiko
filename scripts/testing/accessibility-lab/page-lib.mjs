@@ -369,14 +369,26 @@ function positiveTabindex(root) {
     .map(describe);
 }
 
+/**
+ * Whether a focusable element takes pointer input as a 2.5.8 target. Never with pointer-events
+ * none (a drop zone that wakes only during a drag). A plain element without a native or
+ * interactive role (a scroll region only Tab reaches) counts only when its cursor says it acts,
+ * and never as a script focus target (tabindex -1).
+ */
+export function acceptsPointer(element) {
+  const style = getComputedStyle(element);
+  if (style.pointerEvents === "none") return false;
+  if (element.matches(INTERACTIVE_SELECTOR) || element.isContentEditable === true) return true;
+  if (element.getAttribute("tabindex") === "-1") return false;
+  return !["", "auto", "default"].includes(style.cursor);
+}
+
 function isTarget(element) {
   if (!element.matches(TARGET_SELECTOR) || !isVisible(element) || isDisabled(element)) return false;
-  const elementRole = role(element);
-  if (["dialog", "region", "group", "tabpanel"].includes(elementRole)) return false;
+  if (["dialog", "region", "group", "tabpanel"].includes(role(element))) return false;
   const rect = element.getBoundingClientRect();
   if (rect.width < 2 || rect.height < 2) return false;
-  // A focus target only for scripts (tabindex -1 on a plain element) is no pointer target.
-  return !(element.getAttribute("tabindex") === "-1" && !INTERACTIVE_ROLES.includes(elementRole));
+  return acceptsPointer(element);
 }
 
 function isInlineInText(element) {
@@ -775,6 +787,7 @@ const HELPERS = [
   inFocusedComposite,
   isLabelForControl,
   pointerOnlyCandidate,
+  acceptsPointer,
   isTarget,
   isInlineInText,
   isUnstyledNative,

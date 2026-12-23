@@ -110,6 +110,30 @@
         min-height: 28px;
         margin-right: 16px;
       }
+      /* A thin splitter between a focusable scroll pane and a drop zone that wakes only during a
+         drag: neither neighbour takes pointer input, so the splitter is spaced (2.5.8). */
+      .split {
+        display: flex;
+        width: 280px;
+        height: 60px;
+      }
+      .pane {
+        flex: 1 1 120px;
+        min-width: 0;
+        overflow: auto;
+      }
+      .splitter {
+        width: 6px;
+        cursor: col-resize;
+        background: #555;
+      }
+      .drop {
+        width: 60px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        pointer-events: none;
+      }
       .stand-in:focus-within {
         outline: 2px solid #005fcc;
         outline-offset: 2px;
@@ -169,6 +193,20 @@
           ></span
         >
       </p>
+      <div class="split">
+        <section class="pane" tabindex="0" aria-label="Scrolled pane">
+          <p>Pane text that may scroll.</p>
+        </section>
+        <div
+          class="splitter"
+          role="separator"
+          tabindex="0"
+          aria-label="Resize pane"
+          aria-orientation="vertical"
+          aria-valuenow="50"
+        ></div>
+        <button type="button" class="drop" tabindex="-1" aria-label="Drop here"></button>
+      </div>
       <div role="group" aria-label="Group">
         <button type="button">Group one</button>
         <button type="button">Group two</button>
