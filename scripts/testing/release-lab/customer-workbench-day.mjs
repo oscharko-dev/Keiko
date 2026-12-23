@@ -137,10 +137,13 @@ function governedSteps(tag, modules) {
   return modules.length === 0 ? [runTests] : [changesetCall, runTests];
 }
 
-const execute = (kind) => (result) => ({
-  name: "keiko_git_execute",
-  arguments: { kind, proposalId: proposalOf(result) },
-});
+// Without a proposal Keiko refused the step before; the model then ends instead of guessing.
+const execute = (kind) => (result) => {
+  const proposalId = proposalOf(result);
+  return proposalId === undefined
+    ? undefined
+    : { name: "keiko_git_execute", arguments: { kind, proposalId } };
+};
 
 /** A commit through Keiko's Git tools where the run offers them, otherwise in the shell. */
 function commitSteps(plan, tag, offered) {
@@ -193,32 +196,57 @@ export function dayPlan({ tag, modules, ask = false, commit = false, mistake, be
     if (step >= steps.length) return undefined;
     const call = steps[step](result);
     step += 1;
+    if (call === undefined) {
+      step = steps.length;
+      return undefined;
+    }
     // A planned mistake is already what the model answers.
     return call.fault !== undefined || typeof call.arguments === "string" ? call : toolCall(call);
   };
   return plan;
 }
 
-function proposalOf(result) {
-  const { git: record, draftDelivery } = result ?? {};
-  return record?.proposalId ?? draftDelivery?.record?.proposalId ?? draftDelivery?.proposalId;
+/** Keiko answers a Git step in one of three records. */
+function gitRecord({ git: record, verifiedCommit, draftDelivery } = {}) {
+  return record ?? verifiedCommit ?? draftDelivery?.record ?? draftDelivery;
 }
 
+const proposalOf = (result) => gitRecord(result ?? {})?.proposalId;
+
+/** Keiko's answer to a step in closed words: its state and, where it gives one, its reason. */
 function summarise(result) {
   if (result === undefined) return "unreadable";
-  const status = result.status ?? result.git?.status ?? result.git?.phase;
-  return typeof status === "string" ? status.slice(0, 40) : "answered";
+  const record = gitRecord(result);
+  const status = result.status ?? record?.status ?? record?.phase;
+  const reason = result.reason ?? record?.reason;
+  const said = typeof status === "string" ? status : "answered";
+  return `${said}${typeof reason === "string" ? `:${reason}` : ""}`.slice(0, 80);
 }
 
 /** Which modules of the worktree carry the task's change, read from the disk. */
+/**
+ * Which modules carry the task's change, read from the disk. "New task" may move the window to a
+ * worktree of its own, so every worktree of the project counts and the one with most changes wins.
+ */
 export function changed(root, tag, modules) {
-  return modules.filter((index) => {
-    try {
-      return readFileSync(join(root, module(index)), "utf8").includes(`done-${tag}`);
-    } catch {
-      return false;
-    }
-  }).length;
+  let places = [root];
+  try {
+    places = git(root, "worktree", "list", "--porcelain")
+      .split("\n")
+      .filter((line) => line.startsWith("worktree "))
+      .map((line) => line.slice("worktree ".length));
+  } catch {
+    // A worktree that Git does not read any more still counts by its own files.
+  }
+  const inPlace = (place) =>
+    modules.filter((index) => {
+      try {
+        return readFileSync(join(place, module(index)), "utf8").includes(`done-${tag}`);
+      } catch {
+        return false;
+      }
+    }).length;
+  return Math.max(0, ...places.map(inPlace));
 }
 
 /** What the window shows the person now, without the folders of this machine. */
@@ -240,7 +268,8 @@ async function offered(window) {
   return [...new Set(names.filter(Boolean).map(withoutPaths))].slice(0, 60);
 }
 
-const SUPPORT = /support report|problem report|fehlerbericht|create report|copy report/iu;
+const SUPPORT =
+  /support report|problem report|error report|fehlerbericht|create report|copy report/iu;
 
 /**
  * The person types the next message into the composer of the same window and sends it. The answer
@@ -327,8 +356,14 @@ export async function follow(page, window, runId, workbench) {
 const REASON_OP = /fail|recovery|refus|conflict|interrupt|ended|error/iu;
 const ANY_RUN = /CONFLICT|refus|recovery/iu;
 
+const REASON_FIELDS = ["reason", "failureCode", "code", "outcome", "state", "phase", "refusalCode"];
+
+/** The closed words and numbers of a line, as `name=value`; never a path or a text. */
 function reasonOf(line) {
-  return line.reason ?? line.failureCode ?? line.code ?? line.outcome ?? line.state;
+  const all = { ...line, ...line.extra };
+  return REASON_FIELDS.filter((name) => ["string", "number"].includes(typeof all[name]))
+    .map((name) => `${name}=${withoutPaths(String(all[name])).slice(0, 80)}`)
+    .join(" ");
 }
 
 /** The lines of the Activity Log that name this run's end or a refused start. */
