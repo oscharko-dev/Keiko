@@ -31,9 +31,11 @@ export function evaluateSonarPullRequest({
   issuesTotal,
   measures,
   overallMeasures,
+  scanStartedAt,
 }) {
   return [
     ...analysisFailures(analysis, headSha),
+    ...ownAnalysisFailures(analysis, scanStartedAt),
     ...findingFailures(issuesTotal, measures, analyzable),
     ...coverageFailures(measures, analyzable),
     ...duplicationFailures(measures, analyzable),
@@ -51,6 +53,19 @@ function analysisFailures(analysis, headSha) {
   if (analysis?.qualityGateStatus !== KEIKO_REPOSITORY_GATE_CONTRACT.nativeGateStatus)
     failures.push(`SonarCloud native quality gate is ${analysis?.qualityGateStatus ?? "missing"}.`);
   return failures;
+}
+
+// The commit alone does not name the analysis: an early one of the same head exists (the Sonar early
+// signal). This gate judges only an analysis made after its own scan started.
+function ownAnalysisFailures(analysis, scanStartedAt) {
+  if (scanStartedAt === undefined) return [];
+  const started = Date.parse(scanStartedAt);
+  const analysed = Date.parse(analysis?.analysisDate ?? "");
+  // A date that cannot be read proves nothing.
+  if (Number.isNaN(started) || Number.isNaN(analysed) || analysed < started) {
+    return ["SonarCloud's latest analysis is not the one this job's scan made."];
+  }
+  return [];
 }
 
 function findingFailures(issuesTotal, measures, analyzable) {
@@ -196,7 +211,11 @@ async function fetchEvidence(pullRequest, token, load = sonarJson) {
     analysis:
       entry === undefined
         ? undefined
-        : { commitSha: entry.commit?.sha, qualityGateStatus: entry.status?.qualityGateStatus },
+        : {
+            analysisDate: entry.analysisDate,
+            commitSha: entry.commit?.sha,
+            qualityGateStatus: entry.status?.qualityGateStatus,
+          },
     issuesTotal: finiteNumber(issues.total),
     measures: measuresFromPayload(measures),
     overallMeasures: measuresFromPayload(overall),
@@ -210,10 +229,14 @@ export async function runSonarPullRequestGateCli(input = {}) {
   const headSha = env.SONAR_HEAD_SHA;
   if (pullRequest === undefined || headSha === undefined)
     throw new Error("SONAR_PULL_REQUEST and SONAR_HEAD_SHA are required.");
+  const scanStartedAt = env.SONAR_SCAN_STARTED_AT;
+  if (Number.isNaN(Date.parse(scanStartedAt ?? "")))
+    throw new Error("SONAR_SCAN_STARTED_AT must name when this job's scan started.");
   await (input.run ?? runSonarPullRequestGate)({
     base: env.SONAR_BASE_SHA,
     headSha,
     pullRequest,
+    scanStartedAt,
     token: env.SONAR_TOKEN,
   });
 }
@@ -226,11 +249,17 @@ export async function runSonarPullRequestGate({
   log = console.log,
   pullRequest,
   root,
+  scanStartedAt,
   token,
 }) {
   const evidence = await fetchEvidence(pullRequest, token, load);
   const analyzable = isAnalyzableChange({ base, execute, head: headSha, root });
-  const failures = evaluateSonarPullRequest({ ...evidence, analyzable, headSha });
+  const failures = evaluateSonarPullRequest({
+    ...evidence,
+    analyzable,
+    headSha,
+    scanStartedAt,
+  });
   if (failures.length > 0) throw new Error(failures.join(" "));
   log(`sonar-pr-quality-gate: PASS - PR #${pullRequest} is clean at ${headSha}.`);
 }
