@@ -207,10 +207,8 @@ published as a ref of its own (`refs/mac-proofs/<tree>/<check>`). The clone is r
 named with `--base`; that compares it with a run GitHub has already judged. Such a run takes the
 register from the checkout, so a new check can be tried before `dev` has it.
 
-While the variable is `on`, the workflow `Mac proof comparison` runs the same commands on a hosted
-Mac after a merge into `dev` (a newer merge supersedes the run) and once a night for that night's
-`dev`. No check requires it and it alerts nobody by itself. When it is red for a tree a proof called
-green, set `KEIKO_MAC_PROOF` to `off`.
+Nothing repeats a proven leg on GitHub: the green run and the red control below are what the proof
+rests on. When a later run on GitHub contradicts a proof, set `KEIKO_MAC_PROOF` to `off`.
 
 A check is calibrated only when it can also go red. `--red-control`, only with `--no-sign`, applies the
 check's registered damage (`docs/qa/mac-proof-controls/<check>.patch`) in the guest, right before the step
@@ -227,8 +225,10 @@ The job `mac-proof` of `ci.yml` asks which checks are proven:
 - Nothing of the pull request runs in it: no setup action that starts tools inside the checkout and no
   script of its tree. The verifier runs on the Node.js of the runner image.
 - A job that did not succeed covers nothing.
-- It runs only for pull requests into `dev` from branches of this repository, never for a fork or for a
-  `release/`, `hotfix/` or `dependabot/` branch. The tag and publish workflows run their own jobs
+- It runs for pull requests into `dev` from branches of this repository, never for a fork or for a
+  `release/`, `hotfix/` or `dependabot/` branch, and for the push run of `dev`. There it answers only
+  for one commit on the previous `dev`, under the same rules, so a merge whose tree was proven needs no
+  Mac there either. The tag and publish workflows run their own jobs
   and never read a proof, but they rely on the `dev` run of the tagged commit, which may reuse the
   pull request's evidence. A pull request that changes the version
   in `package.json` is a release and uses no proof, whatever its branch is called. A pull request
