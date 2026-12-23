@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -32,6 +33,7 @@ type Inspect = (paths: readonly string[]) => WindowsOwnerPrivateInspection;
 const host = vi.hoisted(() => ({
   inspect: undefined as ((paths: readonly string[]) => unknown) | undefined,
   inspections: 0,
+  opens: [] as ((open: () => number) => number)[],
 }));
 
 vi.mock("@oscharko-dev/keiko-security/windows-owner-private", async (importOriginal) => ({
@@ -46,6 +48,21 @@ vi.mock("./windowsHostPath.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./windowsHostPath.js")>()),
   isWindowsLocalDriveFilePath: (): boolean => true,
 }));
+// Wraps the next opens of the record: what another program does at that moment.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    openSync: (...args: Parameters<typeof actual.openSync>): number => {
+      const open = (): number => actual.openSync(...args);
+      const step = String(args[0]).endsWith("model-activations.json")
+        ? host.opens.shift()
+        : undefined;
+      return step === undefined ? open() : step(open);
+    },
+  };
+});
+
 const PRINCIPAL = { userSid: "S-1-5-21-1-2-3-1001", tokenOwnerSid: "S-1-5-21-1-2-3-1001" };
 const ACTIVATED_AT = "2026-12-22T10:00:00.000Z";
 
@@ -57,6 +74,13 @@ const fileCannotBeJudged: Inspect = (paths) => ({
   files: paths.map(() => ({ kind: "unavailable" })),
 });
 
+const OBJECT_FACTS = {
+  attributes: 0x20,
+  volumeSerial: 1n,
+  fileIndex: 1n,
+  links: 1,
+  descriptor: new Uint8Array(),
+};
 const EVERYONE = "S-1-1-0";
 const MODIFY = 0x001301bf;
 
@@ -130,6 +154,7 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
     file = join(dir, MODEL_ACTIVATION_FILE);
     events = [];
     host.inspections = 0;
+    host.opens = [];
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -261,6 +286,36 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       });
       expect(running.recorded()).toBe(true);
       expect(restored(memory(), ...both)).toEqual(["chat-a"]);
+    });
+
+    it.each([{ kind: "replaced" }, { kind: "untrusted-folder", facts: OBJECT_FACTS }] as const)(
+      "discards the record when the check answers $kind",
+      (facts) => {
+        activate(memory(), provider());
+        const answer: Inspect = (paths) => ({
+          principal: PRINCIPAL,
+          files: paths.map(() => facts),
+        });
+        expect(onWindows(answer, () => restored(memory(), provider()))).toEqual([]);
+      },
+    );
+
+    it("does not use a file that was swapped while it was opened without the check", () => {
+      activate(memory(), provider());
+      const copy = join(dir, "copy.json");
+      const original = join(dir, "original.json");
+      writeFileSync(copy, readFileSync(file), { mode: 0o600 });
+      // The second open is the one without the check: it opens the copy, then the name is put back.
+      const swapped = (open: () => number): number => {
+        renameSync(file, original);
+        renameSync(copy, file);
+        const descriptor = open();
+        renameSync(file, copy);
+        renameSync(original, file);
+        return descriptor;
+      };
+      host.opens = [(open): number => open(), swapped];
+      expect(onWindows(checkCannotRun, () => restored(memory(), provider()))).toEqual([]);
     });
 
     it("follows no link without the check either", () => {

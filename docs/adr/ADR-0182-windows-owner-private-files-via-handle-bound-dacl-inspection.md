@@ -63,7 +63,8 @@ An inspection that cannot run (PowerShell missing or blocked by application cont
 malformed output) proves nothing: every file of that read is refused with the
 existing closed reason. Refusals map onto the existing `not-owner-private` / `not-regular-file`
 reasons, so contracts and consumer evidence are unchanged; the detailed phase is a body-free
-`security.windows-owner-private.refused` event (`windows-owner-private` failure class).
+`security.windows-owner-private.refused` event (`windows-owner-private` failure class). One exception
+(2026-12-23): the record of activated models is read without an answer of the check (ADR-0171 D2).
 
 ### D4 — Keiko protects the private files it writes
 

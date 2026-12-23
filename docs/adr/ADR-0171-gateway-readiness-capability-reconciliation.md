@@ -49,8 +49,8 @@ record whose removal cannot be written is withdrawn whole and reported as a fail
 Amended 2026-12-23 (activated models lost on Windows): when the owner check of Windows has no answer
 for this one file (PowerShell refused, too slow or stopped, or the file could not be inspected), its
 content is used, because an activated model must survive a restart. The record holds digests only,
-every entry must still match the installation, the connection and the credential, and whoever can
-write it can also write `keiko.config.json` beside it. A record the check found not private is
+every entry must still match the installation, the connection and the credential, and in
+the default location whoever can write it can also write `keiko.config.json` beside it. A record the check found not private is
 discarded as before, and every other file that needs the owner check stays refused.
 
 ## Context
