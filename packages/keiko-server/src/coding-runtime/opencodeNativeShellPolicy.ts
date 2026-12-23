@@ -719,7 +719,7 @@ const SAFE_GIT_FLAGS = set(
   "--icase-pathspecs",
 );
 
-interface GitCommand {
+export interface GitCommand {
   readonly subcommand: string;
   readonly rest: readonly string[];
 }
@@ -730,7 +730,7 @@ function gitGlobalValueAllowed(option: string, value: string, root: string): boo
   return option === "-c" && SAFE_GIT_CONFIG_KEY.test(value.split("=", 1)[0] ?? value);
 }
 
-function gitCommandOf(args: readonly string[], root: string): GitCommand | undefined {
+export function gitCommandOf(args: readonly string[], root: string): GitCommand | undefined {
   let index = 0;
   while (index < args.length) {
     const token = args[index] ?? "";
@@ -899,38 +899,6 @@ export function isVettedCommandSegment(segment: string, root: string): boolean {
   if (invocation === undefined) return false;
   const effective = wrapperScriptViaShell(invocation) ?? invocation;
   return programPathTrusted(effective, root) && vettedProgram(effective, root);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Windows: no kernel boundary stands behind a line that runs without a question
-// ---------------------------------------------------------------------------------------------
-
-/** `%NAME%`: cmd replaces it before it reads the line, so the line is not what it says. */
-const CMD_VARIABLE = /%[^%\s]+%/u;
-/** A word, or a comma part of it (PowerShell passes a list), that names a place elsewhere. */
-const LEAVES_REPOSITORY = /(?:^|[,=])(?:[A-Za-z]:|\/|~|\.\.(?:[/,]|$))|\/\.\.(?:[/,]|$)/u;
-/** Git options that read files the repository does not track. */
-const GIT_UNTRACKED_OPTIONS = set("--no-index", "--untracked", "--no-exclude-standard");
-
-function staysInRepository(word: string): boolean {
-  return !GIT_UNTRACKED_OPTIONS.has(word) && !LEAVES_REPOSITORY.test(word);
-}
-
-/**
- * Whether one vetted simple command also runs without a question on Windows: a project check,
- * `cd`, or a Git command that only reads the repository. The line is read the way cmd and
- * PowerShell do, where `\` separates a path and `^` is dropped; whatever stays unsure asks.
- */
-export function isVettedWindowsSegment(
-  segment: string,
-  root: string,
-  isProjectCheck: (line: string) => boolean,
-): boolean {
-  const line = segment.replaceAll("\\", "/").replaceAll("^", "");
-  if (CMD_VARIABLE.test(line) || !isVettedCommandSegment(line, root)) return false;
-  const [program, ...args] = invocationTokens(shellWords(line) ?? []);
-  if (program === "git") return args.every(staysInRepository);
-  return program === "cd" || isProjectCheck(line);
 }
 
 // ---------------------------------------------------------------------------------------------

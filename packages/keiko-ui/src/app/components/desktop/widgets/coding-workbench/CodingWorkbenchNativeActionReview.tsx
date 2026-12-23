@@ -18,6 +18,7 @@ import { jiraCallLabel } from "../../jira-tool-presentation";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { cx } from "./codingWorkbenchLabels";
+import { CodingWorkbenchNativeEditReview } from "./CodingWorkbenchNativeEditReview";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const PERMISSION_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
@@ -93,6 +94,10 @@ export function nativeActionTitle(
     );
   if (action.githubThread !== undefined)
     return t("codingWorkbench.approval.native.permission.githubThread");
+  if (action.changes !== undefined)
+    return action.changes.length === 1
+      ? t("codingWorkbench.approval.native.edit.titleOne")
+      : t("codingWorkbench.approval.native.edit.title", { count: String(action.changes.length) });
   return nativePermissionLabel(action.permission, t);
 }
 
@@ -100,6 +105,13 @@ export function nativeActionTitle(
 export function nativeActionLabel(label: string, t: CodingWorkbenchTranslate): string {
   const key = ownMessageKey(NATIVE_LABEL_MESSAGE_KEYS, label);
   return key === undefined ? label : t(key);
+}
+
+const EDIT_PERMISSIONS: ReadonlySet<string> = new Set(["edit", "write", "patch"]);
+
+/** Whether the ask is a native file change, which is reviewed as a diff. */
+export function isNativeEdit(action: CodingWorkbenchNativeActionReview | undefined): boolean {
+  return action !== undefined && EDIT_PERMISSIONS.has(action.permission);
 }
 
 /**
@@ -110,6 +122,8 @@ export function nativeActionNamesResource(
   action: CodingWorkbenchNativeActionReview | undefined,
 ): boolean {
   if (action?.githubReview !== undefined) return true;
+  // A file name is not a change: an edit is decided on the change itself or not at all.
+  if (isNativeEdit(action)) return (action?.changes?.length ?? 0) > 0;
   return action?.resources.some((resource) => resource.trim().length > 0) ?? false;
 }
 
@@ -133,6 +147,8 @@ export function CodingWorkbenchNativeActionReview({
   if (action.jira !== undefined) return <JiraWriteReview jira={action.jira} t={t} />;
   if (action.githubThread !== undefined)
     return <GitHubThreadResolution thread={action.githubThread} t={t} />;
+  if (action.changes !== undefined)
+    return <CodingWorkbenchNativeEditReview changes={action.changes} t={t} />;
   const help = ownMessageKey(HELP_MESSAGE_KEYS, action.permission);
   return (
     <fieldset

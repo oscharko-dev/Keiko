@@ -1,3 +1,4 @@
+import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,10 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runHasShell } from "./codingToolFacade.js";
 import { buildOpenCodeLaunchProfile } from "./opencodeLaunchProfile.js";
 import { openCodeNativeContextGuidance } from "./opencodeNativeContext.js";
-import {
-  decideOpenCodeNativePolicy,
-  type OpenCodeNativePolicyRequest,
-} from "./opencodeNativePolicy.js";
+import { decideOpenCodeNativePolicy } from "./opencodeNativePolicy.js";
 
 // Step 1 of OpenCode's own tools on Windows: while the sandbox helper runs, a native run has no
 // shell and no formatter; Keiko's verifier runs the project's checks. One fact, read everywhere.
@@ -34,8 +32,9 @@ function decide(
     request: {
       permission: "shell",
       resources: [line],
-      sessionId: "session",
-    } as OpenCodeNativePolicyRequest,
+      runId: "run",
+      sessionID: "ses_shell",
+    },
   });
 }
 
@@ -87,5 +86,14 @@ describe("a sandboxed native run", () => {
   it("counts as a run without a shell", () => {
     expect(runHasShell({ toolProfile: "native", toolIsolation: "sandbox" })).toBe(false);
     expect(runHasShell({ toolProfile: "native" })).toBe(true);
+  });
+});
+
+describe("the plugins of a native run", () => {
+  it("carry guidance without a shell only where the run has none", () => {
+    const sandboxed = createGeneratedOpenCodeV2Plugins("native", false, false, "sandbox");
+    const standalone = createGeneratedOpenCodeV2Plugins("native", false, false, "standalone");
+    expect(sandboxed.keiko_native_context).toContain("no shell");
+    expect(standalone).toEqual(createGeneratedOpenCodeV2Plugins("native"));
   });
 });

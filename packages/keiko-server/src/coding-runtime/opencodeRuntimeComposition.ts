@@ -296,6 +296,11 @@ import {
   type OpenCodeNativeResultPathsRequest,
 } from "./opencodeNativeExcludedResults.js";
 import {
+  nativeEditFilesChanged,
+  verifyNativeEditArrival,
+  type OpenCodeNativeEditArrival,
+} from "./opencodeNativeEditBase.js";
+import {
   mcpServersNeedingIssuerValidation,
   openCodeNativeMcpAdmission,
   type AdmittedMcpOAuthServer,
@@ -6142,22 +6147,73 @@ export async function humanDecidedOutcome(
     return { outcome: "template-refused", refusal: templateRefusal };
   const carried = carriedExternalApproval(run, request, decision);
   if (carried !== undefined) return carriedOutcome(carried, decision, context.recheck);
-  let outcome: OpenCodeNativePolicyOutcome = "allowed";
-  let githubReviewProof: CodingGitHubReviewProof | undefined;
   if (decision.effect === "ask") {
-    const ask = await githubWriteAsk(decision, run, request, deps, signal);
-    if ("reason" in ask)
-      return {
-        outcome: "authority-refused",
-        refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
-      };
-    githubReviewProof = ask.proof;
-    outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
+    const settled = await askedOutcome(run, decision, request, signal, deps, context);
+    noteDeniedVerification(run, deps, request, settled.outcome);
+    return settled;
   }
-  noteDeniedVerification(run, deps, request, outcome);
-  if (outcome !== "allowed" && outcome !== "approved") return { outcome };
-  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome, githubReviewProof };
+  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome: "allowed" };
 }
+
+/**
+ * The person's answer to one ask. For an edit it only counts for the files its shown change was
+ * computed from: they are compared before the question is put and again once it is answered.
+ */
+async function askedOutcome(
+  run: PreparedRun,
+  decision: Extract<OpenCodeNativePolicyDecision, { effect: "ask" }>,
+  request: OpenCodeNativePolicyRequest,
+  signal: AbortSignal | undefined,
+  deps: ToolBridgeExecutionDeps,
+  context: {
+    readonly approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>;
+    readonly recheck: () => OpenCodeNativePolicyDecision;
+  },
+): Promise<NativePolicySettlement> {
+  const ask = await githubWriteAsk(decision, run, request, deps, signal);
+  if ("reason" in ask)
+    return {
+      outcome: "authority-refused",
+      refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
+    };
+  const log = { diagnostics: deps.diagnostics, correlationId: run.runId };
+  const arrival = await verifyNativeEditArrival(request, run.workspaceRoot, log);
+  if (!arrival.ok) return NATIVE_EDIT_ARRIVAL_REFUSALS[arrival.reason];
+  const outcome = await nativePolicyHumanDecision(
+    run,
+    ask.decision,
+    signal,
+    deps,
+    context.approvals,
+  );
+  if (outcome !== "allowed" && outcome !== "approved") return { outcome };
+  const changed = await nativeEditFilesChanged(arrival.digests, log);
+  return (
+    staleAfterHumanDecision(decision, context.recheck) ??
+    (changed ? NATIVE_EDIT_ARRIVAL_REFUSALS.changed : { outcome, githubReviewProof: ask.proof })
+  );
+}
+
+/** Why an edit is not asked, or no longer counts, because of the files it names. */
+const NATIVE_EDIT_ARRIVAL_REFUSALS: Readonly<
+  Record<Extract<OpenCodeNativeEditArrival, { ok: false }>["reason"], NativePolicySettlement>
+> = {
+  changed: {
+    outcome: "file-changed",
+    refusal:
+      "Keiko refused this action: the file is not the one this edit was computed from any more, or it can no longer be read, so nothing was written. Read the file again and repeat the edit on its current content.",
+  },
+  occupied: {
+    outcome: "nothing-to-review",
+    refusal:
+      "Keiko refused this action: it would create or move a file where one already exists, and replace that file without showing it. Read the existing file and edit it, or choose another name.",
+  },
+  unfaithful: {
+    outcome: "nothing-to-review",
+    refusal:
+      "Keiko refused this action: the change it describes does not match the current file line by line, so nobody can review it. Read the file again and use the edit tool.",
+  },
+};
 
 /**
  * A read the person approved on its call's external directory card: the policy runs once more, as

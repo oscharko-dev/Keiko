@@ -11,6 +11,7 @@ import {
   recordOpenCodeNativePolicyDecision,
   type OpenCodeNativePolicyRequest,
 } from "./opencodeNativePolicy.js";
+import { producedEditAsk } from "../test-support/native-edit-producer.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -84,7 +85,11 @@ function verdict(
   mode: string,
   permission: string,
   resources: readonly string[],
-  options: { readonly searchPath?: string; readonly externalRoots?: readonly string[] } = {},
+  options: {
+    readonly searchPath?: string;
+    readonly externalRoots?: readonly string[];
+    readonly change?: Partial<OpenCodeNativePolicyRequest>;
+  } = {},
 ): string {
   const decision = decideOpenCodeNativePolicy({
     mode,
@@ -92,6 +97,7 @@ function verdict(
     ...(options.externalRoots === undefined ? {} : { externalRoots: options.externalRoots }),
     request: {
       ...request(permission, resources),
+      ...options.change,
       ...(options.searchPath === undefined ? {} : { searchPath: options.searchPath }),
     },
     nowMs: NOW,
@@ -142,7 +148,8 @@ describe("a symbolic link cannot carry a read or an edit past the path checks (A
         "allow",
       );
     }
-    expect(verdict("governed-assist", "edit", ["docs/inside.md"])).toBe("ask");
+    const change = producedEditAsk(workspace, [{ file: "docs/inside.md", after: "new\n" }]);
+    expect(verdict("governed-assist", "edit", change.resources, { change })).toBe("ask");
     expect(verdict("supervised-coding", "read", ["src/real.ts", "src/new/dir/file.ts"])).toBe(
       "allow",
     );

@@ -104,16 +104,15 @@ export function openCodeNativeResultFilterSource(): readonly string[] {
     '    const base = resolvePath(directory, String(event.input?.path ?? "."));',
     "    const kept = await keptItems(event.sessionID, output.entries, (name) => resolvePath(base, String(name)));",
     "    if (kept === output.entries) return;",
-    "    event.result = kept === null ? withheld({ ...output, entries: [] }) : { ...event.result, output: { ...output, entries: kept }, content: renderEntries(kept) };",
+    "    event.result = kept === null ? withheld({ ...output, entries: [] }) : { ...event.result, output: { ...output, entries: kept }, content: renderEntries(kept, output.next) };",
     "    return;",
     "  }",
     '  const pathOf = (item) => resolvePath(directory, String(item?.entry?.path ?? item?.path ?? ""));',
     "  const kept = Array.isArray(output) ? await keptItems(event.sessionID, output, pathOf) : null;",
     "  if (kept === output) return;",
     "  if (kept === null) { event.result = withheld([]); return; }",
-    '  const content = event.tool === "grep" ? renderMatches(kept, pathOf) : renderFiles(kept.map(pathOf));',
-    '  const truncated = event.result.metadata?.truncated === true ? "\\n\\n" + TRUNCATED_NOTICE : "";',
-    "  event.result = { ...event.result, output: kept, content: content + truncated };",
+    '  const content = event.tool === "grep" ? renderMatches(kept, pathOf, event.result) : renderFiles(kept.map(pathOf), event.result);',
+    "  event.result = { ...event.result, output: kept, content };",
     "}",
   ];
 }
@@ -155,26 +154,59 @@ function resultQuestionSource(): readonly string[] {
 function resultRenderSource(): readonly string[] {
   return [
     'const WITHHELD = "Keiko withheld this result: it could not be checked against the files this run may not read. Try again, or read a named file.";',
-    'const TRUNCATED_NOTICE = "(Results are truncated. Consider using a more specific path or pattern.)";',
     "function withheld(output) {",
     "  return { output, content: WITHHELD };",
     "}",
-    "function renderFiles(paths) {",
-    '  return paths.length === 0 ? "No files found" : paths.join("\\n");',
+    "function renderEntries(entries, next) {",
+    '  const lines = ["Read directory, " + entries.length + " entries", ...entries];',
+    '  if (next !== undefined) lines.push("[Output truncated. Continue reading with offset: " + next + "]");',
+    '  return lines.join("\\n");',
     "}",
-    "function renderEntries(entries) {",
-    '  return ["Read directory, " + entries.length + " entries", ...entries].join("\\n");',
+    ...fileListRenderSource(),
+    ...matchRenderSource(),
+  ];
+}
+
+function fileListRenderSource(): readonly string[] {
+  return [
+    "function renderFiles(paths, result) {",
+    '  const listed = paths.length === 0 ? "No files found" : paths.join("\\n");',
+    '  return result.metadata?.truncated === true ? listed + "\\n\\n(Results are truncated. Consider using a more specific path or pattern.)" : listed;',
     "}",
-    "function renderMatches(matches, pathOf) {",
+  ];
+}
+
+/**
+ * The rebuilt search text is never longer than the one the tool rendered within its own output
+ * limit (at least 8 KB, so a short result is not cut by a few bytes of difference).
+ */
+function matchRenderSource(): readonly string[] {
+  return [
+    "function byteLength(text) {",
+    "  return new TextEncoder().encode(text).length;",
+    "}",
+    "function outputBudget(content) {",
+    '  return Math.max(byteLength(typeof content === "string" ? content : JSON.stringify(content ?? "")), 8192);',
+    "}",
+    "function renderMatches(matches, pathOf, result) {",
     '  if (matches.length === 0) return "No matches found";',
+    "  const budget = outputBudget(result.content);",
     '  const lines = ["Found " + matches.length + " matches"];',
+    "  let size = byteLength(lines[0]);",
     '  let current = "";',
+    "  let shown = 0;",
     "  for (const match of matches) {",
     "    const path = pathOf(match);",
-    '    if (path !== current) lines.push(...(current ? [""] : []), path + ":");',
-    '    lines.push("  Line " + match.line + ": " + match.text);',
+    '    const next = path === current ? [] : [...(current ? [""] : []), path + ":"];',
+    '    next.push("  Line " + match.line + ": " + match.text);',
+    "    size += next.reduce((total, line) => total + byteLength(line) + 1, 0);",
+    "    if (size > budget) break;",
+    "    lines.push(...next);",
     "    current = path;",
+    "    shown += 1;",
     "  }",
+    "  if (shown < matches.length || result.metadata?.truncated === true)",
+    '    lines.push("", "(Results are truncated: showing first " + shown + " results. Consider using a more specific path or pattern.)");',
     '  return lines.join("\\n");',
     "}",
   ];

@@ -35,7 +35,7 @@ const NATIVE_WITH_SHELL = {
 
 const NATIVE_WITHOUT_SHELL = {
   delivery: `Git delivery belongs to Keiko. ${NATIVE_DELIVERY} keiko_git_sync fetches the upstream (pull: false) or fast-forwards the current branch to it (pull: true), asking the operator first where the mode requires it. ${NATIVE_DELIVERY_TOOLS_NEEDS}`,
-  checks: `This session has no shell on this computer. Run the project's checks with keiko_verification, which also installs the dependencies the project declares where they are missing. ${NATIVE_CHECK_RULE}`,
+  checks: `This session has no shell on this computer. Run the project's checks with keiko_verification. In a folder without node_modules it first installs the npm dependencies the project declares, from the configured default npm registry and without running install scripts; other dependencies are not installed. If a check cannot run because something is missing, report that blocker with its reason. ${NATIVE_CHECK_RULE}`,
 };
 
 function nativeGuidance(shell: typeof NATIVE_WITH_SHELL): string {
