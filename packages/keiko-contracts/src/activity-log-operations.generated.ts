@@ -14843,6 +14843,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "authority-refused",
           "template-refused",
           "workspace-busy",
+          "file-changed",
         ],
       },
       toolKind: {

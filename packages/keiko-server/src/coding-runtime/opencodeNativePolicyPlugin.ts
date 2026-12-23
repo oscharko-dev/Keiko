@@ -1,10 +1,16 @@
 import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import { openCodeNativeResultFilterSource } from "./opencodeNativeExcludedResults.js";
 import {
+  GOVERNED_PATCH_MAX_BYTES,
   GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS,
   GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/tools";
 
+import { OPENCODE_NATIVE_EDIT_ABSENT } from "./opencodeNativeEditBase.js";
+import {
+  OPENCODE_NATIVE_EDIT_MAX_CHANGES,
+  OPENCODE_NATIVE_EDIT_MAX_FILE_CHARS,
+} from "./opencodeNativeEditReview.js";
 import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import { GITHUB_NATIVE_CALL_FIELD, GITHUB_NATIVE_WRITE_ACTIONS } from "./codingGitHubNativeCall.js";
 
@@ -337,7 +343,11 @@ function scheduleSource(): readonly string[] {
 function patchBytesSource(): readonly string[] {
   return [
     "const ENCODER = new TextEncoder();",
-    "// The size of the unified diff the producer computed for a proposed edit; only the size leaves.",
+    `const MAX_CHANGE_BYTES = ${String(GOVERNED_PATCH_MAX_BYTES)};`,
+    `const MAX_CHANGES = ${String(OPENCODE_NATIVE_EDIT_MAX_CHANGES)};`,
+    `const MAX_CHANGE_FILE_CHARS = ${String(OPENCODE_NATIVE_EDIT_MAX_FILE_CHARS)};`,
+    `const MAX_CHANGE_JSON_CHARS = ${String(2 * GOVERNED_PATCH_MAX_BYTES)};`,
+    "// The size of the unified diff the producer computed for a proposed edit; the run is charged with it.",
     "// No diff means the edit cannot apply; one this plugin cannot measure is reported as -1, which",
     "// the server refuses, so a changed producer is refused rather than left uncharged.",
     "function patchBytes(event) {",
@@ -347,6 +357,33 @@ function patchBytesSource(): readonly string[] {
     '  const parts = Array.isArray(metadata.files) ? metadata.files.map((file) => (file && typeof file === "object" ? file.patch : undefined)) : [metadata.diff].flat();',
     '  if (parts.length === 0 || parts.some((part) => typeof part !== "string")) return -1;',
     "  return parts.reduce((total, part) => total + ENCODER.encode(part).length, 0);",
+    "}",
+    "// The diff itself, for the person who decides; the text is what patchBytes measured. null when",
+    "// it cannot be shown as a whole: the server then refuses to ask instead of asking blindly.",
+    "function changes(event) {",
+    "  const bytes = patchBytes(event);",
+    "  const files = event.metadata?.files;",
+    "  if (bytes === null || bytes < 0 || bytes > MAX_CHANGE_BYTES || !Array.isArray(files) || files.length > MAX_CHANGES) return null;",
+    '  if (files.some((file) => typeof file.file !== "string" || file.file.length > MAX_CHANGE_FILE_CHARS || typeof file.status !== "string")) return null;',
+    "  const list = files.map(({ file, status, patch }) => ({ file, status, patch }));",
+    "  return JSON.stringify(list).length > MAX_CHANGE_JSON_CHARS ? null : list;",
+    "}",
+    "// The content the producer computed the diff from, taken before the ask can wait anywhere: the",
+    "// server compares it with the files before it asks and once more before the edit is written.",
+    "async function changeBase(list, resources) {",
+    "  if (list === null) return null;",
+    '  const { createHash } = await import("node:crypto");',
+    '  const { readFile } = await import("node:fs/promises");',
+    '  const { resolve } = await import("node:path");',
+    "  const files = [...new Set([...resources, ...list.map(({ file }) => file)])];",
+    "  return await Promise.all(files.map(async (file) => {",
+    "    try {",
+    '      const content = await readFile(resolve(process.env.KEIKO_CODING_WORKSPACE_ROOT ?? "", file));',
+    '      return { file, digest: createHash("sha256").update(content).digest("hex") };',
+    "    } catch (error) {",
+    `      return { file, digest: error?.code === "ENOENT" || error?.code === "ENOTDIR" ? ${JSON.stringify(OPENCODE_NATIVE_EDIT_ABSENT)} : null };`,
+    "    }",
+    "  }));",
     "}",
   ];
 }
@@ -359,7 +396,9 @@ function policyEvaluationSource(): readonly string[] {
     "  const resources = boundedResources(event.resources);",
     '  if (resources === null) return { effect: "deny", message: OVERSIZED_MESSAGE };',
     "  try {",
-    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
+    "    const list = changes(event);",
+    "    const base = await changeBase(list, resources);",
+    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), changes: list, base, targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
     '    const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',

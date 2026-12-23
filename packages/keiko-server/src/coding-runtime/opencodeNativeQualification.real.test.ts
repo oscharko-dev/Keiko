@@ -2003,6 +2003,7 @@ function bindFileBridge(
   return createToolBridge(
     {
       mappedPlan: () => false,
+      shellWithheld: false,
       mcpRecovery: () => Promise.reject(new Error("no MCP in file qualification")),
       capability: owner.capability,
       facade: owner.facade,
