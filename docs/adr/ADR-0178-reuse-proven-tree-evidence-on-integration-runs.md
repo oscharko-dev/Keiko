@@ -298,7 +298,8 @@ job:
   measured the full test plan. `coverage-sonar` merges the proving run's files with the ones measured
   here. A scoped run keeps its own rule (D1, #4900); if that rule fails, all suites run.
 - The `ci` aggregate accepts `skipped` only for a gate the resolver names. Any other gate must have
-  run and passed on this commit. `coverage-sonar` always runs on `dev`, for the merge and the floors;
+  run and passed on this commit. `coverage-sonar` runs on `dev` after every merge but an admitted
+  hotfix's, for the merge and the floors;
   a pull request that failed only SonarCloud's own gate is not judged by it again there.
 - The SBOM attestation needs the documents of `build-scan-sbom-smoke` and `ui` from this run, so it is
   skipped when either is reused, as with a run that is green as a whole.

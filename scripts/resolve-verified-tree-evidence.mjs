@@ -130,13 +130,20 @@ export function requireEnv(name) {
 
 /** Milliseconds before the second and the third read. */
 const READ_AGAIN_AFTER = Object.freeze([2000, 5000]);
-const READ_TIMEOUT_MS = 30_000;
+const READ_TIMEOUT_MS = 15_000;
 
-/** One read. A server error or a lost connection is no answer; every other status is one. */
+/**
+ * One read with its body. A server error, a lost connection or a broken body is no answer; every
+ * other status is one.
+ */
 async function read(path, token) {
-  const response = await request(path, token).catch((error) => ({ ok: false, status: 0, error }));
-  const answered = response.ok || (response.status > 0 && response.status < 500);
-  return { response, answered };
+  try {
+    const response = await request(path, token);
+    const body = response.ok ? await response.json() : undefined;
+    return { answered: response.ok || response.status < 500, status: response.status, body };
+  } catch (error) {
+    return { answered: false, error };
+  }
 }
 
 /**
@@ -148,17 +155,17 @@ async function read(path, token) {
  * @returns {Promise<unknown>}
  */
 export async function api(path, token, wait = delay) {
-  let { response, answered } = await read(path, token);
+  let result = await read(path, token);
   for (const milliseconds of READ_AGAIN_AFTER) {
-    if (answered) break;
+    if (result.answered) break;
     await wait(milliseconds);
-    ({ response, answered } = await read(path, token));
+    result = await read(path, token);
   }
-  if (response.error !== undefined) throw response.error;
-  if (!response.ok) {
-    throw new Error(`GitHub API ${response.status} for ${path}`);
+  if (result.error !== undefined) throw result.error;
+  if (result.status < 200 || result.status > 299) {
+    throw new Error(`GitHub API ${result.status} for ${path}`);
   }
-  return response.json();
+  return result.body;
 }
 
 function request(path, token) {

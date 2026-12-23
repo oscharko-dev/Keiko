@@ -888,7 +888,8 @@ jobs:
     name: Coverage shard (packages ${{ matrix.shard }}/6)
     needs: [change-scope, verified-tree]
     # `dev` merges the coverage files of the proving pull-request run for the analysis of its branch.
-    # A shard runs there only when that run left no file of it to reuse (ADR-0178 D1, D9).
+    # A shard runs there only without a reusable file of it, or for the packages that a scoped run
+    # left out (ADR-0178 D1, D9, #4900).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',coverage-packages,') && needs.verified-tree.outputs.coverage-complement != '[]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
