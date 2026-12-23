@@ -39,7 +39,7 @@ let store: UiStore;
 let sink: ReturnType<typeof createBufferedServerLogSink>;
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-run-choice-")));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-run-choice-")));
   repositoryId = deriveRepositoryId(root);
   store = createInMemoryUiStore();
   store.createProject(root, "project");
@@ -632,7 +632,7 @@ describe("a repository with a project opened below it", () => {
   });
 
   it("is not held back by a project beside it or one whose folder is gone", () => {
-    const beside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-run-choice-beside-")));
+    const beside = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-run-choice-beside-")));
     try {
       store.createProject(beside, "beside");
       store.createProject(below, "below");
