@@ -1696,11 +1696,19 @@ function namedPaths(request: OpenCodeNativePolicyRequest): readonly string[] | u
   return READ_ACTIONS.has(permission) || EDIT_ACTIONS.has(permission) ? resources : undefined;
 }
 
+/** `skill://…` and the like name a resource of the runtime, not a file Windows could respell. */
+const RUNTIME_RESOURCE = /^(?!file:)[a-z][a-z\d+.-]+:\/\//iu;
+/** Read-class actions whose resources are names (a skill, an agent, a question), not files. */
+const NAME_ACTIONS = new Set(["skill", "subagent", "question", "todowrite", "doom_loop"]);
+
 function aliasedOnWindows(request: OpenCodeNativePolicyRequest): boolean {
-  if (process.platform !== "win32") return false;
+  if (process.platform !== "win32" || NAME_ACTIONS.has(request.permission)) return false;
   const target = request.externalTarget === undefined ? [] : [request.externalTarget];
   const named = namedPaths(request);
-  return named !== undefined && [...named, ...target].some(windowsAliasingSpelling);
+  if (named === undefined) return false;
+  return [...named, ...target].some(
+    (path) => !RUNTIME_RESOURCE.test(path) && windowsAliasingSpelling(path),
+  );
 }
 
 function classifyPathAction(

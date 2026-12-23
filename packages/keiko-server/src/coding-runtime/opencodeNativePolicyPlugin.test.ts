@@ -69,6 +69,7 @@ interface Harness {
   readonly evaluate: (event: PermissionEvent) => Promise<void>;
   readonly shell: (event: ShellEvent) => void;
   readonly toolBefore: (event: ToolEvent) => Promise<void>;
+  readonly toolAfter: (event: unknown) => Promise<void>;
   readonly requests: PolicyRequest[];
 }
 
@@ -77,6 +78,11 @@ interface PolicyRequest {
   readonly permission: string;
   readonly resources: readonly string[];
   readonly [field: string]: unknown;
+}
+
+function hooked<T>(callback: T | undefined): T {
+  if (callback === undefined) throw new Error("hooks missing");
+  return callback;
 }
 
 /** Runs the generated plugin against a fetch stub that answers `allow` to every request it sees. */
@@ -123,7 +129,9 @@ async function pluginHarness(
   let evaluate: ((event: PermissionEvent) => Promise<void>) | undefined;
   let shell: ((event: ShellEvent) => void) | undefined;
   let toolBefore: ((event: ToolEvent) => Promise<void>) | undefined;
+  let toolAfter: ((event: unknown) => Promise<void>) | undefined;
   await value.setup({
+    location: { directory: "/work/ws" },
     permission: {
       hook: (name, callback): Promise<void> => {
         if (name === "evaluate") evaluate = callback;
@@ -139,18 +147,38 @@ async function pluginHarness(
     tool: {
       hook: (name, callback): Promise<void> => {
         if (name === "execute.before") toolBefore = callback;
+        if (name === "execute.after") toolAfter = callback;
         return Promise.resolve();
       },
     },
   });
-  if (evaluate === undefined || shell === undefined || toolBefore === undefined)
-    throw new Error("hooks missing");
-  return { evaluate, shell, toolBefore, requests };
+  return {
+    evaluate: hooked(evaluate),
+    shell: hooked(shell),
+    toolBefore: hooked(toolBefore),
+    toolAfter: hooked(toolAfter),
+    requests,
+  };
 }
 
 function event(resources: unknown): PermissionEvent {
   return { sessionID: "ses_plugin", action: "edit", resources, effect: "allow" };
 }
+
+it("asks the server about the files a search result names, on the hook after the tool", async () => {
+  const harness = await pluginHarness();
+  const completed = {
+    tool: "grep",
+    sessionID: "ses_after",
+    status: "completed",
+    input: {},
+    result: { output: [{ entry: { path: ".env" }, line: 1, text: "MARKER" }], content: "MARKER" },
+  };
+  await harness.toolAfter(completed);
+  expect(harness.requests.at(-1)).toMatchObject({ action: "native-result-paths" });
+  // The stub names no excluded files, so the result cannot be checked and is withheld.
+  expect(JSON.stringify(completed.result)).not.toContain("MARKER");
+});
 
 it("binds GitHub writes to the native producer call without changing the approval input", async () => {
   const [action] = GITHUB_NATIVE_WRITE_ACTIONS;

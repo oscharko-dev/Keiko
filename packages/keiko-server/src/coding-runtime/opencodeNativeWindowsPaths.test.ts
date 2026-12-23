@@ -102,6 +102,14 @@ describe("the native policy on Windows", () => {
     expect(decide("grep", ["TODO: fix"], { searchPath: "src" }).effect).toBe("allow");
   });
 
+  it.each([
+    ["read", "skill://customize-opencode/SKILL.md"],
+    ["skill", "my-plugin:review"],
+    ["subagent", "explore: find."],
+  ])("does not judge the name in a %s as a file spelling", (permission, resource) => {
+    expect(decide(permission, [resource]).reason).not.toBe("path-unresolvable");
+  });
+
   it("admits the plain spelling", () => {
     expect(decide("read", ["src/app.ts"]).effect).toBe("allow");
   });

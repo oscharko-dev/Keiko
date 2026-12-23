@@ -67,6 +67,8 @@ function filter(facade: "policy" | "unavailable"): Filter {
     runId: "run-results",
     WAIT_MS: 1_000,
     AbortSignal,
+    TextEncoder,
+    Math,
     JSON,
     Set,
     Array,
@@ -128,6 +130,29 @@ describe("what a tool returns on its own", () => {
       { path: "." },
     );
     expect(result.content).toBe("Read directory, 1 entries\nsrc/");
+  });
+
+  it("keeps a rebuilt search text within the length the tool rendered", async () => {
+    const line = "x".repeat(2_000);
+    const many = Array.from({ length: 60 }, (_, index) =>
+      match("src/app.ts", `${line}${String(index)}`),
+    );
+    const content = "y".repeat(20_000);
+    const result = await filtered("grep", {
+      output: [match(".env", "NAME=MARKER"), ...many],
+      content,
+    });
+    expect(result.content?.length).toBeLessThan(content.length + 200);
+    expect(result.content).toContain("Results are truncated: showing first ");
+  });
+
+  it("keeps the offset a shortened directory page continues at", async () => {
+    const result = await filtered(
+      "read",
+      { output: { type: "directory", entries: [".env", "src/"], next: 3 }, content: "…" },
+      { path: "." },
+    );
+    expect(result.content).toContain("Continue reading with offset: 3");
   });
 
   it("leaves a result alone that names no excluded file", async () => {
