@@ -176,7 +176,7 @@ export type CodingSafeActivityEditRefusalReason =
  * whose steps were denied because this computer has no enforcing isolation backend (no container
  * runtime), a host condition rather than a policy decision. `dependencies-unavailable` is a run whose
  * dependency installation was refused or failed, so no check ran (#4522). `scripts-refused` is a
- * run whose check did not begin because Windows did not run a script file it starts, usually a rule of
+ * run whose check could not be completed because Windows did not run a script file it needs, usually a rule of
  * the organization (ADR-0043 D21). `failed-check` is a check
  * that ran and went red, `passed` every requested check green.
  */

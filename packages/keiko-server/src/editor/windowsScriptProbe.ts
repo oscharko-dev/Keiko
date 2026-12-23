@@ -17,7 +17,7 @@ const WINDOWS_SCRIPT_PROBE_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "editor.windowsScriptProbe.windowsScriptProbeRecorder",
   fields: {
-    // `refused`: the script file of the probe did not run, so the check did not begin either.
+    // `refused`: the script file of the probe did not run, so the check could not be completed.
     outcome: {
       type: "string",
       dataClass: "closed-enum",

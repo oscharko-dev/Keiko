@@ -2055,11 +2055,7 @@ function observeVerificationExecution(
   } else {
     // #4519: a run with its own shell verifies a target the governed verifier cannot run here in
     // that shell, so the check that ran no step is no evidence either way and blocks no repair.
-    input.verificationBlocked?.(
-      "VERIFICATION_NOT_RUN",
-      target,
-      shellCarriesCheck(input, report) ? "evidence-only" : "blocks-repair",
-    );
+    input.verificationBlocked?.("VERIFICATION_NOT_RUN", target, notRunScope(input, report));
     // A host that cannot isolate a step cannot verify any target for a run without a shell: the
     // blocker is the run's, not the target's, so a target nobody selected yet cannot hide it from
     // the continuation decision. It is decided by the predicate that words the model's reason.
@@ -2067,6 +2063,14 @@ function observeVerificationExecution(
       input.verificationBlocked?.("VERIFICATION_ISOLATION_UNAVAILABLE");
     }
   }
+}
+
+function notRunScope(
+  input: ProductionManagedWorktreeToolInput,
+  report: VerificationReport,
+): CodingVerificationNotRunScope {
+  if (scriptRefusedCount(report) > 0) return "still-owed";
+  return shellCarriesCheck(input, report) ? "evidence-only" : "blocks-repair";
 }
 
 // A step whose script file Windows did not run is red for every delivery decision, but for the run it

@@ -203,12 +203,12 @@ export function windowsToolchainNotice(text: unknown): string | undefined {
 }
 
 /**
- * Why a check ended before it began on a computer whose rules keep Windows from running script
+ * Why a check could not be completed on a computer whose rules keep Windows from running script
  * files. For the model as well, which would otherwise repair code that is not broken.
  */
 export const WINDOWS_SCRIPT_REFUSAL =
-  "Windows did not run a script file (.cmd) this check starts, such as npm or a tool from " +
-  "node_modules, so the check did not begin. This is usually a rule of the organization and not a " +
+  "Windows did not run a script file (.cmd) this check needs, such as npm or a tool from " +
+  "node_modules, so the check could not be completed. This is usually a rule of the organization and not a " +
   "failing test. Do not change the project to get around it. Say that this check could not run here.";
 
 /** The script refusal a step's detail names, behind a toolchain notice or alone. */

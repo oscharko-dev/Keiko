@@ -433,6 +433,7 @@ export class CodingRuntimeRunEffortLedger {
   ): void {
     const run = this.runs.get(runId);
     if (run === undefined) return;
+    if (scope === "still-owed" && targetDigest !== undefined) oweVerification(run, targetDigest);
     const selected = markVerificationNotRun(run, reason, targetDigest);
     if (scope === "evidence-only" || !verificationBlockerApplies(targetDigest, selected)) return;
     run.blockerRevision = boundedSum(run.blockerRevision, 1);
@@ -601,6 +602,12 @@ function verificationAtCurrentRevision(
       revision !== Number.MAX_SAFE_INTEGER &&
       revision === run.editRevision)
   );
+}
+
+// The started check becomes the run's own, unpassed one, whatever was known about it before.
+function oweVerification(run: OrchestratorEffortRecord, targetDigest: string): void {
+  const known = run.verificationTargets.get(targetDigest);
+  run.verificationTargets.set(targetDigest, { ...known, passed: false, selected: true });
 }
 
 function markVerificationNotRun(

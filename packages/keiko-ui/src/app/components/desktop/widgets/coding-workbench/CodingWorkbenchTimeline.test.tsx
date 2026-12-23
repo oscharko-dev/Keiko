@@ -1163,7 +1163,7 @@ describe("CodingWorkbenchTimeline", () => {
       expect(isolated).toContain("Wenn erlaubt, starte Docker oder Podman");
       expect(isolated).not.toMatch(/neu installieren|Deine Änderung bleibt erhalten/iu);
       expect(text("scripts-refused")).toContain("Hier nicht möglich");
-      expect(text("scripts-refused")).toContain("Diese Prüfung hat nicht begonnen");
+      expect(text("scripts-refused")).toContain("Diese Prüfung ließ sich nicht abschließen");
       expect(text("scripts-refused")).toContain("Das ist keine fehlgeschlagene Prüfung");
       expect(text("dependencies-unavailable")).toContain("Abhängigkeiten fehlen");
       expect(text("dependencies-unavailable")).toContain(

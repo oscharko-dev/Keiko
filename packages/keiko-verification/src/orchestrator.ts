@@ -1450,10 +1450,12 @@ function startedLauncher(
   step: VerificationStep,
   run: StepRun,
   deps: VerificationDeps,
+  recordUnreadable: () => void,
 ): ScriptLauncher | undefined {
   if (run.result === undefined) return undefined;
   const { root } = deps.stepWorkspace?.() ?? deps.workspace;
-  return silentScriptLauncher(step, run.result, root, deps.fs ?? nodeWorkspaceFs);
+  const fs = deps.fs ?? nodeWorkspaceFs;
+  return silentScriptLauncher(step, run.result, { root, fs, recordUnreadable });
 }
 
 // A check that ended silently because Windows refused a script file is still a failed step for every
@@ -1470,7 +1472,11 @@ async function explainScriptRefusal(
   const record = deps.onWindowsScriptProbe;
   // A caller that does not record the answer is not asked for one, and a container runs no `.cmd`.
   if (record === undefined || !runsOnWindowsItself(deps)) return settled;
-  const launcher = settled.status === "failed" ? startedLauncher(step, run, deps) : undefined;
+  const unreadable = (): void => {
+    record("inconclusive", 0);
+  };
+  const launcher =
+    settled.status === "failed" ? startedLauncher(step, run, deps, unreadable) : undefined;
   if (run.result === undefined || launcher === undefined) return settled;
   const probe: VerificationStep = { ...step, command: "npm", args: scriptProbeArgs(launcher) };
   const asked = globalThis.performance.now();

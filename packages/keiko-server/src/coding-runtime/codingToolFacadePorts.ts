@@ -173,9 +173,11 @@ export type CodingVerificationBlockedReason = (typeof CODING_VERIFICATION_BLOCKE
  * How a target-scoped `VERIFICATION_NOT_RUN` bears on the run. `blocks-repair` (the default) makes
  * it a blocker to report while its target still fails. `evidence-only` marks a check that ran no
  * step as no evidence either way and blocks nothing: a run with its own shell verifies that target
- * there, so the continuation still sends the model back to repair it (#4519).
+ * there, so the continuation still sends the model back to repair it (#4519). `still-owed` is a check
+ * that was started and that Windows kept from running (#4931): it stays owed, so another check that
+ * passes never stands in for it, and the run ends naming a check that could not start.
  */
-export type CodingVerificationNotRunScope = "blocks-repair" | "evidence-only";
+export type CodingVerificationNotRunScope = "blocks-repair" | "evidence-only" | "still-owed";
 
 /** Captured at actual admission; called only after an executed check remains authorized. */
 export type CodingVerificationExecutedObserver = (targetDigest: string) => void;

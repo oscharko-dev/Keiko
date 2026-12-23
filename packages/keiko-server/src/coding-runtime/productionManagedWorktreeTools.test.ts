@@ -2718,7 +2718,7 @@ describe("production managed worktree tools", () => {
   });
 
   // ADR-0043 D21: Windows did not run the check's script file. The report stays a failed one, which
-  // is what a commit in Full access is decided on; model and person read a check that did not begin.
+  // is what a commit in Full access is decided on; model and person read a check that could not be completed.
   it("names a check whose script file Windows did not run, and calls it no failure", async () => {
     const passed = verificationReport("passed");
     const refused = passed.results.map((step) => ({
@@ -2766,7 +2766,7 @@ describe("production managed worktree tools", () => {
     expect(verificationBlocked).toHaveBeenCalledExactlyOnceWith(
       "VERIFICATION_NOT_RUN",
       expect.any(String),
-      "blocks-repair",
+      "still-owed",
     );
     expect(executed).not.toHaveBeenCalled();
 

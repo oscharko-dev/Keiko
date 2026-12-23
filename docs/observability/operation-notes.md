@@ -1808,7 +1808,7 @@ install, later steps start from the copy without a refusal until Keiko exits.
 after an npm step on Windows ended with exit code 1 and printed nothing after npm's own header: does
 Windows run that script file here? Keiko starts the same file once more the same way, in a form in which it
 does nothing, for at most 30 s and never longer than the step had left. `outcome` is
-`refused` (a warning: the check did not begin either, and the person reads "Cannot run here"),
+`refused` (a warning: the check could not be completed, and the person reads "Cannot run here"),
 `ran` or `inconclusive`, which both leave the step an ordinary failure; `durationMs` is the time of
 the question. Closed values only: never a command, an output or a path.
 

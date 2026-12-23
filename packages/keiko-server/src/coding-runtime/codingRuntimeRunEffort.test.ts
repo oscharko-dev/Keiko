@@ -275,6 +275,31 @@ describe("CodingRuntimeRunEffortLedger", () => {
     expect(ledger.needsVerification("run-a")).toBe(false);
   });
 
+  // #4931: Windows did not run the script file the check starts. The check was started and proved
+  // nothing, so it stays owed: another check that passes never makes the change a verified one.
+  it("keeps a check owed whose script file Windows did not run", () => {
+    const ledger = new CodingRuntimeRunEffortLedger();
+    ledger.begin("run-a");
+    ledger.edit("run-a");
+    const refuse = (): void => {
+      ledger.verificationBlocked("run-a", "VERIFICATION_NOT_RUN", "target-test", "still-owed");
+      ledger.verification("run-a", false, "target-test", ledger.verificationRevision("run-a"));
+    };
+    refuse();
+    expect(ledger.verificationBlockedReason("run-a")).toBe("VERIFICATION_NOT_RUN");
+    expect(ledger.failedCheck("run-a")).toBeUndefined();
+    ledger.verificationAdmitted("run-a")?.("target-lint");
+    ledger.verification("run-a", true, "target-lint", ledger.verificationRevision("run-a"));
+    expect(ledger.needsVerification("run-a")).toBe(true);
+    expect(ledger.verificationBlockedReason("run-a")).toBe("VERIFICATION_NOT_RUN");
+    // Only the check itself settles it, and a later refusal takes its pass back.
+    ledger.verificationAdmitted("run-a")?.("target-test");
+    ledger.verification("run-a", true, "target-test", ledger.verificationRevision("run-a"));
+    expect(ledger.needsVerification("run-a")).toBe(false);
+    refuse();
+    expect(ledger.needsVerification("run-a")).toBe(true);
+  });
+
   it("never admits completion from an earlier record of a reused run id", () => {
     const ledger = new CodingRuntimeRunEffortLedger();
     ledger.begin("run-a");

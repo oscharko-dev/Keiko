@@ -38,6 +38,7 @@ interface Case {
   readonly platform?: NodeJS.Platform;
   readonly unrecorded?: boolean;
   readonly launcher?: string;
+  readonly files?: readonly string[];
 }
 
 interface Checked {
@@ -52,7 +53,7 @@ function project(
 ): ReturnType<typeof makeWorkspace> {
   const workspace = makeWorkspace({ scripts });
   roots.push(workspace.root);
-  workspace.writeFile("tests/sum.test.ts", "");
+  for (const file of ["tests/sum.test.ts", ...(input.files ?? [])]) workspace.writeFile(file, "");
   for (const tool of input.tools ?? [])
     workspace.writeFile(`node_modules/.bin/${tool}.cmd`, input.launcher ?? LAUNCHER(tool));
   return workspace;
@@ -199,6 +200,15 @@ describe("a check that failed", () => {
     ["announced no command", { stdout: "" }],
     ["started a program that is no script file", { stdout: HEADER("node --test") }],
     ["started a tool the project does not have", { stdout: HEADER("vitest run") }],
+    // cmd.exe goes on after these, so what ended with 1 can be the check behind them.
+    ["goes on after a refused file (||)", { stdout: HEADER("npm run unit || node check.js") }],
+    ["goes on after a refused file (&)", { stdout: HEADER("npm run unit & node check.js") }],
+    ["hands on to another command (|)", { stdout: HEADER("npm run unit | node check.js") }],
+    [
+      "goes on in the script that started the last one",
+      { stdout: HEADER("npm run a || node check.js") + HEADER("npm run unit") },
+    ],
+    ["printed two quoted lines itself", { stdout: `${HEADER("node --test")}> a = 1;\n> npm x\n` }],
     ["started something Keiko cannot read as a name", { stdout: HEADER('"my tool" run') }],
   ] as const)("is not asked about when it %s", async (_name, step) => {
     const { report, commands, probed } = await check({ step: { exitCode: 1, ...step } });
@@ -224,6 +234,11 @@ describe("a check that failed", () => {
       "the shell could not find the script file",
       { ...REFUSED, stderr: "'npm' is not recognized as an internal or external command\r\n" },
       "inconclusive",
+    ],
+    [
+      "npm itself is broken in the same way",
+      { ...REFUSED, stderr: "Error: Cannot find module 'x'\r\n\r\nNode.js v26.13.1\r\n" },
+      "ran",
     ],
     ["the question ended in another way", { ...REFUSED, exitCode: 3 }, "inconclusive"],
     ["the shell did not run either", { stdout: "", exitCode: 1 }, "inconclusive"],
@@ -275,6 +290,26 @@ describe("a check that failed", () => {
     });
     expect(report.results[0]?.detail).toBeUndefined();
     expect(commands).toHaveLength(1);
+  });
+
+  it.each([
+    ["sets NODE_OPTIONS itself", { launcher: `@SET NODE_OPTIONS=--x\r\n${LAUNCHER("vitest")}` }],
+    ["lies behind a program of that name", { files: ["node_modules/.bin/vitest.exe"] }],
+    ["lies behind a file of the project", { files: ["vitest.bat"] }],
+  ] as const)("is not asked about when its launcher %s", async (_name, extra) => {
+    const step = { stdout: HEADER("vitest run"), exitCode: 1 };
+    const { commands } = await check({ script: "vitest run", step, tools: ["vitest"], ...extra });
+    expect(commands).toHaveLength(1);
+  });
+
+  it("records that its launcher could not be read", async () => {
+    const step = { stdout: HEADER("vitest run"), exitCode: 1 };
+    // A folder of that name exists and cannot be read as a file.
+    const files = ["node_modules/.bin/vitest.cmd/x"];
+    const { report, commands, probed } = await check({ script: "vitest run", step, files });
+    expect(report.results[0]?.detail).toBeUndefined();
+    expect(commands).toHaveLength(1);
+    expect(probed).toEqual(["inconclusive"]);
   });
 
   it("is asked about on Windows only", async () => {

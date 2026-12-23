@@ -13,6 +13,8 @@ import type { VerificationStep } from "./types.js";
 const SHELL_RAN = "KEIKO_SHELL_OK";
 /** Node.js refuses this option before it reads any program and repeats it in its error text. */
 const NODE_REACHED = "--keiko-script-probe";
+/** What Node.js prints last when a program of its own, such as a broken npm, ends in an error. */
+const NODE_ENDED = /^Node\.js v\d/mu;
 
 /** `npm`'s own launcher, which a rule may accept from the install folder and refuse elsewhere. */
 const NPM_PROBE = `echo ${SHELL_RAN}& npm --version`;
@@ -52,11 +54,21 @@ function lines(text: string): readonly string[] {
   return text.split(/\r?\n/u).map((line) => line.trim());
 }
 
-/** The command `npm` announced last, when nothing was printed after it. */
+/** The first of the two lines npm prints before a script: the package, if named, and the script. */
+const SCRIPT_LINE = /^> (?:\S+@\S* )?[\w:.-]+$/u;
+
+/** Whether cmd.exe goes on after a command that failed, so another command can be the one that ended. */
+function goesOnAfterFailure(command: string): boolean {
+  return /[&|]/u.test(command.replaceAll("&&", " "));
+}
+
+/** The command `npm` announced last, when it alone can have ended the step and nothing followed. */
 function silentAnnouncedCommand(stdout: string): string | undefined {
   const printed = lines(stdout).filter((line) => line !== "");
   const [script, command] = printed.slice(-2);
-  if (script?.startsWith("> ") !== true || command?.startsWith("> ") !== true) return undefined;
+  if (script === undefined || !SCRIPT_LINE.test(script)) return undefined;
+  if (command?.startsWith("> ") !== true) return undefined;
+  if (printed.some((line) => line.startsWith("> ") && goesOnAfterFailure(line))) return undefined;
   return command.slice(2).trim();
 }
 
@@ -78,26 +90,41 @@ function foreignErrors(stderr: string): readonly string[] {
 // A launcher that starts Node.js, as npm, pnpm and Yarn write them for a JavaScript tool.
 const STARTS_NODE = /(?:^|[\s"=(])node(?:\.exe)?["\s]/imu;
 
-function startsNode(launcher: string, fs: WorkspaceFs): boolean {
+/** The files a launcher is looked for in, and what is told when it cannot be read. */
+export interface LauncherSource {
+  readonly root: string;
+  readonly fs: WorkspaceFs;
+  readonly recordUnreadable: () => void;
+}
+
+// A launcher that sets NODE_OPTIONS itself would replace the option of the question and start the tool.
+function startsNode(launcher: string, source: LauncherSource): boolean {
   try {
-    return STARTS_NODE.test(fs.readFileUtf8(launcher));
+    const text = source.fs.readFileUtf8(launcher);
+    return STARTS_NODE.test(text) && !/NODE_OPTIONS/iu.test(text);
   } catch {
     // An unreadable launcher is not asked about: the step stays the ordinary failure it is.
+    const { recordUnreadable } = source;
+    recordUnreadable();
     return false;
   }
 }
 
+/** What cmd.exe finds under a bare name before, or instead of, the launcher in `node_modules/.bin`. */
+function shadowed(folder: string, name: string, fs: WorkspaceFs, extensions: string[]): boolean {
+  return extensions.some((extension) => fs.exists(join(folder, `${name}${extension}`)));
+}
+
 /** Whether the nearest launcher of that name, the one npm finds first, is one Keiko can ask. */
-function hasToolLauncher(
-  step: VerificationStep,
-  name: string,
-  root: string,
-  fs: WorkspaceFs,
-): boolean {
+function hasToolLauncher(step: VerificationStep, name: string, source: LauncherSource): boolean {
+  const { root, fs } = source;
   const folders = (step.cwd ?? "").split(/[\\/]/u).filter((part) => part !== "");
+  if (shadowed(join(root, ...folders), name, fs, [".com", ".exe", ".bat", ".cmd"])) return false;
   for (let depth = folders.length; depth >= 0; depth -= 1) {
-    const launcher = join(root, ...folders.slice(0, depth), "node_modules", ".bin", `${name}.cmd`);
-    if (fs.exists(launcher)) return startsNode(launcher, fs);
+    const bin = join(root, ...folders.slice(0, depth), "node_modules", ".bin");
+    if (shadowed(bin, name, fs, [".com", ".exe", ".bat"])) return false;
+    const launcher = join(bin, `${name}.cmd`);
+    if (fs.exists(launcher)) return startsNode(launcher, source);
   }
   return false;
 }
@@ -109,15 +136,14 @@ function hasToolLauncher(
 export function silentScriptLauncher(
   step: VerificationStep,
   result: CommandResult,
-  root: string,
-  fs: WorkspaceFs,
+  source: LauncherSource,
 ): ScriptLauncher | undefined {
   if (result.exitCode !== 1 || result.truncated) return undefined;
   const announced = silentCommandName(step, result.stdout);
   if (announced === undefined || !/^\w[\w.-]*$/u.test(announced)) return undefined;
   if (/^np[mx](?:\.cmd)?$/u.test(announced)) return { kind: "npm" };
   const name = announced.replace(/\.cmd$/u, "");
-  return hasToolLauncher(step, name, root, fs) ? { kind: "tool", name } : undefined;
+  return hasToolLauncher(step, name, source) ? { kind: "tool", name } : undefined;
 }
 
 function errorText(result: CommandResult): string {
@@ -137,6 +163,7 @@ export function scriptProbeOutcome(
   const printed = lines(probe.stdout).filter((line) => line !== "");
   if (printed[0] !== SHELL_RAN) return "inconclusive";
   if (printed.length > 1 || probe.stderr.includes(NODE_REACHED)) return "ran";
+  if (NODE_ENDED.test(probe.stderr)) return "ran";
   if (probe.exitCode !== 1 || /^npm error\b/imu.test(probe.stderr)) return "inconclusive";
   return errorText(step) === errorText(probe) ? "refused" : "inconclusive";
 }

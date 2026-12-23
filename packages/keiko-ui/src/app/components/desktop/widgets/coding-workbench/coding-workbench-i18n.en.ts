@@ -2049,7 +2049,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.verification.isolation-unavailable":
     "Keiko could not start a protected environment for this check. Any edits are preserved. If permitted, start Docker or Podman and try again, or run the check yourself.",
   "codingWorkbench.activity.verification.scripts-refused":
-    "This check did not begin: Windows did not run a script file it starts, such as npm or a tool of the project. Usually a rule of your organization prevents that. It is not a failing check, and your changes are saved. Run the check where script files are allowed, for example in your build pipeline.",
+    "This check could not be completed: Windows did not run a script file it needs, such as npm or a tool of the project. Usually a rule of your organization prevents that. It is not a failing check, and your changes are saved. Run the check where script files are allowed, for example in your build pipeline.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko could not install the project's dependencies, so no check ran. Review the project's dependency settings and resolve the installation issue before verifying again.",
   "codingWorkbench.activity.git.prepared": "Prepared here; no further decision is needed.",
