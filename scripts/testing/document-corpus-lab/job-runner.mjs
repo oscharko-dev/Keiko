@@ -18,6 +18,8 @@ const PEAK_RSS_REPORTER_PATH = resolve(here, "..", "..", "lib", "peak-rss-report
 export const MEMORY_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
 export const NO_PROGRESS_LIMIT_MS = 10 * 60 * 1000;
 const BENCH_ERROR_EXIT = 3;
+// The job could not read its spec or write its result: kept equal to LAB_IO_EXIT in job-child.mjs.
+const LAB_IO_EXIT = 74;
 const STDERR_TAIL_BYTES = 4096;
 const MEMORY_MARKER = "peak-rss:";
 
@@ -66,6 +68,7 @@ export function classifyExit({ hung, code, peakRssBytes, memoryMarker, result, m
   if (overMemory(memoryMarker, peakRssBytes, memoryLimitBytes)) return "memory-limit";
   // A native abort() also exits with 3 on Windows: only the child's own setup record makes it ours.
   if (code === BENCH_ERROR_EXIT && result?.benchError !== undefined) return "bench-error";
+  if (code === LAB_IO_EXIT) return "bench-error";
   if (code === 0 && result !== undefined && result.benchError === undefined) return "completed";
   return "crash";
 }

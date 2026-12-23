@@ -2,17 +2,23 @@
 // processes index them through the product; small child scripts written here stand for a crash, a
 // hang, a runaway and a job that cannot set itself up. Needs `npm run build:packages`.
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { URL, fileURLToPath } from "node:url";
+
+import * as testing from "@oscharko-dev/keiko-local-knowledge/testing";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { fileNameFor } from "../testing/document-corpus-lab/corpus.mjs";
 import {
+  LAB_IO_EXIT,
   NETWORK_REFUSED_MESSAGE,
+  labEmbeddingAdapter,
   refuseNetwork,
   throttledHeartbeat,
 } from "../testing/document-corpus-lab/job-child.mjs";
@@ -71,6 +77,11 @@ function cacheEntry(cacheDir, id, extension, bytes, expected) {
   };
 }
 
+// The two Word documents are long enough to fill the product's shared embedding window (the lab's
+// adapter has the server's array batch port), so the cancel lands after some documents settled and
+// before the others, as with real documents. Short documents alone settle in one final flush.
+const LONG = 9000;
+
 function generatedCorpus(cacheDir) {
   const documents = [];
   for (let index = 0; index < 6; index += 1) {
@@ -83,10 +94,12 @@ function generatedCorpus(cacheDir) {
     documents.push(cacheEntry(cacheDir, `pdf-${String(index)}`, "pdf", bytes, expected));
   }
   documents.push(
-    cacheEntry(cacheDir, "word-0", "docx", buildDocx(proseLines("word")), { outcome: "indexed" }),
+    cacheEntry(cacheDir, "word-0", "docx", buildDocx(proseLines("word", LONG)), {
+      outcome: "indexed",
+    }),
   );
   documents.push(
-    cacheEntry(cacheDir, "word-1", "docx", buildDocx(proseLines("more words")), {
+    cacheEntry(cacheDir, "word-1", "docx", buildDocx(proseLines("more words", LONG)), {
       outcome: "undecided",
     }),
   );
@@ -125,6 +138,7 @@ describe("document corpus lab: run on generated documents", () => {
     expect(observed["word-0"].outcome).toBe("indexed");
     expect([...run.records.values()].every((rec) => rec.problems.length === 0)).toBe(true);
     expect(run.allDocuments.differsFromSingle).toEqual([]);
+    expect(run.cancelResume.job.result.cancelled.abortSent).toBe(true);
     expect(run.cancelResume).toMatchObject({
       midway: true,
       statusEqual: true,
@@ -689,6 +703,9 @@ describe("document corpus lab: after-job failures, attribution and partial resul
     expect(markdown).toContain(
       "| identity-h-without-tounicode | 0, not covered: no clear terms | - | - | - |",
     );
+    expect(markdown).toContain(
+      "Required properties not covered by any document: identity-h-without-tounicode.",
+    );
   });
 });
 
@@ -765,5 +782,38 @@ describe("document corpus lab: the job's own end is judged", () => {
       new Map([["gone", "checksum-mismatch"]]),
     );
     expect(unavailable.map((item) => item.outcome)).toEqual(["checksum-mismatch"]);
+  });
+});
+
+describe("document corpus lab: the job's own setup", () => {
+  it("embeds through an array batch port that gives the same vectors as single requests", async () => {
+    const adapter = labEmbeddingAdapter(testing);
+    expect(typeof adapter.requestBatch).toBe("function");
+    const batch = await adapter.requestBatch({ inputs: ["alpha", "beta"] });
+    const single = await adapter.request({ input: "beta" });
+    expect(batch.ok).toBe(true);
+    expect(batch.value).toHaveLength(2);
+    expect([...batch.value[1].vector]).toEqual([...single.value.vector]);
+    const refusing = labEmbeddingAdapter({
+      scriptedAdapter: () => ({
+        request: async (request) =>
+          request.input === "bad" ? { ok: false, kind: "transport" } : { ok: true, value: {} },
+      }),
+    });
+    expect(await refusing.requestBatch({ inputs: ["good", "bad"] })).toEqual({
+      ok: false,
+      kind: "transport",
+    });
+  });
+
+  it("ends with the lab I/O code when it cannot read its spec, which the parent calls a lab failure", () => {
+    const child = fileURLToPath(
+      new URL("../testing/document-corpus-lab/job-child.mjs", import.meta.url),
+    );
+    const missing = join(freshDir("io"), "absent-spec.json");
+    const run = spawnSync(process.execPath, [child, missing], { windowsHide: true });
+    expect(run.status).toBe(LAB_IO_EXIT);
+    const exit = { hung: false, peakRssBytes: 1, memoryMarker: false, memoryLimitBytes: 10 };
+    expect(classifyExit({ ...exit, code: LAB_IO_EXIT, result: undefined })).toBe("bench-error");
   });
 });

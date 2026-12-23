@@ -6,7 +6,8 @@
 // the default parser registry, the progressive PDF extractor, the default large-document policy and
 // `nodeWorkspaceFs`. The differences from the server are stated in every result (`SETUP` in
 // cli.mjs) and in docs/qa/document-corpus-lab.md: OCR is off (`nullOcrAdapter`), the embedding
-// function is the package's deterministic local `scriptedAdapter`, there is no audit sink, the log
+// function is the package's deterministic local `scriptedAdapter` with an array batch port like the
+// server's, so indexing takes the same shared flush lane; there is no audit sink, the log
 // sink only feeds the heartbeat, and resume is a plain `resume: true` on a reopened store. The global
 // `fetch` is replaced before any product code loads, so the product's own network path fails loudly;
 // nothing in the job needs the network.
@@ -91,6 +92,25 @@ export async function discoverCapabilities(product) {
   return await product.lk.discoverExtractionCapabilities({ ocr: product.lk.nullOcrAdapter });
 }
 
+/**
+ * The package's deterministic `scriptedAdapter` with the array batch port the server's adapter always
+ * has (`requestBatch`). The product embeds through the shared flush window only when that port
+ * exists, so without it every job would take a lane production never uses.
+ */
+export function labEmbeddingAdapter(testing) {
+  const base = testing.scriptedAdapter({ identity: LAB_EMBEDDING_IDENTITY });
+  return {
+    ...base,
+    requestBatch: async (request) => {
+      const { inputs, ...rest } = request;
+      const outcomes = await Promise.all(inputs.map((input) => base.request({ ...rest, input })));
+      const failed = outcomes.find((outcome) => !outcome.ok);
+      if (failed !== undefined) return failed;
+      return { ok: true, value: outcomes.map((outcome) => outcome.value) };
+    },
+  };
+}
+
 function indexingOptions(product, store, { signal, onActivity, resume, extractionCapabilities }) {
   const { lk, testing, contracts, workspace } = product;
   const ocr = lk.nullOcrAdapter;
@@ -98,7 +118,7 @@ function indexingOptions(product, store, { signal, onActivity, resume, extractio
     capsuleId: CAPSULE_ID,
     parserRegistry: lk.createDefaultParserRegistry({ ocrAdapter: ocr }),
     workspaceFs: workspace.nodeWorkspaceFs,
-    embeddingAdapter: testing.scriptedAdapter({ identity: LAB_EMBEDDING_IDENTITY }),
+    embeddingAdapter: labEmbeddingAdapter(testing),
     logSink: { write: () => onActivity() },
     store,
     force: false,
@@ -195,7 +215,12 @@ function podCounts(product, store) {
 }
 
 function runSummary(run) {
-  return { job: run.job, escaped: run.escaped, notRunning: run.notRunning };
+  return {
+    job: run.job,
+    escaped: run.escaped,
+    abortSent: run.abortSent,
+    notRunning: run.notRunning,
+  };
 }
 
 async function runCancelResume(product, spec, setup) {
@@ -248,6 +273,25 @@ export async function runJobSpec(spec, { product, heartbeat = () => undefined })
 // Exit code of a job whose own setup failed (store, capsule, product modules): a lab failure, never
 // a document finding.
 export const BENCH_ERROR_EXIT = 3;
+// The job could not read its spec or write its result (a full disk, a locked file): a lab failure
+// even though no record could be written. 74 is EX_IOERR; Node and native crashes do not use it.
+export const LAB_IO_EXIT = 74;
+
+function readSpec(specPath) {
+  try {
+    return JSON.parse(readFileSync(specPath, "utf8"));
+  } catch {
+    process.exit(LAB_IO_EXIT);
+  }
+}
+
+function writeRecord(path, record) {
+  try {
+    writeFileSync(path, JSON.stringify(record));
+  } catch {
+    process.exit(LAB_IO_EXIT);
+  }
+}
 const HEARTBEAT_INTERVAL_MS = 1000;
 
 /** Sends at most one progress message per interval, so a busy job cannot flood the channel. */
@@ -263,17 +307,17 @@ export function throttledHeartbeat(send, now = Date.now) {
 
 async function main(specPath) {
   refuseNetwork();
-  const spec = JSON.parse(readFileSync(specPath, "utf8"));
+  const spec = readSpec(specPath);
   const send = (message) => process.send?.(message);
   let result;
   try {
     const product = await loadProduct();
     result = await runJobSpec(spec, { product, heartbeat: throttledHeartbeat(send) });
   } catch (error) {
-    writeFileSync(spec.resultPath, JSON.stringify({ benchError: error?.name ?? "unknown" }));
+    writeRecord(spec.resultPath, { benchError: error?.name ?? "unknown" });
     process.exit(BENCH_ERROR_EXIT);
   }
-  writeFileSync(spec.resultPath, JSON.stringify(result));
+  writeRecord(spec.resultPath, result);
   send({ type: "done" });
   process.exit(0);
 }
