@@ -207,8 +207,12 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
 A job that makes **no progress for 10 minutes** is classified as `hang` and stopped. Every product
 event and every activity-log line of the job counts as progress, and so does growth of the job's
 store past the largest size seen so far: a large PDF is extracted and stored window by window
-without an event or a log line in between. A store rewritten in place or shrinking is no progress,
-so a loop that only rewrites it still ends as a hang. The store is checked each time the 10 minutes
+without an event or a log line in between. A store rewritten in place or shrinking is no progress, and
+neither is growth past 4 GiB (`STORE_PROGRESS_LIMIT_BYTES`, written into every result; the largest
+store of the corpus stays far below it), so a loop that only rewrites the store or keeps appending
+to it still ends as a hang. The job's process stays alive while the product works, so an iterator
+that waits on a promise nothing will settle falls silent and ends as a hang, as the server would
+stall; if Node still ends it with its exit code for an unsettled await (13), that is a hang too. The store is checked each time the 10 minutes
 run out, so a job is stopped at the latest after 20 minutes without any progress. A job is never called a hang
 because of its total duration: the product's 60-minute `maxWallClockMs` guards one step without
 progress, and a healthy large document may keep delivering for longer.
@@ -235,9 +239,9 @@ own record (product modules, store, capsule or extraction capabilities failed be
 `runIndexingJob`, building a run's options failed, which the resumed run repeats unchanged, or the
 lab's own code failed while tracking the events), exits with code 74 because it could not read its
 spec or write its result (a full disk, a locked file) and said so first over its channel, could not be
-started at all, ended or fell silent before it called the product (the child says so right before each
-`runIndexingJob`, so loading the product, the extraction capabilities and the store are the lab's own
-setup), or left a file the lab
+started at all, ended, fell silent or passed the memory limit before it called the product (the
+child says so right before each `runIndexingJob`, so loading the product, the extraction
+capabilities and the store are the lab's own setup), or left a file the lab
 cannot read afterwards (its result after it said the result was written, or its peak memory; a completed job without a
 peak memory would leave invariant 5 unchecked). A
 clean exit after the child called the product, without a result and without saying it wrote one,
