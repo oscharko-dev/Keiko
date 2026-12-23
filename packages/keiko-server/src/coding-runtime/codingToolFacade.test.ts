@@ -2579,6 +2579,7 @@ describe("CodingToolFacade", () => {
     "workspace-read-not-found",
     "workspace-read-not-text",
     "workspace-read-too-large",
+    "workspace-read-changed",
   ])("names a read refused as %s to the model", async (reasonCode) => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() => Promise.resolve({ outcome: "failed", reasonCode }));

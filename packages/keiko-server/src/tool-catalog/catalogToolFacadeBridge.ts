@@ -683,6 +683,7 @@ const HANDLER_REFUSALS: ReadonlyMap<string, HandlerRefusal> = new Map<string, Ha
   [WORKSPACE_READ_CLEANUP_PENDING, ["busy", "invocation-in-flight"]],
   ["workspace-read-not-text", ["invalid", "invalid-arguments"]],
   ["workspace-read-too-large", ["invalid", "invalid-arguments"]],
+  ["workspace-read-changed", ["invalid", "workspace-stale"]],
   // A discovery refused for the model's own request: a path outside the run, invalid arguments, or
   // a walk past its deadline. A handler fault would open a support incident for each (#4130 lab).
   [WORKSPACE_DISCOVERY_REFUSAL_CODES.SCOPE_DENIED, ["denied", "workspace-denied"]],

@@ -18,6 +18,7 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WINDOWS_PROGRAM_START_MS } from "@oscharko-dev/keiko-security";
+import { WORKSPACE_MEMBERSHIP_READ_ATTEMPTS } from "@oscharko-dev/keiko-workspace/internal/fs";
 
 import { deferred } from "../_support.js";
 import * as diagnostics from "../diagnostics-log.js";
@@ -160,6 +161,33 @@ describe("Workbench text when the optional reader is absent", () => {
     );
     expect(JSON.stringify(vi.mocked(diagnostics.emitServerDiagnostic).mock.calls)).not.toContain(
       request.relativePath,
+    );
+  });
+
+  it("names a project that keeps changing during the read, and returns nothing", async () => {
+    const originalOpen = fs.openSync;
+    let neighbours = 0;
+    const open = vi.spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {
+      if (target === join(root, request.relativePath)) {
+        neighbours += 1;
+        mkdirSync(join(root, `built-${String(neighbours)}`));
+      }
+      return originalOpen(target, flags, mode);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(contained().readText(request)).resolves.toEqual({
+        ok: false,
+        reason: "unstable",
+      });
+    } finally {
+      open.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(neighbours).toBe(WORKSPACE_MEMBERSHIP_READ_ATTEMPTS);
+    expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledExactlyOnceWith(
+      undefined,
+      expect.objectContaining({ code: "TEXT_REFUSED_DIRECTORY_MEMBERSHIP_CHANGED" }),
     );
   });
 
@@ -634,6 +662,46 @@ describe("Windows Workbench reader identification before the request", () => {
           reason: "unstable",
         });
         expect(open.mock.calls.some(([path]) => path === directory)).toBe(true);
+      } finally {
+        open.mockRestore();
+        syncBuiltinESMExports();
+      }
+    },
+  );
+
+  it.each([
+    { neighbour: "in the folder", changes: 1, expected: { ok: true } },
+    { neighbour: "beside its parent", changes: 1, expected: { ok: true } },
+    { neighbour: "in the folder", changes: 99, expected: { ok: false, reason: "unstable" } },
+  ])(
+    "lists a folder while $changes files appear $neighbour",
+    async ({ neighbour, changes, expected }) => {
+      const probe = readerProbeChild(Buffer.alloc(0));
+      const port = windowsPort(
+        () => readerClose(),
+        undefined,
+        true,
+        () => probe.child,
+      );
+      const directory = join(root, "parent", "listing");
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "original.txt"), "");
+      const beside = neighbour === "in the folder" ? directory : root;
+      const originalOpen = fs.opendirSync;
+      let created = 0;
+      const open = vi.spyOn(fs, "opendirSync").mockImplementation((path, options) => {
+        if (path === directory && created < changes) {
+          created += 1;
+          mkdirSync(join(beside, `built-${String(created)}`));
+        }
+        return originalOpen(path, options);
+      });
+      syncBuiltinESMExports();
+      try {
+        const listed = await port.nativeFileIO?.list({ relativePath: "parent/listing" });
+        expect(listed).toMatchObject(expected);
+        if (listed?.ok === true)
+          expect(listed.entries.map(({ name }) => name)).toContain("original.txt");
       } finally {
         open.mockRestore();
         syncBuiltinESMExports();

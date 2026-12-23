@@ -512,6 +512,7 @@ describe("canonical catalog facade bridge", () => {
     ["OUT_OF_SCOPE", "denied", "workspace-denied"],
     ["workspace-read-denied", "denied", "workspace-denied"],
     ["workspace-read-not-found", "invalid", "invalid-arguments"],
+    ["workspace-read-changed", "invalid", "workspace-stale"],
     ["workspace-read-cleanup-pending", "busy", "invocation-in-flight"],
     // PR #3617 review: the routine editor refusals are verdicts too.
     ["POLICY_DENIED", "denied", "workspace-denied"],

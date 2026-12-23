@@ -801,6 +801,7 @@ describe("workspace read refusal codes", () => {
     ["not-found", "workspace-read-not-found"],
     ["not-text", "workspace-read-not-text"],
     ["too-large", "workspace-read-too-large"],
+    ["unstable", "workspace-read-changed"],
   ] as const)("names a %s refusal as %s", async (reason, reasonCode) => {
     await expect(readWith({ ok: false, reason })).resolves.toEqual({
       status: "failed",

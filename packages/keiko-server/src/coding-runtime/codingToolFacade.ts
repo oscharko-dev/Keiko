@@ -1396,6 +1396,8 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
       "No such file in the allowed workspace. Check the path with keiko_workspace_discover before reading again.",
     "workspace-read-denied":
       "This path is outside what the run may read. Do not retry it or route around the denial.",
+    "workspace-read-changed":
+      "The project changed while this file was read, so nothing was returned. Read it again. If this keeps happening, wait for the command, test or build that writes in this folder to finish.",
     [WORKSPACE_READ_CLEANUP_PENDING]:
       "Keiko left the file unchanged while it checks a temporary file from an earlier edit. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to save a copy of that file elsewhere and then delete it in its folder; moving it does not help.",
   },
@@ -2091,7 +2093,8 @@ const EDIT_READ_ADVICE: Readonly<Record<EditReadReason, EditAdvice>> = {
   },
   unstable: {
     origin: "keiko-refused",
-    guidance: "The file changed during the read. Leave it unchanged and report the failed read.",
+    guidance:
+      "The project changed while the file was read. Leave it unchanged, read it again, then retry the edit.",
   },
   exception: {
     origin: "tool-error",

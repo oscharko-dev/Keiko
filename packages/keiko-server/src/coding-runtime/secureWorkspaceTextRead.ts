@@ -3,6 +3,7 @@ import { lstatSync, opendirSync, realpathSync, type BigIntStats, type Dirent } f
 import { isAbsolute, join, resolve } from "node:path";
 import {
   nodeWorkspaceFs,
+  readDespiteMembershipChurn,
   WorkspaceDescriptorReadError,
   type WorkspaceDescriptorUtf8Read,
 } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -304,9 +305,15 @@ function recordContainedRead(
     errorClass: READER_UNAVAILABLE[input.unavailable],
     message: "secure-read-contained",
     // The reply says no more than "denied"; a busy or unreadable file is told apart here.
-    code: operation + (result.ok ? "_READ" : `_REFUSED${errorCodeSuffix(cause)}`),
+    code: operation + (result.ok ? "_READ" : `_REFUSED${containedCauseSuffix(cause)}`),
     diagnosticOutcome: "routine",
   });
+}
+
+function containedCauseSuffix(cause: unknown): string {
+  return cause instanceof WorkspaceDescriptorReadError
+    ? `_${cause.reason.toUpperCase().replaceAll("-", "_")}`
+    : errorCodeSuffix(cause);
 }
 
 function rootIdentity(root: string, target: string): string | undefined {
@@ -352,7 +359,8 @@ function descriptorResult(read: WorkspaceDescriptorUtf8Read, rootId: string): Co
 function descriptorFailure(cause: unknown): Extract<ContainedTextResult, { readonly ok: false }> {
   if (cause instanceof WorkspaceDescriptorReadError) {
     if (cause.reason === "too-large") return { ok: false, reason: "too-large" };
-    if (cause.reason === "changed") return { ok: false, reason: "unstable" };
+    if (cause.reason === "changed" || cause.reason === "directory-membership-changed")
+      return { ok: false, reason: "unstable" };
   }
   return { ok: false, reason: "denied" };
 }
@@ -396,11 +404,13 @@ type ContainedBytesResult =
 
 interface DirectorySnapshot {
   readonly identities: readonly string[];
+  readonly times: readonly string[];
   readonly leaf: BigIntStats;
 }
 
 function directorySnapshot(root: string, relativePath: string): DirectorySnapshot | undefined {
   const identities: string[] = [];
+  const times: string[] = [];
   let path = root;
   let leaf = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (leaf === undefined) return undefined;
@@ -414,9 +424,10 @@ function directorySnapshot(root: string, relativePath: string): DirectorySnapsho
     if (!leaf.isDirectory() || leaf.isSymbolicLink() || leaf.dev !== device)
       throw new WorkspaceDescriptorReadError("outside-root");
     if (realpathSync.native(path) !== path) throw new WorkspaceDescriptorReadError("changed");
-    identities.push([leaf.dev, leaf.ino, leaf.birthtimeNs, leaf.ctimeNs, leaf.mtimeNs].join(":"));
+    identities.push([leaf.dev, leaf.ino, leaf.birthtimeNs].join(":"));
+    times.push([leaf.ctimeNs, leaf.mtimeNs].join(":"));
   }
-  return { identities, leaf };
+  return { identities, times, leaf };
 }
 
 function directoryEntryType(entry: Dirent): SecureWorkspaceNativeDirEntry["type"] {
@@ -442,6 +453,10 @@ function boundedDirectoryEntries(
 }
 
 function readContainedDirectory(root: string, relativePath: string): ContainedBytesResult {
+  return readDespiteMembershipChurn(() => readContainedDirectoryOnce(root, relativePath));
+}
+
+function readContainedDirectoryOnce(root: string, relativePath: string): ContainedBytesResult {
   const target = resolveWithinWorkspace(root, relativePath);
   if (rootIdentity(root, target) === undefined)
     return { ok: false, reason: "workspace-unavailable" };
@@ -454,6 +469,8 @@ function readContainedDirectory(root: string, relativePath: string): ContainedBy
     !before.identities.every((identity, index) => identity === after.identities[index])
   )
     return { ok: false, reason: "unstable" };
+  if (!before.times.every((time, index) => time === after.times[index]))
+    throw new WorkspaceDescriptorReadError("directory-membership-changed");
   if (entries === undefined) return { ok: false, reason: "too-large" };
   return {
     ok: true,

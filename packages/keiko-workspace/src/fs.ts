@@ -507,20 +507,70 @@ function captureDescriptorLineage(
   return { entries, root: paths[0] ?? canonicalRoot, target: paths.at(-1) ?? absolutePath };
 }
 
-function sameDescriptorLineage(
+// A neighbour created or removed beside the path moves a folder's size, links and times, not the
+// folder itself. Anything else that differs is another object.
+function sameDirectoryObject(left: BigIntStats, right: BigIntStats): boolean {
+  return (
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.mode === right.mode &&
+    left.birthtimeNs === right.birthtimeNs
+  );
+}
+
+// The target is a file, so any difference in it is a change of the content itself.
+function assertOnlyMembershipMoved(reference: BigIntStats, candidate: BigIntStats): void {
+  if (!reference.isDirectory() || !sameDirectoryObject(reference, candidate))
+    throw new WorkspaceDescriptorReadError("changed");
+}
+
+/**
+ * Both captures must agree completely, folder times included: only those betray a folder that was
+ * swapped and put back between two looks. When nothing but folder membership moved, the closed
+ * reason says so, and the caller may repeat the whole proof.
+ */
+function assertSameDescriptorLineage(
   reference: DescriptorLineageSnapshot,
   candidate: DescriptorLineageSnapshot,
-): boolean {
-  return (
-    reference.root === candidate.root &&
-    reference.target === candidate.target &&
-    reference.entries.length === candidate.entries.length &&
-    reference.entries.every((entry, index) => {
-      const other = candidate.entries[index];
-      if (other === undefined) return false;
-      return entry.path === other.path && sameDescriptorSnapshot(entry.stat, other.stat);
-    })
-  );
+): void {
+  if (
+    reference.root !== candidate.root ||
+    reference.target !== candidate.target ||
+    reference.entries.length !== candidate.entries.length
+  )
+    throw new WorkspaceDescriptorReadError("changed");
+  let membershipChanged = false;
+  for (const [index, { path, stat }] of reference.entries.entries()) {
+    const other = candidate.entries[index];
+    if (other?.path !== path) throw new WorkspaceDescriptorReadError("changed");
+    if (sameDescriptorSnapshot(stat, other.stat)) continue;
+    assertOnlyMembershipMoved(stat, other.stat);
+    membershipChanged = true;
+  }
+  if (membershipChanged) throw new WorkspaceDescriptorReadError("directory-membership-changed");
+}
+
+/** Attempts one contained read makes while files beside its path come and go. */
+export const WORKSPACE_MEMBERSHIP_READ_ATTEMPTS = 5;
+
+/**
+ * Repeats a complete contained read, proof included, while only folder membership moved during it.
+ * A build, a test run or a watcher writes beside the file at any moment. Nothing of a failed
+ * attempt is kept, and every other refusal ends the read at once.
+ */
+export function readDespiteMembershipChurn<T>(attempt: () => T): T {
+  for (let left = WORKSPACE_MEMBERSHIP_READ_ATTEMPTS - 1; ; left -= 1) {
+    try {
+      return attempt();
+    } catch (error) {
+      if (
+        left === 0 ||
+        !(error instanceof WorkspaceDescriptorReadError) ||
+        error.reason !== "directory-membership-changed"
+      )
+        throw error;
+    }
+  }
 }
 
 function assertCanonicalDescriptorLineage(lineage: DescriptorLineageSnapshot): void {
@@ -540,7 +590,7 @@ function authorizeDescriptorLineage(
   const before = captureDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
   assertCanonicalDescriptorLineage(before);
   const after = captureDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
-  if (!sameDescriptorLineage(before, after)) throw new WorkspaceDescriptorReadError("changed");
+  assertSameDescriptorLineage(before, after);
   return after;
 }
 
@@ -703,6 +753,18 @@ function readFileUtf8WithinRootSameDescriptor(
   hardLinkPolicy: WorkspaceHardLinkPolicy,
   completeness: WorkspaceDescriptorReadCompleteness,
 ): WorkspaceDescriptorUtf8Read {
+  return readDespiteMembershipChurn(() =>
+    readContainedUtf8Once(canonicalRoot, absolutePath, maxBytes, hardLinkPolicy, completeness),
+  );
+}
+
+function readContainedUtf8Once(
+  canonicalRoot: string,
+  absolutePath: string,
+  maxBytes: number,
+  hardLinkPolicy: WorkspaceHardLinkPolicy,
+  completeness: WorkspaceDescriptorReadCompleteness,
+): WorkspaceDescriptorUtf8Read {
   const lineage = authorizeDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
   const target = lineage.entries.at(-1);
   if (target === undefined) throw new WorkspaceDescriptorReadError("outside-root");
@@ -713,10 +775,10 @@ function readFileUtf8WithinRootSameDescriptor(
     hardLinkPolicy,
     target.stat,
     (): void => {
-      const after = authorizeDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy);
-      if (!sameDescriptorLineage(lineage, after)) {
-        throw new WorkspaceDescriptorReadError("changed");
-      }
+      assertSameDescriptorLineage(
+        lineage,
+        authorizeDescriptorLineage(canonicalRoot, absolutePath, hardLinkPolicy),
+      );
     },
   );
   return {
@@ -858,9 +920,12 @@ function readFileUtf8SameDescriptor(
 }
 
 function assertDirectorySnapshot(reference: BigIntStats, candidate: BigIntStats): void {
-  if (!candidate.isDirectory() || !sameDescriptorSnapshot(reference, candidate)) {
-    throw new WorkspaceDescriptorReadError("changed");
-  }
+  if (candidate.isDirectory() && sameDescriptorSnapshot(reference, candidate)) return;
+  throw new WorkspaceDescriptorReadError(
+    candidate.isDirectory() && sameDirectoryObject(reference, candidate)
+      ? "directory-membership-changed"
+      : "changed",
+  );
 }
 
 function assertStreamingDirectoryIdentity(reference: BigIntStats, candidate: BigIntStats): void {
@@ -916,6 +981,13 @@ function readDirectoryEntries(
   maxEntries?: number,
 ): readonly WorkspaceDirEntry[] {
   const cap = maxEntries === undefined ? undefined : boundedReadCap(maxEntries);
+  return readDespiteMembershipChurn(() => readDirectoryEntriesOnce(absolutePath, cap));
+}
+
+function readDirectoryEntriesOnce(
+  absolutePath: string,
+  cap: number | undefined,
+): readonly WorkspaceDirEntry[] {
   const pathBefore = lstatSync(absolutePath, { bigint: true, throwIfNoEntry: true });
   if (pathBefore.isSymbolicLink()) throw new WorkspaceDescriptorReadError("symbolic-link");
   if (!pathBefore.isDirectory()) throw new WorkspaceDescriptorReadError("not-regular");

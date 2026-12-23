@@ -1460,15 +1460,17 @@ function recordCompletedRead(
 }
 
 // The refusals the secure read gives for the model's own request, by closed code: a path the policy
-// denies, a file that does not exist, is not text, or exceeds the helper's bound. They reach the
-// model and let the catalog settle the call as a refusal, not as a handler fault (#3615). A fault
-// stays bare -- including a port that returns more than the read bound, which is not the model's
-// request but a port this server must not trust.
+// denies, a file that does not exist, is not text, exceeds the helper's bound, or could not be read
+// in one piece because the project kept changing. They reach the model and let the catalog settle the
+// call as a refusal, not as a handler fault (#3615). A fault stays bare -- including a port that
+// returns more than the read bound, which is not the model's request but a port this server must not
+// trust.
 export const WORKSPACE_READ_REFUSAL_CODES = {
   denied: "workspace-read-denied",
   "not-found": "workspace-read-not-found",
   "not-text": "workspace-read-not-text",
   "too-large": "workspace-read-too-large",
+  unstable: "workspace-read-changed",
 } as const satisfies Partial<Record<WorkspaceReadFailureReason, string>>;
 
 function readRefusalCode(reason: WorkspaceReadFailureReason): string | undefined {
