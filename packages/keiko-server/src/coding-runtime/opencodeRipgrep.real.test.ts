@@ -39,6 +39,7 @@ import {
 } from "./ripgrepRuntime.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 import {
+  producerPath,
   FIXTURE_HOST_HAS_BOUNDARY,
   expectNativeFixtureHost,
   fixtureHostGit,
@@ -569,7 +570,7 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
             writeFileSync(at(name), content);
           }
           const call = (name: string, args: Readonly<Record<string, unknown>>): Promise<string> =>
-            scriptedTurn(run, { name, arguments: args });
+            scriptedTurn(run, { name, arguments: args }).then(producerPath);
 
           const page = await call("read", { path: "paged.txt", offset: 10, limit: 3 });
           expect(page).toMatch(/line 10\b/u);
@@ -608,11 +609,9 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
     240_000,
   );
 
-  // #3900 AC2: the verified search finds everything in a large, deep repository, while the kernel
-  // keeps a credential file and a link to a file outside the workspace unreadable to the same
-  // tools. The policy stub here allows every action, so the denials are the kernel's own.
+  // #3900 AC2: the verified search finds everything in a large, deep repository.
   it.skipIf(skip)(
-    "discovers a large, deep repository completely and never reads a credential or an outside file",
+    "discovers a large, deep repository completely",
     async () => {
       const resolution = provisionedResolution();
       await withRun(
@@ -631,29 +630,50 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
           const deep = Array.from({ length: 40 }, (_, index) => `d${String(index)}`).join("/");
           mkdirSync(at(deep), { recursive: true });
           writeFileSync(at(`${deep}/deepest.ts`), "export const DEEP_NEEDLE = 'found';\n");
-          writeFileSync(at(".env"), "DEEP_NEEDLE=credential-canary\n");
-          const linkedPath = linkOutsideFile(run.fixture.root, at);
           const call = (name: string, args: Readonly<Record<string, unknown>>): Promise<string> =>
-            scriptedTurn(run, { name, arguments: args });
+            scriptedTurn(run, { name, arguments: args }).then(producerPath);
 
           expect(await call("glob", { pattern: "**/deepest.ts" })).toContain(`${deep}/deepest.ts`);
           const listed = await call("glob", { pattern: "packages/p24/src/*.ts" });
           expect(listed.split("\n").filter((line) => line.trim().endsWith(".ts"))).toHaveLength(80);
           const found = await call("grep", { pattern: "DEEP_NEEDLE" });
           expect(found).toContain("deepest.ts");
-          expect(found).not.toContain("credential-canary");
-          expect(found).not.toContain("outside-canary");
           expect(await call("grep", { pattern: "export const v79", include: "*.ts" })).toContain(
             "packages/p24/src/f79.ts",
           );
-          const linked = await call("read", { path: linkedPath });
-          expect(linked).not.toContain("outside-canary");
-          expect(await call("read", { path: ".env" })).not.toContain("credential-canary");
           expect(downloadedBinaries(run.fixture)).toEqual([]);
         },
       );
     },
     300_000,
+  );
+
+  // The policy stub here allows every action, so these denials are the kernel's own.
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
+    "never reads a credential file or a file a link leads to outside the workspace",
+    async () => {
+      const resolution = provisionedResolution();
+      await withRun(
+        () => resolution,
+        async (run) => {
+          const at = (name: string): string => join(run.fixture.workspace, name);
+          writeFileSync(at("found.ts"), "export const DEEP_NEEDLE = 'found';\n");
+          writeFileSync(at(".env"), "DEEP_NEEDLE=credential-canary\n");
+          const linkedPath = linkOutsideFile(run.fixture.root, at);
+          const call = (name: string, args: Readonly<Record<string, unknown>>): Promise<string> =>
+            scriptedTurn(run, { name, arguments: args });
+
+          const found = await call("grep", { pattern: "DEEP_NEEDLE" });
+          expect(found).toContain("found.ts");
+          expect(found).not.toContain("credential-canary");
+          expect(found).not.toContain("outside-canary");
+          const linked = await call("read", { path: linkedPath });
+          expect(linked).not.toContain("outside-canary");
+          expect(await call("read", { path: ".env" })).not.toContain("credential-canary");
+        },
+      );
+    },
+    180_000,
   );
 
   it.skipIf(skip)(

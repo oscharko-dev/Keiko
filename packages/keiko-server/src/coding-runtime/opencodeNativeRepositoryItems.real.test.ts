@@ -74,6 +74,7 @@ import type {
 import type { SecureWorkspaceNativeDirEntry } from "./secureWorkspaceTextReadProtocol.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 import {
+  producerPath,
   expectNativeFixtureHost,
   fixtureHostEnvironment,
   fixtureHostGit,
@@ -1436,7 +1437,9 @@ describe("pinned native OpenCode operator plugins", () => {
           const plugins = await settledPlugins(run);
           const audit = pluginById(plugins, "acme.audit");
           expect(object(audit?.state)?.status).toBe("active");
-          expect(String(object(audit?.source)?.path)).toMatch(/plugins\/admitted-audit\.ts$/u);
+          expect(producerPath(String(object(audit?.source)?.path))).toMatch(
+            /plugins\/admitted-audit\.ts$/u,
+          );
           expect(
             openCodeNativePluginReadiness(plugins, [
               realpathSync(join(openCodeConfigDirectory(run.fixture.state), "plugins")),
@@ -1564,9 +1567,9 @@ describe("pinned native OpenCode operator plugins", () => {
           const plugins = await settledPlugins(run);
           // The id comes from the package's own dependency, resolved inside the copied tree.
           expect(object(pluginById(plugins, "acme.lint")?.state)?.status).toBe("active");
-          expect(String(object(pluginById(plugins, "acme.lint")?.source)?.path)).toMatch(
-            /plugins\/admitted-lint\.ts$/u,
-          );
+          expect(
+            producerPath(String(object(pluginById(plugins, "acme.lint")?.source)?.path)),
+          ).toMatch(/plugins\/admitted-lint\.ts$/u);
         },
       );
     },

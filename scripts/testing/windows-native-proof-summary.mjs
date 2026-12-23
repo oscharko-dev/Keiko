@@ -25,6 +25,15 @@ export const NOT_APPLICABLE_ON_WINDOWS = new Map([
     "control: a verified directory on the PATH that the kernel does not open is passed over",
     BOUNDARY,
   ],
+  [
+    "control: without the protected root the agent's shell rewrites the policy plugin",
+    "the control of the boundary case before it, in POSIX shell commands",
+  ],
+  ["never reads a credential file or a file a link leads to outside the workspace", BOUNDARY],
+  [
+    "starts under the current profile, answers info and exits cleanly on stdin EOF",
+    "needs a second, older runtime binary; the Windows package carries one",
+  ],
 ]);
 
 function caseLine(result) {

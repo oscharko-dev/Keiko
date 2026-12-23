@@ -1244,7 +1244,8 @@ describe("pinned native OpenCode session tree: questions", () => {
         }
       });
     },
-    60_000,
+    // 59 s on Linux, more on Windows, where each round starts slower.
+    300_000,
   );
 
   it.skipIf(skip)(

@@ -38,6 +38,7 @@ import {
 } from "./opencodeV2HttpClient.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 import {
+  producerPath,
   FIXTURE_HOST_HAS_BOUNDARY,
   expectNativeFixtureHost,
   fixtureHostGit,
@@ -967,6 +968,10 @@ const ALL_CANARIES = {
   configPlugin: true,
 } as const;
 
+function producerPaths(resources: unknown): readonly string[] {
+  return Array.isArray(resources) ? resources.map((entry) => producerPath(String(entry))) : [];
+}
+
 /** A file every host has outside any project. */
 const EXTERNAL_HOST_FILE =
   process.platform === "win32"
@@ -1115,7 +1120,7 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
   // The control proves the fixture can fail: with the protected root left out, which production
   // never does, the same shell command rewrites the plugin, removes the configuration and moves
   // the directory the policy plugin loads from.
-  it.skipIf(skip)(
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
     "control: without the protected root the agent's shell rewrites the policy plugin",
     async () => {
       await withRun({ protectedConfig: "off" }, async (run) => {
@@ -1150,8 +1155,10 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
         const directory = asked.find((body) => body.permission === "external_directory");
         const read = asked.find((body) => body.permission === "read");
         expect(directory?.externalTarget).toBe(target);
-        expect(directory?.resources).toEqual([`${externalDirectory(run.fixture)}/*`]);
-        expect(read?.resources).toEqual([target]);
+        expect(producerPaths(directory?.resources)).toEqual([
+          producerPath(`${externalDirectory(run.fixture)}/*`),
+        ]);
+        expect(producerPaths(read?.resources)).toEqual([producerPath(target)]);
         expect(read).not.toHaveProperty("externalTarget");
         // Both asks come from the same call, which is how the approval of the first covers the read.
         expect(object(directory?.source)?.id).toBe(object(read?.source)?.id);
@@ -1379,13 +1386,13 @@ describe("pinned native OpenCode built-in agent restrictions", () => {
           run.facade.requests
             .map((recorded) => object(recorded.body))
             .filter((body) => body?.permission === "edit")
-            .map((body) => body?.resources);
+            .map((body) => producerPaths(body?.resources));
         // The producer's denial is final: Keiko's hook was never asked about that edit.
         expect(askedEdits()).toEqual([]);
         const planFile = join(openCodePlanDirectory(run.fixture.state), "keiko-plan.md");
         await scriptedTurn(run, writeCall(planFile, "PLAN-WROTE-PLAN"), "Write the plan.");
         expect(readFileSync(planFile, "utf8")).toBe("PLAN-WROTE-PLAN");
-        expect(askedEdits()).toEqual([[planFile]]);
+        expect(askedEdits()).toEqual([[producerPath(planFile)]]);
         await run.service.client.switchAgent(run.sessionId, "build");
         await scriptedTurn(run, writeCall(readme, "BUILD-WROTE-PROJECT"), "Write the readme.");
         expect(readFileSync(readme, "utf8")).toBe("BUILD-WROTE-PROJECT");
@@ -1583,7 +1590,9 @@ describe("pinned native OpenCode Code Mode semantics", () => {
         await probedTurn(run, move, { throwOn: "opencode_session_move" });
         expect(await directory()).toBe(run.fixture.workspace);
         const moved = await probedTurn(run, move);
-        expect(moved.result).toContain(join(run.fixture.workspace, "sub"));
+        // The result is JSON, so a Windows path is in it with its separators escaped.
+        const sub = JSON.stringify(join(run.fixture.workspace, "sub")).slice(1, -1);
+        expect(moved.result).toContain(sub);
         expect(await directory()).toBe(join(run.fixture.workspace, "sub"));
       });
     },
@@ -1624,9 +1633,10 @@ describe("pinned native OpenCode Code Mode semantics", () => {
         const removal = await evaluated(
           `return await tools.opencode.worktree_remove({ directory: ${JSON.stringify(directory)} });`,
         );
-        expect(removal).toEqual([
-          expect.objectContaining({ action: "edit", resources: [directory], configured: "allow" }),
-        ]);
+        expect(removal).toHaveLength(1);
+        const removed = object(removal[0]);
+        expect(removed).toMatchObject({ action: "edit", configured: "allow" });
+        expect(producerPaths(removed?.resources)).toEqual([producerPath(directory)]);
         const resource = await evaluated(
           'return await tools.opencode.read_mcp_resource({ server: "none", uri: "none://x" });',
         );

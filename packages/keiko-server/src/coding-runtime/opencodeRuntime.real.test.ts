@@ -1169,6 +1169,23 @@ const DEFAULT_NATIVE_CONTEXT_GEOMETRY: NativeContextGeometry = {
   maxOutputTokens: 4_096,
 };
 
+/**
+ * These cases are about compaction, not confinement, and the fake backend starts the child itself.
+ * Without an installed gateway service a Windows host plans no sandbox, so it is given the plan the
+ * functional start case uses.
+ */
+function windowsSandboxStandIn(): Partial<Parameters<typeof createRuntimeProcessSupervisor>[0]> {
+  if (process.platform !== "win32") return {};
+  return {
+    planSandbox: (request) =>
+      planLongLivedRuntimeSandbox(
+        request,
+        { bubblewrap: false, unshare: false, seatbelt: true, docker: false, podman: false },
+        "darwin",
+      ),
+  };
+}
+
 async function createNativeCompactionHarness(
   script: GatewayResponseScript,
   contextGeometry: NativeContextGeometry = DEFAULT_NATIVE_CONTEXT_GEOMETRY,
@@ -1203,6 +1220,7 @@ async function createNativeCompactionHarness(
     supervisor: createRuntimeProcessSupervisor({
       backend,
       qualifications: [functionalPlatform().qualification],
+      ...windowsSandboxStandIn(),
     }),
     authorityLifecycle: {
       revokeRuntime: () => true,

@@ -30,6 +30,14 @@ export function fixtureGitExecutable(): string {
  */
 export const FIXTURE_HOST_HAS_BOUNDARY = process.platform === "darwin";
 
+/**
+ * A path as the runtime writes it in what it reports: on Windows it uses forward slashes where
+ * Node's `join` uses backslashes. Only the separator differs.
+ */
+export function producerPath(path: string): string {
+  return process.platform === "win32" ? path.replaceAll("\\", "/") : path;
+}
+
 /** The hosts the native tool profile runs on: macOS, and Windows with OpenCode's own tools. */
 export function expectNativeFixtureHost(): void {
   expect(["darwin", "win32"]).toContain(process.platform);
