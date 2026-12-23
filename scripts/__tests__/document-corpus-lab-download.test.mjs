@@ -140,6 +140,13 @@ describe("document corpus lab: download", () => {
     expect(credentials.calls).toHaveLength(1);
   });
 
+  it("refuses a malformed redirect address for that entry alone", async () => {
+    const bad = scripted(answer(302, { headers: { location: "https://[bad" } }));
+    expect(
+      await downloadEntry(entry(), { cacheDir: cacheDir(), fetchImpl: bad.fetchImpl }),
+    ).toMatchObject({ status: "redirect-refused", detail: "redirect to a malformed address" });
+  });
+
   it("refuses more than the allowed number of redirects and a redirect without a target", async () => {
     const hops = Array.from({ length: MAX_REDIRECTS + 1 }, (_v, index) =>
       answer(307, { headers: { location: `https://example.test/hop-${String(index)}.pdf` } }),

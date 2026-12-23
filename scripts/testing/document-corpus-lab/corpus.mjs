@@ -206,6 +206,9 @@ function checkUncovered(uncovered, covered, problems) {
     if (typeof item.reason !== "string" || item.reason.trim() === "") {
       problems.push(`${where}: needs a reason`);
     }
+    if (declared.has(item.property)) {
+      problems.push(`${where}: ${item.property} is declared twice`);
+    }
     if (covered.has(item.property)) {
       problems.push(`${where}: an entry covers ${item.property}, so it is not uncovered`);
     }

@@ -31,6 +31,7 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 
 import {
   arrayOf,
+  assertFrequencyFloor,
   checkProperty,
   oneOf,
   propertySettings,
@@ -186,6 +187,13 @@ describe("document corpus lab: section paths", () => {
       },
     });
     // The property is vacuous unless repeated paths were actually generated.
-    expect(repeated).toBeGreaterThan(settings.runs / 4);
+    // The floor holds at the validated run count, so replaying one seed with one run still works.
+    assertFrequencyFloor({
+      what: "a section list with a repeated path",
+      count: repeated,
+      runs: settings.runs,
+      share: 0.25,
+      validatedRuns: RUNS,
+    });
   }, 300_000);
 });

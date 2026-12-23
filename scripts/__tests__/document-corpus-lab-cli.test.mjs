@@ -243,6 +243,16 @@ describe("document corpus lab: command line", () => {
     expect(await commandRun({ ...options, runId: "two" })).toBe(0);
     expect(lines.filter((line) => line.startsWith("PASS run"))).toHaveLength(2);
     expect(lines.some((line) => line.includes("undecided"))).toBe(false);
+    // A required property the list declares uncovered is named on the run line itself.
+    const list = JSON.parse(readFileSync(corpusPath, "utf8"));
+    for (const item of list.documents) {
+      if (item.properties.includes("xfa")) item.properties = ["acroform"];
+    }
+    list.uncoveredProperties = [{ property: "xfa", reason: "no clear terms" }];
+    writeFileSync(corpusPath, JSON.stringify(list));
+    lines.length = 0;
+    expect(await commandRun({ ...options, runId: "uncovered" })).toBe(0);
+    expect(lines.at(-1)).toContain("required properties not covered: xfa");
     const first = join(dir, "runs", "one", "result.json");
     const second = join(dir, "runs", "two", "result.json");
     expect(readFileSync(join(dir, "runs", "one", "result.md"), "utf8")).toContain(

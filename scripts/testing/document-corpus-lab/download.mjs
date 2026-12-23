@@ -46,7 +46,13 @@ export async function isCachedAndVerified(cacheDir, entry) {
 function nextAddress(response, current) {
   const location = response.headers.get("location");
   if (location === null) throw new DownloadRefusal("not-available", "redirect without a target");
-  const target = new URL(location, current);
+  let target;
+  try {
+    target = new URL(location, current);
+  } catch {
+    // The address comes from the remote server: a malformed one refuses this entry, not the lab.
+    throw new DownloadRefusal("redirect-refused", "redirect to a malformed address");
+  }
   if (target.protocol !== "https:") {
     throw new DownloadRefusal("redirect-refused", "redirect to a non-https address");
   }

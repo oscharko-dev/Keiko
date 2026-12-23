@@ -190,6 +190,12 @@ function failedMarkdown(result) {
   ].join("\n");
 }
 
+function uncoveredNote(result) {
+  const uncovered = (result.uncoveredProperties ?? []).map((item) => item.property);
+  if (uncovered.length === 0) return "";
+  return `Required properties not covered by any document: ${uncovered.join(", ")}. `;
+}
+
 /** The Markdown report for the pull request: property by result, then every document. */
 export function toMarkdown(result) {
   if (result.documents === undefined) return failedMarkdown(result);
@@ -219,7 +225,7 @@ export function toMarkdown(result) {
     "",
     ...controlLines(result.negativeControl),
     "",
-    `Summary: ${String(summary["as-expected"])} as expected, ${String(summary.finding)} findings, ${String(summary.undecided)} undecided (not counted as green). Exit code ${String(result.exitCode)}.`,
+    `Summary: ${String(summary["as-expected"])} as expected, ${String(summary.finding)} findings, ${String(summary.undecided)} undecided (not counted as green). ${uncoveredNote(result)}Exit code ${String(result.exitCode)}.`,
     "",
   ].join("\n");
 }

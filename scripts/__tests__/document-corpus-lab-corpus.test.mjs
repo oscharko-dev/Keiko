@@ -100,6 +100,12 @@ describe("document corpus lab: corpus list", () => {
       "uncoveredProperties 0: names no required property",
       "no entry covers the property xfa",
     ]);
+    expect(
+      declared([
+        { property: "xfa", reason: "r" },
+        { property: "xfa", reason: "r" },
+      ]),
+    ).toEqual(["uncoveredProperties 1: xfa is declared twice"]);
     expect(declared("xfa")).toEqual([
       "uncoveredProperties must be a list",
       "no entry covers the property xfa",

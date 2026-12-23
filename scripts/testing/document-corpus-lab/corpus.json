@@ -343,7 +343,7 @@
       "expected": {
         "outcome": "indexed"
       },
-      "rationale": "174 pages of Russian with a Cyrillic text layer; its outline repeats the heading «Введение» (Introduction) under 15 chapters, the #4834 shape with non-ASCII text, which since #4834 keeps section paths apart; so it indexes",
+      "rationale": "174 pages of Russian with a Cyrillic text layer; its outline repeats the heading «Введение» (Introduction) under 15 chapters, the #4834 shape with non-ASCII text in the document itself; the product finds sections by its own layout heading detection, not the outline, which public exports do not show, so the indexed outcome is what is judged; since #4834 repeated section paths are kept apart, so it indexes",
       "verifiedBy": "pypdf 6.21.4 scan: 174 pages; 460631 text characters in the first 60 pages; scripts: cyrillic 347127; linearization dictionary; object streams; startxref stream-ok; outline: 123 titles, «Введение» 15 times"
     },
     {
@@ -427,7 +427,7 @@
       "expected": {
         "outcome": "indexed"
       },
-      "rationale": "the same statement heading repeats once under each language version (the #4834 shape); since #4834 repeated section paths are kept apart, so it indexes",
+      "rationale": "the same statement heading repeats once under each language version (the #4834 shape in the document's own text, counted by line); the product finds sections by its own layout heading detection, which public exports do not show, so the indexed outcome is what is judged; since #4834 repeated section paths are kept apart, so it indexes",
       "verifiedBy": "pypdf 6.21.4 scan: 144 pages; 193246 text characters in the first 60 pages; AcroForm with 1 top-level fields; 3 image XObjects; linearization dictionary; object streams; startxref table-ok; line count: the heading \"For All Foreign Nationals Except Those from\" appears 18 times and \"Mandatory Notification Countries\" 29 times"
     },
     {

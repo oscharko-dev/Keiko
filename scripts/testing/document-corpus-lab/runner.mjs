@@ -273,6 +273,8 @@ async function runCancelResume(ctx, available, uninterrupted) {
     ...runProblems(resumed),
     ...afterJobProblems(job.result),
     ...jobStatusProblems(resumed.job, expectedJobStatus(available)),
+    // The cancelled run's status is "cancelled" by design; only its cause is judged.
+    ...jobStatusProblems(cancelled.job, undefined),
   ];
   if (job.result.documents["(unattributed)"] !== undefined) problems.push("unattributed-event");
   return {
