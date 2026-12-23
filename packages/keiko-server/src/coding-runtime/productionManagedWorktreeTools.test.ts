@@ -2895,7 +2895,7 @@ describe("production managed worktree tools", () => {
     ).resolves.toMatchObject({ status: "failed", reasonCode: "VERIFICATION_NOT_RUN" });
     expect(completeVerification).not.toHaveBeenCalled();
     expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun, {
-      targetOf: expect.any(Function),
+      targetOf: expect.any(Function) as unknown,
       editRevision: undefined,
     });
   });

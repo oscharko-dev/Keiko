@@ -2118,6 +2118,17 @@ type VerificationAttempt =
     }
   | { readonly outcome: "threw"; readonly error: unknown };
 
+// The plan built for the effect is no longer the one the person approved: the same closed refusal as
+// the entry check, before any step started.
+function failedVerificationAttempt(
+  input: ProductionManagedWorktreeToolInput,
+  error: unknown,
+): VerificationAttempt {
+  return error instanceof VerificationPlanChangedError
+    ? { outcome: "refused", result: verificationPortRefusal(input, "verification-plan-changed") }
+    : { outcome: "threw", error };
+}
+
 /**
  * One whole attempt at the verification effect, extracted so it can be made a second time after an
  * operator's package-script trust decision. Extracting it rather than retrying `runToReport` alone
@@ -2171,16 +2182,7 @@ async function runVerificationAttempt(
     return { outcome: "completed", report, failureOutput, commitProof };
   } catch (error) {
     const refusal = verificationLivenessRefusal(input, guard, signal);
-    if (refusal !== undefined) return revoked(refusal);
-    // The plan built for the effect is no longer the one the person approved: the same closed
-    // refusal as the entry check, before any step started.
-    if (error instanceof VerificationPlanChangedError) {
-      return {
-        outcome: "refused",
-        result: verificationPortRefusal(input, "verification-plan-changed"),
-      };
-    }
-    return { outcome: "threw", error };
+    return refusal === undefined ? failedVerificationAttempt(input, error) : revoked(refusal);
   }
 }
 

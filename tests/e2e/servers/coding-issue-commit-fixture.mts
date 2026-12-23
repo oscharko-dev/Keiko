@@ -223,21 +223,8 @@ class CommitFixture implements CodingIssueCommitFixture {
       );
       return false;
     }
-    if (operation === "verify-tests" || operation === "verify-typecheck") {
-      const verifierId = operation === "verify-tests" ? "test" : "typecheck";
-      this.completeControl(control, await this.verify(run, verifierId, control.id));
-      return false;
-    }
     if (operation !== "propose" && operation !== "execute") {
-      this.completeControl(
-        control,
-        await this.deliveryDriver.invoke(
-          run,
-          operation as DeliveryFixtureOperation,
-          control.id,
-          control.proposalId,
-        ),
-      );
+      this.completeControl(control, await this.invokeStep(run, control, operation));
       return false;
     }
     const identity = `commit-fixture-${String(control.id)}`;
@@ -256,6 +243,21 @@ class CommitFixture implements CodingIssueCommitFixture {
     if ("verifiedCommit" in result) this.proposalId = result.verifiedCommit.proposalId;
     this.completeControl(control, result);
     return false;
+  }
+  private invokeStep(
+    run: ProductionRuntimeBackendInput,
+    control: Control,
+    operation: Control["operation"],
+  ): Promise<Parameters<CommitFixture["completeControl"]>[1]> {
+    const check = COMMIT_CHECK_OPERATIONS.find((entry) => entry === operation);
+    if (check !== undefined)
+      return this.verify(run, check === "verify-tests" ? "test" : "typecheck", control.id);
+    return this.deliveryDriver.invoke(
+      run,
+      operation as DeliveryFixtureOperation,
+      control.id,
+      control.proposalId,
+    );
   }
   private async verify(
     run: ProductionRuntimeBackendInput,

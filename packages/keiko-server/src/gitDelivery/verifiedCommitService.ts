@@ -79,6 +79,7 @@ import {
 import {
   OpenFailedChecks,
   sameCommitCandidate,
+  type CheckState,
   type VerificationCheckScope,
 } from "./openFailedChecks.js";
 import type {
@@ -815,39 +816,68 @@ class VerifiedCommitController implements VerifiedCommitService {
     this.tickets.delete(ticket);
     const identity = this.ticketIdentities.get(ticket);
     this.ticketIdentities.delete(ticket);
-    // A red result is held before anything can discard the ticket: a later check of the same
-    // candidate invalidates this one, and its failure still happened.
-    if (identity !== undefined) {
-      this.openFailures.recordRed(report, scope, {
-        runId: identity.runId,
-        candidate: identity.facts,
-        editRevision: scope.editRevision,
-      });
-    }
+    this.holdRed(identity, report, scope);
     const context = this.context();
     if (before === undefined || context === undefined || !contextMatches(context, before.context)) {
       this.recordDiscardedTicket(identity);
       return false;
     }
-    if (!this.verificationGuardLive(context, guard)) return false;
+    const after = await this.factsAfterRun(context, guard);
+    if (after === undefined) return false;
+    return this.adoptVerification(context, before, after, report, scope);
+  }
+
+  // A red result is held before anything can discard the ticket: a later check of the same
+  // candidate invalidates this one, and its failure still happened.
+  private holdRed(
+    identity: IssuedTicketIdentity | undefined,
+    report: VerificationReport,
+    scope: VerificationCheckScope,
+  ): void {
+    if (identity === undefined) return;
+    const { runId, facts: candidate } = identity;
+    const state = { runId, candidate, editRevision: scope.editRevision };
+    this.openFailures.recordRed(report, scope, state);
+  }
+
+  private async factsAfterRun(
+    context: VerifiedCommitRunContext,
+    guard: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined } | undefined,
+  ): Promise<VerifiedCommitFacts | undefined> {
+    if (!this.verificationGuardLive(context, guard)) return undefined;
     let after: VerifiedCommitFacts;
     try {
       after = await this.facts(guardedVerificationContext(context, guard));
     } catch (error) {
-      if (!this.verificationGuardLive(context, guard)) return false;
+      if (!this.verificationGuardLive(context, guard)) return undefined;
       throw error;
     }
-    if (!this.verificationGuardLive(context, guard)) return false;
-    const now = this.now();
-    const measured = verificationVerdict(context, before, after, report, now);
-    const state = {
-      runId: context.runId,
-      candidate: before.facts,
-      editRevision: scope.editRevision,
-    };
+    return this.verificationGuardLive(context, guard) ? after : undefined;
+  }
+
+  // Releases the checks this run of them answers, and returns how many are still red.
+  private settleOpenChecks(
+    report: VerificationReport,
+    scope: VerificationCheckScope,
+    state: CheckState,
+    measured: VerificationVerdict,
+  ): number {
     // Beside untracked files a passing run proves nothing, but it did pass the check.
     if (measured.passed || measured.unproven) this.openFailures.recordPassed(report, scope, state);
-    const open = this.openFailures.open(state).length;
+    return this.openFailures.open(state).length;
+  }
+
+  private adoptVerification(
+    context: VerifiedCommitRunContext,
+    before: VerificationTicket,
+    after: VerifiedCommitFacts,
+    report: VerificationReport,
+    scope: VerificationCheckScope,
+  ): boolean {
+    const measured = verificationVerdict(context, before, after, report, this.now());
+    const { editRevision } = scope;
+    const state = { runId: context.runId, candidate: before.facts, editRevision };
+    const open = this.settleOpenChecks(report, scope, state, measured);
     const { rejection, passed, failed, unproven } = measured;
     const history = this.recordCheck(context.runId, report, before.facts.stagedTreeDigest);
     const status = open > 0 && report.overallStatus === "passed" ? "failed" : report.overallStatus;
@@ -857,7 +887,6 @@ class VerifiedCommitController implements VerifiedCommitService {
       { ...report, overallStatus: status },
       history,
     );
-    const editRevision = scope.editRevision;
     this.proof = { ...before, editRevision, passed, failed, unproven, evidenceId };
     const reason = rejection ?? (open > 0 ? "verification-failed" : undefined);
     this.log(context, "verification", {
@@ -1370,19 +1399,8 @@ class VerifiedCommitController implements VerifiedCommitService {
     if (blocked !== undefined) return blocked;
     if (!this.proposalIsCurrent(proposal))
       return this.record(context, binding, "blocked", "authority-denied");
-    if (!claim.required && this.options.policyAllowsWithoutApproval?.("commit") !== true)
-      return this.record(context, binding, "blocked", "approval-invalid");
-    // A red result can still arrive after the proposal, from a check a later one had overtaken.
-    const held = this.standingProof();
-    if (held?.heldBy !== undefined && this.options.policyAllowsWithoutApproval?.("commit") !== true)
-      return this.recordRefusedProof(context, binding, held);
-    // Only Full access admits a failed verification, so a mode lowered after the proposal turns the
-    // red checks back into the gate, whatever approval reached this point.
-    if (
-      proposal.verificationFailed === true &&
-      this.options.policyAllowsWithoutApproval?.("commit") !== true
-    )
-      return this.record(context, binding, "verification-failed", "verification-failed");
+    const refused = this.refusedAtExecution(proposal, claim);
+    if (refused !== undefined) return refused;
     this.proposals.delete(binding.proposalId);
     this.proof = undefined;
     // Review finding (comment 3941793530, #3384 audit): the write-ahead recovery-required marker
@@ -1395,6 +1413,23 @@ class VerifiedCommitController implements VerifiedCommitService {
     const notRecorded = this.recordWriteAhead(context, binding);
     if (notRecorded !== undefined) return notRecorded;
     return await this.mutate(proposal, claim, checkout);
+  }
+
+  // The last look at the gates before the Git effect. Only Full access admits a failed or held
+  // verification, so a mode lowered after the proposal turns the red checks back into the gate,
+  // whatever approval reached this point.
+  private refusedAtExecution(
+    { context, binding, verificationFailed }: VerifiedCommitProposal,
+    claim: GitDeliveryApprovalRequirement,
+  ): VerifiedCommitResult | undefined {
+    if (this.fullAccess()) return undefined;
+    if (!claim.required) return this.record(context, binding, "blocked", "approval-invalid");
+    // A red result can still arrive after the proposal, from a check a later one had overtaken.
+    const held = this.standingProof();
+    if (held?.heldBy !== undefined) return this.recordRefusedProof(context, binding, held);
+    return verificationFailed === true
+      ? this.record(context, binding, "verification-failed", "verification-failed")
+      : undefined;
   }
 
   private proposalIsCurrent({ context, binding }: VerifiedCommitProposal): boolean {

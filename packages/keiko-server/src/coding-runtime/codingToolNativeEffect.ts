@@ -284,6 +284,10 @@ interface NativeVerificationTracker {
   ) => void;
 }
 
+function scopeOfCheck(digest: string | undefined): { readonly checkScopeDigest?: string } {
+  return digest === undefined ? {} : { checkScopeDigest: digest };
+}
+
 /**
  * A verification command is remembered from its admission (with the edit revision and admission
  * observer the governed verifier captures at the same point) until the runtime reports it. Only a
@@ -319,22 +323,19 @@ function nativeVerificationTracker(
       // check's own. A line whose status another command decided proves nothing either way.
       if (input.exitStatusCheck !== entry.kind) return;
       const passed = input.exitCode === 0;
+      const checked = scopeOfCheck(input.checkScopeDigest);
       const durationMs = Math.max(0, Date.now() - entry.admittedAtMs);
       const result = {
         passed,
         editRevision: entry.editRevision,
         durationMs,
-        ...(input.checkScopeDigest === undefined
-          ? {}
-          : { checkScopeDigest: input.checkScopeDigest }),
+        ...checked,
       };
       hooks.publish({ ...result, kind: entry.kind, executed: entry.executed });
       const credited = passed ? creditedKinds(hooks, entry, input.ownWorkdir === true) : [];
       entry.commitProof?.settle({
         passed,
-        ...(input.checkScopeDigest === undefined
-          ? {}
-          : { checkScopeDigest: input.checkScopeDigest }),
+        ...checked,
         kinds: [entry.kind, ...credited],
         exitCode: input.exitCode,
         durationMs,
