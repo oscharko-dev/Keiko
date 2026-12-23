@@ -1299,9 +1299,9 @@ The proof is about processes only. Once the tree's end is proven, the run settle
 result, whatever its clean-up does (#4944): a file another program holds open, or a run directory that
 cannot be removed, is no recovery. The clean-up is repeated in the background and the startup sweep
 removes what a stop of Keiko leaves behind. Neither takes the slot or the folder. Only an action of
-Keiko itself that may still write there keeps the folder, until it ends (ADR-0187). A run whose
-process end is unproven keeps the cause that ended it beside the open recovery (`recoveryCause`), in
-the snapshot, on the card and in the log, so the question about the process never replaces it. A
+Keiko itself that may still write there keeps the folder, until it ends (ADR-0187). An
+interrupted run keeps the cause that cut it off (`recoveryCause`) in the snapshot, on the card and in
+the log, so the question about its processes never replaces it. A
 runtime that ended by itself while its turn was cut off settles `failed` as `runtime-failed`, never
 `cancelled`, which means that a person stopped the run.
 Command and verification runners schedule work across run ids so one run's queued work cannot take
@@ -1314,8 +1314,9 @@ startup cancellation signal covers asynchronous preparation, handshake and initi
 stop, takeover and shutdown abort it. Immediately before spawning, the manager checks cancellation
 again, so late preparation cannot create a tree after a successful stop. A delayed start result
 waits for the interruption's teardown result and never dispatches the initial task or replaces its
-terminal state. An unproven teardown or a late live host remains `recovery-required`; cancellation
-does not substitute for process-tree exit proof (F25, #3873).
+terminal state. A start stopped this way settles as `cancelled`, also when the end of its processes
+is not proven or the host answers late: the late host never receives the task, and the missing proof
+stays a mark on the run (F25, #3873, #4965).
 
 Launch attestation uses asynchronous filesystem IO and bounded cooperative yields, so startup
 cancellation can run while a large immutable payload is checked. The existing startup deadline,
