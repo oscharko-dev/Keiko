@@ -245,6 +245,9 @@ export interface CodingRuntimeControlPlaneInput {
   readonly reserveStartingWorkspace?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["reserveStartingWorkspace"];
+  readonly holdFinishingWorkspace?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["holdFinishingWorkspace"];
   /** Process-wide ledger used once at bootstrap before further Workbench views are created. */
   readonly startupSnapshots?: CodingRuntimeSnapshotStore | undefined;
   readonly startupReconciled?: boolean | undefined;
@@ -514,6 +517,7 @@ function parallelWorkbenchGuards(
   | "claimContinuingTask"
   | "claimRecoveryRetry"
   | "reserveStartingWorkspace"
+  | "holdFinishingWorkspace"
 > {
   return {
     taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
@@ -521,6 +525,7 @@ function parallelWorkbenchGuards(
     claimContinuingTask: input.claimContinuingTask,
     claimRecoveryRetry: input.claimRecoveryRetry,
     reserveStartingWorkspace: input.reserveStartingWorkspace,
+    holdFinishingWorkspace: input.holdFinishingWorkspace,
   };
 }
 

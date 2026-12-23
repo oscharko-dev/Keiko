@@ -2298,6 +2298,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} Der unterbrochene Lauf bleibt im Coding-Verlauf. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko kann das Aufräumen nach dem letzten Lauf noch nicht bestätigen. Versuche es später erneut ({code}).",
+  "codingWorkbench.hold.action-finishing":
+    "Die vorige Aufgabe ist beendet, aber eine ihrer Aktionen läuft in diesem Ordner noch aus. Der Ordner wird von selbst frei. Versuche es gleich noch einmal oder wähle einen anderen Branch oder Worktree ({code}).",
   "codingWorkbench.hold.run-executing":
     "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder stoppe ihn ({code}).",
   "codingWorkbench.hold.run-starting": "Ein Coding-Lauf startet. Warte auf seinen Status ({code}).",

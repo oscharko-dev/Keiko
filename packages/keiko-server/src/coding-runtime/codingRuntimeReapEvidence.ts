@@ -19,6 +19,7 @@ export interface RuntimeCleanupContext {
 
 // Literal sources keep these closed stages identifiable in a redacted support report.
 const CLEANUP_SOURCES = {
+  "cleanup-release": { source: "coding-runtime.cleanup-release" },
   "authority-release": { source: "coding-runtime.authority-release" },
   "codex-dispose": { source: "coding-runtime.codex-dispose" },
   "lifecycle-dispose": { source: "coding-runtime.lifecycle-dispose" },

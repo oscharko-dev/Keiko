@@ -345,8 +345,8 @@ describe("coding-workbench outage tolerance", () => {
 
     expect(calls).toBe(3);
     // The attempts are spent; the runtime gets the last call and answers the model itself.
-    expect(outcome?.toolCalls).toMatchObject([{ id: "call-3" }]);
-    expect(outcome?.toolCalls[0]?.invocation).toBeUndefined();
+    expect(outcome.toolCalls).toMatchObject([{ id: "call-3" }]);
+    expect(outcome.toolCalls[0]?.invocation).toBeUndefined();
     expect(linesOf(events, "gateway.tool-catalog.repair")).toHaveLength(2);
     const scheduled = linesOf(events, "gateway.retry.scheduled");
     expect(scheduled.map((line) => line.extra?.retryPolicy)).toEqual(["attempts", "attempts"]);

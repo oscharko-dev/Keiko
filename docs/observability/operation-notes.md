@@ -1239,7 +1239,10 @@ The run id and closed cause are available when the blocking run's Workbench is r
 These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
 lifecycle can be selected by the run's correlation in `keiko support analyze`.
 A refused Start or Retry with an active run conflict records its closed cause in
-`coding-runtime.operation.refused` as `slotHold`. The client receives the same cause. Recovery
+`coding-runtime.operation.refused` as `slotHold`. The client receives the same cause.
+`action-finishing` means that an ended run's own action may still write in the folder. That run's
+`coding-runtime.reap.stage` lines name the open clean-up (`cleanup-pending`) and its end
+(`cleanup-finished`). Recovery
 acknowledgement itself releases the durable slot at the logged revision. A
 `coding-runtime.run.recovery-acknowledged` event with `restored` set to true records the one-time
 release of a legacy confirmation on restart. The operator already confirmed it earlier. A start or retry
@@ -1299,10 +1302,11 @@ records the platform policies and qualification cases.
 `cancelled` state with its run correlation and the current pending and starting counts. A queued
 record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
-asked for it: `normal`, `pressured`, or `unknown` when the level could not be read. An admission at
+asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. An admission at
 `normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
 `holdEnded: true` when the run went ahead because it had waited the longest hold of one minute, not
-because memory became available.
+because memory became available. While the pressure is `critical` that longest hold does not end the
+wait.
 The host records a queued reason when it changes. A queued recovery Retry has its successor
 correlation before it has a durable run row. Admission reuses the same reservation through native
 startup. An ordinary Start already has a durable row while queued. A caller cancellation before

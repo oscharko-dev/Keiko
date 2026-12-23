@@ -538,7 +538,6 @@ import {
   MAX_CODING_RUNTIME_WORKBENCH_SLOT,
   codingRunExecutes,
   codingRunHoldsSlot,
-  recoverySlotHold,
   createCodingRuntimeRunStore,
   type CodingRuntimeRunStore,
   type CodingRuntimeSnapshot,
@@ -561,6 +560,8 @@ import {
   createCodingRunAdmission,
   type CodingRunAdmission,
   type ReserveCodingCheckout,
+  createWorkbenchStartReservation,
+  type WorkbenchStartReservation,
 } from "./coding-runtime/codingRunAdmission.js";
 import { bindDepsRoot } from "./request-deps-root.js";
 import { boundSnapshotWorkspace } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
@@ -5970,13 +5971,23 @@ function exactWorkspaceBlock(
     : block;
 }
 
+/** A run that starts in the folder, or an ended one whose last action may still write there. */
+function admissionHold(
+  admission: CodingRunAdmission,
+  holds: (instance: WorkspaceInstance) => boolean,
+  exceptRunId: string | undefined,
+): WorkspaceSelectionBlock | undefined {
+  const finishing = admission.finishingWorkspaceOwner(holds, exceptRunId);
+  if (finishing !== undefined) return { runId: finishing, cause: "runtime-slot-held" };
+  const starting = admission.startingWorkspaceOwner(holds, exceptRunId);
+  return starting === undefined ? undefined : { runId: starting, cause: "run-starting" };
+}
+
 function matchingWorkspaceHold(
   input: WorkspaceRunHolds,
   { matchesInstance, matchesUnbound, exceptRunId, liveWorkspaceId }: WorkspaceHoldTarget,
 ): WorkspaceSelectionBlock | undefined {
-  const reserved = input.admission.startingWorkspaceOwner(matchesInstance, exceptRunId);
-  let hold: WorkspaceSelectionBlock | undefined =
-    reserved === undefined ? undefined : { runId: reserved, cause: "run-starting" };
+  let hold = admissionHold(input.admission, matchesInstance, exceptRunId);
   for (const { record, block } of input.checkoutHolds()) {
     if (record.runId === exceptRunId) continue;
     const instance = input.boundInstance(record);
@@ -6566,26 +6577,15 @@ function buildWorkbenchControlPlane(
       retireRunControl: actor ? shared.retireRunControl : undefined,
       claimContinuingTask: claimContinuingCodingTask(shared, slot),
       claimRecoveryRetry: shared.admission.claimRecoveryRetry,
-      reserveStartingWorkspace: reserveWorkbenchStart(args.bundle, shared.admission),
+      reserveStartingWorkspace: createWorkbenchStartReservation(
+        args.bundle.codingRuntimeRunStore,
+        shared.admission,
+      ),
+      holdFinishingWorkspace: shared.admission.holdFinishingWorkspace,
       isDetachedRecovery: (runId): boolean => shared.runControls.forRun(runId) === undefined,
       actor,
     },
   );
-}
-
-function reserveWorkbenchStart(
-  bundle: UiHandlerRuntimeAssemblyArgs["bundle"],
-  admission: CodingRunAdmission,
-): NonNullable<Parameters<typeof createCodingRuntimeControlPlane>[0]["reserveStartingWorkspace"]> {
-  const runs = bundle.codingRuntimeRunStore;
-  return (runId, workspace) => {
-    const recovery = runs?.workspaceRecovery(
-      createHash("sha256").update(workspace.managedWorktreePath, "utf8").digest("hex"),
-    );
-    return recovery === undefined
-      ? admission.reserveStartingWorkspace(runId, workspace)
-      : recoverySlotHold(recovery);
-  };
 }
 
 function buildWindowRuntimeDeps(window: WorkbenchSlotServices): CodingRuntimeControlPlaneDeps {
@@ -6814,7 +6814,8 @@ interface ControlPlaneSlot {
   readonly retireRunControl: ((runId: string) => void) | undefined;
   readonly claimContinuingTask: CodingRunAdmission["claim"];
   readonly claimRecoveryRetry: CodingRunAdmission["claimRecoveryRetry"];
-  readonly reserveStartingWorkspace: ReturnType<typeof reserveWorkbenchStart>;
+  readonly reserveStartingWorkspace: WorkbenchStartReservation;
+  readonly holdFinishingWorkspace: CodingRunAdmission["holdFinishingWorkspace"];
   readonly actor?: boolean;
   readonly isDetachedRecovery: NonNullable<
     Parameters<typeof createCodingRuntimeControlPlane>[0]["isDetachedRecovery"]
@@ -6867,6 +6868,7 @@ function buildUiCodingRuntimeControlPlane(
     claimContinuingTask: slot.claimContinuingTask,
     claimRecoveryRetry: slot.claimRecoveryRetry,
     reserveStartingWorkspace: slot.reserveStartingWorkspace,
+    holdFinishingWorkspace: slot.holdFinishingWorkspace,
     workbenchSlot: slot.workbenchSlot,
     startupSnapshots: slot.actor === true ? undefined : args.bundle.codingRuntimeRunStore,
     startupReconciled: slot.actor === true,

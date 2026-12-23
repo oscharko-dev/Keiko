@@ -13237,7 +13237,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["normal", "pressured", "unknown"],
+        values: ["normal", "pressured", "critical", "unknown"],
       },
       waitedMs: {
         type: "integer",
@@ -15378,6 +15378,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "windows-cleanup-unconfirmed",
           "recovery-unacknowledged",
           "runtime-slot-held",
+          "action-finishing",
           "run-executing",
           "run-starting",
           "task-held-elsewhere",

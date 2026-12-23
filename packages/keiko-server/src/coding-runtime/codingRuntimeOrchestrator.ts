@@ -1993,6 +1993,8 @@ interface SlotRefusal {
   readonly slotHold: CodingWorkbenchSlotHold;
 }
 
+const NOTHING_HELD = (): void => undefined;
+
 function slotRefusal(slotHold: CodingWorkbenchSlotHold): SlotRefusal {
   return { ok: false, failureCode: "active-run-conflict", slotHold };
 }
@@ -3336,10 +3338,16 @@ export class CodingRuntimeOrchestrator {
     const closingUndoRunId = this.undoSettlementRunId ?? this.undoWindow.endingRunId();
     if (closingUndoRunId !== undefined)
       return { cause: "runtime-slot-held", runId: closingUndoRunId, undoWindowClosing: true };
+    return this.runtimeSlotBlock();
+  }
+
+  private runtimeSlotBlock(): WorkspaceSelectionBlock | undefined {
     const health = this.deps.manager.health();
-    if (health.status === "stopped") return undefined;
+    // An ended run that only cleans up keeps its folder, never this window (`CodingRunAdmission`).
+    if (health.status === "stopped" || "cleanupPending" in health) return undefined;
     return { cause: "runtime-slot-held", runId: health.activeRunId };
   }
+
   snapshot(): PublicSnapshot {
     const active = this.current();
     if (active !== undefined)
@@ -5103,9 +5111,10 @@ export class CodingRuntimeOrchestrator {
     agreement: "agreed" | "contradicted" | "unknown",
     cause: RunSettlementCause | undefined,
   ): SettlementTarget | undefined {
-    // The runtime ended by itself while Keiko was ending it. Its end is proven, so nothing is left
-    // to recover; the run just did not end well, unless a person had cancelled it.
-    if (agreement === "contradicted" && outcome === "succeeded")
+    // The runtime ended by itself. Its end is proven, so nothing is left to recover; the run just did
+    // not end well. A turn it took down with it reports `cancelled`, which nobody asked for: a
+    // person's cancellation ends in the runtime's own `cancelled` result and agrees.
+    if (agreement === "contradicted" && outcome !== "failed")
       return { state: "failed", failureCode: "runtime-failed" };
     return this.deliveryTruthfulOutcome(live, taskOutcomeState(outcome, cause));
   }
@@ -5133,7 +5142,7 @@ export class CodingRuntimeOrchestrator {
     }
     // The runtime already stopped for this settlement, so a turn that ended while the run waited
     // (`paused`, `awaiting-approval`) reaches its outcome through `stopping`, as a cancellation does.
-    const settling = this.enterStoppingForSettlement(live, target.state);
+    const settling = this.enterStoppingForSettlement(live, target);
     if (settling === undefined) return this.fail("recovery-required");
     const settledCause = target.failureCode === cause?.failureCode ? cause : undefined;
     return this.transition(
@@ -5161,13 +5170,13 @@ export class CodingRuntimeOrchestrator {
   /** Returns the snapshot the settlement continues from, or undefined once recovery was requested. */
   private enterStoppingForSettlement(
     live: CodingRuntimeSnapshot,
-    target: CodingWorkbenchRuntimeStateName,
+    target: SettlementTarget,
   ): CodingRuntimeSnapshot | undefined {
-    if (isLegalCodingWorkbenchRuntimeTransition(live.state, target)) return live;
+    if (isLegalCodingWorkbenchRuntimeTransition(live.state, target.state)) return live;
     const stopping = this.transition(live, "stopping");
     const current = stopping.ok ? this.current() : undefined;
     if (current?.runId === live.runId) return current;
-    if (!stopping.ok) this.requireRecovery(live);
+    if (!stopping.ok) this.requireRecovery(live, target.failureCode);
     return undefined;
   }
 
@@ -7410,6 +7419,8 @@ export class CodingRuntimeOrchestrator {
       const result = await this.deps.manager.start({
         ...launch,
         onProcessGuardUnavailable,
+        holdFinishingWorkspace: () =>
+          this.deps.holdFinishingWorkspace?.(runId, { ...active.instance }) ?? NOTHING_HELD,
         onWindowsRoot: (root) => {
           this.recordWindowsRoot(runId, root);
         },
@@ -7457,7 +7468,10 @@ export class CodingRuntimeOrchestrator {
     if (result.failureCode === "start-aborted" && result.callerCancelledBeforeNativeStart === true)
       return this.transitionActive("cancelled");
     recordRuntimeStartFailure(this.deps.diagnostics, runId, result.failureCode);
-    if (result.failureCode === "runtime-reap-unproven") return this.requireActiveRecovery();
+    if (result.failureCode === "runtime-reap-unproven")
+      return this.requireActiveRecovery(
+        result.observedFailureCode && classifyManagerStartFailure(result.observedFailureCode),
+      );
     const settled = this.transitionActive(
       "failed",
       classifyManagerStartFailure(result.failureCode),
@@ -7984,7 +7998,14 @@ export class CodingRuntimeOrchestrator {
       this.description?.jobs.hasLiveDispatch(runId) === true
     )
       return;
-    this.deps.retireRunControl(runId);
+    this.afterRuntimeCleanup(runId, this.deps.retireRunControl);
+  }
+
+  private afterRuntimeCleanup(runId: string, release: (runId: string) => void): void {
+    const run = (): void => {
+      release(runId);
+    };
+    if (this.deps.manager.afterCleanup?.(runId, run) !== true) run();
   }
 
   /**

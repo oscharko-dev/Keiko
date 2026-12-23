@@ -138,7 +138,7 @@ describe("native startup memory admission", () => {
     const { admission, lines } = fixture(
       available,
       16 * GIB,
-      level === undefined ? undefined : () => level,
+      level === undefined ? undefined : (): HostMemoryPressure => level,
     );
     const pending = admission.acquire("run-held", new AbortController().signal);
     await vi.advanceTimersByTimeAsync(LONGEST_MEMORY_HOLD_MS - 1_000);
@@ -153,6 +153,22 @@ describe("native startup memory admission", () => {
         "coding-runtime.host-memory-admission.line",
         formatActivityLogProofLine(line),
       );
+    (await pending)?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps waiting while macOS calls its memory critical, and starts once that is over", async () => {
+    vi.useFakeTimers();
+    let level: HostMemoryPressure = "critical";
+    const { admission, lines } = fixture(64 * GIB, 16 * GIB, () => level);
+    const pending = admission.acquire("run-held", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(10 * LONGEST_MEMORY_HOLD_MS);
+    expect(lines.map(({ extra }) => extra)).toMatchObject([
+      { state: "queued", reason: "memory-pressure", pressure: "critical" },
+    ]);
+    level = "pressured";
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(lines.at(-1)).toMatchObject({ extra: { state: "admitted", holdEnded: true } });
     (await pending)?.();
     expect(vi.getTimerCount()).toBe(0);
   });

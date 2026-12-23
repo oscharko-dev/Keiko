@@ -70,7 +70,8 @@ described in the [release policy](docs/release/release-policy.md).
   run cannot start. #4630
 - Coding Workbench: a run no longer waits for several gigabytes of free memory. It starts when
   about 1 GB is available, on macOS also whenever the system reports that memory is not short, and
-  after one minute at the latest. Runs started at the same moment may still follow each other.
+  otherwise after one minute, unless macOS itself reports critically low memory. Runs started at the
+  same moment may still follow each other.
   #4936 #4931
 - Windows: runs and edits work on computers where application control blocks Keiko's own helper
   programs, and project checks can run after you allow them. #4931

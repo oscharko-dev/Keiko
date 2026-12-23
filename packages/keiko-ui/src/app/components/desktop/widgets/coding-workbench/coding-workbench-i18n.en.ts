@@ -2223,6 +2223,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} The interrupted run stays in Coding History. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko cannot confirm cleanup of the last run yet. Try again later ({code}).",
+  "codingWorkbench.hold.action-finishing":
+    "The previous task has ended, but one of its actions is still finishing in this folder. The folder becomes free by itself. Try again in a moment, or choose another branch or worktree ({code}).",
   "codingWorkbench.hold.run-executing":
     "A Coding run is still active. Wait for it to finish or stop it ({code}).",
   "codingWorkbench.hold.run-starting": "A Coding run is starting. Wait for its status ({code}).",

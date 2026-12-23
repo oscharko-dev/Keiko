@@ -2133,6 +2133,7 @@ export const CODING_WORKBENCH_SLOT_HOLDS = [
   "windows-cleanup-unconfirmed",
   "recovery-unacknowledged",
   "runtime-slot-held",
+  "action-finishing",
   "run-executing",
   "run-starting",
   "task-held-elsewhere",

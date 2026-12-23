@@ -10,9 +10,10 @@ import type { HostMemoryPressure } from "./hostMemoryPressure.js";
 
 const POLL_INTERVAL_MS = 1_000;
 /**
- * No start waits without end for memory (#4936). When nothing else is starting, a run goes ahead
- * after this long, however little memory is free: the person asked for it, and the operating system
- * pages. Runs starting at the same moment still follow each other.
+ * No start waits without end for a byte budget (#4936). When nothing else is starting, a run goes
+ * ahead after this long, however little memory is free: the person asked for it, and the operating
+ * system pages. Runs starting at the same moment still follow each other. Only an operating system
+ * that itself calls its memory critical, as macOS can, holds a start for longer.
  */
 export const LONGEST_MEMORY_HOLD_MS = 60_000;
 const WAIT_REASONS = ["memory-pressure", "in-flight-starts", "observation-unavailable"] as const;
@@ -38,7 +39,7 @@ const STARTUP_MEMORY_ADMISSION_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["normal", "pressured", "unknown"],
+      values: ["normal", "pressured", "critical", "unknown"],
     },
     waitedMs: { type: "integer", dataClass: "duration", required: false },
     holdEnded: { type: "boolean", dataClass: "closed-enum", required: false },
@@ -123,9 +124,12 @@ function singleStartWait(
   pressure: PressureReading,
 ): WaitReason | undefined {
   if (pressure === "normal") return undefined;
-  if (pressure === "pressured" || availableBytes < budget.reservationBytes)
-    return "memory-pressure";
+  if (underPressure(pressure) || availableBytes < budget.reservationBytes) return "memory-pressure";
   return undefined;
+}
+
+function underPressure(pressure: PressureReading): boolean {
+  return pressure === "pressured" || pressure === "critical";
 }
 
 /** One host samples OS-available memory and starts waiting runs in admission order. */
@@ -201,7 +205,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     for (const waiter of this.waiters) {
       const reason = this.waitReason(availableBytes, pressure);
       if (reason === undefined) this.admit(waiter);
-      else if (this.holdEnded(waiter)) this.admit(waiter, true);
+      else if (this.holdEnded(waiter, pressure)) this.admit(waiter, true);
       else recordQueued(waiter, reason);
     }
     if (this.waiters.size !== 0) {
@@ -229,11 +233,15 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     if (this.starting === 0) return singleStartWait(availableBytes, budget, pressure());
     const requiredBytes = budget.headroomBytes + (this.starting + 1) * budget.reservationBytes;
     if (availableBytes < requiredBytes) return "in-flight-starts";
-    return pressure() === "pressured" ? "memory-pressure" : undefined;
+    return underPressure(pressure()) ? "memory-pressure" : undefined;
   }
 
-  private holdEnded({ since }: StartupWaiter): boolean {
-    return this.starting === 0 && performance.now() - since >= LONGEST_MEMORY_HOLD_MS;
+  private holdEnded({ since }: StartupWaiter, pressure: () => PressureReading): boolean {
+    return (
+      this.starting === 0 &&
+      performance.now() - since >= LONGEST_MEMORY_HOLD_MS &&
+      pressure() !== "critical"
+    );
   }
 
   private admit(waiter: StartupWaiter, holdEnded = false): void {

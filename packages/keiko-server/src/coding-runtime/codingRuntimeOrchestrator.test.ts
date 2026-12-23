@@ -3093,6 +3093,32 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.manager.stop).toHaveBeenCalledTimes(3);
   });
 
+  // #4944: the open question about the process end replaced the reason the start had failed with.
+  it("keeps what ended a start when the end of its process cannot be proven", async () => {
+    const f = fixture();
+    f.manager.start.mockResolvedValue({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+      retryable: false,
+      observedFailureCode: "start-timeout",
+    });
+    await f.orchestrator.start(start);
+    const cause = f.orchestrator.getSnapshot("run-1");
+    expect(cause).toMatchObject({ state: "recovery-required", failureCode: "recovery-required" });
+    expect(cause?.recoveryCause).toBeDefined();
+    expect(cause?.recoveryCause).not.toBe("recovery-required");
+  });
+
+  it("offers another folder in the same window while the ended run still cleans up", () => {
+    const f = fixture();
+    f.manager.health.mockReturnValue({
+      status: "stopping",
+      activeRunId: "run-1",
+      cleanupPending: true,
+    });
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+  });
+
   it("disposes minted authority if the first snapshot cannot be prepared", async () => {
     let minted = false;
     const release = vi.fn<() => void>();

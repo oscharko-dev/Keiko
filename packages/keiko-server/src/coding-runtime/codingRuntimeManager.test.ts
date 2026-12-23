@@ -39,7 +39,7 @@ import type {
   CodingWorkbenchConnectorScope,
   CodingWorkbenchPermissionRequestKind,
 } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts";
+import type { CodingWorkbenchRuntimeEvent, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import {
   longLivedRuntimeEgressPolicyDigest,
   planWindowsGatewayRuntimeSandbox,
@@ -70,6 +70,13 @@ import {
   type RuntimeSupervisorLaunchRequest,
   type RuntimeTreeSignal,
 } from "./runtimeProcessSupervisor.js";
+import { createCodingRunAdmission, createWorkbenchStartReservation } from "./codingRunAdmission.js";
+import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import {
+  createProductionRuntimeManager,
+  createProductionRuntimeOperationGuard,
+  type ProductionRuntimeRunRecord,
+} from "./productionCodingRuntimePorts.js";
 import { createInMemorySupervisedCodingApprovalStore } from "./supervisedCodingApprovalStore.js";
 import { createInMemoryGitDeliveryApprovalStore } from "../gitDelivery/approvalStore.js";
 import { computePortableSidecarPayloadTreeDigest } from "./devLanePortableCodingRuntime.js";
@@ -5858,7 +5865,12 @@ describe("coding runtime manager", () => {
       manager.start(
         codexRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
       ),
-    ).resolves.toEqual({ ok: false, failureCode: "runtime-reap-unproven", retryable: false });
+    ).resolves.toEqual({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+      retryable: false,
+      observedFailureCode: "protocol-schema-mismatch",
+    });
   });
 
   it("aborts the adapter-visible handshake signal on timeout and rejects a late ready result", async () => {
@@ -7907,5 +7919,174 @@ describe("a run whose process has provably ended", () => {
     });
     expect(run.manager.health()).toEqual({ status: "stopped" });
     expect(run.events.filter(({ kind }) => kind === "runtime-stopped")).toHaveLength(1);
+  });
+});
+
+// #4944: the production manager took the proven end of the process for the end of everything and
+// released the run while one of Keiko's own actions could still write in the folder.
+describe("an action of Keiko that outlives the run's process", () => {
+  function composedRuntime(options: { readonly startFails?: true } = {}): {
+    readonly manager: ReturnType<typeof createProductionRuntimeManager>;
+    readonly reserve: ReturnType<typeof createWorkbenchStartReservation>;
+    readonly folder: WorkspaceInstance;
+    readonly record: ProductionRuntimeRunRecord & { readonly dispose: ReturnType<typeof vi.fn> };
+    readonly released: ReturnType<typeof vi.fn>;
+    readonly endAction: () => void;
+    readonly start: () => Promise<unknown>;
+  } {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const admission = createCodingRunAdmission();
+    const folder = { managedWorktreePath: fixture.workspaceRoot } as WorkspaceInstance;
+    let actionRuns = true;
+    const inner = createTestCodingRuntimeManager({
+      processEnv: {},
+      supervisor: testSupervisor(() => ({
+        ...child.handle,
+        kill: (): void => {
+          child.exit(0);
+        },
+      })),
+      openCodeLifecycleAdapter: {
+        handshake: () => Promise.resolve({ ok: options.startFails !== true }),
+        dispose: () => !actionRuns,
+      },
+    });
+    const record = {
+      turnPort: {
+        submitTurn: (): Promise<boolean> => Promise.resolve(true),
+        abortTurn: (): Promise<boolean> => Promise.resolve(true),
+        waitForTerminal: (): Promise<"succeeded"> => Promise.resolve("succeeded"),
+      },
+      controller: new AbortController(),
+      operationGuard: createProductionRuntimeOperationGuard("run-1988", () => true),
+      manager: inner,
+      dispose: vi.fn(() => undefined),
+    };
+    const authority = {
+      transition: (): true => true,
+      abandonUnlaunched: (): true => true,
+    } as unknown as CodingRuntimeAuthorityService;
+    const released = vi.fn();
+    const manager = createProductionRuntimeManager(
+      new Map([["run-1988", record]]),
+      authority,
+      undefined,
+      released,
+    );
+    return {
+      manager,
+      reserve: createWorkbenchStartReservation(undefined, admission),
+      folder,
+      record,
+      released,
+      endAction: (): void => {
+        actionRuns = false;
+      },
+      start: async () =>
+        manager.start({
+          ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+          holdFinishingWorkspace: () => admission.holdFinishingWorkspace("run-1988", folder),
+        }),
+    };
+  }
+
+  function expectHeld(run: ReturnType<typeof composedRuntime>): void {
+    expect(run.manager.health("run-1988")).toMatchObject({ cleanupPending: true });
+    expect(run.record.dispose).not.toHaveBeenCalled();
+    expect(run.released).not.toHaveBeenCalled();
+    expect(run.reserve("run-other-window", run.folder)).toBe("action-finishing");
+    const elsewhere = run.reserve("run-elsewhere", {
+      ...run.folder,
+      managedWorktreePath: tmpdir(),
+    });
+    expect(elsewhere).toBeTypeOf("function");
+    if (typeof elsewhere === "function") elsewhere();
+  }
+
+  async function expectReleasedOnce(run: ReturnType<typeof composedRuntime>): Promise<void> {
+    run.endAction();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(run.manager.health("run-1988")).toEqual({ status: "stopped" });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(run.record.dispose).toHaveBeenCalledOnce();
+    expect(run.released).toHaveBeenCalledExactlyOnceWith("run-1988");
+    expect(run.reserve("run-other-window", run.folder)).toBeTypeOf("function");
+  }
+
+  it.each(["stop", "takeover"] as const)(
+    "keeps the folder and the run after %s until the action has ended, then releases both once",
+    async (end) => {
+      const run = composedRuntime();
+      await expect(run.start()).resolves.toMatchObject({ ok: true });
+      vi.useFakeTimers();
+      try {
+        await expect(run.manager[end]("run-1988")).resolves.toMatchObject({ ok: true });
+        expectHeld(run);
+        await vi.advanceTimersByTimeAsync(600);
+        expectHeld(run);
+        await expectReleasedOnce(run);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps both after a start that failed while the action still runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const run = composedRuntime({ startFails: true });
+      const starting = run.start();
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(starting).resolves.toMatchObject({ ok: false });
+      expectHeld(run);
+      await expectReleasedOnce(run);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases everything else when one release fails, and names the failure", async () => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+    let actionRuns = true;
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      diagnostics,
+      supervisor: testSupervisor(() => ({
+        ...child.handle,
+        kill: (): void => {
+          child.exit(0);
+        },
+      })),
+      openCodeLifecycleAdapter: {
+        handshake: () => Promise.resolve({ ok: true }),
+        dispose: () => !actionRuns,
+      },
+    });
+    const releaseFolder = vi.fn();
+    await manager.start({
+      ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      holdFinishingWorkspace: () => releaseFolder,
+    });
+    expect(manager.afterCleanup?.("run-1988", vi.fn())).toBe(false);
+    await manager.stop("run-1988");
+    const last = vi.fn();
+    expect(manager.afterCleanup?.("run-other", vi.fn())).toBe(false);
+    expect(
+      manager.afterCleanup?.("run-1988", () => {
+        throw new Error("private-release-body");
+      }),
+    ).toBe(true);
+    expect(manager.afterCleanup?.("run-1988", last)).toBe(true);
+    expect(releaseFolder).not.toHaveBeenCalled();
+    actionRuns = false;
+    await expect(manager.reconcile("run-1988")).resolves.toMatchObject({ ok: true });
+    expect(releaseFolder).toHaveBeenCalledOnce();
+    expect(last).toHaveBeenCalledOnce();
+    const reported = JSON.stringify(diagnostics.record.mock.calls);
+    expect(reported).toContain("cleanup-release");
+    expect(reported).not.toContain("private-release-body");
   });
 });

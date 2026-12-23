@@ -121,10 +121,18 @@ keeps little memory unused even when it is not short, so its own pressure level 
 or critical holds a start, and at the normal level a start goes ahead whatever the amount while no
 other start is in flight. Without a readable level the amounts above decide alone.
 
-No start waits without end. The person asked for the run and the operating system pages, so once a
-start has waited one minute and no other start is in flight, it goes ahead whatever the reading
-says. An earlier version held a single start until about 3 GiB were available, which an ordinary
+No start waits without end for an amount. The person asked for the run and the operating system
+pages, so once a start has waited one minute and no other start is in flight, it goes ahead. Only
+while macOS itself calls its memory critical does it wait longer. An earlier version held a single start until about 3 GiB were available, which an ordinary
 Windows computer with a few programs open may never reach (#4936).
+
+An ended run keeps its folder exactly as long as an action of Keiko itself (a check, an edit, Git)
+may still write there. Its result is reported at the proven end of its process. Until the action has
+ended, a start in that folder is refused in every window with the cause `action-finishing`, and the
+folder's worktree can be neither removed nor moved to another branch. Another folder, or a new task
+in the same window, starts at once. The folder becomes free by itself, and the run's record and
+authority are released with it, once. A file another program holds is no such action: it is removed
+later and holds nothing.
 
 The requesting Workbench shows the current reason on Start and Retry until the queue admits or
 cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
