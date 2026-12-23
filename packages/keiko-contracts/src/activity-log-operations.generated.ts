@@ -18083,6 +18083,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "table-unavailable",
           "ambiguous",
           "stop-unconfirmed",
+          "check-unfinished",
         ],
       },
       acknowledged: {

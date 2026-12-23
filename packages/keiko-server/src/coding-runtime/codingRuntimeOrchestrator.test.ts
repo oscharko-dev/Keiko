@@ -1628,48 +1628,78 @@ describe("CodingRuntimeOrchestrator", () => {
     },
   );
 
-  it("shuts down while a Windows check never answers, and only logs a late answer", async () => {
-    using db = new DatabaseSync(":memory:");
-    runMigrations(db);
-    const store = createCodingRuntimeSnapshotStore(db);
-    await seedInterruptedWindowsRun(store);
-    const captured = captureActivityLog();
-    const sink = captureDiagnostics();
-    const answer = deferred<"stopped">();
-    const { orchestrator: actor } = fixtureFrom({
-      snapshotStore: store,
-      activityLog: captured.activityLog,
-      diagnostics: sink.diagnostics,
-      reconcileWindowsRoot: () => answer.promise,
-    });
-    actor.startupReconcileNow();
-    vi.useFakeTimers();
-    try {
-      let ended = false;
-      const shutdown = actor.shutdown().then(() => {
-        ended = true;
+  it.each([
+    { acknowledged: false, saved: "pending", nextChecks: 1 },
+    { acknowledged: true, saved: "unconfirmed", nextChecks: 0 },
+  ] as const)(
+    "shuts down while a Windows check never answers (acknowledged: $acknowledged)",
+    async ({ acknowledged, saved, nextChecks }) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const store = createCodingRuntimeSnapshotStore(db);
+      await seedInterruptedWindowsRun(store);
+      const captured = captureActivityLog();
+      const sink = captureDiagnostics();
+      const answer = deferred<"stopped">();
+      const { orchestrator: actor } = fixtureFrom({
+        snapshotStore: store,
+        activityLog: captured.activityLog,
+        diagnostics: sink.diagnostics,
+        reconcileWindowsRoot: () => answer.promise,
       });
-      await vi.advanceTimersByTimeAsync(4_900);
-      expect(ended).toBe(false);
-      await vi.advanceTimersByTimeAsync(200);
-      expect(ended).toBe(true);
-      await shutdown;
-    } finally {
-      vi.useRealTimers();
-    }
-    const revision = store.get("run-1")?.revision;
-    const failures = sink.records.length;
+      actor.startupReconcileNow();
+      if (acknowledged) {
+        const expectedRevision = store.get("run-1")?.revision;
+        if (expectedRevision === undefined) throw new Error("expected the interrupted run");
+        const confirm = { requestId: "run-1", acknowledged: true, expectedRevision };
+        expect((await actor.acknowledgeRecovery("run-1", confirm)).ok).toBe(true);
+      }
+      const before = store.get("run-1");
+      vi.useFakeTimers();
+      try {
+        let ended = false;
+        const shutdown = actor.shutdown().then(() => {
+          ended = true;
+        });
+        await vi.advanceTimersByTimeAsync(4_900);
+        expect(ended).toBe(false);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(ended).toBe(true);
+        await shutdown;
+      } finally {
+        vi.useRealTimers();
+      }
+      const failures = sink.records.length;
+      const outcomes = (): readonly unknown[] =>
+        captured.records
+          .filter((row) => row.extra?.windowsCleanupReason !== undefined)
+          .map(({ correlationId, extra }) => ({ correlationId, ...extra }));
+      const first = captured.records.find(({ op }) => op === "coding-runtime.run.recovery-pending");
+      const line = {
+        correlationId: first?.correlationId,
+        runId: "run-1",
+        revision: before?.revision,
+        origin: "interrupted",
+        acknowledged,
+      };
+      expect(first?.correlationId).toBeDefined();
+      expect(outcomes()).toMatchObject([{ ...line, windowsCleanupReason: "check-unfinished" }]);
 
-    answer.resolve("stopped");
-    await vi.waitFor(() => {
-      expect(
-        captured.records.filter((row) => row.extra?.windowsCleanupReason === "stopped"),
-      ).toHaveLength(1);
-    });
-    // The next start checks the run again, so nothing is written after the shutdown.
-    expect(store.get("run-1")).toMatchObject({ revision, windowsCleanup: "pending" });
-    expect(sink.records).toHaveLength(failures);
-  });
+      answer.resolve("stopped");
+      await vi.waitFor(() => {
+        expect(outcomes()).toHaveLength(2);
+      });
+      expect(outcomes()[1]).toMatchObject({ ...line, windowsCleanupReason: "stopped" });
+      expect(store.get("run-1")).toEqual(before);
+      expect(before?.windowsCleanup).toBe(saved);
+      expect(sink.records).toHaveLength(failures);
+
+      const nextCheck = vi.fn(() => Promise.resolve("stopped" as const));
+      const next = fixtureFrom({ snapshotStore: store, reconcileWindowsRoot: nextCheck });
+      await next.orchestrator.startupReconcile();
+      expect(nextCheck).toHaveBeenCalledTimes(nextChecks);
+    },
+  );
 
   it("saves the Windows result after an acknowledgement that failed half way", async () => {
     using db = new DatabaseSync(":memory:");

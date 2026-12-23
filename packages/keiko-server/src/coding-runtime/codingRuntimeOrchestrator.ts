@@ -1017,6 +1017,7 @@ const CODING_RUNTIME_RECOVERY_PENDING_OPERATION = defineActivityLogOperation({
         "table-unavailable",
         "ambiguous",
         "stop-unconfirmed",
+        "check-unfinished",
       ],
     },
     acknowledged: { type: "boolean", dataClass: "closed-enum", required: true },
@@ -5525,11 +5526,16 @@ export class CodingRuntimeOrchestrator {
       : this.transition(current, "recovery-required", "recovery-required");
   }
 
-  private windowsChecksLeft = false;
   private readonly pendingWindowsChecks = new Map<
     string,
-    { readonly store: CodingRuntimeSnapshotStore; readonly done: Promise<void> }
+    {
+      readonly store: CodingRuntimeSnapshotStore;
+      readonly origin: "interrupted" | "carried-over";
+      readonly done: Promise<void>;
+    }
   >();
+  /** Runs whose check shutdown did not wait for, as the ledger held them at that moment. */
+  private readonly leftWindowsChecks = new Map<string, CodingRuntimeSnapshot>();
   // The bootstrap actor reads status for every restored lane. Keep a measured result on that
   // actor until the same ledger confirms the write, without repeating a process query or stop.
   private readonly unsavedWindowsCleanup = new Map<
@@ -5594,7 +5600,7 @@ export class CodingRuntimeOrchestrator {
   private logPendingRecovery(
     snapshot: CodingRuntimeSnapshot,
     origin: "interrupted" | "carried-over",
-    reason?: WindowsRootReconciliation,
+    reason?: WindowsRootReconciliation | "check-unfinished",
   ): void {
     this.deps.activityLog?.write(
       activityLogEvent(
@@ -5634,9 +5640,10 @@ export class CodingRuntimeOrchestrator {
     store.recordWindowsCleanup(runId, "pending", this.now().toISOString());
     const check = this.verifyWindowsRoot(store, runId)
       .then((reason) => {
-        if (this.windowsChecksLeft) {
-          // The store may be closed already. The next start checks this run again.
-          this.logPendingRecovery(snapshot, origin, reason);
+        const left = this.leftWindowsChecks.get(runId);
+        if (left !== undefined) {
+          // The store may be closed already, so a late answer is evidence only.
+          this.logPendingRecovery(left, origin, reason);
           return;
         }
         this.unsavedWindowsCleanup.set(runId, { store, origin, reason });
@@ -5651,10 +5658,13 @@ export class CodingRuntimeOrchestrator {
       .finally(() => {
         this.pendingWindowsChecks.delete(runId);
       });
-    this.pendingWindowsChecks.set(runId, { store, done: check });
+    this.pendingWindowsChecks.set(runId, { store, origin, done: check });
   }
 
-  /** Shutdown gives a running check a short time only: a process query alone can take 30 s. */
+  /**
+   * Shutdown gives a running check a short time only: a process query alone can take 30 s. The next
+   * start checks an open run again; an acknowledged one keeps `unconfirmed`.
+   */
   private async leaveWindowsChecks(): Promise<void> {
     const checks = [...this.pendingWindowsChecks.values()].map(({ done }) => done);
     if (checks.length === 0) return;
@@ -5664,7 +5674,12 @@ export class CodingRuntimeOrchestrator {
     });
     await Promise.race([Promise.all(checks), expired]);
     clearTimeout(limit);
-    this.windowsChecksLeft = this.pendingWindowsChecks.size > 0;
+    for (const [runId, { store, origin }] of this.pendingWindowsChecks) {
+      const saved = store.get(runId);
+      if (saved === undefined) continue;
+      this.leftWindowsChecks.set(runId, saved);
+      this.logPendingRecovery(saved, origin, "check-unfinished");
+    }
   }
 
   // Startup checks the runs of every Workbench, so the row can belong to another window's slot.
