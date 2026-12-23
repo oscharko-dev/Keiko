@@ -226,13 +226,15 @@ The lab "failed inside a job" only when the job's process exits with code 3 **an
 own record (product modules, store, capsule or extraction capabilities failed before the first
 `runIndexingJob`, building a run's options failed, which the resumed run repeats unchanged, or the
 lab's own code failed while tracking the events), exits with code 74 because it could not read its
-spec or write its result (a full disk, a locked file), could not be started at all, ended or fell silent
-before the lab's own modules loaded (the child's first message says they did), or left a file the lab
+spec or write its result (a full disk, a locked file) and said so first over its channel, could not be
+started at all, ended or fell silent before it called the product (the child says so right before each
+`runIndexingJob`, so loading the product, the extraction capabilities and the store are the lab's own
+setup), or left a file the lab
 cannot read afterwards (its result after it said the result was written, or its peak memory; a completed job without a
 peak memory would leave invariant 5 unchecked). A
-clean exit after the start without a result and without saying it wrote one was ended by the
-product: a `crash`. A bare exit code 3 after that first message, which a native `abort()` also
-gives on Windows, is a `crash`. When a run fails this way, `result.json` still lists the single-document rows, the
+clean exit after the child called the product, without a result and without saying it wrote one,
+was ended by the product: a `crash`. So is a bare exit code 3 (a native `abort()` also gives it on
+Windows) or an unannounced 74 after that point. When a run fails this way, `result.json` still lists the single-document rows, the
 all-documents job and the cancel-and-resume step gathered before the failure, marked as not counted.
 
 Any other error inside `run` or `download` (a full disk, a file held by another program, a list
