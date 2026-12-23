@@ -60,9 +60,11 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "keiko-plain-handbook-"));
 });
 
+// The largest folder here holds 10,002 files. Its removal gets the time its test has, because a
+// hosted Windows disk needs more than the default for it.
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
-});
+}, 30_000);
 
 describe("recursive text search in ordinary folders", () => {
   it.each(["EACCES", "EIO", "ENOENT"])(
