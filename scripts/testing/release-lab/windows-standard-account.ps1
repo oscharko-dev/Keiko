@@ -51,7 +51,11 @@ function Invoke-AccountProgram([string]$Name, [string]$Password, [string]$Progra
     } else { Write-Host "the account script ended with $($process.ExitCode)" }
     Stop-AccountProcesses $Name
     foreach ($file in "$ResultPrefix.error", "$ResultPrefix.log") {
-        if (Test-Path $file) { Get-Content $file | Write-Host }
+        if (!(Test-Path $file)) { continue }
+        # A program that repeats itself without end must not keep the step busy with its log.
+        $lines = 20000
+        if ((Get-Item $file).Length -gt 20MB) { Write-Host "only the last $lines lines of a log of $([math]::Round((Get-Item $file).Length / 1MB)) MB" }
+        Get-Content $file -Tail $lines | Write-Host
     }
 }
 

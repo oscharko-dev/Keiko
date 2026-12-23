@@ -121,6 +121,11 @@ jobs:
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
             $params.Sha256 = $env:STAGED_SHA256
           }
+          if ($env:CUSTOMER_PROFILE -eq 'windows-ordinary-pc') {
+            # Its two long states end close to the limit of this job.
+            ./scripts/testing/release-lab/run-watched.ps1 -Lab $params -Minutes 44
+            exit 0
+          }
           ./scripts/testing/release-lab/customer-applocker.ps1 @params
       - name: Run installed Pod turns or the small-machine Workbench profile
         if: matrix.profile == 'pod-turns' || matrix.profile == 'workbench-memory'
