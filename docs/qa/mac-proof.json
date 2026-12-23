@@ -1,0 +1,40 @@
+{
+  "maxAgeHours": 24,
+  "signers": [],
+  "checks": [
+    {
+      "id": "mac-arm64-secure-read",
+      "job": "portable-secure-read",
+      "leg": {
+        "platform_target": "macos-arm64"
+      },
+      "macos": "27.",
+      "redControl": {
+        "step": "Compile and functionally qualify the real secure-read helper",
+        "reason": "portable-secure-read-smoke: workspace escape did not fail closed"
+      },
+      "steps": [
+        "Verify pull-request merge candidate consistency",
+        "Verify governed Node.js and npm toolchain",
+        "Install dependencies",
+        "Compile and functionally qualify the real secure-read helper"
+      ],
+      "history": [
+        {
+          "date": "2026-12-22",
+          "change": "introduced",
+          "calibration": {
+            "tree": "6a3788d7e3b7d4a8cc2f2d9e8e257c0ec91c75ef",
+            "ourMac": "green",
+            "github": "green",
+            "redControls": [
+              "a reader that accepts every path",
+              "another program in place of the reader"
+            ],
+            "where": "the job's commands on the Mac itself, macOS 27.0.1, not yet in the VM"
+          }
+        }
+      ]
+    }
+  ]
+}
