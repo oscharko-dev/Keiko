@@ -2,7 +2,7 @@
 // itself applies a change after the person has seen it, so a task over the interface alone cannot
 // change any file in that mode.
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { URL } from "node:url";
@@ -97,6 +97,75 @@ export async function runInWindow(
   }
 }
 
+/** Pairs a browser that has never been here and opens the Workbench as Keiko offers it. */
+async function openFirstWorkbench(page, workbench, { pairingSecret }) {
+  const { fragment } = await mintPairing({
+    KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
+  });
+  const path = "/api/coding-workbench/app-session/pair";
+  const paired = page.waitForResponse((answer) => new URL(answer.url()).pathname === path);
+  // A failed visit must surface as itself, not as this wait rejecting later.
+  paired.catch(() => undefined);
+  await page.goto(`/${fragment}`);
+  if (!(await paired).ok()) throw new Error("the lab browser was not paired");
+  await page.goto("/");
+  const entry = page.getByRole("button", { name: /Coding Workbench/u }).first();
+  await entry.waitFor({ timeout: PLACE_MS });
+  await sleep(PLACE_SAVED_MS);
+  const window = page.locator(workbench.WORKBENCH).last();
+  if ((await window.count()) === 0) await entry.click();
+  await window.waitFor({ timeout: PLACE_MS });
+  return window;
+}
+
+/**
+ * A person's first task in Keiko: a browser without any storage, the Workbench from the bar on the
+ * left, their project from the list, and nothing else changed. The answer also says what "Work in"
+ * showed before the start. A start that is refused is an answer too, with what the window told.
+ */
+export async function startAsNewcomer(product, { name, folder, task, budgetMs }) {
+  const { browser, workbench } = await openBrowser();
+  let settle = async () => undefined;
+  try {
+    const { page } = await personIn(browser, product, { viewport: VIEWPORT });
+    const { shots, picture } = camera(page, name);
+    const window = await openFirstWorkbench(page, workbench, product);
+    await workbench.chooseOption(page, "Repository", basename(folder), { waitMs: PLACE_MS });
+    await sleep(CHOSEN_MS);
+    const place = await window.getByRole("combobox", { name: "Work in" }).innerText();
+    await picture("chosen.png");
+    const tell = async () => withoutPaths(await window.innerText().catch(() => ""));
+    let runId;
+    try {
+      runId = await workbench.startRun(page, window, { ...task, inSelectedPlace: true });
+    } catch (error) {
+      await picture("not-started.png");
+      const refused = withoutPaths(error.message.split("\n")[0]);
+      // Keiko refused when it keeps its button closed for a written task or says why; anything else
+      // is the lab's.
+      const written = await window
+        .locator("textarea")
+        .first()
+        .inputValue()
+        .catch(() => "");
+      const start = window.getByRole("button", { name: "Start coding run" });
+      const isOpen = await start.isEnabled({ timeout: NOTICE_MS }).catch(() => undefined);
+      const isClosed = isOpen === false && written === task.text;
+      const says = error.message.startsWith("the run did not start");
+      return { place, refused, shownRefused: says || isClosed, text: await tell() };
+    }
+    settle = () => stopped(pageSession(page), runId);
+    const watch = { approve: "all", deadline: Date.now() + budgetMs, shots };
+    const { state, failureCode } = await workbench.watchRun(page, runId, watch);
+    await sleep(2_500);
+    await picture("at-the-end.png");
+    return { place, runId, state, failureCode, text: await tell() };
+  } finally {
+    await settle().catch(() => undefined);
+    await browser.close();
+  }
+}
+
 /** What the window told the person instead of starting, or that it asks them for the place of work. */
 async function explainRefusedStart(window, error, picture, bound) {
   await picture("start-refused.png");
@@ -161,7 +230,9 @@ export async function withPersonsWindow(product, folder, { watch, work }) {
 
 /** The person opens their newest or oldest task again from Coding History, as they come back to it. */
 export async function openFromHistory(window, { oldest = false } = {}) {
-  await window.getByRole("button", { name: HISTORY, exact: true }).click({ timeout: NOTICE_MS });
+  // The header and the frame of the window may both offer it.
+  const open = window.getByRole("button", { name: HISTORY, exact: true }).first();
+  await open.click({ timeout: NOTICE_MS });
   // The list lies inside a window that may carry the same name. Its task brings the Workbench back
   // to the front.
   const history = window.page().getByRole("region", { name: HISTORY, exact: true }).last();

@@ -72,7 +72,7 @@ export const holdScript = (file, sharing) =>
   ].join("; ");
 
 /** Starts another program and waits for the word that says it does its part. */
-async function otherProgram(script, word, program) {
+export async function otherProgram(script, word, program = labPowerShell()) {
   const child = spawn(program, ["-NoProfile", "-NonInteractive", "-Command", script], {
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,

@@ -19,10 +19,12 @@ param(
     # What happens to a start of our programs. Some protection starts its own message program instead,
     # so the caller sees a process and no error: it ends at once, after a person's click, or never.
     # 'closed-*' replaces only the process supervisor and ends as if a person closed a message after a
-    # few seconds; the others replace all three unsigned programs. 'shell-*' replaces Windows PowerShell as well, 'runtime' only the signed coding runtime itself.
+    # few seconds, 'closed-never' stays open; the others replace all three unsigned programs. 'shell-*' replaces Windows PowerShell as well, 'runtime' only the signed coding runtime itself.
     # 'tells-why' also writes a sentence to the error output; 'step-node' replaces only the Node.js of project checks, and with '-open' until somebody closes it.
+    # 'slow-shell' closes the supervisor as 'closed-with-0' and lets every Windows PowerShell start three seconds later, as a busy scanner does.
+    # 'shell-refused' lets AppLocker refuse Windows PowerShell as well as every unsigned program.
     # 'refused' leaves the refusal to AppLocker, 'nothing' is the same machine without protection.
-    [ValidateSet('closed-with-0', 'closed-with-1', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'step-node-open', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
+    [ValidateSet('closed-with-0', 'closed-with-1', 'closed-never', 'ends-at-once', 'waits-30', 'waits-120', 'never-ends', 'shell-ends', 'shell-never-ends', 'runtime', 'tells-why', 'step-node', 'step-node-open', 'slow-shell', 'shell-refused', 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing')][string]$Replaced,
     # Which breaks of a run a machine measures; customer-run-recovery.mjs names the groups.
     [string]$Breaks,
     # The ordinary PC as a measurement, with rules that refuse every script the account writes. They
@@ -73,16 +75,16 @@ $imageOptions = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File E
 $interception = "$imageOptions\keiko-runtime-supervisor.exe"
 $replacedImages = if ($Replaced -eq 'runtime') { @('opencode.exe') }
     elseif ($Replaced -like 'step-node*') { @('node.exe') }
-    elseif ($Replaced -like 'closed-*') { @('keiko-runtime-supervisor.exe') }
+    elseif ($Replaced -like 'closed-*' -or $Replaced -eq 'slow-shell') { @('keiko-runtime-supervisor.exe') }
     else { @('keiko-runtime-supervisor.exe', 'keiko-secure-workspace-read.exe', 'rg.exe') }
 if ($Replaced -like 'shell-*') { $replacedImages += 'powershell.exe' }
 # Windows, or another program, refuses these; the others get a stand-in.
-$refusing = 'refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing'
+$refusing = 'refused', 'shell-refused', 'libraries-refused', 'temp-denied', 'quarantined', 'nothing'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
 # Windows replaces a program by its name, so the lab keeps Windows PowerShell under another one.
-$labShell = if ($Replaced -like 'shell-*') { Join-Path $nodeRoot 'lab-shell.exe' } else { '' }
+$labShell = if ($Replaced -like '*shell*') { Join-Path $nodeRoot 'lab-shell.exe' } else { '' }
 # Under Program Files, where the script rules of a managed machine allow it.
 $worker = Join-Path $nodeRoot 'customer-applocker-worker.ps1'
 $plainDisk = Join-Path $labRoot 'plain.vhdx'
@@ -142,9 +144,9 @@ public static class MessageProgram {
 }
 '@
     $seconds = @{
-        'closed-with-0' = 5; 'closed-with-1' = 5; 'ends-at-once' = 0; 'waits-30' = 30; 'waits-120' = 120
+        'closed-with-0' = 5; 'closed-with-1' = 5; 'closed-never' = -1; 'ends-at-once' = 0; 'waits-30' = 30; 'waits-120' = 120
         'never-ends' = -1; 'shell-ends' = 0; 'shell-never-ends' = -1; 'runtime' = 0; 'tells-why' = 5
-        'step-node' = 5; 'step-node-open' = -1
+        'step-node' = 5; 'step-node-open' = -1; 'slow-shell' = 5
     }[$Replaced]
     $code = if ($Replaced -eq 'closed-with-1') { 1 } else { 0 }
     $says = if ($Replaced -eq 'tells-why') { 'tells' } else { 'quiet' }
@@ -160,6 +162,33 @@ public static class MessageProgram {
         Set-PersonsNode $attempts
         Set-StandIn $standIn $seconds $attempts $code $says
     }
+    if ($Replaced -eq 'slow-shell') { Set-SlowShell }
+}
+
+function Set-SlowShell {
+    # Windows PowerShell itself, only later: input, output and exit code stay those of the real one.
+    $slow = Join-Path $nodeRoot 'slow-shell.exe'
+    Add-Type -OutputAssembly $slow -OutputType ConsoleApplication -Language CSharp -TypeDefinition @'
+using System; using System.Diagnostics; using System.Threading;
+public static class SlowShell {
+    public static int Main(string[] a) {
+        string line = Environment.CommandLine;
+        // Behind the marker stand the image that was asked for and its arguments, exactly as written.
+        string rest = line.Substring(line.IndexOf(" --asked ", StringComparison.Ordinal) + 9).TrimStart();
+        int end = rest[0] == '"' ? rest.IndexOf('"', 1) + 1 : rest.IndexOf(' ');
+        Thread.Sleep(int.Parse(a[0]));
+        var start = new ProcessStartInfo(a[1], end <= 0 ? "" : rest.Substring(end)) { UseShellExecute = false };
+        using (var shell = Process.Start(start)) { shell.WaitForExit(); return shell.ExitCode; }
+    }
+}
+'@
+    $image = "$imageOptions\powershell.exe"
+    if (!(Test-Path -LiteralPath $image)) { New-Item -Path $image | Out-Null }
+    Set-ItemProperty -LiteralPath $image -Name Debugger -Value ('"{0}" 3000 "{1}" --asked' -f $slow, $labShell)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $answer = "$(& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command '''{0} {1}'' -f 6, 7')"
+    if ($answer -ne '6 7' -or $clock.ElapsedMilliseconds -lt 3000) { throw "not measured: the slow Windows PowerShell answered '$answer'" }
+    Write-Host "Windows PowerShell answers after $($clock.ElapsedMilliseconds) ms"
 }
 
 function Set-StandIn([string]$Program, [int]$Seconds, [string]$Attempts, [int]$Code, [string]$Says) {
@@ -531,6 +560,8 @@ try {
         Invoke-CustomerCase 'large-project' $sid '' $password
         return
     }
+    # The same runs once more on a computer whose virus scanner reads every file.
+    if ($Breaks -like '*-scanned') { Enable-FileScanner }
     if ($Replaced -in 'nothing', 'temp-denied', 'quarantined') {
         Invoke-CustomerCase $(if ($Archive) { 'staged' } else { 'negative' }) $sid '' $password
         return
@@ -620,7 +651,7 @@ try {
     }
     Expand-AppLockerLog
     $policyApplied = $true
-    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup -or $ColdStart) { $allowedPrograms }) -WithLibraries:($Replaced -eq 'libraries-refused'))
+    Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup -or $ColdStart) { $allowedPrograms }) -WithLibraries:($Replaced -eq 'libraries-refused') -WithoutPowerShell:($Replaced -eq 'shell-refused'))
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     if ($Replaced -eq 'libraries-refused') {
@@ -725,6 +756,7 @@ try {
         if (Test-Path $pictures) { Copy-Item $pictures -Destination (Join-Path $env:RUNNER_TEMP 'pictures') -Recurse -ErrorAction Continue }
         if ($Helper -eq 'intercepted') { Remove-Item -LiteralPath $interception -Force -ErrorAction SilentlyContinue }
         if ($Replaced -and $Replaced -notin $refusing) {
+            if ($Replaced -eq 'slow-shell') { $replacedImages += 'powershell.exe' }
             foreach ($image in $replacedImages) { Remove-Item -LiteralPath "$imageOptions\$image" -Recurse -Force -ErrorAction SilentlyContinue }
         }
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }

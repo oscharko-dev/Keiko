@@ -217,7 +217,18 @@ export const digestOf = (root, file) =>
 const NOTE_DIGEST = createHash("sha256").update(NOTE_TEXT).digest("hex");
 
 const REPORT = "notes/report.md";
+/** What further tasks write, one line each; the changes of the first task stay as they are. */
+export const LINES = "notes/lines.md";
 export const CHANGED_FILES = Object.freeze([SOURCE, TEST, REPORT]);
+
+/** One edit call that adds a line to the notes, which the first call creates. */
+export function oneMoreLine(root, line) {
+  const present = existsSync(join(root, LINES)) ? readFileSync(join(root, LINES), "utf8") : "";
+  return changeset(
+    [{ file: LINES, oldString: present, newString: `${present}${line}` }],
+    [{ file: LINES, expectedContentHash: present === "" ? EMPTY_DIGEST : digestOf(root, LINES) }],
+  );
+}
 
 /** One edit call that repairs the sum, adds its test and writes a report. */
 export const severalChanges = (root) =>

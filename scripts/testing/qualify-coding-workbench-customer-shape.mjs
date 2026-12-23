@@ -1,6 +1,6 @@
 // Release-only proof of the staged package on the field customer's install and gateway shape.
 // The browser, BFF, sidecar, and model gateway are real; only the model endpoint is a local twin.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -91,6 +91,19 @@ function run(command, args, options) {
   });
 }
 
+/** The same, but with everything the command printed: a warning goes to the error output. */
+function runHeard(command, args, options) {
+  const { status, stdout, stderr, error } = spawnSync(command, args, {
+    ...{ encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] },
+    ...options,
+  });
+  if (error !== undefined) throw Object.assign(error, { stdout, stderr });
+  if (status === 0) return `${stdout}\n${stderr}`;
+  throw Object.assign(new Error(`the command ended with ${String(status)}`), {
+    ...{ status, stdout, stderr },
+  });
+}
+
 export async function reservePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
@@ -150,9 +163,12 @@ export function lifecycle(
     // runtime the provisioned, digest-verified executable instead of letting it try to download.
     ...(npmRuntime ? {} : customerShapeRipgrepEnvironment()),
   };
-  return (action, open = false) => {
+  return (action, open = false, heard = false) => {
     const browser = action === "start" ? [open ? "--open" : "--no-open"] : [];
-    return run(process.execPath, [bin, action, ...args, ...browser], { cwd: project, env });
+    return (heard ? runHeard : run)(process.execPath, [bin, action, ...args, ...browser], {
+      cwd: project,
+      env,
+    });
   };
 }
 

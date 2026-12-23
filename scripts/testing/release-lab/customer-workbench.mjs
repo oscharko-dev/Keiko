@@ -39,7 +39,8 @@ import { editHinderedFiles, editWithoutHardLinks } from "./customer-held-files.m
 import { catchChanged, holdOpen } from "./windows-file-identity.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 
-const MODE = { id: "supervised-coding", label: "Supervised workspace" };
+export const SUPERVISED = { id: "supervised-coding", label: "Supervised workspace" };
+const MODE = SUPERVISED;
 export const ASK_FIRST = { id: "governed-assist", label: "Ask for approval" };
 export const FULL_ACCESS = { id: "autonomous-delivery", label: "Full access" };
 export const RUNS = "/api/coding-workbench/runtime/runs";

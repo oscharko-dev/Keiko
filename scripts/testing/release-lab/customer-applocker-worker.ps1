@@ -191,6 +191,17 @@ try {
             if ($installed -notmatch '^\d+\.') { throw 'not measured: the installed npm launcher did not start' }
             Add-Content -LiteralPath (Join-Path $output "${Case}.log") -Value "a launcher in the temporary folder was refused with ${code}: $($words.Replace($launcher, 'the launcher'))" -Encoding utf8
         }
+        if ($config.Answer -eq 'shell-refused') {
+            $installed = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+                $started = $false
+                try { & $installed -NoProfile -NonInteractive -Command 'exit 0' | Out-Null; $started = $true } catch { $words = $_.Exception.Message }
+                if (!$started) { break }
+                Start-Sleep -Seconds 2
+            }
+            if ($started) { throw 'not measured: Windows PowerShell could start' }
+            Add-Content -LiteralPath (Join-Path $output "${Case}.log") -Value "Windows PowerShell was refused: $words" -Encoding utf8
+        }
         if ($config.Answer -eq 'temp-denied') {
             # Programs in the temporary folder may be written and read, but not started. Keiko's supervisor is
             # copied elsewhere; its Node.js for project checks is copied there.

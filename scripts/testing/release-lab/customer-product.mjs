@@ -40,14 +40,15 @@ export async function setupProduct(root, profile, artifact, twin) {
     twin,
     port,
     command: cli,
-    start() {
+    start(heard) {
       running = true;
-      cli("start");
+      return cli("start", false, heard);
     },
-    stop() {
-      if (!running) return;
-      cli("stop");
+    stop(heard) {
+      if (!running) return "";
+      const said = cli("stop", false, heard);
       running = false;
+      return said;
     },
   };
 }

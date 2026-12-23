@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MODEL_FAULTS } from "../lib/customer-shape-litellm-twin.mjs";
+import { parseProcess } from "../testing/release-lab/customer-processes.mjs";
 import {
+  command,
   BREAKS,
+  newPrograms,
   brokenPlan,
   recordedFacts,
   recoveryDefect,
@@ -48,7 +51,8 @@ describe("a run that breaks in the middle", () => {
   });
 
   it("measures every fault of the model once and lasting at every step", () => {
-    const names = Object.values(BREAKS).flatMap((ways) => ways.map(({ name }) => name));
+    // Two groups may measure the same ways on different machines.
+    const names = [...new Set(Object.values(BREAKS))].flat().map(({ name }) => name);
     expect(new Set(names).size).toBe(names.length);
     for (const fault of MODEL_FAULTS) {
       for (const place of ["first", "changes", "check"]) {
@@ -64,9 +68,9 @@ describe("a run that breaks in the middle", () => {
 
   it("gives every group a machine", () => {
     const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
-    const used = [...workflow.matchAll(/"(?:closed-with-0|nothing)\.([a-z-]+)"/gu)].map(
-      ([, group]) => group,
-    );
+    const used = [
+      ...workflow.matchAll(/"(?:closed-with-0|nothing|slow-shell|closed-never)\.([a-z-]+)"/gu),
+    ].map(([, group]) => group);
     expect([...new Set(used)].toSorted()).toEqual(Object.keys(BREAKS).toSorted());
   });
 
@@ -206,5 +210,82 @@ describe("a run that breaks in the middle", () => {
       "coding-runtime.run outcome=failed status=429",
       "server.start code=stage=start-scope:reason=x",
     ]);
+  });
+});
+
+describe("runs that change files and end as planned", () => {
+  const way = BREAKS.surroundings.find(({ name }) => name === "editor");
+  const more = { step: "change-again", outcome: "ended", wrote: true };
+  const facts = {
+    ...{ state: "succeeded", broke: true, changed: true, kept: true },
+    answers: [more, more, more],
+  };
+
+  it("measures the same ways with and without the file scanner", () => {
+    expect(BREAKS["surroundings-scanned"]).toBe(BREAKS.surroundings);
+    expect(way.tries).toHaveLength(3);
+  });
+
+  it("asks every further task for its change and a finished run", () => {
+    expect(recoveryDefect(way, facts)).toBeUndefined();
+    const withLast = (last) => ({ ...facts, answers: [more, more, { ...more, ...last }] });
+    expect(recoveryDefect(way, withLast({ wrote: false }))).toBe("change-not-made");
+    const recovery = { outcome: "ended-recovery-required", state: "recovery-required" };
+    expect(recoveryDefect(way, withLast(recovery))).toBe("recovery-without-a-reason");
+    expect(recoveryDefect(way, withLast({ outcome: "refused" }))).toBe("further-task-refused");
+    const first = { ...facts, state: "recovery-required", confirmed: "confirmed" };
+    expect(recoveryDefect(way, first)).toBe("recovery-without-a-reason");
+    expect(recoveryDefect(way, { ...facts, broke: false })).toBe("not-measured");
+    const stopped = { ...facts, state: "running", stoppedAs: "cancelled" };
+    expect(recoveryDefect(way, stopped)).toBe("run-cancelled");
+    const lost = { ...facts, state: "failed", failureCode: "runtime-failed" };
+    expect(recoveryDefect(way, lost)).toBe("run-runtime-failed");
+    const unproven = { ...facts, state: "failed", failureCode: "verification-not-evidenced" };
+    expect(recoveryDefect(way, unproven)).toBeUndefined();
+  });
+
+  it("keeps what a command printed, without what signs a browser in", () => {
+    const said = "Keiko runs\r\nhttp://127.0.0.1:1983/#pairing=secret now";
+    expect(command(() => said)).toEqual({
+      code: 0,
+      said: "Keiko runs | http://127.0.0.1:1983/ now",
+    });
+    const error = Object.assign(new Error("failed"), { status: 1, stderr: "failed to stop" });
+    expect(
+      command(() => {
+        throw error;
+      }),
+    ).toEqual({ code: 1, said: "failed to stop" });
+  });
+
+  it("asks that nothing goes on after a stop", () => {
+    const stopped = { step: "restart", outcome: "ended", leftAfterStop: [], serverWentOn: false };
+    const withStop = (more) => ({ ...facts, answers: [...facts.answers, { ...stopped, ...more }] });
+    expect(recoveryDefect(way, withStop({}))).toBeUndefined();
+    expect(recoveryDefect(way, withStop({ outcome: "locked" }))).toBe("next-message-locked");
+    expect(recoveryDefect(way, withStop({ serverWentOn: true }))).toBe("keiko-did-not-stop");
+    expect(recoveryDefect(way, withStop({ stop: { code: 1, said: "" } }))).toBe(
+      "keiko-did-not-stop",
+    );
+    expect(recoveryDefect(way, withStop({ start: { code: 1, said: "" } }))).toBe(
+      "keiko-did-not-start",
+    );
+    expect(recoveryDefect(way, withStop({ leftAfterStop: ["opencode.exe"] }))).toBe(
+      "programs-outlived-the-stop",
+    );
+  });
+
+  it("names new programs that are not the lab's own", () => {
+    // Read as the lab reads it, so the names of the fields are those of the process table.
+    const entry = (name, pid, parent, created = "1") =>
+      parseProcess(`${String(pid)} ${String(parent)} ${created} ${name}`);
+    const before = [entry("lab.exe", 1, 0), entry("old.exe", 5, 0)];
+    const table = [
+      ...before,
+      entry("browser.exe", 2, 1),
+      entry("Left.exe", 3, 9),
+      entry("reused.exe", 5, 9, "2"),
+    ];
+    expect(newPrograms(before, table, 1)).toEqual(["left.exe", "reused.exe"]);
   });
 });
