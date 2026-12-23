@@ -6,7 +6,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   decideOpenCodeNativePolicy,
   type OpenCodeNativePolicyDecision,
-  type OpenCodeNativePolicyRequest,
 } from "./opencodeNativePolicy.js";
 
 // Windows has no kernel boundary behind a line Keiko lets run unasked (#3897): in a Supervised
@@ -38,8 +37,9 @@ function effectOn(os: NodeJS.Platform, line: string): OpenCodeNativePolicyDecisi
     request: {
       permission: "shell",
       resources: [line],
-      sessionId: "session",
-    } as OpenCodeNativePolicyRequest,
+      runId: "run",
+      sessionID: "ses_shell",
+    },
   }).effect;
 }
 

@@ -7,10 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runHasShell } from "./codingToolFacade.js";
 import { buildOpenCodeLaunchProfile } from "./opencodeLaunchProfile.js";
 import { openCodeNativeContextGuidance } from "./opencodeNativeContext.js";
-import {
-  decideOpenCodeNativePolicy,
-  type OpenCodeNativePolicyRequest,
-} from "./opencodeNativePolicy.js";
+import { decideOpenCodeNativePolicy } from "./opencodeNativePolicy.js";
 
 // Step 1 of OpenCode's own tools on Windows: while the sandbox helper runs, a native run has no
 // shell and no formatter; Keiko's verifier runs the project's checks. One fact, read everywhere.
@@ -35,8 +32,9 @@ function decide(
     request: {
       permission: "shell",
       resources: [line],
-      sessionId: "session",
-    } as OpenCodeNativePolicyRequest,
+      runId: "run",
+      sessionID: "ses_shell",
+    },
   });
 }
 

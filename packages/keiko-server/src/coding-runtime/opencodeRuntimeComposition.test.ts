@@ -472,6 +472,7 @@ interface OpenCodeRuntimeCompositionModule {
     readonly activityLog?: ServerLogSink;
     readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
     readonly toolProfile?: "direct" | "code-mode" | "native" | undefined;
+    readonly toolIsolation?: OpenCodeRuntimeCompositionInput["toolIsolation"];
     readonly ripgrepVerified?: boolean | undefined;
     readonly maxTurnWaitMs?: number | undefined;
     readonly processEnv?: NodeJS.ProcessEnv | undefined;

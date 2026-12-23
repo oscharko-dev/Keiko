@@ -107,7 +107,7 @@ describe("the native policy on Windows", () => {
     ["skill", "my-plugin:review"],
     ["subagent", "explore: find."],
   ])("does not judge the name in a %s as a file spelling", (permission, resource) => {
-    expect(decide(permission, [resource]).reason).not.toBe("path-unresolvable");
+    expect(decide(permission, [resource])).not.toMatchObject({ reason: "path-unresolvable" });
   });
 
   it("admits the plain spelling", () => {

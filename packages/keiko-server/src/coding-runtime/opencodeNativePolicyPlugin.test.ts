@@ -41,6 +41,7 @@ interface ToolEvent {
 
 interface PolicyPlugin {
   readonly setup: (context: {
+    readonly location: { readonly directory: string };
     readonly permission: {
       readonly hook: (
         name: string,
@@ -147,7 +148,7 @@ async function pluginHarness(
     tool: {
       hook: (name, callback): Promise<void> => {
         if (name === "execute.before") toolBefore = callback;
-        if (name === "execute.after") toolAfter = callback;
+        if (name === "execute.after") toolAfter = callback as (event: unknown) => Promise<void>;
         return Promise.resolve();
       },
     },
