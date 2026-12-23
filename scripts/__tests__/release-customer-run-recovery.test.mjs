@@ -154,6 +154,28 @@ describe("a run that breaks in the middle", () => {
     expect(recoveryDefect(open, { ...good, confirmed: undefined })).toBeUndefined();
   });
 
+  it("judges a file that stays held by the first message and by the result of the run", () => {
+    const longer = Object.fromEntries(BREAKS["held-longer"].map((way) => [way.name, way]));
+    const finished = { ...good, state: "succeeded", confirmed: undefined };
+    expect(recoveryDefect(longer["held-long"], finished)).toBeUndefined();
+    // The next message works, but the finished run was still called unfinished.
+    expect(recoveryDefect(longer["held-long"], good)).toBe("held-file-became-recovery");
+    const late = [...answered("locked"), { step: "after-release", outcome: "ended" }];
+    expect(recoveryDefect(longer["held-at-next-message"], { ...finished, answers: late })).toBe(
+      "next-message-locked",
+    );
+    const open = [
+      { step: "restart", outcome: "locked" },
+      { step: "confirm-in-first", outcome: "ended" },
+    ];
+    const unconfirmed = longer["held-unconfirmed-restart"];
+    expect(recoveryDefect(unconfirmed, { ...finished, answers: open })).toBeUndefined();
+    const second = [{ step: "break-again", runId: "run-2" }, ...answered("ended")];
+    expect(recoveryDefect(longer["held-twice"], { ...finished, answers: second })).toBe(
+      "not-measured",
+    );
+  });
+
   it("prints closed facts of the run and of every refused start", () => {
     const lines = [
       {

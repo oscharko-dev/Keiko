@@ -653,6 +653,7 @@ describe("customer environment release workflow", () => {
         "large-project",
         "workbench-day",
         "little-memory",
+        "process-numbers",
       ],
       default: "all",
     });

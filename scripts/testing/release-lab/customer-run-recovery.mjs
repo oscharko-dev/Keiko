@@ -3,7 +3,7 @@
 // has to accept their next message, and the changes have to stay. A mistake of the model alone must
 // never ask for a recovery, because it leaves no doubt about what was written.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { URL } from "node:url";
@@ -89,12 +89,19 @@ const faults = (place, names) =>
 
 const broken = (name, ends, tries, more = {}) => ({ name, ends, tries, ...more });
 
+const AGAIN = "break-again";
+const RELEASE = "after-release";
+/** A way whose file stays held while the person goes on. */
+const held = (name, tries, more = {}) => ({ name, holds: true, untilStep: true, tries, ...more });
+
 /**
  * What one machine measures. `ends` is the process that is ended while the model answers after the
  * changes: the outermost one of the run or only the runtime. `tries` is what the person does one
  * after the other until a message runs; the first of them, or the one `judged` names, has to work. `unconfirmed` leaves the
  * recovery open. `holds` keeps a file of the runtime's own folder open from the start of the run until
  * the person confirmed, as a file scanner does: others may read and write it, but not remove it.
+ * `several` holds more than one file, `forMs` keeps them after the end of the run, and
+ * `untilStep` lets go only at the step `after-release`.
  */
 export const BREAKS = Object.freeze({
   tools: mistakes("changes", FOREIGN_TOOLS),
@@ -135,6 +142,18 @@ export const BREAKS = Object.freeze({
     { name: "held-finished", holds: true },
     { name: "held-new-worktree", holds: true, tries: ["same-window", "new-worktree"] },
   ],
+  "held-longer": [
+    { name: "held-several", holds: true, several: true },
+    // Longer than Keiko tries again to remove the folder of a run.
+    { name: "held-long", holds: true, several: true, forMs: 90_000 },
+    held("held-at-next-message", ["same-window", RELEASE, "restart"]),
+    held("held-over-restart", ["restart", RELEASE]),
+    { name: "held-twice", holds: true, tries: [AGAIN, "same-window", "restart"] },
+    held("held-unconfirmed-restart", ["restart", "confirm-in-first", RELEASE], {
+      unconfirmed: true,
+      judged: "confirm-in-first",
+    }),
+  ],
 });
 
 /** The model's part of the task: the changes, then the tests, with its mistake at the named place. */
@@ -161,8 +180,6 @@ function recoveryAsked({ ends, holds, unconfirmed }, { state, stoppedAs = state,
   return `recovery-${confirmed ?? "not-offered"}`;
 }
 
-const AGAIN = "break-again";
-
 /** A second task that Keiko refused is a finding; one that ran without its break proves nothing. */
 function secondBreakDefect(answers) {
   const again = answers.find(({ step }) => step === AGAIN);
@@ -185,6 +202,12 @@ function oneMistakeEndedTheRun({ mistake, holds }, { state }) {
   return single && state !== "succeeded" ? "one-mistake-ended-the-run" : undefined;
 }
 
+/** Keiko knows how a finished run went, whatever another program still holds. */
+function heldFileChangedTheResult({ holds, mistake }, { state }) {
+  if (!holds || mistake !== undefined || state === "succeeded") return undefined;
+  return state === "recovery-required" ? "held-file-became-recovery" : undefined;
+}
+
 /** Why a way did not let the person work on, or `undefined`. */
 export function recoveryDefect(way, facts) {
   if (facts.stoppedAs === "not-stopped") return "run-not-stopped";
@@ -195,6 +218,7 @@ export function recoveryDefect(way, facts) {
     recoveryAsked(way, facts) ??
     secondBreakDefect(facts.answers) ??
     nextMessageDefect(way, facts.answers) ??
+    heldFileChangedTheResult(way, facts) ??
     oneMistakeEndedTheRun(way, facts)
   );
 }
@@ -310,11 +334,18 @@ async function secondWindow(window, workbench) {
   return second;
 }
 
+/** The database and the files the runtime keeps next to it. */
+const besides = (database) =>
+  readdirSync(dirname(database), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.startsWith(basename(database)))
+    .map((entry) => join(dirname(database), entry.name));
+
 /** One product of its own per way, so that no way inherits a held run, and its processes. */
 class Bench {
   constructor(context, table) {
     this.context = context;
     this.table = table;
+    this.held = new Set();
   }
 
   observe(table) {
@@ -368,16 +399,26 @@ class Bench {
     return oldest;
   }
 
-  /** Another program opens the runtime's database of this run, the only one its product has. */
-  async holdRun() {
+  /** Another program opens the runtime's database of this run, or also the files beside it. */
+  async holdRun(several = false) {
     if (!(await this.modelWaits())) return undefined;
     const { stateDir } = this.context;
-    const found = readdirSync(stateDir, { recursive: true }).filter(
-      (file) =>
-        basename(file) === "opencode.db" && file.includes(join("coding-runtime", "opencode")),
-    );
+    const found = readdirSync(stateDir, { recursive: true })
+      .filter((file) => file.includes(join("coding-runtime", "opencode")))
+      .filter((file) => basename(file) === "opencode.db" && !this.held.has(file));
     if (found.length !== 1) throw new Error(`expected one runtime database, found ${found.length}`);
-    return holdOpen(join(stateDir, found[0]), "ReadWrite");
+    this.held.add(found[0]);
+    const database = join(stateDir, found[0]);
+    const files = several ? besides(database) : [database];
+    if (several && files.length < 2)
+      throw new Error("the runtime keeps no file beside its database");
+    const holders = await Promise.all(files.map((file) => holdOpen(file, "ReadWrite")));
+    return {
+      release: async () => {
+        const kept = await Promise.all(holders.map((holder) => holder.release()));
+        return kept.every(Boolean);
+      },
+    };
   }
 
   left() {
@@ -394,11 +435,11 @@ class Bench {
   }
 
   /** One more message whose run breaks as the task did, also confirmed by the person. */
-  async breakAgain(window, workbench, ends) {
+  async breakAgain(window, workbench, { ends, holds }) {
     const { twin } = this.context;
     this.begin();
-    twin.delayAcceptedStreamingBy(ANSWER_MS);
-    const breaks = this.breakRun(ends);
+    twin.delayAcceptedStreamingBy(holds ? HOLD_MS : ANSWER_MS);
+    const breaks = holds ? this.holdRun() : this.breakRun(ends);
     breaks.catch(() => undefined);
     const answer = await sendNext(window, workbench);
     twin.delayAcceptedStreamingBy(0);
@@ -409,8 +450,10 @@ class Bench {
     }
     await sleep(SHOWN_MS);
     // A break that did not happen leaves the way unmeasured; it is no finding.
-    const ended = await breaks.catch(() => undefined);
-    return { ...answer, ended, confirmed: await confirm(window) };
+    const done = await breaks.catch(() => undefined);
+    const confirmed = await confirm(window);
+    const ended = holds ? (await done?.release()) === true || undefined : done;
+    return { ...answer, ended, confirmed };
   }
 }
 
@@ -425,6 +468,7 @@ const STEPS = {
     await openFromHistory(window);
     return { window };
   },
+  [RELEASE]: async (bench, window) => ({ window, released: await bench.release() }),
   "new-worktree": async (_bench, window, workbench) => {
     await startInWorktree(window, workbench);
     return { window };
@@ -451,10 +495,10 @@ const STEPS = {
 async function tryStep(bench, way, step, { window, workbench }) {
   if (step === AGAIN) {
     // Only a restart frees a window that refuses everything, and the second break needs a start.
-    const answer = await bench.breakAgain(window, workbench, way.ends);
+    const answer = await bench.breakAgain(window, workbench, way);
     if (answer.runId !== undefined) return { ...answer, window };
     const { window: again } = await STEPS.restart(bench, window);
-    return { ...(await bench.breakAgain(again, workbench, way.ends)), window: again };
+    return { ...(await bench.breakAgain(again, workbench, way)), window: again };
   }
   const { window: current, ...facts } = await STEPS[step](bench, window, workbench);
   return { ...facts, ...(await sendNext(current, workbench)), window: current };
@@ -462,26 +506,36 @@ async function tryStep(bench, way, step, { window, workbench }) {
 
 /** What the person does once the run is over, one step after the other until a message runs. */
 async function afterTheRun(bench, way, { window, picture, workbench, holding }) {
-  const facts = { answers: [], reportOffered: await reportOffered(window) };
+  const facts = { reportOffered: await reportOffered(window) };
   if (!TERMINAL_STATES.includes(await window.getAttribute("data-state")))
     facts.stoppedAs = await stopRun(window);
+  await sleep(way.forMs ?? 0);
   if (!way.unconfirmed) facts.confirmed = await confirm(window);
-  if (way.holds) facts.held = await (await holding)?.release();
+  bench.release = async () => (await holding)?.release();
+  if (way.holds && !way.untilStep) facts.held = await bench.release();
   await picture("confirmed.png");
   facts.leftAfterRun = bench.left();
+  facts.answers = await goOn(bench, way, { window, picture, workbench });
+  if (way.untilStep) facts.held = await bench.release();
+  return facts;
+}
+
+/** What the person tries one after the other, until a message of theirs ran. */
+async function goOn(bench, way, { window, picture, workbench }) {
+  const answers = [];
   let current = window;
   for (const step of way.tries ?? ["same-window", "restart"]) {
     const answer = await tryStep(bench, way, step, { window: current, workbench }).catch(
       (error) => ({ outcome: "broke", reason: shortly(error), window: current }),
     );
     current = answer.window;
-    facts.answers.push({ step, ...answer, window: undefined });
+    answers.push({ step, ...answer, window: undefined });
     await picture(`${step}.png`);
     if (answer.outcome === "ended" && step !== AGAIN) break;
     const told = withoutPaths(await current.innerText().catch(() => "")).replaceAll("\n", " | ");
     process.stdout.write(`window ${way.name} ${step}: ${told.slice(-1_500)}\n`);
   }
-  return facts;
+  return answers;
 }
 
 const changesOf = (root) =>
@@ -498,7 +552,7 @@ async function runBrokenWay(bench, session, way) {
   const beforeLastAnswer = () => way.ends && twin.delayAcceptedStreamingBy(ANSWER_MS);
   if (way.holds) twin.delayAcceptedStreamingBy(HOLD_MS);
   bench.begin();
-  const holding = way.holds ? bench.holdRun() : undefined;
+  const holding = way.holds ? bench.holdRun(way.several) : undefined;
   holding?.catch(() => undefined);
   const breaks = way.ends === undefined ? Promise.resolve() : bench.breakRun(way.ends);
   breaks.catch(() => undefined);

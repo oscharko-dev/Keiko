@@ -63,6 +63,7 @@ on:
           - large-project
           - workbench-day
           - little-memory
+          - process-numbers
         default: all
       customer_candidate:
         description: "With calibrate_customer_environment: qualify this unreleased commit instead of the published controls"
@@ -693,7 +694,7 @@ jobs:
         # third repeats only the machine that refuses the start, the fourth refuses in other ways, and
         # the last is the short repeat for a release head. A name behind the dot is a group of runs
         # that break in the middle, on a machine whose protection answers as the name before it says.
-        answer: ${{ fromJSON(inputs.customer_profile == 'replaced-programs' && '["closed-with-0","closed-with-1","nothing"]' || inputs.customer_profile == 'replaced-programs-refused' && '["refused"]' || inputs.customer_profile == 'replaced-programs-short' && '["tells-why","step-node","step-node-open"]' || inputs.customer_profile == 'replaced-programs-breaks' && '["closed-with-0.tools","nothing.tools","closed-with-0.leave","nothing.leave","closed-with-0.killed","nothing.killed","closed-with-0.held","nothing.held"]' || inputs.customer_profile == 'replaced-programs-faults' && '["closed-with-0.status-first","closed-with-0.status-changes","closed-with-0.status-check","closed-with-0.answers-first","closed-with-0.answers-changes","closed-with-0.answers-check"]' || inputs.customer_profile == 'replaced-programs-other' && '["libraries-refused","temp-denied","quarantined"]' || '["refused","ends-at-once","waits-30","waits-120","never-ends","shell-ends","shell-never-ends","runtime"]') }}
+        answer: ${{ fromJSON(inputs.customer_profile == 'replaced-programs' && '["closed-with-0","closed-with-1","nothing"]' || inputs.customer_profile == 'replaced-programs-refused' && '["refused"]' || inputs.customer_profile == 'replaced-programs-short' && '["tells-why","step-node","step-node-open"]' || inputs.customer_profile == 'replaced-programs-breaks' && '["closed-with-0.tools","nothing.tools","closed-with-0.leave","nothing.leave","closed-with-0.killed","nothing.killed","closed-with-0.held","nothing.held","closed-with-0.held-longer","nothing.held-longer"]' || inputs.customer_profile == 'replaced-programs-faults' && '["closed-with-0.status-first","closed-with-0.status-changes","closed-with-0.status-check","closed-with-0.answers-first","closed-with-0.answers-changes","closed-with-0.answers-check"]' || inputs.customer_profile == 'replaced-programs-other' && '["libraries-refused","temp-denied","quarantined"]' || '["refused","ends-at-once","waits-30","waits-120","never-ends","shell-ends","shell-never-ends","runtime"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1035,6 +1036,26 @@ jobs:
       - name: Ask as a standard account under AppLocker
         shell: powershell
         run: ./scripts/testing/release-lab/customer-applocker.ps1 -HostFacts -OutputPath (Join-Path $env:RUNNER_TEMP 'host-facts')
+
+  measure-process-numbers:
+    # Whether Windows ends an older program with a new one that got its parent's number. Without Keiko.
+    name: Ask Windows about reused process numbers
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'process-numbers' && inputs.customer_candidate == ''
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: End a program that has the number of an ended parent
+        run: node scripts/testing/release-lab/windows-stale-parent.mjs
 
   measure-cleanup-macos:
     # The same measurement on a Mac, where the runtime runs under Seatbelt without a helper.

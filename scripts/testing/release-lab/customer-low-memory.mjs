@@ -34,18 +34,21 @@ export function admissionFacts(lines, runId) {
   };
 }
 
+const isMeasured = ({ reached, overlapped = true, admitted: started, held, waitedMs }) =>
+  // Without its own figure nobody can say how long Keiko held the start.
+  Boolean(reached && overlapped && started) && (held === undefined || waitedMs !== undefined);
+
 /** Why a run with little memory did not go well, or `undefined`. */
 export function memoryDefect(way, facts) {
-  const { reached, overlapped = true, state, admitted: started, held, waitedMs } = facts;
-  if (!started && held !== undefined) return "start-held";
-  if (!reached || !overlapped || !started) return "not-measured";
+  if (!facts.admitted && facts.held !== undefined) return "start-held";
+  if (!isMeasured(facts)) return "not-measured";
   if (facts.keikoAnswers === false) return "keiko-lost";
-  // Without its own figure nobody can say how long Keiko held the start.
-  if (held !== undefined && waitedMs === undefined) return "not-measured";
-  return heldDefect(way, waitedMs ?? 0) ?? (state === "succeeded" ? undefined : `run-${state}`);
+  return heldTooLong(way, facts.waitedMs ?? 0) ?? endDefect(facts.state);
 }
 
-function heldDefect(way, waitedMs) {
+const endDefect = (state) => (state === "succeeded" ? undefined : `run-${state}`);
+
+function heldTooLong(way, waitedMs) {
   if (waitedMs > LONGEST_HOLD_MS + HOLD_SLACK_MS) return "start-held-too-long";
   return way === "two-gib" && waitedMs > HOLD_SLACK_MS ? "start-held-with-room" : undefined;
 }

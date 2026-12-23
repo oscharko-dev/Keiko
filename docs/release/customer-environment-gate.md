@@ -180,6 +180,9 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   reports how much was really free, how long Keiko held the start and how the run ended. A start may
   be held for one minute at most. npm 1.7.2 is the negative control.
 
+- `process-numbers` asks Windows, without Keiko, whether `taskkill /T` also ends an older program that
+  only carries the reused number of its ended parent. It decides no case.
+
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured
 with the refused helper. For the lost runtime the report states how long it had lived, because the
