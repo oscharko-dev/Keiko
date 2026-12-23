@@ -53,6 +53,7 @@ import {
   invocationTokens,
   isOrdinaryProgram,
   isVettedCommandSegment,
+  isVettedWindowsSegment,
   parseShellProgram,
   pathOptionLeavesWorkspace,
   programIdentity,
@@ -2963,10 +2964,20 @@ function classifyShell(resources: readonly string[], root: string): Classified {
       message: OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE,
     };
   return commands.every((command) =>
-    shellSegments(command).every((segment) => isVettedCommandSegment(segment, root)),
+    shellSegments(command).every((segment) => runsUnasked(segment, root)),
   )
     ? SHELL_VETTED
     : SHELL_UNVETTED;
+}
+
+/** What a vetted line needs on the platform it runs on: Windows confines nothing behind it. */
+function runsUnasked(segment: string, root: string): boolean {
+  if (process.platform !== "win32") return isVettedCommandSegment(segment, root);
+  return isVettedWindowsSegment(
+    segment,
+    root,
+    (line) => openCodeNativeVerificationKind([line], true) !== undefined,
+  );
 }
 
 function isReservedCommand(command: string): boolean {

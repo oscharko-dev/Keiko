@@ -902,6 +902,38 @@ export function isVettedCommandSegment(segment: string, root: string): boolean {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Windows: no kernel boundary stands behind a line that runs without a question
+// ---------------------------------------------------------------------------------------------
+
+/** `%NAME%`: cmd replaces it before it reads the line, so the line is not what it says. */
+const CMD_VARIABLE = /%[^%\s]+%/u;
+/** A word, or a comma part of it (PowerShell passes a list), that names a place elsewhere. */
+const LEAVES_REPOSITORY = /(?:^|[,=])(?:[A-Za-z]:|\/|~|\.\.(?:[/,]|$))|\/\.\.(?:[/,]|$)/u;
+/** Git options that read files the repository does not track. */
+const GIT_UNTRACKED_OPTIONS = set("--no-index", "--untracked", "--no-exclude-standard");
+
+function staysInRepository(word: string): boolean {
+  return !GIT_UNTRACKED_OPTIONS.has(word) && !LEAVES_REPOSITORY.test(word);
+}
+
+/**
+ * Whether one vetted simple command also runs without a question on Windows: a project check,
+ * `cd`, or a Git command that only reads the repository. The line is read the way cmd and
+ * PowerShell do, where `\` separates a path and `^` is dropped; whatever stays unsure asks.
+ */
+export function isVettedWindowsSegment(
+  segment: string,
+  root: string,
+  isProjectCheck: (line: string) => boolean,
+): boolean {
+  const line = segment.replaceAll("\\", "/").replaceAll("^", "");
+  if (CMD_VARIABLE.test(line) || !isVettedCommandSegment(line, root)) return false;
+  const [program, ...args] = invocationTokens(shellWords(line) ?? []);
+  if (program === "git") return args.every(staysInRepository);
+  return program === "cd" || isProjectCheck(line);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Verification support: path-valued options that leave the workspace
 // ---------------------------------------------------------------------------------------------
 
