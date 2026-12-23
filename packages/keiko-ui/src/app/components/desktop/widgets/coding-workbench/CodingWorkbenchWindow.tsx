@@ -824,7 +824,7 @@ function workbenchExecutionLocation(
   repositoryRoot: string | null,
   selected: WorkbenchExecutionLocation | undefined,
   offered: readonly WorkbenchExecutionLocation[] | undefined,
-  followedWorktreeRoot: string | undefined,
+  followedWorktreeRoots: readonly string[] | undefined,
 ): WorkbenchExecutionLocation {
   return workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot)
     ? "local"
@@ -833,7 +833,7 @@ function workbenchExecutionLocation(
         repositoryRoot,
         selected,
         offered,
-        followedWorktreeRoot,
+        followedWorktreeRoots,
       );
 }
 
@@ -1244,7 +1244,7 @@ function initialHistoryLocation(
   selectedRoot: string | undefined,
   selectedLocation: WorkbenchExecutionLocation | undefined,
   offered: readonly WorkbenchExecutionLocation[] | undefined,
-  followedWorktreeRoot: string | undefined,
+  followedWorktreeRoots: readonly string[] | undefined,
 ): WorkbenchExecutionLocation {
   const { activeInstance } = workspace;
   const root = selectedRoot ?? activeInstance?.repositoryRoot ?? null;
@@ -1253,7 +1253,7 @@ function initialHistoryLocation(
     root,
     selectedLocation,
     offered,
-    followedWorktreeRoot,
+    followedWorktreeRoots,
   );
 }
 
@@ -1617,7 +1617,7 @@ export function CodingWorkbenchWindow({
   selectedRoot,
   selectedBranch,
   selectedLocation,
-  followedWorktreeRoot,
+  followedWorktreeRoots,
   onFollowWorktree,
   onOpenGit = noopOpenGit,
   onSelectRepository = noopSelectRepository,
@@ -1645,8 +1645,9 @@ export function CodingWorkbenchWindow({
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: WorkbenchExecutionLocation | undefined;
   /** The repository whose worktree this window worked in last, persisted in its configuration. */
-  readonly followedWorktreeRoot?: string | undefined;
-  readonly onFollowWorktree?: ((repositoryRoot: string | undefined) => void) | undefined;
+  readonly followedWorktreeRoots?: readonly string[] | undefined;
+  readonly onFollowWorktree?:
+    ((worktreeRepositoryRoots: readonly string[], followed: boolean) => void) | undefined;
   readonly historySelection?: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly onDraftHoldChange?: ((taskId: string | undefined) => void) | undefined;
@@ -1720,7 +1721,7 @@ export function CodingWorkbenchWindow({
       selectedRoot,
       selectedLocation,
       offeredExecutionLocations(runtimeState),
-      followedWorktreeRoot,
+      followedWorktreeRoots,
     ),
     selection: historySelection,
     heldDraftTaskId,
@@ -1824,9 +1825,9 @@ export function CodingWorkbenchWindow({
     repositoryRoot,
     selectedLocation,
     offeredExecutionLocations(state),
-    followedWorktreeRoot,
+    followedWorktreeRoots,
   );
-  useFollowedWorktree(activeWorkspace.activeInstance, followedWorktreeRoot, onFollowWorktree);
+  useFollowedWorktree(activeWorkspace.activeInstance, followedWorktreeRoots, onFollowWorktree);
   const refreshCheckout = useCheckoutRefresh(branchInventory.refresh, activeWorkspace.refresh);
   useWorkspaceReadAfterRun(
     runIsActive,
@@ -1847,7 +1848,7 @@ export function CodingWorkbenchWindow({
     location,
     folderMode,
     activeInstance: activeWorkspace.activeInstance,
-    followedWorktreeRoot,
+    followedWorktreeRoots,
     branchLoading: branchInventory.loading,
     branchError: branchInventory.error !== null,
     branchDenied: branchInventory.denied,

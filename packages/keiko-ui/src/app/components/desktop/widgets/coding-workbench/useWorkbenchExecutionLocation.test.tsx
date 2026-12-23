@@ -101,7 +101,8 @@ const worktreeOfTheWindow = {
 interface FollowingWindow {
   readonly instance: WorkspaceInstance | null;
   readonly selected?: "local" | "worktree";
-  readonly saved?: string;
+  readonly saved?: readonly string[];
+  readonly branchError?: boolean;
   readonly loading?: boolean;
   readonly root?: string;
 }
@@ -111,9 +112,9 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
   typeof useWorkbenchExecutionLocation
 > & {
   readonly location: "local" | "worktree";
-  readonly followed: string | undefined;
+  readonly followed: readonly string[] | undefined;
 } {
-  const { instance, selected, loading = false, root = "/repo" } = window;
+  const { instance, selected, loading = false, root = "/repo", branchError = false } = window;
   const [followed, setFollowed] = useState(window.saved);
   const location = activeExecutionLocation(instance, root, selected, undefined, followed);
   useFollowedWorktree(instance, followed, setFollowed);
@@ -123,8 +124,9 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
     branch: undefined,
     location,
     activeInstance: instance,
-    followedWorktreeRoot: followed,
+    followedWorktreeRoots: followed,
     workspaceLoading: loading,
+    branchError,
   });
   return { ...state, location, followed };
 }
@@ -175,7 +177,7 @@ describe("a window whose worktree is gone", () => {
     for (const selected of [undefined, "worktree"] as const) {
       const props: FollowingWindow = {
         instance: null,
-        saved: "/repo",
+        saved: ["/repo"],
         ...(selected === undefined ? {} : { selected }),
       };
       const { result, rerender, unmount } = renderHook(useFollowingWindow, {
@@ -192,7 +194,7 @@ describe("a window whose worktree is gone", () => {
   });
 
   it("binds a new worktree beside the lost one when the person asks for it", async () => {
-    const props: FollowingWindow = { instance: null, saved: "/repo" };
+    const props: FollowingWindow = { instance: null, saved: ["/repo"] };
     const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
     await settle();
     act(() => result.current.requestFreshWorktree());
@@ -214,7 +216,7 @@ describe("a window whose worktree is gone", () => {
   it("offers the choice again when the new worktree could not be made", async () => {
     mocks.bindVerifiedTaskWorkspace.mockResolvedValue({ ok: false, stage: "provision" });
     const { result } = renderHook(useFollowingWindow, {
-      initialProps: { instance: null, saved: "/repo" } as FollowingWindow,
+      initialProps: { instance: null, saved: ["/repo"] } as FollowingWindow,
     });
     await settle();
     act(() => result.current.requestFreshWorktree());
@@ -227,7 +229,7 @@ describe("a window whose worktree is gone", () => {
   });
 
   it("works in the person's own checkout once they choose it, and forgets the worktree", async () => {
-    const props: FollowingWindow = { instance: null, saved: "/repo" };
+    const props: FollowingWindow = { instance: null, saved: ["/repo"] };
     const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
     await settle();
     act(() => {
@@ -238,7 +240,7 @@ describe("a window whose worktree is gone", () => {
     expect(mocks.bindVerifiedTaskWorkspace).not.toHaveBeenCalled();
     rerender({ ...props, selected: "local", instance: heldCheckout.activeInstance });
     await settle();
-    expect(result.current).toMatchObject({ ready: true, followed: undefined });
+    expect(result.current).toMatchObject({ ready: true, followed: [] });
   });
 
   it("keeps the Local default for a window that never worked in a worktree", async () => {
@@ -249,28 +251,66 @@ describe("a window whose worktree is gone", () => {
     expect(result.current).toMatchObject({ location: "local", worktreeLost: false });
   });
 
+  const many = Array.from({ length: 16 }, (_, index) => `/r${String(index)}`);
   it.each([
-    ["a worktree", undefined, worktreeOfTheWindow, "/repo"],
-    ["a checkout in place", "/repo", heldCheckout.activeInstance, undefined],
+    ["a worktree", undefined, worktreeOfTheWindow, ["/repo"]],
+    ["a worktree used again", ["/other", "/repo"], worktreeOfTheWindow, ["/repo", "/other"]],
+    ["no more than sixteen", many, worktreeOfTheWindow, ["/repo", ...many.slice(0, 15)]],
+    ["a checkout in place", ["/other", "/repo"], heldCheckout.activeInstance, ["/other"]],
   ] as const)("remembers only a worktree: %s", (_what, followed, instance, next) => {
     const onFollow = vi.fn();
     renderHook(() => {
-      useFollowedWorktree(instance as WorkspaceInstance, followed, onFollow);
+      useFollowedWorktree(instance, followed, onFollow);
     });
-    expect(onFollow).toHaveBeenCalledExactlyOnceWith(next);
+    expect(onFollow).toHaveBeenCalledExactlyOnceWith(next, instance === worktreeOfTheWindow);
   });
 
-  it("keeps what it remembers while no workspace is active", () => {
+  // The answer about one repository says nothing about another: coming back opened the person's own
+  // folder without a question.
+  it("still asks after a visit to another repository", async () => {
+    const lost: FollowingWindow = { instance: null, saved: ["/repo"] };
+    const { result, rerender } = renderHook(useFollowingWindow, { initialProps: lost });
+    await settle();
+    expect(result.current.worktreeLost).toBe(true);
+    const other = { ...heldCheckout.activeInstance, repositoryRoot: "/other" };
+    rerender({ ...lost, root: "/other", instance: other });
+    await settle();
+    expect(result.current).toMatchObject({ location: "local", ready: true });
+    rerender(lost);
+    await settle();
+    expectNothingBound();
+    expect(result.current).toMatchObject({ location: "worktree", worktreeLost: true });
+  });
+
+  // Without the branch no worktree can be made, so the choice would do nothing. The read is named
+  // first, with its Retry.
+  it("names a failed branch read before it asks, and binds nothing by itself", async () => {
+    const lost: FollowingWindow = { instance: null, saved: ["/repo"] };
+    const { result, rerender } = renderHook(useFollowingWindow, {
+      initialProps: { ...lost, branchError: true } as FollowingWindow,
+    });
+    await settle();
+    expect(result.current).toMatchObject({ worktreeLost: false, error: true });
+    rerender(lost);
+    await settle();
+    expectNothingBound();
+    expect(result.current).toMatchObject({ worktreeLost: true, error: false });
+  });
+
+  it.each([
+    ["no workspace is active", null],
+    ["another repository's checkout is open", heldCheckout.activeInstance],
+  ])("keeps what it remembers while %s", (_what, instance) => {
     const onFollow = vi.fn();
     renderHook(() => {
-      useFollowedWorktree(null, "/repo", onFollow);
+      useFollowedWorktree(instance, ["/other"], onFollow);
     });
     expect(onFollow).not.toHaveBeenCalled();
   });
 
   it("does not carry one repository's worktree over to another repository", async () => {
     const { result } = renderHook(useFollowingWindow, {
-      initialProps: { instance: null, saved: "/repo", root: "/other" } as FollowingWindow,
+      initialProps: { instance: null, saved: ["/repo"], root: "/other" } as FollowingWindow,
     });
     await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
     expect(result.current.location).toBe("local");

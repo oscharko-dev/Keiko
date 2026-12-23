@@ -702,7 +702,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The selected checkout could not be opened. Choose a branch in Git, then try again.",
   "codingWorkbench.repository.worktreeLostTitle": "This worktree is no longer available",
   "codingWorkbench.repository.worktreeLostBody":
-    "Keiko can't open the worktree this Coding Workbench worked in. Choose where the next run works: in a new worktree or in Local, your own folder.",
+    "This Coding Workbench no longer has the worktree it worked in. Choose where the next run works: in a new worktree or in Local, your own folder.",
   "codingWorkbench.repository.worktreeLostNew": "New worktree",
   "codingWorkbench.repository.worktreeLostLocal": "Work in Local",
   "codingWorkbench.repository.locationUnregistered":

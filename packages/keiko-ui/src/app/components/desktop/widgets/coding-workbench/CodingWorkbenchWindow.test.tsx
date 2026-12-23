@@ -269,6 +269,7 @@ const locationInputs = vi.hoisted(
       readonly folderMode: boolean;
       readonly location: string;
       readonly locationsPending: boolean | undefined;
+      readonly followedWorktreeRoots?: readonly string[];
       readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
       readonly workspaceLoading?: boolean | undefined;
     }[],
@@ -280,6 +281,7 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
   useWorkbenchExecutionLocation: (input: {
     readonly folderMode: boolean;
     readonly location: string;
+    readonly followedWorktreeRoots?: readonly string[] | undefined;
     readonly locationsPending?: boolean | undefined;
     readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
     readonly workspaceLoading?: boolean | undefined;
@@ -296,6 +298,9 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
       folderMode: input.folderMode,
       location: input.location,
       locationsPending: input.locationsPending,
+      ...(input.followedWorktreeRoots === undefined
+        ? {}
+        : { followedWorktreeRoots: input.followedWorktreeRoots }),
       ...(input.workspaceHold === undefined ? {} : { workspaceHold: input.workspaceHold }),
       workspaceLoading: input.workspaceLoading,
     });
@@ -2024,11 +2029,14 @@ describe("CodingWorkbenchWindow", () => {
       render(
         <CodingWorkbenchWindow
           selectedRoot="/repo"
-          followedWorktreeRoot="/repo"
+          followedWorktreeRoots={["/repo"]}
           onSelectLocation={onSelectLocation}
         />,
       );
-      expect(locationInputs.at(-1)).toMatchObject({ location: "worktree" });
+      expect(locationInputs.at(-1)).toMatchObject({
+        location: "worktree",
+        followedWorktreeRoots: ["/repo"],
+      });
       const notice = await screen.findByTestId("coding-worktree-lost");
       const user = userEvent.setup();
       await user.type(screen.getByLabelText("Task instructions"), "Continue");

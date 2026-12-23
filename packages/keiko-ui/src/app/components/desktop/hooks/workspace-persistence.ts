@@ -150,7 +150,7 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "executionLocation",
     // The repository whose worktree the window worked in last: after a reload it still never moves
     // to the person's own checkout by itself (#4931).
-    "followedWorktreeRoot",
+    "followedWorktreeRoots",
     "leftRunId",
     "heldDraftTaskId",
     "taskSeedReference",
@@ -221,6 +221,15 @@ function sanitizeCodingRoot(value: unknown): AppWindow["cfg"][string] {
   return isLocalAbsolutePath(text) ? text : undefined;
 }
 
+function sanitizeCodingRoots(value: unknown): AppWindow["cfg"][string] {
+  if (!Array.isArray(value)) return undefined;
+  const roots = value
+    .slice(0, 16)
+    .map(sanitizeCodingRoot)
+    .filter((root): root is string => typeof root === "string");
+  return roots.length === 0 ? undefined : roots;
+}
+
 // A restored branch keeps a git ref-name shape: no control character, space, `..`, leading `-`,
 // or ref-forbidden character.
 const GIT_REF_FORBIDDEN = /(?:[\s~^:?*[\\]|\.\.|@\{|\/\/|\.lock(?:\/|$)|[./]$)/u;
@@ -288,7 +297,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:targetBranch": sanitizeCodingBranch,
   "coding:targetBranchRoot": sanitizeCodingRoot,
   "coding:executionLocation": sanitizeCodingExecutionLocation,
-  "coding:followedWorktreeRoot": sanitizeCodingRoot,
+  "coding:followedWorktreeRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
   "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,

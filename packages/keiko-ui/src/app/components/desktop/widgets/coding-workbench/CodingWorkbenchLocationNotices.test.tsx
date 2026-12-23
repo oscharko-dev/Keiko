@@ -8,6 +8,7 @@ import {
   locationBlockerKey,
   type LocationChoiceProps,
 } from "./CodingWorkbenchLocationNotices";
+import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import type { WorkbenchExecutionLocationState } from "./useWorkbenchExecutionLocation";
 
 function state(
@@ -146,6 +147,7 @@ describe("a worktree that is gone", () => {
   afterEach(() => {
     window.localStorage.removeItem(I18N_STORAGE_KEY);
     resetLoadedMessageCatalogs();
+    resetClientDiagnosticWriter();
   });
 
   it("offers a new worktree and the person's own folder, and starts neither by itself", () => {
@@ -170,6 +172,25 @@ describe("a worktree that is gone", () => {
       location: "local",
     });
     expect(onSelectLocation).toHaveBeenCalledExactlyOnceWith("local");
+  });
+
+  it.each([
+    ["New worktree", "worktree-choice-new"],
+    ["Work in Local", "worktree-choice-local"],
+  ])("records the question once and the answer %s under one id", (name, answer) => {
+    const lines: (readonly [string, string | undefined])[] = [];
+    setClientDiagnosticWriter((message, meta) => {
+      lines.push([message, meta?.correlationId]);
+    });
+    const { rerender } = render(<Notices locationState={state({ worktreeLost: true })} />);
+    rerender(<Notices locationState={state({ worktreeLost: true })} />);
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(lines.map(([message]) => message)).toEqual([
+      "[keiko] coding workbench interaction: worktree-choice-asked",
+      `[keiko] coding workbench interaction: ${answer}`,
+    ]);
+    expect(lines[0]?.[1]).toMatch(/^.{8,}$/u);
+    expect(lines[1]?.[1]).toBe(lines[0]?.[1]);
   });
 
   it("does not offer the own folder where the server does not offer it", () => {

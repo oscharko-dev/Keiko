@@ -1742,6 +1742,9 @@ describe("POST /api/diagnostics/client", () => {
     // #4271: the starting repository of a window without a stored one, decided once.
     { interaction: "repository-seeded" },
     { interaction: "repository-seed-skipped" },
+    { interaction: "worktree-choice-asked" },
+    { interaction: "worktree-choice-new" },
+    { interaction: "worktree-choice-local" },
     { interaction: "bridge-registration-refused", refusal: "root-boundary" },
     { interaction: "bridge-registration-refused", refusal: "lease" },
     {

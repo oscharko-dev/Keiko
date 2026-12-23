@@ -45,9 +45,9 @@ export function activeExecutionLocation(
   root: string | null,
   selected: WorkbenchExecutionLocation | undefined,
   offered?: readonly WorkbenchExecutionLocation[],
-  followedWorktreeRoot?: string,
+  followedWorktreeRoots?: readonly string[],
 ): WorkbenchExecutionLocation {
-  const preferred = preferredExecutionLocation(instance, root, selected, followedWorktreeRoot);
+  const preferred = preferredExecutionLocation(instance, root, selected, followedWorktreeRoots);
   return offeredExecutionLocation(preferred, offered);
 }
 
@@ -55,34 +55,51 @@ function preferredExecutionLocation(
   instance: WorkspaceInstance | null,
   root: string | null,
   selected: WorkbenchExecutionLocation | undefined,
-  followedWorktreeRoot: string | undefined,
+  followedWorktreeRoots: readonly string[] | undefined,
 ): WorkbenchExecutionLocation {
   if (selected !== undefined) return selected;
   if (instance?.repositoryRoot === root)
     return instance.executionLocation === "local" ? "local" : "worktree";
   // The worktree this window worked in is gone or damaged. The next run must not move into the
   // person's own checkout by itself: only the person selects Local (#4931).
-  return root !== null && followedWorktreeRoot === root ? "worktree" : "local";
+  return root !== null && followedWorktreeRoots?.includes(root) === true ? "worktree" : "local";
+}
+
+// One entry per repository the window worked in; the oldest leaves first.
+const MAX_FOLLOWED_WORKTREES = 16;
+
+function followedWorktreesAfter(
+  followed: readonly string[],
+  root: string,
+  inWorktree: boolean,
+): readonly string[] {
+  if (inWorktree ? followed[0] === root : !followed.includes(root)) return followed;
+  const others = followed.filter((entry) => entry !== root);
+  return inWorktree ? [root, ...others].slice(0, MAX_FOLLOWED_WORKTREES) : others;
 }
 
 /**
- * Remembers the repository whose worktree the window follows without a selection of its own, and
- * forgets it once the window shows a checkout in place. No active workspace changes nothing.
+ * Remembers each repository whose worktree the window follows without a selection of its own, and
+ * forgets one only once the window shows that repository's checkout in place. Another repository or
+ * no active workspace changes nothing about it: coming back must not open the person's own folder.
  */
 export function useFollowedWorktree(
   instance: WorkspaceInstance | null,
-  followed: string | undefined,
-  onFollow: ((repositoryRoot: string | undefined) => void) | undefined,
+  followed: readonly string[] | undefined,
+  onFollow: ((worktreeRepositoryRoots: readonly string[], followed: boolean) => void) | undefined,
 ): void {
   const root = instance?.repositoryRoot;
-  const worktree = instance !== null && instance.executionLocation !== "local";
-  const next = worktree ? root : undefined;
+  const inWorktree = instance !== null && instance.executionLocation !== "local";
+  const known = followed?.join("\0");
   const remember = useEffectEvent((): void => {
-    if (root !== undefined && next !== followed) onFollow?.(next);
+    if (root === undefined) return;
+    const current = followed ?? [];
+    const next = followedWorktreesAfter(current, root, inWorktree);
+    if (next !== current) onFollow?.(next, inWorktree);
   });
   useEffect(() => {
     remember();
-  }, [root, next, followed]);
+  }, [root, inWorktree, known]);
 }
 
 /**
@@ -258,8 +275,8 @@ interface LocationInput {
   /** The root is an ordinary folder (not a Git repository): bound in place, without a branch. */
   readonly folderMode: boolean;
   readonly activeInstance: WorkspaceInstance | null;
-  /** The repository whose worktree this window worked in last. */
-  readonly followedWorktreeRoot?: string | undefined;
+  /** The repositories in whose worktree this window worked last. */
+  readonly followedWorktreeRoots?: readonly string[] | undefined;
   readonly worktreeLost?: boolean | undefined;
   readonly branchLoading: boolean;
   readonly branchError: boolean;
@@ -915,11 +932,13 @@ function followedWorktreeLost(input: LocationInput): boolean {
   return (
     input.location === "worktree" &&
     input.root !== null &&
-    input.followedWorktreeRoot === input.root &&
+    input.followedWorktreeRoots?.includes(input.root) === true &&
     input.activeInstance === null &&
     input.workspaceHold === undefined &&
     !input.workspaceLoading &&
     !input.workspaceError &&
+    // An unread branch is named with its own way out first; the choice needs that read as well.
+    !input.branchError &&
     !input.runIsActive
   );
 }

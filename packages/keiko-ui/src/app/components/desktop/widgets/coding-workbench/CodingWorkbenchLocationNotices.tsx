@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
+import { newClientCorrelationId } from "@/lib/http";
 import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
 
 import { Icons } from "../../Icons";
@@ -51,6 +53,22 @@ export interface LocationChoiceProps {
   readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
 }
 
+type WorktreeChoice = "worktree-choice-new" | "worktree-choice-local";
+
+// The question and its answer are one operation in the Activity Log: which one, never a path.
+function useWorktreeChoiceReport(): (choice: WorktreeChoice) => void {
+  const [correlationId] = useState(newClientCorrelationId);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    reportCodingWorkbenchInteraction({ interaction: "worktree-choice-asked" }, correlationId);
+  }, [correlationId]);
+  return (interaction): void => {
+    reportCodingWorkbenchInteraction({ interaction }, correlationId);
+  };
+}
+
 /**
  * The worktree this window worked in is gone or damaged. The person decides where the next run
  * works; until then nothing starts, so it waits on them (design-system/messages.html#mapping).
@@ -62,6 +80,7 @@ function WorktreeLostNotice({
   onSelectLocation,
 }: LocationChoiceProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const reportChoice = useWorktreeChoiceReport();
   const localOffered = offeredLocations === undefined || offeredLocations.includes("local");
   return (
     <InlineMessage
@@ -74,13 +93,19 @@ function WorktreeLostNotice({
       body={t("codingWorkbench.repository.worktreeLostBody")}
       actions={
         <>
-          <Button onClick={locationState.requestFreshWorktree}>
+          <Button
+            onClick={() => {
+              reportChoice("worktree-choice-new");
+              locationState.requestFreshWorktree();
+            }}
+          >
             {t("codingWorkbench.repository.worktreeLostNew")}
           </Button>
           {localOffered ? (
             <Button
               variant="ghost"
               onClick={() => {
+                reportChoice("worktree-choice-local");
                 locationState.requestSelection({
                   kind: "location",
                   root: repositoryRoot,

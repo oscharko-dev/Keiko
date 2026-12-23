@@ -382,7 +382,7 @@ describe("workspace-persistence", () => {
       targetBranchRoot: "/repos/selected",
       executionLocation: "worktree",
       // Without it a window whose worktree is gone would open its own checkout after a reload.
-      followedWorktreeRoot: "/repos/selected",
+      followedWorktreeRoots: ["/repos/selected", "/repos/other"],
     };
     const [retained] = sanitizePersistedWindows([
       win({
@@ -401,7 +401,7 @@ describe("workspace-persistence", () => {
       const [dropped] = sanitizePersistedWindows([
         {
           ...win({ id: "coding-1", type: "coding" }),
-          cfg: { repositoryPath, followedWorktreeRoot: repositoryPath },
+          cfg: { repositoryPath, followedWorktreeRoots: [repositoryPath] },
         },
       ]);
       expect(dropped?.cfg).toEqual({});

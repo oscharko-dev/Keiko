@@ -2584,6 +2584,11 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // active task binding and follows that (`repository-seed-skipped`). Once per window.
   "repository-seeded",
   "repository-seed-skipped",
+  // The worktree a window worked in is gone (#4931): the window asks where the next run works, once
+  // per question, and the person's answer follows under the same correlation id.
+  "worktree-choice-asked",
+  "worktree-choice-new",
+  "worktree-choice-local",
   // The Git window handed a repository the person just added or cloned back to the window that
   // asked for the folder (its return window); no other window changes (#4371). Once per return.
   "repository-returned",
@@ -2911,6 +2916,10 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
   | { readonly interaction: "recovery-left" }
   | { readonly interaction: "repository-seeded" }
   | { readonly interaction: "repository-seed-skipped" }
+  | {
+      readonly interaction:
+        "worktree-choice-asked" | "worktree-choice-new" | "worktree-choice-local";
+    }
   | { readonly interaction: "repository-returned" }
   | {
       readonly interaction: "repository-reconnected";
@@ -3042,6 +3051,9 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "recovery-left": {},
   "repository-seeded": {},
   "repository-seed-skipped": {},
+  "worktree-choice-asked": {},
+  "worktree-choice-new": {},
+  "worktree-choice-local": {},
   "repository-returned": {},
   "repository-reconnected": {
     outcome: (value) => isSetMember(value, CODING_WORKBENCH_RECONNECT_OUTCOME_SET),

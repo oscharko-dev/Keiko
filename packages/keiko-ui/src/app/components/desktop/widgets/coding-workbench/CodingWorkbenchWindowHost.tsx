@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type {
   ClientCodingWorkbenchActivationTrigger,
   ClientCodingWorkbenchRepositorySource,
@@ -256,6 +256,30 @@ export function CodingWorkbenchWindowHost({
   );
 }
 
+// A window that only follows the active workspace has no repository of its own. Once that is a
+// worktree the window keeps its repository, as a run does: when the worktree is gone it asks there,
+// instead of taking the shell's folder for its own after a reload (#4931).
+function followedWorktreeProps(
+  cfg: WindowCfgRecord,
+  context: WindowRenderContext,
+): Pick<
+  ComponentProps<typeof CodingWorkbenchWindow>,
+  "followedWorktreeRoots" | "onFollowWorktree"
+> {
+  const follows = cfg.repositoryPath === undefined || cfg.repositoryPinned === true;
+  const { followedWorktreeRoots } = cfg;
+  return {
+    followedWorktreeRoots: Array.isArray(followedWorktreeRoots) ? followedWorktreeRoots : undefined,
+    onFollowWorktree: (roots, followed): void => {
+      const [repositoryPath] = roots;
+      context.updateCfg({
+        followedWorktreeRoots: roots.length === 0 ? undefined : roots,
+        ...(follows && followed ? { repositoryPath, repositoryPinned: true } : {}),
+      });
+    },
+  };
+}
+
 // The windows a Workbench opens beside itself: Coding History, a further Workbench, Settings.
 function windowNavigation(context: WindowRenderContext): {
   readonly onOpenHistory: () => void;
@@ -300,10 +324,7 @@ function CodingWorkbenchSlotWindow({
         selectedRoot={root ?? undefined}
         selectedBranch={targetBranch}
         selectedLocation={selectedLocation}
-        followedWorktreeRoot={
-          typeof cfg.followedWorktreeRoot === "string" ? cfg.followedWorktreeRoot : undefined
-        }
-        onFollowWorktree={(followedWorktreeRoot) => context.updateCfg({ followedWorktreeRoot })}
+        {...followedWorktreeProps(cfg, context)}
         onSelectRepository={(repositoryPath) => {
           // #A review: a selection is local window state until Start, not a failure — routine
           // diagnostics were removed here (they showed up server-side as warn-level client

@@ -32,8 +32,8 @@ interface WindowProps {
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: "local" | "worktree" | undefined;
-  readonly followedWorktreeRoot?: string | undefined;
-  readonly onFollowWorktree?: (repositoryRoot: string | undefined) => void;
+  readonly followedWorktreeRoots?: readonly string[] | undefined;
+  readonly onFollowWorktree?: (repositoryRoots: readonly string[], followed: boolean) => void;
   readonly historySelection?: string | undefined;
   readonly onHistorySelectionHandled?: () => void;
   readonly onOpenHistory?: () => void;
@@ -648,12 +648,37 @@ describe("CodingWorkbenchWindowHost", () => {
 
   it("keeps the repository whose worktree the window works in", () => {
     windowRendered.mockClear();
-    const context = renderHost({ repositoryPath: "/repos/a", followedWorktreeRoot: "/repos/a" });
+    const context = renderHost({
+      repositoryPath: "/repos/a",
+      followedWorktreeRoots: ["/repos/a", "/repos/b"],
+    });
     const props = windowRendered.mock.calls.at(-1)?.[0];
-    expect(props?.followedWorktreeRoot).toBe("/repos/a");
-    props?.onFollowWorktree?.(undefined);
-    expect(context.updateCfg).toHaveBeenCalledWith({ followedWorktreeRoot: undefined });
+    expect(props?.followedWorktreeRoots).toEqual(["/repos/a", "/repos/b"]);
+    props?.onFollowWorktree?.(["/repos/c"], true);
+    // The person's own selection of the repository stays theirs.
+    expect(context.updateCfg).toHaveBeenLastCalledWith({ followedWorktreeRoots: ["/repos/c"] });
+    props?.onFollowWorktree?.([], false);
+    expect(context.updateCfg).toHaveBeenLastCalledWith({ followedWorktreeRoots: undefined });
   });
+
+  // Without it the window lost its repository with the worktree, and took the shell's folder for
+  // its own after a reload (#4931).
+  it.each([{}, { repositoryPath: "/repos/a", repositoryPinned: true }])(
+    "keeps the repository of a worktree it only follows: %j",
+    (cfg: WindowCfgRecord) => {
+      windowRendered.mockClear();
+      const context = renderHost(cfg);
+      const props = windowRendered.mock.calls.at(-1)?.[0];
+      props?.onFollowWorktree?.(["/repos/b"], true);
+      expect(context.updateCfg).toHaveBeenLastCalledWith({
+        followedWorktreeRoots: ["/repos/b"],
+        repositoryPath: "/repos/b",
+        repositoryPinned: true,
+      });
+      props?.onFollowWorktree?.(["/repos/b"], false);
+      expect(context.updateCfg).toHaveBeenLastCalledWith({ followedWorktreeRoots: ["/repos/b"] });
+    },
+  );
 
   it("clears saved location and branch when consuming a history selection", () => {
     windowRendered.mockClear();
