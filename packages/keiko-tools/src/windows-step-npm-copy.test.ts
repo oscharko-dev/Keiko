@@ -258,6 +258,14 @@ describe("an npm step whose install folder Windows does not open", () => {
     const step = run(["runs"], { npmCopies });
     expect((await step.result).exitCode).toBe(0);
     expect(step.acquired[0]?.slice(1)).toEqual([INSTALL, STEP_NODE]);
+    // The step and every `npm` a script calls again use the installed one: a machine whose rules
+    // refuse a script file from the profile accepts the installed launcher only.
+    const launch = step.children[0]?.launch() ?? "";
+    expect(launch).toContain(String.raw`L:\node_modules\npm\bin\npm-cli.js`);
+    // The install keeps its own place on `PATH`.
+    expect(launch).toContain("M:\\;C:\\tools;L:\\");
+    expect(launch).not.toContain(COPY);
+    expect(step.decisions.map((decision) => decision.npmLaunch)).toEqual(["step-node"]);
     expect(npmCopies.copy).not.toHaveBeenCalled();
     expect(npmCopies.confirmed).not.toHaveBeenCalled();
   });

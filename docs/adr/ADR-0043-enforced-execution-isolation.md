@@ -1876,7 +1876,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
       inside the path of a registry address cannot be told from the address and is carried over
       unless the redaction rules know its form.
     - *Cost.* npm 11.20 is 1,931 files and 12.5 MB. On Linux the first copy took 0.4 s and the
-      comparison before a step 0.2 s; Windows is not measured yet. An updated npm leaves the earlier copy
+      comparison before a step 0.2 s. On Windows x64 (hosted runner) they took 6.2 s and 1.3 to
+      1.5 s with Microsoft Defender on, 1.2 s and 0.3 to 0.5 s without it. An updated npm leaves the earlier copy
       in place, because another check may still read it. Copies
       stay after Keiko ends, because a check may still run then, until the next Keiko makes one.
     - *Limits.* Only npm and npx started through the step Node.js are covered. Without a step
