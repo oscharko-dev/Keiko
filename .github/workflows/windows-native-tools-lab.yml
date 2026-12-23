@@ -5,9 +5,6 @@ on:
   push:
     branches:
       - claude/project-thread-1en94t
-    paths:
-      - "scripts/testing/windows-native-tools-*"
-      - "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts"
 
 permissions: {}
 
@@ -26,9 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # First run, small on purpose: one machine, an ordinary customer run and Undo.
           - account: standard
-            parts: "undo,production"
+            parts: "undo,mistakes,governed-assist,supervised-coding,production,policy-only,refuse-all,control"
+          - account: runner
+            parts: "policy-only,refuse-all,control"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

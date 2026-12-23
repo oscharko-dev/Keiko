@@ -2,7 +2,9 @@ name: Windows native tool profile proof
 
 # The suites that drive the real OpenCode runtime, on Windows x64 as a standard user.
 on:
-  # Started by hand until the first small run on Windows has passed.
+  push:
+    branches:
+      - claude/project-thread-1en94t
   workflow_dispatch: {}
 
 permissions: {}
@@ -47,6 +49,11 @@ jobs:
             'opencodeNativeRevert', 'opencodeNativeSessionCrossRoot', 'opencodeNativeSessionResume',
             'opencodeNativeWorkspaceEdits', 'opencodeRipgrep', 'opencodeRuntime', 'opencodeServiceInventory'
           ) | ForEach-Object { "$folder/$_.real.test.ts" }
+          # The rules of the choice per project and of the restart pairing hold, on this file system.
+          $suites += @(
+            'windows-run-choice', 'store/windows-run-choice',
+            'coding-app-session/interruptedRunPairingHold', 'coding-app-session/pairingHold'
+          ) | ForEach-Object { "packages/keiko-server/src/$_.test.ts" }
           ./scripts/testing/windows-native-proof.ps1 -Suites $suites -Minutes 100
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

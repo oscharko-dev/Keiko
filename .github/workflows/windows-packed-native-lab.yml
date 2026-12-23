@@ -3,7 +3,9 @@ name: Windows packed native tools lab
 # A trial on this branch only, not for a merge (#3897): the packed product with the native tool
 # profile switched on for Windows, driven by the release lab's own cases.
 on:
-  # Started by hand until the first small run on Windows has passed.
+  push:
+    branches:
+      - claude/project-thread-1en94t
   workflow_dispatch: {}
 
 permissions: {}
@@ -64,7 +66,8 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      max-parallel: 2
+      # Four Windows machines at most across the three workflows.
+      max-parallel: 1
       matrix:
         # What the machine does with our programs, and behind the dot which breaks of a run it measures.
         answer: ["refused", "closed-with-0.tools", "nothing", "closed-with-0.answers-changes", "nothing.killed"]
