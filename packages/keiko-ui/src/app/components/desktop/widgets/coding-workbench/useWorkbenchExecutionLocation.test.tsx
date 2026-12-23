@@ -11,6 +11,7 @@ import {
   activeExecutionLocation,
   useFollowedWorktree,
   useWorkbenchExecutionLocation,
+  type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
 
 const mocks = vi.hoisted(() => ({
@@ -117,7 +118,7 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
   const { instance, selected, loading = false, root = "/repo", branchError = false } = window;
   const [followed, setFollowed] = useState(window.saved);
   const location = activeExecutionLocation(instance, root, selected, undefined, followed);
-  useFollowedWorktree(instance, followed, setFollowed);
+  useFollowedWorktree(instance, root, followed, setFollowed);
   const state = useWorkbenchExecutionLocation({
     ...heldCheckout,
     root,
@@ -260,9 +261,9 @@ describe("a window whose worktree is gone", () => {
   ] as const)("remembers only a worktree: %s", (_what, followed, instance, next) => {
     const onFollow = vi.fn();
     renderHook(() => {
-      useFollowedWorktree(instance, followed, onFollow);
+      useFollowedWorktree(instance, "/repo", followed, onFollow);
     });
-    expect(onFollow).toHaveBeenCalledExactlyOnceWith(next, instance === worktreeOfTheWindow);
+    expect(onFollow).toHaveBeenCalledExactlyOnceWith(next);
   });
 
   // The answer about one repository says nothing about another: coming back opened the person's own
@@ -303,9 +304,70 @@ describe("a window whose worktree is gone", () => {
   ])("keeps what it remembers while %s", (_what, instance) => {
     const onFollow = vi.fn();
     renderHook(() => {
-      useFollowedWorktree(instance, ["/other"], onFollow);
+      useFollowedWorktree(instance, "/other", ["/other"], onFollow);
     });
     expect(onFollow).not.toHaveBeenCalled();
+  });
+
+  // Another window moved the slot's workspace: this window shows its own repository all the time.
+  it.each([
+    ["worktree", worktreeOfTheWindow],
+    ["checkout in place", heldCheckout.activeInstance],
+  ])("takes nothing from a %s of a repository it does not show", (_what, instance) => {
+    const onFollow = vi.fn();
+    renderHook(() => {
+      useFollowedWorktree(instance, "/shown", ["/repo", "/shown"], onFollow);
+    });
+    expect(onFollow).not.toHaveBeenCalled();
+  });
+
+  describe("in the Activity Log", () => {
+    // Which question or answer, and the id it was reported under.
+    const choices = (): readonly (readonly [string, string | undefined])[] =>
+      vi.mocked(reportClientDiagnostic).mock.calls.flatMap(([message, meta]) => {
+        const choice = /worktree-choice-[a-z]+/u.exec(message)?.[0];
+        return choice === undefined ? [] : [[choice, meta?.correlationId] as const];
+      });
+    beforeEach(() => {
+      vi.mocked(reportClientDiagnostic).mockClear();
+    });
+
+    it.each([
+      ["worktree-choice-new", (s: WorkbenchExecutionLocationState) => s.requestFreshWorktree()],
+      [
+        "worktree-choice-local",
+        (s: WorkbenchExecutionLocationState) =>
+          s.requestSelection({ kind: "location", root: "/repo", location: "local" }),
+      ],
+    ] as const)(
+      "is asked once, also while the branch is read again: %s",
+      async (answer, choose) => {
+        const lost: FollowingWindow = { instance: null, saved: ["/repo"] };
+        const { result, rerender } = renderHook(useFollowingWindow, { initialProps: lost });
+        await settle();
+        for (const branchError of [true, false, true, false]) {
+          rerender({ ...lost, branchError });
+          await settle();
+        }
+        const asked = ["worktree-choice-asked", expect.stringMatching(/^.{8,}$/u)];
+        expect(choices()).toEqual([asked]);
+        act(() => choose(result.current));
+        await settle();
+        expect(choices()).toEqual([asked, [answer, choices()[0]?.[1]]]);
+      },
+    );
+
+    it("counts a place chosen without the question as no answer", async () => {
+      const { result } = renderHook(useFollowingWindow, {
+        initialProps: { instance: worktreeOfTheWindow } as FollowingWindow,
+      });
+      await settle();
+      act(() =>
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "local" }),
+      );
+      await settle();
+      expect(choices()).toEqual([]);
+    });
   });
 
   it("does not carry one repository's worktree over to another repository", async () => {

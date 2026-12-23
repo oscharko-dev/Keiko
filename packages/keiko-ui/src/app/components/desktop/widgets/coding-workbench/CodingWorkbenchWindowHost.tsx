@@ -1,10 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import type {
   ClientCodingWorkbenchActivationTrigger,
   ClientCodingWorkbenchRepositorySource,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import {
   activationTriggerOf,
@@ -19,27 +27,34 @@ import type { WindowCfgRecord, WindowRenderContext } from "../../windows/Windows
 import { CodingWorkbenchWindow, type CodingWorkbenchGitTarget } from "./CodingWorkbenchWindow";
 import { useWindowTaskSeed } from "./codingWorkbenchTaskSeed";
 import { CodingWorkbenchSlotScope } from "./CodingWorkbenchSlotScope";
-import { codingWindowSlot, NEW_WORKBENCH_CFG_KEY } from "../../hooks/codingWorkbenchSlots";
+import {
+  codingRepositorySelectionPatch,
+  codingWindowSlot,
+  NEW_WORKBENCH_CFG_KEY,
+} from "../../hooks/codingWorkbenchSlots";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import {
   ConnectorWindowsProvider,
   useWorkspaceConnectorWindows,
 } from "../../connector-windows-context";
 
-/** A new repository choice resets everything chosen for the previous one. */
-function repositorySelectionPatch(repositoryPath: string): WindowCfgRecord {
-  return {
-    repositoryPath: repositoryPath === "" ? undefined : repositoryPath,
-    targetBranch: undefined,
-    targetBranchRoot: undefined,
-    executionLocation: undefined,
-    repositoryPinned: undefined,
-  };
-}
-
-/** Keeps the repository a run works in as this window's own. */
-function pinRepository(context: WindowRenderContext, repositoryPath: string): void {
-  context.updateCfg({ repositoryPath, repositoryPinned: true });
+/**
+ * Keeps a repository the window worked in as its own. A place to work chosen for another one ends
+ * here: a choice saved without its repository would otherwise count for the new one.
+ */
+function pinRepository(
+  cfg: WindowCfgRecord,
+  context: WindowRenderContext,
+  repositoryPath: string,
+): void {
+  const foreignLocation =
+    cfg.executionLocation !== undefined &&
+    (cfg.executionLocationRoot ?? cfg.repositoryPath) !== repositoryPath;
+  context.updateCfg({
+    repositoryPath,
+    repositoryPinned: true,
+    ...(foreignLocation ? { executionLocation: undefined, executionLocationRoot: undefined } : {}),
+  });
 }
 
 function openGit(context: WindowRenderContext, target: CodingWorkbenchGitTarget): void {
@@ -119,7 +134,12 @@ function handledHistoryPatch(restoringHistory: boolean): WindowCfgRecord {
   return {
     historySelection: undefined,
     ...(restoringHistory
-      ? { executionLocation: undefined, targetBranch: undefined, targetBranchRoot: undefined }
+      ? {
+          executionLocation: undefined,
+          executionLocationRoot: undefined,
+          targetBranch: undefined,
+          targetBranchRoot: undefined,
+        }
       : {}),
   };
 }
@@ -199,20 +219,23 @@ function useRepositorySourceReport(
  * The repository the window shows and where it came from. A window without a repository of its own
  * follows the active workspace: once a workspace is active the shell's seed never overrides it, so
  * the seed can only bind a folder when nothing is active (U-3). `repositoryPinned` marks a
- * repository a run pinned into the window, which an explicit selection clears.
+ * repository a run or a followed worktree pinned into the window, which an explicit selection
+ * clears.
  */
 function useWindowRepository(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
 ): {
   readonly root: string | undefined;
+  /** The repository on screen: the window's own, or the one of the workspace it follows. */
+  readonly shownRoot: string | undefined;
   readonly activationTrigger: ClientCodingWorkbenchActivationTrigger | undefined;
   /** Ends the window's repository for good: it returns to its setup, whatever seeded it. */
   readonly forgetRepository: () => void;
 } {
   const workspace = useOptionalActiveWorkspace();
   const cfgRoot = typeof cfg.repositoryPath === "string" ? cfg.repositoryPath : undefined;
-  const { root: decidedSeed, forget: forgetRepository } = useShellSeedRoot(context, cfgRoot);
+  const { root: decidedSeed, forget: forgetSeed } = useShellSeedRoot(context, cfgRoot);
   const active = workspace?.activeInstance ?? null;
   // A pinned repository keeps the window's identity while the workspace is gone or unreadable. It
   // is not a selection: once another window moved the active workspace elsewhere, this window
@@ -224,20 +247,32 @@ function useWindowRepository(
   const seedRoot = active === null ? decidedSeed : null;
   useRepositorySourceReport(repositorySourceOf(cfgRoot, decidedSeed));
   const source = repositorySourceOf(ownRoot, seedRoot);
+  const root = ownRoot ?? seedRoot ?? undefined;
+  const followedPin = useFollowedRepositoryPin(cfg, context, active);
   return {
-    root: ownRoot ?? seedRoot ?? undefined,
+    root,
+    shownRoot: root ?? active?.repositoryRoot,
     activationTrigger: activationTriggerOf(source, cfg.repositoryPinned === true),
-    forgetRepository,
+    forgetRepository: (): void => {
+      forgetSeed();
+      followedPin.forget();
+    },
   };
 }
 
+// Where to work is chosen for one repository, like the branch. A window that follows the active
+// workspace into another repository must not carry "Local" along: that would open the person's own
+// folder there unasked (#4931). A choice saved without its repository belongs to the window's own.
 function selectedLocationOf(
   cfg: WindowCfgRecord,
+  shownRoot: string | undefined,
   restoringHistory: boolean,
 ): WorkbenchExecutionLocation | undefined {
-  return !restoringHistory &&
-    (cfg.executionLocation === "local" || cfg.executionLocation === "worktree")
-    ? cfg.executionLocation
+  const { executionLocation } = cfg;
+  if (restoringHistory || (cfg.executionLocationRoot ?? cfg.repositoryPath) !== shownRoot)
+    return undefined;
+  return executionLocation === "local" || executionLocation === "worktree"
+    ? executionLocation
     : undefined;
 }
 
@@ -258,7 +293,34 @@ export function CodingWorkbenchWindowHost({
 
 // A window that only follows the active workspace has no repository of its own. Once that is a
 // worktree the window keeps its repository, as a run does: when the worktree is gone it asks there,
-// instead of taking the shell's folder for its own after a reload (#4931).
+// instead of taking the shell's folder for its own after a reload (#4931). A repository the person
+// removed from the window does not return through the workspace that still held it.
+function useFollowedRepositoryPin(
+  cfg: WindowCfgRecord,
+  context: WindowRenderContext,
+  active: WorkspaceInstance | null,
+): { readonly forget: () => void } {
+  const removedFrom = useRef<string | undefined>(undefined);
+  const workspaceId = active?.workspaceId;
+  const follows = cfg.repositoryPath === undefined || cfg.repositoryPinned === true;
+  const followed =
+    follows && active !== null && active.executionLocation !== "local"
+      ? active.repositoryRoot
+      : undefined;
+  const pin = useEffectEvent((): void => {
+    if (followed === undefined || followed === cfg.repositoryPath) return;
+    if (removedFrom.current !== workspaceId) pinRepository(cfg, context, followed);
+  });
+  useEffect(() => {
+    pin();
+  }, [followed, workspaceId, cfg.repositoryPath]);
+  return {
+    forget: (): void => {
+      removedFrom.current = workspaceId;
+    },
+  };
+}
+
 function followedWorktreeProps(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
@@ -266,16 +328,11 @@ function followedWorktreeProps(
   ComponentProps<typeof CodingWorkbenchWindow>,
   "followedWorktreeRoots" | "onFollowWorktree"
 > {
-  const follows = cfg.repositoryPath === undefined || cfg.repositoryPinned === true;
   const { followedWorktreeRoots } = cfg;
   return {
     followedWorktreeRoots: Array.isArray(followedWorktreeRoots) ? followedWorktreeRoots : undefined,
-    onFollowWorktree: (roots, followed): void => {
-      const [repositoryPath] = roots;
-      context.updateCfg({
-        followedWorktreeRoots: roots.length === 0 ? undefined : roots,
-        ...(follows && followed ? { repositoryPath, repositoryPinned: true } : {}),
-      });
+    onFollowWorktree: (roots): void => {
+      context.updateCfg({ followedWorktreeRoots: roots.length === 0 ? undefined : roots });
     },
   };
 }
@@ -300,12 +357,15 @@ function CodingWorkbenchSlotWindow({
   readonly cfg: WindowCfgRecord;
   readonly context: WindowRenderContext;
 }): ReactNode {
-  const { root, activationTrigger, forgetRepository } = useWindowRepository(cfg, context);
+  const { root, shownRoot, activationTrigger, forgetRepository } = useWindowRepository(
+    cfg,
+    context,
+  );
   const historySelection =
     typeof cfg.historySelection === "string" ? cfg.historySelection : undefined;
   const restoringHistory = isHistoryRestore(historySelection);
   const targetBranch = restoringHistory ? undefined : resolvedTargetBranch(cfg, root);
-  const selectedLocation = selectedLocationOf(cfg, restoringHistory);
+  const selectedLocation = selectedLocationOf(cfg, shownRoot, restoringHistory);
   const connectorWindows = useWorkspaceConnectorWindows(context.openWindow);
   const taskSeed = useWindowTaskSeed(cfg, context);
   return (
@@ -333,13 +393,15 @@ function CodingWorkbenchSlotWindow({
           // An empty path is the removal of the window's repository: no repository at all, never a
           // repository named "" that later runs and branch picks would carry along.
           if (repositoryPath === "") forgetRepository();
-          context.updateCfg(repositorySelectionPatch(repositoryPath));
+          context.updateCfg(codingRepositorySelectionPatch(repositoryPath));
         }}
         onSelectBranch={(branch, shownRoot) => {
           context.updateCfg(branchSelectionPatch(branch, root, shownRoot));
         }}
-        onPinRepository={(repositoryPath) => pinRepository(context, repositoryPath)}
-        onSelectLocation={(executionLocation) => context.updateCfg({ executionLocation })}
+        onPinRepository={(repositoryPath) => pinRepository(cfg, context, repositoryPath)}
+        onSelectLocation={(executionLocation) =>
+          context.updateCfg({ executionLocation, executionLocationRoot: shownRoot })
+        }
         onOpenGit={(target) => openGit(context, target)}
         onOpenEditorFile={context.openEditorFile}
         taskSeed={taskSeed.seed}

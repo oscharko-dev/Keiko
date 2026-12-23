@@ -1646,8 +1646,7 @@ export function CodingWorkbenchWindow({
   readonly selectedLocation?: WorkbenchExecutionLocation | undefined;
   /** The repository whose worktree this window worked in last, persisted in its configuration. */
   readonly followedWorktreeRoots?: readonly string[] | undefined;
-  readonly onFollowWorktree?:
-    ((worktreeRepositoryRoots: readonly string[], followed: boolean) => void) | undefined;
+  readonly onFollowWorktree?: ((worktreeRepositoryRoots: readonly string[]) => void) | undefined;
   readonly historySelection?: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly onDraftHoldChange?: ((taskId: string | undefined) => void) | undefined;
@@ -1827,7 +1826,12 @@ export function CodingWorkbenchWindow({
     offeredExecutionLocations(state),
     followedWorktreeRoots,
   );
-  useFollowedWorktree(activeWorkspace.activeInstance, followedWorktreeRoots, onFollowWorktree);
+  useFollowedWorktree(
+    activeWorkspace.activeInstance,
+    repositoryRoot,
+    followedWorktreeRoots,
+    onFollowWorktree,
+  );
   const refreshCheckout = useCheckoutRefresh(branchInventory.refresh, activeWorkspace.refresh);
   useWorkspaceReadAfterRun(
     runIsActive,

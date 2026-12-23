@@ -14,7 +14,10 @@ import {
 } from "react";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { ClientCodingWorkbenchActivationTrigger } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
-import { reportCodingWorkbenchActivationRequested } from "@/lib/coding-workbench-interaction";
+import {
+  reportCodingWorkbenchActivationRequested,
+  reportCodingWorkbenchInteraction,
+} from "@/lib/coding-workbench-interaction";
 import { ApiError, fetchGitStatus, fetchProjects } from "@/lib/api";
 import { selectLocalCheckout } from "@/lib/task-workspace-api";
 import {
@@ -85,17 +88,19 @@ function followedWorktreesAfter(
  */
 export function useFollowedWorktree(
   instance: WorkspaceInstance | null,
+  shownRoot: string | null,
   followed: readonly string[] | undefined,
-  onFollow: ((worktreeRepositoryRoots: readonly string[], followed: boolean) => void) | undefined,
+  onFollow: ((worktreeRepositoryRoots: readonly string[]) => void) | undefined,
 ): void {
-  const root = instance?.repositoryRoot;
+  // A workspace of a repository this window does not show is another window's.
+  const root = instance?.repositoryRoot === shownRoot ? instance?.repositoryRoot : undefined;
   const inWorktree = instance !== null && instance.executionLocation !== "local";
   const known = followed?.join("\0");
   const remember = useEffectEvent((): void => {
     if (root === undefined) return;
     const current = followed ?? [];
     const next = followedWorktreesAfter(current, root, inWorktree);
-    if (next !== current) onFollow?.(next, inWorktree);
+    if (next !== current) onFollow?.(next);
   });
   useEffect(() => {
     remember();
@@ -943,6 +948,27 @@ function followedWorktreeLost(input: LocationInput): boolean {
   );
 }
 
+type WorktreeChoice = "worktree-choice-new" | "worktree-choice-local";
+
+// The question and its answers are one operation in the Activity Log, asked once per repository
+// until a workspace is ready again: which one was chosen, never a path.
+function useWorktreeChoiceReport(
+  lost: boolean,
+  ready: boolean,
+  root: string | null,
+): (choice: WorktreeChoice) => void {
+  const asked = useRef<{ readonly root: string | null; readonly id: string } | null>(null);
+  useEffect(() => {
+    if (ready) asked.current = null;
+    if (!lost || asked.current?.root === root) return;
+    asked.current = { root, id: newClientCorrelationId() };
+    reportCodingWorkbenchInteraction({ interaction: "worktree-choice-asked" }, asked.current.id);
+  }, [lost, ready, root]);
+  return (interaction): void => {
+    reportCodingWorkbenchInteraction({ interaction }, asked.current?.id);
+  };
+}
+
 interface BindingReadiness {
   readonly observed: boolean;
   readonly ready: boolean;
@@ -1026,7 +1052,13 @@ export function useWorkbenchExecutionLocation(
     input.locationsPending === true ||
     input.workspaceLoading ||
     (!ready && input.branchLoading);
-  const worktreeLost = input.worktreeLost && !pending && attempt.failure === null;
+  // A branch that is read again takes nothing away from the question, so it stays where it is.
+  const worktreeLost =
+    input.worktreeLost &&
+    !attempt.pending &&
+    input.locationsPending !== true &&
+    attempt.failure === null;
+  const answer = useWorktreeChoiceReport(worktreeLost, ready, input.root);
   const error = !worktreeLost && bindingError(input, ready, pending, attempt);
   return {
     ready,
@@ -1036,8 +1068,15 @@ export function useWorkbenchExecutionLocation(
     ...failureReason(attempt, error, unbound),
     unbound,
     worktreeLost,
-    requestSelection: choice.requestSelection,
-    requestFreshWorktree: choice.requestFreshWorktree,
+    requestSelection: (target): void => {
+      if (worktreeLost && target.kind === "location" && target.location === "local")
+        answer("worktree-choice-local");
+      choice.requestSelection(target);
+    },
+    requestFreshWorktree: (): void => {
+      answer("worktree-choice-new");
+      choice.requestFreshWorktree();
+    },
     ...locationRetries(input, choice.requestRetry, attempt, recheck),
   };
 }

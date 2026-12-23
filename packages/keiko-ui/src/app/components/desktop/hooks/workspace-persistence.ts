@@ -140,7 +140,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   // the window to whichever of the shell's project and the active task binding loaded first. A
   // Coding History pick (`historySelection`) is consumed once and stays out.
   // `leftRunId` is the run the person left with New task, so a reload does not follow it back.
-  // `repositoryPinned` marks a repository a run pinned into the window (U-3); without it a reload
+  // `repositoryPinned` marks a repository a run or a followed worktree pinned into the window (U-3);
+  // without it a reload
   // would report the pin as the person's own pick.
   coding: [
     "repositoryPath",
@@ -148,8 +149,9 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "targetBranch",
     "targetBranchRoot",
     "executionLocation",
-    // The repository whose worktree the window worked in last: after a reload it still never moves
-    // to the person's own checkout by itself (#4931).
+    "executionLocationRoot",
+    // The repositories in whose worktree the window worked: after a reload it still never moves to
+    // the person's own checkout of one of them by itself (#4931).
     "followedWorktreeRoots",
     "leftRunId",
     "heldDraftTaskId",
@@ -297,6 +299,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:targetBranch": sanitizeCodingBranch,
   "coding:targetBranchRoot": sanitizeCodingRoot,
   "coding:executionLocation": sanitizeCodingExecutionLocation,
+  "coding:executionLocationRoot": sanitizeCodingRoot,
   "coding:followedWorktreeRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
   "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,

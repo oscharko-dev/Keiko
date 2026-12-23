@@ -100,3 +100,15 @@ export function workbenchHandoffReference(cfg: AppWindow["cfg"]): ChatHandoffRef
     decodeCodingWorkbenchHandoffSource(cfg["taskSeedReference"])
   );
 }
+
+/** A person's pick of a repository for a Workbench: what was chosen for the previous one ends. */
+export function codingRepositorySelectionPatch(repositoryPath: string): AppWindow["cfg"] {
+  return {
+    repositoryPath: repositoryPath === "" ? undefined : repositoryPath,
+    targetBranch: undefined,
+    targetBranchRoot: undefined,
+    executionLocation: undefined,
+    executionLocationRoot: undefined,
+    repositoryPinned: undefined,
+  };
+}
