@@ -136,10 +136,12 @@ and, for a file the run cannot use, `not-available`, `checksum-mismatch` or anot
 download reason. No entry can expect any of these, so each is always a finding, and so is an event
 no document name fits, kept under the key `(unattributed)`. Product output is untrusted: every
 event is checked against the product's closed `IndexingEvent` union, and an event of another kind
-(`malformed-event:unknown-kind`) or without the fields the lab reads (a failure's code, a count
-that is a whole number, a job result with a status and whole-number counters) is the job's finding
-`malformed-event:<kind>`, never a fault of the lab. Only `job-completed`, `job-cancelled` and
-`job-failed` end a job. A document's cause is the
+(`malformed-event:unknown-kind`), without the fields the lab reads, or with a value outside its
+union (a document id or path that is not text, a skip reason, a failure without a code, a count
+that is not a whole number, a terminal event whose result status differs from its kind: `succeeded`
+for `job-completed`, `cancelled` for `job-cancelled`, `failed` for `job-failed`) is the job's finding
+`malformed-event:<kind>`, never a fault of the lab; so is any event after the job's end
+(`malformed-event:after-end`). Only those three terminal kinds end a job. A document's cause is the
 `IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
 product's parser diagnostics (for example `ENCRYPTED_PDF`) are not on the public event stream, so
 the lab does not read them, and it does not judge warnings. Nor does it see which headings the product detects: the PDF parser finds sections by its own layout heading detection, not the outline, and no public export shows the section paths. For the `repeated-headings` documents the lab therefore judges the outcome, and the section paths property test below checks that repeated paths stay unique.
@@ -178,7 +180,8 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    cancel to be sent is `cancel-not-reached:<count>`; a run that ends `cancelled` though the lab never
    sent the cancel is `cancelled-without-cancel`; a run that ignores the cancel, or settles every
    document by starting new ones after it, is `cancel-not-honoured`; and counters that report fewer
-   settled documents than the lab saw settle before it cancelled are `job-counters-inconsistent`. The cancelled
+   settled documents than the lab saw settle before it cancelled, more than the corpus holds, or every
+   document while the lab saw fewer settle are `job-counters-inconsistent`. The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
@@ -216,9 +219,11 @@ The lab "failed inside a job" only when the job's process exits with code 3 **an
 own record (product modules, store, capsule or extraction capabilities failed before the first
 `runIndexingJob`, building a run's options failed, which the resumed run repeats unchanged, or the
 lab's own code failed while tracking the events), exits with code 74 because it could not read its
-spec or write its result (a full disk, a locked file), could not be started at all or ended before
-the lab's own modules loaded (the child's first message says they did), or left a file the lab
-cannot read afterwards. A bare exit code 3 after that first message, which a native `abort()` also
+spec or write its result (a full disk, a locked file), could not be started at all, ended or fell silent
+before the lab's own modules loaded (the child's first message says they did), or left a file the lab
+cannot read afterwards (its result after it said the result was written, or its peak memory). A
+clean exit after the start without a result and without saying it wrote one was ended by the
+product: a `crash`. A bare exit code 3 after that first message, which a native `abort()` also
 gives on Windows, is a `crash`. When a run fails this way, `result.json` still lists the single-document rows and the
 all-documents job gathered before the failure, marked as not counted.
 
