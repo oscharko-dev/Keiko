@@ -21,14 +21,18 @@ export class BenchFailure extends Error {
   }
 }
 
-/** Splits the list into cached documents and the ones the run cannot use, with the reason. */
-export async function checkAvailability(corpus, cacheDir) {
+/**
+ * Splits the list into cached documents and the ones the run cannot use, with the reason. A file the
+ * download refused keeps the download's reason (for example `checksum-mismatch` for a source whose
+ * bytes changed), so the run table names it, not only the download report.
+ */
+export async function checkAvailability(corpus, cacheDir, downloadStatus = new Map()) {
   const available = [];
   const unavailable = [];
   for (const entry of corpus.documents) {
     const path = cachePathFor(cacheDir, entry);
     if (!existsSync(path)) {
-      unavailable.push({ entry, outcome: "not-available" });
+      unavailable.push({ entry, outcome: downloadStatus.get(entry.id) ?? "not-available" });
       continue;
     }
     const digest = await sha256OfFile(path); // NOSONAR typescript:S9382 -- digests are checked one file at a time to bound memory.
@@ -86,7 +90,7 @@ function documentObservation(result, fileName) {
       ? { outcome: doc.outcome }
       : { outcome: doc.outcome, cause: doc.cause, messageSha256: doc.messageSha256 };
   }
-  if (result.job.lastErrorCode !== null) {
+  if (typeof result.job.lastErrorCode === "string") {
     return { outcome: "failed", cause: result.job.lastErrorCode, unnamed: true };
   }
   return { outcome: "missing" };
@@ -109,8 +113,45 @@ function jobProblems(result) {
   return problems;
 }
 
+/**
+ * The status a job over these entries must end with, from their fixed expectations and the
+ * product's own rule (orchestrator `resolveJobStatus`): every document failing ends `failed`; so
+ * do more embedding-stage failures than documents indexed or skipped, while discovery failures stay
+ * out of that count. Undecided entries that could tip the rule leave the status open.
+ */
+export function expectedJobStatus(entries) {
+  const outcomes = entries.map((entry) => entry.expected);
+  const count = (test) => outcomes.filter(test).length;
+  const healthy = count((e) => e.outcome === "indexed" || e.outcome === "skipped-unsupported");
+  const failed = count((e) => e.outcome === "failed");
+  const undecided = count((e) => e.outcome === "undecided");
+  const embedFailed = count(
+    (e) => e.outcome === "failed" && !e.cause.startsWith("DISCOVERY_FAILED:"),
+  );
+  if (undecided === 0 && failed > 0 && healthy === 0) return "failed";
+  if (embedFailed > healthy + undecided) return "failed";
+  if (healthy > 0 && embedFailed + undecided <= healthy) return "succeeded";
+  return undefined;
+}
+
+/** Problems with how the job itself ended: an unexpected status, or a badly named job cause. */
+export function jobStatusProblems(summary, expectedStatus) {
+  const problems = [];
+  if (expectedStatus !== undefined && summary.status !== expectedStatus) {
+    problems.push(`job-status:${String(summary.status)}`);
+  }
+  if (typeof summary.lastErrorCode === "string") {
+    problems.push(
+      ...causeProblems({ outcome: "failed", cause: summary.lastErrorCode }).map(
+        (problem) => `job-${problem}`,
+      ),
+    );
+  }
+  return problems;
+}
+
 /** The observed outcome of one document in a single-document job, and every broken invariant. */
-export function observeSingle(job, fileName) {
+export function observeSingle(job, fileName, expectedStatus) {
   if (job.status !== "completed")
     return { observed: { outcome: job.status }, problems: [job.status] };
   const { result } = job;
@@ -121,7 +162,11 @@ export function observeSingle(job, fileName) {
     vectors: result.counts?.vectorCount ?? null,
     jobStatus: result.job.status,
   };
-  const problems = [...jobProblems(result), ...causeProblems(observed)];
+  const problems = [
+    ...jobProblems(result),
+    ...causeProblems(observed),
+    ...jobStatusProblems(result.job, expectedStatus),
+  ];
   if (observed.outcome === "missing") problems.push("no-document-outcome");
   // The job failed but no event named the document: the cause comes from the job, not the document.
   if (unnamed === true) problems.push("failure-not-named-for-document");
@@ -132,7 +177,8 @@ async function runSingles(ctx, available) {
   const records = ctx.records;
   for (const entry of available) {
     const job = await runJob(ctx, `single-${entry.id}`, [{ entry }]); // NOSONAR typescript:S9382 -- one measured job at a time keeps memory figures per document.
-    records.set(entry.id, { job, ...observeSingle(job, fileNameFor(entry)) });
+    const expectedStatus = expectedJobStatus([entry]);
+    records.set(entry.id, { job, ...observeSingle(job, fileNameFor(entry), expectedStatus) });
   }
   return records;
 }
@@ -170,7 +216,10 @@ async function runAllDocuments(ctx, available, records) {
   const own = projection(job.result, available);
   return {
     status: job.result.job.status,
-    problems: jobProblems(job.result),
+    problems: [
+      ...jobProblems(job.result),
+      ...jobStatusProblems(job.result.job, expectedJobStatus(available)),
+    ],
     differsFromSingle: differingIds(own, singleKeys(records, available)),
     counts: job.result.counts,
     projection: own,
@@ -220,6 +269,7 @@ async function runCancelResume(ctx, available, uninterrupted) {
     ...runProblems(cancelled),
     ...runProblems(resumed),
     ...afterJobProblems(job.result),
+    ...jobStatusProblems(resumed.job, expectedJobStatus(available)),
   ];
   if (job.result.documents["(unattributed)"] !== undefined) problems.push("unattributed-event");
   return {
@@ -247,7 +297,7 @@ async function runNegativeControl(ctx, available) {
   for (const { entry, damage, apply } of controls) {
     const bytes = apply(readFileSync(cachePathFor(ctx.cacheDir, entry)));
     const job = await runJob(ctx, `negative-control-${entry.id}`, [{ entry, bytes }]); // NOSONAR typescript:S9382 -- the two damaged copies run one after the other.
-    const { observed, problems } = observeSingle(job, fileNameFor(entry));
+    const { observed, problems } = observeSingle(job, fileNameFor(entry), "failed");
     // Red counts only with the cause named for the damaged document itself and no other problem.
     const red = problems.length === 0 && isRedAtRightPlace(observed);
     entries.push({ id: entry.id, damage, observed, problems, red });
@@ -271,7 +321,11 @@ export async function runCorpus(corpus, options) {
     records: new Map(),
   };
   mkdirSync(ctx.runDir, { recursive: true });
-  const { available, unavailable } = await checkAvailability(corpus, ctx.cacheDir);
+  const { available, unavailable } = await checkAvailability(
+    corpus,
+    ctx.cacheDir,
+    options.downloadStatus,
+  );
   if (available.length === 0)
     throw new BenchFailure("no corpus document is in the cache; run download first");
   try {

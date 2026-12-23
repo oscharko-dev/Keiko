@@ -33,6 +33,8 @@ import {
 import {
   BenchFailure,
   checkAvailability,
+  expectedJobStatus,
+  jobStatusProblems,
   observeSingle,
   runCorpus,
   runJob,
@@ -424,12 +426,13 @@ describe("document corpus lab: progress, exits and environment", () => {
       [
         'import { readFileSync, writeFileSync } from "node:fs";',
         'const spec = JSON.parse(readFileSync(process.argv[2], "utf8"));',
-        'const beat = setInterval(() => process.send({ type: "progress" }), 50);',
+        'process.send({ type: "progress" });',
+        'const beat = setInterval(() => process.send({ type: "progress" }), 100);',
         "setTimeout(() => {",
         "  clearInterval(beat);",
         '  writeFileSync(spec.resultPath, JSON.stringify({ mode: "single" }));',
         "  process.exit(0);",
-        "}, 1200);",
+        "}, 4500);",
         "",
       ].join("\n"),
     );
@@ -437,10 +440,10 @@ describe("document corpus lab: progress, exits and environment", () => {
     const job = await spawnJob(spec, {
       jobDir: join(dir, "j-steady"),
       childPath: steady,
-      noProgressMs: 300,
+      noProgressMs: 3000,
     });
     expect(job.status).toBe("completed");
-    expect(job.durationMs).toBeGreaterThan(300);
+    expect(job.durationMs).toBeGreaterThan(3000);
   }, 60_000);
 
   it("calls exit code 3 a crash unless the child wrote its own setup record", async () => {
@@ -614,5 +617,78 @@ describe("document corpus lab: after-job failures, attribution and partial resul
     expect(result.partialDocuments.map((row) => row.id)).toEqual(["pdf-a", "doc-a"]);
     expect(toMarkdown(result)).toContain("observed before the failure");
     expect(toMarkdown(failedResult({ setup: {}, reason: "r" }))).not.toContain("observed before");
+  });
+});
+
+describe("document corpus lab: the job's own end is judged", () => {
+  const expected = (outcome, cause) => ({ expected: cause ? { outcome, cause } : { outcome } });
+
+  it("derives the status a job must end with from the fixed expectations", () => {
+    const indexed = expected("indexed");
+    const parser = expected("failed", "DISCOVERY_FAILED:PARSER_FAILED");
+    const embed = expected("failed", "EMBEDDING_ADAPTER_FAILED");
+    const open = expected("undecided");
+    expect(expectedJobStatus([indexed])).toBe("succeeded");
+    expect(expectedJobStatus([expected("skipped-unsupported")])).toBe("succeeded");
+    expect(expectedJobStatus([parser])).toBe("failed");
+    expect(expectedJobStatus([open])).toBeUndefined();
+    expect(expectedJobStatus([parser, open])).toBeUndefined();
+    expect(expectedJobStatus([indexed, parser, parser, parser])).toBe("succeeded");
+    expect(expectedJobStatus([indexed, embed, embed])).toBe("failed");
+    expect(expectedJobStatus([indexed, embed, open])).toBeUndefined();
+    expect(expectedJobStatus([])).toBeUndefined();
+  });
+
+  it("flags a failed job behind an indexed document and a badly named job cause", () => {
+    const job = (status, lastErrorCode) =>
+      completed({
+        job: { status, lastErrorCode },
+        counts: { chunkCount: 3, vectorCount: 3 },
+        notRunning: true,
+        escaped: null,
+        documents: { "a.pdf": { outcome: "indexed", chunks: 3, vectors: 3 } },
+        afterJobErrors: [],
+      });
+    expect(
+      observeSingle(job("failed", "INDEXING_INTERNAL_ERROR"), "a.pdf", "succeeded").problems,
+    ).toEqual(["job-status:failed"]);
+    expect(
+      observeSingle(job("failed", "INDEXING_INTERRUPTED"), "a.pdf", "succeeded").problems,
+    ).toEqual(["job-status:failed", "job-interrupted-code-for-in-process-failure"]);
+    expect(
+      observeSingle(job("succeeded", "SOMETHING_OPEN"), "a.pdf", "succeeded").problems,
+    ).toEqual(["job-cause-outside-closed-set"]);
+    expect(observeSingle(job("succeeded", null), "a.pdf", "succeeded").problems).toEqual([]);
+    expect(jobStatusProblems({ status: "failed", lastErrorCode: null }, undefined)).toEqual([]);
+  });
+
+  it("reports a job without an end as a missing outcome, not as an open cause", () => {
+    const job = completed({
+      job: { status: "no-terminal-event" },
+      counts: null,
+      notRunning: true,
+      escaped: "TypeError",
+      documents: {},
+      afterJobErrors: [],
+    });
+    const { observed, problems } = observeSingle(job, "a.pdf", "succeeded");
+    expect(observed.outcome).toBe("missing");
+    expect(problems).toEqual([
+      "escaped-throw",
+      "job-status:no-terminal-event",
+      "no-document-outcome",
+    ]);
+  });
+
+  it("names a refused download's reason in the run instead of not-available", async () => {
+    const cacheDir = freshDir("refused");
+    const gone = cacheEntry(cacheDir, "gone", "pdf", Buffer.from("x"), { outcome: "indexed" });
+    rmSync(join(cacheDir, gone.sha256));
+    const { unavailable } = await checkAvailability(
+      { documents: [gone] },
+      cacheDir,
+      new Map([["gone", "checksum-mismatch"]]),
+    );
+    expect(unavailable.map((item) => item.outcome)).toEqual(["checksum-mismatch"]);
   });
 });
