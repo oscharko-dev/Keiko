@@ -100,7 +100,7 @@ const faults = (place, names) =>
 const broken = (name, ends, tries, more = {}) => ({ name, ends, tries, ...more });
 
 const AGAIN = "break-again";
-const MORE = "change-again";
+export const MORE = "change-again";
 const RELEASE = "after-release";
 const REBOOT = "as-after-a-reboot";
 /** A way whose file stays held while the person goes on. */
@@ -413,7 +413,7 @@ async function sendNext(window, workbench) {
 const ACKNOWLEDGE = { name: "Acknowledge recovery", exact: true };
 
 /** The person confirms the recovery, where the window asks for it. */
-async function confirm(window) {
+export async function confirm(window) {
   const button = window.getByRole("button", ACKNOWLEDGE).first();
   if (!(await button.isVisible())) return undefined;
   try {
@@ -501,7 +501,7 @@ function endQuietly(pid) {
 }
 
 /** One product of its own per way, so that no way inherits a held run, and its processes. */
-class Bench {
+export class Bench {
   constructor(context, table) {
     this.context = context;
     this.table = table;
@@ -764,10 +764,12 @@ async function afterTheRun(bench, way, { window, picture, workbench, holding, ot
   bench.release = async () => (await holding)?.release();
   if (way.holds && !way.untilStep) facts.held = await bench.release();
   await picture("confirmed.png");
+  await bench.tell?.("after the first task");
   facts.leftAfterRun = bench.left();
   if (way.others) Object.assign(facts, await workBeside(bench, { window, workbench, others }));
   else facts.answers = await goOn(bench, way, { window, picture, workbench });
   if (way.untilStep) facts.held = await bench.release();
+  await way.leaves?.(window);
   return facts;
 }
 
@@ -803,7 +805,7 @@ const helped = (way, step, { outcome }) =>
   !way.all && outcome === "ended" && ![AGAIN, MORE].includes(step);
 
 /** What the person tries one after the other, until a message of theirs ran. */
-async function goOn(bench, way, { window, picture, workbench }) {
+export async function goOn(bench, way, { window, picture, workbench }) {
   const answers = [];
   let current = window;
   let missed = false;
@@ -820,6 +822,7 @@ async function goOn(bench, way, { window, picture, workbench }) {
     answers.push({ step, ...answer, window: undefined });
     missed ||= answer.outcome !== "ended";
     await picture(`${step}.png`);
+    await bench.tell?.(step);
     if (helped(way, step, answer)) break;
     const told = withoutPaths(await current.innerText().catch(() => "")).replaceAll("\n", " | ");
     process.stdout.write(`window ${way.name} ${step}: ${told.slice(-1_500)}\n`);
@@ -833,7 +836,7 @@ const changesOf = (root) =>
     return existsSync(path) ? readFileSync(path, "utf8") : undefined;
   });
 
-async function runBrokenWay(bench, session, way) {
+export async function runBrokenWay(bench, session, way) {
   const others = way.others ? await startOrphans() : undefined;
   try {
     return await breakRunOf(bench, session, way, others);

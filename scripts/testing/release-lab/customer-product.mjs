@@ -17,7 +17,6 @@ const CODING_PROFILES = new Set([
 
 /** One installed product with its own state, project, gateway settings and port. */
 export async function setupProduct(root, profile, artifact, twin) {
-  const stateDir = join(root, "state");
   const config = join(root, "gateway.json");
   const repository = join(root, "project");
   const port = await reservePort();
@@ -28,6 +27,14 @@ export async function setupProduct(root, profile, artifact, twin) {
   });
   createRepository(repository, "https://code.example.invalid/team/synthetic.git");
   if (CODING_PROFILES.has(profile)) addCodingProject(repository);
+  return installedProduct({ root, profile, port, pairingSecret }, artifact, twin);
+}
+
+/** An installed Keiko with the state, address and secret it was set up with, also in a later process. */
+export function installedProduct({ root, profile, port, pairingSecret }, artifact, twin) {
+  const stateDir = join(root, "state");
+  const config = join(root, "gateway.json");
+  const repository = join(root, "project");
   const cli = lifecycle(artifact.installDir, stateDir, port, config, pairingSecret, {
     npmRuntime: true,
   });

@@ -245,6 +245,19 @@ export async function openFromHistory(window, { oldest = false } = {}) {
   await sleep(PLACE_SAVED_MS);
 }
 
+/** The person's browser after a restart of the computer; `kept` is its storage from before. */
+export async function openAgain(product, { name, kept, work }) {
+  const { browser, workbench } = await openBrowser();
+  try {
+    const { page } = await personIn(browser, product, { viewport: VIEWPORT, storageState: kept });
+    await signIn(page, workbench, product);
+    const { picture } = camera(page, name);
+    return await work({ window: page.locator(workbench.WORKBENCH).first(), workbench, picture });
+  } finally {
+    await browser.close();
+  }
+}
+
 /** The person's browser on the same window after Keiko was started again. */
 export async function comeBack(window, product) {
   const page = window.page();
