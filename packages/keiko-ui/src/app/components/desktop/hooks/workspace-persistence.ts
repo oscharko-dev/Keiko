@@ -150,9 +150,12 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "targetBranchRoot",
     "executionLocation",
     "executionLocationRoot",
-    // The repositories in whose worktree the window worked: after a reload it still never moves to
-    // the person's own checkout of one of them by itself (#4931).
+    // Where the window worked, by repository, and whether that record is complete since the window
+    // was created: after a reload it never moves to the person's own checkout by itself (#4931).
+    "workPlacesRecorded",
     "followedWorktreeRoots",
+    "localWorkRoots",
+    "openWorkRoots",
     "leftRunId",
     "heldDraftTaskId",
     "taskSeedReference",
@@ -229,8 +232,8 @@ function sanitizeCodingRoots(value: unknown): AppWindow["cfg"][string] {
     .slice(0, 16)
     .map(sanitizeCodingRoot)
     .filter((root): root is string => typeof root === "string");
-  // An empty list says that the window works in place; a list that lost its entries says nothing.
-  return roots.length === 0 && value.length > 0 ? undefined : roots;
+  // An empty list says that there is none; a list that lost an entry says nothing for certain.
+  return roots.length < value.length ? undefined : roots;
 }
 
 // A restored branch keeps a git ref-name shape: no control character, space, `..`, leading `-`,
@@ -301,7 +304,10 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:targetBranchRoot": sanitizeCodingRoot,
   "coding:executionLocation": sanitizeCodingExecutionLocation,
   "coding:executionLocationRoot": sanitizeCodingRoot,
+  "coding:workPlacesRecorded": sanitizeSetMarker,
   "coding:followedWorktreeRoots": sanitizeCodingRoots,
+  "coding:localWorkRoots": sanitizeCodingRoots,
+  "coding:openWorkRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
   "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,

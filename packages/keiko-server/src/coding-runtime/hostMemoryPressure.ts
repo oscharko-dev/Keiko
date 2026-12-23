@@ -5,6 +5,7 @@ const PRESSURE_LEVEL_KEY = "kern.memorystatus_vm_pressure_level";
 const READ_TIMEOUT_MS = 1_000;
 /** macOS reports 1 for normal, 2 for warn and 4 for critical memory pressure. */
 const NORMAL_PRESSURE_LEVEL = 1;
+const WARN_PRESSURE_LEVEL = 2;
 
 interface SysctlReading {
   readonly status: number | null;
@@ -27,7 +28,7 @@ export function readSysctl(spawn: SysctlSpawn = spawnSync): SysctlReading {
   return { status: result.status, stdout: typeof result.stdout === "string" ? result.stdout : "" };
 }
 
-export type HostMemoryPressure = "normal" | "pressured";
+export type HostMemoryPressure = "normal" | "pressured" | "critical";
 
 /**
  * What macOS itself says about its memory. spawnSync reports a failed or timed-out read in its
@@ -41,5 +42,6 @@ export function darwinMemoryPressure(
   if (status !== 0 || !/^\d+$/u.test(stdout.trim())) return undefined;
   const level = Number(stdout.trim());
   if (level === NORMAL_PRESSURE_LEVEL) return "normal";
-  return level > NORMAL_PRESSURE_LEVEL ? "pressured" : undefined;
+  if (level === WARN_PRESSURE_LEVEL) return "pressured";
+  return level > WARN_PRESSURE_LEVEL ? "critical" : undefined;
 }

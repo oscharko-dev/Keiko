@@ -3136,7 +3136,13 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "coding-runtime.host-memory-admission",
       "coding-runtime.runner.admission",
     ],
-    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredEvidenceClasses: [
+      "closed-enum",
+      "completeness-state",
+      "count",
+      "duration",
+      "loss-state",
+    ],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
   },
@@ -7003,7 +7009,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProductSurfaces: ["keiko-model-gateway"],
     requiredLifecycleOperations: {
       start: ["gateway.tool-catalog.projected"],
-      state: ["gateway.tool-catalog.native-passthrough"],
+      state: ["gateway.tool-catalog.handed-back", "gateway.tool-catalog.native-passthrough"],
       end: ["gateway.tool-catalog.call-bound"],
       failure: ["gateway.tool-catalog.rejected"],
       loss: [],
@@ -7012,6 +7018,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLossOperations: [],
     requiredProofOperations: [
       "gateway.tool-catalog.call-bound",
+      "gateway.tool-catalog.handed-back",
       "gateway.tool-catalog.native-passthrough",
       "gateway.tool-catalog.projected",
       "gateway.tool-catalog.rejected",
@@ -7019,6 +7026,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredReplayProofIds: [],
     requiredResourceOperations: [
       "gateway.tool-catalog.call-bound",
+      "gateway.tool-catalog.handed-back",
       "gateway.tool-catalog.native-passthrough",
       "gateway.tool-catalog.projected",
     ],
@@ -11964,6 +11972,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
         "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
         "store.workspace-manifest.repaired",
+        "store.workspace-places.recorded",
       ],
       failure: [],
       loss: [],
@@ -11974,12 +11983,14 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "store.grounded-memory.purged",
       "store.journey-outcomes.migration",
       "store.workspace-manifest.repaired",
+      "store.workspace-places.recorded",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
       "store.grounded-memory.purged",
       "store.journey-outcomes.migration",
       "store.workspace-manifest.repaired",
+      "store.workspace-places.recorded",
     ],
     requiredEvidenceClasses: [
       "closed-enum",

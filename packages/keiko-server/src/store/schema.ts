@@ -15,6 +15,12 @@ import {
   resumeGroundedMemoryScrub,
 } from "./groundedMemoryPurge.js";
 import {
+  WORKSPACE_SLOT_PLACE_SCHEMA_VERSION,
+  WORKSPACE_SLOT_PLACE_SQL,
+  logWorkspaceSlotPlaces,
+  settleWorkspaceSlotPlaces,
+} from "./workspaceSlotPlaces.js";
+import {
   CHAT_DOCUMENT_HISTORY_SEARCH_SCHEMA,
   CHAT_HISTORY_SEARCH_SCHEMA,
 } from "./chatHistorySearchSchema.js";
@@ -24,7 +30,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 112;
+export const SCHEMA_VERSION = 113;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -4037,6 +4043,16 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `ALTER TABLE coding_patch_cleanup RENAME COLUMN token TO cleanup_id;
     ${WORKBENCH_RECOVERY_SQL}
     ${WINDOWS_PATCH_INTENTS_SQL}`,
+  },
+  {
+    version: WORKSPACE_SLOT_PLACE_SCHEMA_VERSION,
+    sql: WORKSPACE_SLOT_PLACE_SQL,
+    applyDeferred: (db, activityLog): (() => void) => {
+      const recorded = settleWorkspaceSlotPlaces(db);
+      return (): void => {
+        logWorkspaceSlotPlaces(recorded, activityLog);
+      };
+    },
   },
 ];
 

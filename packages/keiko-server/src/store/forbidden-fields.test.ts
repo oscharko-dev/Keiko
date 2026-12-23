@@ -286,6 +286,7 @@ const EXPECTED_TABLES = new Set([
   "store_pending_scrubs",
   "task_workspace_active_pointer",
   "task_workspace_instances",
+  "task_workspace_slot_place",
   "task_workspace_slot_pointer",
   "workspace_manifest_roots",
   "workspace_manifests",
@@ -693,6 +694,11 @@ describe("forbidden-fields — schema column set (AC#5 / ADR-0013 D8)", () => {
   it("limits the Windows cleanup locator to the owned names, fingerprints and lengths", () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);
+    expect(columnNames(db, "task_workspace_slot_place")).toEqual([
+      "slot",
+      "repository_root",
+      "place",
+    ]);
     expect(columnNames(db, "coding_patch_cleanup_intents")).toEqual([
       "cleanup_id",
       "scope",

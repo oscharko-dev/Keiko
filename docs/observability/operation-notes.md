@@ -1234,12 +1234,17 @@ refused task-workspace selection under the selection request's correlation id, w
 the slot. A removal refused by a pending admission or a ledger run writes the same line under the
 removal request's correlation id beside `project.removal` with `refused-run-active` (#4667).
 The run id and closed cause are available when the blocking run's Workbench is retired.
+A run in recovery names what ended it as `recoveryCause` on `coding-runtime.run.settled`, beside
+`failureCode: recovery-required`.
 
 `coding-runtime.run.started` records `bindingDigest` and `workspaceDigest` under the run's correlation.
 These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
 lifecycle can be selected by the run's correlation in `keiko support analyze`.
 A refused Start or Retry with an active run conflict records its closed cause in
-`coding-runtime.operation.refused` as `slotHold`. The client receives the same cause. Recovery
+`coding-runtime.operation.refused` as `slotHold`. The client receives the same cause.
+`action-finishing` means that an ended run's own action may still write in the folder. That run's
+`coding-runtime.reap.stage` lines name the open clean-up (`cleanup-pending`) and its end
+(`cleanup-finished`). Recovery
 acknowledgement itself releases the durable slot at the logged revision. A
 `coding-runtime.run.recovery-acknowledged` event with `restored` set to true records the one-time
 release of a legacy confirmation on restart. The operator already confirmed it earlier. A start or retry
@@ -1278,7 +1283,9 @@ a start can report `active-run-conflict` and record `coding-runtime.start` with
 tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
 `graceful-timed-out`, `graceful-failed`,
 `forced`, `force-failed`, `recovery-required`, `recovery-mark-failed`), the closed `outcome`
-(`escalated`, `reaped`, `root-only`, `unproven`, `failed`) and `durationMs`. A failing step adds `frames` and
+(`escalated`, `reaped`, `root-only`, `unproven`, `failed`) and `durationMs`. After a proven end,
+`cleanup-pending` says that the run's files could not be removed yet, `cleanup-finished` that they are
+gone, and `cleanup-release` that giving the folder back failed; none of them asks for recovery. A failing step adds `frames` and
 `causeChain`. For `control-write-failed`, duration starts at the most recent control write. The
 helper can still confirm a clean stop through its separate reply pipe and successful exit.
 A run that needs recovery therefore names the step that left its tree unproven
@@ -1299,8 +1306,11 @@ records the platform policies and qualification cases.
 `cancelled` state with its run correlation and the current pending and starting counts. A queued
 record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
-asked for it: `normal`, `pressured`, or `unknown` when the level could not be read. An admission at
-`normal` can lie below the byte budget (ADR-0187).
+asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. An admission at
+`normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
+`holdEnded: true` when the run went ahead because it had waited the longest hold of one minute, not
+because memory became available. While the pressure is `critical` that longest hold does not end the
+wait.
 The host records a queued reason when it changes. A queued recovery Retry has its successor
 correlation before it has a durable run row. Admission reuses the same reservation through native
 startup. An ordinary Start already has a durable row while queued. A caller cancellation before
@@ -1619,6 +1629,16 @@ probe that cannot inspect the Git binding records `verify-head` with `REPOSITORY
 the hashed workspace identity. If a binding observer fails after commit,
 `task-workspace.binding-observer.failed` records the failure without the exception text, repository
 details, or the actor. Other observers still receive the committed change.
+
+A selection of the person's own folder that the person did not choose, in a slot that worked there in
+a worktree, is refused with `PLACE_CHOICE_REQUIRED` on `task-workspace.lifecycle` (error kind
+`authority-denied`). An accepted one that carried the choice records `placeChoice: "person"`. The
+Workbench's own question is the client stage `worktree-choice-asked`, followed by the answer. The
+first start after an older version writes `store.workspace-places.recorded` once when the store
+pointed to a worktree: how many repositories and places it recorded, and how many folders could not
+be reached at that moment. Such a folder is recorded only under its stored spelling: when that is a
+link or a short name, the real folder has no record. The reason for the first one is reported under
+the same correlation.
 
 ## Coding Workbench request deadlines, Editor and window binding
 
@@ -2311,7 +2331,11 @@ carries `textualToolCallRecovery` (`retried-native`, `retry-exhausted`, `retry-s
 never the markup. The correction the model receives is one fixed
 sentence, and the failed answer's reasoning is never recorded. For default and shared-history profiles, runtime reasoning fields are
 never forwarded directly: the coding sidecar drops echoed reasoning fields and reasoning-only assistant
-messages, and `coding-sidecar.gateway.request-validated` counts the dropped messages. By default
+messages, and `coding-sidecar.gateway.request-validated` counts the dropped messages. The same line
+carries `correctedToolCallCount`, the refused tool calls of the history that were told what was wrong,
+and `mistakenToolRoundCount`, the rounds in a row that brought nothing but mistakes; at 20 the turn
+ends as `invalid-tool-call`. `gateway.tool-catalog.handed-back` is written when the gateway gives a
+mistaken call to the coding runtime instead of ending the turn. By default
 prior reasoning is omitted. A qualified provider can explicitly select `reasoningHistory`:
 `required-with-tools` restores all previous assistant reasoning when tools are advertised;
 `current-turn` restores only assistants after the latest user message. The gateway restores only

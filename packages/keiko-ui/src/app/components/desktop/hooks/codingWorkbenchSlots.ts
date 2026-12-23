@@ -58,6 +58,12 @@ export function lowestFreeWorkbenchSlot(list: readonly AppWindow[], limit: numbe
 }
 
 /**
+ * Written once, when a Coding Workbench window is created: its record of where it worked starts
+ * with the window and leaves nothing out. A window without it comes from an older version (#4931).
+ */
+export const WORK_PLACES_RECORDED_CFG_KEY = "workPlacesRecorded";
+
+/**
  * The id and cfg of a newly allocated Coding Workbench window in `slot`: the one-shot request marker
  * is dropped and the slot recorded, so the window and every request it sends name the same slot.
  */
@@ -66,7 +72,16 @@ export function allocatedCodingWindow(
   cfg: AppWindow["cfg"] | undefined,
 ): { readonly id: string; readonly cfg: AppWindow["cfg"] } {
   const { [NEW_WORKBENCH_CFG_KEY]: _request, ...rest } = cfg ?? {};
-  return { id: codingWorkbenchWindowId(slot), cfg: { ...rest, workbenchSlot: slot } };
+  return {
+    id: codingWorkbenchWindowId(slot),
+    cfg: {
+      ...rest,
+      workbenchSlot: slot,
+      [WORK_PLACES_RECORDED_CFG_KEY]: true,
+      followedWorktreeRoots: [],
+      openWorkRoots: [],
+    },
+  };
 }
 
 /**

@@ -19,9 +19,11 @@ export interface RuntimeCleanupContext {
 
 // Literal sources keep these closed stages identifiable in a redacted support report.
 const CLEANUP_SOURCES = {
+  "cleanup-release": { source: "coding-runtime.cleanup-release" },
   "authority-release": { source: "coding-runtime.authority-release" },
   "codex-dispose": { source: "coding-runtime.codex-dispose" },
   "lifecycle-dispose": { source: "coding-runtime.lifecycle-dispose" },
+  "stream-drain": { source: "coding-runtime.stream-drain" },
   "windows-reader-stop": { source: "coding-runtime.windows-reader-stop" },
   "windows-snapshot": { source: "coding-runtime.windows-snapshot" },
   "windows-tree-stop": { source: "coding-runtime.windows-tree-stop" },
@@ -53,6 +55,8 @@ export type RuntimeReapStage =
   | "graceful-failed"
   | "forced"
   | "force-failed"
+  | "cleanup-pending"
+  | "cleanup-finished"
   | "recovery-required"
   | "recovery-mark-failed";
 
@@ -76,6 +80,8 @@ export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
         "graceful-failed",
         "forced",
         "force-failed",
+        "cleanup-pending",
+        "cleanup-finished",
         "recovery-required",
         "recovery-mark-failed",
       ],

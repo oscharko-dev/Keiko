@@ -3100,6 +3100,32 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.manager.stop).toHaveBeenCalledTimes(3);
   });
 
+  // #4944: the open question about the process end replaced the reason the start had failed with.
+  it("keeps what ended a start when the end of its process cannot be proven", async () => {
+    const f = fixture();
+    f.manager.start.mockResolvedValue({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+      retryable: false,
+      observedFailureCode: "start-timeout",
+    });
+    await f.orchestrator.start(start);
+    const cause = f.orchestrator.getSnapshot("run-1");
+    expect(cause).toMatchObject({ state: "recovery-required", failureCode: "recovery-required" });
+    expect(cause?.recoveryCause).toBeDefined();
+    expect(cause?.recoveryCause).not.toBe("recovery-required");
+  });
+
+  it("offers another folder in the same window while the ended run still cleans up", () => {
+    const f = fixture();
+    f.manager.health.mockReturnValue({
+      status: "stopping",
+      activeRunId: "run-1",
+      cleanupPending: true,
+    });
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+  });
+
   it("disposes minted authority if the first snapshot cannot be prepared", async () => {
     let minted = false;
     const release = vi.fn<() => void>();
@@ -12381,6 +12407,75 @@ describe("terminal run cause (F9, #3873)", () => {
         errorKind,
         extra: { failureCode, failureBasis: "model-call-failure", modelCallFailure },
       });
+    },
+  );
+
+  // #4944: the open question about the process end replaced the reason the run had ended with.
+  it.each([
+    ["the end cannot be proven", { ok: false, failureCode: "runtime-reap-unproven" }],
+    ["the stop throws", new Error("reap failed")],
+  ] as const)("keeps the failed model step as the cause when %s", async (_name, stopped) => {
+    const { f, records } = settledWith("failed", terminalFacts("invalid-tool-call"));
+    if (stopped instanceof Error) f.manager.stop.mockRejectedValue(stopped);
+    else f.manager.stop.mockResolvedValue({ ...stopped, retryable: false });
+    await f.orchestrator.start(start);
+    await vi.waitFor(() => {
+      expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+        state: "recovery-required",
+        failureCode: "recovery-required",
+        recoveryCause: "model-turn-failed",
+      });
+    });
+    expect(records.find((event) => event.op === "coding-runtime.run.settled")).toMatchObject({
+      extra: {
+        state: "recovery-required",
+        failureCode: "recovery-required",
+        recoveryCause: "model-turn-failed",
+        failureBasis: "model-call-failure",
+        modelCallFailure: "invalid-tool-call",
+      },
+    });
+  });
+
+  it.each(["failed", "signalled"] as const)(
+    "settles a finished turn whose runtime ended as %s without asking for recovery",
+    async (status) => {
+      const { f } = settledWith("succeeded", terminalFacts(undefined));
+      f.manager.stop.mockResolvedValue({ ok: true, status: "stopped" });
+      const nothing = { byteCount: 0, lineCount: 0, sha256: "0".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({
+        status,
+        exitCode: status === "failed" ? 1 : null,
+        output: nothing,
+        error: nothing,
+      });
+      await f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+          state: "failed",
+          failureCode: "runtime-failed",
+        });
+      });
+    },
+  );
+
+  // Windows lab 2026-12-23: a runtime that ended from outside in the middle of a turn left the run
+  // `cancelled` without a word, as if a person had stopped it.
+  it.each(["failed", "signalled"] as const)(
+    "names the unexpected end of a runtime that ended as %s while its turn was cut off",
+    async (status) => {
+      const { f, records } = settledWith("cancelled", terminalFacts(undefined));
+      f.manager.stop.mockResolvedValue({ ok: true, status: "stopped" });
+      const nothing = { byteCount: 0, lineCount: 0, sha256: "0".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({ status, exitCode: 1, output: nothing, error: nothing });
+      await f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+          state: "failed",
+          failureCode: "runtime-failed",
+        });
+      });
+      expect(settledLine(records)).toMatchObject({ extra: { failureCode: "runtime-failed" } });
     },
   );
 
