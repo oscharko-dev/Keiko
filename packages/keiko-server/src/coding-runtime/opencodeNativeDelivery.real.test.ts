@@ -13,11 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import {
-  buildRuntimeGatewaySeatbeltCommand,
-  createRuntimeGatewayConfinement,
-  resolveDarwinGitExecutable,
-} from "@oscharko-dev/keiko-sandbox";
+import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import { isGatewayNativeToolAdvertisement } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import {
@@ -50,6 +46,12 @@ import {
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostEnvironment,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof of Git delivery for native runs (#3897, T12/B1): the pinned OpenCode loads
@@ -284,7 +286,7 @@ function createFixture(): Fixture {
   mkdirSync(workspace, { recursive: true });
   mkdirSync(state, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, FIXTURE_FILE), "native delivery fixture\n");
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -302,7 +304,7 @@ function workspaceGit(
   fixture: Fixture,
   ...args: string[]
 ): { readonly status: number | null; readonly stdout: string } {
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const result = spawnSync(git.path, ["-C", fixture.workspace, ...args], {
     env: {
       HOME: fixture.state,
@@ -371,24 +373,28 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture.state, profile.config, options);
-  const git = resolveDarwinGitExecutable();
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
-    runId: RUN_ID,
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const git = fixtureHostGit();
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
+        runId: RUN_ID,
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -397,7 +403,7 @@ function launch(
       cwd: fixture.workspace,
       env: {
         ...profile.env,
-        PATH: `${dirname(git.path)}:/usr/bin:/bin`,
+        ...fixtureHostEnvironment(git.path),
         KEIKO_MODEL_GATEWAY_URL: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
         KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
         KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(stubs.facade.port)}/facade`,
@@ -526,7 +532,7 @@ async function withRun(
 ): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const options: LaunchOptions = { probe: "off", deliveryPlugin: "present", ...overrides };
   const fixture = createFixture();
   const gateway = await startGateway();

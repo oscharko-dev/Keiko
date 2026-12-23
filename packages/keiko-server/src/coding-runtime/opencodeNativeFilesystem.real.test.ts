@@ -13,11 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import {
-  buildRuntimeGatewaySeatbeltCommand,
-  createRuntimeGatewayConfinement,
-  resolveDarwinGitExecutable,
-} from "@oscharko-dev/keiko-sandbox";
+import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
 import { buildOpenCodeLaunchProfile } from "./opencodeLaunchProfile.js";
 import {
   createOpenCodeV2HttpClient,
@@ -28,6 +24,11 @@ import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
 } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
@@ -57,7 +58,7 @@ function filesystemFixture(): Fixture {
   writeFileSync(join(workspace, "nested", "deep", "component.tsx"), CONTAINED_SENTINEL);
   writeFileSync(join(root, "outside.tsx"), EXTERNAL_SENTINEL);
   symlinkSync(join(root, "outside.tsx"), join(workspace, "escape.tsx"));
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -204,22 +205,26 @@ function launchFixture(
     }),
     { mode: 0o600 },
   );
-  const git = resolveDarwinGitExecutable();
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(port)}/v1`,
-    runId: "run-native-filesystem",
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-only",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const git = fixtureHostGit();
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(port)}/v1`,
+        runId: "run-native-filesystem",
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-only",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -286,7 +291,7 @@ describe("pinned native OpenCode filesystem service foundation", () => {
   it.skipIf(BINARY === undefined && RESOURCE_ROOT === undefined)(
     "retains native handshake and Read while kernel containment refuses an external symlink",
     async () => {
-      expect(process.platform).toBe("darwin");
+      expectNativeFixtureHost();
       expect(["arm64", "x64"]).toContain(process.arch);
       if (BINARY === undefined || RESOURCE_ROOT === undefined)
         throw new Error("fixture-binary-missing");

@@ -6,11 +6,7 @@ import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { crc32, deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import {
-  buildRuntimeGatewaySeatbeltCommand,
-  createRuntimeGatewayConfinement,
-  resolveDarwinGitExecutable,
-} from "@oscharko-dev/keiko-sandbox";
+import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
 import {
   toolCallingConfigurationFingerprint,
   type GatewayConfig,
@@ -37,6 +33,12 @@ import {
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostEnvironment,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof for native media input: images (#3897 S14, review P2) and PDF documents
@@ -275,7 +277,7 @@ function createFixture(): Fixture {
   writeFileSync(join(workspace, IMAGE_FILE), png);
   const pdf = syntheticPdf();
   writeFileSync(join(workspace, PDF_FILE), pdf);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -329,25 +331,29 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture.state, profile.config);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const { gatewayUrl } = endpoints;
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl,
-    runId: RUN_ID,
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl,
+        runId: RUN_ID,
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -357,7 +363,7 @@ function launch(
       cwd: fixture.workspace,
       env: {
         ...profile.env,
-        PATH: `${dirname(git.path)}:/usr/bin:/bin`,
+        ...fixtureHostEnvironment(git.path),
         KEIKO_MODEL_GATEWAY_URL: gatewayUrl,
         KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
         KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(endpoints.facade.port)}/native-policy`,
@@ -629,7 +635,7 @@ async function withRun<M extends ModelEndpoint>(
 ): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture();
   const [model, facade] = [await startModel(media), await startFacade()];
   const launched = launch(

@@ -15,10 +15,8 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import {
-  buildRuntimeGatewaySeatbeltCommand,
   createRuntimeGatewayConfinement,
   nativeToolchainReadRoots,
-  resolveDarwinGitExecutable,
 } from "@oscharko-dev/keiko-sandbox";
 import { buildSandboxEnv } from "@oscharko-dev/keiko-tools";
 import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeLaunchProfile.js";
@@ -39,6 +37,12 @@ import {
   ripgrepTargetKeyForPortableTarget,
 } from "./ripgrepRuntime.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+  fixtureSearchPath,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof that the pinned OpenCode finds ripgrep OFFLINE and only where Keiko puts
@@ -214,7 +218,7 @@ function createFixture(): Fixture {
   mkdirSync(state, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, "README.md"), "ripgrep launch fixture\n");
   writeFileSync(join(workspace, "src", "notes.txt"), `alpha\n${NEEDLE} beta\n`);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -257,7 +261,7 @@ interface Launched {
 
 /** The launcher's own PATH: the toolchain a standalone shell would see, with no ripgrep on it. */
 function launcherPath(): string {
-  return [dirname(resolveDarwinGitExecutable().path), "/usr/bin", "/bin"].join(delimiter);
+  return fixtureSearchPath([dirname(fixtureHostGit().path)]);
 }
 
 function launch(
@@ -280,35 +284,38 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture.state, profile.config);
-  const git = resolveDarwinGitExecutable();
   const launcher = launcherPath();
   // The production derivation: the same PATH string feeds the child and the kernel allowlist.
   const inherited = ripgrepLaunchEnvironment({ PATH: launcher }, resolution, true);
   const childPath = buildSandboxEnv(inherited ?? {}, ["PATH"]).PATH;
   if (childPath === undefined) throw new Error("fixture-path-missing");
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
-    runId: "run-ripgrep-real",
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      toolchainReadRoots: nativeToolchainReadRoots(
-        allowlist === "child-path"
-          ? (ripgrepNativePath(launcher, resolution) ?? launcher)
-          : launcher,
-        homedir(),
-      ),
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
+        runId: "run-ripgrep-real",
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          toolchainReadRoots: nativeToolchainReadRoots(
+            allowlist === "child-path"
+              ? (ripgrepNativePath(launcher, resolution) ?? launcher)
+              : launcher,
+            homedir(),
+          ),
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   const environment: Record<string, string> = {
@@ -438,7 +445,7 @@ async function withRun(
 ): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture();
   const stubs = { gateway: await startGateway(), facade: await startFacade() };
   const launched = launch(

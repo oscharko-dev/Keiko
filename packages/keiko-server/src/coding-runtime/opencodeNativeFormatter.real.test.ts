@@ -17,10 +17,8 @@ import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import {
-  buildRuntimeGatewaySeatbeltCommand,
   createRuntimeGatewayConfinement,
   nativeToolchainReadRoots,
-  resolveDarwinGitExecutable,
 } from "@oscharko-dev/keiko-sandbox";
 import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeLaunchProfile.js";
 import { readProjectConfigDocuments } from "./opencodeConfigDocuments.js";
@@ -32,6 +30,11 @@ import {
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof for the built-in formatter governance (#3897, parity row C07). The pinned
@@ -322,7 +325,7 @@ function createFixture(prettier: boolean): Fixture {
   mkdirSync(workspace, { recursive: true });
   mkdirSync(state, { recursive: true, mode: 0o700 });
   if (prettier) installRepositoryPrettier(workspace);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -434,31 +437,35 @@ function launch(
 ): Launched {
   const profile = profileFor(fixture, binary, options, formatterDocuments);
   materializePrivateConfiguration(fixture.state, profile.config);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   // The production derivation: the launcher's PATH feeds the child and the kernel read allowlist.
   // It carries the host toolchain and the interpreter running this suite, which a repository's
   // prettier would need if the producer ever ran it.
   const toolchain = writeHostToolchain(fixture.state);
   const path = `${toolchain}:${dirname(process.execPath)}:${dirname(git.path)}:/usr/bin:/bin`;
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
-    runId: "run-native-formatter",
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    egress: options.egress ?? openCodeNativeEgress(options.mode),
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      toolchainReadRoots: nativeToolchainReadRoots(path, homedir()),
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
+        runId: "run-native-formatter",
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        egress: options.egress ?? openCodeNativeEgress(options.mode),
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          toolchainReadRoots: nativeToolchainReadRoots(path, homedir()),
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -533,7 +540,7 @@ interface Run {
 async function withRun(options: LaunchOptions, body: (run: Run) => Promise<void>): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture(options.repositoryPrettier === true);
   if (options.projectConfig !== undefined)
     writeFileSync(join(fixture.workspace, "opencode.json"), JSON.stringify(options.projectConfig));

@@ -364,6 +364,10 @@ const CURRENT_RUNTIME_SOURCE: StagedRuntimeSource = {
   rootVariable: "KEIKO_OPENCODE_REAL_RESOURCE_ROOT",
 };
 
+function stagedBinaryName(): string {
+  return process.platform === "win32" ? "opencode.exe" : "opencode";
+}
+
 function realPortableRuntime(
   testRoot: string,
   source: StagedRuntimeSource = CURRENT_RUNTIME_SOURCE,
@@ -376,7 +380,7 @@ function realPortableRuntime(
   const stagedExecutable = resolve(requiredEnvironment(source.binaryVariable, source.binary));
   const platform = functionalPlatform();
   const payloadRootPath = "payload";
-  const executablePath = `${payloadRootPath}/bin/opencode`;
+  const executablePath = `${payloadRootPath}/bin/${stagedBinaryName()}`;
   const licenseEvidencePath = `${payloadRootPath}/evidence/LICENSE`;
   const sbomEvidencePath = `${payloadRootPath}/evidence/sbom.cdx.json`;
   const expectedExecutable = join(stagedRoot, executablePath);

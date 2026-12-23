@@ -1,0 +1,52 @@
+name: Windows native tool profile proof
+
+# The suites that drive the real OpenCode runtime, on Windows x64 as a standard user.
+on:
+  push:
+    branches:
+      - claude/project-thread-i2xg2o
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: windows-native-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-proof:
+    name: Real OpenCode suites as a standard user
+    runs-on: windows-2025
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Install dependencies with the Windows runtime package
+        shell: pwsh
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build workspace packages
+        shell: pwsh
+        run: npm run build:packages
+      - name: Provision the pinned ripgrep runtime
+        shell: pwsh
+        run: npm run provision:ripgrep
+      - name: Run the suites as a standard account
+        shell: pwsh
+        run: |
+          $folder = 'packages/keiko-server/src/coding-runtime'
+          $suites = @(
+            'opencodeNativeChildLifecycle', 'opencodeNativeDelivery', 'opencodeNativeFilesystem',
+            'opencodeNativeFormatter', 'opencodeNativeMediaInput', 'opencodeNativeProjectBoundary',
+            'opencodeNativePromptInputs', 'opencodeNativeRepositoryItems', 'opencodeNativeRevert',
+            'opencodeNativeSessionCrossRoot', 'opencodeNativeSessionResume', 'opencodeRipgrep',
+            'opencodeRuntime', 'opencodeServiceInventory'
+          ) | ForEach-Object { "$folder/$_.real.test.ts" }
+          ./scripts/testing/windows-native-proof.ps1 -Suites $suites

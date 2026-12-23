@@ -1,8 +1,13 @@
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { expect } from "vitest";
 import { resolveGitExecutable } from "@oscharko-dev/keiko-git";
-import { resolveDarwinGitExecutable } from "@oscharko-dev/keiko-sandbox";
+import {
+  buildRuntimeGatewaySeatbeltCommand,
+  resolveDarwinGitExecutable,
+  type RuntimeGatewayConfinement,
+} from "@oscharko-dev/keiko-sandbox";
 
 /**
  * What an original-runtime suite (`*.real.test.ts`) needs from its host, whichever platform runs it.
@@ -16,6 +21,34 @@ export function fixtureGitExecutable(): string {
   const git = resolveGitExecutable(process.env, tmpdir());
   if (!git.ok) throw new Error(`fixture-git-unavailable:${git.reason}`);
   return git.path;
+}
+
+/** The hosts the native tool profile runs on: macOS, and Windows with OpenCode's own tools. */
+export function expectNativeFixtureHost(): void {
+  expect(["darwin", "win32"]).toContain(process.platform);
+}
+
+/**
+ * How a suite starts the pinned runtime: under the macOS Seatbelt profile, or as a plain child on a
+ * host without that boundary. A plain child proves what OpenCode and Keiko's policy do, and nothing
+ * about what the host refuses.
+ */
+export function fixtureRuntimeCommand(
+  confinement: () => RuntimeGatewayConfinement,
+  binary: string,
+  args: readonly string[],
+): { readonly command: string; readonly args: readonly string[] } {
+  if (process.platform !== "darwin") return { command: binary, args };
+  return buildRuntimeGatewaySeatbeltCommand(confinement(), binary, args, fixtureGitExecutable());
+}
+
+/** A `PATH` of the given folders, then what the host's own programs are found in. */
+export function fixtureSearchPath(folders: readonly string[]): string {
+  const host =
+    process.platform === "win32"
+      ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32")]
+      : ["/usr/bin", "/bin"];
+  return [...folders, ...host].join(delimiter);
 }
 
 /** What the runtime needs from the host beyond its profile; the supervisor pins SystemRoot itself. */
@@ -37,4 +70,9 @@ export function fixtureGitEnvironment(root: string, git: string): Record<string,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: globalConfig,
   };
+}
+
+/** The host's own Git, in the shape the suites read it. */
+export function fixtureHostGit(): { readonly path: string } {
+  return { path: fixtureGitExecutable() };
 }
