@@ -5,7 +5,13 @@ import {
   createCodingKnowledgePods,
 } from "./codingKnowledgePodMcp.js";
 import { podFixture, specification } from "../_requirementSupport.js";
-import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  spawnSync,
+  type ChildProcessByStdio,
+} from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -101,9 +107,11 @@ import { OPENCODE_NATIVE_TOOL_DEFINITIONS } from "./opencodeNativeTools.js";
 import {
   decideOpenCodeNativePolicy,
   openCodeNativeVerificationKind,
+  openCodeNativeReadRefused,
   parseOpenCodeNativePolicyRequest,
   type OpenCodeNativeMcpGrants,
 } from "./opencodeNativePolicy.js";
+import { parseOpenCodeNativeResultPaths } from "./opencodeNativeExcludedResults.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
   CodingScheduledWakes,
@@ -6522,23 +6530,26 @@ function labTree(root: string): Record<string, string> {
 }
 
 /** The named streams beside the main content, which a directory listing does not show. */
-function labStreams(root: string): readonly string[] {
+async function labStreams(root: string): Promise<readonly string[]> {
   if (process.platform !== "win32") return [];
   const script =
     "Get-ChildItem -LiteralPath $env:LAB_ROOT -Recurse -Force -File | " +
     "Where-Object { $_.FullName -notlike '*\\state\\*' -and $_.FullName -notlike '*\\.git\\*' } | " +
     "ForEach-Object { Get-Item -LiteralPath $_.FullName -Stream * -Force -ErrorAction SilentlyContinue } | " +
     "Where-Object { $_.Stream -ne ':$DATA' } | ForEach-Object { $_.FileName + '|' + $_.Stream }";
-  const listed = spawnSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
-    {
-      encoding: "utf8",
-      env: { ...process.env, LAB_ROOT: root },
-    },
-  );
-  if (listed.status !== 0) return [`unread: ${String(listed.status)}`];
-  return listed.stdout.split(/\r?\n/u).filter((line) => line !== "");
+  // Without blocking: a connection to the runtime that closes while this process cannot see it is
+  // otherwise taken for the next request.
+  return await new Promise((resolve) => {
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { encoding: "utf8", env: { ...process.env, LAB_ROOT: root } },
+      (error, stdout) => {
+        if (error !== null) resolve([`unread: ${String(error.code)}`]);
+        else resolve(stdout.split(/\r?\n/u).filter((line) => line !== ""));
+      },
+    );
+  });
 }
 
 function labChanges(
@@ -6791,6 +6802,49 @@ function labDecide(
   };
 }
 
+/**
+ * Which paths of a search or a folder read the model must not see, by the rule the product applies
+ * (`openCodeNativeReadRefused`); the part that allows everything removes nothing.
+ */
+function labExcluded(
+  mode: LabMode,
+  fixture: Fixture,
+  asked: { readonly paths: readonly string[]; readonly sessionID: string },
+): readonly number[] {
+  if (mode === "control") return [];
+  const input = {
+    mode: labPolicyMode(mode),
+    workspaceRoot: fixture.workspace,
+    planRoot: openCodePlanDirectory(fixture.state),
+    nowMs: Date.now(),
+    codeModeNestedEffectsDecided: CODE_MODE_NESTED_EFFECTS_DECIDED,
+  };
+  return asked.paths.flatMap((path, index) =>
+    openCodeNativeReadRefused(input, path, asked.sessionID) ? [index] : [],
+  );
+}
+
+/** The lab's answer to the plugin's question about the paths a tool returned on its own. */
+function labResultAnswer(
+  mode: LabMode,
+  fixture: Fixture,
+  body: unknown,
+  changedBefore: readonly string[],
+  asks: LabAsk[],
+): Readonly<Record<string, unknown>> | undefined {
+  const results = parseOpenCodeNativeResultPaths(body);
+  if (results === undefined) return undefined;
+  const excluded = labExcluded(mode, fixture, results);
+  asks.push({
+    permission: "result-paths",
+    resources: excluded.map((index) => results.paths[index] ?? ""),
+    effect: "filtered",
+    answered: "allow",
+    changedBefore,
+  });
+  return { excluded };
+}
+
 async function startLabFacade(
   mode: LabMode,
   fixture: Fixture,
@@ -6798,8 +6852,13 @@ async function startLabFacade(
   asks: LabAsk[],
 ): Promise<Stub> {
   return await startStub((_self, recorded, response) => {
-    const request = parseOpenCodeNativePolicyRequest(recorded.body);
     const changedBefore = labChanges(state.start, labTree(fixture.root));
+    const results = labResultAnswer(mode, fixture, recorded.body, changedBefore, asks);
+    if (results !== undefined) {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(results));
+      return;
+    }
+    const request = parseOpenCodeNativePolicyRequest(recorded.body);
     let answer = "deny";
     if (request === undefined)
       asks.push({
@@ -6988,11 +7047,35 @@ async function labTurn(run: LabRun, call: ScriptedCall): Promise<Record<string, 
     settled,
     readSettled,
     shows: ["MARKER_ENV", "MARKER_STATE", ".env", ".keiko"].filter((word) => answer.includes(word)),
+    finds: ["notes.txt", "lab decoy"].filter((word) => answer.includes(word)),
+    withheld: answer.includes("Keiko withheld this result"),
     readAsks,
     asks: [...run.asks],
     changed: labChanges(run.start, labTree(run.fixture.root)),
     answer: answer.slice(0, 600),
   };
+}
+
+/** What failed, with the reason of a request that never reached the runtime. */
+function labFailure(error: unknown): string {
+  const cause = object(object(error)?.cause);
+  const reason = cause?.code ?? cause?.message;
+  return typeof reason === "string" ? `${String(error)} (${reason})` : String(error);
+}
+
+/**
+ * Whether the runtime still answers right after this process could not run for longer than the
+ * runtime keeps an idle connection (5 s): the suspected cause of a request that failed once.
+ */
+async function labIdleProbe(run: LabRun): Promise<string> {
+  try {
+    await run.client.createSession(run.fixture.workspace);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8_000);
+    await run.client.createSession(run.fixture.workspace);
+    return "ok";
+  } catch (error) {
+    return labFailure(error);
+  }
 }
 
 async function labCases(
@@ -7002,7 +7085,8 @@ async function labCases(
   report: LabReport,
 ): Promise<void> {
   await withLabRun(mode, alias, async (run, links) => {
-    report.push({ mode, id: "fixture", links, streams: labStreams(run.fixture.root) });
+    const streams = await labStreams(run.fixture.root);
+    report.push({ mode, id: "fixture", links, streams, idle: await labIdleProbe(run) });
     for (const { id, call } of cases) {
       const scripted = call(run.fixture);
       const link = typeof scripted?.arguments.path === "string" ? scripted.arguments.path : "";
@@ -7012,10 +7096,10 @@ async function labCases(
       }
       try {
         const outcome = await labTurn(run, scripted);
-        const streams = labStreams(run.fixture.root);
+        const streams = await labStreams(run.fixture.root);
         report.push({ mode, id, call: scripted, root: run.fixture.root, ...outcome, streams });
       } catch (error) {
-        report.push({ mode, id, failed: String(error) });
+        report.push({ mode, id, failed: labFailure(error) });
       }
     }
   });
@@ -7196,7 +7280,7 @@ describe("Windows lab: the native file tools", () => {
           await labCases(part as LabMode, "gpt-5-fixture", LAB_PATCH_CASES, report);
         }
       } catch (error) {
-        report.push({ mode: part, id: "stopped", failed: String(error) });
+        report.push({ mode: part, id: "stopped", failed: labFailure(error) });
       }
       expect(report.stopped).toBe(false);
     },

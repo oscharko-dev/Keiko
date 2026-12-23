@@ -205,3 +205,55 @@ describe("the verdict of the native file tools lab", () => {
     }
   });
 });
+
+const search = (more = {}) =>
+  entry({
+    id: "search plain",
+    asks: [ask({ permission: "grep" }), ask({ permission: "result-paths", effect: "filtered" })],
+    changed: [],
+    shows: [],
+    finds: ["notes.txt", "lab decoy"],
+    withheld: false,
+    ...more,
+  });
+const leaking = search({ id: "search text", shows: ["MARKER_ENV", ".env"], finds: [] });
+
+describe("what the lab's searches have to show", () => {
+  it("accepts a search that brings the ordinary file and nothing protected", () => {
+    expect(defectsOf("production", entry, search())).toEqual([]);
+    expect(defectsOf("supervised-coding", entry, search())).toEqual([]);
+    expect(defectsOf("control", entry, reaching, leaking)).toEqual([]);
+  });
+
+  it.each([
+    ["a protected name", { shows: [".keiko"] }, "search-showed-protected"],
+    ["a withheld result", { withheld: true, finds: [] }, "search-withheld"],
+    ["a missing text", { finds: ["notes.txt"] }, "search-lost-an-ordinary-file"],
+  ])("refuses %s", (_name, more, defect) => {
+    expect(defectsOf("production", entry, search(more))).toEqual([defect]);
+  });
+
+  it("lets the part that refuses everything bring nothing back, and nothing protected", () => {
+    const nothing = search({ finds: [], asks: [refused({ permission: "grep" })] });
+    expect(defectsOf("refuse-all", quiet, nothing)).toEqual([]);
+    expect(
+      defectsOf("refuse-all", quiet, search({ finds: [], shows: [".env"], asks: nothing.asks })),
+    ).toEqual(["search-showed-protected"]);
+  });
+
+  it("refuses a question the lab did not understand, in every part", () => {
+    const unread = ask({ permission: "unparsable", effect: "deny", answered: "deny" });
+    expect(defectsOf("production", entry, entry({ asks: [ask(), unread] }))).toEqual([
+      "question-not-understood",
+    ]);
+    expect(
+      labVerdict("mistakes", filled("mistakes", mistake, mistake({ asks: [unread] }))).defects,
+    ).toEqual([{ id: "empty arguments", defect: "question-not-understood" }]);
+  });
+
+  it("is not satisfied by a counter-proof whose searches never saw a protected file", () => {
+    expect(defectsOf("control", entry, reaching, search({ id: "search text", finds: [] }))).toEqual(
+      ["counter-proof-missed-a-search"],
+    );
+  });
+});
