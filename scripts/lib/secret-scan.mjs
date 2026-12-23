@@ -4,9 +4,10 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { parse } from "yaml";
 
@@ -29,6 +30,10 @@ export const ARCHIVES = Object.freeze({
   "linux-arm64": {
     name: "linux_arm64.tar.gz",
     sha256: "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080",
+  },
+  "win32-arm64": {
+    name: "windows_arm64.zip",
+    sha256: "b95f5e4f5c425cedca7ee203d9afd29597e692c4924a12ed42f970537c72cc0f",
   },
   "win32-x64": {
     name: "windows_x64.zip",
@@ -86,6 +91,7 @@ function archiveOf(scanner, { cache, cwd, run }) {
   const url = `${RELEASES}/v${scanner.version}/gitleaks_${scanner.version}_${scanner.name}`;
   const curl = resolveHostExecutable("curl", { workspaceRoot: cwd });
   const secure = ["--proto", "=https", "--proto-redir", "=https", "--retry", "3"];
+  secure.push("--retry-all-errors");
   const args = ["--fail", "--silent", "--show-error", "--location", ...secure, url, "-o", part];
   try {
     must(run(curl, args, { encoding: "utf8" }), "Downloading Gitleaks");
@@ -107,22 +113,55 @@ function tarProgram(cwd) {
   return join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
 }
 
-/** Both scans of the job; returns the exit code and what they printed. */
-function scan(gitleaks, { base, cwd, run }) {
+/**
+ * The environment of the job's runner: no Git or Gitleaks setting of this user or shell. Git would
+ * otherwise colour or filter what the scanner reads, and the scanner then reports nothing and exits 0.
+ */
+function jobEnvironment(folder) {
+  const settings = join(folder, "gitconfig");
+  writeFileSync(settings, "");
+  const inherited = Object.entries(process.env).filter(
+    ([name]) => !/^(?:GIT|GITLEAKS)_/iu.test(name),
+  );
+  return {
+    ...Object.fromEntries(inherited),
+    ...PROBE_IDENTITY,
+    GIT_CONFIG_GLOBAL: settings,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ATTR_NOSYSTEM: "1",
+    XDG_CONFIG_HOME: folder,
+  };
+}
+
+/** A fresh checkout of HEAD, as the job has one: no local setting, attribute or untracked file. */
+function freshCheckout({ cwd, folder, env, run }) {
   const git = resolveHostExecutable("git", { workspaceRoot: cwd });
-  const env = { ...process.env, ...PROBE_IDENTITY };
-  // The job reads the checkout's configuration; a variable of this shell must not replace it.
-  delete env.GITLEAKS_CONFIG;
-  delete env.GITLEAKS_CONFIG_TOML;
-  const options = { cwd, env, encoding: "utf8", maxBuffer: 2 ** 26 };
-  const inGit = (...args) => must(run(git, args, options), `git ${args[0]}`);
-  const tree = inGit("rev-parse", "HEAD^{tree}");
-  const squash = inGit("commit-tree", tree, "-p", base, "-m", "squash-equivalent scan probe");
+  const options = { env, encoding: "utf8", maxBuffer: 2 ** 26 };
+  const at = (directory, ...args) =>
+    must(run(git, args, { ...options, cwd: directory }), `git ${args[0]}`);
+  const checkout = join(folder, "checkout");
+  const head = at(cwd, "rev-parse", "HEAD");
+  at(cwd, "clone", "--quiet", "--shared", "--no-checkout", ".", checkout);
+  at(checkout, "checkout", "--quiet", "--detach", head);
+  return { checkout, options, inCheckout: (...args) => at(checkout, ...args) };
+}
+
+/** Both scans of the job; returns the exit code and what they printed. */
+function scan(gitleaks, { base, cwd, folder, run }) {
+  const env = jobEnvironment(folder);
+  const { checkout, options, inCheckout } = freshCheckout({ cwd, folder, env, run });
+  const tree = inCheckout("rev-parse", "HEAD^{tree}");
+  const squash = inCheckout("commit-tree", tree, "-p", base, "-m", "squash-equivalent scan probe");
   const results = ["HEAD", squash].map((head) =>
-    run(gitleaks, ["git", ...FLAGS, `--log-opts=${base}..${head}`, "."], options),
+    run(gitleaks, ["git", ...FLAGS, `--log-opts=${base}..${head}`, "."], {
+      ...options,
+      cwd: checkout,
+    }),
   );
   const output = results.map(({ stdout, stderr }) => `${stdout ?? ""}${stderr ?? ""}`).join("");
-  return { code: results.every(({ status }) => status === 0) ? 0 : 1, output };
+  // Gitleaks exits 0 after it failed to read the commits; only its error lines say so.
+  const failed = /\bERR\b/u.test(stripVTControlCharacters(output));
+  return { code: !failed && results.every(({ status }) => status === 0) ? 0 : 1, output };
 }
 
 /**
@@ -141,7 +180,8 @@ export function secretScan({ base, cwd, workflow, platform, cache, run = spawnSy
     const program = process.platform === "win32" ? "gitleaks.exe" : "gitleaks";
     const unpack = ["-xf", archive, "-C", folder, program];
     must(run(tarProgram(cwd), unpack, { encoding: "utf8" }), "Unpacking Gitleaks");
-    return { ...scan(join(folder, program), { base, cwd, run }), ms: Date.now() - started };
+    const found = scan(join(folder, program), { base, cwd, folder, run });
+    return { ...found, ms: Date.now() - started };
   } catch (error) {
     return { code: 1, output: error.message, ms: Date.now() - started };
   } finally {

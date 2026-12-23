@@ -64,6 +64,7 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
   let archive;
   let cache;
   let log;
+  let seen;
   let base;
   let downloads;
 
@@ -109,12 +110,21 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
     repository = join(root, "repository");
     cache = join(root, "cache");
     log = join(root, "calls.log");
+    seen = join(root, "seen.log");
     downloads = [];
     const binary = join(root, "gitleaks");
+    // It records its arguments, and what it sees of this machine's settings.
     writeFileSync(
       binary,
-      '#!/bin/sh\necho "$* config=${GITLEAKS_CONFIG:-none}" >> "$FAKE_LOG"\n' +
-        'echo "leaks: ${FAKE_EXIT:-0}"\nexit "${FAKE_EXIT:-0}"\n',
+      [
+        "#!/bin/sh",
+        'echo "$*" >> "$FAKE_LOG"',
+        '{ env | grep -E "^(GIT|GITLEAKS)_" | sort; echo "PWD=$PWD"; ls -A;',
+        '  git config --get color.ui || echo "color unset"; } >> "$FAKE_SEEN"',
+        'echo "${FAKE_OUTPUT:-leaks: ${FAKE_EXIT:-0}}"',
+        'exit "${FAKE_EXIT:-0}"',
+        "",
+      ].join("\n"),
     );
     chmodSync(binary, 0o755);
     archive = join(root, "scanner.tar.gz");
@@ -132,7 +142,7 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
     git("add", ".");
     git("commit", "--quiet", "-m", "change");
     vi.stubEnv("FAKE_LOG", log);
-    vi.stubEnv("GITLEAKS_CONFIG", "/elsewhere.toml");
+    vi.stubEnv("FAKE_SEEN", seen);
   });
 
   afterEach(() => {
@@ -148,10 +158,31 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
     ]);
     const [history, squashed] = calls();
     const flags = "git --redact=100 --no-banner --timeout=120";
-    expect(history).toBe(`${flags} --log-opts=${base}..HEAD . config=none`);
-    const squash = squashed.match(/\.\.([0-9a-f]{40}) /u)[1];
-    expect(git("rev-parse", `${squash}^`)).toBe(base);
-    expect(git("rev-parse", `${squash}^{tree}`)).toBe(git("rev-parse", "HEAD^{tree}"));
+    expect(history).toBe(`${flags} --log-opts=${base}..HEAD .`);
+    // The probe commit lives in the scan's own checkout, which is gone by now.
+    expect(squashed).toMatch(
+      new RegExp(`^${flags} --log-opts=${base}\\.\\.[0-9a-f]{40} \\.$`, "u"),
+    );
+  });
+
+  it("scans a fresh checkout with none of this user's Git or Gitleaks settings", () => {
+    git("config", "color.ui", "always");
+    writeFileSync(join(repository, ".gitleaksignore"), "everything\n");
+    vi.stubEnv("GITLEAKS_CONFIG", "/elsewhere.toml");
+    vi.stubEnv("GITLEAKS_CONFIG_TOML", "[allowlist]");
+    vi.stubEnv("GIT_EXTERNAL_DIFF", "false");
+    expect(scan().code).toBe(0);
+    const view = readFileSync(seen, "utf8");
+    expect(view).not.toMatch(/GITLEAKS_|GIT_EXTERNAL_DIFF|\.gitleaksignore/u);
+    expect(view).toContain("color unset");
+    expect(view).toContain("GIT_CONFIG_NOSYSTEM=1");
+    expect(view).toContain("GIT_ATTR_NOSYSTEM=1");
+    expect(view).toMatch(/^PWD=.*keiko-gitleaks-.*\/checkout$/mu);
+  });
+
+  it("is red when the scanner reports an error and still exits 0", () => {
+    vi.stubEnv("FAKE_OUTPUT", "\u001B[31mERR\u001B[0m stderr is not empty\nno leaks found");
+    expect(scan().code).toBe(1);
   });
 
   it("is red when either scan finds something, and says what the scanner printed", () => {

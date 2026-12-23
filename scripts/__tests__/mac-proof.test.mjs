@@ -519,9 +519,24 @@ posix("the verifier as the workflow runs it", () => {
     const output = join(root, "output");
     execFileSync(process.execPath, [join(root, "link.mjs"), "--base", pr.base], {
       cwd: work,
-      env: { ...process.env, GITHUB_OUTPUT: output },
+      // Named, or the event of the run that tests this file would decide.
+      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: "pull_request" },
     });
     expect(readFileSync(output, "utf8")).toBe(`covered=["${CHECK}"]\n`);
+  });
+
+  it("takes one pushed commit for a merge only when the run says it is a push", () => {
+    const pr = pullRequest();
+    publishText(pr, JSON.stringify(statementFor(pr, { at: new Date().toISOString() })));
+    git(work, "checkout", "-q", "--detach", pr.base);
+    git(work, "merge", "-q", "--squash", pr.head);
+    git(work, "commit", "-qm", "squash");
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const output = join(root, "output");
+    for (const event of ["push", "pull_request"]) {
+      main(["--base", pr.base], work, { GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: event });
+    }
+    expect(readFileSync(output, "utf8")).toBe(`covered=["${CHECK}"]\ncovered=[]\n`);
   });
 
   it.each([[[]], [["--base", "abc1234"]]])("covers nothing with the arguments %j", (args) => {
@@ -1028,7 +1043,8 @@ describe("this repository", () => {
   it("takes verifier and register from dev, for its own pull requests and for dev itself", () => {
     const job = parse(workflow).jobs["mac-proof"];
     expect(job.if).toBe(
-      "${{ vars.KEIKO_MAC_PROOF == 'on' && ((github.event_name == 'push' && " +
+      "${{ needs.verified-tree.outputs.tree-verified != 'true' && " +
+        "vars.KEIKO_MAC_PROOF == 'on' && ((github.event_name == 'push' && " +
         "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
         "github.event.pull_request.state == 'open' && " +
         "github.event.pull_request.head.repo.full_name == github.repository && " +
