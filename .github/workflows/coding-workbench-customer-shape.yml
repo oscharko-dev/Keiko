@@ -1057,6 +1057,8 @@ jobs:
           - worktree-history-local-unasked
           - worktree-linked-gone
           - worktree-linked-cleaned
+          - worktree-linked-new-window
+          - local-goes-on
           - folder-list-blocked
           - folder-list-slow
           - folder-list-blocked-unlocked

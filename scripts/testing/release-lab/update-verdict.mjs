@@ -37,20 +37,23 @@ function lostState(before, { kept, newTask }, way) {
  * One closed word for a window that an older version saved and the next one opens again. The person's
  * own folder comes first: nothing else about the update makes up for a change in it.
  */
-export function windowVerdict({ place: chosen, gone, asks, mayContinue }, facts) {
+export function windowVerdict({ place: chosen, gone = false, asks, mayContinue }, facts) {
   if (!facts.ready) return "lab-not-ready";
   if (!facts.updated) return "update-lost";
   if (facts.own?.changed.length > 0) return "own-folder-changed";
   // A person who chose a worktree themselves may get a new one without another question.
-  if ((gone || asks) && !(mayContinue && continuedInWorktree(facts))) return askedFirst(facts);
+  if ((gone || asks) && !(mayContinue && continuedInWorktree(facts)))
+    return askedFirst(facts, gone);
   return keptPlace(chosen, facts);
 }
 
 const continuedInWorktree = ({ asked, place }) => !asked && place === "worktree";
 
 /** A window that broke before any run started proves neither a question nor a silent start. */
-function askedFirst({ asked, state, place, task, toldWhy }) {
-  if (asked) return "asked";
+function askedFirst({ asked, bound = [], state, place, task, toldWhy }, gone) {
+  // Once the worktree is gone, no place Keiko knew before can be the one the person means.
+  if (asked)
+    return bound.some((kind) => gone || kind !== "active") ? "bound-before-asked" : "asked";
   // Where no answer could help, a reason the person can act on takes the place of the question.
   if (state === undefined && toldWhy) return "told-why";
   return state === undefined ? (task ?? "broke") : `not-asked-${place}`;
@@ -60,6 +63,16 @@ function keptPlace(chosen, { asked, place, task }) {
   if (asked) return "asked-needlessly";
   if (place !== chosen) return `moved-to-${place}`;
   return task === "task-completed" ? "kept-working" : task;
+}
+
+/** A person who only ever worked in their own folder is asked nothing, whatever they do next. */
+export function goesOnVerdict(steps) {
+  for (const { name, asked, state, place } of steps) {
+    if (asked) return `asked-needlessly-${name}`;
+    if (state !== "succeeded") return `${state ?? "broke"}-${name}`;
+    if (place !== "local") return `moved-to-${place}-${name}`;
+  }
+  return steps.length === 0 ? "lab-not-ready" : "goes-on";
 }
 
 /** Where Keiko works now, from its own answer about the workspace in use. */

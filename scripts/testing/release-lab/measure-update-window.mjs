@@ -23,7 +23,10 @@
 // after the window last worked in a worktree: that is no choice of a place, so Keiko has to ask.
 // `worktree-history-local-unasked` is that with a release that does not ask yet.
 // `worktree-linked-gone` registers the project through a link to its folder and deletes the worktree;
-// in `worktree-linked-cleaned` Keiko itself also removed the entry of that worktree.
+// in `worktree-linked-cleaned` Keiko itself also removed the entry of that worktree, and in
+// `worktree-linked-new-window` it is still there and the person opens the project in a new browser.
+// `local-goes-on` never leaves the person's own folder: a new task, a restart of Keiko and a new
+// browser must not ask anything.
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -47,6 +50,7 @@ import {
   PlaceQuestion,
   runInWindow,
   startInWorktree,
+  startNewTask,
 } from "./customer-window.mjs";
 import {
   activateCustomerModel,
@@ -60,6 +64,7 @@ import { ownWork } from "./own-folder.mjs";
 import { attempt, installedServer, installRelease, npm } from "./update-install.mjs";
 import {
   folderVerdict,
+  goesOnVerdict,
   ownFolderVerdict,
   placeOf,
   savedWindow,
@@ -74,6 +79,11 @@ const FOREIGN_FOLDER = /belongs to another account/u;
 const WAYS = {
   worktree: { place: "worktree", expected: ["kept-working"] },
   local: { place: "local", expected: ["kept-working"] },
+  "local-goes-on": { place: "local", goesOn: true, expected: ["goes-on"] },
+  "worktree-linked-new-window": {
+    ...{ place: "worktree", linked: true, asks: true, newWindow: true },
+    expected: ["asked"],
+  },
   "worktree-history-local": {
     ...{ place: "worktree", localBefore: true, asks: true },
     expected: ["asked"],
@@ -203,7 +213,7 @@ async function useWindow(server, way) {
 }
 
 /** The person opens the window they left and gives it a task that changes a file. */
-async function workOn(server, { kept }, { localBefore }) {
+async function workOn(server, { kept }, { localBefore, newWindow }) {
   // Only once the run asks its model it is certain in which folder it works.
   let root;
   let plan;
@@ -213,23 +223,46 @@ async function workOn(server, { kept }, { localBefore }) {
     return plan.next(...request);
   };
   try {
-    const { snapshot, text } = await runInWindow(server, {
+    const { snapshot, text, ...left } = await runInWindow(server, {
       name: "after-the-update",
       repository: server.repository,
       prepare: () => server.twin.planToolSequence({ next }),
       task: { text: CODING_TASK, model: CUSTOMER_SHAPE_MODEL, mode: FULL_ACCESS },
       budgetMs: TASK_MS,
-      kept,
+      kept: newWindow ? undefined : kept,
       first: localBefore ? (window) => openFromHistory(window, { oldest: true }) : undefined,
     });
     process.stdout.write(`window: ${withoutPaths(text).replaceAll("\n", " | ").slice(-1_500)}\n`);
     const task = plan ? codingTaskVerdict(plan.results, root) : "model-not-asked";
-    return { asked: false, state: snapshot.state, task };
+    return { asked: false, state: snapshot.state, task, left: left.kept };
   } catch (error) {
-    if (error instanceof PlaceQuestion) return { asked: true };
+    if (error instanceof PlaceQuestion) return { asked: true, bound: error.bound };
     const reason = withoutPaths(error.message).slice(0, 300);
     return { asked: false, task: "broke", reason, toldWhy: FOREIGN_FOLDER.test(error.told) };
   }
+}
+
+/** The person's next tasks in their own folder: the same window, after a restart, a new browser. */
+async function goOn(server, left) {
+  const steps = [];
+  const step = async (name, how) => {
+    const { repository } = server;
+    const run = { name, repository, task: SIMPLE_RUN, budgetMs: TASK_MS, prepare: () => undefined };
+    try {
+      const { snapshot } = await runInWindow(server, { ...run, ...how });
+      const place = await placeInUse(await server.pair());
+      steps.push({ name, asked: false, state: snapshot.state, place });
+    } catch (error) {
+      const reason = withoutPaths(error.message).slice(0, 300);
+      steps.push({ name, asked: error instanceof PlaceQuestion, reason });
+    }
+  };
+  await step("new-task", { kept: left, first: startNewTask });
+  server.stop();
+  server.start();
+  await step("after-a-restart", { kept: left });
+  await step("new-browser", {});
+  return steps;
 }
 
 async function placeInUse(session) {
@@ -326,7 +359,7 @@ async function measure({ from, to, way }) {
     const entries = await loseWorktree(server, way, before.root);
     const update = await installRelease(modules, to);
     server.start();
-    const after = await workOn(server, before, way);
+    const { left, ...after } = await workOn(server, before, way);
     const saved = savedWindow(before.kept);
     const worktreeBefore = before.root !== server.repository;
     const followsLink = JSON.stringify(before.kept).includes(LINK);
@@ -342,14 +375,24 @@ async function measure({ from, to, way }) {
       place: await placeInUse(await server.pair()),
     };
     const verdict = windowVerdict(way, facts);
-    if (!way.askServer || verdict !== "kept-working") return { ...facts, verdict };
-    const asked = await askForOwnFolder(server);
-    return { ...facts, asked, verdict: ownFolderVerdict(asked) };
+    if (verdict !== "kept-working") return { ...facts, verdict };
+    return { ...facts, verdict, ...(await continueWith(server, way, left)) };
   } finally {
     process.stderr.write(`final stop: ${attempt(server.stop)}\n`);
     reportTimeline(server.stateDir);
     await twin.close();
   }
+}
+
+/** What some ways ask of Keiko once the window kept working. */
+async function continueWith(server, { askServer, goesOn }, left) {
+  if (askServer) {
+    const serverAnswers = await askForOwnFolder(server);
+    return { serverAnswers, verdict: ownFolderVerdict(serverAnswers) };
+  }
+  if (!goesOn) return {};
+  const steps = await goOn(server, left);
+  return { steps, verdict: goesOnVerdict(steps) };
 }
 
 const VERSION = /^\d+\.\d+\.\d+$/u;

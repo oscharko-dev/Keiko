@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { URL } from "node:url";
 import {
   mintPairing,
   OWN_CONNECTION_CSRF_HEADERS,
@@ -62,6 +63,7 @@ export async function runInWindow(
   try {
     const { context, page } = await personIn(browser, product, { viewport, storageState: kept });
     const { shots, picture } = camera(page, name);
+    const bound = placesBound(page);
     await signIn(page, workbench, product, kept ? undefined : repository);
     await prepare(pageSession(page));
     const window = await openPlace(page, workbench, disturb);
@@ -74,7 +76,7 @@ export async function runInWindow(
     const placed = { ...task, inSelectedPlace: true, look };
     const runId = await workbench
       .startRun(page, window, placed)
-      .catch((error) => explainRefusedStart(window, error, picture));
+      .catch((error) => explainRefusedStart(window, error, picture, bound));
     settle = () => stopped(pageSession(page), runId);
     const deadline = Date.now() + budgetMs;
     const watch = { approve: "all", deadline, shots, look };
@@ -96,11 +98,11 @@ export async function runInWindow(
 }
 
 /** What the window told the person instead of starting, or that it asks them for the place of work. */
-async function explainRefusedStart(window, error, picture) {
+async function explainRefusedStart(window, error, picture, bound) {
   await picture("start-refused.png");
   const told = await window.innerText().catch(() => "");
   process.stdout.write(`window: ${withoutPaths(told).replaceAll("\n", " | ").slice(-1_500)}\n`);
-  if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion();
+  if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion(bound);
   throw Object.assign(error, { told });
 }
 
@@ -172,10 +174,15 @@ export async function openFromHistory(window, { oldest = false } = {}) {
   await sleep(PLACE_SAVED_MS);
 }
 
-/** The person leaves the task in the window and asks for a worktree for the next one. */
-export async function startInWorktree(window, workbench) {
+/** The person leaves the task in the window for a new one and changes nothing about its place. */
+export async function startNewTask(window) {
   await window.getByRole("button", { name: "New task", exact: true }).click({ timeout: PLACE_MS });
   await sleep(CHOSEN_MS);
+}
+
+/** The person leaves the task in the window and asks for a worktree for the next one. */
+export async function startInWorktree(window, workbench) {
+  await startNewTask(window);
   await workbench.chooseOption(window.page(), "Work in", WORKTREE_SHOWN);
   await sleep(CHOSEN_MS);
 }
@@ -198,6 +205,29 @@ async function signIn(page, workbench, product, repository, { ownRepository } = 
 export class PlaceQuestion extends Error {
   name = "PlaceQuestion";
   message = "the window asks where to work";
+
+  constructor(bound) {
+    super();
+    this.bound = bound;
+  }
+}
+
+const PLACES = "/api/task-workspaces/";
+const PLACE_KINDS = ["local", "folder", "active"];
+
+/**
+ * Where the window itself made Keiko work, by the requests the server accepted: `local` and `folder`
+ * are the person's own folder, `active` a place Keiko knew already. Requests of the lab do not count.
+ */
+export function placesBound(page) {
+  const bound = [];
+  page.on("response", (response) => {
+    const { pathname } = new URL(response.url());
+    const kind = PLACE_KINDS.find((name) => pathname === `${PLACES}${name}`);
+    if (kind !== undefined && response.request().method() === "POST" && response.ok())
+      bound.push(kind);
+  });
+  return bound;
 }
 
 const HISTORY = "Coding History";

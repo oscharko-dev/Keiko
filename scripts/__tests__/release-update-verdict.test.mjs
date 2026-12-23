@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   folderVerdict,
+  goesOnVerdict,
   ownFolderVerdict,
   placeOf,
   savedWindow,
@@ -108,6 +109,17 @@ describe("saved window after an update", () => {
     expect(of(gone, { place: "local", task: "broke" })).toBe("broke");
   });
 
+  it("takes no question that came after the window had opened a place by itself", () => {
+    const asked = { asked: true, place: "none" };
+    expect(of(gone, { ...asked, bound: [] })).toBe("asked");
+    for (const kind of ["local", "folder", "active"])
+      expect(of(gone, { ...asked, bound: [kind] })).toBe("bound-before-asked");
+    const earlier = { place: "worktree", asks: true };
+    // The worktree the window worked in last is still there, so it may open that one first.
+    expect(of(earlier, { ...asked, bound: ["active"] })).toBe("asked");
+    expect(of(earlier, { ...asked, bound: ["active", "local"] })).toBe("bound-before-asked");
+  });
+
   it("lets a chosen worktree come back as a new one, but never as the person's folder", () => {
     const chosen = { ...gone, mayContinue: true };
     expect(of(chosen)).toBe("kept-working");
@@ -154,6 +166,26 @@ describe("saved window after an update", () => {
     const cfg = { repositoryPath: "/a", repositoryPinned: true };
     expect(savedWindow(storage(windowOf(cfg)))).toEqual({ pinned: true, place: "not-saved" });
     expect(savedWindow(storage("[]"))).toBeUndefined();
+  });
+});
+
+describe("a person who only works in their own folder", () => {
+  const step = (name, changed) => ({
+    ...{ name, asked: false, state: "succeeded", place: "local" },
+    ...changed,
+  });
+
+  it("goes on without any question", () => {
+    expect(goesOnVerdict([step("new-task"), step("new-browser")])).toBe("goes-on");
+    expect(goesOnVerdict([])).toBe("lab-not-ready");
+    expect(goesOnVerdict([step("new-task"), step("new-browser", { asked: true })])).toBe(
+      "asked-needlessly-new-browser",
+    );
+    expect(goesOnVerdict([step("new-task", { place: "worktree" })])).toBe(
+      "moved-to-worktree-new-task",
+    );
+    expect(goesOnVerdict([step("new-task", { state: "failed" })])).toBe("failed-new-task");
+    expect(goesOnVerdict([{ name: "new-task", asked: false, reason: "x" }])).toBe("broke-new-task");
   });
 });
 
