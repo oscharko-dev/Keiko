@@ -420,6 +420,9 @@ describe("native policy effects per autonomy mode", () => {
     expect(workspaceRelative("src/../../a.ts", WORKSPACE)).toBeUndefined();
     expect(workspaceRelative("/etc/passwd", WORKSPACE)).toBeUndefined();
     expect(workspaceRelative("a\0b", WORKSPACE)).toBeUndefined();
+    // A space at the edge belongs to the name, as it does for the tool that uses the name.
+    expect(workspaceRelative("notes.md ", WORKSPACE)).toBe("notes.md ");
+    expect(workspaceRelative(" /etc/passwd", WORKSPACE)).toBe(" /etc/passwd");
   });
 });
 
@@ -486,6 +489,28 @@ describe("native policy asks", () => {
       });
     },
   );
+});
+
+describe("a file name with a space at its edge", () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-edge-space-"));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform === "win32")("is judged as the file it names", (context) => {
+    writeFileSync(join(root, "notes.md"), "one\n");
+    plantSymlinkOrSkip(context, tmpdir(), join(root, "notes.md "), "dir");
+    const read = (resource: string): OpenCodeNativePolicyDecision =>
+      decideOpenCodeNativePolicy({
+        mode: "autonomous-delivery",
+        workspaceRoot: root,
+        request: request("read", [resource]),
+        nowMs: NOW,
+      });
+    expect(read("notes.md").effect).toBe("allow");
+    for (const name of ["notes.md ", join(root, "notes.md ")])
+      expect(read(name)).toMatchObject({ effect: "deny", reason: "workspace-escape" });
+  });
 });
 
 describe("an edit ask that names no change", () => {

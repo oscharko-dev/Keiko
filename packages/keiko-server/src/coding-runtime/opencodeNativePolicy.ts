@@ -1782,7 +1782,7 @@ function onlyInPlanRoot(resources: readonly string[], roots: AdmittedRoots): boo
   return (
     planRoot !== undefined &&
     resources.length > 0 &&
-    resources.every((resource) => physicallyInPlanRoot(resource.trim(), planRoot))
+    resources.every((resource) => physicallyInPlanRoot(resource, planRoot))
   );
 }
 
@@ -1822,7 +1822,7 @@ function lstatIfPresent(path: string): Stats | undefined {
 function admittedRelative(resource: string, roots: AdmittedRoots): string | undefined {
   const inWorkspace = workspaceRelative(resource, roots.workspaceRoot);
   if (inWorkspace !== undefined || roots.planRoot === undefined) return inWorkspace;
-  return isAbsolute(resource.trim()) ? workspaceRelative(resource, roots.planRoot) : undefined;
+  return isAbsolute(resource) ? workspaceRelative(resource, roots.planRoot) : undefined;
 }
 
 /**
@@ -1849,7 +1849,7 @@ function externalDirectory(resources: readonly string[], roots: AdmittedRoots): 
 }
 
 function externalDirectoryPaths(resources: readonly string[]): readonly string[] {
-  return resources.map((resource) => resource.trim().replace(/[\\/]\*$/u, ""));
+  return resources.map((resource) => resource.replace(/[\\/]\*$/u, ""));
 }
 
 /** What a person approves on an `external_directory` card: one concrete target in its directories. */
@@ -1869,7 +1869,7 @@ export function openCodeExternalDirectoryAsk(
   request: OpenCodeNativePolicyRequest,
 ): OpenCodeExternalTargetApproval | undefined {
   if (request.permission !== "external_directory") return undefined;
-  const target = request.externalTarget?.trim();
+  const target = request.externalTarget;
   const directories = externalDirectoryPaths(request.resources);
   if (target === undefined || !isAbsolute(target) || directories.length === 0) return undefined;
   return directories.every((directory) => isAbsolute(directory))
@@ -1892,7 +1892,7 @@ export function openCodeExternalReadCovered(
   return (
     path !== undefined &&
     rest.length === 0 &&
-    openCodeSameExternalPath(path.trim(), approval.target) &&
+    openCodeSameExternalPath(path, approval.target) &&
     openCodeExternalTargetContained(approval)
   );
 }
@@ -1999,9 +1999,7 @@ function readWithinRoots(
   const root = candidates.find(
     (candidate) =>
       paths.length > 0 &&
-      paths.every(
-        (path) => isAbsolute(path.trim()) && workspaceRelative(path, candidate) !== undefined,
-      ),
+      paths.every((path) => isAbsolute(path) && workspaceRelative(path, candidate) !== undefined),
   );
   if (root === undefined) return undefined;
   for (const path of paths) {

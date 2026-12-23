@@ -9,11 +9,13 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
  * fails closed with the body-free `path-unresolvable` refusal instead of guessing.
  */
 
-/** Workspace-relative POSIX path, or undefined when the resource points outside the workspace. */
+/**
+ * Workspace-relative POSIX path, or undefined when the resource points outside the workspace. The
+ * name is judged as given: a space at its edge belongs to it, as it does for the tool that uses it.
+ */
 export function workspaceRelative(resource: string, workspaceRoot: string): string | undefined {
-  const candidate = resource.trim();
-  if (candidate.includes("\0")) return undefined;
-  const rel = isAbsolute(candidate) ? relative(workspaceRoot, candidate) : candidate;
+  if (resource.includes("\0")) return undefined;
+  const rel = isAbsolute(resource) ? relative(workspaceRoot, resource) : resource;
   const posix = rel.split(sep).join("/");
   if (posix === "" || posix === ".") return "";
   if (isAbsolute(posix) || posix === ".." || posix.startsWith("../") || posix.startsWith("/"))
