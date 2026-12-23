@@ -34,8 +34,13 @@ debugging; by default they are deleted after the job.
    all-documents job cancelled in the middle and resumed, then the negative control.
 
 Every job runs in its own Node process with a fresh store under the run folder, never the person's
-own Keiko folder, and with `KEIKO_OS_KEYCHAIN=off`. Network access is refused inside the job
-process before any product code loads, and the run itself never fetches anything.
+own Keiko folder, and with `KEIKO_OS_KEYCHAIN=off`. The global `fetch`, the product's network path,
+is replaced in the job process before any product code loads, so a call to it fails loudly; nothing
+in a job needs the network, and the run itself never fetches anything. A job inherits only an
+allowlist of variables (`INHERITED_ENVIRONMENT` in `job-runner.mjs`: what Node and the OS need to
+start a process and find a temporary folder, plus `KEIKO_USEARCH_BINARY_PATH` for the digest-checked
+vector runtime); every other variable, the product's tokenizer switches (`KEIKO_QWEN3_*`) included,
+stays out, so two machines index alike.
 
 ## Same setup as the product, and the differences
 
@@ -51,7 +56,13 @@ uses only public exports. The differences, stated again in every result's `setup
 - **The embedding function is local**: the package's deterministic `scriptedAdapter` from
   `@oscharko-dev/keiko-local-knowledge/testing`. No model and no network is needed.
 - The operator variables the server reads (`KEIKO_LK_LARGE_DOC_THRESHOLD_BYTES`, discovery limits,
-  contextual retrieval) are not applied; the defaults are.
+  contextual retrieval) never reach the job; the defaults apply.
+- **No audit sink** (the server passes `createSqliteAuditSink`), and the **log sink** only feeds the
+  job's heartbeat. Neither changes what is indexed.
+- **No embedding preflight cache scope and no id source**: each job is a fresh store with one
+  capsule, so there is nothing to share or to number apart.
+- **Resume** is `resume: true` on a store reopened in the same process, without the server's
+  choice of which interrupted job to resume and without superseding it.
 
 ## The corpus list
 
@@ -87,7 +98,8 @@ the entry says `undecided`; it is reported and never counted as green.
 | `failed` + cause      | The document fails, with this closed cause code from the product's event stream, for example `DISCOVERY_FAILED:PARSER_FAILED` for a PDF that needs a user password. |
 | `undecided`           | The right outcome is open; reported, not counted as green.                                                                                                          |
 
-Observed outcomes may also be `empty` (processed without any chunk), `missing` (no outcome for the
+Observed outcomes may also be `empty` (processed without any chunk), `not-embedded` (chunks but no
+vector and no failure), `missing` (no outcome for the
 document at all), `hang`, `crash`, `memory-limit`, `not-available` and `checksum-mismatch`; each of
 these is a finding unless it is what the entry expects. A document's cause is the
 `IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
@@ -99,11 +111,16 @@ the lab does not read them, and it does not judge warnings.
 1. **No job stays `running`**: `findResumableJob` returns nothing for the capsule when the job has
    ended, read in the job's own process before any store reopen could recover the row.
 2. **Every failure names its real cause without content**: the code belongs to the product's closed
-   sets (`DISCOVERY_FAILED:<DiscoveryErrorCode>`, `IndexingErrorCode`, `INDEXING_INTERNAL_ERROR`,
-   the embedding-stopped codes) and is never `INDEXING_INTERRUPTED` for an in-process failure. A
-   throw that escapes the product's iterator is a finding.
+   sets (`DISCOVERY_FAILED:<DiscoveryErrorCode>`, `IndexingErrorCode`, `RESOURCE_POLICY_EXCEEDED`,
+   `INDEXING_INTERNAL_ERROR`, the embedding-stopped codes; a test pins this list against the
+   product's sources) and is never `INDEXING_INTERRUPTED` for an in-process failure. A throw that
+   escapes the product's iterator is a finding, and so is a failure of any step after the job has
+   started (reading the job row, the pod summary, closing or reopening the store), named by step and
+   error name. A job failure that no event names for the document is a finding too.
 3. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
-   the documents have settled, then resumed with `resume: true` on a reopened store. The lab checks
+   the documents have settled, then resumed with `resume: true` on a reopened store. The product
+   names an unchanged or already-embedded document only by id, so the resumed run learns the names
+   from the cancelled one; an event no name fits is a finding. The lab checks
    that the cancel really landed in the middle (at least one document settled, not all of them);
    otherwise the run's result does not count (exit code 2). The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
@@ -123,8 +140,9 @@ progress, and a healthy large document may keep delivering for longer.
 Part of every run. A copy of the first PDF and the first Office file whose undamaged copy is
 expected to index is damaged on purpose at run time: the PDF is cut after its first 64 bytes, the
 Office file loses the signature of its ZIP end-of-central-directory record. Each must be reported
-as `failed` with `DISCOVERY_FAILED:MALFORMED_INPUT` at exactly that entry. Otherwise the run ends
-with exit code 2 and its result does not count.
+as `failed` with `DISCOVERY_FAILED:MALFORMED_INPUT` at exactly that entry: a failure event names
+the damaged document itself, and its job shows no other problem. Otherwise the run ends with exit
+code 2 and its result does not count.
 
 ## Exit codes
 
@@ -133,6 +151,12 @@ with exit code 2 and its result does not count.
 | 0    | Every decided document as expected, every invariant held. Undecided entries are listed apart.                                                                                           |
 | 1    | At least one finding (`compare`: the two runs differ; `download`: a document is not verified in the cache).                                                                             |
 | 2    | The lab itself failed: invalid list, product not built, empty cache, a job that could not set itself up, cancel not in the middle, negative control not red. The result does not count. |
+
+A job "could not set itself up" only when its process exits with code 3 **and** has written its own
+setup record (product modules, store, capsule or extraction capabilities failed before the first
+`runIndexingJob`). A bare exit code 3, which a native `abort()` also gives on Windows, is a
+`crash`. When a run fails this way, `result.json` still lists the single-document rows gathered
+before the failure, marked as not counted.
 
 `compare` compares two `result.json` files on every field except durations, peak memory, the run id
 and where exactly the cancel landed.
@@ -160,7 +184,11 @@ crash or grow without limit goes to private vulnerability reporting
 
 ## Windows
 
-Everything runs natively on Windows 11. Job processes start hidden (`windowsHide`). Keep the lab
+Everything runs natively on Windows 11. Job processes start hidden (`windowsHide`). Do not build
+or type-check the packages while a run is going: the jobs load the built packages, and a build that
+is cut off leaves them half-written, so the next job cannot set itself up (exit code 2). A job's
+folder is removed with retries, because a scanner or a closing database can hold a file for a
+moment; a folder that still cannot go is kept and named in the log. Keep the lab
 folder on a data drive with room for the cache (about 200 MB) plus one more copy of the corpus and
 its store: each job copies its documents into its own folder and removes that folder when it ends,
 unless `--keep-stores` keeps them all.
