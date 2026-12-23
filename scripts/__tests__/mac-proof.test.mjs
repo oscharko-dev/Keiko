@@ -983,6 +983,20 @@ describe("this repository", () => {
         (entry) => entry.platform_target === leg.platform_target,
       ).runner,
     );
+    // Nothing may let the comparison pass without having run what the job runs.
+    const job = comparison.jobs["secure-read"];
+    expect(job["continue-on-error"]).toBeUndefined();
+    expect(job.if).toBe(
+      "${{ github.event_name == 'workflow_dispatch' || vars.KEIKO_MAC_PROOF == 'on' }}",
+    );
+    for (const step of job.steps) {
+      expect(
+        Object.keys(step).filter((key) => !["name", "uses", "with", "run"].includes(key)),
+      ).toEqual([]);
+    }
+    const actions = (list) =>
+      list.filter((step) => step.uses !== undefined).map(({ uses }) => uses);
+    expect(actions(job.steps)).toEqual(actions(steps).slice(0, 2));
     expect(comparison.on.push.branches).toEqual(["dev"]);
     expect(comparison.on.schedule).toHaveLength(1);
   });
