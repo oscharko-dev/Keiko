@@ -1,0 +1,149 @@
+# Accessibility lab
+
+Issue [#4958](https://github.com/oscharko-dev/Keiko/issues/4958), task 7 of epic
+[#4953](https://github.com/oscharko-dev/Keiko/issues/4953). A bench that finds every window, dialog
+and tab view a person can reach in Keiko, and measures each one for keyboard use, zoom and reflow,
+contrast and target size, in both themes and both languages. It adds to the axe smoke contract in
+`tests/e2e/a11y.smoke.spec.ts` and replaces nothing. It changes no product code and starts no CI.
+
+The bench measures what a machine can decide and lists the rest for a person. **It never claims
+conformity** with WCAG 2.2 or EN 301 549: a clean run means "the bench found nothing", not
+"accessible".
+
+## In one command
+
+```bash
+npm run build:packages && npm run build:ui   # once; the lab never builds on its own
+npm run lab:accessibility                    # the standard run
+npm run lab:accessibility -- --compare .keiko-lab/accessibility/<earlier>/result.json
+npm run lab:accessibility -- --quick         # English, dark, 100 % only; never a complete run
+npm run lab:accessibility -- --full          # every measurement under every condition (slow)
+npm run lab:accessibility -- --keep          # keep the throwaway state and fixture folders
+```
+
+`scripts/testing/accessibility-lab/run.mjs` takes four free loopback ports, creates a throwaway state
+folder and fixture folder under the system temp folder, writes a runtime configuration that points
+at the local model mock, and runs Playwright (chromium, headless) with its own configuration. The
+server is the development runner with the same hermetic settings as the e2e suite
+(`tests/e2e/support/dev-server-env.ts`): OS keychain off, all outbound traffic to a closed loopback
+proxy, a random pairing secret per run. Nothing leaves the machine.
+
+Output goes to `.keiko-lab/accessibility/<run>/` (ignored by git):
+
+| File                  | What                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| `report.md`           | The report: coverage, the table by window and criterion, every finding, the review list |
+| `result.json`         | The same as data: ids, roles, control names, statuses, counts, durations, digests       |
+| `screenshots/`        | One outlined screenshot per finding, named by the finding key                           |
+| `control/`            | The negative control's screenshots                                                      |
+| `raw/`, `playwright/` | What the two specs wrote, and Playwright's own output                                   |
+
+Exit codes: **0** complete, no findings; **1** complete, with findings; **2** the run does not count
+(the server did not start, the negative control missed a planted defect or found one on the clean
+page, discovery missed a contract surface, a surface could not be replayed, a measurement failed, or
+`--compare` found different findings).
+
+## What it does
+
+1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 13 planted
+   defects and its clean twin `fixtures/clean.html`, go through the very same measurements. Each
+   planted defect must be found, the clean page must have none. Otherwise the Keiko measurement is
+   skipped and the run exits 2.
+2. **Fixture data.** A Git repository with one committed and then changed file is registered as a
+   project; the mock chat model is activated through the same check Settings > Models sends
+   (ADR-0171 D2); a chat gets one answered turn through the chat window. Windows then show content,
+   not only their empty states.
+3. **Discovery**, once per language. From the empty workspace and the command palette the bench
+   presses, breadth first and each probe in a fresh browser context, every control the interface
+   offers as an opener: rail entries, `aria-haspopup`/`aria-expanded="false"` controls, labels ending
+   in "…", unselected tabs, the fixture items' entries and context menus. Up to three levels deep.
+   It never presses a confirm, submit or send control and skips destructive, global or starting
+   actions by name (English and German). Two documented exceptions: a dialog's "Open …" button (it
+   opens the window the dialog prepares), and a destructive menu entry that ends in "…" (it only opens
+   its confirmation, which is measured and closed with Escape, **never confirmed**). Every skipped
+   control is listed in the report with its reason.
+4. **Coverage minimum.** The surfaces found are compared with `A11Y_SURFACES`, the axe smoke contract.
+   A contract surface discovery did not reach makes the run exit 2. The startup update notice cannot
+   be reached by pressing controls; the bench routes the update preflight to "update available", as
+   the smoke does, and measures the notice as its own surface.
+5. **Measurement.** Every surface is opened anew by replaying its path, in each session of the plan
+   below, and measured. A surface that does not come up the same way is a bench error.
+6. **Report.** Observations merge into findings by a key over measurement, criterion, rule and a
+   language-neutral signature of the element (role, stable classes, anchor attributes). The same
+   defect in two windows is one finding with two places.
+
+## Conditions
+
+Themes `light` and `dark`, contrast modes `baseline`, `high-contrast` (the in-product setting) and
+`forced-colors` (emulated), languages `en` and `de`, zoom 100, 200 and 400 %: 36 conditions per
+surface. Zoom is WCAG's method: a 1280 × 1024 window at 200 % is 640 × 512 CSS pixels, at 400 %
+320 × 256. The bench sets that CSS viewport with a device pixel ratio of 1.
+
+The standard run measures each criterion where it means something:
+
+| Step                 | Measurements                                                                  |
+| -------------------- | ----------------------------------------------------------------------------- |
+| baseline, 100 %      | axe, Tab walk; pointer-only controls and target size in the dark session only |
+| high-contrast, 100 % | axe                                                                           |
+| forced-colors, 100 % | axe; the Tab walk in the dark session only (forced colours replace the theme) |
+| baseline, 200 %      | resize text                                                                   |
+| baseline, 400 %      | reflow, Tab walk                                                              |
+| focus return         | every dialog opened from a control, both themes and languages, 100 %          |
+| reduced motion       | every surface, both themes, English                                           |
+
+Each step runs in four sessions (light/dark × en/de). `--full` runs axe, the walk and the zoom
+measurement under all nine contrast × zoom steps.
+
+## Measurements, criteria and EN 301 549
+
+Criteria are WCAG 2.2 (W3C Recommendation of 5 October 2023, updated 12 December 2024). Clauses are
+ETSI EN 301 549 V4.1.1 (2026-09), the version ETSI published on 2 September 2026, which moves to
+WCAG 2.2: web content clause 9.x.y.z is WCAG criterion x.y.z (9.2.4.11 is 2.4.11). Until V4.1.1 is
+cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited version; the report says so.
+2.3.3 is level AAA and has no clause.
+
+| Measurement    | Criterion | Clause   | Method                                                                                                                              |
+| -------------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| axe            | per rule  | per rule | axe-core with the WCAG 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                     |
+| keyboard-reach | 2.1.1     | 9.2.1.1  | visible elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label          |
+| keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                  |
+| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                      |
+| focus-visible  | 2.4.7     | 9.2.4.7  | pixels of the focused control and its surroundings compared with the same control unfocused                                         |
+| focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                  |
+| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus on the page body is a finding                                                   |
+| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls that cannot be scrolled into view or are covered at their centre                                                 |
+| reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                 |
+| target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt |
+| reduced-motion | 2.3.3     | none     | with `prefers-reduced-motion: reduce`, animations longer than 50 ms while the surface opens                                         |
+
+Each measurement has a written limit in `criteria.mjs` (what a machine cannot judge); the report
+lists them under "What a machine cannot judge". Uncertain results go to the review list, never to
+the findings: a large pointer-only area (backdrop or drop zone), a surface reached in one language
+only, horizontal scrolling around an editor or a table, endless animations, a Tab walk longer than
+150 stops, Escape that does not close a dialog.
+
+## Two runs, one result
+
+A run is deterministic for the same commit: fixed fixture data, fixed viewport, animations disabled
+for every pixel comparison, findings sorted by criterion and key. `--compare <result.json>` compares
+the finding keys of two runs and exits 2 when they differ; review items and places are not compared.
+
+## Limits and deviations from the plan
+
+- Focus return is measured at 100 % only; zoom does not change where focus goes.
+- A surface reached in one language only is a review item, not a finding: it can be a translation
+  difference that changes what discovery presses.
+- Zoom is a CSS viewport change, not browser zoom; layout follows the CSS viewport either way.
+- The bench measures chromium only.
+- `scripts/testing/**` is outside the Sonar scope (`sonar.exclusions`), so Sonar reports no new-code
+  coverage for the lab; its logic is unit-tested in `scripts/__tests__/accessibility-lab-*.test.mjs`.
+- The Workbench frame changed during development: before a measurement is used for a decision, run
+  the bench again on the then-current branch.
+
+## Files
+
+`scripts/testing/accessibility-lab/`: `run.mjs` (command line), `playwright.config.mjs`,
+`negative-control.spec.mjs` and `bench.spec.mjs` (the two Playwright projects), `discover.mjs`,
+`surface.mjs` (opening and replaying), `lab-fixtures.mjs`, `conditions.mjs`, `criteria.mjs`,
+`measure-*.mjs`, `page-lib.mjs` (the in-page helpers, one source string), `recorder.mjs`,
+`findings.mjs`, `report.mjs`, `negative-control.mjs` and `fixtures/`.

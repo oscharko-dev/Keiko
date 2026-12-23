@@ -1,0 +1,138 @@
+// Accessibility lab (#4958): the layout measurements. Target size (2.5.8) at 100 %; at 200 % the
+// controls that cannot be brought into view (1.4.4); at 400 % the same plus two-dimensional scrolling
+// (1.4.10). Many lost controls of one surface are one observation, so one defect (a window that
+// does not fit) stays one finding. Controls that the layout hides at a zoom level but showed at
+// 100 % may have an equivalent elsewhere: a person reviews them.
+/* global document, window */
+import { installPageLibrary } from "./page-lib.mjs";
+import { ROOT_SELECTOR } from "./surface.mjs";
+
+const EXAMPLES = 3;
+
+export async function measureTargetSize(ctx) {
+  await installPageLibrary(ctx.page);
+  const targets = await ctx.page.evaluate(
+    (selector) => window.__a11yLab.targetSize(document.querySelector(selector)),
+    ROOT_SELECTOR,
+  );
+  for (const element of targets) {
+    const size = `${String(Math.round(element.rect.width))} by ${String(Math.round(element.rect.height))} CSS pixels`;
+    await ctx.record({
+      measurement: "target-size",
+      criterion: "2.5.8",
+      outcome: element.uncertain ? "review" : "finding",
+      element,
+      detail: element.uncertain
+        ? `${size}, only crowded by a target it sits in or contains.`
+        : `${size}; its 24 pixel circle meets another target.`,
+    });
+  }
+}
+
+/**
+ * The controls laid out and reachable at 100 %, by signature. A control hidden or lost at a zoom
+ * level counts only when 100 % showed it: a skip link parked off screen is no zoom defect.
+ */
+export async function layoutInventory(page) {
+  await installPageLibrary(page);
+  const facts = await page.evaluate(
+    (selector) => window.__a11yLab.layout(document.querySelector(selector)),
+    ROOT_SELECTOR,
+  );
+  const lost = new Set(facts.lost.map(signatureOf));
+  return new Set(facts.laidOut.map(signatureOf).filter((signature) => !lost.has(signature)));
+}
+
+export function signatureOf(element) {
+  return [
+    element.role,
+    element.tag,
+    element.classes.join("."),
+    element.parentClasses.join("."),
+    element.anchor,
+  ].join("|");
+}
+
+function examples(elements) {
+  const names = [
+    ...new Set(elements.map((element) => element.label).filter((label) => label !== "")),
+  ].slice(0, EXAMPLES);
+  return names.length === 0 ? "" : ` (for example ${names.map((name) => `"${name}"`).join(", ")})`;
+}
+
+const PAGE_ELEMENT = Object.freeze({
+  role: "document",
+  tag: "html",
+  classes: [],
+  parentClasses: [],
+  anchor: "page-scroll-x",
+  label: "Workspace page",
+});
+
+function lostObservation(facts, zoom, inventory) {
+  const lost = facts.lost.filter((element) => inventory.has(signatureOf(element)));
+  if (lost.length === 0) return [];
+  return [
+    {
+      outcome: "finding",
+      element: { ...facts.root, anchor: `${facts.root.anchor}#lost` },
+      detail: `${String(lost.length)} of ${String(facts.laidOut.length)} controls cannot be brought into view at ${String(zoom)} %${examples(lost)}.`,
+    },
+  ];
+}
+
+function hiddenObservation(facts, zoom, inventory) {
+  const vanished = facts.hidden.filter((element) => inventory.has(signatureOf(element)));
+  if (vanished.length === 0) return [];
+  return [
+    {
+      outcome: "review",
+      element: { ...facts.root, anchor: `${facts.root.anchor}#hidden` },
+      detail: `${String(vanished.length)} controls shown at 100 % are hidden at ${String(zoom)} %${examples(vanished)}; is there an equivalent?`,
+    },
+  ];
+}
+
+/** Horizontal scrolling counts only at 400 %, where the viewport is 320 CSS pixels wide. */
+function scrollObservations(facts, zoom) {
+  if (zoom !== 400) return [];
+  const out = [];
+  if (facts.pageScrollsX) {
+    out.push({
+      outcome: "finding",
+      element: PAGE_ELEMENT,
+      detail: "The page scrolls horizontally at 320 CSS pixels.",
+    });
+  }
+  if (facts.rootScrollsX) {
+    out.push({
+      outcome: facts.twoD ? "review" : "finding",
+      element: { ...facts.root, anchor: `${facts.root.anchor}#scroll-x` },
+      detail: facts.twoD
+        ? "The surface scrolls horizontally around two-dimensional content (editor, table, grid or canvas): exemption candidate."
+        : "The surface scrolls horizontally at 320 CSS pixels.",
+    });
+  }
+  return out;
+}
+
+/** The observations of one zoom level from the page's layout facts; pure, so it is unit tested. */
+export function layoutObservations(facts, zoom, inventory) {
+  const measurement = zoom === 400 ? "reflow" : "resize-text";
+  const criterion = zoom === 400 ? "1.4.10" : "1.4.4";
+  return [
+    ...lostObservation(facts, zoom, inventory),
+    ...hiddenObservation(facts, zoom, inventory),
+    ...scrollObservations(facts, zoom),
+  ].map((observation) => ({ measurement, criterion, ...observation }));
+}
+
+export async function measureLayout(ctx, zoom, inventory) {
+  await installPageLibrary(ctx.page);
+  const facts = await ctx.page.evaluate(
+    (selector) => window.__a11yLab.layout(document.querySelector(selector)),
+    ROOT_SELECTOR,
+  );
+  for (const observation of layoutObservations(facts, zoom, inventory))
+    await ctx.record(observation);
+}

@@ -1,0 +1,295 @@
+// Accessibility lab (#4958): the result file and the report. `result.json` carries no content: ids,
+// roles, accessible names of controls, statuses, counts, durations and screenshot digests. Exit codes:
+// 0 complete and no findings, 1 complete with findings, 2 the bench itself failed (server,
+// discovery, replay, coverage minimum, a failed negative control or two runs that differ).
+import { CRITERIA, MEASUREMENTS, MEASUREMENT_IDS, STANDARDS } from "./criteria.mjs";
+import { mergeObservations, safeText, tableBySurface } from "./findings.mjs";
+
+export const BENCH = "accessibility-lab";
+export const LAB_VERSION = 1;
+export const EXIT = Object.freeze({ clean: 0, findings: 1, benchFailed: 2 });
+
+/** Why the run does not count, or undefined. Pure; every reason is named. */
+export function benchFailures({ control, coverage, errors, raw }) {
+  const reasons = [];
+  if (raw.control === undefined) reasons.push("the negative control produced no result");
+  else if (!control.passed) {
+    if (control.missed.length > 0)
+      reasons.push(`the negative control missed: ${control.missed.join(", ")}`);
+    if (control.falseFindings.length > 0)
+      reasons.push(`the clean control page has findings: ${control.falseFindings.join(", ")}`);
+  }
+  if (raw.keiko === undefined) reasons.push("the Keiko measurement produced no result");
+  if (coverage !== undefined && coverage.missing.length > 0) {
+    reasons.push(`discovery missed contract surfaces: ${coverage.missing.join(", ")}`);
+  }
+  if (errors.length > 0) reasons.push(`${String(errors.length)} measurement or replay errors`);
+  return reasons;
+}
+
+export function exitCodeOf(failures, findings) {
+  if (failures.length > 0) return EXIT.benchFailed;
+  return findings.length > 0 ? EXIT.findings : EXIT.clean;
+}
+
+function publicStep(step, paths) {
+  return { action: step.action, role: step.role, name: safeText(step.name, paths) };
+}
+
+function publicSurface(surface, paths) {
+  return {
+    key: surface.key,
+    name: safeText(surface.name, paths),
+    kind: surface.kind,
+    windowType: surface.windowType ?? null,
+    languages: surface.languages ?? [],
+    emptyState: Boolean(surface.emptyState),
+    special: surface.special ?? null,
+    path: (surface.path ?? []).map((step) => publicStep(step, paths)),
+  };
+}
+
+const NO_CONTROL = Object.freeze({ passed: false, cases: [], missed: [], falseFindings: [] });
+const NO_COVERAGE = Object.freeze({ rows: [], missing: [] });
+
+/** The Keiko raw file with every list present, so a missing file reads as an empty run. */
+function keikoParts(raw) {
+  const keiko = raw.keiko ?? {};
+  return {
+    coverage: keiko.coverage,
+    surfaces: keiko.surfaces ?? [],
+    oneLanguage: keiko.oneLanguage ?? [],
+    skipped: keiko.skipped ?? [],
+    observations: keiko.observations ?? [],
+    errors: keiko.errors ?? [],
+  };
+}
+
+/** Builds the result object from the raw files the two specs wrote. */
+export function buildResult({ raw, meta, plan, conditions, paths }) {
+  const keiko = keikoParts(raw);
+  const control = raw.control?.verdict ?? NO_CONTROL;
+  const errors = [...(raw.control?.errors ?? []), ...keiko.errors];
+  const merged = mergeObservations(keiko.observations);
+  const failures = benchFailures({ control, coverage: keiko.coverage, errors, raw });
+  return {
+    bench: BENCH,
+    labVersion: LAB_VERSION,
+    ...meta,
+    complete: plan.complete && failures.length === 0,
+    standards: STANDARDS,
+    conditions,
+    control,
+    coverage: keiko.coverage ?? NO_COVERAGE,
+    surfaces: keiko.surfaces.map((surface) => publicSurface(surface, paths)),
+    oneLanguage: keiko.oneLanguage,
+    skipped: keiko.skipped.map((entry) => ({ ...entry, control: safeText(entry.control, paths) })),
+    errors: errors.map((entry) => ({ ...entry, message: safeText(entry.message, paths) })),
+    failures,
+    counts: {
+      surfaces: keiko.surfaces.length,
+      findings: merged.findings.length,
+      review: merged.review.length,
+    },
+    findings: merged.findings,
+    review: merged.review,
+    exitCode: exitCodeOf(failures, merged.findings),
+  };
+}
+
+function escapeCell(text) {
+  return String(text).replaceAll("|", "\\|").replaceAll("\n", " ");
+}
+
+function surfaceName(result, key) {
+  return result.surfaces.find((surface) => surface.key === key)?.name ?? key;
+}
+
+function header(result) {
+  const status =
+    result.exitCode === EXIT.benchFailed
+      ? "**The run does not count**: the bench itself failed."
+      : result.exitCode === EXIT.findings
+        ? "Complete, with findings."
+        : "Complete, no findings.";
+  return [
+    "# Accessibility lab report",
+    "",
+    `${result.complete ? "" : "**Not a complete run.** "}${status}`,
+    "",
+    `Keiko ${result.keikoVersion} at ${result.commit}, lab version ${String(result.labVersion)}, mode \`${result.mode}\`, run \`${result.runId}\`, ${String(Math.round(result.durationMs / 60_000))} min.`,
+    "",
+    "The bench measures what a machine can decide and lists the rest for a person. It never claims conformity with WCAG 2.2 or EN 301 549.",
+    "",
+    `Criteria: ${STANDARDS.wcag.name} (${STANDARDS.wcag.edition}). Clauses: ${STANDARDS.en301549.name}, ${STANDARDS.en301549.edition}. ${STANDARDS.en301549.note}`,
+    "",
+    ...(result.failures.length > 0
+      ? ["## Why the run does not count", "", ...result.failures.map((reason) => `- ${reason}`), ""]
+      : []),
+  ];
+}
+
+function controlSection(result) {
+  return [
+    "## Negative control",
+    "",
+    `${result.control.passed ? "Passed" : "**Failed**"}: every planted defect must be found and the clean page must stay clean.`,
+    "",
+    "| Planted defect | Measurement | Found |",
+    "| --- | --- | --- |",
+    ...result.control.cases.map(
+      (entry) => `| ${entry.id} | ${entry.measurement} | ${entry.found ? "yes" : "**no**"} |`,
+    ),
+    "",
+    `Findings on the clean page: ${result.control.falseFindings.length === 0 ? "none" : result.control.falseFindings.join(", ")}.`,
+    "",
+  ];
+}
+
+function coverageSection(result) {
+  const lines = [
+    "## Coverage",
+    "",
+    `${String(result.counts.surfaces)} surfaces reached through the interface. Conditions: ${result.conditions.join(", ")}.`,
+    "",
+    "| Contract surface (axe smoke) | Found as |",
+    "| --- | --- |",
+    ...result.coverage.rows.map(
+      (row) =>
+        `| ${escapeCell(row.label)} | ${row.surface === null ? "**missing**" : escapeCell(surfaceName(result, row.surface))} |`,
+    ),
+    "",
+    "| Surface | Kind | Languages | Empty state |",
+    "| --- | --- | --- | --- |",
+    ...result.surfaces.map(
+      (surface) =>
+        `| ${escapeCell(surface.name)} | ${surface.kind}${surface.special === null ? "" : " (simulated preflight answer)"} | ${surface.languages.join(", ")} | ${surface.emptyState ? "yes" : "no"} |`,
+    ),
+    "",
+  ];
+  if (result.skipped.length > 0) {
+    lines.push(
+      "Controls discovery did not press:",
+      "",
+      ...result.skipped.map(
+        (entry) =>
+          `- ${escapeCell(entry.control)} in ${escapeCell(surfaceName(result, entry.parent))}: ${entry.reason}`,
+      ),
+      "",
+    );
+  }
+  return lines;
+}
+
+function tableSection(result) {
+  const table = tableBySurface(result.findings);
+  const criteria = [...new Set(result.findings.map((finding) => finding.criterion))].sort((a, b) =>
+    a.localeCompare(b, "en", { numeric: true }),
+  );
+  if (criteria.length === 0) return ["## Findings by window and criterion", "", "No findings.", ""];
+  return [
+    "## Findings by window and criterion",
+    "",
+    `| Window | ${criteria.join(" | ")} |`,
+    `| --- | ${criteria.map(() => "---").join(" | ")} |`,
+    ...[...table.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(
+        ([surface, row]) =>
+          `| ${escapeCell(surfaceName(result, surface))} | ${criteria.map((criterion) => String(row.get(criterion) ?? "")).join(" | ")} |`,
+      ),
+    "",
+  ];
+}
+
+function placesText(result, entry) {
+  return entry.places.map(
+    (place) => `${surfaceName(result, place.surface)} (${place.conditions.join(", ")})`,
+  );
+}
+
+function findingSection(result) {
+  const lines = ["## Findings", ""];
+  result.findings.forEach((finding, index) => {
+    lines.push(
+      `### F${String(index + 1)} · ${finding.criterion} ${finding.criterionTitle} (${finding.level}) · ${MEASUREMENTS[finding.measurement].title}`,
+      "",
+      `- EN 301 549: ${finding.en301549 === null ? "no clause (level AAA)" : finding.en301549}`,
+      `- Element: ${finding.role} ${finding.label === "" ? "(no name)" : `"${escapeCell(finding.label)}"`}`,
+      `- ${escapeCell(finding.detail)}`,
+      ...(finding.screenshot === null || finding.screenshot === undefined
+        ? []
+        : [`- Screenshot: \`${finding.screenshot.file}\``]),
+      `- Key \`${finding.key}\`, ${String(finding.places.length)} places:`,
+      ...placesText(result, finding).map((place) => `  - ${escapeCell(place)}`),
+      "",
+    );
+  });
+  return lines;
+}
+
+function reviewSection(result) {
+  if (result.review.length === 0) return ["## For human review", "", "Nothing.", ""];
+  return [
+    "## For human review",
+    "",
+    "The bench is not sure about these; they are not findings.",
+    "",
+    "| Criterion | Measurement | Element | Note | Places |",
+    "| --- | --- | --- | --- | --- |",
+    ...result.review.map(
+      (entry) =>
+        `| ${entry.criterion} | ${entry.measurement} | ${escapeCell(`${entry.role} ${entry.label}`)} | ${escapeCell(entry.detail)} | ${String(entry.places.length)} |`,
+    ),
+    "",
+  ];
+}
+
+function limitsSection() {
+  return [
+    "## What a machine cannot judge",
+    "",
+    "- Every criterion the bench has no measurement for, among them meaningful sequence, sensory characteristics, captions, consistent navigation and identification, error suggestions and accessible authentication.",
+    "- Whether names, labels, headings and instructions are meaningful, and whether the order of focus matches the meaning of the layout.",
+    "- Screen reader output: the bench reads the DOM and pixels, not what an assistive technology announces.",
+    "- Surfaces discovery cannot reach: what only appears after a confirm, a send, a model answer or a real update.",
+    ...MEASUREMENT_IDS.map(
+      (id) =>
+        `- ${MEASUREMENTS[id].title} (${MEASUREMENTS[id].criterion ?? "per rule"}): ${MEASUREMENTS[id].limits}`,
+    ),
+    "",
+  ];
+}
+
+function errorSection(result) {
+  if (result.errors.length === 0) return [];
+  return [
+    "## Bench errors",
+    "",
+    ...result.errors.map(
+      (entry) =>
+        `- ${escapeCell(surfaceName(result, entry.surface))} · ${entry.measurement}: ${escapeCell(entry.message)}`,
+    ),
+    "",
+  ];
+}
+
+/** The report a person reads. */
+export function renderReport(result) {
+  return [
+    ...header(result),
+    ...controlSection(result),
+    ...coverageSection(result),
+    ...tableSection(result),
+    ...findingSection(result),
+    ...reviewSection(result),
+    ...limitsSection(),
+    ...errorSection(result),
+  ].join("\n");
+}
+
+/** A criterion's display text, for the console summary. */
+export function criterionText(id) {
+  const entry = CRITERIA[id];
+  return entry === undefined ? id : `${id} ${entry.title} (${entry.level})`;
+}

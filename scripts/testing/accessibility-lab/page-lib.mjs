@@ -1,0 +1,645 @@
+// Accessibility lab (#4958): the helpers the measurements run inside the page. Each helper is a
+// plain function of this module, so the pure ones are tested under jsdom; `PAGE_LIBRARY_SOURCE`
+// joins them with their constants into one script that `installPageLibrary` evaluates through the
+// DevTools protocol (no inline script tag, so Keiko's content security policy stays on). Every probe
+// then calls `window.__a11yLab`. Nothing here returns content beyond accessible names, roles,
+// classes and geometry.
+/* global document, window, getComputedStyle, CSS, Node, Element, requestAnimationFrame, performance */
+
+export const FOCUSABLE =
+  'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [tabindex]';
+export const INTERACTIVE_ROLES = [
+  "button",
+  "link",
+  "checkbox",
+  "radio",
+  "switch",
+  "tab",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "treeitem",
+  "combobox",
+  "slider",
+  "spinbutton",
+  "textbox",
+  "searchbox",
+];
+export const TARGET_SELECTOR = `${FOCUSABLE}, ${INTERACTIVE_ROLES.map((item) => `[role="${item}"]`).join(", ")}`;
+const COMPOSITE_SELECTOR = [
+  "listbox",
+  "tree",
+  "grid",
+  "treegrid",
+  "menu",
+  "menubar",
+  "tablist",
+  "radiogroup",
+  "toolbar",
+]
+  .map((item) => `[role="${item}"]`)
+  .join(",");
+const MEMBER_SELECTOR = [
+  "option",
+  "treeitem",
+  "gridcell",
+  "row",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "tab",
+  "radio",
+]
+  .map((item) => `[role="${item}"]`)
+  .join(",");
+export const STATE_CLASS =
+  /(?:^|[-_])(?:is|has)?(?:active|selected|focus|focused|hover|open|opened|current|checked|pressed|disabled|expanded|collapsed|visible|hidden|dragging|top)(?:$|[-_])/iu;
+const MODULE_CLASS = /^[A-Za-z0-9]{6}_([A-Za-z][\w-]*)$/u;
+const TWO_D_SELECTOR = ".monaco-editor, table, [role=grid], [role=treegrid], canvas";
+export const MOTION_PROPERTY =
+  /^(?:transform|translate|rotate|scale|top|left|right|bottom|inset.*|margin.*|offset.*|backgroundPosition|background-position)$/u;
+const KEYFRAME_META = ["offset", "computedOffset", "easing", "composite"];
+const TAG_ROLES = { button: "button", summary: "button", textarea: "textbox" };
+const INPUT_ROLES = {
+  checkbox: "checkbox",
+  radio: "radio",
+  range: "slider",
+  number: "spinbutton",
+  search: "searchbox",
+  button: "button",
+  submit: "button",
+  reset: "button",
+  image: "button",
+};
+const NATIVE_TYPES = ["checkbox", "radio", "range", "color", "file", "date", "time"];
+
+/** Stable class names: CSS-module hashes cut to the local name, state and generated classes left out. */
+export function stableClasses(element) {
+  if (element === null || element === undefined || element.classList === undefined) return [];
+  const out = [];
+  for (const raw of element.classList) {
+    const moduled = MODULE_CLASS.exec(raw);
+    const name = moduled === null ? raw : moduled[1];
+    if (STATE_CLASS.test(name) || /\d{3,}/u.test(name) || name.startsWith("a11y-lab")) continue;
+    out.push(name);
+  }
+  return [...new Set(out)].sort();
+}
+
+function inputRole(element) {
+  const type = (element.getAttribute("type") ?? "text").toLowerCase();
+  return INPUT_ROLES[type] ?? "textbox";
+}
+
+export function implicitRole(element) {
+  const tag = element.tagName.toLowerCase();
+  if (tag === "input") return inputRole(element);
+  if (tag === "select") return element.multiple ? "listbox" : "combobox";
+  if ((tag === "a" || tag === "area") && element.hasAttribute("href")) return "link";
+  if (/^h[1-6]$/u.test(tag)) return "heading";
+  return TAG_ROLES[tag] ?? tag;
+}
+
+export function role(element) {
+  const explicit = (element.getAttribute("role") ?? "").trim();
+  return explicit === "" ? implicitRole(element) : explicit.split(/\s+/u)[0];
+}
+
+function textOf(element) {
+  return (element.textContent ?? "").replaceAll(/\s+/gu, " ").trim();
+}
+
+function labelledByText(element) {
+  const ids = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/u).filter(Boolean);
+  return ids
+    .map((id) => document.getElementById(id))
+    .filter(Boolean)
+    .map(textOf)
+    .join(" ")
+    .trim();
+}
+
+function labelsText(element) {
+  return element.labels ? [...element.labels].map(textOf).join(" ").trim() : "";
+}
+
+function fallbackName(element) {
+  return (
+    element.getAttribute("title") ??
+    element.getAttribute("placeholder") ??
+    element.getAttribute("alt") ??
+    ""
+  ).trim();
+}
+
+/** A close approximation of the accessible name, for display and for replaying a path. */
+export function accessibleName(element) {
+  if (element === document.body || element === document.documentElement) return document.title;
+  const sources = [
+    () => (element.getAttribute("aria-label") ?? "").trim(),
+    () => labelledByText(element),
+    () => labelsText(element),
+    () => textOf(element),
+  ];
+  for (const source of sources) {
+    const name = source();
+    if (name !== "") return name;
+  }
+  return fallbackName(element);
+}
+
+/** Language-neutral attributes that tell two elements with the same classes apart. */
+export function anchor(element) {
+  const parts = [];
+  for (const attribute of ["data-launcher", "data-window-id", "data-testid", "name", "type"]) {
+    const value = element.getAttribute(attribute);
+    if (value !== null && /^[\w.:-]{1,40}$/u.test(value)) {
+      // A window id is its type, then an instance id after the first "-" or ":"; any other value
+      // loses a trailing generated segment (one with a digit), so two runs give the same anchor.
+      const stable =
+        attribute === "data-window-id"
+          ? value.split(/[-:]/u)[0]
+          : value.replace(/[-:](?=[\w-]*\d)[\w-]{6,}$/u, "");
+      parts.push(`${attribute}=${stable}`);
+    }
+  }
+  const id = element.getAttribute("id");
+  if (id !== null && /^[A-Za-z][A-Za-z-]{1,40}$/u.test(id)) parts.push(`id=${id}`);
+  return parts.join(",");
+}
+
+function nearestClassed(element) {
+  let node = element.parentElement;
+  while (node !== null && stableClasses(node).length === 0) node = node.parentElement;
+  return node;
+}
+
+export function describe(element) {
+  const rect = element.getBoundingClientRect();
+  return {
+    role: role(element),
+    tag: element.tagName.toLowerCase(),
+    classes: stableClasses(element),
+    parentClasses: stableClasses(nearestClassed(element)),
+    anchor: anchor(element),
+    label: accessibleName(element).slice(0, 120),
+    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+  };
+}
+
+function isInert(element) {
+  return element.closest("[inert]") !== null;
+}
+
+export function isDisabled(element) {
+  return element.matches(":disabled") || element.closest('[aria-disabled="true"]') !== null;
+}
+
+export function isVisible(element) {
+  if (!element.isConnected || isInert(element)) return false;
+  const options = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
+  if (typeof element.checkVisibility === "function" && !element.checkVisibility(options))
+    return false;
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+export function isFocusable(element) {
+  return element.matches(FOCUSABLE) && !isDisabled(element) && !isInert(element);
+}
+
+function hasFocusableAround(element) {
+  const around = element.closest(FOCUSABLE);
+  if (around !== null && isFocusable(around)) return true;
+  return [...element.querySelectorAll(FOCUSABLE)].some(isFocusable);
+}
+
+/** A member of a composite widget whose container takes focus or is driven by a focused control. */
+export function inFocusedComposite(element) {
+  const member = element.closest(MEMBER_SELECTOR);
+  const container = member === null ? null : member.closest(COMPOSITE_SELECTOR);
+  if (container === null) return false;
+  if (isFocusable(container)) return true;
+  const id = container.getAttribute("id");
+  if (id === null) return false;
+  const escaped = CSS.escape(id);
+  return (
+    document.querySelector(`[aria-controls~="${escaped}"], [aria-owns~="${escaped}"]`) !== null
+  );
+}
+
+function isLabelForControl(element) {
+  if (element.tagName !== "LABEL") return false;
+  const forId = element.getAttribute("for");
+  return forId !== null && document.getElementById(forId) !== null;
+}
+
+/** Inside a member of a composite (a tree item, say) whose members take focus in turn. */
+function inRovingComposite(element) {
+  const member = element.closest(MEMBER_SELECTOR);
+  const container = member === null ? null : member.closest(COMPOSITE_SELECTOR);
+  if (container === null) return false;
+  return [...container.querySelectorAll(MEMBER_SELECTOR)].some(
+    (item) => item.getAttribute("tabindex") === "0" || isFocusable(item),
+  );
+}
+
+function pointerOnlyCandidate(element) {
+  if (!isVisible(element) || isDisabled(element)) return false;
+  if (getComputedStyle(element).cursor !== "pointer") return false;
+  const parent = element.parentElement;
+  if (parent !== null && getComputedStyle(parent).cursor === "pointer") return false;
+  if (isFocusable(element) || hasFocusableAround(element)) return false;
+  return !inFocusedComposite(element) && !isLabelForControl(element);
+}
+
+/** Visible elements with a pointer cursor that the keyboard cannot reach (2.1.1). */
+export function pointerOnly(root) {
+  const area = window.innerWidth * window.innerHeight;
+  return [...root.querySelectorAll("*")].filter(pointerOnlyCandidate).map((element) => {
+    const rect = element.getBoundingClientRect();
+    const large = rect.width * rect.height > area * 0.25;
+    return { ...describe(element), uncertain: large, roving: !large && inRovingComposite(element) };
+  });
+}
+
+export function positiveTabindex(root) {
+  return [...root.querySelectorAll("[tabindex]")]
+    .filter((element) => Number(element.getAttribute("tabindex")) > 0 && isVisible(element))
+    .map(describe);
+}
+
+export function isTarget(element) {
+  if (!element.matches(TARGET_SELECTOR) || !isVisible(element) || isDisabled(element)) return false;
+  const elementRole = role(element);
+  if (["dialog", "region", "group", "tabpanel"].includes(elementRole)) return false;
+  const rect = element.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return false;
+  // A focus target only for scripts (tabindex -1 on a plain element) is no pointer target.
+  return !(element.getAttribute("tabindex") === "-1" && !INTERACTIVE_ROLES.includes(elementRole));
+}
+
+export function isInlineInText(element) {
+  if (getComputedStyle(element).display !== "inline") return false;
+  const parent = element.parentElement;
+  if (parent === null) return false;
+  return [...parent.childNodes].some(
+    (node) =>
+      node !== element && node.nodeType === Node.TEXT_NODE && node.textContent.trim().length > 0,
+  );
+}
+
+export function isUnstyledNative(element) {
+  if (element.tagName !== "INPUT") return false;
+  const type = (element.getAttribute("type") ?? "text").toLowerCase();
+  return NATIVE_TYPES.includes(type) && getComputedStyle(element).appearance !== "none";
+}
+
+/** True when a circle of `radius` around (cx, cy) overlaps the rectangle. */
+export function circleHitsRect(cx, cy, radius, rect) {
+  const nx = Math.max(rect.left, Math.min(cx, rect.right));
+  const ny = Math.max(rect.top, Math.min(cy, rect.bottom));
+  return (cx - nx) ** 2 + (cy - ny) ** 2 < radius ** 2;
+}
+
+export function isUndersized(rect) {
+  return rect.width + 0.01 < 24 || rect.height + 0.01 < 24;
+}
+
+function centre(rect) {
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+/**
+ * The spacing test of 2.5.8 for one undersized target against the others: `crowded` when its 24 px
+ * circle meets an unrelated target or an undersized target's circle, `nested` when that happens
+ * only with a target it contains or sits in.
+ */
+export function spacingVerdict(entry, others) {
+  const own = centre(entry.rect);
+  let crowded = false;
+  let nested = false;
+  for (const other of others) {
+    if (other === entry) continue;
+    const theirs = centre(other.rect);
+    const circles =
+      isUndersized(other.rect) && (own.x - theirs.x) ** 2 + (own.y - theirs.y) ** 2 < 24 ** 2;
+    if (!circles && !circleHitsRect(own.x, own.y, 12, other.rect)) continue;
+    if (other.related) nested = true;
+    else crowded = true;
+  }
+  return { crowded, nested };
+}
+
+function inViewport(rect) {
+  return (
+    rect.right > 0 &&
+    rect.bottom > 0 &&
+    rect.left < window.innerWidth &&
+    rect.top < window.innerHeight
+  );
+}
+
+/** Targets under 24 by 24 CSS pixels that fail the spacing test of 2.5.8. */
+export function targetSize(root) {
+  const entries = [...root.querySelectorAll("*")]
+    .filter(isTarget)
+    .map((element) => ({ element, rect: element.getBoundingClientRect() }))
+    .filter((entry) => inViewport(entry.rect));
+  const out = [];
+  for (const entry of entries) {
+    if (
+      !isUndersized(entry.rect) ||
+      isInlineInText(entry.element) ||
+      isUnstyledNative(entry.element)
+    )
+      continue;
+    const others = entries
+      .map((other) => ({
+        rect: other.rect,
+        related: other.element.contains(entry.element) || entry.element.contains(other.element),
+        self: other === entry,
+      }))
+      .filter((other) => !other.self);
+    const verdict = spacingVerdict(entry, others);
+    if (verdict.crowded || verdict.nested)
+      out.push({ ...describe(entry.element), uncertain: !verdict.crowded });
+  }
+  return out;
+}
+
+function clipAncestors(element) {
+  const out = [];
+  let node = element.parentElement;
+  while (node !== null && node !== document.documentElement) {
+    const style = getComputedStyle(node);
+    if (style.overflowX !== "visible" || style.overflowY !== "visible") out.push(node);
+    node = node.parentElement;
+  }
+  return out;
+}
+
+/** The part of the element left after the viewport and every clipping ancestor. */
+export function visibleBox(element) {
+  const box = element.getBoundingClientRect();
+  let left = Math.max(box.left, 0);
+  let top = Math.max(box.top, 0);
+  let right = Math.min(box.right, window.innerWidth);
+  let bottom = Math.min(box.bottom, window.innerHeight);
+  for (const ancestor of clipAncestors(element)) {
+    const clip = ancestor.getBoundingClientRect();
+    left = Math.max(left, clip.left);
+    top = Math.max(top, clip.top);
+    right = Math.min(right, clip.right);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+function topIsOwn(element, x, y) {
+  const top = document.elementFromPoint(x, y);
+  return top !== null && (top === element || element.contains(top) || top.contains(element));
+}
+
+function isControl(element) {
+  return isFocusable(element) || INTERACTIVE_ROLES.includes(role(element));
+}
+
+function reachable(element) {
+  element.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const box = visibleBox(element);
+  return (
+    box.width >= 1 &&
+    box.height >= 1 &&
+    topIsOwn(element, box.left + box.width / 2, box.top + box.height / 2)
+  );
+}
+
+function scrollFacts(root) {
+  const page = document.scrollingElement ?? document.documentElement;
+  const style = getComputedStyle(root);
+  return {
+    pageScrollsX: page.scrollWidth > page.clientWidth + 1,
+    rootScrollsX:
+      ["auto", "scroll"].includes(style.overflowX) && root.scrollWidth > root.clientWidth + 1,
+    twoD: root.querySelector(TWO_D_SELECTOR) !== null,
+  };
+}
+
+/** Controls of the surface at the current viewport, and which of them cannot be brought into view. */
+export function layout(root) {
+  const laidOut = [];
+  const hidden = [];
+  const lost = [];
+  for (const element of root.querySelectorAll(TARGET_SELECTOR)) {
+    if (!isControl(element) && !isVisible(element)) continue;
+    if (!isVisible(element)) {
+      hidden.push(describe(element));
+      continue;
+    }
+    laidOut.push(describe(element));
+    if (!reachable(element)) lost.push(describe(element));
+  }
+  return { laidOut, hidden, lost, ...scrollFacts(root), root: describe(root) };
+}
+
+function sampleObscured(element) {
+  if (!isVisible(element)) return "hidden";
+  const box = visibleBox(element);
+  if (box.width < 1 || box.height < 1) return "offscreen";
+  const left = box.left;
+  const top = box.top;
+  const right = box.left + box.width;
+  const bottom = box.top + box.height;
+  const xs = [left + 1, (left + right) / 2, right - 1];
+  const ys = [top + 1, (top + bottom) / 2, bottom - 1];
+  return xs.some((x) => ys.some((y) => topIsOwn(element, x, y))) ? "visible" : "covered";
+}
+
+function markStop(element) {
+  let stop = element.getAttribute("data-a11y-lab-stop");
+  if (stop === null) {
+    window.__a11yLabStops = (window.__a11yLabStops ?? 0) + 1;
+    stop = String(window.__a11yLabStops);
+    element.setAttribute("data-a11y-lab-stop", stop);
+  }
+  return stop;
+}
+
+function isModal(root) {
+  return root.matches(":modal") || root.getAttribute("aria-modal") === "true";
+}
+
+/** The focused element: where it is relative to the surface, and whether anything hides it. */
+export function focusInfo(rootSelector) {
+  const root = document.querySelector(rootSelector);
+  const rootOpen = root !== null && isVisible(root);
+  const active = document.activeElement;
+  if (active === null || active === document.body || active === document.documentElement) {
+    return { onBody: true, inRoot: false, rootOpen };
+  }
+  const rect = active.getBoundingClientRect();
+  return {
+    onBody: false,
+    stop: markStop(active),
+    inRoot: root !== null && (root === active || root.contains(active)),
+    rootOpen,
+    rootModal: root !== null && isModal(root),
+    obscured: sampleObscured(active),
+    clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    element: describe(active),
+  };
+}
+
+export function blurActive() {
+  const active = document.activeElement;
+  if (active !== null && active !== document.body && typeof active.blur === "function")
+    active.blur();
+}
+
+export function focusStop(stop) {
+  const element = document.querySelector(`[data-a11y-lab-stop="${CSS.escape(stop)}"]`);
+  if (element === null) return false;
+  element.focus({ preventScroll: true });
+  return document.activeElement === element;
+}
+
+export async function settle() {
+  const finite = document
+    .getAnimations()
+    .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity);
+  await Promise.allSettled(finite.map((animation) => animation.finished));
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
+/** The motion properties an animation changes: its transition property and its keyframe keys. */
+export function motionProperties(animation) {
+  const keys = new Set();
+  if (typeof animation.transitionProperty === "string") keys.add(animation.transitionProperty);
+  for (const frame of animation.effect.getKeyframes()) {
+    for (const key of Object.keys(frame)) if (!KEYFRAME_META.includes(key)) keys.add(key);
+  }
+  return [...keys].filter((key) => MOTION_PROPERTY.test(key)).sort();
+}
+
+function motionRecord(animation) {
+  const target = animation.effect?.target;
+  if (!(target instanceof Element)) return undefined;
+  const properties = motionProperties(animation);
+  if (properties.length === 0) return undefined;
+  const timing = animation.effect.getComputedTiming();
+  return {
+    element: describe(target),
+    properties,
+    duration: Number(timing.duration) || 0,
+    infinite: timing.iterations === Infinity,
+  };
+}
+
+/** Records every motion animation that runs during the next `ms` milliseconds. */
+export function watchMotion(ms) {
+  const seen = new WeakSet();
+  const records = [];
+  const until = performance.now() + ms;
+  window.__a11yLabMotion = records;
+  const tick = () => {
+    for (const animation of document.getAnimations()) {
+      if (seen.has(animation) || animation.playState !== "running") continue;
+      seen.add(animation);
+      const record = motionRecord(animation);
+      if (record !== undefined) records.push(record);
+    }
+    if (performance.now() < until) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+const EXPORTED = {
+  describe,
+  isVisible,
+  isFocusable,
+  pointerOnly,
+  positiveTabindex,
+  targetSize,
+  layout,
+  focusInfo,
+  blurActive,
+  focusStop,
+  settle,
+  watchMotion,
+};
+
+const HELPERS = [
+  stableClasses,
+  inputRole,
+  implicitRole,
+  role,
+  textOf,
+  labelledByText,
+  labelsText,
+  fallbackName,
+  accessibleName,
+  anchor,
+  nearestClassed,
+  isInert,
+  isDisabled,
+  hasFocusableAround,
+  inRovingComposite,
+  inFocusedComposite,
+  isLabelForControl,
+  pointerOnlyCandidate,
+  isTarget,
+  isInlineInText,
+  isUnstyledNative,
+  circleHitsRect,
+  isUndersized,
+  centre,
+  spacingVerdict,
+  inViewport,
+  clipAncestors,
+  visibleBox,
+  topIsOwn,
+  isControl,
+  reachable,
+  scrollFacts,
+  sampleObscured,
+  markStop,
+  isModal,
+  motionProperties,
+  motionRecord,
+];
+
+function constantsPrelude() {
+  const regex = (value) =>
+    `new RegExp(${JSON.stringify(value.source)}, ${JSON.stringify(value.flags)})`;
+  return [
+    `const FOCUSABLE = ${JSON.stringify(FOCUSABLE)};`,
+    `const INTERACTIVE_ROLES = ${JSON.stringify(INTERACTIVE_ROLES)};`,
+    `const TARGET_SELECTOR = ${JSON.stringify(TARGET_SELECTOR)};`,
+    `const COMPOSITE_SELECTOR = ${JSON.stringify(COMPOSITE_SELECTOR)};`,
+    `const MEMBER_SELECTOR = ${JSON.stringify(MEMBER_SELECTOR)};`,
+    `const STATE_CLASS = ${regex(STATE_CLASS)};`,
+    `const MODULE_CLASS = ${regex(MODULE_CLASS)};`,
+    `const TWO_D_SELECTOR = ${JSON.stringify(TWO_D_SELECTOR)};`,
+    `const MOTION_PROPERTY = ${regex(MOTION_PROPERTY)};`,
+    `const KEYFRAME_META = ${JSON.stringify(KEYFRAME_META)};`,
+    `const INPUT_ROLES = ${JSON.stringify(INPUT_ROLES)};`,
+    `const TAG_ROLES = ${JSON.stringify(TAG_ROLES)};`,
+    `const NATIVE_TYPES = ${JSON.stringify(NATIVE_TYPES)};`,
+  ].join("\n");
+}
+
+export const PAGE_LIBRARY_SOURCE = [
+  "(() => {",
+  constantsPrelude(),
+  ...[...HELPERS, ...Object.values(EXPORTED)].map((fn) => fn.toString()),
+  `window.__a11yLab = Object.freeze({ ${Object.keys(EXPORTED).join(", ")} });`,
+  "})();",
+].join("\n");
+
+/** Installs the library into the current document unless it is already there. */
+export async function installPageLibrary(page) {
+  const present = await page.evaluate(() => "__a11yLab" in window);
+  if (!present) await page.evaluate(PAGE_LIBRARY_SOURCE);
+}

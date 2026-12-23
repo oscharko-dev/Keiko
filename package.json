@@ -60,6 +60,7 @@
     "check:editor-m11-performance": "npm run build:packages && node --expose-gc scripts/measure-editor-m11-closeout.mjs",
     "test:e2e:editor-m11-closeout-2533": "npm run build:packages && npm run build:ui && playwright test --config tests/e2e/config/playwright.issue-2533-editor-m11-closeout.config.ts --project=chromium",
     "test:e2e:memoriaviva-m1": "playwright test --config tests/e2e/memoriaviva-m1-certification.config.ts --project=chromium",
+    "lab:accessibility": "node scripts/testing/accessibility-lab/run.mjs",
     "lab:gateway": "node scripts/testing/gateway-lab/run.mjs",
     "lab:release": "node scripts/testing/release-lab/run.mjs",
     "test:e2e:smoke": "npm run build:packages && npm run build:ui && playwright test --config tests/e2e/config/playwright.config.ts --project=chromium --grep @smoke",

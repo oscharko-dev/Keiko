@@ -1,0 +1,62 @@
+// Accessibility lab (#4958): the Keiko measurement. It seeds the fixture data, discovers every
+// reachable surface in English and German, checks the coverage minimum against the axe smoke
+// contract and measures each surface under the run plan. The raw result goes to the run folder for
+// run.mjs; a missed contract surface fails this test, which makes the run exit 2.
+import { expect, test } from "@playwright/test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { runPlanOver } from "./bench-run.mjs";
+import { LANGUAGES, runPlan } from "./conditions.mjs";
+import { checkCoverage, discover, matchLanguages } from "./discover.mjs";
+import { readLabEnv } from "./lab-env.mjs";
+import { seedFixtures } from "./lab-fixtures.mjs";
+import { Recorder } from "./recorder.mjs";
+import { openSurface } from "./surface.mjs";
+
+const lab = readLabEnv(process.env);
+
+/** The surfaces of one language, each with an opener that replays that language's own path. */
+function targetsOf(browser, surfaces) {
+  const byLang = new Map();
+  for (const lang of LANGUAGES) {
+    const targets = surfaces
+      .filter((surface) => surface.byLanguage[lang] !== undefined)
+      .map((surface) => {
+        const own = { ...surface.byLanguage[lang], key: surface.key };
+        return { surface: own, open: (options) => openSurface(browser, lab, own, options) };
+      });
+    byLang.set(lang, targets);
+  }
+  return (lang) => byLang.get(lang) ?? [];
+}
+
+function writeRaw(raw) {
+  mkdirSync(join(lab.outDir, "raw"), { recursive: true });
+  writeFileSync(join(lab.outDir, "raw", "keiko.json"), `${JSON.stringify(raw, null, 2)}\n`);
+}
+
+test("Keiko: every reachable surface measured", async ({ browser }) => {
+  const errors = [];
+  await seedFixtures(browser, lab);
+  const byLanguage = {};
+  for (const lang of LANGUAGES) byLanguage[lang] = await discover(browser, lab, lang);
+  const { surfaces, oneLanguage } = matchLanguages(byLanguage);
+  const coverage = checkCoverage(surfaces);
+  const skipped = LANGUAGES.flatMap((lang) =>
+    byLanguage[lang].skipped.map((entry) => ({ ...entry, lang })),
+  );
+  const publicSurfaces = surfaces.map(({ byLanguage: _paths, ...surface }) => surface);
+  const recorder = new Recorder(lab.outDir, [lab.fixtureDir, lab.stateDir]);
+  if (coverage.missing.length === 0) {
+    await runPlanOver(runPlan(lab.mode), targetsOf(browser, surfaces), recorder, errors);
+  }
+  writeRaw({
+    surfaces: publicSurfaces,
+    coverage,
+    oneLanguage,
+    skipped,
+    observations: recorder.observations,
+    errors,
+  });
+  expect(coverage.missing, "contract surfaces discovery did not reach").toEqual([]);
+});
