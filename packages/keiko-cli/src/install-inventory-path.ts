@@ -15,6 +15,7 @@ import type {
   InstallInventoryScope,
   InstallInventorySkip,
   InstallSourceResult,
+  InstalledAs,
   PathRole,
 } from "./install-inventory.js";
 import type { InstallReadFailureLog } from "./install-inventory-failures.js";
@@ -146,30 +147,61 @@ export function isNodeModulesBin(folder: string, platform: NodeJS.Platform): boo
   return name(folder) === ".bin" && name(api.dirname(folder)) === "node_modules";
 }
 
-// Where npm puts the package a shim in `folder` starts, or `undefined` when the POSIX `keiko` in it
-// is not npm's command. Only these fixed places are looked at.
-export function packageRootForShimFolder(
+/** The npm package a shim folder starts, and how it was installed when not globally. */
+export interface ShimPackage {
+  readonly root: string;
+  readonly installedAs?: InstalledAs;
+}
+
+/**
+ * Where npm put the package a shim in `folder` starts, or `undefined` when Keiko cannot tell how the
+ * POSIX `keiko` in it was installed. Only these fixed places are looked at.
+ */
+export function packageForShimFolder(
   folder: string,
   platform: NodeJS.Platform,
   readFailureLog: InstallReadFailureLog,
-): string | undefined {
+): ShimPackage | undefined {
   const api = pathApiFor(platform);
   if (isNodeModulesBin(folder, platform)) {
-    return api.join(api.dirname(folder), "@oscharko-dev", "keiko");
+    return {
+      root: api.join(api.dirname(folder), "@oscharko-dev", "keiko"),
+      installedAs: "project-bin",
+    };
   }
-  if (platform === "win32") return api.join(folder, "node_modules", "@oscharko-dev", "keiko");
-  // A POSIX global install links `<prefix>/bin/keiko` to the package's own entry.
+  if (platform === "win32")
+    return { root: api.join(folder, "node_modules", "@oscharko-dev", "keiko") };
+  // npm's own command link, also one a half-installed package left dangling, names its prefix.
+  const prefix = api.dirname(folder);
+  if (api.basename(folder) === "bin" && isNpmCommandLink(prefix, platform, readFailureLog)) {
+    return { root: api.join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko") };
+  }
+  // Any other link counts only when it leads into a package whose install Keiko recognizes.
   const linked = packageRootOfCliEntry(
     realPathOrSelf(api.join(folder, "keiko"), readFailureLog),
     platform,
   );
-  if (linked !== undefined) return linked;
-  // A dangling npm link still shows where npm put Keiko; any other `keiko` is some other program.
-  const prefix = api.dirname(folder);
-  if (api.basename(folder) !== "bin" || !isNpmCommandLink(prefix, platform, readFailureLog)) {
+  return linked === undefined ? undefined : recognizedPackage(linked, platform, readFailureLog);
+}
+
+/** A package in a project's `node_modules` (beside its package.json) or in a POSIX npm prefix. */
+export function recognizedPackage(
+  root: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): ShimPackage | undefined {
+  const api = pathApiFor(platform);
+  const scope = api.dirname(root);
+  const modules = api.dirname(scope);
+  if (api.basename(scope) !== "@oscharko-dev" || api.basename(modules) !== "node_modules") {
     return undefined;
   }
-  return api.join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
+  const owner = api.dirname(modules);
+  if (hasProjectManifest(owner, platform, readFailureLog))
+    return { root, installedAs: "project-bin" };
+  const globalPrefix =
+    api.basename(owner) === "lib" && isNpmCommandLink(api.dirname(owner), platform, readFailureLog);
+  return globalPrefix ? { root } : undefined;
 }
 
 function shimCandidate(
@@ -177,8 +209,8 @@ function shimCandidate(
   context: InstallInventoryScope,
   pathRole: PathRole,
 ): InstallCandidate {
-  const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
-  if (root === undefined || !existsSync(root)) {
+  const found = packageForShimFolder(folder, context.platform, context.readFailureLog);
+  if (found === undefined || !existsSync(found.root)) {
     // A portable root on PATH starts its own launcher, `Keiko.exe` on Windows.
     const portable = portableRootCandidate(folder, context, { kind: "path-shim", pathRole });
     if (portable !== undefined) return portable;
@@ -191,10 +223,10 @@ function shimCandidate(
       pathRole,
     };
   }
-  const candidate = packageCandidate({ kind: "path-shim", root, context, pathRole });
-  return isNodeModulesBin(folder, context.platform)
-    ? { ...candidate, installedAs: "project-bin" }
-    : candidate;
+  const candidate = packageCandidate({ kind: "path-shim", root: found.root, context, pathRole });
+  return found.installedAs === undefined
+    ? candidate
+    : { ...candidate, installedAs: found.installedAs };
 }
 
 /**

@@ -25,7 +25,8 @@ import {
   fileOrLinkProbe,
   hasShim,
   isNpmCommandLink,
-  packageRootForShimFolder,
+  packageForShimFolder,
+  recognizedPackage,
   parsePathValue,
   regularFileProbe,
   splitWindowsPath,
@@ -322,23 +323,25 @@ describe("hasShim", () => {
   });
 });
 
-describe("packageRootForShimFolder", () => {
+describe("packageForShimFolder", () => {
   it("knows the Windows npm global prefix and a project's node_modules\\.bin", () => {
     expect(
-      packageRootForShimFolder("C:\\Users\\dev\\AppData\\Roaming\\npm", "win32", noFailures),
-    ).toBe("C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@oscharko-dev\\keiko");
-    expect(packageRootForShimFolder("C:\\work\\app\\node_modules\\.BIN", "win32", noFailures)).toBe(
-      "C:\\work\\app\\node_modules\\@oscharko-dev\\keiko",
-    );
+      packageForShimFolder("C:\\Users\\dev\\AppData\\Roaming\\npm", "win32", noFailures),
+    ).toEqual({
+      root: "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@oscharko-dev\\keiko",
+    });
+    expect(packageForShimFolder("C:\\work\\app\\node_modules\\.BIN", "win32", noFailures)).toEqual({
+      root: "C:\\work\\app\\node_modules\\@oscharko-dev\\keiko",
+      installedAs: "project-bin",
+    });
   });
 
   it("knows a project's POSIX node_modules/.bin, and no package behind a bin without npm's link", () => {
-    expect(packageRootForShimFolder("/work/app/node_modules/.bin", "linux", noFailures)).toBe(
-      "/work/app/node_modules/@oscharko-dev/keiko",
-    );
-    expect(
-      packageRootForShimFolder("/nonexistent-prefix/bin", "linux", noFailures),
-    ).toBeUndefined();
+    expect(packageForShimFolder("/work/app/node_modules/.bin", "linux", noFailures)).toEqual({
+      root: "/work/app/node_modules/@oscharko-dev/keiko",
+      installedAs: "project-bin",
+    });
+    expect(packageForShimFolder("/nonexistent-prefix/bin", "linux", noFailures)).toBeUndefined();
   });
 
   it.skipIf(process.platform === "win32")(
@@ -349,10 +352,12 @@ describe("packageRootForShimFolder", () => {
       mkdirSync(bin);
       symlinkSync(NPM_COMMAND_TARGET, join(bin, "keiko"));
       const packageRoot = join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
-      expect(packageRootForShimFolder(bin, process.platform, noFailures)).toBe(packageRoot);
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toEqual({
+        root: packageRoot,
+      });
       rmSync(join(bin, "keiko"));
       writeFileSync(join(bin, "keiko"), "#!/bin/sh\n", "utf8");
-      expect(packageRootForShimFolder(bin, process.platform, noFailures)).toBeUndefined();
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toBeUndefined();
     },
   );
 });
@@ -369,23 +374,74 @@ function fileSymlinksAvailable(): boolean {
   }
 }
 
-describe("POSIX global install linked into its package", () => {
+describe("recognizedPackage", () => {
+  it("takes a package beside a project's package.json for that project's install, and nothing else", () => {
+    const root = makeRoot();
+    const project = mkdirAll(join(root, "proj"));
+    const packageRoot = join(project, "node_modules", "@oscharko-dev", "keiko");
+    writeFileSync(join(project, "package.json"), "{}", "utf8");
+    expect(recognizedPackage(packageRoot, process.platform, noFailures)).toEqual({
+      root: packageRoot,
+      installedAs: "project-bin",
+    });
+    rmSync(join(project, "package.json"));
+    expect(recognizedPackage(packageRoot, process.platform, noFailures)).toBeUndefined();
+    const besideLib = join(root, "lib", "node_modules", "@oscharko-dev", "keiko");
+    expect(recognizedPackage(besideLib, process.platform, noFailures)).toBeUndefined();
+    expect(recognizedPackage(join(root, "keiko"), process.platform, noFailures)).toBeUndefined();
+    expect(
+      recognizedPackage(
+        join(root, "other", "@oscharko-dev", "keiko"),
+        process.platform,
+        noFailures,
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe("POSIX keiko linked by hand", () => {
   it.skipIf(process.platform === "win32" || !fileSymlinksAvailable())(
-    "follows <prefix>/bin/keiko to the package that owns dist/cli/index.js",
+    "follows a link to another global install's command to that install",
     () => {
       const root = makeRoot();
-      const packageRoot = join(root, "nvm", "lib", "node_modules", "@oscharko-dev", "keiko");
-      mkdirSync(join(packageRoot, "dist", "cli"), { recursive: true });
-      writeFileSync(join(packageRoot, "dist", "cli", "index.js"), "", "utf8");
+      const nvm = writeGlobalInstall(join(root, "nvm"), "1.7.2");
       const bin = join(root, "elsewhere", "bin");
       mkdirSync(bin, { recursive: true });
-      symlinkSync(join(packageRoot, "dist", "cli", "index.js"), join(bin, "keiko"), "file");
-      expect(packageRootForShimFolder(bin, process.platform, noFailures)).toBe(
-        realpathSync(packageRoot),
-      );
+      symlinkSync(join(nvm, "keiko"), join(bin, "keiko"), "file");
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toEqual({
+        root: realpathSync(join(root, "nvm", "lib", "node_modules", "@oscharko-dev", "keiko")),
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || !fileSymlinksAvailable())(
+    "takes a link into a project's node_modules/.bin for that project's install",
+    () => {
+      const root = makeRoot();
+      const project = join(root, "proj");
+      writeFileSync(join(mkdirAll(project), "package.json"), "{}", "utf8");
+      const packageRoot = join(project, "node_modules", "@oscharko-dev", "keiko");
+      mkdirSync(join(packageRoot, "dist", "cli"), { recursive: true });
+      writeFileSync(join(packageRoot, "dist", "cli", "index.js"), "", "utf8");
+      const projectBin = mkdirAll(join(project, "node_modules", ".bin"));
+      symlinkSync("../@oscharko-dev/keiko/dist/cli/index.js", join(projectBin, "keiko"));
+      const bin = mkdirAll(join(root, "bin"));
+      symlinkSync(join(projectBin, "keiko"), join(bin, "keiko"), "file");
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toEqual({
+        root: realpathSync(packageRoot),
+        installedAs: "project-bin",
+      });
+      // Without the project's package.json Keiko cannot tell how the package was installed.
+      rmSync(join(project, "package.json"));
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toBeUndefined();
     },
   );
 });
+
+function mkdirAll(folder: string): string {
+  mkdirSync(folder, { recursive: true });
+  return folder;
+}
 
 describe("collectPathCandidates", () => {
   it.skipIf(process.platform === "win32")(
@@ -530,7 +586,7 @@ describe("collectPathCandidates", () => {
       kind: "path-shim",
       status: "stale",
       recommendation:
-        "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.",
+        "Update it in the project it belongs to: `npm install @oscharko-dev/keiko@latest`.",
     });
   });
 

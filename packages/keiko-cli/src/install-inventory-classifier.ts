@@ -36,9 +36,8 @@ import {
   fileOrLinkProbe,
   hasProjectManifest,
   hasShim,
-  isNodeModulesBin,
   isNpmCommandLink,
-  packageRootForShimFolder,
+  packageForShimFolder,
   regularFileProbe,
 } from "./install-inventory-path.js";
 import { portableRootCandidate } from "./install-inventory-portable.js";
@@ -163,10 +162,10 @@ function unrecognized(folder: string, context: InstallInventoryScope): Classifie
 // does not count it.)
 function shimFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder | undefined {
   if (!hasShim(folder, context.platform, fileOrLinkProbe(context.readFailureLog))) return undefined;
-  const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
-  if (root === undefined || !existsSync(root)) return undefined;
-  const layout = isNodeModulesBin(folder, context.platform) ? "project" : "shim-folder";
-  return classified(layout, packageCandidate({ kind: "path-shim", root, context }));
+  const found = packageForShimFolder(folder, context.platform, context.readFailureLog);
+  if (found === undefined || !existsSync(found.root)) return undefined;
+  const layout = found.installedAs === "project-bin" ? "project" : "shim-folder";
+  return classified(layout, packageCandidate({ kind: "path-shim", root: found.root, context }));
 }
 
 // On POSIX the npm global prefix the troubleshooting page names holds the package in

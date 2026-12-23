@@ -102,9 +102,9 @@ const REINSTALL_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> =
 
 // A `keiko` on PATH from another project's `node_modules/.bin` belongs to that project.
 const OTHER_PROJECT_UPDATE =
-  "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.";
+  "Update it in the project it belongs to: `npm install @oscharko-dev/keiko@latest`.";
 const OTHER_PROJECT_REINSTALL =
-  "Reinstall it in the project that holds this folder: `npm install @oscharko-dev/keiko`.";
+  "Reinstall it in the project it belongs to: `npm install @oscharko-dev/keiko`.";
 
 function needsReinstall(reason: InstallInventoryReason): boolean {
   return reason === "package-json-damaged" || reason === "install-incomplete";

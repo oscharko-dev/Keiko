@@ -210,6 +210,26 @@ describe("classifyInstallFolder", () => {
   );
 
   it.skipIf(process.platform === "win32")(
+    "calls a folder whose keiko links into a project's node_modules/.bin that project's install",
+    () => {
+      const root = makeRoot();
+      const packageRoot = writeProject(join(root, "proj"), "1.6.0");
+      const projectBin = join(root, "proj", "node_modules", ".bin");
+      mkdirSync(projectBin, { recursive: true });
+      symlinkSync("../@oscharko-dev/keiko/dist/cli/index.js", join(projectBin, "keiko"));
+      mkdirSync(join(root, "bin"), { recursive: true });
+      symlinkSync(join(projectBin, "keiko"), join(root, "bin", "keiko"));
+      expect(classifyInstallFolder(join(root, "bin"), context(root))).toMatchObject({
+        layout: "project",
+        location: realpathSync(packageRoot),
+        status: "stale",
+        recommendation:
+          "Update it in the project it belongs to: `npm install @oscharko-dev/keiko@latest`.",
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "recognizes a half-installed global npm install by npm's dangling command link",
     () => {
       const root = makeRoot();
@@ -251,7 +271,7 @@ describe("classifyInstallFolder", () => {
       layout: "project",
       status: "stale",
       recommendation:
-        "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.",
+        "Update it in the project it belongs to: `npm install @oscharko-dev/keiko@latest`.",
     });
   });
 

@@ -105,7 +105,7 @@ describe("text for people", () => {
 
   it("sends a stale keiko from a project's node_modules/.bin to that project, not to npm -g", () => {
     expect(installRecommendation("path-shim", "older-than-newest", "project-bin")).toBe(
-      "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.",
+      "Update it in the project it belongs to: `npm install @oscharko-dev/keiko@latest`.",
     );
     expect(installRecommendation("path-shim", "older-than-newest")).toContain("--prefix");
     expect(installRecommendation("project-package", "older-than-newest", "project-bin")).toBe(
@@ -119,7 +119,7 @@ describe("text for people", () => {
         "npm install -g --prefix <folder> @oscharko-dev/keiko",
       );
       expect(installRecommendation("path-shim", reason, "project-bin")).toBe(
-        "Reinstall it in the project that holds this folder: `npm install @oscharko-dev/keiko`.",
+        "Reinstall it in the project it belongs to: `npm install @oscharko-dev/keiko`.",
       );
       expect(installRecommendation("project-package", reason)).toBe(
         "Reinstall it in this project: `npm install @oscharko-dev/keiko`.",
