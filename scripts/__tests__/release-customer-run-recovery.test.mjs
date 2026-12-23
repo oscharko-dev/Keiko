@@ -115,6 +115,18 @@ describe("a run that breaks in the middle", () => {
     );
   });
 
+  it("wants every message to run and no confirmation after a reported break", () => {
+    const [way] = BREAKS["recovery-reported"];
+    const answers = way.tries.map((step) => ({ step, outcome: "ended" }));
+    const facts = { ...good, state: "failed", confirmed: undefined, answers };
+    expect(recoveryDefect(way, facts)).toBeUndefined();
+    expect(recoveryDefect(way, { ...facts, confirmed: "confirmed" })).toBe("recovery-still-asked");
+    const asked = [answers[0], { ...answers[1], confirmed: "confirmed" }];
+    expect(recoveryDefect(way, { ...facts, answers: asked })).toBe("recovery-still-asked");
+    const stuck = [answers[0], { ...answers[1], outcome: "locked" }, answers[2]];
+    expect(recoveryDefect(way, { ...facts, answers: stuck })).toBe("second-window-locked");
+  });
+
   it("counts a run that one bad answer ended, although the person can go on", () => {
     const ended = { ...good, state: "failed" };
     const once = (fault) => ({ place: "changes", mistake: { times: 1, fault } });

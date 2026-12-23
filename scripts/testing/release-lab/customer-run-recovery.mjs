@@ -1,6 +1,5 @@
 // A run that breaks in the middle (#4931): the model gives a useless answer, or a program of the run
-// ends. The person confirms the recovery where Keiko asks for it and works on in the same window: it
-// has to accept their next message, and the changes have to stay. A mistake of the model alone must
+// ends. The person works on in the same window, after a recovery where Keiko asks for one: it has to accept their next message, and the changes have to stay. A mistake of the model alone must
 // never ask for a recovery, because it leaves no doubt about what was written.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -110,6 +109,14 @@ const REBOOT = "as-after-a-reboot";
 /** A way whose file stays held while the person goes on. */
 const held = (name, tries, more = {}) => ({ name, holds: true, untilStep: true, tries, ...more });
 
+/** Nobody has to confirm anything, and every one of these messages runs; `history` opens the same
+ * task, and with it the same folder, in the second window. */
+const free = (name, more) => ({
+  ...{ name, asksNothing: true, all: true },
+  tries: ["same-window", "second-window", "history", "restart"],
+  ...more,
+});
+
 const finished = (name, more = {}) => ({
   ...{ name, finishes: true, tries: [MORE, MORE, MORE] },
   ...more,
@@ -160,6 +167,12 @@ export const BREAKS = Object.freeze({
     broken("killed-new-task", "outermost", ["new-task", "restart"]),
     broken("killed-history", "outermost", ["history", "restart"]),
     { name: "finished", tries: ["same-window", "restart"] },
+  ],
+  // What people reported: after a run that broke off, the person just goes on, wherever they do it.
+  "recovery-reported": [
+    free("free-after-killed", { ends: "outermost" }),
+    free("free-after-runtime-killed", { ends: "runtime" }),
+    free("free-after-held", { holds: true, untilStep: true }),
   ],
   held: [
     {
@@ -263,11 +276,24 @@ export function brokenPlan(root, way, beforeLastAnswer = () => undefined) {
   };
 }
 
-function recoveryAsked({ ends, holds, unconfirmed }, { state, stoppedAs = state, confirmed }) {
+function recoveryAsked(
+  { ends, holds, unconfirmed, asksNothing },
+  { state, stoppedAs = state, confirmed },
+) {
   if (stoppedAs !== "recovery-required") return undefined;
   if (ends === undefined && !holds) return "recovery-without-a-reason";
-  if (unconfirmed || confirmed === "confirmed") return undefined;
+  if (unconfirmed || asksNothing || confirmed === "confirmed") return undefined;
   return `recovery-${confirmed ?? "not-offered"}`;
+}
+
+/** The person goes on at once: no confirmation is asked for, and no message is held back. */
+function notFree({ asksNothing }, { confirmed, answers }) {
+  if (!asksNothing) return undefined;
+  const asked = [confirmed, ...answers.map((answer) => answer.confirmed)];
+  if (asked.some((said) => ["confirmed", "not-accepted"].includes(said)))
+    return "recovery-still-asked";
+  const stuck = answers.find(({ outcome }) => outcome !== "ended");
+  return stuck && `${stuck.step}-${stuck.outcome}`;
 }
 
 /** Keiko names a check that failed or did not run at the end; that is no broken run. */
@@ -349,20 +375,28 @@ function changesDefect(way, facts) {
   return facts.kept ? undefined : "changes-lost";
 }
 
+/** In this order: what comes first explains more than what follows from it. */
+const JUDGEMENTS = [
+  changesDefect,
+  otherProgramsDefect,
+  (_way, { answers }) => stopDefect(answers),
+  notFree,
+  recoveryAsked,
+  endDefect,
+  (_way, { answers }) => furtherChangeDefect(answers),
+  (_way, { answers }) => secondBreakDefect(answers),
+  (way, { answers }) => nextMessageDefect(way, answers),
+  heldFileChangedTheResult,
+  oneMistakeEndedTheRun,
+];
+
 /** Why a way did not let the person work on, or `undefined`. */
 export function recoveryDefect(way, facts) {
-  return (
-    changesDefect(way, facts) ??
-    otherProgramsDefect(way, facts) ??
-    recoveryAsked(way, facts) ??
-    stopDefect(facts.answers) ??
-    endDefect(way, facts) ??
-    furtherChangeDefect(facts.answers) ??
-    secondBreakDefect(facts.answers) ??
-    nextMessageDefect(way, facts.answers) ??
-    heldFileChangedTheResult(way, facts) ??
-    oneMistakeEndedTheRun(way, facts)
-  );
+  for (const judge of JUDGEMENTS) {
+    const defect = judge(way, facts);
+    if (defect !== undefined) return defect;
+  }
+  return undefined;
 }
 
 /** Where the window sends a message: a new run, or the next message of one. */
@@ -444,6 +478,15 @@ export async function confirm(window) {
     if (error.name !== "TimeoutError") throw error;
     return "not-accepted";
   }
+}
+
+/** What the window says about a run whose end Keiko could not prove, or `undefined`. */
+async function noteOf(window) {
+  const note = window.getByTestId("coding-run-note").first();
+  if (!(await note.isVisible())) return undefined;
+  return withoutPaths(await note.innerText())
+    .replaceAll("\n", " | ")
+    .slice(0, 300);
 }
 
 const reportOffered = async (window) =>
@@ -792,7 +835,7 @@ async function tryStep(bench, way, step, { window, workbench, known }) {
 
 /** What the person does once the run is over, one step after the other until a message runs. */
 async function afterTheRun(bench, way, { window, picture, workbench, holding, others }) {
-  const facts = { reportOffered: await reportOffered(window) };
+  const facts = { reportOffered: await reportOffered(window), note: await noteOf(window) };
   if (!TERMINAL_STATES.includes(await window.getAttribute("data-state")))
     facts.stoppedAs = await stopRun(window);
   await sleep(way.forMs ?? 0);

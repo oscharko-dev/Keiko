@@ -135,8 +135,9 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   release has to pass everything here, so the job of a published one can end red.
 - `replaced-programs-reported` is the short repeat of what people reported about npm 1.7.2 on Windows,
   for a release head: a first task with "Local" as preselected, except in the project behind a link; tasks that end while every PowerShell
-  starts slowly, with a stop, a start and the next task; and runs that broke off, after which a
-  confirmed recovery has to free the same window, a second one and a new worktree.
+  starts slowly, with a stop, a start and the next task; and runs that broke off or whose file another
+  program holds, after which nobody has to confirm anything and the next message runs in the same
+  window, in a second one and after a restart.
 - `replaced-programs-breaks` and `replaced-programs-faults` break a run in the middle on Windows, in a real
   browser window, a new worktree and Full access. In the first the model calls a tool Keiko does not
   offer, with and without a sentence before it, or an offered one with a wrong argument; or the
