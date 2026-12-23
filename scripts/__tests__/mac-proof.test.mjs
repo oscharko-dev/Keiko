@@ -834,6 +834,13 @@ posix("a run in the VM", () => {
     expect(proofRefs()).toBe("");
   });
 
+  it("takes only a full commit id for --base, never a text Git could read as an option", async () => {
+    const pr = pullRequest();
+    const answer = await prove(pr, machine(), ["--no-sign", "--base=--all"]);
+
+    expect(answer.text).toContain("--base is a full commit id");
+  });
+
   it("checks nothing that would not be accepted, or a --base that would be signed", async () => {
     const pr = changingWorkflow("timeout-minutes: 10", "timeout-minutes: 11");
     expect((await prove(pr)).text).toContain("touches the check itself");

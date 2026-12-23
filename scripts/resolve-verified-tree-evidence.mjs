@@ -81,10 +81,13 @@ const CROSS_PLATFORM = Object.freeze({
   prefix: "Cross-platform smoke",
   legs: [
     { name: "Cross-platform smoke (macos-latest)", leg: { os: "macos-latest", leg: "full" } },
-    ...["full", "install", "install-optional"].map((leg) => ({
-      name: `Cross-platform smoke (windows-latest${leg === "full" ? "" : `, ${leg}`})`,
-      leg: { os: "windows-latest", leg },
-    })),
+    ...["full", "install", "install-optional"].map((leg) => {
+      const suffix = leg === "full" ? "" : `, ${leg}`;
+      return {
+        name: `Cross-platform smoke (windows-latest${suffix})`,
+        leg: { os: "windows-latest", leg },
+      };
+    }),
   ],
 });
 
@@ -158,8 +161,8 @@ export async function api(path, token, wait = delay) {
   let result = await read(path, token);
   for (const milliseconds of READ_AGAIN_AFTER) {
     if (result.answered) break;
-    await wait(milliseconds);
-    result = await read(path, token);
+    await wait(milliseconds); // NOSONAR javascript:S9382 -- a retry: it follows the previous answer
+    result = await read(path, token); // NOSONAR javascript:S9382 -- the same retry
   }
   if (result.error !== undefined) throw result.error;
   if (result.status < 200 || result.status > 299) {
@@ -445,7 +448,7 @@ export async function newestConclusions(repo, runId, token) {
         token,
       )
     );
-    if (!Array.isArray(jobs)) throw new Error(`run ${runId} returned no job list`);
+    if (!Array.isArray(jobs)) throw new TypeError(`run ${runId} returned no job list`);
     for (const job of jobs) {
       if (typeof job?.name !== "string" || !Number.isInteger(job.run_attempt)) {
         throw new Error(`run ${runId} returned an unreadable job`);

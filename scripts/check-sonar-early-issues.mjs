@@ -24,16 +24,55 @@ export function taskId(reportTask) {
   return id;
 }
 
-async function processed({ id, load, token, wait }) {
-  for (let poll = 0; poll < POLLS; poll += 1) {
+// One budget of waits for everything this answer waits for, so that it ends before the job's limit.
+function budget(wait) {
+  let left = POLLS;
+  return async (failure) => {
+    left -= 1;
+    if (left <= 0) throw new Error(failure);
+    await wait(POLL_MILLISECONDS);
+  };
+}
+
+async function processed({ id, load, token, pause }) {
+  for (;;) {
     const status = (await load(`/api/ce/task?id=${id}`, token)).task?.status;
     if (status === "SUCCESS") return;
     if (status === "FAILED" || status === "CANCELED") {
       throw new Error(`SonarCloud did not process the analysis (${status}).`);
     }
-    await wait(POLL_MILLISECONDS);
+    await pause("SonarCloud did not finish processing the analysis in time."); // NOSONAR javascript:S9382 -- a poll: each wait depends on the previous answer
   }
-  throw new Error("SonarCloud did not finish processing the analysis in time.");
+}
+
+// The issue count SonarCloud stores with the pull request when it processes an analysis.
+function countedFor({ pullRequests }, pullRequest, headSha) {
+  const entry = pullRequests?.find((candidate) => candidate.key === pullRequest);
+  if (entry?.commit?.sha !== headSha) {
+    throw new Error("SonarCloud's analysis is not of this head commit.");
+  }
+  const counts = [entry.status?.bugs, entry.status?.vulnerabilities, entry.status?.codeSmells];
+  if (!counts.every(Number.isSafeInteger)) throw new Error("SonarCloud counted no issues.");
+  return counts.reduce((sum, count) => sum + count, 0);
+}
+
+// The list of issues is filled a moment after the analysis counts as processed. An empty list is an
+// answer only when the stored count is zero too.
+async function openIssues({ headSha, load, pullRequest, token, pause }) {
+  const project = encodeURIComponent(SONAR_PROJECT_KEY);
+  const pr = encodeURIComponent(pullRequest);
+  const search = `/api/issues/search?componentKeys=${project}&pullRequest=${pr}&resolved=false&ps=${String(LISTED)}`;
+  for (;;) {
+    const reads = [
+      load(`/api/project_pull_requests/list?project=${project}`, token),
+      load(search, token),
+    ];
+    const [list, issues] = await Promise.all(reads); // NOSONAR javascript:S9382 -- a poll
+    const counted = countedFor(list, pullRequest, headSha);
+    if (!Number.isSafeInteger(issues.total)) throw new Error("SonarCloud named no issue total.");
+    if (issues.total > 0 || counted === 0) return issues;
+    await pause(`SonarCloud counts ${String(counted)} open issue(s) but lists none.`); // NOSONAR javascript:S9382 -- same poll
+  }
 }
 
 export function renderIssues(payload) {
@@ -54,19 +93,9 @@ export async function reportEarlyIssues({
   token,
   wait = delay,
 }) {
-  await processed({ id: taskId(reportTask), load, token, wait });
-  const project = encodeURIComponent(SONAR_PROJECT_KEY);
-  const pr = encodeURIComponent(pullRequest);
-  const [list, issues] = await Promise.all([
-    load(`/api/project_pull_requests/list?project=${project}`, token),
-    load(
-      `/api/issues/search?componentKeys=${project}&pullRequest=${pr}&resolved=false&ps=${String(LISTED)}`,
-      token,
-    ),
-  ]);
-  const commit = list.pullRequests?.find((entry) => entry.key === pullRequest)?.commit?.sha;
-  if (commit !== headSha) throw new Error("SonarCloud's analysis is not of this head commit.");
-  if (!Number.isSafeInteger(issues.total)) throw new Error("SonarCloud named no issue total.");
+  const pause = budget(wait);
+  await processed({ id: taskId(reportTask), load, token, pause });
+  const issues = await openIssues({ headSha, load, pullRequest, token, pause });
   if (issues.total === 0) {
     log(
       `sonar-early: PASS - SonarCloud has no open issue at ${headSha}. ` +

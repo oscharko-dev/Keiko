@@ -25,11 +25,18 @@ const final = workflow.jobs["coverage-sonar"];
 const stepOf = (job, name) => job.steps.find((entry) => entry.name === name);
 const HEAD = "a".repeat(40);
 
-function cloud({ status = "SUCCESS", commit = HEAD, issues = { issues: [], total: 0 } } = {}) {
+const counts = (codeSmells) => ({ bugs: 0, vulnerabilities: 0, codeSmells });
+
+function cloud({
+  status = "SUCCESS",
+  commit = HEAD,
+  issues = { issues: [], total: 0 },
+  counted = counts(issues.total ?? 0),
+} = {}) {
   return vi.fn(async (path) => {
     if (path.startsWith("/api/ce/task")) return { task: { status } };
     if (path.startsWith("/api/project_pull_requests")) {
-      return { pullRequests: [{ commit: { sha: commit }, key: "7" }] };
+      return { pullRequests: [{ commit: { sha: commit }, key: "7", status: counted }] };
     }
     return issues;
   });
@@ -76,7 +83,23 @@ describe("the early SonarCloud answer", () => {
     expect(log.mock.calls[0][0]).not.toContain("\u001b");
   });
 
+  it("waits for the issue list while SonarCloud already counts issues (#4971)", async () => {
+    const counted = counts(1);
+    const late = { total: 1, issues: [{ rule: "javascript:S4624", component: "p:a.mjs" }] };
+    const answers = [{ total: 0, issues: [] }, late];
+    const load = cloud({ counted });
+    const served = load.getMockImplementation();
+    load.mockImplementation((path) =>
+      path.startsWith("/api/issues/search") ? Promise.resolve(answers.shift()) : served(path),
+    );
+
+    expect(await report(load)).toBe(1);
+    expect(answers).toHaveLength(0);
+  });
+
   it.each([
+    ["counted issues that are never listed", cloud({ counted: counts(2) }), "but lists none"],
+    ["an answer without an issue count", cloud({ counted: {} }), "counted no issues"],
     ["a failed analysis", cloud({ status: "FAILED" }), "did not process"],
     ["a cancelled analysis", cloud({ status: "CANCELED" }), "did not process"],
     ["an analysis that never finishes", cloud({ status: "PENDING" }), "in time"],

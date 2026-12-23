@@ -66,13 +66,15 @@ const HOSTED_ONLY = ["dependabot/"];
 // Spelled out in full: a tag may carry the name `dev` or `origin/dev`.
 const DEV = "refs/remotes/origin/dev";
 
+// No shell. A commit named on the command line is checked to be a full commit id before it gets here.
 function output(cwd, args) {
-  return execFileSync(GIT, args, {
+  const read = {
     cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
-  });
+  };
+  return execFileSync(GIT, args, read); // NOSONAR jssecurity:S8705 -- see above
 }
 
 const git = (cwd, ...args) => output(cwd, args).trim();
@@ -312,8 +314,8 @@ async function runSteps(guest, plan, { out, env, control }) {
       continue;
     }
     const damaged = step.name === control?.step;
-    if (damaged) await applyControl(guest, control, out);
-    const answer = await runStep(guest, step, { index, deadline, out, env });
+    if (damaged) await applyControl(guest, control, out); // NOSONAR javascript:S9382 -- the steps of a job run in their order
+    const answer = await runStep(guest, step, { index, deadline, out, env }); // NOSONAR javascript:S9382 -- same order
     failed = answer.code !== 0;
     if (damaged) controlled = failed && answer.output.includes(control.reason);
     results.push({ name: step.name, outcome: failed ? "failure" : "success" });
@@ -393,6 +395,13 @@ function confinedPaths(values) {
   return Object.fromEntries(given.map((flag) => [flag, confined(flag, values[flag])]));
 }
 
+function requireCommitIds({ head, base }) {
+  const isCommit = (value) => /^[0-9a-f]{40}$/u.test(value);
+  if (!isCommit(head)) throw new NotCheckedError("--head is a full commit id");
+  if (base !== undefined && !isCommit(base))
+    throw new NotCheckedError("--base is a full commit id");
+}
+
 function options(argv) {
   const spec = Object.fromEntries(FLAGS.map((name) => [name, { type: "string" }]));
   const flag = { type: "boolean" };
@@ -407,7 +416,7 @@ function options(argv) {
   if (sign && values["red-control"] === true) {
     throw new NotCheckedError("--red-control needs --no-sign");
   }
-  if (!/^[0-9a-f]{40}$/u.test(values.head)) throw new NotCheckedError("--head is a full commit id");
+  requireCommitIds(values);
   const pull = Number(values.pull ?? 0);
   if (!Number.isSafeInteger(pull) || pull < 0) throw new NotCheckedError("--pull is a number");
   const check = values.check ?? "mac-arm64-secure-read";
@@ -416,7 +425,7 @@ function options(argv) {
 
 function outputFolder(out) {
   if (out !== undefined) {
-    mkdirSync(out, { recursive: true });
+    mkdirSync(out, { recursive: true }); // NOSONAR jssecurity:S8707 -- `confinedPaths` has confined it
     return out;
   }
   const parent = join(homedir(), "keiko-mac-checks");

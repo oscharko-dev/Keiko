@@ -110,7 +110,7 @@ function tarProgram(cwd) {
   if (process.platform !== "win32") {
     return resolveHostExecutable("tar", { workspaceRoot: cwd });
   }
-  return join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  return join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32", "tar.exe");
 }
 
 /**

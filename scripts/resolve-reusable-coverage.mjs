@@ -208,8 +208,9 @@ function partOutputs({ packages, scripts, ui }) {
   const legs = (shards) => JSON.stringify(shards.map((shard) => ({ shard })));
   const files = (suite, shards) =>
     shards.length === 0 ? "" : `coverage-blob-${suite}-[${shards.join("")}]`;
+  const listed = suites.map((suite) => `,${suite},`).join("");
   return [
-    `proven-suites=${suites.map((suite) => `,${suite},`).join("")}`,
+    `proven-suites=${listed}`,
     `coverage-partial=${String(packages.length + scripts.length > 0 || ui)}`,
     `coverage-pr-ui=${String(ui)}`,
     `proven-package-shards=${legs(packages)}`,

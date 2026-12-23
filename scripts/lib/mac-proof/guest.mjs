@@ -31,7 +31,7 @@ export function macAddress(bytes = randomBytes(5)) {
   return ["5a", ...[...bytes].map((byte) => byte.toString(16).padStart(2, "0"))].join(":");
 }
 
-export const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
+export const quote = (value) => `'${String(value).replaceAll("'", String.raw`'\''`)}'`;
 
 // The lease file writes every byte without its leading zero.
 const lease = (address) =>
@@ -113,7 +113,7 @@ export class Guest {
         : undefined;
       if (
         this.address !== undefined &&
-        (await this.run("true", { timeoutMs: 20_000 })).code === 0
+        (await this.run("true", { timeoutMs: 20_000 })).code === 0 // NOSONAR javascript:S9382 -- one attempt after the other until the VM answers
       ) {
         return;
       }
