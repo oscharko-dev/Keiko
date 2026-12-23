@@ -4,7 +4,7 @@ import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 const ACKNOWLEDGE_INTERRUPTED_RUN =
   "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“ ({code}).";
 const WINDOWS_CHECK =
-  "Das Ergebnis der Windows-Prozessprüfung steht noch aus. Der unterbrochene Lauf bleibt im Coding-Verlauf.";
+  "Das Ergebnis der Windows-Prozessprüfung steht noch aus. Bis dahin können sich Dateien in diesem Ordner noch ändern. Der unterbrochene Lauf bleibt im Coding-Verlauf.";
 const WINDOWS_UNCONFIRMED =
   "Keiko konnte nicht bestätigen, dass der frühere Prozess beendet ist. Dateien in diesem Ordner können sich noch ändern. Prüfe den Task-Manager oder starte Windows neu.";
 

@@ -661,8 +661,7 @@ export function createRecoveryAcknowledgementMutation(
   if (
     snapshot?.runId !== target.runId ||
     snapshot.revision !== target.revision ||
-    snapshot.state !== "recovery-required" ||
-    snapshot.windowsCleanup === "pending"
+    snapshot.state !== "recovery-required"
   )
     throw codingWorkbenchRuntimeActionError("No recovery acknowledgement is available.");
   return {

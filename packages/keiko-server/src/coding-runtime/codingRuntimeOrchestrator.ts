@@ -4125,8 +4125,19 @@ export class CodingRuntimeOrchestrator {
     current: CodingRuntimeSnapshot,
     expectedRevision: number | undefined,
   ): CodingWorkbenchSlotHold | undefined {
-    if (current.windowsCleanup === "pending")
-      return recoverySlotHold(this.persistWindowsCleanup(current));
+    if (current.windowsCleanup === "pending") {
+      const saved = this.persistWindowsCleanup(current);
+      if (saved.windowsCleanup !== "pending" || expectedRevision !== current.revision)
+        return recoverySlotHold(saved);
+      // The person goes on without the running check, so its question stays open on the record.
+      // The check itself continues and stops only the earlier process it can identify.
+      this.windowsCheckStore(current.runId).recordWindowsCleanup?.(
+        current.runId,
+        "unconfirmed",
+        this.now().toISOString(),
+      );
+      return undefined;
+    }
     // Reading the record for HTTP admission can save the result. The request can only
     // confirm a Windows warning if the caller acted on the now-visible revision.
     if (expectedRevision === undefined && current.windowsCleanup !== "unconfirmed")
@@ -5502,7 +5513,10 @@ export class CodingRuntimeOrchestrator {
       : this.transition(current, "recovery-required", "recovery-required");
   }
 
-  private readonly pendingWindowsChecks = new Map<string, Promise<void>>();
+  private readonly pendingWindowsChecks = new Map<
+    string,
+    { readonly store: CodingRuntimeSnapshotStore; readonly done: Promise<void> }
+  >();
   // The bootstrap actor reads status for every restored lane. Keep a measured result on that
   // actor until the same ledger confirms the write, without repeating a process query or stop.
   private readonly unsavedWindowsCleanup = new Map<
@@ -5533,7 +5547,7 @@ export class CodingRuntimeOrchestrator {
     await this.serialValue(() => {
       this.startupReconcileNow();
     });
-    await Promise.all(this.pendingWindowsChecks.values());
+    await Promise.all([...this.pendingWindowsChecks.values()].map(({ done }) => done));
   }
 
   /** Synchronous bootstrap boundary used before the HTTP dependency graph becomes observable. */
@@ -5618,7 +5632,13 @@ export class CodingRuntimeOrchestrator {
       .finally(() => {
         this.pendingWindowsChecks.delete(runId);
       });
-    this.pendingWindowsChecks.set(runId, check);
+    this.pendingWindowsChecks.set(runId, { store, done: check });
+  }
+
+  // Startup checks the runs of every Workbench, so the row can belong to another window's slot.
+  private windowsCheckStore(runId: string): CodingRuntimeSnapshotStore {
+    const check = this.pendingWindowsChecks.get(runId) ?? this.unsavedWindowsCleanup.get(runId);
+    return check?.store ?? this.deps.snapshots;
   }
 
   private persistWindowsCleanup(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot {
@@ -5633,6 +5653,12 @@ export class CodingRuntimeOrchestrator {
       if (saved?.windowsCleanup === "pending") {
         store.recordWindowsCleanup?.(runId, outcome, this.now().toISOString());
         saved = store.get(runId);
+      }
+      if (saved?.terminalAt !== undefined) {
+        // The person went on before the check ended. Its result remains evidence only.
+        this.unsavedWindowsCleanup.delete(runId);
+        this.logPendingRecovery(saved, origin, reason);
+        return saved;
       }
       if (saved?.windowsCleanup !== outcome) throw new Error("Windows cleanup write unconfirmed");
       this.unsavedWindowsCleanup.delete(runId);
@@ -5715,7 +5741,7 @@ export class CodingRuntimeOrchestrator {
     this.shuttingDown = true;
     this.scheduledWakes?.stop();
     await this.drainStartAdmission();
-    await Promise.all(this.pendingWindowsChecks.values());
+    await Promise.all([...this.pendingWindowsChecks.values()].map(({ done }) => done));
     await this.undoWindow.close("shutdown");
     await this.retryPendingStartCleanup();
     const current = this.current();

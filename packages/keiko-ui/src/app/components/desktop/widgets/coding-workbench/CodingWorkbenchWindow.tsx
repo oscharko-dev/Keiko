@@ -5776,7 +5776,7 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
       <RecoveryButtons
         actions={actions}
         acknowledged={recovery.acknowledged}
-        busy={busy || cleanup === "pending"}
+        busy={busy}
         retryButton={retryButton}
         retryDescriptionId={retryDescriptionId}
         retryDisabled={recovery.retryDisabled}

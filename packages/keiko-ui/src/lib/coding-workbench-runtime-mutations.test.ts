@@ -946,10 +946,10 @@ describe("createRecoveryAcknowledgementMutation", () => {
     ).toThrowError(expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }));
   });
 
-  it("refuses a queued acknowledgement while Windows cleanup is pending", () => {
+  it("sends an acknowledgement while the Windows check still runs", () => {
     const run = snapshot({ state: "recovery-required", windowsCleanup: "pending" });
-    expect(() => createRecoveryAcknowledgementMutation(stateWithRun(run), target)).toThrowError(
-      expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }),
+    expect(createRecoveryAcknowledgementMutation(stateWithRun(run), target).expected).toEqual(
+      target,
     );
   });
 

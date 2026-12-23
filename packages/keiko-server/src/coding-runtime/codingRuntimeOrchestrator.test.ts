@@ -1587,6 +1587,47 @@ describe("CodingRuntimeOrchestrator", () => {
     return root;
   }
 
+  it.each([0, 1])(
+    "lets a person go on while the Windows check of an earlier run in slot %i still runs",
+    async (slot) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const root = await seedInterruptedWindowsRun(createCodingRuntimeSnapshotStore(db, slot));
+      const ledger = createCodingRuntimeRunStore(db);
+      const captured = captureActivityLog();
+      const answer = deferred<"stopped">();
+      const reconcileWindowsRoot = vi.fn(() => answer.promise);
+      const { orchestrator: actor } = fixtureFrom({
+        snapshotStore: ledger.forWorkbench(0),
+        activityLog: captured.activityLog,
+        reconcileWindowsRoot,
+        newRunId: () => "new-run",
+      });
+      actor.startupReconcileNow(ledger);
+      const pending = ledger.get("run-1");
+      if (pending?.windowsCleanup !== "pending") throw new Error("expected a pending check");
+      const confirm = { requestId: "run-1", acknowledged: true };
+      const { revision } = pending;
+      const records = actor.retainedRunRecords();
+      expect(
+        records.acknowledgeRecovery(pending, { ...confirm, expectedRevision: revision }).ok,
+      ).toBe(true);
+      expect(ledger.listRecentActive()).toHaveLength(0);
+      expect((await actor.start({ ...start, requestId: "request-next" })).ok).toBe(true);
+
+      answer.resolve("stopped");
+      await vi.waitFor(() => {
+        expect(
+          captured.records.filter((row) => row.extra?.windowsCleanupReason === "stopped"),
+        ).toMatchObject([{ extra: { runId: "run-1" } }]);
+      });
+      expect(reconcileWindowsRoot).toHaveBeenCalledExactlyOnceWith(root);
+      // The record keeps what the person knew when they went on.
+      expect(ledger.get("run-1")?.windowsCleanup).toBe("unconfirmed");
+      expect(ledger.get("new-run")?.state).not.toBe("recovery-required");
+    },
+  );
+
   it.each(["before", "after"] as const)(
     "retries only an incomplete Windows result write (%s commit)",
     async (fault) => {

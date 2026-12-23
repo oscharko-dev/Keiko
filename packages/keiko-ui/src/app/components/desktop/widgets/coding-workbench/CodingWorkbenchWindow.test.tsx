@@ -6254,7 +6254,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
     });
 
-    it("waits for the Windows process check before allowing acknowledgement", async () => {
+    it("allows acknowledgement while the Windows process check still runs", async () => {
       const previous = recoveryState(false);
       const liveActions = actions();
       const show = (windowsCleanup: "pending" | "unconfirmed"): void => {
@@ -6267,12 +6267,9 @@ describe("CodingWorkbenchWindow", () => {
       const acknowledge = screen.getByRole("button", { name: "Acknowledge recovery" });
       const title = screen.getByRole("heading", { name: "Reconcile before retrying" });
       expect(title.querySelector("svg")).toBeNull();
-      expect(acknowledge).toBeDisabled();
-      expect(
-        screen.getByText(/The result of the Windows process check is still pending/u),
-      ).toBeVisible();
-      fireEvent.click(acknowledge);
-      expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
+      expect(acknowledge).toBeEnabled();
+      const check = screen.getByText(/The result of the Windows process check is still pending/u);
+      expect(check).toHaveTextContent("Files in this folder may still change until then.");
 
       show("unconfirmed");
       view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
