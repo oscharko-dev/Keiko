@@ -49,6 +49,11 @@ export function CodingWorkbenchNativeEditReview({
       className={styles.approvalResearch}
       aria-label={t("codingWorkbench.approval.native.title")}
     >
+      <EditHead
+        masked={changes.some(({ masked }) => masked === true)}
+        open={() => setLarge(true)}
+        t={t}
+      />
       <section
         className={styles["cmp-approval-edit-diff"]}
         aria-label={title}
@@ -57,15 +62,9 @@ export function CodingWorkbenchNativeEditReview({
       >
         <EditDiff files={files} labels={labels} idPrefix="coding-workbench-native-edit" />
       </section>
-      <EditNotes masked={changes.some(({ masked }) => masked === true)} t={t} />
-      <button
-        type="button"
-        className={styles.button}
-        aria-haspopup="dialog"
-        onClick={() => setLarge(true)}
-      >
-        {t("codingWorkbench.approval.native.edit.open")}
-      </button>
+      <p className={styles.approvalResearchDetail}>
+        {t("codingWorkbench.approval.native.edit.help")}
+      </p>
       {large ? (
         <LargeEditView
           title={title}
@@ -79,24 +78,28 @@ export function CodingWorkbenchNativeEditReview({
   );
 }
 
-function EditNotes({
+/** What to know before reading the change, and the way to read it large, also in a small window. */
+function EditHead({
   masked,
+  open,
   t,
 }: {
   readonly masked: boolean;
+  readonly open: () => void;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
-    <>
-      {masked ? (
-        <p className={styles.approvalResearchDetail}>
-          {t("codingWorkbench.approval.native.edit.masked")}
-        </p>
-      ) : null}
-      <p className={styles.approvalResearchDetail}>
-        {t("codingWorkbench.approval.native.edit.help")}
-      </p>
-    </>
+    <div className={styles["cmp-approval-edit-head"]}>
+      {masked ? <p>{t("codingWorkbench.approval.native.edit.masked")}</p> : null}
+      <button
+        className={styles["cmp-approval-edit-open"]}
+        type="button"
+        aria-haspopup="dialog"
+        onClick={open}
+      >
+        {t("codingWorkbench.approval.native.edit.open")}
+      </button>
+    </div>
   );
 }
 

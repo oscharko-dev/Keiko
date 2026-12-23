@@ -746,6 +746,27 @@
         overflow: hidden;
         font: 12px/1.7 var(--font-mono);
       }
+      .wf-spec-large {
+        display: flex;
+        justify-content: flex-end;
+      }
+      .wf-spec-large button {
+        min-height: 24px;
+        border: 0;
+        border-radius: var(--radius-sm);
+        padding: 0;
+        color: var(--accent-text);
+        background: transparent;
+        font: 600 12px/1.4 var(--font-ui);
+        cursor: pointer;
+      }
+      .wf-spec-large button:hover {
+        text-decoration: underline;
+      }
+      .wf-spec-large button:focus-visible {
+        outline: 2px solid var(--accent-text);
+        outline-offset: 2px;
+      }
       .wf-spec-change .fh {
         display: flex;
         flex-wrap: wrap;
@@ -1743,6 +1764,9 @@
           </article>
           <article class="wf-spec-card wf-spec-decision wf-spec-stack" id="wf-approval-change">
             <h3 data-de="Darf Keiko diese 2 Dateien ändern?">May Keiko change these 2 files?</h3>
+            <div class="wf-spec-large">
+              <button type="button" data-de="Groß öffnen">Open large</button>
+            </div>
             <div class="wf-spec-change">
               <div class="fh">
                 <span id="wf-change-1">src/format/duration.ts</span
@@ -1774,7 +1798,7 @@
             <div class="wf-spec-change">
               <div class="fh">
                 <span>src/format/index.ts</span
-                ><span data-de="aus src/format.ts verschoben">moved from src/format.ts</span>
+                ><span data-de="(zuvor src/format.ts)">(previously src/format.ts)</span>
               </div>
               <p class="wf-nolines" data-de="Es ändert sich keine Zeile.">No line changes.</p>
             </div>
@@ -1805,6 +1829,9 @@
           <div class="wf-spec-dock" id="wf-approval-decision-small">
             <article class="wf-spec-card wf-spec-decision wf-spec-stack">
               <h3 data-de="Darf Keiko diese Datei ändern?">May Keiko change this file?</h3>
+              <div class="wf-spec-large">
+                <button type="button" data-de="Groß öffnen">Open large</button>
+              </div>
               <div class="wf-spec-change">
                 <div class="fh">
                   <span id="wf-change-small">src/format/duration.ts</span
@@ -1865,13 +1892,14 @@
                 numbers, signs, highlighting. A list of file names is never enough to decide on.
                 Every file is there: a new empty, moved or deleted file says so in words. A long
                 change scrolls inside its own block; a very large one shows one file and one page at
-                a time, and "Open large" shows the same change in the
+                a time. "Open large" stands above the change, so a small window shows it without a
+                scroll; it opens the same change in the
                 <a href="patterns.html#viewer">Viewer</a>, without answers there.
               </li>
               <li>
                 Allow is offered only while the whole change is shown. When a password or key in it
-                is hidden, one quiet line says so; when the change cannot be shown, the card says
-                that and offers Deny.
+                is hidden, one quiet line above the change says so; when the change cannot be shown,
+                the card says that and offers Deny.
               </li>
               <li>
                 The title and the answers are in view from the first moment, also in a small window:
