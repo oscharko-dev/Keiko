@@ -269,6 +269,7 @@ import {
 import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import {
   decideOpenCodeNativePolicy,
+  openCodeNativeReadRefused,
   openCodeExternalDirectoryAsk,
   openCodeExternalReadCovered,
   openCodeExternalTargetContained,
@@ -287,6 +288,11 @@ import {
   type OpenCodeNativePolicyRequest,
   type OpenCodeNativeMcpGrants,
 } from "./opencodeNativePolicy.js";
+import {
+  parseOpenCodeNativeResultPaths,
+  recordOpenCodeNativeFilteredResult,
+  type OpenCodeNativeResultPathsRequest,
+} from "./opencodeNativeExcludedResults.js";
 import {
   mcpServersNeedingIssuerValidation,
   openCodeNativeMcpAdmission,
@@ -5372,10 +5378,8 @@ function nativeTransportAnswer(
       runs,
     );
   }
-  const nativePolicy = parseNativePolicyBody(body);
-  if (nativePolicy !== undefined) {
-    return handleNativePolicyRequest(nativePolicy, input.signal, deps, approvals, runs);
-  }
+  const hook = nativeHookAnswer(body, input.signal, deps, approvals, runs);
+  if (hook !== undefined) return hook;
   const webSearch = nativeWebSearchTransportValue(body);
   if (webSearch === undefined) return undefined;
   const run = runs.get(webSearch.runId);
@@ -5386,6 +5390,22 @@ function nativeTransportAnswer(
     input.signal,
     input.heldMs ?? 0,
   );
+}
+
+/** What the native policy plugin asks: an action's effect, or which returned paths to keep. */
+function nativeHookAnswer(
+  body: ParsedToolBody | undefined,
+  signal: AbortSignal | undefined,
+  deps: ToolBridgeExecutionDeps,
+  approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
+  runs: ReadonlyMap<string, PreparedRun>,
+): Promise<OpenCodeToolBridgeResponse> | undefined {
+  const results = parseOpenCodeNativeResultPaths(body?.value);
+  if (results !== undefined) return handleNativeResultPaths(results, signal, deps, runs);
+  const policy = parseNativePolicyBody(body);
+  return policy === undefined
+    ? undefined
+    : handleNativePolicyRequest(policy, signal, deps, approvals, runs);
 }
 
 /** A request body that parsed as JSON, wrapped so a JSON `null` or `false` stays distinguishable. */
@@ -5483,6 +5503,38 @@ function mappedActionUnavailable(run: PreparedRun, permission: string): boolean 
   if (inMappedPlan(run)) return action?.risk !== "read";
   if (run.windowsMapped === true && permission === "shell") return run.windowsShell !== true;
   return (run.mappedMcp === true || run.windowsShell === true) && action === undefined;
+}
+
+/** Which of the paths a tool returned on its own the run may not read, by their positions. */
+async function handleNativeResultPaths(
+  asked: OpenCodeNativeResultPathsRequest,
+  signal: AbortSignal | undefined,
+  deps: ToolBridgeExecutionDeps,
+  runs: ReadonlyMap<string, PreparedRun>,
+): Promise<OpenCodeToolBridgeResponse> {
+  const run = runs.get(asked.runId);
+  const related =
+    run?.ready === true
+      ? await nativeSessionRelation(run, asked.sessionID, signal, deps.diagnostics)
+      : undefined;
+  if (run === undefined || related === undefined) {
+    return { status: 403, body: "", rejection: "approval-unavailable" };
+  }
+  const question = {
+    runId: run.runId,
+    sessionID: asked.sessionID,
+    permission: "read",
+    resources: [],
+  };
+  const policy = nativePolicyInput(run, question, deps, Date.now());
+  const excluded = asked.paths.flatMap((path, index) =>
+    openCodeNativeReadRefused(policy, path, asked.sessionID) ? [index] : [],
+  );
+  recordOpenCodeNativeFilteredResult(deps.activityLog, run.runId, {
+    checkedCount: asked.paths.length,
+    excludedCount: excluded.length,
+  });
+  return { status: 200, body: JSON.stringify({ excluded }) };
 }
 
 function nativePolicyInput(

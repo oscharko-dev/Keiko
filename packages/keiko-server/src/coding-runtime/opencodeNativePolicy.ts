@@ -1116,6 +1116,16 @@ function classifiedOrUnresolvable(input: OpenCodeNativePolicyInput): Classified 
   }
 }
 
+/** Whether a `read` of this path would be refused for the run, whoever returned the path. */
+export function openCodeNativeReadRefused(
+  input: Omit<OpenCodeNativePolicyInput, "request">,
+  path: string,
+  sessionID: string,
+): boolean {
+  const request = { runId: "", sessionID, permission: "read", resources: [path] };
+  return "reason" in classifiedOrUnresolvable({ ...input, request });
+}
+
 /**
  * A read tool of a managed server the human chose for this run, or the resource listing and reading
  * of such servers (#4359); a write never qualifies.

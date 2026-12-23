@@ -1,4 +1,5 @@
 import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
+import { openCodeNativeResultFilterSource } from "./opencodeNativeExcludedResults.js";
 import {
   GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS,
   GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
@@ -158,10 +159,12 @@ export function createGeneratedOpenCodeNativePolicyPlugin(
 ): string {
   const programReviewed = options.programReviewed ?? true;
   return [
+    'import { resolve as resolvePath } from "node:path";',
     ...pluginConstantsSource(programReviewed),
     ...mcpMutationSource(),
     ...facadeFetchSource(),
     ...policyEvaluationSource(),
+    ...openCodeNativeResultFilterSource(),
     ...pluginBodySource(options.mcpOnly === true, options.windowsShell === true),
   ].join("\n");
 }
@@ -425,6 +428,7 @@ function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
       ? '      if (event.env) event.env.npm_config_offline = "true";'
       : "      if ((fullAccess || npmRelayBound) && event.env) delete event.env.npm_config_offline;",
     "    });",
+    '    await ctx.tool.hook("execute.after", (event) => filterResult(ctx, event));',
     "    // Code Mode stays available. The producer asserts no permission for a Code Mode program",
     "    // (`execute`) nor for the nested management tools that change state, so the same policy",
     "    // decides them here; a refusal blocks the call with the policy's message.",

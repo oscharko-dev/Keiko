@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5a00bd429fa835fbc3a0ae9ea9291124da1e9f88ff877b8809024a9cb8414b57"
+    "catalogDigest": "ab4f992b2dfedc86ecaac4ece617002bc0ded3d10197dedba599a85e0e094c11"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 860,
-    "proofCount": 886,
-    "resolvedProofCount": 886,
+    "operationCount": 861,
+    "proofCount": 887,
+    "resolvedProofCount": 887,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -521,6 +521,7 @@
         "coding-runtime.native-policy.decided",
         "coding-runtime.native-question.observed",
         "coding-runtime.native-question.routed",
+        "coding-runtime.native-result.filtered",
         "coding-runtime.native-session-tree.observed",
         "coding-runtime.native-step.changed",
         "coding-runtime.native-tool.denied",
@@ -2171,6 +2172,9 @@
     ],
     "coding-runtime.native-question.routed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeQuestions.test.ts"
+    ],
+    "coding-runtime.native-result.filtered.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts"
     ],
     "coding-runtime.native-session-tree.observed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeSessionTree.test.ts"

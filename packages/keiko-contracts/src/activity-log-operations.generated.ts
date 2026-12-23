@@ -15052,6 +15052,42 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "coding-runtime.native-result.filtered",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "coding-runtime.opencodeNativeExcludedResults.recordOpenCodeNativeFilteredResult",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      checkedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      excludedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["coding-runtime-native-policy"],
+    proofIds: ["coding-runtime.native-result.filtered.emitted-line"],
+    releaseImpact: "minor",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "coding-runtime.native-session-tree.observed",
     category: "process",
     owner: "keiko-server",

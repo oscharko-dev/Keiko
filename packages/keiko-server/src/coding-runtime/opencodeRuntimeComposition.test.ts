@@ -5675,6 +5675,51 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     }
   });
 
+  // A search or listing returns files no permission question named: the plugin asks which of them
+  // a `read` of the run would refuse.
+  it("says which returned paths a read of the run would refuse, and records the count", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      activityLog,
+    });
+    const ask = (
+      sessionID: string,
+      paths: readonly string[],
+    ): ReturnType<typeof fixture.runtime.toolBridge.handle> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          action: "native-result-paths",
+          runId: FIXTURE_RUN_ID,
+          sessionID,
+          paths,
+        }),
+      });
+    try {
+      const paths = ["src/index.ts", ".env", "../outside.txt", "config/.env.local"];
+      await expect(ask("ses_tool", paths)).resolves.toMatchObject({
+        status: 200,
+        body: '{"excluded":[1,2,3]}',
+      });
+      await expect(ask("ses_other", paths)).resolves.toMatchObject({ status: 403 });
+      const line = activityLog.events.find(
+        (event) => event.op === "coding-runtime.native-result.filtered",
+      );
+      if (line === undefined) throw new Error("log");
+      expect(
+        expectActivityLogProof(
+          "coding-runtime.native-result.filtered.emitted-line",
+          formatActivityLogProofLine(line),
+        ),
+      ).toMatchObject({ checkedCount: 4, excludedCount: 3 });
+      expect(JSON.stringify(activityLog.events)).not.toContain(".env.local");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   // #3903 AC4: the run's own session may move inside the workspace; the tree records each directory,
   // and once it holds its bound, a move to yet another one is refused rather than lost track of.
   it("admits the run's own session move inside the workspace up to the tree's bound", async () => {

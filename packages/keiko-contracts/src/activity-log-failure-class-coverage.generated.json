@@ -15890,6 +15890,7 @@
           "coding-runtime.native-mcp-local.refused",
           "coding-runtime.native-narrowing.refused",
           "coding-runtime.native-policy.decided",
+          "coding-runtime.native-result.filtered",
           "coding-runtime.native-step.changed",
           "coding-runtime.native-tool.denied",
           "coding-runtime.provider-policy.bound"
@@ -15928,6 +15929,10 @@
           "mode": "correlation"
         },
         {
+          "op": "coding-runtime.native-result.filtered",
+          "mode": "correlation"
+        },
+        {
           "op": "coding-runtime.native-step.changed",
           "mode": "correlation"
         },
@@ -15949,6 +15954,7 @@
         "coding-runtime.native-mcp-local.refused",
         "coding-runtime.native-narrowing.refused",
         "coding-runtime.native-policy.decided",
+        "coding-runtime.native-result.filtered",
         "coding-runtime.native-step.changed",
         "coding-runtime.native-tool.denied",
         "coding-runtime.provider-policy.bound"
@@ -16409,6 +16415,36 @@
             "causeChain": false
           },
           "proofIds": ["coding-runtime.native-policy.decided.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.native-result.filtered",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "checkedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "excludedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.native-result.filtered.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { Script } from "node:vm";
 import { describe, expect, it } from "vitest";
 import {
@@ -91,7 +92,9 @@ async function pluginHarness(
     return Promise.resolve(new Response(JSON.stringify(answer), { status: 200 }));
   };
   const value: unknown = new Script(
-    source.replace("export default", "const plugin =") + "\nplugin;",
+    source
+      .replace('import { resolve as resolvePath } from "node:path";', "")
+      .replace("export default", "const plugin =") + "\nplugin;",
   ).runInNewContext({
     process: {
       env: {
@@ -104,6 +107,7 @@ async function pluginHarness(
       },
     },
     fetch,
+    resolvePath: resolve,
     AbortSignal,
     TextEncoder,
     JSON,

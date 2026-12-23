@@ -206,6 +206,7 @@
   "coding-runtime.native-policy.decided": "tools-workflows",
   "coding-runtime.native-question.observed": "tools-workflows",
   "coding-runtime.native-question.routed": "tools-workflows",
+  "coding-runtime.native-result.filtered": "tools-workflows",
   "coding-runtime.native-session-tree.observed": "tools-workflows",
   "coding-runtime.native-step.changed": "tools-workflows",
   "coding-runtime.native-tool.denied": "tools-workflows",
