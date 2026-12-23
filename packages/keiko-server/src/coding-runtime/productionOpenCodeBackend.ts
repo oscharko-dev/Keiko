@@ -407,8 +407,7 @@ export function createProductionOpenCodeBackend(
   return Object.freeze({
     toolProfile,
     portableTarget: input.portable.target,
-    runIsolation: (project: OpenCodeRunProject): OpenCodeToolIsolation | undefined =>
-      windowsRunIsolation(input, project, toolProfile),
+    runIsolation: runIsolationReader(input, toolProfile),
     windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
@@ -434,6 +433,13 @@ export function createProductionOpenCodeBackend(
       });
     },
   });
+}
+
+function runIsolationReader(
+  input: ProductionOpenCodeBackendInput,
+  toolProfile: OpenCodeToolProfile,
+): NonNullable<ProductionRuntimeBackendResolver["runIsolation"]> {
+  return (project) => windowsRunIsolation(input, project, toolProfile);
 }
 
 function windowsSupervisorWarmup(

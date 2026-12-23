@@ -730,13 +730,13 @@ describe("production OpenCode backend composition", () => {
 
   // #3897: the person chooses per project between Keiko's sandbox and OpenCode's own conditions.
   it.each([
-    ["native", "standalone", "chosen-standalone"],
-    ["native", "sandbox", undefined],
-    ["native", undefined, undefined],
-    ["direct", "standalone", undefined],
+    ["native", "standalone", "standalone", "chosen-standalone"],
+    ["native", "sandbox", "sandbox", undefined],
+    ["native", undefined, "sandbox", undefined],
+    ["direct", "standalone", undefined, undefined],
   ] as const)(
     "starts a pinned Windows run in the %s profile with the stored choice %s",
-    (profile, choice, absence) => {
+    (profile, choice, isolation, absence) => {
       const root = mkdtempSync(join(tmpdir(), "keiko-windows-choice-"));
       try {
         const portable = brokerRuntime(root, "npm-runtime-package");
@@ -750,7 +750,7 @@ describe("production OpenCode backend composition", () => {
         });
         const { projectId, workspaceRoot } = runInput(root).context;
         const toolIsolation = backend.runIsolation?.({ projectId, workspaceRoot });
-        expect(toolIsolation).toBe(profile === "native" ? (choice ?? "sandbox") : undefined);
+        expect(toolIsolation).toBe(isolation);
         backend.createRun({ ...runInput(root), toolIsolation });
         const options = factory.mock.calls.at(-1)?.[0];
         expect(composed.mock.calls.at(-1)?.[0].toolIsolation).toBe(toolIsolation);

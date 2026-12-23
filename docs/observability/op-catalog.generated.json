@@ -149731,7 +149731,7 @@
     {
       "op": "coding-runtime.windows-program-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.ts:462",
+      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.ts:468",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

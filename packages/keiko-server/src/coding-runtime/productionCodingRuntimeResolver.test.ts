@@ -1052,12 +1052,7 @@ describe("production coding runtime resolver", () => {
       expect(host.runShellWithheld?.(request.runId)).toBe(false);
       host.launchResolver.resolve(request);
       expect(runIsolation).toHaveBeenCalledTimes(1);
-      expect(runIsolation).toHaveBeenCalledWith(
-        expect.objectContaining({
-          projectId: expect.any(String),
-          workspaceRoot: expect.any(String),
-        }),
-      );
+      expect(runIsolation).toHaveBeenCalledWith(createRun.mock.calls[0]?.[0].context);
       expect(createRun.mock.calls[0]?.[0].toolIsolation).toBe("sandbox");
       expect(host.runShellWithheld?.(request.runId)).toBe(true);
     });
