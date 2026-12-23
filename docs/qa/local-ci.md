@@ -278,7 +278,7 @@ look ends, and GitHub measures everything.
    containers, never on the Mac itself, where the key is. The jobs run in the usual work directory of
    `ci:local`, so only one run of either goes at a time.
 2. The job `Mac coverage proof` looks every 15 seconds. It waits only while such a claim holds, and
-   starts no new wait after 40 minutes. Without a claim it ends at once. A Mac that dies costs up to six
+   starts no new wait after 38 minutes. Without a claim it ends at once. A Mac that dies costs up to six
    minutes more. The Mac publishes all proofs together, after its last job.
 3. The results travel through Git, as packed files under `refs/mac-coverage-files/<day>/`. A signed run
    removes those of three or more days ago; `scripts/lib/mac-proof/pack.mjs` says how they are packed.

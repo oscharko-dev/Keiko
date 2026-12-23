@@ -426,14 +426,14 @@ posix("a proof of a coverage job", () => {
     expect(await verify(pr, { onSleep: finish })).toMatchObject({ proofs: {}, waited: 45_000 });
   });
 
-  it("never waits longer than forty minutes, however long the Mac goes on", async () => {
+  it("never waits longer than 38 minutes, however long the Mac goes on", async () => {
     const pr = pullRequest();
     publish(pr, CLAIM, claimFor(pr));
     const onSleep = (clock) => {
       if ((clock - NOW) % (5 * MINUTE) !== 0) return;
       publish(pr, CLAIM, claimFor(pr, { aliveUntil: new Date(clock + 6 * MINUTE).toISOString() }));
     };
-    expect((await verify(pr, { onSleep })).waited).toBe(40 * MINUTE);
+    expect((await verify(pr, { onSleep })).waited).toBe(38 * MINUTE);
   });
 
   it.each([

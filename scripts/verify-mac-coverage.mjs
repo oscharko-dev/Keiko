@@ -44,7 +44,7 @@ export const COVERAGE_KEPT = [
 
 const POLL_MS = 15_000;
 /** No claim holds the pull request longer than this, however long the Mac goes on. */
-const LONGEST_WAIT_MS = 40 * 60_000;
+const LONGEST_WAIT_MS = 38 * 60_000;
 /** A claim that promises more than this ahead was not written by our runner. */
 const LONGEST_PROMISE_MS = 10 * 60_000;
 const CLOCK_SKEW_MS = 5 * 60_000;

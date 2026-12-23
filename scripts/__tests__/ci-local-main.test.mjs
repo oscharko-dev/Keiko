@@ -193,6 +193,20 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("starts no filter the account has configured on a file of the checkout", async () => {
+    const directory = join(root, "repository");
+    const git = gitIn(directory);
+    const marker = join(root, "filter-ran");
+    writeFileSync(join(directory, ".gitattributes"), "package.json filter=marker\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "attributes");
+    git("config", "filter.marker.clean", `touch '${marker}'; cat`);
+    git("config", "filter.marker.required", "true");
+    utimesSync(join(directory, "package.json"), new Date(), new Date(Date.now() + 60_000));
+    expect(await runMain("--list")).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("runs nothing on this machine itself and reads no other workflow when told so", async () => {
     const directory = join(root, "repository");
     const git = gitIn(directory);

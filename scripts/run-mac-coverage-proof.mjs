@@ -31,6 +31,7 @@ import { Worker } from "node:worker_threads";
 
 import { inOrder } from "./lib/ci-local/in-order.mjs";
 import { WORK_DIRECTORY } from "./ci-local.mjs";
+import { quietGit } from "./lib/ci-local/candidate.mjs";
 import { NotCheckedError } from "./lib/mac-proof/guest.mjs";
 import { uploadedFile } from "./lib/mac-proof/uploads.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
@@ -103,9 +104,9 @@ function prepare({ cwd, head, base, sign }) {
   return { head, base: merged, tree, workflow, checks };
 }
 
-/** Git without the hooks of this checkout: nothing of the candidate may start on this machine. */
+/** Git without hooks and filters: nothing of the candidate may start on this machine. */
 function plainGit(cwd, ...args) {
-  const quiet = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"];
+  const quiet = [...quietGit(GIT, cwd, process.env), "-c", "commit.gpgsign=false"];
   return execFileSync(GIT, [...quiet, ...args], { cwd, encoding: "utf8", stdio: "pipe" }).trim();
 }
 

@@ -30,12 +30,35 @@ function gitEnvironment(executable) {
   return { ...Object.fromEntries(free), ...IDENTITY };
 }
 
+/** The content filters this account has configured, such as `lfs`. */
+function configuredFilters(executable, cwd, env) {
+  const args = ["config", "--name-only", "--get-regexp", "^filter\\."];
+  try {
+    const names = execFileSync(executable, args, { cwd, encoding: "utf8", env, stdio: "pipe" });
+    return [...new Set([...names.matchAll(/^filter\.(.+)\.[^.\n]+$/gmu)].map(([, name]) => name))];
+  } catch {
+    // Exit 1 says that there is none.
+    return [];
+  }
+}
+
+/**
+ * Options for git commands that also run inside checkouts of the branch: a relative `core.hooksPath`
+ * points into the checkout, and its `.gitattributes` chooses among the configured filters. No hook, no
+ * file monitor and no filter may start, because the branch's code runs only in the jobs.
+ */
+export function quietGit(executable, cwd, env) {
+  const off = configuredFilters(executable, cwd, env).flatMap((name) => [
+    ...["clean", "smudge", "process"].map((part) => `filter.${name}.${part}=`),
+    `filter.${name}.required=false`,
+  ]);
+  return ["core.hooksPath=/dev/null", "core.fsmonitor=false", ...off].flatMap((set) => ["-c", set]);
+}
+
 export function gitIn(cwd) {
   const executable = resolveHostExecutable("git");
   const env = gitEnvironment(executable);
-  // These commands also run inside checkouts of the branch. A relative `core.hooksPath` points into
-  // the checkout, so no hook and no file monitor may start: the branch's code runs only in the jobs.
-  const quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+  const quiet = quietGit(executable, cwd, env);
   return (...args) =>
     execFileSync(executable, [...quiet, ...args], {
       cwd,

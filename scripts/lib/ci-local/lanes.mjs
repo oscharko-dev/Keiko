@@ -183,7 +183,10 @@ export function readResult(path, code) {
     return { result: "failure", outputs: {}, steps: [], crashed: `ended with exit code ${code}` };
   }
   const written = JSON.parse(readFileSync(path, "utf8"));
-  const answers = ANSWERS.filter((name) => written?.[name] !== undefined);
+  if (typeof written?.result !== "string" || !Array.isArray(written.steps)) {
+    return { result: "failure", outputs: {}, steps: [], crashed: "left no readable answer" };
+  }
+  const answers = ANSWERS.filter((name) => written[name] !== undefined);
   return Object.fromEntries(answers.map((name) => [name, written[name]]));
 }
 
