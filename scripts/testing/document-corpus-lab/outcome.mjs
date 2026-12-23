@@ -72,20 +72,44 @@ function baseName(relativePath) {
 const isObject = (value) => typeof value === "object" && value !== null;
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
-// The fields the tracker reads, per event kind. Product output is untrusted: an event without them
-// is the job's finding, never a fault of the lab's tracking.
+const isError = (value) => isObject(value) && typeof value.code === "string";
+const RESULT_COUNTERS = [
+  "totalDocuments",
+  "processedDocuments",
+  "failedDocuments",
+  "skippedDocuments",
+];
+// IndexingResult as the lab reads it: a status, whole-number counters, and a failure with a code.
+const isResult = (value) =>
+  isObject(value) &&
+  typeof value.status === "string" &&
+  RESULT_COUNTERS.every((key) => isCount(value[key])) &&
+  (value.lastError === undefined || isError(value.lastError));
+
+/** The kinds that end a job; each carries the job's result. */
+export const TERMINAL_KINDS = new Set(["job-completed", "job-cancelled", "job-failed"]);
+
+// Every kind of the product's closed IndexingEvent union, with the fields the lab reads. Product
+// output is untrusted: an event of another kind or without those fields is the job's finding, never
+// a fault of the lab's tracking.
 const EVENT_SHAPES = {
+  "job-started": () => true,
+  "document-discovered": () => true,
   "document-extracted": (event) => typeof event.relativePath === "string",
   "document-chunked": (event) => isCount(event.chunkCount),
   "document-embedded": (event) => isCount(event.vectorCount),
-  "document-failed": (event) => isObject(event.error) && typeof event.error.code === "string",
+  "document-skipped": (event) => typeof event.reason === "string",
+  "document-failed": (event) => isError(event.error),
+  "job-completed": (event) => isResult(event.result),
+  "job-cancelled": (event) => isResult(event.result),
+  "job-failed": (event) => isResult(event.result),
 };
 
-/** The problem with an event the product yielded, or null when the tracker can read it. */
+/** The problem with an event the product yielded, or null when the lab can read it. */
 export function eventFlaw(event) {
   if (!isObject(event) || typeof event.kind !== "string") return "malformed-event:no-kind";
-  const shape = EVENT_SHAPES[event.kind];
-  return shape === undefined || shape(event) ? null : `malformed-event:${event.kind}`;
+  if (!Object.hasOwn(EVENT_SHAPES, event.kind)) return "malformed-event:unknown-kind";
+  return EVENT_SHAPES[event.kind](event) ? null : `malformed-event:${event.kind}`;
 }
 
 function trackerHandlers({ pathById, stateOf, settled }) {

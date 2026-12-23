@@ -110,6 +110,9 @@ function generatedCorpus(cacheDir) {
   return { digest: "g".repeat(64), documents };
 }
 
+// The first line of the real job child: the lab's own modules loaded.
+const STARTED = 'await new Promise((done) => process.send({ type: "started" }, done));\n';
+
 function childScript(dir, name, body) {
   const path = join(dir, `${name}.mjs`);
   writeFileSync(path, body);
@@ -162,7 +165,8 @@ describe("document corpus lab: measured job process", () => {
   const dir = freshDir("children");
 
   it("classifies a crash, a hang, a runaway and a job that cannot set itself up", async () => {
-    const crash = childScript(dir, "crash", "process.exit(7);\n");
+    const crash = childScript(dir, "crash", `${STARTED}process.exit(7);\n`);
+    const early = childScript(dir, "early", "process.exit(7);\n");
     const hang = childScript(dir, "hang", "setInterval(() => undefined, 1000);\n");
     const runaway = childScript(
       dir,
@@ -177,6 +181,18 @@ describe("document corpus lab: measured job process", () => {
     const spec = { mode: "single", docsDir: dir, storeDir: dir };
     const crashed = await spawnJob(spec, { jobDir: join(dir, "j-crash"), childPath: crash });
     expect(crashed).toMatchObject({ status: "crash", exitCode: 7 });
+    // Ended before the lab's own modules loaded: the lab's failure, never a document's crash.
+    const unstarted = await spawnJob(spec, { jobDir: join(dir, "j-early"), childPath: early });
+    expect(unstarted.status).toBe("bench-error");
+    const missing = await spawnJob(spec, {
+      jobDir: join(dir, "j-missing"),
+      forkImpl: () => {
+        const child = new EventEmitter();
+        globalThis.queueMicrotask(() => child.emit("error", new Error("spawn failed")));
+        return child;
+      },
+    });
+    expect(missing.status).toBe("bench-error");
     const hung = await spawnJob(spec, {
       jobDir: join(dir, "j-hang"),
       childPath: hang,
@@ -353,17 +369,20 @@ describe("document corpus lab: run edge cases", () => {
         ),
         spec,
       });
+    // Every document settled through work already under way when the cancel came.
     const lateCancel = () =>
       completed({
         cancelled: {
           job: {
-            status: "succeeded",
+            status: "cancelled",
             processedDocuments: 2,
             failedDocuments: 0,
             skippedDocuments: 0,
           },
           notRunning: true,
           escaped: null,
+          abortSent: true,
+          startedAfterAbort: 0,
         },
         resumed: { job: { status: "succeeded" }, notRunning: true, escaped: null },
         documents: {},
@@ -382,7 +401,7 @@ describe("document corpus lab: run edge cases", () => {
     ).rejects.toThrow(/did not stop in the middle/);
     const ignored = () => {
       const job = lateCancel();
-      job.result.cancelled.abortSent = true;
+      job.result.cancelled.job.status = "succeeded";
       return job;
     };
     const run = await runCorpus(
@@ -575,11 +594,24 @@ describe("document corpus lab: progress, exits and environment", () => {
   });
 
   it("calls exit code 3 a crash unless the child wrote its own setup record", async () => {
-    const abort = childScript(dir, "abort", "process.exit(3);\n");
+    const abort = childScript(dir, "abort", `${STARTED}process.exit(3);\n`);
     const spec = { mode: "single", docsDir: dir, storeDir: dir };
     const job = await spawnJob(spec, { jobDir: join(dir, "j-abort"), childPath: abort });
     expect(job).toMatchObject({ status: "crash", exitCode: 3 });
   }, 60_000);
+
+  it("names a file the lab cannot read after the job as the lab's failure", async () => {
+    const child = fakeChild();
+    const jobDir = join(dir, "j-locked");
+    mkdirSync(join(jobDir, "peak-rss.txt"), { recursive: true });
+    const pending = spawnJob(
+      { mode: "single", docsDir: dir, storeDir: dir },
+      { jobDir, forkImpl: () => child, timers: manualTimers() },
+    );
+    writeFileSync(join(jobDir, "peak-rss.txt", "x"), "");
+    child.emit("close", 0);
+    expect((await pending).status).toBe("bench-error");
+  });
 
   it("passes only the allowlisted variables to a job", () => {
     const env = childEnvironment("peak.txt", 5, {
@@ -662,14 +694,19 @@ async function runStubbed(fixture, cancelResume, single = indexedSingle(fixture.
 }
 
 describe("document corpus lab: cancel and resume judged only in the middle", () => {
-  it("refuses a cancel that settled no document or every document", async () => {
+  it("refuses only a cancel that settled every document through work under way", async () => {
     const fixture = twoEntryCache("midway");
-    await expect(runStubbed(fixture, cancelResumeStub({ settled: 0 }))).rejects.toThrow(
-      /did not stop in the middle/,
-    );
     await expect(runStubbed(fixture, cancelResumeStub({ settled: 2 }))).rejects.toThrow(
       /did not stop in the middle/,
     );
+    // Every other outcome is the product's finding, fail-closed.
+    const zero = await runStubbed(fixture, cancelResumeStub({ settled: 0 }));
+    expect(zero.cancelResume.problems[0]).toBe("job-counters-inconsistent");
+    const unreached = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 1, status: "succeeded", abortSent: false }),
+    );
+    expect(unreached.cancelResume.problems[0]).toBe("cancel-not-reached:1");
   });
 
   it("keeps a failed pod summary of the all-documents job a finding of that job", async () => {
@@ -997,6 +1034,8 @@ describe("document corpus lab: who a throw belongs to", () => {
         null,
         { kind: "document-failed", relativePath: "x.pdf" },
         { kind: "document-embedded", documentId: "d", vectorCount: "many" },
+        { kind: "job-progress", result: { status: "weird" } },
+        { kind: "job-completed", result: null },
       ]),
       {},
       options,
@@ -1004,9 +1043,13 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(run.malformedEvents).toEqual([
       "malformed-event:document-embedded",
       "malformed-event:document-failed",
+      "malformed-event:job-completed",
       "malformed-event:no-kind",
+      "malformed-event:unknown-kind",
     ]);
     expect(run.documents).toEqual({});
+    // Neither an unknown kind nor an unreadable end is taken as the job's end.
+    expect(run.job.status).toBe("no-terminal-event");
   });
 
   it("lets a fault in the lab's own tracking end the child instead of blaming the product", async () => {

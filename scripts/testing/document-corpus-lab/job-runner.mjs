@@ -62,15 +62,28 @@ function overMemory(memoryMarker, peakRssBytes, memoryLimitBytes) {
   return memoryMarker || (peakRssBytes !== null && peakRssBytes > memoryLimitBytes);
 }
 
+// Whether the lab itself failed inside the job: a native abort() also exits with 3 on Windows, so
+// only the child's own record makes that code ours; 74 is the child's own I/O failure.
+function labFailedInJob(code, result) {
+  return (code === BENCH_ERROR_EXIT && result?.benchError !== undefined) || code === LAB_IO_EXIT;
+}
+
 /** How a finished job process is classified; only counts and closed statuses leave it. */
-export function classifyExit({ hung, code, peakRssBytes, memoryMarker, result, memoryLimitBytes }) {
+export function classifyExit({
+  hung,
+  code,
+  peakRssBytes,
+  memoryMarker,
+  result,
+  memoryLimitBytes,
+  started = true,
+}) {
   if (hung) return "hang";
   if (overMemory(memoryMarker, peakRssBytes, memoryLimitBytes)) return "memory-limit";
-  // A native abort() also exits with 3 on Windows: only the child's own setup record makes it ours.
-  if (code === BENCH_ERROR_EXIT && result?.benchError !== undefined) return "bench-error";
-  if (code === LAB_IO_EXIT) return "bench-error";
+  if (labFailedInJob(code, result)) return "bench-error";
   if (code === 0 && result !== undefined && result.benchError === undefined) return "completed";
-  return "crash";
+  // A process that never started, or ended before the lab's own modules loaded, is the lab's failure.
+  return started ? "crash" : "bench-error";
 }
 
 /** The job's whole environment: the inherited allowlist and the lab's own settings. */
@@ -188,6 +201,10 @@ function awaitEnd(child, limits, elapsed) {
   return new Promise((resolvePromise) => {
     let hung = false;
     let settled = false;
+    let started = false;
+    child.on("message", (message) => {
+      if (message?.type === "started") started = true;
+    });
     const stderrTail = collectStderrTail(child);
     const stopWatch = watchProgress(
       child,
@@ -198,26 +215,29 @@ function awaitEnd(child, limits, elapsed) {
       },
       { timers, probe },
     );
+    const classify = (code) => {
+      const peakRssBytes = readPeak(peakPath);
+      const result = readResult(resultPath);
+      const memoryMarker = stderrTail().includes(MEMORY_MARKER);
+      const input = { hung, code, peakRssBytes, memoryMarker, result, memoryLimitBytes, started };
+      const status = classifyExit(input);
+      const kept = status === "completed" ? result : undefined;
+      return { status, exitCode: code, result: kept, peakRssBytes, durationMs: elapsed() };
+    };
     const finish = (code) => {
       if (settled) return;
       settled = true;
       stopWatch();
-      const peakRssBytes = readPeak(peakPath);
-      const result = readResult(resultPath);
-      const memoryMarker = stderrTail().includes(MEMORY_MARKER);
-      const status = classifyExit({
-        hung,
-        code,
-        peakRssBytes,
-        memoryMarker,
-        result,
-        memoryLimitBytes,
-      });
-      const kept = status === "completed" ? result : undefined;
-      resolvePromise({ status, exitCode: code, result: kept, peakRssBytes, durationMs: elapsed() });
+      try {
+        resolvePromise(classify(code));
+      } catch {
+        // The lab could not read what the job left (a locked or vanished file): its own failure.
+        const durationMs = elapsed();
+        resolvePromise({ status: "bench-error", exitCode: code, peakRssBytes: null, durationMs });
+      }
     };
     // `close` comes after the child's streams have ended, so the stderr tail is complete. A process
-    // that could not even start ends through `error`, as a crash.
+    // that could not even start ends through `error` before it could send `started`.
     child.on("close", finish);
     child.on("error", () => finish(null));
   });

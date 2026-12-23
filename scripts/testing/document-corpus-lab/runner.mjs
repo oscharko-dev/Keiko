@@ -266,21 +266,26 @@ function cancelledMidway(cancelled, corpusSize) {
 }
 
 /**
- * How the cancelled run broke the cancel contract, or null when it kept it or the lab could not test.
- * A fatal failure wins over a cancel in the product (resolveJobStatus), so a run that ended failed
- * is named with its cause. A run that ended `cancelled` though the lab never sent the cancel, or
- * that went on to the end, or past every document by starting new ones after the cancel, did not
- * honour it. A run that settled every document only through work already under way when the cancel
- * came is one the lab could not test.
+ * How the cancelled run broke the cancel contract, or null for the only two outcomes that are not
+ * the product's finding: it ended `cancelled` in the middle (judged further), or it settled every
+ * document only through work already under way when the cancel came (the lab could not test).
+ * Every other outcome is named, fail-closed: a fatal failure, which wins over a cancel in the product
+ * (resolveJobStatus); fewer settled documents than the cancel waited for; `cancelled` though the lab
+ * never sent the cancel; a cancel ignored to the end or past every document by starting new ones; or
+ * counters that contradict the documents the lab saw settle.
  */
-function cancelBreach(cancelled, corpusSize) {
+function cancelBreach(cancelled, corpusSize, cancelAfter) {
   const { status } = cancelled.job;
   if (status === "failed") return `cancelled-run-failed:${String(cancelled.job.lastErrorCode)}`;
-  if (cancelled.abortSent !== true)
-    return status === "cancelled" ? "cancelled-without-cancel" : null;
+  if (cancelled.abortSent !== true) {
+    if (status === "cancelled") return "cancelled-without-cancel";
+    return `cancel-not-reached:${String(cancelAfter)}`;
+  }
   if (status !== "cancelled") return "cancel-not-honoured";
-  const pastEnd = settledAtCancel(cancelled.job) >= corpusSize;
-  return pastEnd && (cancelled.startedAfterAbort ?? 0) > 0 ? "cancel-not-honoured" : null;
+  const settled = settledAtCancel(cancelled.job);
+  if (!(settled >= cancelAfter)) return "job-counters-inconsistent";
+  if (settled < corpusSize) return null;
+  return (cancelled.startedAfterAbort ?? 0) > 0 ? "cancel-not-honoured" : null;
 }
 
 function unhonouredCancelProblems(result, named) {
@@ -299,9 +304,9 @@ function sameCounts(left, right) {
 }
 
 // A broken cancel contract is the product's finding (see cancelBreach); null when there is none.
-function cancelFinding(job, available) {
+function cancelFinding(job, available, cancelAfter) {
   const { cancelled } = job.result;
-  const named = cancelBreach(cancelled, available.length);
+  const named = cancelBreach(cancelled, available.length, cancelAfter);
   if (named === null) return null;
   return {
     status: "not-judged",
@@ -319,7 +324,7 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const early = cancelResumeFindings(job.result);
   if (early.length > 0) return { status: "not-judged", problems: early, job };
   const { cancelled, resumed, counts } = job.result;
-  const productFinding = cancelFinding(job, available);
+  const productFinding = cancelFinding(job, available, cancelAfter);
   if (productFinding !== null) return productFinding;
   if (!cancelledMidway(cancelled, available.length)) {
     throw new BenchFailure("the cancelled job did not stop in the middle of the corpus");

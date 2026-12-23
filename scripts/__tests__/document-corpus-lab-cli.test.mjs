@@ -110,7 +110,8 @@ function okSpawn(documents) {
       cancelled: {
         job: {
           status: "cancelled",
-          processedDocuments: 3,
+          // The lab cancels once half the documents settled.
+          processedDocuments: Math.floor(documents.length / 2),
           failedDocuments: 0,
           skippedDocuments: 0,
         },

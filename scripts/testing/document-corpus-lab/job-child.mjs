@@ -21,13 +21,14 @@
 // of that job: a throw from its iterator as `escaped`, an event the lab cannot read in
 // `malformedEvents`, a later step by name in `afterJobErrors`. Every product event and activity
 // line is a heartbeat to the parent, which classifies a job that sends none for its stated time as a
-// hang. The result is written to the spec's result file.
+// hang. Its first message, `started`, tells the parent that the lab's own modules loaded, so an
+// exit before it is the lab's failure. The result is written to the spec's result file.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { createDocumentTracker, eventFlaw, mergeResumed } from "./outcome.mjs";
+import { TERMINAL_KINDS, createDocumentTracker, eventFlaw, mergeResumed } from "./outcome.mjs";
 
 const CAPSULE_ID = "document-corpus-lab";
 
@@ -191,7 +192,7 @@ export function afterJob(errors, step, fn) {
 // documents settled.
 function observeEvent(watch, event) {
   watch.tracker.observe(event);
-  if (event.kind.startsWith("job-") && event.kind !== "job-started") watch.terminal = event.result;
+  if (TERMINAL_KINDS.has(event.kind)) watch.terminal = event.result;
   if (watch.cancelAfter === undefined || watch.controller.signal.aborted) return;
   if (watch.tracker.settledCount() >= watch.cancelAfter) {
     watch.controller.abort();
@@ -359,9 +360,11 @@ export function throttledHeartbeat(send, now = Date.now) {
 }
 
 async function main(specPath) {
+  const send = (message) => process.send?.(message);
+  // The lab's own modules loaded: an exit before this message is the lab's failure, not a crash.
+  send({ type: "started" });
   refuseNetwork();
   const spec = readSpec(specPath);
-  const send = (message) => process.send?.(message);
   let result;
   try {
     const product = await loadProduct();
