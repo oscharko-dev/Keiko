@@ -1227,7 +1227,9 @@ including when its previous Workbench falls above the current configured limit. 
 when an earlier start did) and `acknowledged`. An interrupted plain Windows run adds an outcome
 under the same correlation with `windowsCleanupReason`. Only `absent`, `rebooted` and `stopped`
 complete the check. Missing or mismatched identity, ambiguity, an unavailable process list
-and an unconfirmed stop require a warning before acknowledgment. No PID, creation time, boot
+and an unconfirmed stop require a warning before acknowledgment. A person may acknowledge while
+the check still runs. The outcome line then follows `coding-runtime.run.recovery-acknowledged`
+with `acknowledged: true`, and the ledger row keeps `unconfirmed`. No PID, creation time, boot
 time or command output is logged. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
 `blockedBy` (`run-starting`, `run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding

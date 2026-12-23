@@ -1628,6 +1628,46 @@ describe("CodingRuntimeOrchestrator", () => {
     },
   );
 
+  it("saves the Windows result after an acknowledgement that failed half way", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const store = createCodingRuntimeSnapshotStore(db);
+    await seedInterruptedWindowsRun(store);
+    const ledger = createCodingRuntimeRunStore(db);
+    const captured = captureActivityLog();
+    const answer = deferred<"stopped">();
+    const { orchestrator: actor } = fixtureFrom({
+      snapshotStore: {
+        ...store,
+        acknowledgeRecovery: () => {
+          throw new RangeError(PRIVATE_FAILURE_TEXT);
+        },
+      },
+      activityLog: captured.activityLog,
+      reconcileWindowsRoot: () => answer.promise,
+    });
+    actor.startupReconcileNow(ledger);
+    const pending = ledger.get("run-1");
+    if (pending === undefined) throw new Error("expected the interrupted run");
+    expect(() =>
+      actor.retainedRunRecords().acknowledgeRecovery(pending, {
+        requestId: "run-1",
+        acknowledged: true,
+        expectedRevision: pending.revision,
+      }),
+    ).toThrow(RangeError);
+    expect(ledger.get("run-1")).toMatchObject({ windowsCleanup: "unconfirmed" });
+    expect(ledger.get("run-1")?.terminalAt).toBeUndefined();
+
+    answer.resolve("stopped");
+    await vi.waitFor(() => {
+      expect(ledger.get("run-1")?.windowsCleanup).toBe("done");
+    });
+    expect(
+      captured.records.filter((row) => row.extra?.windowsCleanupReason === "stopped"),
+    ).toHaveLength(1);
+  });
+
   it.each(["before", "after"] as const)(
     "retries only an incomplete Windows result write (%s commit)",
     async (fault) => {

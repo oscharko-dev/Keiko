@@ -6269,7 +6269,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(title.querySelector("svg")).toBeNull();
       expect(acknowledge).toBeEnabled();
       const check = screen.getByText(/The result of the Windows process check is still pending/u);
-      expect(check).toHaveTextContent("Files in this folder may still change until then.");
+      expect(check).toHaveTextContent("Files in this folder may still change.");
 
       show("unconfirmed");
       view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);

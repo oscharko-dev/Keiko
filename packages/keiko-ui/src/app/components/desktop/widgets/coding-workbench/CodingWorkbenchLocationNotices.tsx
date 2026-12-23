@@ -109,6 +109,8 @@ function StartPlaceNotice({
   // An ordinary folder has no worktree to offer, so its one answer is the folder itself.
   const inFolder = question === "folder";
   const localOffered = offeredLocations === undefined || offeredLocations.includes("local");
+  // The folder question has one answer, so it is the main one there.
+  const localEmphasis = inFolder ? {} : { variant: "ghost" as const };
   return (
     <InlineMessage
       tone="warn"
@@ -127,7 +129,7 @@ function StartPlaceNotice({
           )}
           {localOffered ? (
             <Button
-              {...(inFolder ? {} : { variant: "ghost" as const })}
+              {...localEmphasis}
               onClick={() => {
                 locationState.requestSelection({
                   kind: "location",

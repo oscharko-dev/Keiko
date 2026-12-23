@@ -95,7 +95,7 @@ Open the interrupted run in Coding History and check the saved work. While the w
 cannot switch, the saved conversation remains available read-only.
 
 - `windows-cleanup-pending` means the Windows check has no saved result yet. Files in the folder may
-  still change until then. Wait for the check, or choose **Acknowledge recovery** to go on without it.
+  still change. Wait for the check, or choose **Acknowledge recovery** to go on without it.
 - `windows-cleanup-unconfirmed` means files in the folder may still change. Check Task Manager
   or restart Windows. Open the interrupted run and choose **Acknowledge recovery**.
 - `recovery-unacknowledged` means the run still needs **Acknowledge recovery**. A completed

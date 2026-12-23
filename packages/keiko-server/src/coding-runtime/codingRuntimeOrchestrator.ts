@@ -1995,6 +1995,15 @@ function slotRefusal(slotHold: CodingWorkbenchSlotHold): SlotRefusal {
   return { ok: false, failureCode: "active-run-conflict", slotHold };
 }
 
+/** An acknowledgement that failed half way leaves `unconfirmed` on an open row: a proof still counts. */
+function windowsResultMissing(
+  { windowsCleanup, terminalAt }: CodingRuntimeSnapshot,
+  outcome: ReturnType<typeof windowsCleanupOutcome>,
+): boolean {
+  if (windowsCleanup === "pending") return true;
+  return windowsCleanup === "unconfirmed" && outcome === "done" && terminalAt === undefined;
+}
+
 function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unconfirmed" {
   return reason === "absent" || reason === "rebooted" || reason === "stopped"
     ? "done"
@@ -5615,8 +5624,9 @@ export class CodingRuntimeOrchestrator {
       this.persistWindowsCleanup(snapshot);
       return;
     }
-    // Reserve synchronously before any process query. No acknowledgement or new
-    // run can race the check and its one stop attempt.
+    // Reserve synchronously before any process query, so one run is checked only once at a time.
+    // A person may acknowledge and start the next run meanwhile: the check stops only the earlier
+    // process that matches number, creation time and boot time.
     store.recordWindowsCleanup(runId, "pending", this.now().toISOString());
     const check = this.verifyWindowsRoot(store, runId)
       .then((reason) => {
@@ -5650,7 +5660,7 @@ export class CodingRuntimeOrchestrator {
     try {
       // A failure after commit can leave only the confirming read outstanding.
       let saved = store.get(runId);
-      if (saved?.windowsCleanup === "pending") {
+      if (saved !== undefined && windowsResultMissing(saved, outcome)) {
         store.recordWindowsCleanup?.(runId, outcome, this.now().toISOString());
         saved = store.get(runId);
       }

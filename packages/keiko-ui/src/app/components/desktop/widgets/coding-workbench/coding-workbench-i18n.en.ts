@@ -3,7 +3,7 @@ import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 const ACKNOWLEDGE_INTERRUPTED_RUN =
   "Open the interrupted run and choose “Acknowledge recovery” ({code}).";
 const WINDOWS_CHECK =
-  "The result of the Windows process check is still pending. Files in this folder may still change until then. The interrupted run stays in Coding History.";
+  "The result of the Windows process check is still pending. Files in this folder may still change. The interrupted run stays in Coding History.";
 const WINDOWS_UNCONFIRMED =
   "Keiko could not confirm that the earlier process has ended. Files in this folder may still change. Check Task Manager or restart Windows.";
 
