@@ -595,13 +595,16 @@ describe("the aggregator still fails closed", () => {
         step.run === "node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}",
     );
     expect(qualify).toHaveLength(1);
-    // Only a valid proof from our Mac leaves the qualification out, and only for the macOS arm64
-    // leg: every other leg, and that one without a proof, runs it.
-    expect(qualify[0].if).toBe("env.PROVEN != 'true'");
-    expect(job.env.PROVEN).toBe(
-      "${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.result == 'success' && " +
-        "contains(needs.mac-proof.outputs.covered, '\"mac-arm64-secure-read\"') }}",
+    // Only where our Mac answers the macOS arm64 leg is the qualification left out: there a step
+    // demands the signed proof and is red without it. Every other leg runs the qualification.
+    expect(qualify[0].if).toBe("env.OURS != 'true'");
+    expect(job.env.OURS).toBe(
+      "${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true' }}",
     );
+    const demand = job.steps.find((step) => step.name === "Require the signed proof of our Mac");
+    expect(demand.if).toBe("env.OURS == 'true'");
+    expect(demand["continue-on-error"]).toBeUndefined();
+    expect(demand.run).toContain("--require mac-arm64-secure-read");
     expect(jobs.ci.needs).toContain("portable-secure-read");
     expect(jobs.ci.steps[0].env.PORTABLE_SECURE_READ_RESULT).toBe(
       "${{ needs.portable-secure-read.result }}",

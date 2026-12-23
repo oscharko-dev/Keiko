@@ -32,7 +32,6 @@ import {
   GIT,
   guardedChange,
   REGISTER_PATH,
-  releasesVersion,
   WORKFLOW_PATH,
 } from "./verify-mac-proof.mjs";
 
@@ -61,7 +60,7 @@ export function running(folder = CLONE) {
 }
 
 // A pull request run uses no proof for these (ci.yml, job `mac-proof`), so no VM is booted for them.
-const HOSTED_ONLY = ["release/", "hotfix/", "dependabot/"];
+const HOSTED_ONLY = ["dependabot/"];
 
 // Spelled out in full: a tag may carry the name `dev` or `origin/dev`.
 const DEV = "refs/remotes/origin/dev";
@@ -95,7 +94,7 @@ function requireProvableBranch(cwd, head) {
     throw new NotCheckedError("the head is not the tip of a branch of this repository");
   }
   if (names.every((name) => HOSTED_ONLY.some((prefix) => name.toLowerCase().startsWith(prefix)))) {
-    throw new NotCheckedError("release, hotfix and Dependabot heads are checked on GitHub only");
+    throw new NotCheckedError("Dependabot heads are checked on GitHub only");
   }
 }
 
@@ -114,9 +113,6 @@ function requireAcceptable(cwd, { dev, merged, tree, workflow }) {
   }
   const changed = git(cwd, "diff", "--name-only", "--no-renames", "-z", merged, tree);
   const guarded = guardedChange(changed.split("\0").filter(Boolean));
-  if (releasesVersion(merged, tree, cwd)) {
-    throw new NotCheckedError("a release is checked on GitHub only");
-  }
   const own = file(cwd, `${dev}:${WORKFLOW_PATH}`);
   if (workflow !== own || guarded !== undefined) {
     throw new NotCheckedError("no proof would be accepted: the change touches the check itself");

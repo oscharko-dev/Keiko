@@ -1692,17 +1692,18 @@ jobs:
   mac-proof:
     name: Mac proof
     needs: verified-tree
-    # Pull requests into dev from branches of this repository, never for a fork or a release, hotfix
-    # or dependency branch; and the push run of dev that a merge starts, which repeats the matrix when
-    # the pull request left no complete green run to reuse. A push knows only its commit: there the
-    # verifier's rules for tree, version and changed files decide.
-    if: ${{ needs.verified-tree.outputs.tree-verified != 'true' && vars.KEIKO_MAC_PROOF == 'on' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'hotfix/') && !startsWith(github.head_ref, 'dependabot/'))) }}
+    # Who answers the Apple Silicon leg of portable-secure-read: the project's own Mac, by a signed
+    # proof, or a hosted Mac. Our Mac answers pull requests into dev from branches of this repository
+    # and the push run of dev; never a fork or a Dependabot branch, whose code must not run there.
+    # Nightly and dispatched runs use a hosted Mac. The repository variable KEIKO_MAC_PROOF=off is
+    # the way back.
+    if: ${{ needs.verified-tree.outputs.tree-verified != 'true' && vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      covered: ${{ steps.verify.outputs.covered }}
+      ours: ${{ steps.decide.outputs.applies }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1711,14 +1712,15 @@ jobs:
           fetch-depth: 0
       # Nothing of the change runs in this job: no setup action that starts tools inside the
       # checkout, and no script of its tree. The verifier needs only the Node.js of the image.
-      - id: verify
-        name: Verify the proofs with the verifier of dev
+      - id: decide
+        name: Ask the verifier of dev whether a proof can count
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           git fetch --quiet --no-tags origin refs/heads/dev
-          git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
-          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"
+          if git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"; then
+            node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"
+          fi
 
   portable-secure-read:
     name: Portable secure-read smoke (${{ matrix.platform_target }})
@@ -1738,53 +1740,60 @@ jobs:
             runner: macos-26
           - platform_target: macos-x64
             runner: macos-15-intel
-    # A check proven on our Mac for this exact tree needs no Mac here (docs/qa/local-ci.md).
-    runs-on: ${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.result == 'success' && contains(needs.mac-proof.outputs.covered, '"mac-arm64-secure-read"') && 'ubuntu-latest' || matrix.runner }}
+    # Where our Mac answers the Apple Silicon leg, it runs on Linux, passes with a signed proof for
+    # this exact tree and is red without one (docs/qa/local-ci.md).
+    runs-on: ${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true' && 'ubuntu-latest' || matrix.runner }}
     # A cold install of the pinned Windows toolchain gets its own 30 minutes. The proofs that moved
     # here bring their own time: native quality took 9 minutes at most, the macOS typecheck 6.
     timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 60 || matrix.platform_target == 'macos-arm64' && 25 || 10 }}
     permissions:
       contents: read
     env:
-      PROVEN: ${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.result == 'success' && contains(needs.mac-proof.outputs.covered, '"mac-arm64-secure-read"') }}
+      OURS: ${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true' }}
     steps:
-      - name: Proven on our Mac
-        if: env.PROVEN == 'true'
-        run: echo "Proven on our Mac for this exact tree; the job Mac proof names the check." | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.PROVEN != 'true'
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+          fetch-depth: ${{ env.OURS == 'true' && '0' || '1' }}
+      # Asked here, not only in mac-proof: a re-run of this job sees a proof made meanwhile.
+      - name: Require the signed proof of our Mac
+        if: env.OURS == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --quiet --no-tags origin refs/heads/dev
+          git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
+          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-secure-read
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: env.PROVEN != 'true'
+        if: env.OURS != 'true'
         with:
           node-version: "26.13.1"
           package-manager-cache: false
       - name: Verify pull-request merge candidate consistency
-        if: ${{ env.PROVEN != 'true' && github.event_name == 'pull_request' }}
+        if: ${{ env.OURS != 'true' && github.event_name == 'pull_request' }}
         env:
           KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
-        if: env.PROVEN != 'true'
+        if: env.OURS != 'true'
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
-        if: env.PROVEN != 'true'
+        if: env.OURS != 'true'
         run: npm ci --ignore-scripts
       - name: Install the pinned Windows runtime toolchain
         if: runner.os == 'Windows'
         timeout-minutes: 30
         run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Compile and functionally qualify the real secure-read helper
-        if: env.PROVEN != 'true'
+        if: env.OURS != 'true'
         run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
       # Two proofs moved here from the `full` legs of cross-platform-smoke (#4931). This job installs
       # the same toolchain anyway and ended after 6 minutes on Windows and 1 on macos-arm64. In the
       # `full` legs they were the longest steps: 7.6 of 21 minutes on Windows, 5.3 of 19 on macOS.
       - name: Typecheck the complete package graph
-        if: env.PROVEN != 'true' && matrix.platform_target == 'macos-arm64'
+        if: env.OURS != 'true' && matrix.platform_target == 'macos-arm64'
         run: npm run typecheck
       # Native quality keeps the condition of the Windows `full` leg it left: a change the trusted
       # classifier calls not relevant for Windows, and an admitted hotfix, run without it.

@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// Says which required checks a signed proof from the project's own Mac answers for the checked-out
-// tree (docs/qa/local-ci.md). Anything missing, different, old or unreadable covers nothing.
+// Says whether a signed proof from the project's own Mac could count for the checked-out tree, and
+// which required checks one answers (docs/qa/local-ci.md). Anything missing, different, old or
+// unreadable covers nothing.
 //
-//   node verify-mac-proof.mjs --base <base commit>
+//   node verify-mac-proof.mjs --base <base commit> [--require <check id>]
 //
 // A workflow runs the copy of this file that dev has now, never the pull request's, and the register
 // (who may sign, which checks, which steps) is read from dev as well. The checkout must be the merge
 // commit of the pull request, with the base commit as its first parent, or, in a push run of dev, the
 // one commit that was pushed onto it. The base must belong to dev. The workflow, as the checkout
-// carries it, must be the one dev has, so a proof never answers for a change that touches it. Node
-// built-ins only, so that one file is enough.
+// carries it, must be the one dev has. A pull request that touches the verification itself is never
+// answered by a proof; what dev already holds is what the verification is. Node built-ins only, so
+// that one file is enough.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -180,19 +182,6 @@ function fromDev(base, cwd) {
   }
 }
 
-function versionAt(ref, cwd) {
-  try {
-    return JSON.parse(git(["show", `${ref}:package.json`], cwd)).version;
-  } catch {
-    return undefined;
-  }
-}
-
-/** A change of the version is a release, whatever its branch is called: GitHub checks it in full. */
-export function releasesVersion(base, tree, cwd) {
-  return versionAt(base, cwd) !== versionAt(tree, cwd);
-}
-
 /**
  * Why this checkout is not a change on `base`, or undefined when it is. A pull request run checks out
  * the merge of the change onto its base; a push run of dev checks out the squash commit on it.
@@ -202,25 +191,25 @@ function checkoutRefusal(base, cwd, pushed) {
   if (parents.length !== (pushed ? 1 : 2) || parents[0] !== base) {
     return pushed ? "HEAD is not one commit on that base" : "HEAD is not a merge onto that base";
   }
+  // A push run judges what dev holds already: the verifier, the register and the workflow are dev's.
+  if (pushed) return undefined;
   // NUL-separated, so no name is quoted; a submodule cannot hide itself through its own settings.
   const diff = ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
   const changed = git([...diff, base, "HEAD"], cwd).split("\0");
-  if (releasesVersion(base, "HEAD", cwd)) return "the change releases a version";
   const guarded = guardedChange(changed.filter(Boolean));
   return guarded === undefined ? undefined : `the change touches ${JSON.stringify(guarded)}`;
 }
 
-/** The digest of `check` when the checkout has dev's workflow, or why not. */
-function definitionOf(check, devWorkflow, cwd) {
+/** Why the checkout does not carry the workflow dev has, or undefined when it does. */
+function workflowRefusal(devWorkflow, cwd) {
   const own = git(["show", `HEAD:${WORKFLOW_PATH}`], cwd);
-  if (own !== devWorkflow) throw new Error("the checkout has another workflow than dev");
-  return definitionDigest(own, check);
+  return own === devWorkflow ? undefined : "the checkout has another workflow than dev";
 }
 
 /** The verdict for one registered check of the checkout in `cwd`. */
 function answer(check, { register, workflow, tree, now, cwd }) {
   try {
-    const definition = definitionOf(check, workflow, cwd);
+    const definition = definitionDigest(workflow, check);
     const proof = fetchProof(proofRef(tree, check.id), cwd);
     return judge({ register, check: check.id, proof, tree, definition, now });
   } catch (error) {
@@ -231,41 +220,57 @@ function answer(check, { register, workflow, tree, now, cwd }) {
 // The runner reads commands anywhere in a line, and a path of the change may hold one.
 const printable = (text) => text.replaceAll(/[^\x20-\x7e]|#|::/gu, "?");
 
-/** The IDs of the checks a proof covers for the checkout in `cwd`, with a line for each refusal. */
-export function coveredChecks({ base, cwd, pushed, now = Date.now(), log: write = console.log }) {
+/**
+ * For the checkout in `cwd`: whether a proof could count at all, and the IDs of the checks one covers,
+ * with a line for each refusal.
+ */
+export function inspect({ base, cwd, pushed, now = Date.now(), log: write = console.log }) {
   const log = (text) => write(printable(text));
   try {
     const dev = fromDev(base, cwd);
-    const refused = dev.refusal ?? checkoutRefusal(base, cwd, pushed === true);
+    const refused =
+      dev.refusal ??
+      checkoutRefusal(base, cwd, pushed === true) ??
+      workflowRefusal(dev.workflow, cwd);
     if (refused !== undefined) {
       log(`No proof is accepted: ${refused}.`);
-      return [];
+      return { applies: false, covered: [] };
     }
     const tree = git(["rev-parse", "HEAD^{tree}"], cwd).trim();
     const context = { ...dev, tree, now, cwd };
-    return dev.register.checks
+    const covered = dev.register.checks
       .filter((check) => {
-        const { covered, reason } = answer(check, context);
-        log(covered ? `${check.id}: proven on our Mac.` : `${check.id}: not covered, ${reason}.`);
-        return covered;
+        const { covered: answered, reason } = answer(check, context);
+        log(answered ? `${check.id}: proven on our Mac.` : `${check.id}: not covered, ${reason}.`);
+        return answered;
       })
       .map(({ id }) => id);
+    return { applies: true, covered };
   } catch (error) {
     log(`No proof is accepted: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`);
-    return [];
+    return { applies: false, covered: [] };
   }
 }
 
+const valueOf = (argv, name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+
 export function main(argv, cwd, environment = process.env) {
-  const base = argv[argv.indexOf("--base") + 1];
-  const known = argv.includes("--base") && /^[0-9a-f]{40}$/u.test(base ?? "");
+  const base = valueOf(argv, "--base");
+  const known = /^[0-9a-f]{40}$/u.test(base ?? "");
   const pushed = environment.GITHUB_EVENT_NAME === "push";
-  const covered = known ? coveredChecks({ base, cwd, pushed }) : [];
+  const { applies, covered } = known
+    ? inspect({ base, cwd, pushed })
+    : { applies: false, covered: [] };
   if (!known) console.log("No proof is accepted: --base <commit> is missing.");
-  const line = `covered=${JSON.stringify(covered)}\n`;
-  if (!environment.GITHUB_OUTPUT) process.stdout.write(line);
-  else appendFileSync(environment.GITHUB_OUTPUT, line);
-  return 0;
+  const lines = `applies=${String(applies)}\ncovered=${JSON.stringify(covered)}\n`;
+  if (!environment.GITHUB_OUTPUT) process.stdout.write(lines);
+  else appendFileSync(environment.GITHUB_OUTPUT, lines);
+  if (!argv.includes("--require") || covered.includes(valueOf(argv, "--require"))) return 0;
+  console.log(
+    "No signed proof from the project's Mac answers this check for this tree. Prove it there " +
+      '(docs/qa/local-ci.md, "Signed proofs"), then re-run the failed jobs.',
+  );
+  return 1;
 }
 
 // The real path, so that a start through a link still answers.
