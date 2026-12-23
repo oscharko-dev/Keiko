@@ -140,6 +140,7 @@ import {
 import {
   CodingWorkbenchNativeActionReview,
   nativeActionLabel,
+  isNativeEdit,
   nativeActionNamesResource,
   nativeActionTitle,
 } from "./CodingWorkbenchNativeActionReview";
@@ -4807,9 +4808,11 @@ function unboundNoteKey(
   native: boolean,
   approvalReview: UseCodingWorkbenchApprovalReviewResult,
 ): CodingWorkbenchMessageKey {
-  return native && approvalReview.review?.nativeAction !== undefined
-    ? "codingWorkbench.approval.native.nothingNamed"
-    : "codingWorkbench.approval.evidenceRequired";
+  const action = approvalReview.review?.nativeAction;
+  if (!native || action === undefined) return "codingWorkbench.approval.evidenceRequired";
+  return isNativeEdit(action)
+    ? "codingWorkbench.approval.native.edit.notShown"
+    : "codingWorkbench.approval.native.nothingNamed";
 }
 
 function pendingPermissionKey(state: CodingWorkbenchRuntimeState): string {
