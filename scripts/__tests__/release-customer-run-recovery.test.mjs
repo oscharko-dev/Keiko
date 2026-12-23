@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MODEL_FAULTS } from "../lib/customer-shape-litellm-twin.mjs";
-import { parseProcess } from "../testing/release-lab/customer-processes.mjs";
+import { parseProcess, programPurpose } from "../testing/release-lab/customer-processes.mjs";
 import {
+  lockedBy,
   command,
   BREAKS,
   newPrograms,
@@ -69,7 +70,9 @@ describe("a run that breaks in the middle", () => {
   it("gives every group a machine", () => {
     const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
     const used = [
-      ...workflow.matchAll(/"(?:closed-with-0|nothing|slow-shell|closed-never)\.([a-z-]+)"/gu),
+      ...workflow.matchAll(
+        /"(?:closed-with-0|nothing|(?:very-)?slow-shell|closed-never)\.([a-z-]+)"/gu,
+      ),
     ].map(([, group]) => group);
     expect([...new Set(used)].toSorted()).toEqual(Object.keys(BREAKS).toSorted());
   });
@@ -190,12 +193,48 @@ describe("a run that breaks in the middle", () => {
     expect(recoveryDefect(way, facts)).toBeUndefined();
     expect(recoveryDefect(way, { ...facts, met: 0 })).toBe("not-measured");
     expect(recoveryDefect(way, { ...facts, met: 0, lost: 1 })).toBe("other-program-ended");
+    expect(recoveryDefect(way, { ...facts, leftLater: [] })).toBeUndefined();
+    expect(recoveryDefect(way, { ...facts, leftLater: [{ name: "git.exe" }] })).toBe(
+      "programs-went-on",
+    );
+    const wentOn = [...answered("ended"), { ...answered("ended")[0], serverWentOn: true }];
+    expect(recoveryDefect(way, { ...facts, met: 0, answers: wentOn })).toBe("keiko-did-not-stop");
     const later = [...answered("ended"), ...answered("ended-failed")];
     expect(recoveryDefect(way, { ...facts, answers: later })).toBe("a-message-did-not-run");
   });
 
+  it("says what a left program does, but nothing else of its command line", () => {
+    const what = (line) => programPurpose("git.exe", line);
+    expect(what('"C:\\Program Files\\Git\\cmd\\git.exe" -C "C:\\a b" -c core.x=y status -z')).toBe(
+      "status",
+    );
+    expect(what("git --no-pager --git-dir=C:\\a fsmonitor--daemon run")).toBe("fsmonitor--daemon");
+    expect(what("git -C C:\\a")).toBeUndefined();
+    expect(what("git C:\\secret")).toBeUndefined();
+    expect(what('git -c user.name="Jane doe x" status')).toBe("status");
+    expect(what("git doe")).toBeUndefined();
+    expect(programPurpose("powershell.exe", "powershell Get-CimInstance Win32_Process")).toBe(
+      "process-list",
+    );
+    expect(programPurpose("powershell.exe", "powershell -File C:\\a.ps1")).toBeUndefined();
+  });
+
+  it("names why a window lets nobody send", () => {
+    expect(lockedBy("Another coding run is already active in this installation, so")).toBe(
+      "another-run-active",
+    );
+    expect(lockedBy("gemma-4-31b-it is not activated yet in this session.")).toBe(
+      "model-not-activated",
+    );
+    expect(lockedBy("Failed")).toBe("unnamed");
+  });
+
   it("prints closed facts of the run and of every refused start", () => {
     const lines = [
+      {
+        ...{ op: "coding-runtime.lifecycle", correlationId: "run-1" },
+        ...{ ts: "2026-12-23T11:00:01.500Z", code: "stage=lifecycle:reason=stale-slot-reaped" },
+      },
       {
         op: "coding-runtime.run",
         correlationId: "run-1",
@@ -207,6 +246,7 @@ describe("a run that breaks in the middle", () => {
       { op: "editor.verification", correlationId: "run-1", outcome: "failed" },
     ];
     expect(recordedFacts(lines, "run-1")).toEqual([
+      "coding-runtime.lifecycle code=stage=lifecycle:reason=stale-slot-reaped at=11:00:01",
       "coding-runtime.run outcome=failed status=429",
       "server.start code=stage=start-scope:reason=x",
     ]);
@@ -246,7 +286,7 @@ describe("runs that change files and end as planned", () => {
 
   it("keeps what a command printed, without what signs a browser in", () => {
     const said = "Keiko runs\r\nhttp://127.0.0.1:1983/#pairing=secret now";
-    expect(command(() => said)).toEqual({
+    expect(command(() => said)).toMatchObject({
       code: 0,
       said: "Keiko runs | http://127.0.0.1:1983/ now",
     });
@@ -255,7 +295,7 @@ describe("runs that change files and end as planned", () => {
       command(() => {
         throw error;
       }),
-    ).toEqual({ code: 1, said: "failed to stop" });
+    ).toMatchObject({ code: 1, said: "failed to stop" });
   });
 
   it("asks that nothing goes on after a stop", () => {

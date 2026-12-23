@@ -165,7 +165,8 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   Keiko: neither Keiko nor a program of its runs may go on after the stop.
 - `replaced-programs-stop` asks what helps a person after a task: the next task, a stop and a start of
   Keiko, or only a restart of the computer, for which the lab ends every program that is left. It
-  keeps what `keiko stop` and `keiko start` print. One of its four machines refuses Windows PowerShell.
+  keeps what `keiko stop` and `keiko start` print. One of its machines refuses Windows PowerShell; on
+  two others every PowerShell starts three or ten seconds later, and no run may end with a recovery.
 - `publish-repeated` repeats the first task of Windows publish 30 times on each of four machines and
   names how many failed, because a rare failure stays unseen in a gate that runs the task once.
 - `publish-busy-folder` repeats both tasks of Windows publish in turn, 30 times on each of four machines,

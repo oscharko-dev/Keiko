@@ -7,12 +7,14 @@
 param(
     [ValidateSet('Start', 'Boot', 'Status', 'Log', 'End')][string]$Action = 'Status',
     [string]$User = 'keikotest', [string]$Version = '1.7.2',
-    # In this order. 'shell-refused' also refuses Windows PowerShell to the account.
+    # In this order. 'shell-refused' also refuses Windows PowerShell to the account; 'slow-3' refuses the
+    # helper and lets every Windows PowerShell of the account start so many seconds later.
     [string]$Rounds = 'shell-refused,helper-refused,helper-allowed',
     # For `Log`: a file below the results and the part of it that fits into one answer.
     [string]$Name, [int]$Skip = 0, [int]$Take = 60
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'slow-shell.ps1')
 # A program installed since the last start is not yet on the path of the service that runs this.
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 $chain = Join-Path $env:SystemDrive 'KeikoChain'
@@ -78,6 +80,8 @@ function New-RoundPolicy([string]$Round) {
 }
 
 function Set-RoundPolicy([string]$Round) {
+    Uninstall-SlowShell
+    if ($Round -match '^slow-(\d+)$') { Install-SlowShell (Join-Path $shellFolder 'slow-shell.exe') $labShell ([int]$Matches[1] * 1000) $User }
     Import-Module AppLocker
     $file = Join-Path $chain 'policy.xml'
     Set-Content -LiteralPath $file -Value (New-RoundPolicy $Round)
@@ -145,6 +149,7 @@ function Write-Run([string]$Round, [string]$Part) {
 function Start-Chain {
     if (Test-Path -LiteralPath $results) { throw "The results of an earlier chain are still in $results" }
     Assert-Machine
+    foreach ($round in $Rounds -split ',') { if ($round -notmatch '^(shell-refused|helper-refused|helper-allowed|slow-\d{1,2})$') { throw "There is no round $round" } }
     New-Item -ItemType Directory -Path $results, $shellFolder -Force | Out-Null
     # The account reads the lab and writes only its results.
     $sid = (Get-LocalUser -Name $User).SID.Value
@@ -152,6 +157,8 @@ function Start-Chain {
     if ($LASTEXITCODE -ne 0) { throw 'Could not seal the lab folder' }
     & icacls.exe $results /grant "*${sid}:(OI)(CI)(M)" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not open the results folder for the account' }
+    # Of an earlier chain; one that still runs is the same program.
+    Remove-Item -LiteralPath (Join-Path $shellFolder 'slow-shell.exe') -Force -ErrorAction SilentlyContinue
     # The lab watches the processes with it, also where the rules refuse Windows PowerShell itself.
     Copy-Item (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') $labShell -Force
     # An unsigned program, which the account may start only in the round without rules.
@@ -234,7 +241,7 @@ function Show-Status {
 }
 
 function Show-Log {
-    if ($Name -notmatch '^[a-z-]+\.(log|txt)$') { throw 'Name a file of the results, such as shell-refused-before.log' }
+    if ($Name -notmatch '^[a-z0-9-]+\.(log|txt)$') { throw 'Name a file of the results, such as shell-refused-before.log' }
     Show-Part (Join-Path $results $Name)
 }
 

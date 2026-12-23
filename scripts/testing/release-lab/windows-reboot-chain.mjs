@@ -70,6 +70,9 @@ function unsignedAnswers() {
   return error?.code ?? `exit ${String(status)}`;
 }
 
+/** How long every Windows PowerShell of this round waits before it answers. */
+const delayOf = (round) => Number(/^slow-(\d+)$/u.exec(round)?.[1] ?? 0) * 1_000;
+
 /** The policy of the round has to be the one Windows applies to this account by now. */
 async function assertRound(round) {
   let answer;
@@ -79,7 +82,8 @@ async function assertRound(round) {
     const refusesUnsigned = answer.unsigned !== "exit 0";
     return (
       refusesShell === (round === "shell-refused") &&
-      refusesUnsigned === (round !== "helper-allowed")
+      refusesUnsigned === (round !== "helper-allowed") &&
+      answer.ms >= delayOf(round)
     );
   };
   await until(asNamed, READY_MS, "not measured: the rules are not those of this round").catch(
@@ -120,10 +124,12 @@ function standing(bench) {
   };
 }
 
-const short = ({ step, outcome, state, failureCode, code, reason, confirmed, wrote, ...rest }) => ({
-  ...{ step, outcome, state, failureCode, code, reason, confirmed, wrote },
-  ...{ stop: rest.stop, start: rest.start, serverWentOn: rest.serverWentOn },
-  leftAfterStop: rest.leftAfterStop,
+const short = ({ step, outcome, lockedBy, state, failureCode, code, reason, ...rest }) => ({
+  ...{ step, outcome, lockedBy, state, failureCode, code, reason },
+  ...{ confirmed: rest.confirmed, wrote: rest.wrote, serverWentOn: rest.serverWentOn },
+  ...{ serverWentOnLater: rest.serverWentOnLater, leftAfterStop: rest.leftAfterStop },
+  // The longest texts last, because a line of the summary is cut.
+  ...{ stop: rest.stop, start: rest.start },
 });
 
 /** The short text comes first and stays short; everything else is only on this machine. */

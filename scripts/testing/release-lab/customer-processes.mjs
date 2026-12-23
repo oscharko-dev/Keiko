@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { Buffer } from "node:buffer";
+import { execFileSync, spawn } from "node:child_process";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -143,6 +144,58 @@ export function labPowerShell() {
 function watcher() {
   if (process.platform === "darwin") return ["/bin/sh", ["-c", MAC_WATCH], parseMacProcess];
   return [labPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", WATCH], parseProcess];
+}
+
+const WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
+const GIT_COMMANDS = new Set(
+  (
+    "add apply branch cat-file check-ignore checkout commit config diff diff-index diff-tree fetch " +
+    "for-each-ref fsmonitor--daemon gc hash-object init log ls-files ls-tree maintenance merge-base " +
+    "prune push read-tree remote rev-list rev-parse show show-ref stash status switch symbolic-ref " +
+    "update-index update-ref version worktree write-tree"
+  ).split(" "),
+);
+
+/** What a program was asked to do as one closed word; its command line itself may name a person. */
+export function programPurpose(name, line) {
+  if (name.toLowerCase() === "powershell.exe")
+    return line.includes("Win32_Process") ? "process-list" : undefined;
+  if (name.toLowerCase() !== "git.exe") return undefined;
+  const words = (line.match(/(?:[^\s"]|"[^"]*")+/gu) ?? []).slice(1);
+  const at = words.findIndex(
+    (word, index) => !word.startsWith("-") && !WITH_VALUE.has(words[index - 1]),
+  );
+  return GIT_COMMANDS.has(words[at]) ? words[at] : undefined;
+}
+
+const COMMAND_LINES = [
+  "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object {",
+  "$line = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($_.CommandLine));",
+  '"$($_.ProcessId) $line" }',
+].join(" ");
+
+function commandLines() {
+  const args = ["-NoProfile", "-NonInteractive", "-Command", COMMAND_LINES];
+  const said = execFileSync(labPowerShell(), args, {
+    ...{ encoding: "utf8", timeout: 60_000, windowsHide: true, maxBuffer: 2 ** 24 },
+  });
+  const lines = said.split(/\r?\n/u).map((line) => line.split(" "));
+  return new Map(
+    lines.map(([pid, text = ""]) => [Number(pid), Buffer.from(text, "base64").toString("utf16le")]),
+  );
+}
+
+/** Of each given program: whose child it is, for how long it runs, and what it was asked to do. */
+export function programFacts(entries, table) {
+  if (entries.length === 0) return [];
+  const lines = commandLines();
+  const names = new Map(table.map(({ pid, name }) => [pid, name.toLowerCase()]));
+  return entries.map((entry) => ({
+    ...{ name: entry.name.toLowerCase(), pid: entry.pid, parent: entry.parent },
+    parentName: names.get(entry.parent) ?? "gone",
+    seconds: Math.round(livedMs(entry, Date.now()) / 1_000),
+    does: programPurpose(entry.name, lines.get(entry.pid) ?? ""),
+  }));
 }
 
 /** Reads the machine's process table over and over in one process of its own. */

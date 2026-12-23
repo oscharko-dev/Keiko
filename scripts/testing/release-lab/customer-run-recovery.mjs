@@ -22,7 +22,7 @@ import {
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { firstLocalDefect, LOCAL_WAYS, runFirstLocal } from "./customer-first-local.mjs";
-import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
+import { programFacts, RunProcesses, watchProcesses } from "./customer-processes.mjs";
 import { createProject, runWay } from "./customer-replaced-programs.mjs";
 import {
   comeBack,
@@ -52,6 +52,8 @@ const START_MS = 90_000;
 const POLL_MS = 3_000;
 // What still ends by itself after Keiko stopped has ended by then.
 const STOPPED_MS = 10_000;
+// Later than this Keiko does not end by itself any more.
+const WENT_ON_MS = 20_000;
 const PLACE_MS = 20_000;
 // Until the window shows how a run ended.
 const SHOWN_MS = 5_000;
@@ -318,11 +320,12 @@ function oneMistakeEndedTheRun({ mistake, holds }, { state }) {
 }
 
 /** Programs that Keiko did not start go on, whatever numbers the processes of a run get. */
-function otherProgramsDefect({ others }, { met, lost, answers }) {
+function otherProgramsDefect({ others }, { met, lost, answers, leftLater = [] }) {
   if (!others) return undefined;
   if (lost > 0) return "other-program-ended";
   if (answers.some(({ outcome }) => outcome !== "ended")) return "a-message-did-not-run";
-  return met > 0 ? undefined : "not-measured";
+  if (leftLater.length > 0) return "programs-went-on";
+  return stopDefect(answers) ?? (met > 0 ? undefined : "not-measured");
 }
 
 /** Keiko knows how a finished run went, whatever another program still holds. */
@@ -361,6 +364,16 @@ export const RUN_PATH = /^\/api\/coding-workbench\/runtime\/runs(?:\/[^/]+\/foll
 const SEND = /^(?:Start coding run|Send follow-up)$/u;
 const shortly = (error) => withoutPaths(error.message.split("\n")[0]).slice(0, 200);
 
+const LOCKED_BY = Object.freeze({
+  "another-run-active": "Another coding run is already active",
+  "model-not-activated": "is not activated yet in this session",
+  "recovery-required": "Recovery required",
+});
+
+/** What the window says while it lets nobody send, because these are defects of their own. */
+export const lockedBy = (told) =>
+  Object.keys(LOCKED_BY).find((word) => told.includes(LOCKED_BY[word])) ?? "unnamed";
+
 /** One try of the person: they write the message and press the button. */
 async function pressSend(window) {
   // The composer is the last field of the window; a change that waits for its delivery has another.
@@ -368,7 +381,7 @@ async function pressSend(window) {
   const send = window.getByRole("button", { name: SEND }).first();
   if (!(await send.isVisible())) return { outcome: "without-a-button" };
   if ((await send.getAttribute("aria-disabled")) === "true" || !(await send.isEnabled()))
-    return { outcome: "locked" };
+    return { outcome: "locked", lockedBy: lockedBy(await window.innerText()) };
   const isAnswer = (response) =>
     response.request().method() === "POST" && RUN_PATH.test(new URL(response.url()).pathname);
   const answered = window
@@ -483,11 +496,15 @@ export function command(run) {
     withoutPaths(String(text ?? "").replaceAll(/(https?:\/\/[^\s#?]+)\S*/gu, "$1"))
       .trim()
       .replaceAll(/\r?\n/gu, " | ");
+  const from = Date.now();
+  const seconds = () => Math.round((Date.now() - from) / 1_000);
   try {
-    return { code: 0, said: words(run()).slice(-1_000) };
+    const said = words(run()).slice(-1_000);
+    return { code: 0, seconds: seconds(), said };
   } catch (error) {
     const said = words(`${error.stdout ?? ""}\n${error.stderr ?? ""}`) || shortly(error);
-    return { code: error.status ?? error.code ?? "failed", said: said.slice(-1_000) };
+    const code = error.status ?? error.code ?? "failed";
+    return { code, seconds: seconds(), said: said.slice(-1_000) };
   }
 }
 
@@ -602,6 +619,15 @@ export class Bench {
     return this.allLeft().map(({ name }) => name.toLowerCase());
   }
 
+  /** What each program that is left does and whose child it is; never the reason for a lost way. */
+  leftFacts() {
+    try {
+      return programFacts(this.allLeft(), this.table);
+    } catch (error) {
+      return [{ unread: shortly(error) }];
+    }
+  }
+
   allLeft() {
     return [...new Set(this.runs.flatMap((run) => run.live(this.table)))];
   }
@@ -622,6 +648,10 @@ export class Bench {
       serverWentOn: server !== undefined && alive(this.table, server),
       newAfterStop: newPrograms(this.baseline, this.table),
     };
+    if (facts.serverWentOn) {
+      await sleep(WENT_ON_MS);
+      facts.serverWentOnLater = alive(this.table, server);
+    }
     // The person starts Keiko again whatever the stop said.
     const start = command(() => this.context.start(true));
     if (start.code === 0) this.server = undefined;
@@ -775,6 +805,8 @@ async function afterTheRun(bench, way, { window, picture, workbench, holding, ot
 
 /** Messages until a process of a run had the number of an ended parent of another program. */
 async function workBeside(bench, { window, workbench, others }) {
+  const leftFirst = bench.leftFacts();
+  process.stdout.write(`left after the first run: ${JSON.stringify(leftFirst)}\n`);
   const met = () => bench.metNumbers(others).length;
   let count = met();
   const answers = [];
@@ -786,13 +818,23 @@ async function workBeside(bench, { window, workbench, others }) {
   // The first run may already have met one, and the person's next message has to run all the same.
   if (answers.length === 0)
     answers.push({ step: "same-window", ...(await sendNext(window, workbench)) });
+  const told = withoutPaths(await window.innerText().catch(() => "")).replaceAll("\n", " | ");
+  process.stdout.write(`window beside other programs: ${told.slice(-1_500)}\n`);
   // Keiko ends what is left of a run at the end of it, so the others are counted after that.
   bench.processes.freeze();
-  await until(() => bench.left().length === 0, RETRY_MS, "programs of the run went on");
+  // A program that goes on is a finding of its own, and the stop has to be measured beside it.
+  await until(() => bench.leftOfAll().length === 0, RETRY_MS, "they went on").catch(shortly);
   await sleep(POLL_MS);
+  const leftLater = bench.leftFacts();
+  const known = {};
+  const restarted = await tryStep(bench, {}, "restart", { window, workbench, known }).catch(
+    (error) => ({ ...known, outcome: "broke", reason: shortly(error) }),
+  );
+  answers.push({ step: "restart", ...restarted, window: undefined });
+  // After the stop as well, because it ends programs too.
   const table = processTable();
   const lost = [...others.values()].filter((other) => !alive(table, other)).length;
-  return { answers, met: count, lost, others: others.size };
+  return { answers, met: count, lost, others: others.size, leftFirst, leftLater };
 }
 
 async function confirmLater(window) {
@@ -925,7 +967,8 @@ async function breakRunOf(bench, session, way, others) {
   };
 }
 
-const RECORDED = /^(?:runtime\.|coding-runtime\.(?:run|operation|reap|start|turn)|gateway\.)/u;
+const RECORDED =
+  /^(?:runtime\.|coding-runtime\.(?:run|operation|reap|start|turn|lifecycle)|gateway\.)/u;
 const FIELDS = [
   "outcome",
   "stage",
@@ -949,7 +992,9 @@ export function recordedFacts(lines, runId) {
     if (!refusedStart && !(line.correlationId === runId && RECORDED.test(line.op))) continue;
     const fields = FIELDS.filter((name) => all[name] !== undefined);
     const words = fields.map((name) => `${name}=${withoutPaths(String(all[name]))}`);
-    recorded.push([line.op, ...words].join(" ").slice(0, 300));
+    const at = /T(\d{2}:\d{2}:\d{2})/u.exec(String(line.ts ?? ""))?.[1];
+    const parts = [line.op, ...words, ...(at === undefined ? [] : [`at=${at}`])];
+    recorded.push(parts.join(" ").slice(0, 300));
   }
   return recorded;
 }
