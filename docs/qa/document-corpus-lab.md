@@ -164,7 +164,10 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    the status open). A job whose documents are expected to index but which ends `failed` is
    a finding, and so is a job cause outside the closed sets or `INDEXING_INTERRUPTED`. Undecided
    entries that could tip the rule leave the status open, but a job that never reached its end is
-   always a finding (`job-without-end`).
+   always a finding (`job-without-end`). The product raises a counter for every document it settles
+   before the event leaves, so in every run that reached its end its counters (processed, failed and
+   skipped documents) must equal the documents the lab saw settle; otherwise the run shows
+   `job-counters-inconsistent`.
 4. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
    the documents have settled, then resumed with `resume: true` on a reopened store. In the shared
    flush lane documents settle in groups, so the cancel lands on the first event at or past half. The product
@@ -173,15 +176,18 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    that the cancel really landed in the middle (at least one document settled, not all of them).
    Only one other outcome means the lab could not test, and then the run's result does not count
    (exit code 2): the lab sent the cancel, the run ended `cancelled`, and it settled every document
-   only through work already under way when the cancel came. Every other outcome is the product's
+   only through work already under way when the cancel came. The product checks for the cancel before
+   every flush group, so only the rest of the group already settled may follow the cancel; the lab
+   counts each document first reported and each embedding request made through its own adapter
+   after the cancel, and either one is new work. Every other outcome is the product's
    finding, fail-closed, reported with every other problem of both runs and never as a lab failure:
    a cancelled run that ends `failed` is `cancelled-run-failed:<code>`, whether the fatal failure came
    with the cancel or before it was sent; a run whose documents never settled far enough for the
    cancel to be sent is `cancel-not-reached:<count>`; a run that ends `cancelled` though the lab never
    sent the cancel is `cancelled-without-cancel`; a run that ignores the cancel, or settles every
-   document by starting new ones after it, is `cancel-not-honoured`; and counters that report fewer
-   settled documents than the lab saw settle before it cancelled, more than the corpus holds, or every
-   document while the lab saw fewer settle are `job-counters-inconsistent`. The cancelled
+   document by starting new work after it, is `cancel-not-honoured`; and counters that report fewer
+   settled documents than the lab saw settle before it cancelled, more than the corpus holds, or other
+   than the documents the lab saw settle are `job-counters-inconsistent`. The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
@@ -191,10 +197,11 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
 6. **Consistency**: a document gets the same outcome alone and inside the all-documents job.
 
 A job that makes **no progress for 10 minutes** is classified as `hang` and stopped. Every product
-event and every activity-log line of the job counts as progress, and so does any change of the job's
-store files: a large PDF is extracted and stored window by window without an event or a log line in
-between. The store is checked each time the 10 minutes run out, so a job is stopped at the latest
-after 20 minutes without any progress. A job is never called a hang
+event and every activity-log line of the job counts as progress, and so does growth of the job's
+store past the largest size seen so far: a large PDF is extracted and stored window by window
+without an event or a log line in between. A store rewritten in place or shrinking is no progress,
+so a loop that only rewrites it still ends as a hang. The store is checked each time the 10 minutes
+run out, so a job is stopped at the latest after 20 minutes without any progress. A job is never called a hang
 because of its total duration: the product's 60-minute `maxWallClockMs` guards one step without
 progress, and a healthy large document may keep delivering for longer.
 
@@ -221,11 +228,12 @@ own record (product modules, store, capsule or extraction capabilities failed be
 lab's own code failed while tracking the events), exits with code 74 because it could not read its
 spec or write its result (a full disk, a locked file), could not be started at all, ended or fell silent
 before the lab's own modules loaded (the child's first message says they did), or left a file the lab
-cannot read afterwards (its result after it said the result was written, or its peak memory). A
+cannot read afterwards (its result after it said the result was written, or its peak memory; a completed job without a
+peak memory would leave invariant 5 unchecked). A
 clean exit after the start without a result and without saying it wrote one was ended by the
 product: a `crash`. A bare exit code 3 after that first message, which a native `abort()` also
-gives on Windows, is a `crash`. When a run fails this way, `result.json` still lists the single-document rows and the
-all-documents job gathered before the failure, marked as not counted.
+gives on Windows, is a `crash`. When a run fails this way, `result.json` still lists the single-document rows, the
+all-documents job and the cancel-and-resume step gathered before the failure, marked as not counted.
 
 Any other error inside `run` or `download` (a full disk, a file held by another program, a list
 that cannot be read, a lab folder that is a file) is a lab failure too: exit code 2, named only by the error's name, never a crash that would read as exit
