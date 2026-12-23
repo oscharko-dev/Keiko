@@ -78,7 +78,11 @@ export async function runJob(ctx, name, documents, extra = {}) {
     { jobDir, memoryLimitBytes: ctx.memoryLimitBytes, noProgressMs: ctx.noProgressMs },
   );
   if (!ctx.keepStores) removeJobFolders(ctx, name, [docsDir, storeDir]);
-  if (job.status === "bench-error") throw new BenchFailure(`job ${name} could not set itself up`);
+  if (job.status === "bench-error") {
+    throw new BenchFailure(
+      `the lab failed inside job ${name} (its setup, its own tracking or its own files)`,
+    );
+  }
   ctx.log(`${job.status === "completed" ? "ran" : job.status} ${name}`);
   return job;
 }
@@ -145,7 +149,10 @@ export function expectedJobStatus(entries) {
 /** Problems with how the job itself ended: an unexpected status, or a badly named job cause. */
 export function jobStatusProblems(summary, expectedStatus) {
   const problems = [];
-  if (expectedStatus !== undefined && summary.status !== expectedStatus) {
+  // A job that never reached its end is a finding even where its documents leave the status open.
+  if (summary.status === "no-terminal-event") {
+    problems.push("job-without-end");
+  } else if (expectedStatus !== undefined && summary.status !== expectedStatus) {
     problems.push(`job-status:${String(summary.status)}`);
   }
   if (typeof summary.lastErrorCode === "string") {

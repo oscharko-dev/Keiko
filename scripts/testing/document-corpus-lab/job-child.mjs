@@ -13,8 +13,10 @@
 // `fetch` is replaced before any product code loads, so the product's own network path fails loudly;
 // nothing in the job needs the network.
 //
-// Only setup failures (product modules, store, capsule, extraction capabilities, and building a
-// run's options, which the resumed run repeats unchanged) end the child with BENCH_ERROR_EXIT. What
+// Only the lab's own failures end the child with BENCH_ERROR_EXIT: setup (product modules, store,
+// capsule, extraction capabilities, and building a run's options, which the resumed run repeats
+// unchanged) and a fault in the lab's own tracking; a spec it cannot read or a result it cannot write
+// ends it with LAB_IO_EXIT. What
 // the product does once a `runIndexingJob` has started, and every store step after it, is a finding
 // of that job: a throw from its iterator as `escaped`, a later step by name in `afterJobErrors`. Every product event and activity
 // line is a heartbeat to the parent, which classifies a job that sends none for its stated time as a

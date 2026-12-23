@@ -341,7 +341,7 @@ describe("document corpus lab: run edge cases", () => {
       spawn: async () => ({ status: "bench-error" }),
       log: () => undefined,
     };
-    await expect(runJob(ctx, "x", [{ entry: pdf }])).rejects.toThrow(/could not set itself up/);
+    await expect(runJob(ctx, "x", [{ entry: pdf }])).rejects.toThrow(/the lab failed inside job x/);
     const single = (spec) =>
       completed({
         job: { status: "succeeded", lastErrorCode: null },
@@ -832,11 +832,19 @@ describe("document corpus lab: the job's own end is judged", () => {
     });
     const { observed, problems } = observeSingle(job, "a.pdf", "succeeded");
     expect(observed.outcome).toBe("missing");
-    expect(problems).toEqual([
-      "escaped-throw",
-      "job-status:no-terminal-event",
-      "no-document-outcome",
-    ]);
+    expect(problems).toEqual(["escaped-throw", "job-without-end", "no-document-outcome"]);
+  });
+
+  it("flags a job without an end even where an undecided entry leaves the status open", () => {
+    const job = completed({
+      job: { status: "no-terminal-event" },
+      counts: null,
+      notRunning: true,
+      escaped: null,
+      documents: { "a.pdf": { outcome: "indexed", chunks: 1, vectors: 1 } },
+      afterJobErrors: [],
+    });
+    expect(observeSingle(job, "a.pdf", undefined).problems).toEqual(["job-without-end"]);
   });
 
   it("names a refused download's reason in the run instead of not-available", async () => {
