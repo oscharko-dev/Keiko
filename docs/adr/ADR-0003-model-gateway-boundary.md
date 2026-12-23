@@ -846,6 +846,14 @@ coding sidecar route adds a grace so the gateway settles its own timeout first. 
 non-empty answer delta or terminal response; forwarded reasoning does not commit the answer (see the
 streamed chunk model below), and empty role deltas do not either. Once answer text is delivered, a
 failure is terminal: replay must never duplicate text or tool effects.
+A complete SSE data line that is not JSON is a fault of that one answer (`ProviderResponseInvalidError`,
+`json-invalid`, 2026-12-23): it is retried by the configured attempt count, never through the outage
+window, and, like an empty answer, it does not count toward the circuit breaker. The attempt count is
+the call's own: attempts an outage already used count too. Its tool calls were
+never handed out, because they are delivered only with the terminal answer. Once answer text was
+delivered the gateway does not replay it; the coding sidecar then names it `stream-incomplete` and
+lets the runtime repeat the turn, as after a cut stream. An answer over the body size limit
+(`size-exceeded`) stays final, because the same request produces the same answer.
 Startup retries use the existing retry executor, configured retry count, backoff, cancellation,
 and activity-log events; every attempt reserves and settles its own spend budget. On a terminal response, the provider iterator closes, the admission and reservation settle, and completion evidence is emitted before `done` reaches the consumer. A consumer that stops reading at `done` without another `next()` or `return()` cannot strand a half-open probe, spend reservation or outcome line. A later iterator cleanup never duplicates settlement. Cancellation before the first attempt and early consumer departure release their admitted circuit probe without counting as provider recovery or failure. Every admission settles once and is bound to its circuit generation; old completions cannot release, close or reopen a later probe window. This applies to streamed and buffered calls, including spend refusal. Stream startup retries treat tool-catalog validation failures as terminal rather than replaying unchanged tool arguments. Half-open
 circuit probes get one attempt. All attempts and delays share one `streamRequestBudgetMs`
@@ -945,8 +953,9 @@ States:
 
 - **Closed**: requests pass through. Consecutive failure counter increments on each `GatewayError`
   except the ones in `gateway.ts`'s `NON_PROVIDER_FAULTS` list — `CancelledError`,
-  `ConfigInvalidError`, `MalformedToolCallError`, since #3591 `ProviderOutputExhaustedError`, and,
-  since #3610, `ProviderEmptyAnswerError`: a reasoning model that spends its whole output budget on
+  `ConfigInvalidError`, `MalformedToolCallError`, `ProviderResponseInvalidError` (an HTTP 200 answer
+  that cannot be read), since #3591 `ProviderOutputExhaustedError`, and, since #3610,
+  `ProviderEmptyAnswerError`: a reasoning model that spends its whole output budget on
   an HTTP 200 answer is a caller-fixable budget problem, not a provider failure, and must not open
   the breaker and lock out every other caller of that model. The same holds for an HTTP 200 answer
   that completed with neither content nor a tool call: the provider answered, the model produced
@@ -970,11 +979,19 @@ States:
   as `gateway.tool-catalog.rejected` with its `unofferedNameClass`, then `gateway.retry.scheduled`.
   For every other profile the rejection stays terminal in the gateway: a chat turn gives the
   correction in its own next round, where the model can also select further tools (#4357, #4931). Its stable `GATEWAY_MALFORMED_TOOL_CALL` code is classified as `validation-failed`,
-  including retry diagnostics, rather than an internal Keiko fault. A rejection that follows
-  answer text the caller already received (a sentence of preface, then a malformed call) surfaces at
-  once, because a repair would deliver that text a second time; the coding sidecar then ends the turn
-  as `invalid-tool-call` with `runtimeRetry=refused`. OpenCode must not repeat the identical
-  malformed turn after the gateway's bounded correction has ended or answer text has committed.
+  including retry diagnostics, rather than an internal Keiko fault.
+  Where the gateway's own correction ends, because answer text already reached the caller or its
+  attempts are used up, a coding run gets the answer with the mistaken call in it, on Windows and
+  macOS alike (#4944): an unoffered name, arguments that do not match the schema, and arguments that
+  are no JSON object. OpenCode answers the model with a refused tool result, as standalone, and the
+  turn goes on. Nothing runs for such a call: an unoffered name has no tool behind it, and every Keiko
+  tool validates its arguments again on the host. `gateway.tool-catalog.handed-back` counts the
+  mistakes by kind. In the next request the coding sidecar adds to that result what was wrong and
+  which tools are offered, for every refused call of the transcript, before the prompt is estimated.
+  Only a loop ends the turn: after 20 rounds in a row in which every call was a mistake it ends as
+  `invalid-tool-call` with `runtimeRetry=refused`, the run settles `failed` with its changes in place,
+  and the next message starts the count again. A chat turn, a code-mode program and a rejection that
+  is no mistake of the model, such as an expired offer, are never handed back.
   Reserved model tool-transport markers in assistant text outside Markdown code, naming a tool
   from the captured offer without a native structured call, are the same failure. Keiko never
   executes them as prose. Before answer text commits, the existing schema-repair mechanism asks

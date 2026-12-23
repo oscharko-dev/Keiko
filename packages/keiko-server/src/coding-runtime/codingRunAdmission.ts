@@ -2,9 +2,11 @@ import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import {
   claimWorkbenchCheckout,
   createWorkbenchStartingCheckouts,
+  createWorkbenchWorkspaceHolds,
   sameCheckout,
   workbenchCheckoutHeld,
 } from "../workbench-checkout.js";
+import type { CodingRuntimeOrchestratorDeps } from "./codingRuntimeOrchestratorTypes.js";
 
 export interface CodingRunBranchCheckout {
   readonly runId: string;
@@ -21,6 +23,17 @@ export interface CodingRunAdmission {
     runId: string,
     workspace: WorkspaceInstance,
   ) => (() => void) | undefined;
+  /**
+   * Keeps the folder of an ended run taken while an action of Keiko (a check, an edit, Git) may
+   * still write there. A held file is no such action and never holds it.
+   */
+  readonly holdFinishingWorkspace: (runId: string, workspace: WorkspaceInstance) => () => void;
+  /** The ended run whose action still holds a folder, for this window and every other one. */
+  readonly finishingWorkspaceOwner: (
+    holds: (workspace: WorkspaceInstance) => boolean,
+    exceptRunId?: string,
+  ) => string | undefined;
+  /** A run that starts in a folder or still finishes there: both keep it for themselves. */
   readonly startingWorkspaceOwner: (
     holds: (workspace: WorkspaceInstance) => boolean,
     exceptRunId?: string,
@@ -66,17 +79,20 @@ export function createCodingRunAdmission(): CodingRunAdmission {
   const tasks = new Map<string, { readonly runId: string }>();
   const recoveryRetries = new Map<string, symbol>();
   const starting = createWorkbenchStartingCheckouts();
+  const finishing = createWorkbenchWorkspaceHolds();
+  const owner: CodingRunAdmission["startingWorkspaceOwner"] = (holds, exceptRunId) =>
+    finishing.owner(holds, exceptRunId) ?? starting.owner(holds, exceptRunId);
   const startingInCheckout = ({ runId, workspaceRoot }: CodingRunBranchCheckout): boolean =>
-    starting.owner(
-      (workspace) => sameCheckout(workspace.managedWorktreePath, workspaceRoot),
-      runId,
-    ) !== undefined;
+    owner((workspace) => sameCheckout(workspace.managedWorktreePath, workspaceRoot), runId) !==
+    undefined;
   return {
     claim: (taskId, runId) => reserve(tasks, taskId, { runId }),
     claimRecoveryRetry: (predecessorRunId) => reserve(recoveryRetries, predecessorRunId, Symbol()),
     owner: (taskId) => tasks.get(taskId)?.runId,
     reserveStartingWorkspace: starting.reserve,
-    startingWorkspaceOwner: starting.owner,
+    holdFinishingWorkspace: finishing.hold,
+    finishingWorkspaceOwner: finishing.owner,
+    startingWorkspaceOwner: owner,
     branchChangeInProgress: workbenchCheckoutHeld,
     reserveBranchChange: (checkout): (() => void) | undefined => {
       const release = claimWorkbenchCheckout(
@@ -86,5 +102,24 @@ export function createCodingRunAdmission(): CodingRunAdmission {
       );
       return release === "refused" ? undefined : release;
     },
+  };
+}
+
+export type WorkbenchStartReservation = NonNullable<
+  CodingRuntimeOrchestratorDeps["reserveStartingWorkspace"]
+>;
+
+/** Reserves the folder of a start in any window, or names what still keeps that folder taken. */
+export function createWorkbenchStartReservation(
+  admission: CodingRunAdmission,
+): WorkbenchStartReservation {
+  return (runId, workspace) => {
+    const finishing = admission.finishingWorkspaceOwner(
+      (held) => sameCheckout(held.managedWorktreePath, workspace.managedWorktreePath),
+      runId,
+    );
+    return finishing === undefined
+      ? admission.reserveStartingWorkspace(runId, workspace)
+      : "action-finishing";
   };
 }

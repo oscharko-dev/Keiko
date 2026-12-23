@@ -371,6 +371,7 @@ function HistoryItem({
           {repositoryName(task.projectPath)} · {branch}
         </span>
         <UpdatedAt updatedAt={task.updatedAt} />
+        {task.runNotes === undefined ? null : <span>{t("codingWorkbench.history.runNote")}</span>}
       </button>
       <div className={styles.cmpItemActions}>
         <RenameTask task={task} />

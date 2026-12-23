@@ -70,7 +70,17 @@ const JWT =
 // Credential prefixes GitHub's PARTNER secret scanner alerts on from the prefix alone. A fixture
 // for one of these must be assembled by concatenation so the contiguous form never exists in this
 // file's source; the pin at the bottom of this file enforces that. See alert #20 (#2296).
-const PARTNER_SCANNED_PREFIXES = ["sk-", "sk_live_", "xoxb-", "ghp_", "AKIA", "AIza"] as const;
+const PARTNER_SCANNED_PREFIXES = [
+  "sk-",
+  "sk_live_",
+  "xoxb-",
+  "ghp_",
+  "github_pat_",
+  "npm_",
+  "glpat-",
+  "AKIA",
+  "AIza",
+] as const;
 
 const SECRET_SHAPE_CLASSES: readonly SecretShapeClass[] = [
   {
@@ -96,6 +106,12 @@ const SECRET_SHAPE_CLASSES: readonly SecretShapeClass[] = [
       { id: "openai-key", value: "sk-" + "abcdefghijklmnopqrstuvwxyz" + "0123456789ABCD" }, // gitleaks:allow
       { id: "aws-key", value: "AKIA" + "ABCDEFGHIJKLMNOP" }, // gitleaks:allow
       { id: "github-classic-pat", value: "ghp_" + "A".repeat(40) }, // gitleaks:allow
+      {
+        id: "github-fine-grained-pat",
+        value: "github_pat_" + "Aa1Bb2Cc3Dd4Ee5Ff6Gg7H" + "_" + "Ab1".repeat(19) + "Zz",
+      },
+      { id: "npm-access-token", value: "npm_" + "Ab1".repeat(12) },
+      { id: "gitlab-access-token", value: "glpat-" + "Ab1-_".repeat(4) },
       { id: "slack-token", value: "xoxb-" + "1234567890-abcdefghijklmnop" }, // gitleaks:allow
       { id: "pem-header", value: "-----BEGIN RSA PRIVATE KEY-----" }, // gitleaks:allow
       {
@@ -243,6 +259,7 @@ const SECRET_SHAPE_CLASSES: readonly SecretShapeClass[] = [
     verdicts: { contracts: false, secDetect: false, secRedact: false, workspace: false },
     fixtures: [
       { id: "prose-api-key-mention", value: "the api_key rotation runbook needs an update" },
+      { id: "npm-environment-name", value: "npm_" + "config_user_agent" },
       { id: "dash-identifier", value: "task-1234567890abcdef" },
       { id: "uuid", value: "550e8400-e29b-41d4-a716-446655440000" },
       { id: "short-greeting", value: "hello world" },

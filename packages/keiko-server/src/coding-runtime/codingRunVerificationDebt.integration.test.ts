@@ -156,7 +156,6 @@ interface VerificationScenario {
   readonly start: (id: string, conversationId?: string, slot?: number) => Promise<Started>;
   readonly retry: (runId: string, requestId: string) => Promise<Started>;
   readonly fork: (id: string, taskId: string) => Promise<Started>;
-  readonly acknowledge: (runId: string) => Promise<CodingWorkbenchRuntimeSnapshot>;
   readonly read: (runId: string) => Promise<CodingWorkbenchRuntimeSnapshot>;
   readonly startResponse: (id: string, slot: number) => Promise<Response>;
   readonly selectBranch: (slot: number, branch: string) => void;
@@ -262,15 +261,6 @@ function verificationScenario(
     start: (id, conversationId, slot) => requestStart(url, id, { conversationId }, slot),
     retry: (runId, id) => requestStart(`${url}/${runId}/retry`, id),
     fork: (id, taskId) => requestStart(url, id, { fork: { taskId } }),
-    async acknowledge(runId): Promise<CodingWorkbenchRuntimeSnapshot> {
-      const response = await browser.fetch(`${url}/${runId}/recovery-ack`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-        body: JSON.stringify({ requestId: runId, acknowledged: true }),
-      });
-      expect(response.status).toBe(200);
-      return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
-    },
     async settle({ runId, complete }): Promise<CodingWorkbenchRuntimeSnapshot> {
       complete.resolve("succeeded");
       await vi.waitFor(
@@ -496,11 +486,11 @@ async function enterRecovery(scenario: VerificationScenario, run: Started): Prom
   });
 }
 
-async function stopWithLateRollback(scenario: VerificationScenario): Promise<Started> {
-  const run = await scenario.start("verified-before-stop");
-  const { actor, runId, manager } = run;
-  actor.observeEditOutcome(runId, { kind: "applied", changedPaths: ["src/fixture.ts"] });
-  await verify(run, "passed");
+async function stopUnproven(
+  manager: Started["manager"],
+  actor: Started["actor"],
+  runId: string,
+): Promise<void> {
   const stop = vi.spyOn(manager, "stop").mockResolvedValueOnce({
     ok: false,
     failureCode: "runtime-reap-unproven",
@@ -509,30 +499,32 @@ async function stopWithLateRollback(scenario: VerificationScenario): Promise<Sta
   try {
     expect(await actor.stop(runId, { requestId: runId })).toMatchObject({
       ok: true,
-      snapshot: { state: "recovery-required" },
+      snapshot: { state: "cancelled" },
     });
     expect(stop).toHaveBeenCalledOnce();
   } finally {
     stop.mockRestore();
   }
+}
+
+async function endWithLateRollback(
+  scenario: VerificationScenario,
+  end: "stop" | "break",
+): Promise<Started> {
+  const run = await scenario.start("verified-before-stop");
+  const { actor, runId, manager } = run;
+  actor.observeEditOutcome(runId, { kind: "applied", changedPaths: ["src/fixture.ts"] });
+  await verify(run, "passed");
+  if (end === "stop") await stopUnproven(manager, actor, runId);
+  else await enterRecovery(scenario, run);
   // The passing check paid the earlier edit. Only the late receipt invalidates that check.
   expect(scenario.recoveryCarriedDebt(runId)).toBe(false);
   actor.observeEditOutcome(runId, { kind: "refused", reasonCode: "EDIT_ROLLBACK_INCOMPLETE" });
-  expect(await scenario.acknowledge(runId)).toMatchObject({
+  expect(await scenario.read(runId)).toMatchObject({
     runId,
-    recoveryAcknowledged: true,
     rollbackIncomplete: true,
   });
   return run;
-}
-
-async function requireRecovery(scenario: VerificationScenario, run: Started): Promise<void> {
-  await enterRecovery(scenario, run);
-  expect(await scenario.acknowledge(run.runId)).toMatchObject({
-    runId: run.runId,
-    state: "recovery-required",
-    recoveryAcknowledged: true,
-  });
 }
 
 describe("checkout admission across Workbench selections", () => {
@@ -576,17 +568,11 @@ describe("checkout admission across Workbench selections", () => {
     }, true);
   });
 
-  it("keeps a peer recovery's checkout closed to an unrelated task until acknowledgement", async () => {
+  it("opens an interrupted peer's checkout to an unrelated task at once", async () => {
     await runThroughWorkbench(async (scenario) => {
       const interrupted = await scenario.start("recovery-peer", undefined, 1);
       await enterRecovery(scenario, interrupted);
-      const refused = await scenario.startResponse("unrelated-task", 0);
-      expect(refused.status).toBe(409);
-      expect(await refused.json()).toMatchObject({
-        error: { code: "CODING_RUNTIME_ACTIVE_RUN_CONFLICT" },
-      });
-      await scenario.acknowledge(interrupted.runId);
-      const run = await scenario.start("unrelated-after-acknowledgement");
+      const run = await scenario.start("unrelated-task");
       expect(await scenario.settle(run)).toMatchObject({ state: "succeeded" });
     }, true);
   });
@@ -608,7 +594,7 @@ async function recoverThroughWorkbench(
   const interrupted = await scenario.start("interrupt-follow-up", original.taskId);
   expect(historyTaskId(interrupted)).toBe(original.taskId);
   if (passed) await verify(interrupted, "passed");
-  await requireRecovery(scenario, interrupted);
+  await enterRecovery(scenario, interrupted);
   expect(scenario.recoveryCarriedDebt(interrupted.runId)).toBe(!passed);
   let replacement: Started;
   switch (next) {
@@ -712,10 +698,10 @@ describe("verification debt across Workbench run actors", () => {
   });
 
   it.each(["Start", "Retry", "Fork"] as const)(
-    "attributes a late rollback after failed Stop to the exact predecessor on %s",
+    "attributes a late rollback after the run ended to the exact predecessor on %s",
     async (next) => {
       await runThroughWorkbench(async (scenario) => {
-        const prior = await stopWithLateRollback(scenario);
+        const prior = await endWithLateRollback(scenario, next === "Retry" ? "break" : "stop");
         const taskId = historyTaskId(prior);
         const run =
           next === "Retry"
@@ -725,7 +711,8 @@ describe("verification debt across Workbench run actors", () => {
               : await scenario.fork("fork-late-rollback", taskId);
         expect(run.actor).not.toBe(prior.actor);
         if (next === "Fork") expect(historyTaskId(run)).not.toBe(taskId);
-        else expect(scenario.predecessor(run.runId)).toBe(prior.runId);
+        else if (next === "Retry") expect(scenario.predecessor(run.runId)).toBe(prior.runId);
+        else expect(historyTaskId(run)).toBe(taskId);
         await verify(run, "failed");
         const settled = await scenario.settle(run);
         expect(settled).toMatchObject(
@@ -754,7 +741,7 @@ describe("verification debt across Workbench run actors", () => {
           changedPaths: ["src/fixture.ts"],
         });
         if (predecessorVerified) await verify(interrupted, "passed");
-        await requireRecovery(scenario, interrupted);
+        await enterRecovery(scenario, interrupted);
 
         const replacement =
           next === "Start"

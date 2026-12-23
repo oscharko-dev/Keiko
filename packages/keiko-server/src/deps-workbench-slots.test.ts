@@ -322,7 +322,6 @@ interface RetiredLocalProbe {
   readonly root: string;
   readonly unrelated: string;
   readonly select: (checkout: string, branch: string) => Promise<Response>;
-  readonly acknowledge: () => Promise<Response>;
   readonly remove: (checkout: string) => Promise<Response>;
   readonly historyPresent: () => boolean;
 }
@@ -355,7 +354,6 @@ async function restartRetiredLocalRun(
 function retiredLocalActions(
   state: { root: string; unrelated: string; restarted: UiHandlerDeps },
   base: string,
-  run: string,
   browser: ReturnType<typeof createPairedBrowserFixture>,
 ): RetiredLocalProbe {
   const headers = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" };
@@ -370,8 +368,6 @@ function retiredLocalActions(
         branch,
         requestedBy: TEST_OPERATOR,
       }),
-    acknowledge: () =>
-      post(`${run}/recovery-ack`, { requestId: RETIRED_LOCAL_RUN, acknowledged: true }),
     remove: (checkout): Promise<Response> => {
       const url = new URL("/api/projects", base);
       url.searchParams.set("path", checkout);
@@ -413,7 +409,7 @@ async function withRetiredLocalRun(
       runId: RETIRED_LOCAL_RUN,
       state: "recovery-required",
     });
-    await probe(retiredLocalActions(fixture, base, run, browser));
+    await probe(retiredLocalActions(fixture, base, browser));
   } finally {
     await closeUiTestServer(server);
     await disposeComposedWorkbenches();
@@ -734,12 +730,6 @@ async function prepareRetainedRetryUndoState(
   const control = restarted.codingRuntimeOrchestrator;
   if (control === undefined) throw new Error("Missing retained recovery controller");
   const prior = requireRunOperations(restarted, RETIRED_LOCAL_RUN);
-  await expect(
-    prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
-      requestId: RETIRED_LOCAL_RUN,
-      acknowledged: true,
-    }),
-  ).resolves.toMatchObject({ ok: true });
   expect(
     restarted.workspaceLifecycle?.selectLocal?.({
       root: unrelated,
@@ -840,12 +830,6 @@ async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<Exclusive
     join(uiDbPath, "data", "keiko-ui.db"),
   );
   const prior = requireRunOperations(restarted, RETIRED_LOCAL_RUN);
-  await expect(
-    prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
-      requestId: RETIRED_LOCAL_RUN,
-      acknowledged: true,
-    }),
-  ).resolves.toMatchObject({ ok: true });
   const first = prior.retry(RETIRED_LOCAL_RUN, {
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
@@ -1139,36 +1123,17 @@ describe("parallel Coding Workbench slots", () => {
     }
   });
 
-  it("holds the repository of a retired legacy recovery with Coding History", async () => {
-    const sink = createBufferedServerLogSink();
+  it("removes the repository of an interrupted run with its Coding History at once", async () => {
     await withRetiredLocalRun(
       false,
-      async ({ root, unrelated, remove, acknowledge, historyPresent }) => {
-        expect(historyPresent()).toBe(true);
-        const refused = await remove(root);
-        expect(refused.status).toBe(409);
-        expect(await refused.json()).toMatchObject({ error: { code: "ACTIVE_RUN_CONFLICT" } });
-        const correlationId = refused.headers.get("x-keiko-correlation-id");
-        const runRefusal = sink.events.find(
-          (line) =>
-            line.correlationId === correlationId &&
-            line.op === "coding-runtime.workspace-selection.refused",
-        );
-        if (runRefusal === undefined) throw new Error("Missing the retired run's removal refusal");
-        expect(
-          expectActivityLogProof(
-            "coding-runtime.workspace-selection.refused.emitted-line",
-            formatActivityLogProofLine(runRefusal),
-          ),
-        ).toMatchObject({ blockedBy: "recovery-unacknowledged", runId: RETIRED_LOCAL_RUN });
+      async ({ root, unrelated, remove, historyPresent }) => {
         expect(historyPresent()).toBe(true);
         expect((await remove(unrelated)).status).toBe(204);
-        expect((await acknowledge()).status).toBe(200);
+        expect(historyPresent()).toBe(true);
         expect((await remove(root)).status).toBe(204);
         expect(historyPresent()).toBe(false);
       },
       true,
-      sink,
     );
   });
 
@@ -1380,110 +1345,47 @@ describe("parallel Coding Workbench slots", () => {
     }
   });
 
-  it.each([1, 5])(
-    "holds a recovering workspace until acknowledgement with limit %i",
-    async (limit) => {
-      const uiDbPath = join(tmp("ui-workbench-lowered-"), "keiko-ui.db");
-      const workspaceId = await seedInterruptedWorkbench(uiDbPath, "run-recovering");
-      const after = compose({ [PARALLEL_SESSION_LIMIT_ENV]: String(limit) }, false, uiDbPath);
-      const browser = createPairedBrowserFixture();
-      const { server, port } = await startUiTestServer({
-        staticRoot: tmp("static-recovery-workbench-"),
-        csp: buildCspHeader([]),
-        handlerDeps: { ...after, codingAppSessionChannel: browser.channel },
-      });
-      const url = `http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime/runs/run-recovering`;
-      const headers = { [WORKBENCH_SLOT_HEADER]: "invalid" };
-      const boundWorkspaceInUse = (): boolean | undefined =>
-        after.workbenchWorkspaceInUse?.((instance) => instance.workspaceId === workspaceId);
-      try {
-        const recovered = await browser.fetch(url, { headers });
-        expect(recovered.status).toBe(200);
-        expect(await recovered.json()).toMatchObject({
-          runId: "run-recovering",
-          state: "recovery-required",
-        });
-        expect(boundWorkspaceInUse()).toBe(true);
-        expect(after.hasLiveCodingRun?.()).toBe(true);
-        expect(after.workbenchWorkspaceHold?.(workspaceId)).toMatchObject({
-          runId: "run-recovering",
-          cause: "recovery-unacknowledged",
-        });
-        const acknowledged = await browser.fetch(`${url}/recovery-ack`, {
-          method: "POST",
-          headers: { ...headers, "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-          body: JSON.stringify({ requestId: "run-recovering", acknowledged: true }),
-        });
-        expect(acknowledged.status).toBe(200);
-        expect(await acknowledged.json()).toMatchObject({
-          runId: "run-recovering",
-          state: "recovery-required",
-        });
-        expect(boundWorkspaceInUse()).toBe(false);
-        expect(after.workbenchWorkspaceHold?.(workspaceId)).toBeUndefined();
-        // Confirmation frees the automatic model check before any replacement is admitted.
-        expect(after.hasLiveCodingRun?.()).toBe(false);
-      } finally {
-        await closeUiTestServer(server);
-      }
-    },
-  );
-
-  it("uses the managed workspace write guard during the detached startup pass", async () => {
-    const state = tmp("startup-workspace-hold-");
-    const uiDbPath = join(state, "data", "keiko-ui.db");
-    const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" };
-    const initial = compose(env, false, uiDbPath);
-    const workspaceId = await seedManagedRemovalSelection(initial, join(state, "repository"));
-    const owner = requireWorkbenchDeps(initial, 4);
-    const workspace = owner.workspaceLifecycle?.getActive();
-    const snapshots = owner.codingRuntimeSnapshotStore;
-    if (workspace === undefined || snapshots === undefined)
-      throw new Error("Missing managed workspace owner fixture");
-    const runId = "run-startup-workspace-hold";
-    snapshots.create({ ...liveRun(runId), ...runtimeWorkspaceBindingFacts(workspace) });
-    const before = initial.workspaceProvisioning?.getInstance(workspaceId);
-    await initial.dispose?.();
-
-    const sink = createBufferedServerLogSink();
-    const restarted = compose(env, false, uiDbPath, sink);
-    await vi.waitFor(() => {
-      const refusal = sink.events.find((event) => {
-        return (
-          event.op === "coding-runtime.workspace-selection.refused" && event.extra?.runId === runId
-        );
-      });
-      expect(refusal?.extra).toMatchObject({ blockedBy: "recovery-unacknowledged" });
+  it.each([1, 5])("holds no workspace for an interrupted run with limit %i", async (limit) => {
+    const uiDbPath = join(tmp("ui-workbench-lowered-"), "keiko-ui.db");
+    const workspaceId = await seedInterruptedWorkbench(uiDbPath, "run-recovering");
+    const after = compose({ [PARALLEL_SESSION_LIMIT_ENV]: String(limit) }, false, uiDbPath);
+    const browser = createPairedBrowserFixture();
+    const { server, port } = await startUiTestServer({
+      staticRoot: tmp("static-recovery-workbench-"),
+      csp: buildCspHeader([]),
+      handlerDeps: { ...after, codingAppSessionChannel: browser.channel },
     });
-    expect(restarted.workspaceProvisioning?.getInstance(workspaceId)).toEqual(before);
+    const url = `http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime/runs/run-recovering`;
+    const headers = { [WORKBENCH_SLOT_HEADER]: "invalid" };
+    const boundWorkspaceInUse = (): boolean | undefined =>
+      after.workbenchWorkspaceInUse?.((instance) => instance.workspaceId === workspaceId);
+    try {
+      const recovered = await browser.fetch(url, { headers });
+      expect(recovered.status).toBe(200);
+      expect(await recovered.json()).toMatchObject({
+        runId: "run-recovering",
+        state: "recovery-required",
+      });
+      expect(boundWorkspaceInUse()).toBe(false);
+      expect(after.workbenchWorkspaceHold?.(workspaceId)).toBeUndefined();
+      expect(after.hasLiveCodingRun?.()).toBe(false);
+    } finally {
+      await closeUiTestServer(server);
+    }
   });
 
   it.each([
     ["digest only", false],
     ["workspace ID and digest", true],
   ] as const)(
-    "protects a retired run's Local checkout during recovery with %s",
+    "leaves the Local checkout of an interrupted run free with %s",
     async (_label, retainWorkspaceId) => {
-      await withRetiredLocalRun(
-        retainWorkspaceId,
-        async ({ root, unrelated, select, acknowledge }) => {
-          expect((await select(root, "main")).status).toBe(200);
-          expect(localBranch(root)).toBe("main");
-          expect((await select(unrelated, "topic")).status).toBe(200);
-          expect(localBranch(unrelated)).toBe("topic");
-
-          const refused = await select(root, "topic");
-          expect({ status: refused.status, branch: localBranch(root) }).toEqual({
-            status: 409,
-            branch: "main",
-          });
-          expect(await refused.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
-
-          expect((await acknowledge()).status).toBe(200);
-          expect((await select(root, "topic")).status).toBe(200);
-          expect(localBranch(root)).toBe("topic");
-        },
-      );
+      await withRetiredLocalRun(retainWorkspaceId, async ({ root, unrelated, select }) => {
+        for (const checkout of [unrelated, root]) {
+          expect((await select(checkout, "topic")).status).toBe(200);
+          expect(localBranch(checkout)).toBe("topic");
+        }
+      });
     },
   );
 
@@ -1573,12 +1475,10 @@ describe("parallel Coding Workbench slots", () => {
     }
   });
 
-  it.each([
-    [false, "recovery-unacknowledged"],
-    [true, "windows-cleanup-unconfirmed"],
-  ] as const)(
-    "names the checkout recovery in a peer and admits a new run after confirmation and restart (%s)",
-    async (missingWindowsIdentity, slotHold) => {
+  // #4966: a run left open in one window blocked every other window, a new one and a restart.
+  it.each([false, true])(
+    "starts in the folder of a peer's interrupted run at once, also after a restart (unproven end %s)",
+    async (missingWindowsIdentity) => {
       const directory = tmp("peer-recovery-");
       const db = join(directory, "data", "keiko-ui.db");
       const root = join(directory, "interrupted");
@@ -1589,29 +1489,12 @@ describe("parallel Coding Workbench slots", () => {
       const restore = pauseFirstRetainedRetry(root, () => undefined, Promise.resolve());
       try {
         const first = compose(env, false, db);
-        await expect(startUnrelatedLocalRun(first, root)).resolves.toMatchObject({
-          ok: false,
-          failureCode: "active-run-conflict",
-          slotHold,
-        });
-        const recovery = first.workbenchSelection?.(2)?.codingRuntimeOrchestrator?.status();
-        expect(recovery).toMatchObject({ runId: RETIRED_LOCAL_RUN, state: "recovery-required" });
-        if (!recovery?.runId) throw new Error("Missing retired recovery");
-        const prior = requireRunOperations(first, recovery.runId);
-        const confirmation = { requestId: RETIRED_LOCAL_RUN, acknowledged: true };
-        // A Windows warning is confirmed only by a request that names the revision that showed it.
-        if (missingWindowsIdentity) {
-          await expect(
-            prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, confirmation),
-          ).resolves.toMatchObject({ ok: false, slotHold });
-        }
-        await expect(
-          prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
-            ...confirmation,
-            expectedRevision: recovery.revision,
-          }),
-        ).resolves.toMatchObject({ ok: true });
         expect(first.hasLiveCodingRun?.()).toBe(false);
+        await expect(startUnrelatedLocalRun(first, root)).resolves.toMatchObject({ ok: true });
+        const interrupted = requireResolvedRun(first, RETIRED_LOCAL_RUN).record;
+        expect(interrupted?.state).toBe("recovery-required");
+        expect(interrupted?.terminalAt).toBeDefined();
+        expect(interrupted?.processEnd).toBe(missingWindowsIdentity ? "unconfirmed" : undefined);
         await disposeComposedWorkbench(first);
         const restarted = compose(env, false, db);
         await expect(startUnrelatedLocalRun(restarted, root)).resolves.toMatchObject({ ok: true });
@@ -1623,7 +1506,7 @@ describe("parallel Coding Workbench slots", () => {
     },
   );
 
-  it("names the sole lane recovery in a refused retained Retry and its Activity Log", async () => {
+  it("retries a retained run although the only window's own run was interrupted", async () => {
     const directory = tmp("retained-retry-reason-");
     const db = join(directory, "data", "keiko-ui.db");
     const root = join(directory, "protected");
@@ -1632,15 +1515,8 @@ describe("parallel Coding Workbench slots", () => {
     const sink = createBufferedServerLogSink();
     const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "1" };
     const deps = compose(env, false, db, sink);
-    const prior = requireRunOperations(deps, RETIRED_LOCAL_RUN);
-    await expect(
-      prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
-        requestId: RETIRED_LOCAL_RUN,
-        acknowledged: true,
-      }),
-    ).resolves.toMatchObject({ ok: true });
-    deps.codingRuntimeSnapshotStore?.create(liveRun("lane-recovery"));
-    deps.codingRuntimeSnapshotStore?.markNonterminalRecoveryRequired("2026-12-12T00:01:00.000Z");
+    deps.codingRuntimeSnapshotStore?.create(liveRun("lane-interrupted"));
+    deps.codingRuntimeSnapshotStore?.closeInterruptedRuns("2026-12-12T00:01:00.000Z");
     const browser = createPairedBrowserFixture();
     const { server, port } = await startUiTestServer({
       staticRoot: tmp("retry-reason-static-"),
@@ -1660,21 +1536,10 @@ describe("parallel Coding Workbench slots", () => {
             requestId: id,
           }),
         });
-      const refused = await retry("retry-refused");
-      expect(refused.status).toBe(409);
-      expect(await refused.json()).toMatchObject({ slotHold: "recovery-unacknowledged" });
-      expect(
-        sink.events.find((event) => event.op === "coding-runtime.operation.refused")?.extra,
-      ).toMatchObject({
-        operation: "retry",
-        reason: "active-run-conflict",
-        slotHold: "recovery-unacknowledged",
-      });
-      deps.codingRuntimeSnapshotStore?.acknowledgeRecovery(
-        "lane-recovery",
-        "2026-12-12T00:02:00.000Z",
-      );
       expect((await retry("retry-admitted")).ok).toBe(true);
+      expect(sink.events.some((event) => event.op === "coding-runtime.operation.refused")).toBe(
+        false,
+      );
     } finally {
       restore();
       await closeUiTestServer(server);

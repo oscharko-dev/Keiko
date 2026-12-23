@@ -597,7 +597,7 @@ v23/v24 migration text remains unchanged, and the source receipt is absent from 
 
 An explicit new start preserves that lineage when an intervening linked run failed before adopting
 the draft. If an older version already lost the link, start may select one unique locally retained
-draft from the most recent 32 snapshots: its recovery must have been acknowledged and released,
+draft from the most recent 32 snapshots: its run must have ended,
 its task, workspace and canonical issue binding must match, and its known PR must have a matching
 successful internal commit receipt. Missing proof or multiple candidates leaves the new run
 unlinked. This creates only a new predecessor edge; it never rewrites historical rows, discovers

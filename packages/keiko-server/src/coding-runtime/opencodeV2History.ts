@@ -77,6 +77,21 @@ function historyToolAdmitted(name: string, tools: HistoryTools): boolean {
   if (tools.profile === "direct" && name === "shell") return tools.windowsShell;
   return tools.profile === "code-mode" ? name === "execute" : tools.mappedMcpToolNames.has(name);
 }
+
+/**
+ * A model may call a tool it was not offered (ADR-0003): the runtime lists the call, starts nothing
+ * for it and answers the model with an error. Such a row is a failed step of the turn. A row that
+ * says an unoffered tool has completed contradicts the run's tool set and is never projected.
+ */
+function assertHistoryTool(
+  name: string,
+  state: Readonly<Record<string, unknown>>,
+  tools: HistoryTools,
+): void {
+  if (historyToolAdmitted(name, tools)) return;
+  if (state.status === "completed" || !isAdmissibleOpenCodeToolName(name))
+    throw new Error("opencode-v2-tool-invalid");
+}
 const NATIVE_RETRY_FIELDS: ReadonlySet<string> = new Set(["attempt", "at", "error"]);
 
 const HISTORY_PROJECTION_OPERATION = defineActivityLogOperation({
@@ -711,7 +726,7 @@ function toolState(
   if (state === undefined) throw new Error("opencode-v2-tool-state-invalid");
   const { id, name } = toolIdentity(part);
   assertToolInput(part, state);
-  if (!historyToolAdmitted(name, tools)) throw new Error("opencode-v2-tool-invalid");
+  assertHistoryTool(name, state, tools);
   const exit = name === "shell" ? shellExitEvidence(state, tools.windowsShell) : {};
   const displayState = displayToolState(name, state);
   // What the row shows beside its state: the command, the error, the output's ends and the origin

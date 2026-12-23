@@ -216,16 +216,33 @@ function useRunStatusRefresh(
   }, [refreshRun, established]);
   useRunRereadOnReturn(refreshRun);
   const run = state.run.value;
-  usePendingRunRefresh(
-    pendingCodingWorkbenchAdmission(state.mutation) ??
-      (run?.windowsCleanup === "pending" ? run.runId : undefined),
-    refreshRun,
-  );
+  usePendingRunRefresh(pendingCodingWorkbenchAdmission(state.mutation), refreshRun);
+  useProcessEndRefresh(run?.processEnd === undefined ? undefined : run.runId, refreshRun);
   usePostRunDescriptionRefresh(run, refreshRun);
 }
 
-// Admission and Windows restart cleanup can settle without an event. Read one status
-// at a time through the existing coalescer while that request or cleanup is pending.
+/** Waits before each re-read of an ended run whose programs were not proven to be gone. */
+export const PROCESS_END_REREAD_DELAYS_MS: readonly number[] = [2_000, 10_000, 60_000];
+
+// The proof can follow the end of the run, and no event stream is open by then. A few reads remove
+// the note while the window stays open; later ones happen when the person returns to the page.
+function useProcessEndRefresh(
+  runId: string | undefined,
+  refreshRun: (quiet?: boolean) => Promise<void>,
+): void {
+  useEffect(() => {
+    if (runId === undefined) return;
+    const timers = PROCESS_END_REREAD_DELAYS_MS.map((delay) =>
+      window.setTimeout(() => void refreshRun(true), delay),
+    );
+    return (): void => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [refreshRun, runId]);
+}
+
+// An admission can settle without an event. Read one status at a time through the existing
+// coalescer while that request is pending.
 function usePendingRunRefresh(
   requestId: string | undefined,
   refreshRun: (quiet?: boolean) => Promise<void>,

@@ -231,13 +231,9 @@ function assertRecoveryStart(snapshot: CodingRuntimeSnapshot, value: DraftDelive
     );
 }
 
-function assertAcknowledgedPredecessor(prior: CodingRuntimeSnapshot): void {
-  if (
-    prior.state !== "recovery-required" ||
-    prior.terminalAt === undefined ||
-    prior.recoveryAcknowledgedAt === undefined
-  )
-    throw new TypeError("draft recovery predecessor was not acknowledged and released");
+function assertInterruptedPredecessor(prior: CodingRuntimeSnapshot): void {
+  if (prior.state !== "recovery-required" || prior.terminalAt === undefined)
+    throw new TypeError("draft recovery predecessor was not interrupted and closed");
 }
 
 function assertRecoveryPredecessor(
@@ -249,7 +245,7 @@ function assertRecoveryPredecessor(
   const source = lineage?.record;
   if (lineage === undefined || source === undefined)
     throw new TypeError("draft recovery predecessor does not match the accepted task");
-  assertAcknowledgedPredecessor(lineage.snapshot);
+  assertInterruptedPredecessor(lineage.snapshot);
   if (
     draftRecoveryTarget(source) !== draftRecoveryTarget(value) ||
     canonicalise(source.pullRequest) !== canonicalise(value.pullRequest)

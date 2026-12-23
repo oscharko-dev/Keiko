@@ -577,6 +577,16 @@ describe("formatUserError", () => {
     expect(formatUserError(raw, "Retry")).toBe("[REDACTED]; [REDACTED]; [REDACTED]");
   });
 
+  it.each([
+    ["github", "pat", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7H", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9"].join("_"),
+    ["npm", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2"].join("_"),
+    ["glpat", "Aa1Bb2Cc3Dd4Ee5Ff6Gg"].join("-"),
+  ])("redacts an issuer-prefixed access token %#", (token) => {
+    expect(formatUserError(new Error(`Install failed for ${token}.`), "Retry")).toBe(
+      "Install failed for [REDACTED].",
+    );
+  });
+
   it.each(["=", "/", ".", "+", "-", "~"])("redacts bearer tokens ending with %s", (suffix) => {
     const raw = new Error(`Bearer Az09Az09Az09${suffix}`);
     expect(formatUserError(raw, "Retry")).toBe("[REDACTED]");

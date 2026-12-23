@@ -966,9 +966,8 @@ button answers only after the person ticked a box that names the deletion: no pa
 click count, which depend on timing, language or font, decides it. That confirmation needs the paired app session that reading Coding History
 needs: without it the route answers `404 CODING_HISTORY_UNAVAILABLE` before it looks for tasks
 (ADR-0141 D6). A confirmed removal is then decided and written inside the Coding runtime's serial
-lane, so no run can start in between. A run of this repository that is executing, awaits the
-acknowledgement of its recovery or holds the runtime slot unsettled refuses it with
-`409 ACTIVE_RUN_CONFLICT`, so a run's history never vanishes under it; a run whose repository is not
+lane, so no run can start in between. A run of this repository that is executing or holds the
+runtime slot unsettled refuses it with `409 ACTIVE_RUN_CONFLICT`, so a run's history never vanishes under it; a run whose repository is not
 known counts as this repository's. A run of another repository never refuses it, and a settled run
 of this repository that still holds the slot after its undo window does not either: the removal
 reaps it. The removed repository's own undo window closes only after the removal committed, so a

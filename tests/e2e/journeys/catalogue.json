@@ -366,7 +366,7 @@
       "cases": [
         {
           "spec": "coding-workbench-1994.spec.ts",
-          "title": "stop, recovery acknowledgement, and fresh retry follow server lifecycle truth @smoke"
+          "title": "stop, the note of the interrupted run, and a fresh retry follow server lifecycle truth @smoke"
         }
       ],
       "userFindings": [4630]

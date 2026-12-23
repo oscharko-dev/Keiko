@@ -1,5 +1,4 @@
 "use client";
-import { recoveryBlocksNewTask } from "./codingWorkbenchRecovery";
 import {
   useCallback,
   useEffect,
@@ -66,7 +65,6 @@ export interface CodingTaskSession {
   /** Whether a handed-over draft may reach this window's composer now (see `CodingTaskHandoff`). */
   readonly handoff: CodingTaskHandoff;
   readonly newTask: () => Promise<void>;
-  readonly newTaskBlockedByRecovery?: true | undefined;
   readonly finish: () => Promise<void>;
   /** Repeats the read or update that failed and raised `error`; absent when nothing can be repeated. */
   readonly retry: (() => void) | undefined;
@@ -264,20 +262,18 @@ function slotDraftOwner(
   return snapshot?.conversationId;
 }
 
-/** The session's view with what holds it: an unread or carried draft, or an unread recovery. */
+/** The session's view with what holds it: an unread or carried draft. */
 function heldSessionView(
   input: SessionInput,
   controller: TaskLoader,
   view: ReturnType<typeof sessionView>,
   draftHeld: boolean,
-): ReturnType<typeof sessionView> &
-  Pick<CodingTaskSession, "draftHeld" | "newTaskBlockedByRecovery"> {
+): ReturnType<typeof sessionView> & Pick<CodingTaskSession, "draftHeld"> {
   return {
     ...view,
     pending: controller.pending || input.waitingForDraft === true,
     draftHeld,
     ...(draftHeld ? { handoff: "task" as const } : {}),
-    ...(recoveryBlocksNewTask(input.snapshot) ? { newTaskBlockedByRecovery: true } : {}),
   };
 }
 
@@ -568,16 +564,10 @@ function sessionRunVisible(
   ignoredRun: string | undefined,
 ): boolean {
   if (input.active) return true;
-  // A run that needs recovery stays in view so its panel is read, until the person leaves it with
-  // New task (F30): the run remains reachable from Coding History and never locks the window. Only
-  // an acknowledged recovery can be left: until then no run can start, and the panel holds the only
-  // button that acknowledges it, so New task must not hide it.
-  if (
-    input.snapshot?.state === "recovery-required" &&
-    (ignoredRun !== input.snapshot.runId || input.snapshot.recoveryAcknowledged !== true)
-  ) {
+  // An interrupted run stays in view, so its note is read, until the person leaves it with New task
+  // (F30). The run and its note remain in Coding History.
+  if (input.snapshot?.state === "recovery-required" && ignoredRun !== input.snapshot.runId)
     return true;
-  }
   return (
     detail !== null &&
     input.snapshot?.conversationId === detail.task.id &&
@@ -1458,7 +1448,7 @@ function reportTaskLeft(current: SessionInput): void {
 }
 
 function newTaskLocked(input: SessionInput): boolean {
-  return input.active || input.waitingForDraft === true || recoveryBlocksNewTask(input.snapshot);
+  return input.active || input.waitingForDraft === true;
 }
 
 function useNewTask(

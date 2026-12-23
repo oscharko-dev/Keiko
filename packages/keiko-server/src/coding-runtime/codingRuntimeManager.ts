@@ -239,6 +239,11 @@ export interface CodingRuntimeLaunchRequest {
   readonly startupObservation?: CodingRuntimeStartupObservation | undefined;
   /** Record actual protection on the owned tree before startup can be interrupted. */
   readonly onProcessGuardUnavailable?: ((windowsProcessTracking?: true) => void) | undefined;
+  /**
+   * Holds the run's folder while an action of Keiko outlives the run's process. Asked before the
+   * run's end is reported; the returned release runs once the clean-up is finished.
+   */
+  readonly holdFinishingWorkspace?: (() => () => void) | undefined;
   readonly confinement?: RuntimeQualificationIdentity | undefined;
 }
 
@@ -256,6 +261,8 @@ export type CodingRuntimeStartResult =
       readonly retryable: boolean;
       /** The host observed caller cancellation before native start and released the prepared run. */
       readonly callerCancelledBeforeNativeStart?: true;
+      /** What ended the start, when only its process end is unproven (#4944). */
+      readonly observedFailureCode?: CodingRuntimeFailureCode;
     };
 
 export type CodingRuntimeHealthReport =
@@ -263,6 +270,8 @@ export type CodingRuntimeHealthReport =
   | {
       readonly status: "ready" | "starting" | "stopping";
       readonly activeRunId: string;
+      /** The run's process has provably ended; only its clean-up is still being repeated. */
+      readonly cleanupPending?: true;
     }
   | {
       readonly status: "restart-denied";
@@ -491,6 +500,11 @@ export interface OpenCodeLifecycleAdapter {
    * before its process ends; it bounds its own wait, and the process ends whatever it answers.
    */
   quiesce?: ((runId: string) => Promise<void>) | undefined;
+  /**
+   * Ends every action of Keiko itself (a check, an edit, Git) that still works for a run whose
+   * process end is not proven. True once none of them can write any more; safe to repeat.
+   */
+  endActions?: ((runId: string, signal: AbortSignal) => Promise<boolean>) | undefined;
   dispose?:
     | ((
         runId: string,
@@ -684,6 +698,11 @@ export interface CodingRuntimeManager {
   reconcile(runId: string): Promise<CodingRuntimeStopResult>;
   health(runId?: string): CodingRuntimeHealthReport;
   /**
+   * Runs `release` once the clean-up of an ended run is finished. False when none is open: the
+   * caller then releases at once. The one way everything a run still owns outlives its process.
+   */
+  afterCleanup?(runId: string, release: CleanupRelease): boolean;
+  /**
    * The reviewable changeset facts of the ask the operator is deciding about (#2802). Bound to both
    * the active run and the exact pending request id, so a stale panel or a foreign run can never
    * read a review, and it is served only over the authenticated app-session channel.
@@ -694,6 +713,8 @@ export interface CodingRuntimeManager {
   ): CodingWorkbenchRuntimePendingApprovalReview | undefined;
   result(runId: string): CodingRuntimeRunResult | undefined;
 }
+
+export type CleanupRelease = () => void | Promise<void>;
 
 interface PreflightOk {
   readonly ok: true;
@@ -752,6 +773,14 @@ interface ActiveRuntime {
    */
   pendingApprovalReviews: Map<string, CodingWorkbenchRuntimePendingApprovalReview>;
   shutdownBarrierComplete: boolean;
+  /** The folder of an unproven run is held until Keiko's own actions there have ended. */
+  actionsHeld?: boolean;
+  /**
+   * The run's process has provably ended and its result stands, but a clean-up step is still owed
+   * (#4944). The folder stays taken until a repeated clean-up succeeds, for at most `FOLDER_HOLD_MS`.
+   */
+  cleanup?: PendingCleanup | undefined;
+  readonly holdFinishingWorkspace?: (() => () => void) | undefined;
   stopPromise: Promise<CodingRuntimeStopResult> | undefined;
   stopResultStatus: CodingRuntimeTerminalStatus;
   /** The first teardown was a `stop()` call, not an unexpected exit or a reconcile. */
@@ -777,6 +806,22 @@ interface ActiveRuntime {
   status: CodingRuntimeStatus;
   sequence: number;
 }
+
+interface PendingCleanup {
+  readonly since: number;
+  /** The run's end was already reported, so the finished clean-up reports nothing further. */
+  readonly announced: boolean;
+  attempts: number;
+  /** What waits for the finished clean-up: the folder, the run's record and authority, its owner. */
+  readonly releases: CleanupRelease[];
+}
+
+/** An ended run keeps its folder at most this long for an action of Keiko that still ends there. */
+const FOLDER_HOLD_MS = 60_000;
+/** The pauses between repeated clean-ups; the last one repeats until the clean-up succeeds. */
+const CLEANUP_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+/** The pauses between new proofs of an unproven end. Each one can start a slow process query. */
+const PROOF_RETRY_MS = [2_000, 10_000, 30_000, 60_000, 300_000] as const;
 
 interface IssuedTaskApprovalMetadata {
   readonly commandTemplateId: string;
@@ -1105,13 +1150,8 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
-    if (!(await this.disposeAndReleaseAfterExit(active, receipt))) {
-      await this.enterRecoveryRequired(active);
-      return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
-    }
-    active.status = "stopped";
+    await this.cleanUpAfterExit(active, receipt);
     this.captureResult(active, active.stopResultStatus, null);
-    this.active = undefined;
     this.emit(
       runtimeEvent(active, this.nextSequence(active), "runtime-stopped", { health: "stopped" }),
     );
@@ -1189,7 +1229,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     //      recovery-required, and the operator MUST see that.
     //   3. Otherwise, start a fresh reconcile against the tree.
     if (active.reconcilePromise !== undefined) return active.reconcilePromise;
-    if (active.stopPromise !== undefined && active.status !== "recovery-required") {
+    if (
+      active.stopPromise !== undefined &&
+      active.status !== "recovery-required" &&
+      active.cleanup === undefined
+    ) {
       return active.stopPromise;
     }
     active.tearingDown = true;
@@ -1200,6 +1244,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
 
   private async runReconcile(active: ActiveRuntime): Promise<CodingRuntimeStopResult> {
     try {
+      // A step that refused once is asked again; without that the slot stayed taken until Keiko
+      // restarted. The slot is free only once every step and the process end are confirmed.
+      active.shutdownBarrierComplete ||= await this.runShutdownBarrier(active);
       if (!active.shutdownBarrierComplete) {
         await this.enterRecoveryRequired(active);
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
@@ -1209,15 +1256,13 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         await this.enterRecoveryRequired(active);
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
       }
-      if (!(await this.disposeAndReleaseAfterExit(active, result.receipt))) {
-        await this.enterRecoveryRequired(active);
+      const announced = active.cleanup?.announced === true;
+      if (!(await this.cleanUpAfterExit(active, result.receipt, false)))
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
-      }
-      active.status = "stopped";
-      this.active = undefined;
-      this.emit(
-        runtimeEvent(active, this.nextSequence(active), "runtime-stopped", { health: "stopped" }),
-      );
+      if (!announced)
+        this.emit(
+          runtimeEvent(active, this.nextSequence(active), "runtime-stopped", { health: "stopped" }),
+        );
       return { ok: true, status: "stopped" };
     } finally {
       // Once this teardown attempt has published its result, allow a subsequent operator-driven
@@ -1347,7 +1392,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         restartDenied: true,
       };
     }
-    return { status: this.active.status, activeRunId: this.active.context.runId };
+    return {
+      status: this.active.status,
+      activeRunId: this.active.context.runId,
+      ...(this.active.cleanup === undefined ? {} : { cleanupPending: true }),
+    };
   }
 
   private spawnRuntime(
@@ -1754,7 +1803,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   ): Promise<CodingRuntimeStartResult> {
     const observed = failure(failureCode, codexRetryable(failureCode));
     const teardown = await this.teardownFailedStart(active);
-    if (!teardown.ok) return failure("runtime-reap-unproven", false);
+    if (!teardown.ok) return unprovenStartFailure(active, observed);
     return this.recordLaunchFailure(
       request,
       teardown.joined ? refusedLaunchFailure(active, observed) : observed,
@@ -1801,7 +1850,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       return refusedLaunchFailure(active, failure("runtime-crashed", false));
     }
     const teardown = await this.teardownFailedStart(active);
-    if (!teardown.ok) return failure("runtime-reap-unproven", false);
+    if (!teardown.ok) return unprovenStartFailure(active, handshakeFailure);
     return refusedLaunchFailure(active, handshakeFailure);
   }
 
@@ -1832,12 +1881,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.stopRequested = true;
     active.status = "stopping";
     const receipt = await this.revokeAndTerminate(active);
-    if (receipt === undefined || !(await this.disposeAndReleaseAfterExit(active, receipt))) {
+    if (receipt === undefined) {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
-    active.status = "stopped";
-    if (this.active === active) this.active = undefined;
+    await this.cleanUpAfterExit(active, receipt);
     return { ok: true, status: "stopped" };
   }
 
@@ -1845,12 +1893,14 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active: ActiveRuntime,
     quiesce?: () => Promise<void>,
   ): Promise<RuntimeShutdownReceipt | undefined> {
-    const barrierComplete = await this.runShutdownBarrier(active);
-    active.shutdownBarrierComplete = barrierComplete;
+    active.shutdownBarrierComplete = await this.runShutdownBarrier(active);
     // Only a runtime that can do nothing any more is given time; otherwise it ends at once.
-    if (barrierComplete) await quiesce?.();
+    if (active.shutdownBarrierComplete) await quiesce?.();
     const receipt = await this.reapTree(active);
-    return barrierComplete ? receipt : undefined;
+    // A step that refused while the runtime lived is asked once more after its proven end.
+    if (receipt !== undefined)
+      active.shutdownBarrierComplete ||= await this.runShutdownBarrier(active);
+    return active.shutdownBarrierComplete ? receipt : undefined;
   }
 
   /**
@@ -2042,11 +2092,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       active.tree.resourceLimitReason?.() ?? active.tree.failureReason?.(),
     );
     if (this.active !== active) return { ok: true, status: "stopped" };
-    if (receipt === undefined || !(await this.disposeAndReleaseAfterExit(active, receipt))) {
+    if (receipt === undefined) {
       await this.enterRecoveryRequired(active);
       this.emit(runtimeExitEvent(active, this.nextSequence(active), null));
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
+    await this.cleanUpAfterExit(active, receipt);
     // #3099 R8 P2: when a client stop(runId, "failed") races a crash-triggered teardown, it
     // folds onto this promise via active.stopPromise (KEIKO-0402), after having merged the
     // requested "failed" into active.stopResultStatus. An explicit client "failed" must remain
@@ -2055,15 +2106,148 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     // stays "signalled" unless the client requested something more severe.
     const status = mergedExitStatus(exitResultStatus(code), active.stopResultStatus);
     this.captureResult(active, status, boundedExitCode(code));
-    active.status = "stopped";
-    this.active = undefined;
     this.emit(runtimeExitEvent(active, this.nextSequence(active), code));
     return { ok: true, status: "stopped" };
   }
 
+  /**
+   * The clean-up after a proven process end. A step that fails (an action of Keiko still
+   * ending) says nothing about the run: its result stands, its folder stays taken for at most
+   * `FOLDER_HOLD_MS` and the clean-up is repeated in the background and before the next start (#4944).
+   */
+  private async cleanUpAfterExit(
+    active: ActiveRuntime,
+    receipt: RuntimeShutdownReceipt,
+    announced = true,
+  ): Promise<boolean> {
+    if (await this.disposeAndReleaseAfterExit(active, receipt)) {
+      const { cleanup } = active;
+      active.cleanup = undefined;
+      active.status = "stopped";
+      if (this.active === active) this.active = undefined;
+      if (cleanup !== undefined) await this.finishCleanup(active, cleanup);
+      return true;
+    }
+    active.status = "stopping";
+    if (active.cleanup === undefined) {
+      const release = this.holdFolder(active);
+      const releases = release === undefined ? [] : [release];
+      active.cleanup = { since: this.deps.now(), announced, attempts: 0, releases };
+      recordReapOf(this.deps, active, "cleanup-pending", "failed", active.cleanup.since);
+    }
+    this.scheduleCleanup(active, active.cleanup);
+    return false;
+  }
+
+  private async finishCleanup(active: ActiveRuntime, cleanup: PendingCleanup): Promise<void> {
+    recordReapOf(this.deps, active, "cleanup-finished", "reaped", cleanup.since);
+    // Each stands alone: one failed or slow release must not keep the folder taken.
+    await Promise.all(
+      cleanup.releases.map(async (release) => {
+        try {
+          await release();
+        } catch (error) {
+          reportRuntimeCleanupFailure(
+            { runId: active.context.runId, diagnostics: this.deps.diagnostics },
+            "cleanup-release",
+            error,
+          );
+        }
+      }),
+    );
+  }
+
+  public afterCleanup(runId: string, release: CleanupRelease): boolean {
+    const { active } = this;
+    if (active?.context.runId !== runId || active.cleanup === undefined) return false;
+    active.cleanup.releases.push(release);
+    return true;
+  }
+
+  private scheduleCleanup(active: ActiveRuntime, cleanup: PendingCleanup): void {
+    const pauses = active.status === "recovery-required" ? PROOF_RETRY_MS : CLEANUP_RETRY_MS;
+    const delay = pauses[Math.min(cleanup.attempts, pauses.length - 1)];
+    cleanup.attempts += 1;
+    const attempt = cleanup.attempts;
+    setTimeout(() => {
+      // A start that repeated the clean-up meanwhile has scheduled its own next one.
+      if (this.active !== active || active.cleanup?.attempts !== attempt) return;
+      this.reconcile(active.context.runId).catch((error: unknown) => {
+        recordReapOf(this.deps, active, "cleanup-pending", "failed", cleanup.since, error);
+        if (this.active === active && active.cleanup === cleanup)
+          this.scheduleCleanup(active, cleanup);
+      });
+    }, delay).unref();
+  }
+
+  /** Never for ever: after a minute the next run may work in the folder, and the log says so. */
+  private holdFolder(active: ActiveRuntime): (() => void) | undefined {
+    const release = active.holdFinishingWorkspace?.();
+    if (release === undefined) return undefined;
+    const since = this.deps.now();
+    const expiry = setTimeout(() => {
+      recordReapOf(this.deps, active, "folder-hold-expired", "unproven", since);
+      release();
+    }, FOLDER_HOLD_MS).unref();
+    return (): void => {
+      clearTimeout(expiry);
+      release();
+    };
+  }
+
+  /**
+   * An interrupted run gives its folder to the next one, also when its process end stays unproven.
+   * Keiko's own actions are known, so the folder waits for exactly those (#4966).
+   */
+  private holdUntilActionsEnd(active: ActiveRuntime): void {
+    if (active.actionsHeld === true || active.openCodeLifecycleAdapter?.endActions === undefined)
+      return;
+    active.actionsHeld = true;
+    const release = this.holdFolder(active);
+    if (release !== undefined) void this.endActionsThenRelease(active, release, 0);
+  }
+
+  private async endActionsThenRelease(
+    active: ActiveRuntime,
+    release: () => void,
+    attempt: number,
+  ): Promise<void> {
+    const { runId } = active.context;
+    const ended = await boundedLifecycleDisposal(
+      (signal) => active.openCodeLifecycleAdapter?.endActions?.(runId, signal) ?? true,
+      active.shutdownTimeoutMs,
+      (error): void => {
+        // The first miss names the run; the repeats every half minute would only fill the log.
+        if (attempt > 0) return;
+        reportRuntimeCleanupFailure(
+          { runId, diagnostics: this.deps.diagnostics },
+          "end-actions",
+          error,
+        );
+      },
+    );
+    if (ended) {
+      active.actionsHeld = false;
+      release();
+      return;
+    }
+    const delay = CLEANUP_RETRY_MS[Math.min(attempt, CLEANUP_RETRY_MS.length - 1)];
+    setTimeout(() => {
+      void this.endActionsThenRelease(active, release, attempt + 1);
+    }, delay).unref();
+  }
+
   private async enterRecoveryRequired(active: ActiveRuntime): Promise<void> {
     active.status = "recovery-required";
+    this.holdUntilActionsEnd(active);
+    if (active.cleanup !== undefined) {
+      this.scheduleCleanup(active, active.cleanup);
+      return;
+    }
+    // The run is over for everyone else. Asking again in the background lets a late proof end it.
     const startedAt = this.deps.now();
+    active.cleanup = { since: startedAt, announced: true, attempts: 0, releases: [] };
+    this.scheduleCleanup(active, active.cleanup);
     try {
       await this.deps.markRuntimeRecoveryRequired(active.context.runId);
       recordReapOf(this.deps, active, "recovery-required", "unproven", startedAt);
@@ -2123,9 +2307,16 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active: ActiveRuntime,
     receipt: RuntimeShutdownReceipt,
   ): Promise<boolean> {
-    if (!(await boundedStreamDrain(active))) return false;
-    this.recordDrainedStartupExit(active);
     const context = { runId: active.context.runId, diagnostics: this.deps.diagnostics };
+    // The process has ended, so output that never drained is lost output, not a running program.
+    await boundedLifecycleDisposal(
+      (): Promise<boolean> => active.streamDrainComplete,
+      active.shutdownTimeoutMs,
+      (error): void => {
+        reportRuntimeCleanupFailure(context, "stream-drain", error);
+      },
+    );
+    this.recordDrainedStartupExit(active);
     try {
       if (
         active.openCodeLifecycleAdapter?.dispose !== undefined &&
@@ -2788,13 +2979,6 @@ function readableDrainCompletion(
   });
 }
 
-function boundedStreamDrain(active: ActiveRuntime): Promise<boolean> {
-  return boundedLifecycleDisposal(
-    (): Promise<boolean> => active.streamDrainComplete,
-    active.shutdownTimeoutMs,
-  );
-}
-
 async function prepareCodexLaunch(
   adapter: CodexLifecycleAdapter,
   request: CodingRuntimeLaunchRequest,
@@ -3048,18 +3232,41 @@ function validateAdapterSelection(
   return codexRuntime && codexModel ? { ok: true } : failure("adapter-profile-mismatch", false);
 }
 
+type ActiveRuntimeDeps = Pick<
+  NormalizedCodingRuntimeManagerDeps,
+  | "approvalStore"
+  | "codingToolApprovals"
+  | "verificationPreview"
+  | "now"
+  | "nowIso"
+  | "resolveWorkspaceRootAccess"
+>;
+
+function activeRuntimeDeps(
+  deps: ActiveRuntimeDeps,
+): Pick<
+  ActiveRuntime,
+  | "approvalStore"
+  | "codingToolApprovals"
+  | "verificationPreview"
+  | "nowMs"
+  | "nowIso"
+  | "resolveWorkspaceRootAccess"
+> {
+  return {
+    approvalStore: deps.approvalStore,
+    codingToolApprovals: deps.codingToolApprovals,
+    verificationPreview: deps.verificationPreview,
+    nowMs: deps.now,
+    nowIso: deps.nowIso,
+    resolveWorkspaceRootAccess: deps.resolveWorkspaceRootAccess,
+  };
+}
+
 function createActiveRuntime(
   request: CodingRuntimeLaunchRequest,
   tree: RuntimeProcessTree,
-  deps: Pick<
-    NormalizedCodingRuntimeManagerDeps,
-    | "approvalStore"
-    | "codingToolApprovals"
-    | "verificationPreview"
-    | "now"
-    | "nowIso"
-    | "resolveWorkspaceRootAccess"
-  >,
+  deps: ActiveRuntimeDeps,
   openCodeLifecycleAdapter: OpenCodeLifecycleAdapter | undefined,
   codexLifecycleAdapter?: CodexLifecycleAdapter,
 ): ActiveRuntime {
@@ -3067,14 +3274,10 @@ function createActiveRuntime(
     context: eventContext(request),
     effectiveMode: request.effectiveMode,
     tree,
+    holdFinishingWorkspace: request.holdFinishingWorkspace,
     shutdownTimeoutMs: request.shutdownTimeoutMs,
-    approvalStore: deps.approvalStore,
     issuedTaskApprovalMetadata: new Map(),
-    codingToolApprovals: deps.codingToolApprovals,
-    verificationPreview: deps.verificationPreview,
-    nowMs: deps.now,
-    nowIso: deps.nowIso,
-    resolveWorkspaceRootAccess: deps.resolveWorkspaceRootAccess,
+    ...activeRuntimeDeps(deps),
     openCodeLifecycleAdapter,
     codexLifecycleAdapter,
     startupOutput:
@@ -3513,6 +3716,18 @@ function refusedLaunchFailure(active: ActiveRuntime, observed: FailureResult): F
     supervisorRefusalFailureCode(active.tree.failureReason?.()) ??
     active.startupFailureCode;
   return refusal === undefined ? observed : failure(refusal, false);
+}
+
+/** The process end is what stays open; what ended the start is named beside it (#4944). */
+function unprovenStartFailure(
+  active: ActiveRuntime,
+  observed: FailureResult,
+): Extract<CodingRuntimeStartResult, { ok: false }> {
+  const { failureCode } = refusedLaunchFailure(active, observed);
+  return {
+    ...failure("runtime-reap-unproven", false),
+    ...(failureCode === "runtime-reap-unproven" ? {} : { observedFailureCode: failureCode }),
+  };
 }
 
 function observeSandboxAttestation(

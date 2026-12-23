@@ -267,7 +267,7 @@ async function runAll(commands, context, parallel) {
 function gitIn(cwd) {
   const executable = executableFor("git", cwd);
   return (...args) => {
-    const result = spawnSync(executable, args, { cwd, encoding: "utf8" });
+    const result = spawnSync(executable, args, { cwd, encoding: "utf8", maxBuffer: 2 ** 28 });
     return result.status === 0 ? result.stdout.trim() : undefined;
   };
 }
@@ -306,6 +306,27 @@ function uncommitted(git) {
   return git("status", "--porcelain", "--untracked-files=normal") !== "";
 }
 
+/**
+ * `dev` takes no pull request that holds a commit without a signature, however old the commit is and
+ * whoever made it: a merge can bring one in (#4969). Only the signature itself is visible here.
+ * Whether GitHub knows its key, GitHub says once the branch is pushed.
+ */
+function unsignedCommits(git, base) {
+  const commits = git("rev-list", "--header", `${base}..HEAD`);
+  if (commits === undefined) return "The commits of this branch cannot be read.";
+  const unsigned = commits
+    .split("\0")
+    .filter((commit) => commit.trim() !== "")
+    .map((commit) => ({ sha: commit.trimStart().slice(0, 12), header: commit.split("\n\n", 1)[0] }))
+    .filter(({ header }) => !/^gpgsig(?:-sha256)? /mu.test(header));
+  if (unsigned.length === 0) return undefined;
+  return [
+    `${String(unsigned.length)} of the commits this branch adds to dev have no signature, so GitHub blocks the merge:`,
+    ...unsigned.map(({ sha }) => `  ${sha}`),
+    "Put the same tree on a new branch from dev with signed commits.",
+  ].join("\n");
+}
+
 /** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */
 function pushedRange(git) {
   if (git("rev-parse", "HEAD") === undefined) return { refusal: "This is not a Git checkout." };
@@ -325,7 +346,7 @@ function pushedRange(git) {
       "Warning: origin/dev has commits this branch lacks. GitHub checks the merge of both.",
     );
   }
-  return { base };
+  return { base, refusal: unsignedCommits(git, base) };
 }
 
 /** A run that would check nothing is never green. */

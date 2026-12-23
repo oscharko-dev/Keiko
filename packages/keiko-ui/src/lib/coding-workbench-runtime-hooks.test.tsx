@@ -25,7 +25,6 @@ import {
   startCodingWorkbenchRuntime,
   stopCodingWorkbenchRuntime,
   takeOverCodingWorkbenchRuntime,
-  acknowledgeCodingWorkbenchRuntimeRecovery,
   submitCodingWorkbenchRuntimeInboxAction,
 } from "./coding-workbench-runtime-api";
 import {
@@ -67,7 +66,6 @@ vi.mock("./coding-workbench-runtime-api", async (importOriginal) => {
     retryCodingWorkbenchRuntime: vi.fn(),
     stopCodingWorkbenchRuntime: vi.fn(),
     takeOverCodingWorkbenchRuntime: vi.fn(),
-    acknowledgeCodingWorkbenchRuntimeRecovery: vi.fn(),
     submitCodingWorkbenchRuntimeInboxAction: vi.fn(),
   };
 });
@@ -850,13 +848,13 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     );
   });
 
-  // Review 2026-11-29: a Retry from an acknowledged recovery reaches the same history begin.
+  // Review 2026-11-29: a Retry from an interrupted run reaches the same history begin.
   it("fails a retry whose run failed before it had a task, keeping it a failed request", async () => {
     vi.mocked(retryCodingWorkbenchRuntime).mockResolvedValue(
       snapshot({ runId: "run-2", state: "failed", failureCode: "runtime-failed" }),
     );
     const { mutations, dispatch } = renderMutations(
-      readyRunState(snapshot({ state: "recovery-required", recoveryAcknowledged: true }), {
+      readyRunState(snapshot({ state: "recovery-required" }), {
         canRetry: true,
       }),
     );
@@ -879,12 +877,12 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
 
   // #4630: a read during the Retry carries only its wait, so the successor has to be read after it.
   it("reads the run again after a Retry whose answer the window could not install", async () => {
-    const acknowledged = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+    const interrupted = snapshot({ state: "recovery-required" });
     const { mutations, dispatch, refreshRun, stateRef } = renderMutations(
-      readyRunState(acknowledged, { canRetry: true }),
+      readyRunState(interrupted, { canRetry: true }),
     );
     vi.mocked(retryCodingWorkbenchRuntime).mockImplementationOnce(() => {
-      const moved = { ...acknowledged, revision: acknowledged.revision + 1 };
+      const moved = { ...interrupted, revision: interrupted.revision + 1 };
       stateRef.current = readyRunState(moved, { canRetry: true });
       return Promise.resolve(snapshot({ runId: "run-2", state: "running" }));
     });
@@ -905,7 +903,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
       snapshot({ runId: "run-2", state: "failed", conversationId: "task-1" }),
     );
     const { mutations, dispatch } = renderMutations(
-      readyRunState(snapshot({ state: "recovery-required", recoveryAcknowledged: true }), {
+      readyRunState(snapshot({ state: "recovery-required" }), {
         canRetry: true,
       }),
     );
@@ -1294,7 +1292,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
           });
         });
         vi.stubGlobal("fetch", fetch);
-        const prior = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+        const prior = snapshot({ state: "recovery-required" });
         const { mutations, unmount, refreshRun, dispatch } = renderMutations(
           readyRunState(kind === "retry" ? prior : null, { canStart: true, canRetry: true }),
         );
@@ -1448,9 +1446,9 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
       });
 
       it.each(["start", "retry"] as const)(
-        "keeps looking for a successor after cancelling %s from an acknowledged recovery",
+        "keeps looking for a successor after cancelling %s from an interrupted run",
         async (kind) => {
-          const predecessor = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+          const predecessor = snapshot({ state: "recovery-required" });
           const rendered = renderMutations(
             readyRunState(predecessor, { canStart: true, canRetry: true }),
           );
@@ -1597,12 +1595,9 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     );
   });
 
-  it("routes takeover, retry and recovery acknowledgement through the queue", async () => {
+  it("routes takeover and retry through the queue", async () => {
     vi.mocked(takeOverCodingWorkbenchRuntime).mockResolvedValue(snapshot({ state: "taken-over" }));
     vi.mocked(retryCodingWorkbenchRuntime).mockResolvedValue(snapshot({ revision: 5 }));
-    vi.mocked(acknowledgeCodingWorkbenchRuntimeRecovery).mockResolvedValue(
-      snapshot({ state: "recovery-required", recoveryAcknowledged: true }),
-    );
 
     const { mutations: takeoverMutations } = renderMutations(readyRunState(snapshot()));
     await act(() => takeoverMutations.takeover());
@@ -1612,7 +1607,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
       expect.any(AbortSignal),
     );
 
-    const { mutations: retryMutations } = renderMutations(
+    const { mutations: retryMutations, dispatch } = renderMutations(
       readyRunState(snapshot(), { canRetry: true }),
     );
     await act(() =>
@@ -1624,15 +1619,6 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
       expect.any(AbortSignal),
     );
 
-    const { mutations: recoveryMutations, dispatch } = renderMutations(
-      readyRunState(snapshot({ state: "recovery-required" })),
-    );
-    await act(() => recoveryMutations.acknowledgeRecovery({ runId: "run-1", revision: 4 }));
-    expect(acknowledgeCodingWorkbenchRuntimeRecovery).toHaveBeenCalledWith(
-      "run-1",
-      { requestId: "run-1", acknowledged: true, expectedRevision: 4 },
-      expect.any(AbortSignal),
-    );
     expect(dispatch).toHaveBeenCalledWith({
       kind: "mutation-complete",
       acknowledgedRunId: "run-1",

@@ -2798,7 +2798,6 @@ describe("coding request timeout evidence (#4109)", () => {
       "stop",
       "takeover",
       "retry",
-      "recovery-ack",
       "pause",
       "resume",
       "follow-up",

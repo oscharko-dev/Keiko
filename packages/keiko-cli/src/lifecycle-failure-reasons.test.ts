@@ -277,25 +277,24 @@ describe("every non-zero exit of a start records its closed reason", () => {
 
   it("health-timeout: the UI process never answered in time", async () => {
     const child = { pid: 24680, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
-    let alive = true;
+    const killProcess = vi.fn();
 
     const result = await start(makeRoot(), ["--start-timeout", "1", "--stop-timeout", "1"], {
       spawnFn: () => child,
       fetchImpl: () => Promise.reject(new Error("connection refused")),
-      isProcessAlive: () => alive,
-      killProcess: (): void => {
-        alive = false;
-      },
+      isProcessAlive: () => true,
+      killProcess,
     });
 
     expect(result.code).toBe(1);
     expect(result.reasons).toEqual(["health-timeout"]);
-    // the sentence a clerk can act on (#4358): still starting or too slow, and what to do; the
-    // technical outcome stays behind it
-    expect(result.err).toContain("Keiko is still starting or took too long to start.");
-    expect(result.err).toContain("Wait a moment and open Keiko again");
-    expect(result.err).toContain("keiko support export");
-    expect(result.err).toContain("UI did not become healthy (health-timeout)");
+    // The sentence a clerk can act on (#4358): it goes on starting, where it will open, what to do.
+    expect(killProcess).not.toHaveBeenCalled();
+    expect(result.err).toContain(
+      "Keiko is still starting (process id 24680) and was left running.",
+    );
+    expect(result.err).toContain("Run `keiko start` again in a few minutes");
+    expect(result.err).toContain("If that does not help, run `keiko stop` first.");
     expect(result.events.map((event) => event.op)).toContain("cli.lifecycle.health");
   });
 });

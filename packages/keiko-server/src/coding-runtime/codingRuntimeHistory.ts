@@ -106,6 +106,7 @@ const HISTORY_OPERATION = defineActivityLogOperation({
     },
     titleChanged: { type: "boolean", dataClass: "closed-enum", required: false },
     branchChanged: { type: "boolean", dataClass: "closed-enum", required: false },
+    noteClosed: { type: "boolean", dataClass: "closed-enum", required: false },
     errorClass: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
     frames: {
       type: "string-array",
@@ -898,7 +899,11 @@ export class CodingRuntimeHistory {
 
   public update(
     id: string,
-    patch: { readonly title?: string; readonly status?: "active" | "completed" },
+    patch: {
+      readonly title?: string;
+      readonly status?: "active" | "completed";
+      readonly closedRunNote?: string;
+    },
     correlationId: string,
   ): CodingHistoryTask | undefined {
     const operator = this.operator();
@@ -912,6 +917,9 @@ export class CodingRuntimeHistory {
         previousStatus: before.status,
         status: task.status,
         titleChanged: before.title !== task.title,
+        ...(patch.closedRunNote === undefined
+          ? {}
+          : { runId: patch.closedRunNote, noteClosed: true }),
       });
     return task;
   }

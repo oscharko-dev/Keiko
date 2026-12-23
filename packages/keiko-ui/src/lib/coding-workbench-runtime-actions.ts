@@ -292,7 +292,6 @@ function createCodingWorkbenchRuntimeActions({
     sourceSequence,
   } = resources;
   const {
-    acknowledgeRecovery,
     cancelStart,
     decideApproval,
     pause,
@@ -362,7 +361,6 @@ function createCodingWorkbenchRuntimeActions({
     stop,
     takeover,
     retry,
-    acknowledgeRecovery,
     pause,
     resume,
     submitFollowUp,
@@ -387,7 +385,6 @@ export function useCodingWorkbenchRuntimeActions(
     sourceSequence,
   } = resources;
   const {
-    acknowledgeRecovery,
     cancelStart,
     decideApproval,
     pause,
@@ -418,7 +415,6 @@ export function useCodingWorkbenchRuntimeActions(
           sourceSequence,
         },
         mutations: {
-          acknowledgeRecovery,
           cancelStart,
           decideApproval,
           pause,
@@ -434,7 +430,6 @@ export function useCodingWorkbenchRuntimeActions(
         },
       }),
     [
-      acknowledgeRecovery,
       cancelStart,
       decideApproval,
       dispatch,

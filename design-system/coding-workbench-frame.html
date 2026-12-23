@@ -1447,7 +1447,7 @@
               <td>Pause / Pausieren; Stop / Anhalten</td>
             </tr>
             <tr>
-              <td>Retry, recovery, run-context, location and fork notices, chat handoff</td>
+              <td>Retry, run-context, location and fork notices, chat handoff</td>
               <td>
                 Under the composer as today's calm notices (components.html#composer), one at a time
               </td>
@@ -2111,6 +2111,72 @@ Please also check empty values.</textarea>
               </div>
             </div>
           </div>
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Der Lauf wurde unterbrochen">
+                The run was interrupted
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Aktion war noch offen, als der Lauf endete: Datei bearbeiten. Prüfe zuerst ihr Ergebnis. Keiko sendet sie nie von selbst erneut. Deine bisherigen Änderungen bleiben im Ordner. Du kannst sofort weiterarbeiten: Deine nächste Nachricht startet einen neuen Lauf."
+              >
+                This action was still open when the run ended: Edit file. Check its result first.
+                Keiko never sends it again by itself. Your changes so far stay in the folder. You
+                can go on right away: your next message starts a new run.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Als neuen Lauf wiederholen">
+                  Retry as a fresh run
+                </button>
+                <button
+                  type="button"
+                  class="c-btn c-btn--sm c-btn--ghost"
+                  data-de="Fehlerbericht erstellen"
+                >
+                  Create error report
+                </button>
+              </div>
+            </div>
+            <button type="button" class="c-msg-close" aria-label="Close">
+              <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="info" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Ein Programm dieses Laufs läuft vielleicht noch">
+                A program of this run may still be running
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Das Ergebnis des Laufs gilt und du kannst sofort weiterarbeiten. Keiko konnte nicht bestätigen, dass alle Programme dieses Laufs beendet sind. Eines davon kann noch Dateien in diesem Ordner ändern. Ein neuer Worktree hält deine nächste Aufgabe getrennt."
+              >
+                The result of the run stands and you can go on right away. Keiko could not confirm
+                that all programs of this run have ended, so one of them may still change files in
+                this folder. A new worktree keeps your next task apart.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+                <button
+                  type="button"
+                  class="c-btn c-btn--sm c-btn--ghost"
+                  data-de="Fehlerbericht erstellen"
+                >
+                  Create error report
+                </button>
+              </div>
+            </div>
+            <button type="button" class="c-msg-close" aria-label="Close">
+              <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
+            </button>
+          </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="alert" aria-hidden="true"></span>
@@ -2161,6 +2227,25 @@ Please also check empty values.</textarea>
               <td>Run failed (model error, crash)</td>
               <td>Status names the cause in words; Retry; the summary keeps what changed</td>
               <td>Red icon and thin rule</td>
+            </tr>
+            <tr>
+              <td>Run interrupted (Keiko was closed, the runtime ended)</td>
+              <td>
+                Compact info message at the run: what ended it when known, the last action only when
+                it was still open, what stays, and that the next message starts a new run. Nothing
+                is disabled and nobody confirms. Retry, error report, and a new worktree when a
+                program may still be running. Stays at the run, also in Coding History, until
+                closed.
+              </td>
+              <td>Blue info: work can go on</td>
+            </tr>
+            <tr>
+              <td>Run ended, but Keiko could not confirm that all its programs ended</td>
+              <td>
+                The run keeps its own result. The same compact info message names the possible
+                program and offers a new worktree. A later confirmation removes the message.
+              </td>
+              <td>Blue info: work can go on</td>
             </tr>
             <tr>
               <td>Keiko refused an action (policy)</td>

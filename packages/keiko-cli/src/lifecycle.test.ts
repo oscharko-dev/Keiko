@@ -42,7 +42,12 @@ import {
   INSTALL_LAYOUT_OVERRIDES_ENV,
 } from "./install-layout.js";
 import type { CliIo } from "./runner.js";
-import { readPidRecord, UI_LAUNCH_ID_FLAG, writeExclusivePidFile } from "./state-paths.js";
+import {
+  readPidRecord,
+  UI_LAUNCH_ID_FLAG,
+  writeExclusivePidFile,
+  writeOpenPrograms,
+} from "./state-paths.js";
 
 const TEST_LAUNCH_ID = "ab".repeat(16);
 
@@ -361,6 +366,42 @@ describe("runLifecycleCli", () => {
     expect(c.out()).toContain("not running");
     expect(c.err()).toBe("");
   });
+
+  it.each([
+    {
+      noted: [777],
+      alive: true,
+      says: "A program of a coding run may still be running (process id 777).",
+    },
+    {
+      noted: [],
+      alive: false,
+      says: "A program of a coding run may still be running. It does not keep",
+    },
+    { noted: [777], alive: false, says: undefined },
+  ])(
+    "names what the last server left open: $noted, alive $alive",
+    async ({ noted, alive, says }) => {
+      const root = makeRoot();
+      mkdirSync(join(root, ".keiko"), { recursive: true });
+      writeOpenPrograms(join(root, ".keiko"), noted);
+      const c = makeIo();
+
+      const code = await runLifecycle(
+        "stop",
+        [],
+        c.io,
+        {},
+        { cwd: root, isProcessAlive: () => alive },
+      );
+
+      expect(code).toBe(0);
+      expect(c.out()).toContain("Keiko UI is not running.");
+      if (says === undefined) expect(c.out()).not.toContain("may still be running");
+      else expect(c.out()).toContain(says);
+      expect(existsSync(join(root, ".keiko", "ui.open-programs"))).toBe(alive);
+    },
+  );
 
   it("stops cleanly when no process is running", async () => {
     const root = makeRoot();
@@ -2008,7 +2049,8 @@ describe("runLifecycleCli", () => {
       expect(code).toBe(1);
       expect(killProcess).toHaveBeenNthCalledWith(1, 12345, "SIGTERM");
       expect(killProcess).toHaveBeenNthCalledWith(2, 12345, "SIGKILL");
-      expect(c.err()).toContain("failed to stop pid 12345");
+      expect(c.err()).toContain("keiko stop: Keiko UI is still running.");
+      expect(c.err()).toContain("End the process with the id 12345 in the system's process list");
       expect(readFileSync(join(root, ".keiko", "ui.pid"), "utf8")).toBe(
         `12345\n${TEST_LAUNCH_ID}\n`,
       );
@@ -2017,20 +2059,13 @@ describe("runLifecycleCli", () => {
     }
   });
 
-  it("escalates to SIGKILL and keeps the pid file when the UI did not become healthy and SIGKILL fails", async () => {
-    // #KEIKO-0437 must-fail-before-fix: cmdStart used to send a single SIGTERM and
-    // unconditionally remove the pid file, orphaning the UI when it survived SIGTERM.
-    // After the fix, the unhealthy branch runs the shared terminateAndConfirm helper
-    // (SIGTERM -> poll -> SIGKILL -> re-poll) and only removes the pid file when the
-    // process is confirmed dead. When it survives SIGKILL too, the pid file MUST
-    // remain so `keiko stop` can still find and finish the orphan.
+  it("ends no living UI process that did not become healthy, and keeps its pid file", async () => {
+    // #KEIKO-0437: a UI process that outlives its start is never orphaned; its pid file MUST remain
+    // so `keiko stop` can still find and finish it. The start itself does not end it (#4966).
     const root = makeRoot();
     const c = makeIo();
     const child = { pid: 45678, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
     const killProcess = vi.fn();
-    // isProcessAlive stays true forever: SIGTERM never terminates the child; SIGKILL
-    // also fails to kill (simulates a stuck kernel or another user's process the
-    // uninstaller cannot signal).
     const nowSpy = vi.spyOn(performance, "now");
     let now = 0;
     nowSpy.mockImplementation(() => {
@@ -2059,13 +2094,9 @@ describe("runLifecycleCli", () => {
       );
 
       expect(code).toBe(1);
-      // SIGTERM AND SIGKILL were both attempted — no more single-SIGTERM-and-forget.
-      expect(killProcess).toHaveBeenNthCalledWith(1, 45678, "SIGTERM");
-      expect(killProcess).toHaveBeenNthCalledWith(2, 45678, "SIGKILL");
-      // Pid file survives so `keiko stop` can still find and finish the orphan.
+      expect(killProcess).not.toHaveBeenCalled();
       expect(existsSync(join(root, ".keiko", "ui.pid"))).toBe(true);
-      expect(c.err()).toContain("did not become healthy");
-      expect(c.err()).toContain("did not exit under SIGKILL");
+      expect(c.err()).toContain("was left running");
     } finally {
       nowSpy.mockRestore();
     }

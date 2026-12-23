@@ -7,6 +7,7 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import { JiraChatTools } from "../../JiraChatTools";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
+import { CodingEarlierRunNotes } from "./CodingWorkbenchRunNote";
 import { CodingRunContextNotice, IncompleteRestorationNotice } from "./CodingRunContextNotice";
 import { Icons } from "../../Icons";
 import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
@@ -158,7 +159,7 @@ function sessionActions(
     caption: t("codingWorkbench.history.new"),
     icon: Icons.plus,
     run: (): void => void session.newTask(),
-    disabled: locked || session.newTaskBlockedByRecovery === true,
+    disabled: locked,
   };
   return [changes, history, created];
 }
@@ -383,6 +384,7 @@ export function CodingTaskPreview(props: PreviewProps): ReactNode {
       </div>
       <CodingRunContextNotice text={t("codingWorkbench.history.preview")} />
       {detail.task.rollbackIncomplete ? <IncompleteRestorationNotice /> : null}
+      <CodingEarlierRunNotes task={detail.task} />
       {error ? <p role="alert">{t("codingWorkbench.history.error")}</p> : null}
       {pending ? <output>{t("codingWorkbench.history.loading")}</output> : null}
       <section

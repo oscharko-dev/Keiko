@@ -46,6 +46,7 @@ import { UNVERIFIED_GATEWAY } from "@oscharko-dev/keiko-contracts/runtime/gatewa
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
 import type {
   AvailableCodingSafeActivityFeed,
+  CodingSafeActivityTool,
   CodingWorkbenchMode,
   CodingWorkbenchRuntimePendingApprovalReview,
   CodingWorkbenchRuntimeSnapshot,
@@ -465,7 +466,6 @@ function actions(): CodingWorkbenchRuntimeActions {
     stop: vi.fn(() => Promise.resolve()),
     takeover: vi.fn(() => Promise.resolve()),
     retry: vi.fn(() => Promise.resolve()),
-    acknowledgeRecovery: vi.fn(() => Promise.resolve()),
     pause: vi.fn(() => Promise.resolve()),
     resume: vi.fn(() => Promise.resolve()),
     submitFollowUp: vi.fn(() => Promise.resolve()),
@@ -952,7 +952,6 @@ describe("CodingWorkbenchWindow", () => {
           state: "recovery-required",
           runId: "run-1",
           failureCode: "recovery-required",
-          recoveryAcknowledged: true,
         }),
       },
     });
@@ -1182,7 +1181,9 @@ describe("CodingWorkbenchWindow", () => {
       expect(timeline).toHaveTextContent("I read the parser and ran the tests.");
       expect(settledRows()).toHaveLength(1);
       expect(settledRows()[0]).toHaveAttribute("data-event-tone", "attention");
-      expect(settledRows()[0]).toHaveTextContent("because of an internal error");
+      expect(settledRows()[0]).toHaveTextContent(
+        "ended unexpectedly after the actions shown above",
+      );
       expect(
         within(settledRows()[0] as HTMLElement).getByRole("button", {
           name: "Create error report",
@@ -1220,7 +1221,6 @@ describe("CodingWorkbenchWindow", () => {
               state: "recovery-required",
               runId: "run-7",
               conversationId: "task-7",
-              recoveryAcknowledged: true,
             }),
           },
         },
@@ -2661,7 +2661,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(dialog).toHaveTextContent("task-1 · issue/2257 · changed outside Keiko");
     expect(dialog).not.toHaveTextContent("drifted");
     expect(within(dialog).getByText("Run failure").nextElementSibling).toHaveTextContent(
-      "because of an internal error",
+      "ended unexpectedly after the actions shown above",
     );
     expect(dialog).not.toHaveTextContent("runtime-failed");
   });
@@ -6148,36 +6148,14 @@ describe("CodingWorkbenchWindow", () => {
     },
   );
 
-  it("renders recovery acknowledgement before allowing a fresh retry", async () => {
-    const user = userEvent.setup();
-    const liveActions = renderWorkbench(
+  // F30: after an outcome-unknown Jira write the window stuck on "Interrupted" with no
+  // control left. An interrupted run holds nothing back: its note names the ways on, a message, a
+  // retry with a description or a new task, and nothing is sent again by itself.
+  describe("the way out of Interrupted (F30)", () => {
+    const recoveryState = (runId = "run-1"): ReturnType<typeof liveState> =>
       liveState({
-        canStart: false,
-        canRetry: false,
-        run: {
-          status: "ready",
-          error: null,
-          value: snapshot({
-            state: "recovery-required",
-            runId: "run-1",
-            failureCode: "recovery-required",
-          }),
-        },
-      }),
-    );
-
-    await user.click(screen.getByRole("button", { name: "Acknowledge recovery" }));
-    expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
-  });
-
-  // F30: after an outcome-unknown Jira write the window stuck on "Recovery required" with no
-  // control left. Every recovery state names a way forward: acknowledge, retry with a description
-  // or leave with a new task, and nothing is sent again by itself.
-  describe("the way out of Recovery required (F30)", () => {
-    const recoveryState = (acknowledged: boolean, runId = "run-1"): ReturnType<typeof liveState> =>
-      liveState({
-        canStart: acknowledged,
-        canRetry: acknowledged,
+        canStart: true,
+        canRetry: true,
         run: {
           status: "ready",
           error: null,
@@ -6185,113 +6163,183 @@ describe("CodingWorkbenchWindow", () => {
             state: "recovery-required",
             runId,
             failureCode: "recovery-required",
-            ...(acknowledged ? { recoveryAcknowledged: true } : {}),
           }),
         },
       });
 
+    it("says what ended the run beside the open question", () => {
+      const state = recoveryState();
+      const show = (recoveryCause: "model-turn-failed" | "runtime-failed"): void => {
+        const value = { ...state.run.value, recoveryCause } as typeof state.run.value;
+        runtimeHookMock.mockReturnValue({
+          state: { ...state, run: { ...state.run, value } },
+          actions: actions(),
+        });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        const panel = screen.getByRole("region", { name: "The run was interrupted" });
+        if (recoveryCause === "model-turn-failed")
+          expect(panel).toHaveTextContent("its last model step failed");
+        else expect(panel).not.toHaveTextContent("internal");
+        expect(panel).toHaveTextContent("does not know whether the last action went through");
+        view.unmount();
+      };
+      show("model-turn-failed");
+      show("runtime-failed");
+    });
+
     it.each([
       {
         locale: "en",
-        before: "Reconcile before retrying",
-        required: "Recovery required",
-        after: "Recovery acknowledged",
-        caution: "does not know whether the last action went through",
-        acknowledge: "Acknowledge recovery",
+        title: "The run was interrupted",
+        goOn: "You can go on right away: your next message starts a new run.",
+        instructions: "Task instructions",
+        start: "Start coding run",
       },
       {
         locale: "de",
-        before: "Vor erneutem Versuch abgleichen",
-        required: "Wiederherstellung erforderlich",
-        after: "Wiederherstellung bestätigt",
-        caution: "weiß nicht, ob die letzte Aktion durchgegangen ist",
-        acknowledge: "Wiederherstellung bestätigen",
+        title: "Der Lauf wurde unterbrochen",
+        goOn: "Du kannst sofort weiterarbeiten: Deine nächste Nachricht startet einen neuen Lauf.",
+        instructions: "Aufgabenanweisungen",
+        start: "Coding-Lauf starten",
       },
-    ] as const)("keeps the acknowledged status and caution on reopen in $locale", async (copy) => {
-      await loadLocaleMessages(copy.locale);
-      window.localStorage.setItem(I18N_STORAGE_KEY, copy.locale);
-      const liveActions = actions();
-      const show = (acknowledged: boolean): ReactElement => {
-        runtimeHookMock.mockReturnValue({
-          state: recoveryState(acknowledged),
-          actions: liveActions,
-        });
-        return (
-          <I18nProvider>
-            <CodingWorkbenchWindow selectedRoot="/repo" />
-          </I18nProvider>
-        );
+    ] as const)(
+      "asks for no confirmation in $locale: the next message starts a run",
+      async (copy) => {
+        await loadLocaleMessages(copy.locale);
+        window.localStorage.setItem(I18N_STORAGE_KEY, copy.locale);
+        const liveActions = actions();
+        runtimeHookMock.mockReturnValue({ state: recoveryState(), actions: liveActions });
+        try {
+          const user = userEvent.setup();
+          render(
+            <I18nProvider>
+              <CodingWorkbenchWindow selectedRoot="/repo" />
+            </I18nProvider>,
+          );
+          const note = screen.getByRole("region", { name: copy.title });
+          expect(note).toHaveAttribute("data-tone", "info");
+          expect(note).toHaveTextContent(copy.goOn);
+          expect(await axe(document.body)).toHaveNoViolations();
+          await user.type(screen.getByLabelText(copy.instructions), "Go on");
+          await user.click(screen.getByRole("button", { name: copy.start }));
+          expect(liveActions.start).toHaveBeenCalledOnce();
+        } finally {
+          cleanup();
+          window.localStorage.removeItem(I18N_STORAGE_KEY);
+          resetLoadedMessageCatalogs();
+        }
+      },
+    );
+
+    it("keeps a run's own result when only the end of its programs is unproven", () => {
+      renderWorkbench(
+        liveState({
+          canStart: true,
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({ state: "succeeded", runId: "run-1", processEnd: "unconfirmed" }),
+          },
+        }),
+      );
+      const note = screen.getByRole("region", {
+        name: "A program of this run may still be running",
+      });
+      expect(note).toHaveTextContent("The result of the run stands");
+      expect(note).not.toHaveTextContent("last action");
+      expect(within(note).queryByRole("button", { name: "Retry as a fresh run" })).toBeNull();
+      expect(within(note).getByRole("button", { name: "Create error report" })).toBeEnabled();
+      expect(within(note).queryByRole("button", { name: "New worktree" })).toBeNull();
+    });
+
+    it("offers a new worktree while a program of the run may still write into the folder", async () => {
+      const user = userEvent.setup();
+      const state = recoveryState();
+      renderWorkbench({
+        ...state,
+        run: {
+          ...state.run,
+          value: snapshot({
+            state: "recovery-required",
+            runId: "run-1",
+            processEnd: "unconfirmed",
+          }),
+        },
+        runtime: {
+          ...state.runtime,
+          value: { ...state.runtime.value, executionLocations: ["local", "worktree"] } as never,
+        },
+      });
+      const note = screen.getByRole("region", { name: "The run was interrupted" });
+      expect(note).toHaveTextContent("one of them may still change files in this folder");
+      await user.click(within(note).getByRole("button", { name: "New worktree" }));
+      expect(requestFreshWorktree).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["closed on the server", { state: "recovery-required", noteClosed: true }],
+      ["a run with nothing left to say", { state: "succeeded" }],
+    ] as const)("shows no note: %s", (_name, value) => {
+      const state = recoveryState();
+      renderWorkbench({
+        ...state,
+        run: { ...state.run, value: snapshot({ runId: "run-1", ...value }) },
+      });
+      expect(screen.queryByTestId("coding-run-note")).toBeNull();
+    });
+
+    it("closes the note for good and hands the focus to the conversation", async () => {
+      const user = userEvent.setup();
+      const close = vi
+        .spyOn(codingHistoryApi, "closeCodingRunNote")
+        .mockRejectedValue(new Error("offline"));
+      const state = recoveryState("run-closing");
+      if (state.run.value === null) throw new Error("expected a run");
+      const value = { ...state.run.value, conversationId: "task-1" };
+      renderWorkbench({ ...state, run: { ...state.run, value } });
+      await user.click(screen.getByRole("button", { name: "Close note" }));
+      expect(screen.queryByTestId("coding-run-note")).toBeNull();
+      expect(close).toHaveBeenCalledExactlyOnceWith("task-1", "run-closing");
+      expect(document.activeElement).toHaveAttribute("role", "log");
+      expect(screen.getByRole("button", { name: "Start coding run" })).toBeVisible();
+    });
+
+    it("shows the notes of earlier runs of the task, without a second one for the shown run", () => {
+      const session = defaultTaskSession();
+      const detail = {
+        task: {
+          id: "task-1",
+          title: "Task",
+          projectPath: "/repo",
+          modelId: "coding",
+          branch: "dev",
+          workspaceId: "workspace-1",
+          taskId: "task-1",
+          status: "active" as const,
+          createdAt: 1,
+          updatedAt: 1,
+          runNotes: [
+            { runId: "run-1", interrupted: true as const },
+            { runId: "run-0", interrupted: true as const, cause: "model-turn-failed" as const },
+          ],
+        },
+        messages: [],
+        truncated: false,
       };
-      const expectAcknowledged = (): void => {
-        const panel = screen.getByRole("region", { name: copy.after });
-        expect(panel).toHaveTextContent(copy.caution);
-        expect(panel).not.toHaveTextContent(copy.required);
-        expect(panel).not.toHaveTextContent(copy.before);
-        expect(screen.getByTestId("coding-runtime-announcement").textContent).toBe(copy.after);
-        expect(screen.queryByRole("button", { name: copy.acknowledge })).toBeNull();
-      };
-      try {
-        const view = render(show(false));
-        expect(screen.getByRole("region", { name: copy.before })).toHaveTextContent(copy.required);
-        expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(copy.required);
-        fireEvent.click(screen.getByRole("button", { name: copy.acknowledge }));
-        expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
-        view.rerender(show(true));
-        expectAcknowledged();
-        view.unmount();
-        render(show(true));
-        expectAcknowledged();
-        expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
-      } finally {
-        cleanup();
-        window.localStorage.removeItem(I18N_STORAGE_KEY);
-        resetLoadedMessageCatalogs();
-      }
+      taskSessionHookMock.mockReturnValue({ ...session, detail });
+      renderWorkbench(recoveryState());
+      const notes = screen.getAllByTestId("coding-run-note");
+      expect(notes).toHaveLength(2);
+      expect(notes[0]).toHaveTextContent("its last model step failed");
     });
 
     it("says plainly that Keiko does not know whether the change went through", () => {
-      renderWorkbench(recoveryState(false));
+      renderWorkbench(recoveryState());
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
     });
 
-    it("allows acknowledgement while the Windows process check still runs", async () => {
-      const previous = recoveryState(false);
-      const liveActions = actions();
-      const show = (windowsCleanup: "pending" | "unconfirmed"): void => {
-        if (!previous.run.value) throw new Error("expected recovery status");
-        const run = { ...previous.run, value: { ...previous.run.value, windowsCleanup } };
-        runtimeHookMock.mockReturnValue({ state: { ...previous, run }, actions: liveActions });
-      };
-      show("pending");
-      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      const acknowledge = screen.getByRole("button", { name: "Acknowledge recovery" });
-      const title = screen.getByRole("heading", { name: "Reconcile before retrying" });
-      expect(title.querySelector("svg")).toBeNull();
-      expect(acknowledge).toBeEnabled();
-      const check = screen.getByText(/The result of the Windows process check is still pending/u);
-      expect(check).toHaveTextContent("Files in this folder may still change.");
-
-      show("unconfirmed");
-      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      const notice = screen.getByText(/Files in this folder may still change/u);
-      expect(title.querySelector("svg")).not.toBeNull();
-      expect(notice).toHaveTextContent(
-        "Keiko could not confirm that the earlier process has ended.",
-      );
-      expect(notice).toHaveTextContent("Check Task Manager or restart Windows.");
-      expect(notice).toBeVisible();
-      expect(acknowledge).toBeEnabled();
-      expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
-      expect(await axe(document.body)).toHaveNoViolations();
-      fireEvent.click(acknowledge);
-      expect(liveActions.acknowledgeRecovery).toHaveBeenCalledExactlyOnceWith({
-        runId: previous.run.value?.runId,
-        revision: previous.run.value?.revision,
-      });
-    });
-
     it("explains an unavailable host-memory reading while Retry waits", async () => {
-      const state = recoveryState(true);
+      const state = recoveryState();
       if (state.run.value === null) throw new Error("expected recovery status");
       renderWorkbench({
         ...state,
@@ -6302,19 +6350,23 @@ describe("CodingWorkbenchWindow", () => {
         mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
       });
 
-      const panel = screen.getByRole("region", { name: "Recovery acknowledged" });
+      const panel = screen.getByRole("region", { name: "The run was interrupted" });
       expect(
-        within(panel).getByRole("status", { name: "Recovery acknowledged" }),
-      ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
+        within(panel).getByRole("status", { name: "The run was interrupted" }),
+      ).toHaveTextContent(
+        "Available memory could not be measured. Keiko tries again and starts the run after one minute at the latest.",
+      );
       expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
       expect(await axe(document.body)).toHaveNoViolations();
     });
+
+    type ToolState = CodingSafeActivityTool["state"];
 
     // U-22a: the card claimed the last action may have gone through even when the run never started
     // a tool. The activity feed says so; when it cannot, the fail-safe wording stays.
     function recoveryFeed(
       toolCount: number,
-      over: { readonly feed?: object; readonly turn?: object; readonly toolState?: "denied" } = {},
+      over: { readonly feed?: object; readonly turn?: object; readonly toolState?: ToolState } = {},
     ): AvailableCodingSafeActivityFeed {
       const feed = activityFeed();
       const [turn] = feed.turns;
@@ -6334,6 +6386,25 @@ describe("CodingWorkbenchWindow", () => {
       };
     }
 
+    it.each(["pending", "running", "cancelled"] as const)(
+      "names the call that was still %s when the run ended",
+      (toolState) => {
+        const feed = recoveryFeed(1, { toolState });
+        activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "live", feed });
+        renderWorkbench(recoveryState());
+        expect(
+          screen.getByText(/still open when the run ended: .+\. Check its result first/u),
+        ).toBeVisible();
+      },
+    );
+
+    it("says that all actions had finished when the last call has its result", () => {
+      activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "live", feed: recoveryFeed(1) });
+      renderWorkbench(recoveryState());
+      expect(screen.getByText(/All actions of this run had finished/u)).toBeVisible();
+      expect(screen.queryByText(FAIL_SAFE)).toBeNull();
+    });
+
     const FAIL_SAFE = /does not know whether the last action went through/;
     const RECORD_SHOWS_NONE = /activity record shows no action had started/;
 
@@ -6341,7 +6412,7 @@ describe("CodingWorkbenchWindow", () => {
       "says the record shows no action when a complete feed is %s and holds no tool",
       (status) => {
         activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status, feed: recoveryFeed(0) });
-        renderWorkbench(recoveryState(false));
+        renderWorkbench(recoveryState());
         expect(screen.getByText(RECORD_SHOWS_NONE)).toBeVisible();
       },
     );
@@ -6358,13 +6429,16 @@ describe("CodingWorkbenchWindow", () => {
       "error",
     ] as const)("keeps the fail-safe wording while the activity channel is %s", (status) => {
       activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status, feed: recoveryFeed(0) });
-      renderWorkbench(recoveryState(false));
+      renderWorkbench(recoveryState());
       expect(screen.getByText(FAIL_SAFE)).toBeVisible();
     });
 
     it.each([
-      ["a started tool", recoveryFeed(1)],
       ["a denied call, which may have done partial work", recoveryFeed(1, { toolState: "denied" })],
+      [
+        "a failed call, whose write may have gone through",
+        recoveryFeed(1, { toolState: "failed" }),
+      ],
       ["no feed at all", null],
       ["a shortened feed", recoveryFeed(0, { feed: { truncated: true } })],
       ["dropped events", recoveryFeed(0, { feed: { droppedEventCount: 2 } })],
@@ -6372,7 +6446,7 @@ describe("CodingWorkbenchWindow", () => {
       ["another run's feed", recoveryFeed(0, { feed: { runId: "run-2" } })],
     ] as const)("keeps the fail-safe wording for %s", (_name, feed) => {
       activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "live", feed });
-      renderWorkbench(recoveryState(false));
+      renderWorkbench(recoveryState());
       expect(screen.getByText(FAIL_SAFE)).toBeVisible();
     });
 
@@ -6385,29 +6459,18 @@ describe("CodingWorkbenchWindow", () => {
         href: "blob:run-report",
         dispose: vi.fn(),
       });
-      renderWorkbench(recoveryState(false, runId));
+      renderWorkbench(recoveryState(runId));
       fireEvent.click(screen.getByRole("button", { name: "Create error report" }));
       await screen.findByRole("link", { name: "Download report" });
       expect(create).toHaveBeenCalledWith(runId, expect.any(AbortSignal));
       expect(await axe(document.body)).toHaveNoViolations();
     });
 
-    it("offers a new task before the recovery is acknowledged", async () => {
+    it("explains why Retry waits and still offers a new task", async () => {
       const user = userEvent.setup();
       const newTask = vi.fn(() => Promise.resolve());
       taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      const liveActions = renderWorkbench(recoveryState(false));
-      await user.click(screen.getByRole("button", { name: "Start a new task" }));
-      expect(newTask).toHaveBeenCalledOnce();
-      expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
-      expect(liveActions.retry).not.toHaveBeenCalled();
-    });
-
-    it("explains why Retry waits and still offers a new task once acknowledged", async () => {
-      const user = userEvent.setup();
-      const newTask = vi.fn(() => Promise.resolve());
-      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      const liveActions = renderWorkbench(recoveryState(true));
+      const liveActions = renderWorkbench(recoveryState());
       expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
       expect(screen.getByText(/describe it in the box below/)).toBeVisible();
       expect(
@@ -6420,7 +6483,7 @@ describe("CodingWorkbenchWindow", () => {
 
     it("describes the narrower mode and retained administrative access on an actionable Retry", async () => {
       const user = userEvent.setup();
-      const state = recoveryState(true);
+      const state = recoveryState();
       if (state.run.value === null) throw new Error("expected recovery status");
       const liveActions = renderWorkbench({
         ...state,
@@ -6451,33 +6514,12 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).toHaveBeenCalledOnce();
     });
 
-    it("asks for acknowledgment before offering New Task for an unreadable recovery", async () => {
-      const user = userEvent.setup();
-      const newTask = vi.fn(() => Promise.resolve());
-      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      const state = recoveryState(false);
-      if (state.run.value === null) throw new Error("expected recovery status");
-      renderWorkbench({
-        ...state,
-        canRetry: false,
-        run: {
-          ...state.run,
-          value: { ...state.run.value, retryUnavailable: "start-selection-unreadable" },
-        },
-      });
-      const action = screen.getByRole("button", { name: "Start a new task" });
-      expect(action).toBeDisabled();
-      expect(screen.getByText(/Acknowledge recovery before starting a new task/u)).toBeVisible();
-      await user.click(action);
-      expect(newTask).not.toHaveBeenCalled();
-    });
-
     // #4698 review: a run with nothing to inherit offers no Retry and points at a new task.
     it("offers a new task instead of a Retry when the run's start selection is unreadable", async () => {
       const user = userEvent.setup();
       const newTask = vi.fn(() => Promise.resolve());
       taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      const state = recoveryState(true);
+      const state = recoveryState();
       if (state.run.value === null) throw new Error("expected recovery status");
       const liveActions = renderWorkbench({
         ...state,
@@ -6487,10 +6529,10 @@ describe("CodingWorkbenchWindow", () => {
           value: { ...state.run.value, retryUnavailable: "start-selection-unreadable" },
         },
       });
-      expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
-      expect(screen.getByRole("region", { name: "Recovery acknowledged" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Retry as a fresh run" })).toBeNull();
+      expect(screen.getByRole("region", { name: "The run was interrupted" })).toBeVisible();
       expect(
-        screen.getByText(/Keiko can no longer read the settings used for this run/u),
+        screen.getByText(/Keiko can no longer read the settings this run started with/u),
       ).toBeVisible();
       expect(screen.queryByText(/describe it in the box below/)).toBeNull();
       await user.click(screen.getByRole("button", { name: "Start a new task" }));
@@ -6513,7 +6555,7 @@ describe("CodingWorkbenchWindow", () => {
       {
         locale: "en",
         instructions: "Task instructions",
-        recovery: "Recovery acknowledged",
+        recovery: "The run was interrupted",
         retry: "Retry as a fresh run",
         status: "Starting a fresh run…",
         cancel: "Cancel retry",
@@ -6523,7 +6565,7 @@ describe("CodingWorkbenchWindow", () => {
       {
         locale: "de",
         instructions: "Aufgabenanweisungen",
-        recovery: "Wiederherstellung bestätigt",
+        recovery: "Der Lauf wurde unterbrochen",
         retry: "Als neuen Lauf wiederholen",
         status: "Ein neuer Lauf wird gestartet …",
         cancel: "Wiederholung abbrechen",
@@ -6548,7 +6590,7 @@ describe("CodingWorkbenchWindow", () => {
           const [state, dispatch] = useReducer(
             codingWorkbenchRuntimeReducer,
             {
-              ...recoveryState(true),
+              ...recoveryState(),
               requestedMode: "governed-assist",
             } satisfies CodingWorkbenchRuntimeState,
             (initial): CodingWorkbenchRuntimeState =>
@@ -6622,7 +6664,7 @@ describe("CodingWorkbenchWindow", () => {
 
     it("retries only with the person's own description", async () => {
       const user = userEvent.setup();
-      const liveActions = renderWorkbench(recoveryState(true));
+      const liveActions = renderWorkbench(recoveryState());
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
       expect(liveActions.retry).toHaveBeenCalledWith("Try again", {
@@ -6637,7 +6679,7 @@ describe("CodingWorkbenchWindow", () => {
     // selection and the server inherits the run's own, while the primary Start on the same window
     // carries none of the recovered Pods, grants or MCP servers.
     const recoveredWithSelection = (): ReturnType<typeof liveState> => {
-      const state = recoveryState(true);
+      const state = recoveryState();
       if (state.run.value === null) throw new Error("expected recovery status");
       return {
         ...state,
@@ -6707,7 +6749,7 @@ describe("CodingWorkbenchWindow", () => {
     it("retries with the branch the window shows the checkout on", async () => {
       const user = userEvent.setup();
       const liveActions = renderWorkbench(
-        recoveryState(true),
+        recoveryState(),
         actions(),
         undefined,
         activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
@@ -6742,89 +6784,12 @@ describe("CodingWorkbenchWindow", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it("uses the matching run's existing acknowledgement and refreshes the held workspace", async () => {
-    const user = userEvent.setup();
-    const refresh = vi.fn(() => Promise.resolve(true));
-    const workspace = {
-      ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
-      runHold: "recovery-unacknowledged" as const,
-      refresh,
-    };
-    const recovery = (acknowledged: boolean): CodingWorkbenchRuntimeState =>
-      liveState({
-        run: {
-          status: "ready",
-          error: null,
-          value: snapshot({
-            state: "recovery-required",
-            runId: "run-1",
-            workspaceId: "workspace-1",
-            ...(acknowledged ? { recoveryAcknowledged: true } : {}),
-          }),
-        },
-      });
-    const liveActions = actions();
-    runtimeHookMock.mockReturnValue({ state: recovery(false), actions: liveActions });
-    const workbench = (
-      <ActiveWorkspaceProvider value={workspace}>
-        <CodingWorkbenchWindow />
-      </ActiveWorkspaceProvider>
-    );
-    const view = render(workbench);
-    expect(
-      screen.getByText(
-        "The workspace is read-only until you acknowledge the Coding run’s recovery.",
-        {
-          selector: "output",
-        },
-      ),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Acknowledge recovery" }));
-    expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
-
-    runtimeHookMock.mockReturnValue({ state: recovery(true), actions: liveActions });
-    view.rerender(
-      <ActiveWorkspaceProvider value={workspace}>
-        <CodingWorkbenchWindow />
-      </ActiveWorkspaceProvider>,
-    );
-    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
-  });
-
-  it("opens Coding History when the held workspace's recovery is elsewhere", async () => {
-    const user = userEvent.setup();
-    const openHistory = vi.fn();
-    const liveActions = actions();
-    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
-    render(
-      <ActiveWorkspaceProvider
-        value={{
-          ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
-          runHold: "recovery-unacknowledged",
-        }}
-      >
-        <CodingWorkbenchWindow onOpenHistory={openHistory} />
-      </ActiveWorkspaceProvider>,
-    );
-
-    const notice = screen.getByText(
-      "The workspace is read-only until you acknowledge the Coding run’s recovery.",
-      {
-        selector: "output",
-      },
-    );
-    if (notice.parentElement === null) throw new Error("Missing workspace hold notice");
-    await user.click(within(notice.parentElement).getByRole("button", { name: "Coding History" }));
-    expect(openHistory).toHaveBeenCalledOnce();
-    expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
-  });
-
   // #3390: after a server restart the operator's actual control was the composer's single "Start
   // coding run" action, not the recovery panel's separate Retry button. Once the live-state guard
-  // reports the acknowledged predecessor as startable (`canStart: true`), that primary action must
+  // reports the interrupted predecessor as startable (`canStart: true`), that primary action must
   // reach `actions.start` exactly like any other startable state — a hidden runState-specific
   // guard here would leave the button visually enabled but silently inert.
-  it("lets the primary Start action fire once an acknowledged recovery-required predecessor is startable", async () => {
+  it("lets the primary Start action fire after an interrupted predecessor", async () => {
     const user = userEvent.setup();
     const liveActions = renderWorkbench(
       liveState({
@@ -6837,7 +6802,6 @@ describe("CodingWorkbenchWindow", () => {
             state: "recovery-required",
             runId: "run-1",
             failureCode: "recovery-required",
-            recoveryAcknowledged: true,
           }),
         },
       }),
@@ -9483,7 +9447,6 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
               state: "recovery-required",
               runId: "run-1",
               failureCode: "recovery-required",
-              recoveryAcknowledged: true,
             }),
           },
         });

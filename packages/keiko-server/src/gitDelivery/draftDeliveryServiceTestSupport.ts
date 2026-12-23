@@ -492,18 +492,10 @@ export class DraftDeliveryFixture {
   }
   public successorOptions(): DraftDeliveryServiceOptions {
     const at = new Date(this.now).toISOString();
-    this.snapshots.markNonterminalRecoveryRequired(at);
-    this.snapshots.acknowledgeRecovery("run-1", at);
-    // Linked successor creation settles this acknowledged predecessor atomically with its insert.
+    this.snapshots.closeInterruptedRuns(at);
     const prior = this.snapshots.get("run-1");
     if (prior === undefined) throw new Error("missing predecessor");
-    const omitted = new Set([
-      "draftDelivery",
-      "verifiedCommitResult",
-      "terminalAt",
-      "recoveryAcknowledgedAt",
-      "failureCode",
-    ]);
+    const omitted = new Set(["draftDelivery", "verifiedCommitResult", "terminalAt", "failureCode"]);
     const shared = Object.fromEntries(
       Object.entries(prior).filter(([key]) => !omitted.has(key)),
     ) as typeof prior;

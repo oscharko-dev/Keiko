@@ -52,16 +52,16 @@ prove the captured binding, admission is refused. Live run operations use the ad
 Start and recovery Retry wait for the server's model readiness and native startup decisions.
 If the caller leaves during gateway preparation, admission ends before authority is minted.
 Closing a Workbench or cancelling its pending request ends that admission. Closing a window
-with an admitted run leaves the run available. While a recovery Retry is pending, the recovery
-card announces that a fresh run is starting and offers Cancel retry. Cancelling leaves the
-acknowledged predecessor available for another attempt. The pending admission signal reaches the
+with an admitted run leaves the run available. While a recovery Retry is pending, the note of the
+interrupted run announces that a fresh run is starting and offers Cancel retry. Cancelling leaves
+the predecessor available for another attempt. The pending admission signal reaches the
 bound issue and its linked-context reads. A native recovery Retry reserves host
 capacity before replacing the predecessor in the ledger. It reuses that reservation through
 native startup. An ordinary Start publishes its starting state while waiting for capacity. If its
 caller cancels during that wait, the host releases the prepared run and records it as cancelled.
-An unproven process-tree exit during startup leaves the run in recovery. When Start or Retry
-replaces an acknowledged predecessor, shutdown waits for the successor or the restoration of the
-predecessor before closing the ledger.
+A startup whose process-tree exit is unproven ends with its own result and `processEnd:
+unconfirmed` (ADR-0137 D5). While Start or Retry links a predecessor, shutdown waits for the
+successor before closing the ledger.
 If shutdown overtakes an ordinary launch before it writes a run row, shutdown waits for the
 minted backend to release. The refused start launches no process.
 
@@ -72,13 +72,12 @@ join events from the lifecycle, tools and runtime with the corresponding support
 The BFF resolves a run through one RunResolver. It uses the registered controller when present
 and the exact ledger row for retained runs. A recovery Retry re-proves the predecessor's workspace
 and uses an available admission lane, while its scope stays attached to the predecessor. Across
-all lanes, only one explicit Retry prepares a successor for a recovered run. The ledger admits that
-successor for a legacy open acknowledged predecessor only when the same transaction releases the
-predecessor. Retry can also continue a predecessor already released before admission began.
+all lanes, only one explicit Retry prepares a successor for an interrupted run. The predecessor's
+row was closed when that run ended, so the successor releases nothing.
 Schedule controls use the task's owning run and wake settlement uses the run that started the wake.
 Coding History and run-linked custody requests bypass Workbench selection.
-After recovery acknowledgement the next workspace selection or start asks the manager to
-reconcile a held runtime slot. The manager retains it until cleanup succeeds. If the switch
+The manager releases an ended run's slot at once and repeats a failed clean-up on its own. Only an
+action of Keiko that may still write holds that run's folder, for at most 60 s. If the switch
 is refused, Coding History can show the selected task's saved conversation read-only. Retrying
 the switch or returning to the current workspace cannot attach the selected task to a different
 workspace (#4944).
@@ -112,14 +111,28 @@ The host reports a closed resource failure after the supervisor proves that the 
 has exited. A run whose exit cannot be proved keeps its recovery state. Concurrent runs retain
 their own limits and settlement paths.
 
-On macOS and Windows the local host admits starts from one ordered queue. At admission it checks
-that OS-available memory leaves one quarter of physical memory, at most 2 GiB, for the system and
-other work, plus one sixteenth of the remaining budget, at most 1 GiB, for each in-flight start. A
-start waits while available memory is too low, other starts reserve capacity or the host cannot
-observe available memory. macOS keeps little memory unused even when it is not short, so its own
-pressure level decides there: warn or critical holds every start, and at the normal level a start
-goes ahead below that amount while no other start is in flight. Without a readable level the
-amounts above decide alone.
+On macOS and Windows the local host admits starts from one ordered queue. While no other start is
+in flight, a run needs only its own share of OS-available memory: one sixteenth of the budget that
+remains after one quarter of physical memory, at most 2 GiB, is set aside, and at most 1 GiB. While
+other starts are in flight, the set-aside quarter and one such share for each of them must be
+available too. A start waits while that memory is missing or the host cannot observe it. macOS
+keeps little memory unused even when it is not short, so its own pressure level decides there: warn
+or critical holds a start, and at the normal level a start goes ahead whatever the amount while no
+other start is in flight. Without a readable level the amounts above decide alone.
+
+No start waits without end for an amount. The person asked for the run and the operating system
+pages, so once a start has waited one minute and no other start is in flight, it goes ahead. Only
+while macOS itself calls its memory critical does it wait longer. An earlier version held a single start until about 3 GiB were available, which an ordinary
+Windows computer with a few programs open may never reach (#4936).
+
+An ended run keeps its folder exactly as long as an action of Keiko itself (a check, an edit, Git)
+may still write there. Its result is reported at the proven end of its process. Until the action has
+ended, a start in that folder is refused in every window with the cause `action-finishing`, and the
+folder's worktree can be neither removed nor moved to another branch. Another folder, or a new task
+in the same window, starts at once. The folder becomes free by itself, and the run's record and
+authority are released with it, once. A file another program holds is no such action: it is removed
+later and holds nothing.
+
 The requesting Workbench shows the current reason on Start and Retry until the queue admits or
 cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
 The reservation ends when startup settles, and later samples
@@ -135,25 +148,21 @@ The scheduler checks the task's live session and process-wide admission claim in
 synchronous operation that mutates its retained schedule. Operators can read and manage retained
 schedules while all open Workbenches are busy with other tasks. Startup reconciliation and orphan
 state retention consult the whole run ledger.
-An interrupted run from a Workbench above a lowered limit reports `recovery-required` until
-the required proof of process-tree exit is available. The run remains addressable by id. Manual
-and scheduled continuations consult the same predecessor record and wait for acknowledgement.
-Acknowledgement closes the durable slot and advances the revision in the same write. The
-workspace, scheduling and automatic model-check guards use the same occupancy rule. A run holds
-its slot until it ends or the operator acknowledges recovery. Startup closes legacy confirmed
-rows before restoring the windows. The run stays available by ID. Continuing its task can still
-link it as a predecessor. A refusal names the hold in the Workbench and the Activity Log.
-An unacknowledged recovery holds its physical checkout for admissions from every Workbench, even
-when the interrupted run has only its persisted checkout digest. Changing the branch of a shared
+An interrupted run from a Workbench above a lowered limit is closed at startup like every other
+one and stays addressable by ID. Manual and scheduled continuations consult the same predecessor
+record: a person's message starts at once, a schedule waits until the person has gone on. The workspace, scheduling and automatic model-check guards use the same
+occupancy rule: a run holds its slot until it ends (ADR-0137 D5). Startup closes open rows before
+restoring the windows. Continuing the task can still link the run as a predecessor. A refusal
+names the hold in the Workbench and the Activity Log. Changing the branch of a shared
 Local checkout writes the new binding and clears matching peer selections in one SQLite transaction.
 The Local switch protects ignored files. If selection fails after Git reaches the verified target,
 Keiko returns to the proved original branch and HEAD using a non-forcing switch. If the switch
 outcome cannot be proved, Keiko reports checkout drift and preserves the index and files for review.
 Folder selection and managed activation also commit the workspace row and the pointer together.
 Managed activation includes the advisory lock in that write. Selection observers run after commit.
-Repository removal checks pending admissions and live or unacknowledged recovery runs, including
-retired windows. Durable Coding History or a re-proven binding identifies the repository. An
-unresolved owning repository blocks removal until the run settles or recovery is acknowledged.
+Repository removal checks pending admissions and live runs, including retired windows. Durable
+Coding History or a re-proven binding identifies the repository. An unresolved owning repository
+blocks removal until the run settles.
 An unrelated admission leaves removal available. The final admission check runs in the same
 synchronous step as the SQLite removal, and the repository's undo window closes after commit.
 

@@ -1,13 +1,6 @@
 import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 
-const ACKNOWLEDGE_INTERRUPTED_RUN =
-  "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“ ({code}).";
-const WINDOWS_CHECK =
-  "Das Ergebnis der Windows-Prozessprüfung steht noch aus. Dateien in diesem Ordner können sich noch ändern. Der unterbrochene Lauf bleibt im Coding-Verlauf.";
-const WINDOWS_UNCONFIRMED =
-  "Keiko konnte nicht bestätigen, dass der frühere Prozess beendet ist. Dateien in diesem Ordner können sich noch ändern. Prüfe den Task-Manager oder starte Windows neu.";
-
 const EDITS_BLOCKED =
   "Keiko hat diesen Lauf beendet, weil sich eine Änderung nicht sicher anwenden ließ. Wenn eine Änderung nicht vollständig rückgängig gemacht wurde, prüfe den Arbeitsbereich vor jedem neuen Versuch. Änderungen können mehrmals hintereinander abgelehnt werden, wenn keine Coding Workbench für diesen Arbeitsbereich verbunden ist, der Zugriff fehlt oder eine Richtlinie den Pfad schützt. Behebe die Ursache und starte die Aufgabe erneut.";
 
@@ -66,6 +59,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.error":
     "Die geplanten Fortsetzungen konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
+  "codingWorkbench.history.runNote": "Hinweis zu einem Lauf",
   "codingWorkbench.history.title": "Coding-Verlauf",
   "codingWorkbench.history.action": "Verlauf",
   "codingWorkbench.history.taskMenu": "Aufgabenaktionen",
@@ -683,8 +677,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder halte ihn zuerst an.",
   "codingWorkbench.composer.blocked.runDecision":
     "Der aktuelle Coding-Lauf wartet auf deine Entscheidung. Beantworte zuerst seine Anfrage.",
-  "codingWorkbench.composer.blocked.runRecovery":
-    "Der letzte Coding-Lauf wurde unterbrochen. Wähle zuerst „Wiederherstellung bestätigen“.",
   "codingWorkbench.composer.blocked.modelSelection":
     "Es ist noch kein Coding-Modell ausgewählt. Keiko wählt eines aus, sobald ein Modell bereit ist. Erscheint keines, wähle eines über Coding-Modell auswählen oder aktiviere zuerst ein Modell unter Einstellungen > Modelle.",
   "codingWorkbench.editorBridge.reconnecting":
@@ -733,8 +725,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Arbeitsbereich ist schreibgeschützt, solange du Änderungen eines Coding-Laufs rückgängig machen kannst.",
   "codingWorkbench.repository.holdOther":
     "Der Arbeitsbereich ist schreibgeschützt, solange ein anderer Coding-Vorgang ihn nutzt.",
-  "codingWorkbench.repository.holdRecovery":
-    "Der Arbeitsbereich ist schreibgeschützt, bis du die Wiederherstellung des Coding-Laufs bestätigst.",
   "codingWorkbench.repository.holdRecheck": "Erneut prüfen",
   "codingWorkbench.repository.locationError":
     "Der gewählte Checkout konnte nicht geöffnet werden. Wähle den Branch in Git und versuche es erneut.",
@@ -756,7 +746,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.locationUnregistered":
     "Keiko findet diesen Ordner nicht mehr unter den hinzugefügten Ordnern. Füge ihn erneut hinzu und versuche es dann noch einmal.",
   "codingWorkbench.repository.locationRunActive":
-    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst, in diesem oder in einem anderen Repository. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“, dann „Erneut versuchen“.",
+    "Ein Coding-Lauf ist noch aktiv, in diesem oder in einem anderen Repository. Öffne diesen Lauf in der Coding Workbench und wähle „Lauf anhalten“, dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationUnbound":
     "Verbinde dieses Repository in Git erneut und wähle dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationGitUnreadable":
@@ -791,7 +781,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeNotPaired":
     "Zum Löschen des Coding-Verlaufs muss dieses Fenster mit Keiko gekoppelt sein, daher wurde nichts entfernt. Öffne Keiko über den Launcher und entferne das Repository dort.",
   "codingWorkbench.repository.removeRunActive":
-    "Ein Coding-Lauf dieses Repositorys ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“ und entferne das Repository dann. Wird kein Lauf angezeigt, starte Keiko neu.",
+    "Ein Coding-Lauf dieses Repositorys ist noch aktiv. Öffne diesen Lauf in der Coding Workbench und wähle „Lauf anhalten“ und entferne das Repository dann. Wird kein Lauf angezeigt, starte Keiko neu.",
   "codingWorkbench.repository.removeOptionHint": "{path} · wähle es, um es aus Keiko zu entfernen",
   "codingWorkbench.repository.search": "Repositories suchen",
   "codingWorkbench.repository.searchBranch": "Branches suchen",
@@ -1420,7 +1410,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.authority-denied":
     "Die aktuelle Berechtigung erlaubt diesen Commit nicht.",
   "codingWorkbench.commitResult.reason.checkout-busy":
-    "Ein anderer Coding-Lauf oder Git-Vorgang verwendet diesen Checkout. Beende ihn oder bestätige seine Wiederherstellung und versuche denselben Commit erneut.",
+    "Ein anderer Coding-Lauf oder Git-Vorgang verwendet diesen Checkout. Warte, bis er fertig ist, und versuche denselben Commit erneut.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Führe die erforderliche Verifizierung aus, bevor du diesen Commit vorschlägst.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1626,24 +1616,26 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Diese Entscheidung konnte dem Task nicht bestätigt werden. Bitte erneut versuchen.",
   "codingWorkbench.changesetReview.deliveryFailedCode":
     "Diese Entscheidung konnte dem Task nicht bestätigt werden ({code}). Die Änderung wurde nicht geschrieben — bitte erneut versuchen.",
-  "codingWorkbench.recovery.eyebrow": "Wiederherstellung erforderlich",
-  "codingWorkbench.recovery.title": "Vor erneutem Versuch abgleichen",
-  "codingWorkbench.recovery.windows.pending": WINDOWS_CHECK,
-  "codingWorkbench.recovery.windows.unconfirmed": WINDOWS_UNCONFIRMED,
+  "codingWorkbench.recovery.openAction":
+    "Diese Aktion war noch offen, als der Lauf endete: {action}. Prüfe zuerst ihr Ergebnis. Keiko sendet sie nie von selbst erneut.",
+  "codingWorkbench.recovery.settled": "Alle Aktionen dieses Laufs waren beendet.",
+  "codingWorkbench.recovery.goOn":
+    "Deine bisherigen Änderungen bleiben im Ordner. Du kannst sofort weiterarbeiten: Deine nächste Nachricht startet einen neuen Lauf.",
+  "codingWorkbench.recovery.programsTitle": "Ein Programm dieses Laufs läuft vielleicht noch",
+  "codingWorkbench.recovery.resultStands":
+    "Das Ergebnis des Laufs gilt und du kannst sofort weiterarbeiten.",
+  "codingWorkbench.recovery.programsOpen":
+    "Keiko konnte nicht bestätigen, dass alle Programme dieses Laufs beendet sind. Eines davon kann noch Dateien in diesem Ordner ändern. Ein neuer Worktree hält deine nächste Aufgabe getrennt.",
+  "codingWorkbench.recovery.close": "Hinweis schließen",
+  "codingWorkbench.recovery.title": "Der Lauf wurde unterbrochen",
   "codingWorkbench.recovery.summary":
     "Keiko weiß nicht, ob die letzte Aktion durchgegangen ist, zum Beispiel eine Änderung in Jira oder eine Dateiänderung. Prüfe zuerst dort das Ergebnis. Keiko sendet sie nie von selbst erneut.",
-  "codingWorkbench.recovery.summaryNoAction":
-    "Laut dem Aktivitätsprotokoll von Keiko hatte keine Aktion begonnen. Prüfe deinen Arbeitsbereich, wenn du unsicher bist, und wiederhole dann den Lauf.",
   "codingWorkbench.recovery.retry": "Als neuen Lauf wiederholen",
   "codingWorkbench.recovery.retryPending": "Ein neuer Lauf wird gestartet …",
   "codingWorkbench.recovery.cancelRetry": "Wiederholung abbrechen",
-  "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
   "codingWorkbench.recovery.retryUnavailable":
-    "Keiko kann die Einstellungen dieses Laufs nicht mehr lesen. Starte eine neue Aufgabe.",
-  "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement":
-    "Keiko kann die Einstellungen dieses Laufs nicht mehr lesen. Bestätige die Wiederherstellung, bevor du eine neue Aufgabe startest.",
-  "codingWorkbench.recovery.unavailableTitle": "Diese Wiederherstellung prüfen",
+    "Keiko kann die Einstellungen, mit denen dieser Lauf gestartet wurde, nicht mehr lesen. Er lässt sich von hier aus nicht wiederholen.",
   "codingWorkbench.recovery.observedNoAction":
     "Laut Keikos Aktivitätsprotokoll hatte keine Aktion begonnen.",
   "codingWorkbench.recovery.retryMode": "Die Wiederholung verwendet den Modus {mode}.",
@@ -1675,13 +1667,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.failed": "Fehlgeschlagen",
   "codingWorkbench.runState.cancelled": "Angehalten",
   "codingWorkbench.runState.taken-over": "Übernommen",
-  "codingWorkbench.runState.recovery-required": "Wiederherstellung erforderlich",
+  "codingWorkbench.runState.recovery-required": "Unterbrochen",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
-    "Wartet auf freien Arbeitsspeicher. Unter macOS startet der Lauf, sobald das System nicht mehr unter Speicherdruck steht, unter Windows, sobald genug Speicher frei ist, höchstens etwa 3 GB. Schließe andere Apps oder brich ab.",
+    "Es ist wenig Arbeitsspeicher frei. Der Lauf startet, sobald genug da ist, spätestens nach einer Minute. Andere Apps zu schließen hilft, oder brich ab.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Wartet, bis die anderen Läufe gestartet sind.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":
-    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Die Messung wird wiederholt.",
+    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Keiko versucht es erneut und startet den Lauf spätestens nach einer Minute.",
   "codingWorkbench.runStatus.elapsed": "Läuft seit {duration}",
   "codingWorkbench.runStatus.duration": "Dauer {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1721,7 +1713,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.announcement.runChecking": "Laufstatus wird geprüft.",
   "codingWorkbench.announcement.answerNeeded": "Deine Antwort wird benötigt",
   "codingWorkbench.announcement.noActiveRun": "Kein aktiver Coding-Lauf.",
-  "codingWorkbench.announcement.recoveryComplete": "Wiederherstellung bestätigt",
   "codingWorkbench.announcement.setupReady": "Authentifizierungseinrichtungsplan bereit.",
   "codingWorkbench.announcement.setupChecking": "Authentifizierungseinrichtungsplan wird geprüft.",
   "codingWorkbench.announcement.setupUnavailable":
@@ -1789,7 +1780,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko hat den Lauf beendet, weil die Änderungen des Modells mehrmals hintereinander abgelehnt wurden, etwa weil sie nicht mehr zur Datei passten. Starte die Aufgabe erneut, formuliere sie um oder teile sie auf, oder wähle ein anderes Modell; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.failure.runtime":
-    "Keiko hat den Lauf nach den angezeigten Aktionen wegen eines internen Fehlers beendet. Starte die Aufgabe erneut. Tritt der Fehler wieder auf, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
+    "Der Lauf wurde nach den angezeigten Aktionen unerwartet beendet. Deine bisherigen Änderungen sind noch da. Schicke deine nächste Nachricht, um weiterzumachen. Passiert es wieder, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.invalid-intent":
     "Keiko hat die Aufgabe abgelehnt, bevor sie lief, zum Beispiel weil eine mit @ referenzierte Datei fehlt, außerhalb des Arbeitsbereichs liegt oder geschützt ist, weil eine angehängte Datei kein Bild oder PDF ist, das das gewählte Modell annimmt, oder weil der Slash-Befehl nicht verfügbar ist. Prüfe die referenzierten und angehängten Dateien und den Befehl und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.workspace-unqualified":
@@ -2292,12 +2283,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Branch dieses Repositorys wurde außerhalb von Keiko auf {branch} gewechselt, nachdem das Fenster ihn zuletzt gelesen hatte, deshalb wurde nichts gestartet und nichts geändert ({code}). Keiko hat den Checkout erneut gelesen und zeigt jetzt {branch}. Prüfe den Branch und drücke erneut auf Start.",
   "codingWorkbench.alert.startRefusedActiveRun":
     "Prüfe den aktuellen Lauf und versuche es erneut ({code}).",
-  "codingWorkbench.hold.recovery-unacknowledged": ACKNOWLEDGE_INTERRUPTED_RUN,
-  "codingWorkbench.hold.windows-cleanup-pending":
-    "Die Prüfung des Windows-Prozesses war noch offen. Der unterbrochene Lauf steht weiter im Coding-Verlauf. Öffne ihn, prüfe die Wiederherstellung und versuche es erneut ({code}).",
-  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} Der unterbrochene Lauf bleibt im Coding-Verlauf. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko kann das Aufräumen nach dem letzten Lauf noch nicht bestätigen. Versuche es später erneut ({code}).",
+  "codingWorkbench.hold.action-finishing":
+    "Die vorige Aufgabe ist beendet, aber eine ihrer Aktionen läuft in diesem Ordner noch aus. Der Ordner wird von selbst frei. Versuche es gleich noch einmal oder wähle einen anderen Branch oder Worktree ({code}).",
   "codingWorkbench.hold.run-executing":
     "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder stoppe ihn ({code}).",
   "codingWorkbench.hold.run-starting": "Ein Coding-Lauf startet. Warte auf seinen Status ({code}).",
@@ -2305,8 +2294,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Diese Aufgabe wird anderweitig verwendet. Versuche es später erneut ({code}).",
   "codingWorkbench.hold.checkout-switching":
     "Warte, bis der Checkout-Wechsel abgeschlossen ist, und versuche es erneut ({code}).",
-  "codingWorkbench.alert.startRefusedRecoveryRequired":
-    "Ein Lauf dieser Aufgabe wurde unterbrochen und braucht noch deine Entscheidung, bevor etwas Neues starten kann ({code}). Öffne diesen Lauf und wähle „Wiederherstellung bestätigen“, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedIssueContext":
     "Keiko konnte das Issue, an das diese Aufgabe gebunden ist, nicht lesen ({code}). Prüfe, ob du noch im Issue-Tracker angemeldet bist und das Issue noch existiert, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedDrift":

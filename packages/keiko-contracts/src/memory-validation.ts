@@ -12,6 +12,7 @@
 // sibling module `memory-operations-validation.ts` to keep both files under the 400-LOC
 // budget.
 
+import { containsIssuerToken } from "./issuer-token-shapes.js";
 import type {
   MemoryEdge,
   MemoryProvenance,
@@ -67,6 +68,7 @@ export type MemoryValidation<T> = MemoryValidationOk<T> | MemoryValidationFail;
 //
 // Pattern coverage — intentionally narrow (high precision over high recall):
 //   COVERED:  sk- (OpenAI-style), AKIA (AWS), gh[pousr]_ (GitHub tokens),
+//             issuer-prefixed access tokens (issuer-token-shapes.ts),
 //             xox[abporsu]- (Slack), three-part JWTs, PEM private keys,
 //             long contiguous digit runs that resemble a payment-card PAN.
 //   EXCLUDED: opaque "Bearer <token>" (catches only JWT-encoded bearers),
@@ -118,6 +120,7 @@ export function hasPaymentCardPanShape(value: string): boolean {
 }
 
 export function looksLikeSecretShape(value: string): boolean {
+  if (containsIssuerToken(value)) return true;
   for (const re of SECRET_SHAPE_PATTERNS) {
     if (re.test(value)) {
       return true;

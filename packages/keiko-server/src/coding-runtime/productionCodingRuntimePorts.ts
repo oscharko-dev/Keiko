@@ -454,6 +454,8 @@ function buildProductionRuntimeManager(
     takeover: (runId) => settleProductionRuntime(context, runId, "takeover"),
     reconcile: (runId) => settleProductionRuntime(context, runId, "reconcile"),
     health: (runId) => context.lifetimes.health(runId),
+    afterCleanup: (runId, release) =>
+      context.lifetimes.manager(runId)?.afterCleanup?.(runId, release) ?? false,
     pendingApprovalReview: (runId, requestId) =>
       context.lifetimes.manager(runId)?.pendingApprovalReview(runId, requestId),
     result: (runId) =>
@@ -508,7 +510,7 @@ async function startProductionRuntime(
             request,
           );
     if (!result.ok) {
-      if (record.manager.health(runId).status === "stopped")
+      if (runtimeEnded(record.manager.health(runId)))
         await abandonUnlaunchedRuntime(context, runId, authority);
       else if (result.callerCancelledBeforeNativeStart === true)
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
@@ -591,12 +593,17 @@ function hostStartupSignal(
   return AbortSignal.any(sources);
 }
 
+/** The process has provably ended, whether or not its clean-up is still open. */
+function runtimeEnded(health: ReturnType<CodingRuntimeManager["health"]>): boolean {
+  return health.status === "stopped" || "cleanupPending" in health;
+}
+
 function abandonUnlaunchedRuntime(
   context: ProductionRuntimeManagerContext,
   runId: string,
   authority: CodingRuntimeAuthorityService | undefined,
 ): Promise<void> {
-  return context.lifetimes.cleanup(runId, () => {
+  return context.lifetimes.release(runId, () => {
     authority?.abandonUnlaunched(runId, context.now().toISOString());
   });
 }
@@ -676,7 +683,7 @@ async function holdProductionRuntime(
   if (!result.ok) return result;
   captureTerminalResult(context, manager, runId);
   if (result.status === "held") record.held = true;
-  else await context.lifetimes.cleanup(runId);
+  else await context.lifetimes.release(runId);
   return result;
 }
 
@@ -788,7 +795,18 @@ class ProductionRuntimeLifetimes {
     if (this.manager(runId)?.health(runId).status === "stopped") await this.cleanup(runId);
   }
 
-  public async cleanup(runId: string, beforeRelease?: () => void): Promise<void> {
+  /**
+   * Releases an ended run: at once, or when its open clean-up is finished. Until then the run keeps
+   * its record and authority and its health still names it, so nothing takes its place (#4944).
+   */
+  public async release(runId: string, beforeRelease?: () => void): Promise<void> {
+    const deferred = this.manager(runId)?.afterCleanup?.(runId, () =>
+      this.cleanup(runId, beforeRelease),
+    );
+    if (deferred !== true) await this.cleanup(runId, beforeRelease);
+  }
+
+  private async cleanup(runId: string, beforeRelease?: () => void): Promise<void> {
     const pending = this.disposing.get(runId);
     if (pending !== undefined) return pending;
     const record = this.runs.get(runId);

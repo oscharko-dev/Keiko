@@ -5,6 +5,7 @@ import type { ModelCapability, NormalizedToolCall } from "./gateway.js";
 import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
 import type { ChatToolReadGrantView, ChatToolWriteApprovalView } from "./chat-tool-authority.js";
 import type { ConnectorMutationOutcome } from "./jira-tool-execution.js";
+import type { CodingWorkbenchRuntimeFailureCode } from "./coding-workbench-runtime-constants.js";
 export type { ConnectorMutationOutcome } from "./jira-tool-execution.js";
 // Wire-safe entity types for the BFF (Back-For-Frontend) layer (ADR-0013 D4). These types
 // travel over the HTTP wire between the BFF and the React UI. The DI port interfaces
@@ -431,11 +432,25 @@ export interface CodingHistoryTask {
   readonly latestRunId?: string | undefined;
   /** Only the latest run's own restoration receipt, never imported transcript content. */
   readonly rollbackIncomplete?: true | undefined;
+  /** The task's newest runs that left a note nobody has closed yet, newest first. */
+  readonly runNotes?: readonly CodingHistoryRunNote[] | undefined;
   /**
    * `imported` marks a task created from a saved file (#3904 AC4). It has no run of its own, so the
    * next message continues it as a new task (a fork) that carries its conversation as context.
    */
   readonly origin?: "imported" | undefined;
+}
+
+/**
+ * What an ended run leaves to say: it was interrupted, or its programs were not proven to be gone.
+ * It informs only; no run, window or task waits for it.
+ */
+export interface CodingHistoryRunNote {
+  readonly runId: string;
+  readonly interrupted?: true | undefined;
+  /** What ended an interrupted run first, when that is known. */
+  readonly cause?: CodingWorkbenchRuntimeFailureCode | undefined;
+  readonly processEnd?: "unconfirmed" | undefined;
 }
 
 export interface CodingHistoryDetail {

@@ -258,6 +258,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     writeFileSync(join(root, "generated.txt"), "old\n");
     git = gitIn(root);
     git("init", "--quiet", "--initial-branch=dev");
+    // A machine that signs every commit must not hide a fixture commit that needs a signature.
+    git("config", "commit.gpgsign", "false");
     git("add", ".");
     git("commit", "--quiet", "-m", "base");
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
@@ -293,7 +295,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const script = 'process.kill(process.pid, "SIGKILL");\n';
     writeFileSync(join(root, "scripts", "check-killed.mjs"), script);
     git("add", ".");
-    git("commit", "--quiet", "-m", "values");
+    commitSigned();
     expect(await main([], root)).toBe(1);
     expect(printed.match(/It reads a value unknown here/gu)).toHaveLength(2);
     expect(printed).toContain(`✘ ${kill}`);
@@ -305,7 +307,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     checkout({ "check:a": `node -e "${write}"` });
     writeFileSync(join(root, ".gitignore"), "seen\n");
     git("add", ".");
-    git("commit", "--quiet", "-m", "ignore");
+    commitSigned();
     expect(await main([], root)).toBe(0);
     const folder = readFileSync(seen, "utf8");
     expect(folder.startsWith(root)).toBe(false);
@@ -338,7 +340,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     );
     writeFileSync(join(root, ".gitignore"), "order\n");
     git("add", ".");
-    git("commit", "--quiet", "-m", "ignore");
+    commitSigned();
     expect(await main([], root)).toBe(0);
     expect(readFileSync(join(root, "order"), "utf8")).toBe("<build><prepare:bin><build:ui>");
   }, 30_000);
@@ -350,7 +352,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     mkdirSync(join(root, "scripts"));
     writeFileSync(join(root, "scripts", "check-editor-evidence-origin.mjs"), "");
     git("add", ".");
-    git("commit", "--quiet", "-m", "evidence");
+    commitSigned();
     vi.spyOn(process, "arch", "get").mockReturnValue("arm64");
     expect(await main([], root)).toBe(0);
     expect(printed).toContain(`Only partly checked: ${run} (it needs an x64 processor)`);
@@ -378,7 +380,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(1);
     expect(printed).toContain("review and commit");
     expect(await main([], root)).toBe(2);
-    git("commit", "--quiet", "-am", "regenerated");
+    git("add", "--update");
+    commitSigned();
     expect(await main([], root)).toBe(0);
   }, 40_000);
 
@@ -397,6 +400,51 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(2);
     expect(printed).toContain("git fetch origin dev");
   });
+
+  /** A commit as Git stores it, on the current one; Git itself never judges the signature here. */
+  function commitWith(signature, tree = git("rev-parse", "HEAD^{tree}")) {
+    const who = "Test <test@example.invalid> 1700000000 +0000";
+    const header = [`tree ${tree}`, `parent ${git("rev-parse", "HEAD")}`];
+    const raw = [
+      ...header,
+      `author ${who}`,
+      `committer ${who}`,
+      ...signature,
+      "",
+      "gpgsig in the text",
+    ];
+    const file = join(root, ".git", "raw-commit");
+    writeFileSync(file, `${raw.join("\n")}\n`);
+    git("reset", "--quiet", "--hard", git("hash-object", "-t", "commit", "-w", file));
+    return git("rev-parse", "HEAD");
+  }
+  const SIGNATURE = [
+    "gpgsig -----BEGIN SSH SIGNATURE-----",
+    " AAAA",
+    " -----END SSH SIGNATURE-----",
+  ];
+  /** The staged files as a signed commit, on a machine with and without a signing key. */
+  function commitSigned() {
+    commitWith(SIGNATURE, git("write-tree"));
+  }
+
+  it("refuses a branch that holds an unsigned commit, also below signed ones", async () => {
+    checkout();
+    const unsigned = commitWith([]);
+    const signed = commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("1 of the commits this branch adds to dev have no signature");
+    expect(printed).toContain(unsigned.slice(0, 12));
+    expect(printed).not.toContain(signed.slice(0, 12));
+  });
+
+  it("accepts signed commits, and unsigned ones that dev already has", async () => {
+    checkout();
+    commitWith([]);
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
 
   it("warns when dev has commits the branch lacks", async () => {
     checkout();
@@ -437,7 +485,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(script));
     writeFileSync(join(root, ".gitignore"), "dist.txt\n");
     git("add", ".");
-    git("commit", "--quiet", "-m", "typecheck");
+    commitSigned();
     expect(await main([], root)).toBe(0);
   }, 30_000);
 
@@ -465,7 +513,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     fakeVitest();
     writeFileSync(join(root, ".gitignore"), "started\n");
     git("add", ".");
-    git("commit", "--quiet", "-m", "tests");
+    commitSigned();
     vi.stubEnv("KEIKO_VITEST_MAX_WORKERS", "3");
     expect(await main([], root)).toBe(0);
     const [workers, ...args] = readFileSync(join(root, "started"), "utf8").split("\n");
@@ -487,7 +535,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "a.test.mjs"), 'import "node:fs";\n');
     git("add", ".");
-    git("commit", "--quiet", "-m", "tests");
+    commitSigned();
     vi.spyOn(process, "platform", "get").mockReturnValue("win32");
     expect(await main(["--list"], root)).toBe(0);
     expect(printed).toContain("left out  1 test files that only read the repository");
@@ -524,7 +572,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       workflow("npm run format:check\nnpm run check:a"),
     );
     git("add", ".");
-    git("commit", "--quiet", "-m", "slow check");
+    commitSigned();
     expect(await main([], root)).toBe(0);
     const stage = printed.indexOf("Stage 1 of 2 finished");
     expect(printed).toContain("Not checked yet, running now: npm run format:check.");
@@ -539,7 +587,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       workflow("npm run check:workspace-supply-chain\nnpm run check:a"),
     );
     git("add", ".");
-    git("commit", "--quiet", "-m", "slow build");
+    commitSigned();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     expect(await main([], root)).toBe(0);
     const stage = printed.indexOf("Stage 1 of 2 finished");
@@ -610,7 +658,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     checkout();
     writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow("npm run lint"));
     git("add", ".");
-    git("commit", "--quiet", "-m", "no check");
+    commitSigned();
     expect(await main([], root)).toBe(2);
     expect(printed).toContain("Nothing was checked");
     expect(printed).not.toContain("passed");

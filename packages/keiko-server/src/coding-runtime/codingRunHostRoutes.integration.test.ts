@@ -298,7 +298,7 @@ async function interruptedWindowsHost(db: DatabaseSync): Promise<CodingRunHost> 
   };
 }
 
-async function displayedRecovery(
+async function displayedInterruption(
   route: string,
   cookie: string,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
@@ -307,44 +307,19 @@ async function displayedRecovery(
   const snapshot = validateCodingWorkbenchRuntimeSnapshot(await response.json());
   if (!snapshot.ok) throw new Error(snapshot.errors.join(", "));
   expect(snapshot.value.state).toBe("recovery-required");
-  expect(snapshot.value.recoveryAcknowledged).toBeUndefined();
   return snapshot.value;
 }
 
-it.each(["missing", "stale"])(
-  "refuses a %s recovery revision when HTTP preflight saves an unseen Windows notice",
-  async (revision) => {
-    using db = new DatabaseSync(":memory:");
-    const host = await interruptedWindowsHost(db);
-    await runThroughBff(host, async (base, cookie) => {
-      const route = `${base}/runs/${RUN_ID}`;
-      const pending = await displayedRecovery(route, cookie);
-      expect(pending.windowsCleanup).toBe("pending");
-      db.exec("DROP TRIGGER fail_cleanup");
-      // The POST itself rereads the retained snapshot before reading the decision body.
-      const confirmation = { requestId: RUN_ID, acknowledged: true };
-      const refused = await postRuntimeControl(`${route}/recovery-ack`, cookie, {
-        ...confirmation,
-        ...(revision === "missing" ? {} : { expectedRevision: pending.revision }),
-      });
-      expect(refused.status).toBe(409);
-      expect(await refused.json()).toMatchObject({
-        error: { code: "CODING_RUNTIME_ACTIVE_RUN_CONFLICT" },
-        slotHold: "windows-cleanup-unconfirmed",
-      });
-      const notice = await displayedRecovery(route, cookie);
-      expect(notice.windowsCleanup).toBe("unconfirmed");
-      expect(notice.revision).toBe(pending.revision + 1);
-      const accepted = await postRuntimeControl(`${route}/recovery-ack`, cookie, {
-        ...confirmation,
-        expectedRevision: notice.revision,
-      });
-      expect(accepted.status).toBe(200);
-      expect(await accepted.json()).toMatchObject({ runId: RUN_ID, recoveryAcknowledged: true });
-      expect(createCodingRuntimeRunStore(db).listRecentActive()).toHaveLength(0);
-    });
-  },
-);
+it("saves a late Windows result on the next HTTP read without a second process query", async () => {
+  using db = new DatabaseSync(":memory:");
+  const host = await interruptedWindowsHost(db);
+  await runThroughBff(host, async (base, cookie) => {
+    const route = `${base}/runs/${RUN_ID}`;
+    const open = await displayedInterruption(route, cookie);
+    expect(open.processEnd).toBe("unconfirmed");
+    expect(createCodingRuntimeRunStore(db).listRecentActive()).toHaveLength(0);
+  });
+});
 
 function retryOwners(): {
   readonly runs: readonly string[];
@@ -580,7 +555,8 @@ it.each(["start", "retry"] as const)(
   async (kind) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const registry = createSessionRegistry();
-    const sample = vi.fn(() => 1_000);
+    // Below what this one start itself reserves; more than that admits it at once (#4936).
+    const sample = vi.fn(() => 200);
     const queue = new NativeRuntimeStartupMemoryAdmission({
       physicalBytes: 6_400,
       availableBytes: sample,

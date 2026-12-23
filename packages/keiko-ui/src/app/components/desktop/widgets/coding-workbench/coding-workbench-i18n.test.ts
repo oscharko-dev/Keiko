@@ -739,12 +739,12 @@ describe("Coding Workbench translations", () => {
     }
   });
 
-  it("keeps the internal-error sentence for a genuine internal failure", () => {
+  it("says after a run that ended unexpectedly that the changes stay and how to go on (#4944)", () => {
     expect(translateCodingWorkbench("en", "codingWorkbench.event.failure.runtime")).toMatch(
-      /internal error/iu,
+      /ended unexpectedly.*changes so far are still there.*next message/iu,
     );
     expect(translateCodingWorkbench("de", "codingWorkbench.event.failure.runtime")).toMatch(
-      /internen Fehler/iu,
+      /unerwartet beendet.*Änderungen.*nächste Nachricht/iu,
     );
   });
 

@@ -14,7 +14,6 @@ import type {
   CodingWorkbenchRuntimeQuestionAnswerRequest,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
-  CodingWorkbenchRuntimeRecoveryAcknowledgementRequest,
   CodingWorkbenchRuntimeResearchChannelPayload,
   CodingWorkbenchRuntimeResearchRevokeRequest,
   CodingWorkbenchRuntimeSkillsChannelPayload,
@@ -109,7 +108,6 @@ const RUNTIME_CALL_DEADLINE_MS: Readonly<Record<ClientCodingRuntimeCall, number 
   approval: RUNTIME_MUTATION_TIMEOUT_MS,
   takeover: RUNTIME_MUTATION_TIMEOUT_MS,
   retry: null,
-  "recovery-ack": RUNTIME_MUTATION_TIMEOUT_MS,
   pause: RUNTIME_MUTATION_TIMEOUT_MS,
   resume: RUNTIME_MUTATION_TIMEOUT_MS,
   "follow-up": RUNTIME_MUTATION_TIMEOUT_MS,
@@ -613,12 +611,6 @@ export const retryCodingWorkbenchRuntime = runSnapshotPost<CodingWorkbenchRuntim
   "retry",
   "/retry",
 );
-
-export const acknowledgeCodingWorkbenchRuntimeRecovery =
-  runSnapshotPost<CodingWorkbenchRuntimeRecoveryAcknowledgementRequest>(
-    "recovery-ack",
-    "/recovery-ack",
-  );
 
 export const pauseCodingWorkbenchRuntime = runSnapshotPost<CodingWorkbenchRuntimeLifecycleBody>(
   "pause",

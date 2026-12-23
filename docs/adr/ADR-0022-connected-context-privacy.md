@@ -1051,7 +1051,8 @@ ordinary numbered/quoted prose receives no JSON exemption or refusal solely for 
 Index snapshot version 16 invalidated previously projected text even when source bytes and stat
 metadata were unchanged; version 17 (#4457) adds the content shards and again starts every index
 afresh. The existing body-free projection revision 8 records this change without
-logging source content. Earlier versions, including 15, remain ineligible after the privacy repair.
+logging source content. Revision 9 projects the shared list of issuer-prefixed access tokens
+(`keiko-contracts/src/issuer-token-shapes.ts`), so text stored under revision 8 is read again. Earlier versions, including 15, remain ineligible after the privacy repair.
 Malformed YAML block-header classification scans line boundaries and disjoint header prefixes
 once. A comment with a near-miss terminator cannot make earlier candidates rescan the remaining
 body. Classification, privacy and source-size grants stay unchanged. This scan first shipped in

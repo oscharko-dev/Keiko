@@ -800,12 +800,12 @@ describe("useCodingWorkbenchRuntimeRefreshEffects", () => {
   });
 });
 
-it("quietly checks pending Windows cleanup until an answer arrives", async () => {
+it("quietly re-reads an ended run a few times until its programs are proven to be gone", async () => {
   vi.useFakeTimers();
   try {
     const refreshRun = vi.fn<(quiet?: boolean) => Promise<void>>().mockResolvedValue(undefined);
     const refresh = vi.fn(() => Promise.resolve());
-    const recovery = (windowsCleanup: "pending" | "unconfirmed"): CodingWorkbenchRuntimeState => ({
+    const ended = (processEnd?: "unconfirmed"): CodingWorkbenchRuntimeState => ({
       ...createInitialCodingWorkbenchRuntimeState(),
       run: {
         status: "ready",
@@ -813,10 +813,10 @@ it("quietly checks pending Windows cleanup until an answer arrives", async () =>
         value: {
           schemaVersion: "1",
           runId: "run-1",
-          state: "recovery-required",
+          state: "succeeded",
           revision: 1,
           updatedAt: "2026-07-13T12:00:00.000Z",
-          windowsCleanup,
+          ...(processEnd === undefined ? {} : { processEnd }),
         },
       },
     });
@@ -829,14 +829,19 @@ it("quietly checks pending Windows cleanup until an answer arrives", async () =>
           refreshSource: refresh,
           refreshRuntime: refresh,
         }),
-      { initialProps: recovery("pending") },
+      { initialProps: ended("unconfirmed") },
     );
     refreshRun.mockClear();
-    await act(() => vi.advanceTimersByTimeAsync(1_000));
-    expect(refreshRun).toHaveBeenCalledExactlyOnceWith(true);
-    rerender(recovery("unconfirmed"));
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(refreshRun).toHaveBeenCalledOnce();
+    expect(refreshRun).toHaveBeenCalledExactlyOnceWith(true);
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(refreshRun).toHaveBeenCalledTimes(3);
+
+    rerender(ended());
+    rerender(ended("unconfirmed"));
+    rerender(ended());
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(refreshRun).toHaveBeenCalledTimes(3);
     unmount();
   } finally {
     vi.useRealTimers();
