@@ -168,16 +168,22 @@ try {
         if ($config.Repeats) { $env:KEIKO_CUSTOMER_REPEATS = $config.Repeats }
         if ($config.FolderPauseMs) { $env:KEIKO_CUSTOMER_FOLDER_PAUSE_MS = $config.FolderPauseMs }
         if ($config.ScriptRules) {
-            # The rule this measurement is about: a launcher of the account's own must not start.
+            # The rule this measurement is about: a launcher of the account's own must not start, while
+            # the installed npm's launcher does. A refusal is written to the error output, which
+            # Windows PowerShell would turn into a terminating error under 'Stop'.
             $launcher = Join-Path $env:TEMP 'keiko-customer-lab.cmd'
             Set-Content -LiteralPath $launcher -Value '@echo started' -Encoding ascii
+            $ErrorActionPreference = 'Continue'
             for ($attempt = 0; $attempt -lt 60; $attempt++) {
                 $started = "$(& cmd.exe /d /c $launcher 2>$null)" -match 'started'
                 if (!$started) { break }
                 Start-Sleep -Seconds 2
             }
+            $installed = "$(& cmd.exe /d /c npm.cmd --version 2>$null)"
+            $ErrorActionPreference = 'Stop'
             Remove-Item $launcher -Force
             if ($started) { throw 'not measured: a launcher in the temporary folder could start' }
+            if ($installed -notmatch '^\d+\.') { throw 'not measured: the installed npm launcher did not start' }
             Add-Content -LiteralPath (Join-Path $output "${Case}.log") -Value 'a launcher in the temporary folder was refused' -Encoding utf8
         }
         if ($config.Answer -eq 'temp-denied') {
