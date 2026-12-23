@@ -47,7 +47,7 @@ export function formatLatencyPhases(samples) {
     .join("; ");
 }
 
-function semanticLatencyPhases(samples) {
+export function semanticLatencyPhases(samples) {
   return formatLatencyPhases(
     samples.map(({ retrievalPhases, entailmentMs }) => ({
       "store opening (outside budget)": retrievalPhases.storeOpenMs,
@@ -186,8 +186,7 @@ async function runFollowUpLatencyScenario(budget, onLog) {
   onLog(
     `grounded-retrieval-latency bounded-follow-up: p50=${result.p50.toFixed(1)}ms ` +
       `p95=${result.p95.toFixed(1)}ms over ${String(budget.iterations)} iterations ` +
-      `(budgets ${String(budget.p50BudgetMs)}ms / ${String(budget.p95BudgetMs)}ms). ` +
-      `Phases: ${formatLatencyPhases(samples.map(({ followUp }) => ({ synthesis: followUp.synthesisMs })))}.`,
+      `(budgets ${String(budget.p50BudgetMs)}ms / ${String(budget.p95BudgetMs)}ms).`,
   );
   const delayMs = budget.regressionProbe.followUpDelayMs;
   const regressed = await runGroundedRetrievalLatencyEval({
