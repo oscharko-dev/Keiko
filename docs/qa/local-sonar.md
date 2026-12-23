@@ -149,7 +149,7 @@ belongs on its line as a `NOSONAR` comment that names the rule, or the code is c
 
 A green `check:sonar-rules` therefore says **nothing** about these. Only a real analyzer does, which
 is what this command runs. The full analysis on `dev` demands **zero** unresolved issues, so a
-single MINOR of this class turns `dev` red after the merge.
+single MINOR of this class turns the nightly `dev` analysis red.
 
 PR #4276 also confirmed that `NOSONAR` must be on the diagnostic's **primary start line**, not a
 later line in its range. For an object-property async function, S7503 starts at the property name,

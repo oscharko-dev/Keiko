@@ -125,9 +125,10 @@ bridge heap of about 10 GB beside the scanner engine on a 16 GB hosted runner, a
 depended on the runner rather than on the change (#4481); splitting the TypeScript program was
 measured and did not fit either. A pull request is now held by `check:sonar-rules` over its changed
 files inside the required `ci`; the local `gates:sonar` scan supplements it, is the author's duty (AGENTS.md §3) and is no
-pull-request check. Neither is represented as full-project merge evidence: the full analysis and its Banking Grade validator run on every push to
-`dev`, a finding there turns the `dev` run red, and the next pull request repairs it. The #3377
-sequence is therefore possible again and is accepted by the owner; the red `dev` run is its signal.
+pull-request check. Neither is represented as full-project merge evidence: the full analysis and its Banking Grade validator run once a night on
+`dev` (ADR-0131 amendments 2026-12-19 and 2026-12-23), a finding there turns that workflow red and
+raises a notice-board alarm, and the next pull request repairs it. The #3377 sequence is therefore
+possible again and is accepted by the owner; the red nightly run is its signal.
 
 The ADR-0131 amendment of 2026-12-05 narrows that gap: inside the required `ci`, `coverage-sonar`
 runs the SonarCloud scanner over the files a pull request targeting `dev` changed, with the
