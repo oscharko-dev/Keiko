@@ -60,6 +60,13 @@ uses only public exports. The differences, stated again in every result's `setup
   `@oscharko-dev/keiko-local-knowledge/testing`, given the array batch port (`requestBatch`) the
   server's adapter always has. The product embeds through its shared flush window only when that
   port exists, so the jobs take the production lane. No model and no network is needed.
+- **The store is encrypted with a fixed lab key**: like the server, every job store opens with
+  `encrypted-key-provider`, so the sealed-span and sealed-label code of the store runs; the key is
+  derived from a public label instead of the vault key, the same in every run and no secret. The
+  section paths property test opens its store the same way.
+- **No vector index options and no abandoned-job recovery on open**: the vector index serves only
+  retrieval, which the lab does not run; recovery only turns a job left `running` into a resumable
+  one, and the lab's cancelled job ends `cancelled`.
 - The operator variables the server reads (`KEIKO_LK_LARGE_DOC_THRESHOLD_BYTES`, discovery limits,
   contextual retrieval) never reach the job; the defaults apply.
 - **No audit sink** (the server passes `createSqliteAuditSink`), and the **log sink** only feeds the
@@ -149,7 +156,9 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    from the cancelled one; an event no name fits is a finding. The lab checks
    that the cancel really landed in the middle (at least one document settled, not all of them);
    otherwise the run's result does not count (exit code 2). A cancel the lab sent that the job did
-   not end on is the product's finding (`cancel-not-honoured`), not a lab failure. The cancelled
+   not end on is the product's finding (`cancel-not-honoured`, or `cancelled-run-failed:<code>` when
+   a fatal failure won over the cancel, as the product's status rule says), reported with every other
+   problem of both runs, not a lab failure. The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
@@ -181,22 +190,22 @@ code 2 and its result does not count.
 | 2    | The lab itself failed: invalid list, product not built, empty cache, a job that could not set itself up, cancel not in the middle, negative control not red. The result does not count. |
 
 A job "could not set itself up" only when its process exits with code 3 **and** has written its own
-setup record (product modules, store, capsule or extraction capabilities failed before the first
-`runIndexingJob`). A bare exit code 3, which a native `abort()` also gives on Windows, is a
+setup record (product modules, store, capsule or extraction capabilities failed before the first `runIndexingJob`, or building a run's options failed, which the resumed run repeats unchanged). A bare exit code 3, which a native `abort()` also gives on Windows, is a
 `crash`. A job that cannot read its spec or write its result (a full disk, a locked file) exits
 with code 74 and is a lab failure too, though it could write no record. When a run fails this way, `result.json` still lists the single-document rows gathered
 before the failure, marked as not counted.
 
-Any other error inside `run` or `download` (a full disk, a file held by another program) is a lab
-failure too: exit code 2, named only by the error's name, never a crash that would read as exit
+Any other error inside `run` or `download` (a full disk, a file held by another program, a list
+that cannot be read, a lab folder that is a file) is a lab failure too: exit code 2, named only by the error's name, never a crash that would read as exit
 code 1. A download names an entry `not-available` only when the address or its stream fails; an
 error of the local cache stops the download as a lab failure.
 
 The last line of `run` gives the number of undecided entries and names every required property the
 list declares uncovered, and so does the summary in `result.md`, so a `PASS` never hides them.
 
-`compare` compares two `result.json` files on every field except durations, peak memory, the run id
-and where exactly the cancel landed. A result that does not count (exit code 2) cannot confirm
+`compare` compares two `result.json` files on every field except durations, peak memory and the run
+id. Where the cancel landed is compared too: extraction is sequential and the cancel is sent at a
+fixed settled count, so a shift is a determinism finding. A result that does not count (exit code 2) cannot confirm
 another: `compare` refuses it with exit code 2.
 
 ## Section paths property test
