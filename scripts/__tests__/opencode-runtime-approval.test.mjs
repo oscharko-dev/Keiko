@@ -3,11 +3,13 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1033,7 +1035,7 @@ const PRIVATE_OUTPUT = "Private candidate path, body, or stderr";
 const QUALIFICATION_RUN_ID = "c50acb51-b041-4764-8375-5f684bf80bc7";
 const UNRELATED_RUN_ID = "30d302cd-3b84-4d15-be37-23ca81ee93d8";
 
-function windowsJourneyFixture(scratch, kind, outcome, progress) {
+function windowsJourneyFixture(scratch, kind, outcome, progress, shutdown) {
   const logger = new URL("../../packages/keiko-activity-log/dist/index.js", import.meta.url).href;
   const sandbox = new URL(
     "../../packages/keiko-server/dist/coding-runtime/runtimeGatewayProcessSandbox.js",
@@ -1043,6 +1045,10 @@ function windowsJourneyFixture(scratch, kind, outcome, progress) {
     "../../packages/keiko-server/dist/diagnostics-log.js",
     import.meta.url,
   ).href;
+  const shutdownLogger = new URL(
+    "../../packages/keiko-server/dist/deps-activity.js",
+    import.meta.url,
+  ).href;
   const entry = join(scratch, "fixture-journey.mjs");
   write(
     entry,
@@ -1050,9 +1056,21 @@ function windowsJourneyFixture(scratch, kind, outcome, progress) {
 import { createActivityLogSink } from ${JSON.stringify(logger)};
 import { recordWindowsTreeReaped } from ${JSON.stringify(sandbox)};
 import { emitServerDiagnostic } from ${JSON.stringify(diagnostics)};
+import { logRuntimeShutdown } from ${JSON.stringify(shutdownLogger)};
 const input=JSON.parse(readFileSync(process.env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT, "utf8"));
 if (input.kind !== ${JSON.stringify(kind)} || input.stateDir !== process.env.KEIKO_STATE_DIR) process.exit(2);
 const outcome = ${JSON.stringify(outcome)};
+const shutdown = ${JSON.stringify(shutdown)};
+if (shutdown !== undefined) {
+  const sink = createActivityLogSink(input.stateDir);
+  const id = ${JSON.stringify(QUALIFICATION_RUN_ID)};
+  const counts = { openSseStreamCount: 0, activeRunCount: 1 };
+  logRuntimeShutdown(sink, id, { ...counts, state: "started" });
+  logRuntimeShutdown(sink, id, {
+    ...counts, state: "completed", durationMs: 2, runtimeShutdown: shutdown, cleanup: "completed",
+  });
+  sink.close?.();
+}
 if (outcome === "worker-deadline") {
   setInterval(() => {}, 1_000);
 } else {
@@ -1219,6 +1237,60 @@ function sourceForFailedWindowsProof(kind) {
 }
 
 describe("Windows candidate journey failure evidence", () => {
+  it.each([
+    ["journey-failed", "ended", true],
+    ["journey-failed", "refused", false],
+    ["worker-deadline", "ended", false],
+  ])(
+    "reclaims only proven private state after %s with %s shutdown",
+    async (outcome, shutdown, removed) => {
+      const scratch = runtimePackage(WINDOWS_PACKAGE);
+      const separateProbe = runtimePackage(WINDOWS_PACKAGE);
+      const reports = [];
+      const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+      const progress = JSON.stringify({ stage: "run-observation", runId: QUALIFICATION_RUN_ID });
+      await expect(
+        probeCandidate(scratch, twin, sourceForFailedWindowsProof("compiled-pin"), {
+          vitestEntry: windowsJourneyFixture(scratch, "compiled-pin", outcome, progress, shutdown),
+          deadlineMs: outcome === "worker-deadline" ? 350 : undefined,
+          report: (line) => reports.push(line),
+          reclaimScratch: true,
+        }),
+      ).rejects.toThrow("Windows candidate journey failed");
+      expect(reports.join("\n")).toContain('"status":"failed"');
+      expect(reports.join("\n")).not.toContain(scratch);
+      expect(existsSync(separateProbe)).toBe(true);
+      expect(existsSync(scratch)).toBe(!removed);
+    },
+  );
+
+  it("does not reclaim a new probe at a path whose previous owner verified shutdown", async () => {
+    const scratch = runtimePackage(WINDOWS_PACKAGE);
+    const replacement = runtimePackage(WINDOWS_PACKAGE);
+    const retained = `${scratch}-retained`;
+    roots.push(retained);
+    const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+    const progress = JSON.stringify({ stage: "run-observation", runId: QUALIFICATION_RUN_ID });
+    write(join(replacement, "new-probe"), "new probe");
+    await expect(
+      probeCandidate(scratch, twin, sourceForFailedWindowsProof("compiled-pin"), {
+        vitestEntry: windowsJourneyFixture(
+          scratch,
+          "compiled-pin",
+          "journey-failed",
+          progress,
+          "ended",
+        ),
+        reclaimScratch: true,
+        report: () => {
+          renameSync(scratch, retained);
+          renameSync(replacement, scratch);
+        },
+      }),
+    ).rejects.toThrow("Windows candidate journey failed");
+    expect(readFileSync(join(scratch, "new-probe"), "utf8")).toBe("new probe");
+  });
+
   async function failingProbe(kind, outcome, progress) {
     const scratch = runtimePackage(WINDOWS_PACKAGE);
     const reports = [];
