@@ -982,18 +982,21 @@ describe("revert state", () => {
 
   // #3897: on Windows the window offered no Undo after an edit, and no line said why.
   it.each([
-    ["a recorded file", "a.txt", "after\n", []],
-    ["a file the record lacks", "lost.txt", "after\n", [1]],
-    ["a file the turn left as it was", "lost.txt", "before\n", []],
+    ["a recorded file", "a.txt", "after\n", [], undefined],
+    ["a file the record lacks", "lost.txt", "after\n", [1], undefined],
+    ["a file the edit left as it was", "lost.txt", "before\n", [], undefined],
+    ["a file a command changed back", "lost.txt", "after\n", [], "before\n"],
   ] as const)(
     "says once how many edits an Undo cannot reach: %s",
-    async (_, file, end, missing) => {
+    async (_, file, end, missing, later) => {
       const root = workspace({ "a.txt": "before\n", "lost.txt": "before\n" });
       const { run, log } = subject({ root, image: false });
       const key = openCodeNativeCallKey("msg_turn_reply", "call_edit");
       noteOpenCodeEditTargets(run, key, [file]);
       writeFileSync(join(root, file), end);
       recordOpenCodeEditSettled(run, key, undefined);
+      await run.agentImages?.work;
+      if (later !== undefined) writeFileSync(join(root, file), later);
 
       recordOpenCodeTurnImage(run, log);
       await run.turnImage;

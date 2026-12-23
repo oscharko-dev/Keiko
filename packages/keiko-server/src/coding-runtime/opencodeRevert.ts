@@ -1479,7 +1479,7 @@ async function turnImage(
   const images = run.agentImages;
   const files = (await turnDiff(run)).map((diff) => diff.file);
   await images?.work;
-  const missing = unrecordedEdits(images, new Set(files));
+  const missing = await unrecordedEdits(run.workspaceRoot, images, files);
   if (missing > 0) recordTurnNotRecorded(activityLog, run.runId, missing);
   return captureWitness(run.workspaceRoot, files);
 }
@@ -1488,16 +1488,27 @@ async function turnImage(
  * The files the turn's edits changed for good and the runtime's own record does not name: no Undo
  * reaches them, and with none recorded the window offers no Undo at all (#3897).
  */
-function unrecordedEdits(
+async function unrecordedEdits(
+  root: string,
   images: OpenCodeAgentImages | undefined,
-  recorded: ReadonlySet<string>,
-): number {
+  recorded: readonly string[],
+): Promise<number> {
   if (images === undefined) return 0;
-  return [...images.files].filter(([file, after]) => {
+  const named = new Set(recorded.map(recordedName));
+  const files = [...images.files.keys()].filter((file) => !named.has(recordedName(file)));
+  // What the turn left counts: a scratch file it removed again needs no Undo.
+  const now = await signatures(root, files);
+  return files.filter((file, index) => {
     const before = images.turnStart.get(file);
-    if (recorded.has(file) || after === "unverifiable") return false;
-    return before !== undefined && before !== START_UNKNOWN && before !== after;
+    const after = now[index];
+    if (before === undefined || before === START_UNKNOWN) return false;
+    return after !== undefined && after !== "unverifiable" && after !== before;
   }).length;
+}
+
+/** Windows and macOS take two spellings of a name for one file; the runtime may report either. */
+function recordedName(file: string): string {
+  return process.platform === "linux" ? file : file.toLowerCase();
 }
 
 function recordTurnNotRecorded(
