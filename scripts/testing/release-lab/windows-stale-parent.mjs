@@ -129,6 +129,8 @@ async function main() {
   // Only the programs of this script, each by its number and its start time.
   for (const { pid } of [...orphans.values()].filter((orphan) => alive(after, orphan)))
     process.kill(pid);
+  // Also one whose tree was not ended; a program that still runs would keep this script open.
+  for (const holder of holders) holder.kill();
   if (realChild !== "ended") throw new Error(`the control failed: the real child ${realChild}`);
   if (!ends.some(({ measured }) => measured)) throw new Error("no number was used again");
 }

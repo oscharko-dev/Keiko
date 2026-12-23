@@ -303,7 +303,7 @@ export async function breaksInARow(day) {
   } finally {
     day.machine.close();
   }
-  for (const name of NOT_HERE) day.records.push({ step: `break-${name}`, measured: false });
+  for (const name of NOT_HERE) day.records.push({ step: `break-${name}`, outsideThisLab: true });
   // A last task after all of it, as the person ends the day.
   await task(day, "evening-task", {
     text: "Finish the modules 51 to 56 and run the tests.",

@@ -457,8 +457,9 @@ class Bench {
     } finally {
       twin.delayAcceptedStreamingBy(0);
       // Ends a wait, which would otherwise end the process of the next run, and lets go of a file.
-      this.begin();
+      this.cancel();
       await (await breaks.catch(() => undefined))?.release?.();
+      this.begin();
     }
   }
 }
