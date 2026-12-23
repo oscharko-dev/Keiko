@@ -173,6 +173,89 @@ function event(resources: unknown): PermissionEvent {
   return { sessionID: "ses_plugin", action: "edit", resources, effect: "allow" };
 }
 
+it("sends the whole line and directory of a Windows shell call with its question", async () => {
+  const harness = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    createGeneratedOpenCodeNativePolicyPlugin(),
+    "win32",
+  );
+  const input = { command: "cd .keiko && npm test", workdir: "src" };
+  await harness.toolBefore({
+    tool: "shell",
+    sessionID: "ses_shell",
+    agent: "build",
+    messageID: "msg_shell",
+    id: "call_shell",
+    input,
+  });
+  await harness.evaluate({
+    sessionID: "ses_shell",
+    action: "shell",
+    resources: ["npm test"],
+    effect: "allow",
+    source: { type: "tool", messageID: "msg_shell", id: "call_shell" },
+  });
+  expect(harness.requests.at(-1)).toMatchObject({
+    shellLines: [input.command],
+    shellDirectories: ["src"],
+  });
+});
+
+it.each([
+  [
+    "a directory too long to send",
+    { command: "npm test", workdir: `src/${"./".repeat(1100)}` },
+    "",
+  ],
+  ["no directory", { command: "npm test" }, "npm test"],
+])("sends a shell call with %s so that nothing is judged by halves", async (_name, input, line) => {
+  const source = createGeneratedOpenCodeNativePolicyPlugin();
+  const harness = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    source,
+    "win32",
+  );
+  const call = { tool: "shell", sessionID: "ses_shell", agent: "build", messageID: "m", id: "c" };
+  await harness.toolBefore({ ...call, input });
+  await harness.evaluate({
+    sessionID: "ses_shell",
+    action: "shell",
+    resources: ["npm test"],
+    effect: "allow",
+    source: { type: "tool", messageID: "m", id: "c" },
+  });
+  expect(harness.requests.at(-1)).toMatchObject({ shellLines: [line], shellDirectories: [""] });
+});
+
+it("tells Git to ignore a planted repository layout in a Windows shell only", async () => {
+  const source = createGeneratedOpenCodeNativePolicyPlugin();
+  const windows = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    source,
+    "win32",
+  );
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: "1" };
+  windows.shell({ env });
+  expect(env).toMatchObject({
+    NoDefaultCurrentDirectoryInExePath: "1",
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_1: "safe.bareRepository",
+    GIT_CONFIG_VALUE_1: "explicit",
+    GIT_CONFIG_KEY_2: "core.fsmonitor",
+    GIT_CONFIG_VALUE_2: "false",
+  });
+  const mac = await pluginHarness();
+  const untouched: Record<string, string> = {};
+  mac.shell({ env: untouched });
+  expect(untouched).not.toHaveProperty("GIT_CONFIG_COUNT");
+});
+
 it("asks the server about the files a search result names, on the hook after the tool", async () => {
   const harness = await pluginHarness(undefined, undefined, undefined, undefined, undefined, {
     directory: "/work/ws",
@@ -308,7 +391,9 @@ describe("the environment of a shell the native agent starts", () => {
   }
 
   it("keeps Keiko's keys out on Windows whatever the case of their names", async () => {
-    expect(await shellEnvironment("win32")).toEqual(["Path"]);
+    expect(
+      (await shellEnvironment("win32")).filter((name) => !/^(?:GIT_|NoDefault)/u.test(name)),
+    ).toEqual(["Path"]);
   });
 
   it("compares names with their case where the system does", async () => {

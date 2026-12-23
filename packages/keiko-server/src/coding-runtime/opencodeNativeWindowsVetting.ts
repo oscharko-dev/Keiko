@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { join, posix, relative, resolve } from "node:path";
+
 import { isDenied } from "@oscharko-dev/keiko-workspace";
 
 import {
@@ -9,6 +12,7 @@ import {
   gitCommandOf,
   invocationTokens,
   isVettedCommandSegment,
+  shellSegments,
   shellWords,
 } from "./opencodeNativeShellPolicy.js";
 
@@ -17,14 +21,19 @@ import {
 // commands, each with known options only and with operands `read` would not refuse.
 
 /**
- * What cmd or PowerShell reads differently than the words say: `%VAR%`, `!VAR!`, groups and
- * expansions, a backtick, single quotes (cmd keeps them) and typographic quotes or dashes.
+ * Only a line cmd, PowerShell and Git Bash read alike is judged at all: letters, digits, blanks and
+ * a few marks. A backslash stands only before a name, `^` never before a quote. `%` is left out,
+ * since cmd expands `%NAME%` in more forms than a pattern can name.
  */
-const SHELL_REWRITES = /%[^%\s]+%|[!'()${}@`\u2012-\u2015\u2018-\u201f]/u;
+const PLAIN_LINE = /^(?:[\p{L}\p{M}\p{N} \t._\-/=:,~+"]|\\(?=[\p{L}\p{N}._])|\^(?!"))*$/u;
+/** The same for a whole line, which may also join commands. Comments and redirects never pass. */
+const PLAIN_CALL = /^(?:[\p{L}\p{M}\p{N} \t\r\n._\-/=:,~+"&|;]|\\(?=[\p{L}\p{N}._])|\^(?!"))*$/u;
+/** An empty quote pair, which the shells and the C runtime read differently. */
+const REWRITTEN = '""';
+/** PowerShell passes `a,-b` as two arguments, so a comma never joins an option to anything. */
+const COMMA_JOINED_OPTION = /^-[^,]*,|,-/u;
 /** A word, or a comma part of it (PowerShell passes a list), that names a place elsewhere. */
 const LEAVES_REPOSITORY = /(?:^|[,=])(?:[A-Za-z]:|\/|~|\.\.(?:[/,]|$))|\/\.\.(?:[/,]|$)/u;
-/** A wildcard can match a protected name the word itself does not show. */
-const WILDCARD = /[*?[\]]/u;
 /** Go's "every package below here". */
 const GO_EVERY_PACKAGE = "./...";
 
@@ -56,6 +65,8 @@ const GIT_REPOSITORY_READS: ReadonlySet<string> = new Set([
   "show",
   "status",
 ]);
+
+const GIT_GLOBAL_FLAGS: ReadonlySet<string> = new Set(["--no-optional-locks", "--no-pager", "-P"]);
 
 /** Exact spellings only: Git also accepts abbreviations and letter clusters of other options. */
 const GIT_OPTIONS: ReadonlySet<string> = new Set([
@@ -112,55 +123,113 @@ const GIT_OPTIONS: ReadonlySet<string> = new Set([
 const GIT_VALUE_OPTION =
   /^(?:-(?:[nU])?\d+|--(?:abbrev|after|author|before|color|date|decorate|diff-filter|format|grep|max-count|pretty|since|unified|until)=.*)$/u;
 
-/** A plain name inside the repository that `read` would not refuse. */
-function readableWord(word: string, root: string): boolean {
+/** A plain name inside the repository that `read` would not refuse, seen from `base`. */
+function readableWord(word: string, root: string, base: string): boolean {
   if (word === GO_EVERY_PACKAGE) return true;
-  if (word.startsWith(":") || WILDCARD.test(word) || LEAVES_REPOSITORY.test(word)) return false;
-  return word.split(",").every((part) => readableName(part.slice(part.lastIndexOf(":") + 1), root));
+  if (word.startsWith(":") || LEAVES_REPOSITORY.test(word)) return false;
+  return word
+    .split(",")
+    .every((part) => readableName(part.slice(part.lastIndexOf(":") + 1), root, base));
 }
 
-function readableName(name: string, root: string): boolean {
+function readableName(name: string, root: string, base: string): boolean {
   if (name === "") return true;
-  if (windowsAliasingSpelling(name) || isDenied(name)) return false;
-  if (!pathInsideWorkspace(name, root)) return false;
-  const physical = physicalWorkspacePath(name, root);
+  if (windowsAliasingSpelling(name)) return false;
+  const path = base === "" ? name : `${base}/${name}`;
+  if (isDenied(path) || !pathInsideWorkspace(path, root)) return false;
+  const physical = physicalWorkspacePath(path, root);
   return physical.kind === "inside" && !isDenied(physical.relative);
 }
 
-function checkWords(args: readonly string[], root: string): boolean {
+function checkWords(args: readonly string[], root: string, base: string): boolean {
   return args.every((word) =>
-    word.startsWith("-") ? CHECK_OPTIONS.has(word) : readableWord(word, root),
-  );
-}
-
-function gitReads(args: readonly string[], root: string): boolean {
-  const command = gitCommandOf(args, root);
-  if (command === undefined || !GIT_REPOSITORY_READS.has(command.subcommand)) return false;
-  const globals = args.slice(0, args.length - command.rest.length - 1);
-  if (!globals.every((word) => word.startsWith("-") || readableWord(word, root))) return false;
-  return command.rest.every((word) =>
-    word.startsWith("-")
-      ? GIT_OPTIONS.has(word) || GIT_VALUE_OPTION.test(word)
-      : readableWord(word, root),
+    word.startsWith("-") ? CHECK_OPTIONS.has(word) : readableWord(word, root, base),
   );
 }
 
 /**
- * Whether one simple command also runs without a question on Windows. The line is read the way
- * cmd and PowerShell do, where `\` separates a path and `^` is dropped; whatever stays unsure asks.
+ * Outside a repository `git diff` compares any two folders; and with a global option naming a
+ * directory or setting, Git reads another configuration than the repository's own.
  */
-export function isVettedWindowsSegment(
-  segment: string,
-  root: string,
-  isProjectCheck: (line: string) => boolean,
-): boolean {
+function gitReads(args: readonly string[], root: string, base: string): boolean {
+  const command = gitCommandOf(args, root);
+  if (command === undefined || !GIT_REPOSITORY_READS.has(command.subcommand)) return false;
+  const globals = args.slice(0, args.length - command.rest.length - 1);
+  if (!globals.every((word) => GIT_GLOBAL_FLAGS.has(word))) return false;
+  if (!existsSync(join(root, ".git"))) return false;
+  return command.rest.every((word) =>
+    word.startsWith("-")
+      ? GIT_OPTIONS.has(word) || GIT_VALUE_OPTION.test(word)
+      : readableWord(word, root, base),
+  );
+}
+
+/** Git Bash drops the backslash cmd and PowerShell read as a separator: both readings must pass. */
+function readableInGitBash(segment: string, root: string, base: string): boolean {
+  if (!segment.includes("\\")) return true;
+  const words = shellWords(segment.replaceAll("\\", "").replaceAll("^", "")) ?? [];
+  return words.slice(1).every((word) => word.startsWith("-") || readableWord(word, root, base));
+}
+
+interface Judged {
+  readonly program: string;
+  readonly args: readonly string[];
+}
+
+function judged(segment: string, root: string): (Judged & { readonly line: string }) | undefined {
+  if (!PLAIN_LINE.test(segment) || segment.includes(REWRITTEN)) return undefined;
   const line = segment.replaceAll("\\", "/").replaceAll("^", "");
-  if (SHELL_REWRITES.test(line) || !isVettedCommandSegment(line, root)) return false;
+  if (!isVettedCommandSegment(line, root)) return undefined;
   const words = shellWords(line) ?? [];
   const [program, ...args] = invocationTokens(words);
   // A leading assignment or wrapper (`GIT_EXTERNAL_DIFF=x git diff`) is more than the command.
-  if (program === undefined || args.length + 1 !== words.length) return false;
-  if (program === "git") return gitReads(args, root);
-  if (program === "cd") return args.every((word) => readableWord(word, root));
-  return checkWords(args, root) && isProjectCheck(line);
+  if (program === undefined || args.length + 1 !== words.length) return undefined;
+  if (args.some((word) => COMMA_JOINED_OPTION.test(word))) return undefined;
+  return { line, program, args };
+}
+
+function segmentRunsUnasked(
+  { line, program, args }: Judged & { readonly line: string },
+  root: string,
+  base: string,
+  isProjectCheck: (line: string) => boolean,
+): boolean {
+  if (program === "git") return gitReads(args, root, base);
+  if (program === "cd") return args.every((word) => readableWord(word, root, base));
+  return checkWords(args, root, base) && isProjectCheck(line);
+}
+
+/** The working directory of a call, relative to the root; `undefined` when `read` would refuse it. */
+function baseOf(directory: string | undefined, root: string): string | undefined {
+  if (directory === undefined) return "";
+  const base = posix.normalize(relative(root, resolve(root, directory)).replaceAll("\\", "/"));
+  if (base === ".") return "";
+  return readableWord(base, root, "") ? base : undefined;
+}
+
+/**
+ * Whether the line a shell call runs, from its working directory, also runs without a question on
+ * Windows. The whole line is judged, not the parts the runtime asks about: those leave out `cd`,
+ * comments and the directory. Later operands are judged from where a `cd` leads.
+ */
+export function isVettedWindowsCall(
+  line: string,
+  directory: string | undefined,
+  root: string,
+  isProjectCheck: (line: string) => boolean,
+): boolean {
+  const start = baseOf(directory, root);
+  if (start === undefined || !PLAIN_CALL.test(line)) return false;
+  const segments = shellSegments(line);
+  let base = start;
+  return (
+    segments.length > 0 &&
+    segments.every((segment) => {
+      const command = judged(segment, root);
+      if (command === undefined || !readableInGitBash(segment, root, base)) return false;
+      if (!segmentRunsUnasked(command, root, base, isProjectCheck)) return false;
+      if (command.program === "cd") base = posix.join(base, command.args[0] ?? "");
+      return true;
+    })
+  );
 }

@@ -74,7 +74,7 @@ import {
   type ShellCommand,
   type ShellWord,
 } from "./opencodeNativeShellPolicy.js";
-import { isVettedWindowsSegment } from "./opencodeNativeWindowsVetting.js";
+import { isVettedWindowsCall } from "./opencodeNativeWindowsVetting.js";
 import { OPENCODE_NATIVE_PERMISSION_ACTIONS } from "./opencodeNativeTools.js";
 import type { NativeWorktreeDisposition } from "./opencodeNativeWorktree.js";
 import { projectOpenCodePermissionRequestId } from "./opencodeProtocol.js";
@@ -109,6 +109,12 @@ export interface OpenCodeNativePolicyRequest {
    * ask names only the directory's pattern. The concrete target the person approves.
    */
   readonly externalTarget?: string | undefined;
+  /**
+   * Windows only: the command lines and working directories of the shell call this question belongs
+   * to, as the policy plugin saw them before it ran. The producer's resources are parts of them.
+   */
+  readonly shellLines?: readonly string[] | undefined;
+  readonly shellDirectories?: readonly string[] | undefined;
   /**
    * The UTF-8 size of the unified diff the producer computed for a proposed `edit` (its permission
    * metadata), measured by the plugin. The run's patch budget is charged with it before the effect (#3897 review). Absent when the producer attached no diff,
@@ -890,20 +896,51 @@ function parseOptionalFields(
       | "changes"
       | "base"
       | "externalTarget"
+      | "shellLines"
+      | "shellDirectories"
     >
   | undefined {
   const agent = parseAgent(record.agent);
   const source = parseSource(record.source);
   const paths = parseMetadataPaths(record);
   const edit = parseEditFields(record);
+  const shell = parseShellCall(record);
   if (agent === null || source === null || paths === undefined || edit === undefined)
     return undefined;
+  if (shell === undefined) return undefined;
   return {
+    ...shell,
     ...(agent === undefined ? {} : { agent }),
     ...(source === undefined ? {} : { source }),
     ...paths,
     ...edit,
   };
+}
+
+const SHELL_CALL_ENTRIES_MAX = 8;
+
+/** `undefined` when a present list is malformed. */
+function parseShellCall(
+  record: Readonly<Record<string, unknown>>,
+): Pick<OpenCodeNativePolicyRequest, "shellLines" | "shellDirectories"> | undefined {
+  const shellLines = parseShellList(record.shellLines);
+  const shellDirectories = parseShellList(record.shellDirectories);
+  if (shellLines === null || shellDirectories === null) return undefined;
+  return {
+    ...(shellLines === undefined ? {} : { shellLines }),
+    ...(shellDirectories === undefined ? {} : { shellDirectories }),
+  };
+}
+
+function parseShellList(value: unknown): readonly string[] | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > SHELL_CALL_ENTRIES_MAX) return null;
+  const entries: readonly unknown[] = value;
+  const bounded = entries.every(
+    (entry): entry is string =>
+      typeof entry === "string" && entry.length <= OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
+  );
+  return bounded ? entries : null;
 }
 
 /** What the plugin forwards about a proposed edit; `undefined` when a present part is malformed. */
@@ -1330,7 +1367,7 @@ function classifyNativeAction(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified {
-  const { permission, resources } = request;
+  const { permission } = request;
   const codeMode = classifyCodeModeAction(request, roots);
   if (codeMode !== undefined) return codeMode;
   if (permission === "websearch") return roots.webSearch === true ? EGRESS : WEBSEARCH_UNCONFIGURED;
@@ -1342,7 +1379,7 @@ function classifyNativeAction(
   const pathAction = classifyPathAction(request, roots);
   if (pathAction !== undefined) return pathAction;
   if (EGRESS_ACTIONS.has(permission)) return EGRESS;
-  return permission === "shell" ? classifyShellRequest(resources, roots) : EXECUTE;
+  return permission === "shell" ? classifyShellRequest(request, roots) : EXECUTE;
 }
 
 const SHELL_WITHHELD = {
@@ -1351,11 +1388,14 @@ const SHELL_WITHHELD = {
     "Keiko refused this action: this session has no shell on this computer. Run the project's checks with keiko_verification.",
 } as const;
 
-function classifyShellRequest(resources: readonly string[], roots: AdmittedRoots): Classified {
+function classifyShellRequest(
+  request: OpenCodeNativePolicyRequest,
+  roots: AdmittedRoots,
+): Classified {
   if (roots.shellWithheld === true) return SHELL_WITHHELD;
   return (
-    savedOutputWrite(resources, roots.toolOutputRoot) ??
-    classifyShell(resources, roots.workspaceRoot)
+    savedOutputWrite(request.resources, roots.toolOutputRoot) ??
+    classifyShell(request, roots.workspaceRoot)
   );
 }
 
@@ -3067,28 +3107,38 @@ function savedOutputWrite(
  * whole line, and the line is vetted only when every command in it is (#3897 audit). `root` is the
  * workspace the path-valued options (`mvn -f`, `npm --prefix`) and `cd` targets must stay inside.
  */
-function classifyShell(resources: readonly string[], root: string): Classified {
-  const commands = resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
+function classifyShell(request: OpenCodeNativePolicyRequest, root: string): Classified {
+  const commands = request.resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
   if (commands.length === 0) return SHELL_UNVETTED;
   if (commands.some(reservedShellCommand))
     return {
       reason: "delivery-reserved",
       message: OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE,
     };
-  return commands.every((command) =>
-    shellSegments(command).every((segment) => runsUnasked(segment, root)),
-  )
-    ? SHELL_VETTED
-    : SHELL_UNVETTED;
+  return runsUnasked(request, commands, root) ? SHELL_VETTED : SHELL_UNVETTED;
 }
 
-/** What a vetted line needs on the platform it runs on: Windows confines nothing behind it. */
-function runsUnasked(segment: string, root: string): boolean {
-  if (process.platform !== "win32") return isVettedCommandSegment(segment, root);
-  return isVettedWindowsSegment(
-    segment,
+/**
+ * Whether a vetted command runs without a question. Windows confines nothing behind it, so there the
+ * call's one line and working directory are judged; a call that was not seen, or two, asks.
+ */
+function runsUnasked(
+  request: OpenCodeNativePolicyRequest,
+  commands: readonly string[],
+  root: string,
+): boolean {
+  if (process.platform !== "win32")
+    return commands.every((command) =>
+      shellSegments(command).every((segment) => isVettedCommandSegment(segment, root)),
+    );
+  const [line, ...otherLines] = request.shellLines ?? [];
+  const [directory, ...otherDirectories] = request.shellDirectories ?? [];
+  if (line === undefined || otherLines.length > 0 || otherDirectories.length > 0) return false;
+  return isVettedWindowsCall(
+    line,
+    directory,
     root,
-    (line) => openCodeNativeVerificationKind([line], true) !== undefined,
+    (segment) => openCodeNativeVerificationKind([segment], true) !== undefined,
   );
 }
 

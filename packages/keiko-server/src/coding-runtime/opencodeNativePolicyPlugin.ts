@@ -232,6 +232,7 @@ function pluginConstantsSource(programReviewed: boolean): readonly string[] {
     ...managementSource(),
     ...metadataPathSource(),
     ...editNoteSource(),
+    ...windowsShellSource(),
     "function boundedResources(resources) {",
     "  if (resources === undefined || resources === null) return [];",
     "  if (!Array.isArray(resources) || resources.length > MAX_RESOURCES) return null;",
@@ -312,6 +313,43 @@ function editNoteSource(): readonly string[] {
     "function notedEdit(event) {",
     "  const call = source(event.source);",
     "  return call === null ? undefined : EDIT_NOTES.get(callKey(event.sessionID, call.messageID, call.id));",
+    "}",
+  ];
+}
+
+function windowsShellSource(): readonly string[] {
+  return [
+    "// Windows: the whole line and directory of a shell call, which the permission question leaves out.",
+    "const SHELL_CALLS = new Map();",
+    "function noteShellCall(event) {",
+    '  if (process.platform !== "win32" || event.tool !== "shell" || !event.input) return;',
+    "  const key = callKey(event.sessionID, event.messageID, event.id);",
+    "  const seen = SHELL_CALLS.get(key) ?? { lines: new Set(), directories: new Set() };",
+    "  const { command, workdir } = event.input;",
+    "  // What cannot be sent whole is sent as an empty line, which nothing judges: the call asks.",
+    '  const directory = typeof workdir === "string" ? workdir : "";',
+    '  const whole = typeof command === "string" && command.length <= MAX_RESOURCE_CHARS && directory.length <= MAX_RESOURCE_CHARS;',
+    '  seen.lines.add(whole ? command : "");',
+    '  seen.directories.add(whole ? directory : "");',
+    "  remember(SHELL_CALLS, key, seen);",
+    "}",
+    "function shellCall(event) {",
+    '  const call = String(event.action) === "shell" ? source(event.source) : null;',
+    "  const seen = call === null ? undefined : SHELL_CALLS.get(callKey(event.sessionID, call.messageID, call.id));",
+    "  if (seen === undefined) return {};",
+    "  return { shellLines: [...seen.lines].slice(0, 2), shellDirectories: [...seen.directories].slice(0, 2) };",
+    "}",
+    "// A file planted in the task folder must not make a later command run it: cmd is told not to",
+    "// look for programs there, Git to open a bare repository only when named and to start no monitor.",
+    "function ignorePlantedPrograms(env) {",
+    '  env.NoDefaultCurrentDirectoryInExePath = "1";',
+    "  const first = Number(env.GIT_CONFIG_COUNT) || 0;",
+    '  const settings = [["safe.bareRepository", "explicit"], ["core.fsmonitor", "false"]];',
+    "  settings.forEach(([key, value], index) => {",
+    '    env["GIT_CONFIG_KEY_" + (first + index)] = key;',
+    '    env["GIT_CONFIG_VALUE_" + (first + index)] = value;',
+    "  });",
+    "  env.GIT_CONFIG_COUNT = String(first + settings.length);",
     "}",
   ];
 }
@@ -425,7 +463,7 @@ function policyEvaluationSource(): readonly string[] {
     "  try {",
     "    const list = changes(event);",
     "    const base = await changeBase(list, resources, directory);",
-    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, directory, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), changes: list, base, targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
+    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, directory, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), changes: list, base, targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event), ...shellCall(event) });',
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
     '    const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
@@ -490,6 +528,7 @@ function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
     windowsShell
       ? '      if (event.env) event.env.npm_config_offline = "true";'
       : "      if ((fullAccess || npmRelayBound) && event.env) delete event.env.npm_config_offline;",
+    '      if (process.platform === "win32" && event.env) ignorePlantedPrograms(event.env);',
     "    });",
     '    await ctx.tool.hook("execute.after", (event) => filterResult(ctx, event));',
     "    // Code Mode stays available. The producer asserts no permission for a Code Mode program",
@@ -498,6 +537,7 @@ function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
     '    await ctx.tool.hook("execute.before", async (event) => {',
     "      noteReadTarget(event);",
     "      noteEdit(event);",
+    "      noteShellCall(event);",
     "      // An automation tool this list does not know (a later runtime's update or run-now) is decided",
     "      // under its own name, which the policy refuses; only the listing reads without a decision.",
     '      const scheduleOperation = Object.hasOwn(SCHEDULE_TOOLS, event.tool) ? SCHEDULE_TOOLS[event.tool] : String(event.tool).startsWith("automation_") && event.tool !== "automation_list" ? String(event.tool).slice("automation_".length) : undefined;',
