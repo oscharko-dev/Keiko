@@ -23,6 +23,7 @@ import type { NpmLaneStepNodeApproval } from "../coding-runtime/npmLaneRuntimeAp
 import { requireCreatedChild } from "../coding-runtime/nativeChildCreation.js";
 import {
   isWindowsProgramCreationRefusalCode,
+  pinnedWindowsProgramSource,
   probeWindowsProgram,
   releaseAfterWindowsProbe,
   type WindowsLaunchProbeOutcome,
@@ -272,11 +273,14 @@ interface StepNodeStartProbe {
   readonly signal: AbortSignal;
 }
 
-function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchProbeOutcome> {
+async function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchProbeOutcome> {
   const { installed, executable, pin, signal } = input;
-  const source = lstatSync(installed, { bigint: true });
-  if (!source.isFile() || source.nlink !== 1n || source.size !== BigInt(pin.sizeBytes))
-    return Promise.resolve("probe-failed");
+  const source = await pinnedWindowsProgramSource({
+    path: installed,
+    sha256: pin.sha256,
+    sizeBytes: pin.sizeBytes,
+  });
+  if (source === undefined) return "probe-failed";
   return probeWindowsProgram(
     {
       spawn: () => {
@@ -296,10 +300,7 @@ function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchProbeOut
       isRefusalCode: isWindowsProgramCreationRefusalCode,
     },
     signal,
-    {
-      path: installed,
-      identity: [pin.sha256, source.dev, source.ino, source.size, source.ctimeNs].join(":"),
-    },
+    source,
   );
 }
 
