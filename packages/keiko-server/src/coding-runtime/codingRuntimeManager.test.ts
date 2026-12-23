@@ -7964,6 +7964,7 @@ it("shows a native edit with the change it would write and keeps the change off 
     paths: [],
     fileCount: 0,
   });
+  now = "2026-07-07T13:00:00.000Z";
   // The shown ask keeps its facts while the queue behind it fills up and one more arrives.
   for (let index = 0; index <= MAX_QUEUED_APPROVALS_PER_RUN + 1; index += 1)
     askFiles(`permission-${String(100 + index)}`, ["src/f0.ts"], edit.changes.slice(0, 1));
