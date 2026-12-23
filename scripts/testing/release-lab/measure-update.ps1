@@ -20,6 +20,8 @@ try {
         UserSid = $sid; Checkout = $checkout; From = $From; To = $To; Way = $Way; Script = $Script
         Node = (Join-Path $env:ProgramFiles 'nodejs'); GitDirectory = (Split-Path (Get-Command git.exe).Source)
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
+    # A sandboxed project check reads nodejs through its entry for application packages.
+    foreach ($folder in $env:ProgramFiles, (Join-Path $env:ProgramFiles 'nodejs')) { & icacls.exe $folder }
     $worker = Join-Path $labRoot 'measure-update-worker.ps1'
     Copy-Item "$PSScriptRoot\measure-update-worker.ps1" $worker
     $prefix = Join-Path $results.FullName $Way
