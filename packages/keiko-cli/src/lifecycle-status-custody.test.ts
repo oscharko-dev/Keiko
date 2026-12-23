@@ -60,10 +60,11 @@ describe("keiko status reports credential custody", () => {
     );
   });
 
-  it("says unattested, and nothing that reads like attested, when Windows could not be asked", async () => {
+  it("says unattested, and nothing that reads like attested, when nothing could be confirmed", async () => {
     const out = await status("unattested");
     expect(out).toContain("Credential custody: unattested (");
     expect(out).toContain("nothing is claimed");
+    expect(out).toContain("PowerShell is blocked, or another account may change a folder above it");
     expect(out).not.toContain("attested (the credential key file");
     expect(out).not.toContain("are private to this Windows account");
   });

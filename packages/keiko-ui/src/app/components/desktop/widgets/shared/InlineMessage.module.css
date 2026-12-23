@@ -10,6 +10,10 @@
   background: var(--surface-primary);
 }
 
+.cmpMessage[data-tone="info"] {
+  --cmp-message-accent: var(--feedback-info);
+}
+
 .cmpMessage[data-tone="warn"] {
   --cmp-message-accent: var(--feedback-warning);
 }
@@ -31,8 +35,49 @@
   inline-size: var(--space-9);
   block-size: var(--space-9);
   border-radius: var(--radius-control);
-  background: color-mix(in oklch, var(--cmp-message-accent, var(--text-tertiary)) 15%, transparent);
+  background: var(--surface-inset);
   color: var(--cmp-message-accent, var(--text-tertiary));
+}
+
+.cmpMessage[data-compact] {
+  gap: 10px;
+  padding: 11px 13px;
+}
+
+.cmpMessage[data-compact] .cmpIcon {
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 8px;
+}
+
+.cmpWords,
+.cmpWords > span {
+  display: block;
+}
+
+.cmpClose {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  margin: -2px -5px 0 0;
+  border: 0;
+  border-radius: 7px;
+  padding: 0;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.cmpClose:hover {
+  background: color-mix(in oklch, var(--text-primary) 9%, transparent);
+  color: var(--text-primary);
+}
+
+.cmpClose:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .cmpBody {
@@ -46,12 +91,13 @@
   color: var(--text-primary);
   font-size: var(--text-body-sm);
   font-weight: var(--weight-semibold);
+  line-height: normal;
 }
 
 .cmpText {
   margin: var(--space-1) 0 0;
   color: var(--text-secondary);
-  font-size: var(--text-body-sm);
+  font-size: 12.5px;
   line-height: 1.5;
 }
 
@@ -60,4 +106,19 @@
   flex-wrap: wrap;
   gap: var(--space-4);
   margin-top: var(--space-5);
+}
+
+.cmpMessage[data-compact] .cmpActions {
+  margin-top: 9px;
+}
+
+/* Forced colours drop tints: the chip keeps an outline, the error level a heavier border. */
+@media (forced-colors: active) {
+  .cmpIcon {
+    border: 1px solid CanvasText;
+  }
+
+  .cmpMessage[data-tone="danger"] {
+    border-width: 2px;
+  }
 }

@@ -1713,7 +1713,8 @@ including another failed model request at the same task revision, writes
 revision, state, a closed publication reason (published, unavailable hub, terminal run, invalid
 event, exhausted sequence, or capacity pressure), and `runtimeRetry`: `refused` when the provider
 rejected the turn in a way no retry can change (a 4xx other than 408/409/429, a refused credential,
-an invalid configuration — the gateway's own retry policy calls it terminal) and when an
+an invalid configuration, an answer over the body size limit — the gateway's own retry policy calls
+it terminal) and when an
 `output-exhausted` or `empty-answer` turn's one steered gateway repair failed the same way again
 (`repairOutcome` `exhausted-again` or `empty-again`; #3873, F17, F23: the identical turn would run
 away identically), `allowed` otherwise. The line, and the turn's

@@ -35,6 +35,8 @@ export interface ViewerDialogProps {
   /** Optional bottom bar, for a notice or a final action such as Done. */
   readonly footer?: ReactNode;
   readonly testId?: string;
+  /** For a short text or a question: only as large as its content, instead of a reading window. */
+  readonly compact?: boolean;
 }
 
 // Dismissal works from the moment the window opens: the modal lock moves the focus into it one
@@ -115,7 +117,7 @@ function ViewerHeader({
   actions,
   closeLabel,
   onClose,
-}: Omit<ViewerDialogProps, "children" | "footer" | "testId" | "returnFocusFallback"> & {
+}: Omit<ViewerDialogProps, "children" | "footer" | "testId" | "returnFocusFallback" | "compact"> & {
   readonly titleId: string;
 }): ReactNode {
   return (
@@ -153,6 +155,7 @@ export function ViewerDialog({
   footer,
   testId,
   returnFocusFallback,
+  compact = false,
   ...header
 }: ViewerDialogProps): ReactNode {
   const titleId = useId();
@@ -181,7 +184,7 @@ export function ViewerDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`${shell.cmpShellDialog ?? ""} ${styles.cmpViewer ?? ""}`}
+        className={`${shell.cmpShellDialog ?? ""} ${styles.cmpViewer ?? ""} ${compact ? (styles.cmpViewerCompact ?? "") : ""}`}
         data-testid={testId}
       >
         <ViewerHeader titleId={titleId} {...header} />

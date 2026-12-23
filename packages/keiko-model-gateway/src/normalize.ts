@@ -167,6 +167,41 @@ function toolCallLabel(name: string): string {
   return TOOL_NAME_TOKEN_SHAPE.test(name) ? `tool call '${name}'` : "tool call";
 }
 
+/** Sent in place of arguments that are valid JSON but no object; deliberately no JSON itself. */
+const ARGUMENTS_NOT_AN_OBJECT = "The arguments of a tool call must be one JSON object.";
+
+type ToolCallParser = (raw: unknown) => NormalizedToolCall;
+
+/**
+ * Reads a call for the runtime that answers the model itself: arguments that are no JSON object stay
+ * text on `unparsedArguments` instead of refusing the whole answer.
+ */
+function parseToolCallLeniently(raw: unknown): NormalizedToolCall {
+  try {
+    return parseToolCall(raw);
+  } catch (error) {
+    if (!(error instanceof MalformedToolCallError) || !isRecord(raw) || !isRecord(raw.function))
+      throw error;
+    const fn = raw.function;
+    const text = typeof fn.arguments === "string" ? fn.arguments : "";
+    return {
+      id: typeof raw.id === "string" ? raw.id : "",
+      name: typeof fn.name === "string" ? fn.name : "",
+      arguments: {},
+      unparsedArguments: parsesAsJson(text) ? ARGUMENTS_NOT_AN_OBJECT : text,
+    };
+  }
+}
+
+export function parsesAsJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function parseToolCall(raw: unknown): NormalizedToolCall {
   if (!isRecord(raw) || !isRecord(raw.function)) {
     throw new MalformedToolCallError("tool call is missing a function descriptor");
@@ -188,8 +223,11 @@ function parseToolCall(raw: unknown): NormalizedToolCall {
 }
 
 /** Reused by the streaming adapter to assemble tool calls from accumulated SSE deltas. */
-export function parseNormalizedToolCalls(raw: unknown): readonly NormalizedToolCall[] {
-  return Array.isArray(raw) ? normalizeToolCallIds(raw.map(parseToolCall)) : [];
+export function parseNormalizedToolCalls(
+  raw: unknown,
+  parse: ToolCallParser = parseToolCall,
+): readonly NormalizedToolCall[] {
+  return Array.isArray(raw) ? normalizeToolCallIds(raw.map((call) => parse(call))) : [];
 }
 
 /** Prefix of an id Keiko minted for a call whose provider id it could not use. */
@@ -235,10 +273,6 @@ function freeToolCallId(minted: string, taken: (candidate: string) => boolean): 
   return `${minted}-${String(attempt)}`;
 }
 
-function parseToolCalls(message: Record<string, unknown>): readonly NormalizedToolCall[] {
-  return parseNormalizedToolCalls(message.tool_calls);
-}
-
 // A tool call whose arguments were cut off by the output budget is not a model error: the provider
 // stopped at `finish_reason: "length"` mid-arguments (a large file written in one call). It takes the
 // existing output-exhausted path, so the one steered repair applies and the cause stays visible,
@@ -252,7 +286,7 @@ function parseToolCallsOrExhaustion(
   partialUsage: () => PartialStreamUsage,
 ): readonly NormalizedToolCall[] {
   try {
-    return parseToolCalls(message);
+    return parseNormalizedToolCalls(message.tool_calls);
   } catch (error) {
     if (finishReason !== "length" || !(error instanceof MalformedToolCallError)) throw error;
     const exhausted = new ProviderOutputExhaustedError(modelId, secrets);
@@ -382,6 +416,29 @@ export function normalizeChatResponse(
     usage: { ...usage, reasoningBytes: UTF8.encode(reasoning).byteLength },
     reasoning,
   };
+}
+
+/**
+ * The same answer with its tool calls read leniently (`parseToolCallLeniently`), for a runtime that
+ * answers the model's malformed call itself. An answer cut off by its output budget never gets here.
+ */
+export function normalizeForHandBack(
+  rawPayload: unknown,
+  modelId: string,
+  seed: UsageSeed,
+  secrets: readonly string[] = [],
+): NormalizedResponse {
+  const payload = isRecord(rawPayload) ? rawPayload : {};
+  const calls = parseNormalizedToolCalls(firstMessage(payload).tool_calls, parseToolCallLeniently);
+  return {
+    ...normalizeChatResponse(withoutToolCalls(payload), modelId, seed, false, secrets),
+    toolCalls: calls,
+  };
+}
+
+function withoutToolCalls(payload: Record<string, unknown>): Record<string, unknown> {
+  const message = { ...firstMessage(payload), tool_calls: undefined };
+  return { ...payload, choices: [{ ...firstChoice(payload), message }] };
 }
 
 /** Apply the captured catalog binding after the existing provider-secret redaction. */

@@ -301,6 +301,13 @@ describe("runSettledAt", () => {
     );
   });
 
+  it("keeps the settlement time after an undo moved the snapshot on", () => {
+    const undone = "2026-10-06T15:40:00.000Z";
+    expect(
+      runSettledAt(snapshot({ state: "succeeded", settledAt: settled, updatedAt: undone }), []),
+    ).toBe(Date.parse(settled));
+  });
+
   it("is null while the run is live or there is no run", () => {
     expect(runSettledAt(snapshot(), [status(9, "failed", settled)])).toBeNull();
     expect(runSettledAt(null, [])).toBeNull();

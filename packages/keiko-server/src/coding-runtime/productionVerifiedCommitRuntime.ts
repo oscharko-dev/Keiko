@@ -1,3 +1,4 @@
+import { carryApprovalRequest } from "./approvalRequest.js";
 import { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type {
@@ -141,6 +142,8 @@ export function requestVerifiedCommitApproval(
   };
   if (!validateCodingWorkbenchRuntimeEvent(event).ok)
     throw new Error("verified-commit-permission-invalid");
+  if (event.permissionRequest !== undefined)
+    carryApprovalRequest(proposal.binding, event.permissionRequest);
   onEvent(event);
 }
 
@@ -198,5 +201,7 @@ export function requestRuntimeStageApproval(
   };
   if (!validateCodingWorkbenchRuntimeEvent(event).ok)
     throw new Error("git-stage-permission-invalid");
+  if (event.permissionRequest !== undefined)
+    carryApprovalRequest(proposal.binding, event.permissionRequest);
   onEvent(event);
 }

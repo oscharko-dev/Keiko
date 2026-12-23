@@ -33,7 +33,9 @@ Windows SmartScreen, macOS Gatekeeper, managed install root, proxy, firewall, lo
 organization-managed rollout blockers.
 
 If the workspace opens on **Connect browser**, see
-[Connect the browser to the workspace](browser-session-required.md).
+[Connect the browser to the workspace](browser-session-required.md),
+and if no window appears at all, see
+[Open Keiko when no browser window appears](browser-does-not-open.md).
 
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).
@@ -213,14 +215,22 @@ while the UI process loads its code and initialises it records that it is
 working, and every record restarts the window. A first start after an
 installation or update can therefore take minutes (code loading under a virus
 scanner) and still succeed; `keiko start` then prints
-`Keiko is still starting.` once. A start that still shows life after fifteen
-minutes without becoming healthy is ended as well. Fifteen minutes is four
+`Keiko is still starting.` once. On Windows a process that has not recorded
+anything yet is waited for up to five minutes, because a busy computer can
+take longer than 20 seconds before the first record.
+
+A UI process that is alive but did not answer in time is never ended
+(`still-starting`): `keiko start` names its process id and the address, leaves
+it running and exits with code `1`. Run `keiko start` again in a few minutes;
+it recognises that process and opens Keiko. If that does not help, run
+`keiko stop` first. This also applies to a start that still shows life after
+fifteen minutes. Fifteen minutes is four
 times the slowest start measured (239 seconds, x64 Node under emulation on
 Windows on ARM); a first start on native x64 hardware has not been measured.
 
 The error is emitted when the child process exited (`process-exited`,
 recorded in the Activity Log as `process.fatal`) or went quiet for a whole
-window (`health-timeout`). The `cli.lifecycle.health` line carries `lifeSigns`,
+window (`health-timeout`, only when `keiko portable launch` owns the start). The `cli.lifecycle.health` line carries `lifeSigns`,
 the number of times a sign of life restarted the window: `0` means the UI
 process never reported, a larger number that it worked and then stopped.
 
@@ -579,12 +589,12 @@ drive path consistently for the duration of the session.
 | Field             | Value                                                                             |
 | ----------------- | --------------------------------------------------------------------------------- |
 | Severity          | Medium                                                                            |
-| Surface           | Terminal widget, `keiko verify`, run engine                                       |
+| Surface           | Coding Workbench checks, `keiko verify`, run engine                               |
 | Stable identifier | `COMMAND_DENIED` / `CWD_OUTSIDE_PROJECT` / `TIMEOUT` / `EXECUTION_LIMIT_EXCEEDED` |
 
 **Symptom**
 
-A command executed from the Terminal widget or from a workflow returns
+A command that Keiko runs for a check or a workflow returns
 one of:
 
 - `COMMAND_DENIED` — the requested binary or argument shape is not in
@@ -954,7 +964,8 @@ the sole live writer: it republishes the record, and later `adopted` lines stop.
 On Windows, Central Settings shows no MCP servers, or a Coding Workbench run reports a native
 plugin, plugin package, remote skill, global OpenCode configuration document or external
 instruction source as unreadable or invalid, although the file exists and is valid. The Activity
-Log may contain `security.windows-owner-private.refused` with a `phase` of `resolve` or `inspect`.
+Log may contain `security.windows-owner-private.refused` with a `phase` of `resolve`, `inspect` or
+`folder`.
 
 **Root Cause**
 
@@ -963,11 +974,28 @@ may modify them ([ADR-0182](../adr/ADR-0182-windows-owner-private-files-via-hand
 On Windows this is decided from the file's ACL. Only the user, SYSTEM and Administrators may hold
 write, delete or permission rights. A directory with a broad inherited ACL — a non-system drive,
 where Authenticated Users have Modify by default, or a profile directory to which other local
-accounts were added — makes every file inside it fail this check. A `resolve` or `inspect` phase
-means the check itself could not run (Windows PowerShell missing or blocked by AppLocker or
-Constrained Language Mode); then every such file is refused.
+accounts were added — makes every file inside it fail this check.
+
+The phase `resolve`, and the phase `inspect` with the level `error`, mean that the check itself gave no
+answer, and then every such file is refused (the record of activated models is still read). Mostly Windows PowerShell or `whoami.exe` is missing or
+blocked by application control; the check may also have needed too long. The phase `inspect` with the
+level `warn` concerns single files that Keiko or Windows could not read or judge. In both cases
+`failureKind` names the cause, for example `EPERM` or `work-timeout`; for `account-unknown`, where `whoami.exe`
+gave no usable answer, `causeKind` adds the code if it did not start or did not finish in time.
+
+Where application control enforces PowerShell script rules (Constrained Language Mode), versions up to
+1.7.2 refused every such file. Later versions check the file and every folder above it. There a file is
+also refused, with the phase `folder`, when other accounts may do more in one of those folders than read
+and create subfolders, or when one of the folders belongs to another account, has permissions that Keiko
+cannot read, or is marked by Windows as a link (a mounted volume, a folder of a cloud drive). Files on a
+mapped network drive are refused as well (`path-unsupported`). A Keiko that runs elevated there also
+refuses a file that belongs to Administrators, and the built-in Administrator account cannot use such
+files at all (`account-ambiguous`).
 
 **Diagnostic Steps**
+
+`keiko support query --op security.windows-owner-private.refused --json` prints the lines with their
+phase, level and `failureKind`.
 
 In Windows PowerShell, list the file's owner and the principals with write rights, by SID:
 
@@ -983,19 +1011,55 @@ $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
 Any write-capable entry for a SID other than your own (last line), `S-1-5-18` or `S-1-5-32-544`
 explains the refusal.
 
+Under PowerShell script rules these commands are refused. Use these instead:
+
+```powershell
+whoami /user                            # your own SID
+icacls '<path-to-file>'                 # the entries of the file
+(Get-Acl -LiteralPath '<path-to-file>').Owner
+```
+
+For the phase `folder`, run the last two commands on every folder above the file, from the drive down.
+The cause is a folder that belongs to an account other than you, SYSTEM, Administrators or
+`NT SERVICE\TrustedInstaller`, or in which such an account may do more than read, execute and create
+subfolders (`R`, `RX`, `AD`). An entry marked `(IO)` applies only to what is below the folder and is no
+cause. `(Get-Item -LiteralPath '<folder>' -Force).Attributes` shows `ReparsePoint` for a folder that Windows
+marks as a link.
+
 **Resolution**
 
-Restrict the file to its owner, SYSTEM and Administrators, removing inherited entries:
+Restrict the file to its owner, SYSTEM and Administrators, removing all other entries:
 
 ```powershell
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+icacls '<path-to-file>' /reset
 icacls '<path-to-file>' /inheritance:r /grant:r "*${me}:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)'
 ```
 
-For a plugin package directory, apply the same command to the directory with `(OI)(CI)(F)` grants
-and `/T`. Keiko itself writes its private state files with this ACL. If the phase is `resolve` or
-`inspect`, ask your administrator to allow inbox Windows PowerShell 5.1 for Keiko; Keiko does not
-fall back to a weaker check.
+Under PowerShell script rules, put your SID from `whoami /user` in place of `${me}`. For a plugin
+package directory, use the directory in both commands, add `/T` to both and grant `(OI)(CI)(F)` instead
+of `(F)`. Keiko itself writes its private state files with this ACL.
+
+A file that belongs to another account stays refused. Make it yours, which may need an administrator:
+`icacls '<path-to-file>' /setowner '*<your-SID>'`. The same helps for a file of Administrators.
+
+If the phase is `folder`, move the file to a folder below your own profile that is not part of a cloud drive
+or a mounted volume. Where the folder that other accounts
+can change is yours alone, you can restrict it instead, and take it over with `/setowner` as above if it
+belongs to another account:
+
+```powershell
+icacls '<folder>' /reset
+icacls '<folder>' /inheritance:r /grant:r '*<your-SID>:(OI)(CI)(F)' '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)'
+```
+
+Never do this to the top folder of a drive, to a Windows folder or to a folder that other people use:
+it takes their access away.
+
+If the phase is `resolve`, or `inspect` with the level `error`, ask your administrator to allow inbox
+Windows PowerShell 5.1 and `whoami.exe` for Keiko; Keiko does not fall back to a weaker check. With the
+level `warn`, make sure that your account can read the file and the folders above it, keep it on a local
+drive, and try again: `replaced` means that the file was saved anew during the check.
 
 ---
 
@@ -1020,13 +1084,13 @@ On Windows, Keiko keeps the key that seals stored credentials in a key file. Bef
 key it asks Windows who may access the key file and its folder
 ([ADR-0182 D5](../adr/ADR-0182-windows-owner-private-files-via-handle-bound-dacl-inspection.md)).
 
-| State        | Meaning                                                                                                                                 |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `attested`   | Only this account, SYSTEM and Administrators can reach the key file and its folder.                                                     |
-| `protected`  | The folder was open to other accounts. Keiko made it private. The key file itself was private, so the key was not readable.             |
-| `exposed`    | The key file was readable by another account before Keiko protected it. The key may have been read.                                     |
-| `unattested` | Windows could not be asked (PowerShell is blocked or unavailable). Nothing is known and nothing is claimed; credentials keep working.   |
-| refused      | The key file or folder is reachable by another account and Keiko could not make it private. Keiko does not read the key (fails closed). |
+| State        | Meaning                                                                                                                                                                                                                                                          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `attested`   | Only this account, SYSTEM and Administrators can reach the key file and its folder.                                                                                                                                                                              |
+| `protected`  | The folder was open to other accounts. Keiko made it private. The key file itself was private, so the key was not readable.                                                                                                                                      |
+| `exposed`    | The key file was readable by another account before Keiko protected it. The key may have been read.                                                                                                                                                              |
+| `unattested` | Keiko could not confirm it: PowerShell or `whoami.exe` is blocked or gave no usable answer, one of the two could not be judged, or a folder above them may be changed by another account or is a link for Windows. Nothing is claimed; credentials keep working. |
+| refused      | The key file or folder is reachable by another account and Keiko could not make it private, it is a link or not a regular file or folder, or it was replaced during the check. Keiko does not read the key (fails closed).                                       |
 
 **Diagnostic Steps**
 
@@ -1040,7 +1104,7 @@ vault key-resolution failure (the refused case), or in a report filed at that mo
 `unattested` or `exposed` state on an otherwise healthy start is not in a support report; read it
 from `keiko status`. `keiko support analyze <report.json> --json` shows the line with its level and error kind (an
 `error` line with `unsafe-target` is the refused outcome); the line's `target` and `reason` are not
-projected.
+projected. `keiko support query --op security.vault.custody --json` prints them on the computer itself.
 
 The workspace shows a notice for `exposed` and `unattested`. The state is kept for the lifetime of
 the server process only: `exposed` is reported by the start that found and protected the key file.
@@ -1052,11 +1116,15 @@ record is the Activity Log line `security.vault.custody` with `outcome: exposed`
 
 - `exposed`: replace the stored tokens (disconnect and reconnect the Jira Pod with a new token),
   because the old key may have been read. The files are private from now on.
-- `unattested`: allow the inbox Windows PowerShell to run for this account, or accept the state: it
-  is the custody Keiko had before this check existed. It is never reported as `attested`.
+- `unattested`: allow the inbox Windows PowerShell and `whoami.exe` to run for this account, or accept the state: it
+  is the custody Keiko had before this check existed. It is never reported as `attested`. If
+  `keiko support query` (above) shows the reason `untrusted-folder`, move the folder that holds
+  `keiko.config.json` and the credentials, as a whole, to a folder below your own profile that is not part of a cloud
+  drive or a mounted volume, or restrict the open folder as described in entry 13, phase `folder`.
 - refused: restrict the credential folder and key file next to `keiko.config.json` to this account,
   SYSTEM and Administrators, and remove entries for other accounts. An owner other than this
-  account, SYSTEM or Administrators (`foreign-owner`) must be corrected by an administrator.
+  account, SYSTEM or Administrators (`foreign-owner`) must be corrected by an administrator. If the line's `reason` is `not-directory` or
+  `not-regular-file`, put a real folder or file in the place of the link. With `replaced`, start Keiko again.
 - `protected` needs no action.
 
 ---

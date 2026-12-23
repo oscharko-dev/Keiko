@@ -20,7 +20,9 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -117,9 +119,23 @@ const OWNER_RECORD = "keiko release lab output directory\n";
 
 function ownedByReleaseLab(out) {
   try {
-    return readFileSync(join(out, OWNER_MARKER), "utf8") === OWNER_RECORD;
+    const marker = join(out, OWNER_MARKER);
+    return lstatSync(marker).isFile() && readFileSync(marker, "utf8") === OWNER_RECORD;
   } catch {
     return false;
+  }
+}
+
+// Compare directory identities so a different spelling (including a link in a parent
+// component) cannot make the working directory or one of its parents disposable.
+function containsWorkingDirectory(target) {
+  let directory = realpathSync.native(process.cwd());
+  for (;;) {
+    const current = statSync(directory, { bigint: true });
+    if (target.dev === current.dev && target.ino === current.ino) return true;
+    const parent = dirname(directory);
+    if (parent === directory) return false;
+    directory = parent;
   }
 }
 
@@ -127,9 +143,14 @@ function ownedByReleaseLab(out) {
  * The output directory is replaced on every run, so it must be new, empty, or one this tool claimed
  * before (it holds the owner record). Anything else is refused rather than deleted.
  */
-export function claimOutputDirectory(out) {
-  if (existsSync(out) || lstatExists(out)) {
-    if (lstatSync(out).isSymbolicLink()) {
+export function claimOutputDirectory(destination) {
+  const out = resolve(destination);
+  const target = lstatSync(out, { bigint: true, throwIfNoEntry: false });
+  if (dirname(out) === out || (target !== undefined && containsWorkingDirectory(target))) {
+    throw new Error("refusing a filesystem root, working directory or its parent as --out");
+  }
+  if (target !== undefined) {
+    if (target.isSymbolicLink()) {
       throw new Error(`${out} is a symbolic link; choose a real directory as --out`);
     }
     const empty = readdirSync(out).length === 0;
@@ -143,15 +164,6 @@ export function claimOutputDirectory(out) {
   }
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, OWNER_MARKER), OWNER_RECORD);
-}
-
-function lstatExists(path) {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function stageTarball(options, workDir) {

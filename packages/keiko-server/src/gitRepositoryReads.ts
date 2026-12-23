@@ -16,7 +16,6 @@ import type {
   GitRemotesResponse,
   GitRepositoryState,
   GitRepositoryStatusResponse,
-  GitUnavailableReason,
 } from "@oscharko-dev/keiko-contracts";
 import { GIT_HISTORY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-history";
 import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-repository-summary";
@@ -49,7 +48,7 @@ import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 
-type UnavailableReason = GitUnavailableReason | "unsafe-repository" | "git-error";
+type UnavailableReason = NonNullable<GitRepositoryStatusResponse["reason"]>;
 
 // Header fields are NUL-separated: git never emits NUL inside an author, subject or ref, so no
 // commit metadata can shift a field, and the same delimiter is what `-z` uses for paths.
@@ -366,7 +365,7 @@ function buildSummary(
   lastSync: GitLastSyncMetadata | undefined,
   operationInProgress: GitOperationInProgress | undefined,
 ): GitRepositorySummary {
-  const parsed = parsePorcelainV2Branch(status.stdout);
+  const parsed = parsePorcelainV2Branch(status.stdout, "display");
   const remoteAliases = remotes.map((remote) => ({ name: remote.name }));
   return {
     schemaVersion: GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION,
@@ -471,11 +470,15 @@ async function computeGitSummary(
     log,
   });
   if (status.exitCode !== 0) return unavailableSummaryResult(deps, repo, classifyFailure(status));
-  // A remote list the deadline or the caller cut is not an empty list: answering one would cache a
-  // repository without remotes until the summary expires (#4795).
-  if (remotesResult.timedOut === true || remotesResult.aborted === true)
+  // A remote list that was cut or could not be read is not an empty list: answering one would cache
+  // a repository without remotes until the summary expires (#4795).
+  if (
+    remotesResult.exitCode !== 0 ||
+    remotesResult.timedOut === true ||
+    remotesResult.aborted === true
+  )
     return unavailableSummaryResult(deps, repo, classifyFailure(remotesResult));
-  const remotes = remotesResult.exitCode === 0 ? parseRemotes(remotesResult.stdout) : [];
+  const remotes = parseRemotes(remotesResult.stdout);
   return {
     status: 200,
     body: redacted(deps, buildSummary(repo, status, remotes, lastSync, operationInProgress)),
@@ -691,6 +694,7 @@ export function parseShortstatHistory(stdout: string): readonly GitHistoryEntry[
 
 // An empty repository (no commits yet) makes `git log` exit non-zero; treat that as empty history.
 function isEmptyRepository(result: GitProcessResult): boolean {
+  if (result.timedOut) return false;
   const text = `${result.stdout}\n${result.stderr}`.toLowerCase();
   return (
     text.includes("does not have any commits yet") ||

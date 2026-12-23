@@ -21,6 +21,20 @@ on the latest release is the supported way to receive fixes.
 
 To be notified, watch the repository on GitHub and choose **Releases** and **Security alerts**.
 
+## Before you update
+
+To go back after a database upgrade, you need a backup from before the update and the matching
+keys. Older versions refuse to open a newer database. Save your work and stop Keiko before
+copying the entire data folder to a secure location. Keep access to the keys used by that
+installation. If you have more than one Keiko data folder, back up each one you plan to use.
+The updater's recovery record cannot restore your data.
+
+Keiko 1.7.0 to 1.7.2 support database version 107. Opening the data folder with Keiko 1.8.0
+upgrades it to version 113. An older release refuses the upgraded
+database and leaves it untouched. To return to it, stop Keiko and restore the matching pre-update
+data and keys. Changes made after the backup will be missing from the
+restored copy.
+
 ## How an update reaches you
 
 - **In the app.** Keiko checks for a newer release when it starts (see
@@ -39,9 +53,9 @@ To be notified, watch the repository on GitHub and choose **Releases** and **Sec
   attestations, so you can trace each package to the GitHub workflow run and commit that built it.
   A release published through the local recovery path has no provenance attestation
   ([release publishing](../release/release-publish-workflow.md#which-publish-path-a-release-uses)).
-- **Portable, standalone and setup downloads.** Each release asset has a GitHub build provenance
-  attestation. The portable updater installs a release only when its manifest carries a valid Keiko
-  Ed25519 release signature, and checks the archive's SHA-256 digest and size before it replaces
+- **Portable, standalone and setup downloads.** The release workflow generates build provenance.
+  The portable updater validates platform signing evidence or Keiko release trust and
+  checks the archive's SHA-256 digest and size before it replaces
   anything ([ADR-0121](../adr/ADR-0121-portable-managed-install-and-release-asset-update-authority.md)).
 
 Copy-paste verification commands for every delivery form are being completed in

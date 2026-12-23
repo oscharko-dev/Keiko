@@ -527,6 +527,7 @@ function KeikoSelectMenu({
   readonly setOptionRef: (index: number, element: HTMLButtonElement | null) => void;
   readonly showMenuHeader: boolean;
 }): ReactNode {
+  const t = useTranslate();
   return createPortal(
     <div
       ref={menuRef}
@@ -557,7 +558,10 @@ function KeikoSelectMenu({
         <div className="ksel-menu-head">
           <div className="ksel-menu-title">{menuTitle ?? ariaLabel ?? placeholder}</div>
           <div className="ksel-menu-note">
-            {menuCountLabel ?? `${flatOptions.length.toString()} options`}
+            {menuCountLabel ??
+              t(flatOptions.length === 1 ? "select.optionCount.one" : "select.optionCount.other", {
+                count: flatOptions.length,
+              })}
           </div>
         </div>
       ) : null}

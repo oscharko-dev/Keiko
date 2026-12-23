@@ -31,7 +31,7 @@ permissions: {}
 jobs:
   exercise:
     name: Customer case (${{ matrix.profile }})
-    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","windows-publish":"windows-2025","windows-ordinary-pc":"windows-2025","macos-seatbelt":"macos-26","macos-daily-start":"macos-26","workbench-recovery":"macos-26","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
+    runs-on: ${{ fromJSON('{"windows-application-control":"windows-2025","windows-daily-start":"windows-2025","windows-publish":"windows-2025","windows-ordinary-pc":"windows-2025","macos-seatbelt":"macos-15-intel","macos-daily-start":"macos-15-intel","workbench-recovery":"macos-15-intel","pod-turns":"ubuntu-24.04","workbench-memory":"windows-2025"}')[matrix.profile] }}
     timeout-minutes: 55
     permissions:
       contents: read

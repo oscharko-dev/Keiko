@@ -1,7 +1,9 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { dirname, join, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import { isWindowsOrdinaryPathComponent } from "../windowsHostPath.js";
+import { npmrcEntries } from "./npmRepositoryCredentials.js";
 
 /**
  * Where the person's and the administrator's package-manager configuration lives (#4877). Keiko
@@ -24,7 +26,7 @@ export interface PackageSourceLocation {
   /** Keiko's own process environment. */
   readonly env: PackageSourceEnv;
   readonly platform: NodeJS.Platform;
-  /** The Node executable Keiko runs on; npm's default global prefix derives from it. */
+  /** The Node executable Keiko runs on, used when npm has no configured prefix. */
   readonly execPath: string;
 }
 
@@ -110,58 +112,182 @@ export function packageSourceEnvValue(env: PackageSourceEnv, name: string): stri
 }
 
 function pathJoin(platform: NodeJS.Platform, ...segments: string[]): string {
-  return platform === "win32" ? win32.join(...segments) : join(...segments);
+  return platform === "win32" ? win32.join(...segments) : posix.join(...segments);
 }
 
 function pathDirname(platform: NodeJS.Platform, path: string): string {
-  return platform === "win32" ? win32.dirname(path) : dirname(path);
+  return platform === "win32" ? win32.dirname(path) : posix.dirname(path);
 }
 
 /** npm's user configuration: `npm_config_userconfig`, or `~/.npmrc`. */
-export function npmUserConfigPath(location: PackageSourceLocation): string {
+export function npmUserConfigPath(location: PackageSourceLocation): string | undefined {
+  const configured = packageSourceEnvValue(location.env, "npm_config_userconfig");
+  return configured === undefined
+    ? checkedNpmPath(pathJoin(location.platform, location.realHome, ".npmrc"), location)
+    : npmPath(configured, location);
+}
+
+function ordinaryShareComponent(part: string): boolean {
   return (
-    packageSourceEnvValue(location.env, "npm_config_userconfig") ??
-    pathJoin(location.platform, location.realHome, ".npmrc")
+    part !== "" &&
+    !part.endsWith(".") &&
+    !part.endsWith(" ") &&
+    !part.includes("\0") &&
+    !/[?*"<>\r\n|]/u.test(part) &&
+    isWindowsOrdinaryPathComponent(part)
   );
 }
 
-/** npm's global prefix: `npm_config_prefix`, or the folder the Node executable is installed in. */
-function npmPrefix(location: PackageSourceLocation): string {
-  const configured = packageSourceEnvValue(location.env, "npm_config_prefix");
-  if (configured !== undefined) return configured;
+/** An ordinary redirected profile share. Device namespaces cannot name an npm installation. */
+export function isWindowsNpmShare(value: string): boolean {
+  const path = value.replaceAll("/", "\\");
+  if (!path.startsWith("\\\\")) return false;
+  const parts = path.slice(2).split("\\");
+  if (parts.at(-1) === "") parts.pop();
+  return parts.length >= 2 && parts.every(ordinaryShareComponent);
+}
+
+// Only operator directory settings can contribute to a path copied into npm's
+// private environment. A credential or an arbitrary process variable cannot.
+const PROFILE_FOLDERS: ReadonlySet<string> = new Set([
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+]);
+
+function npmProfileFolder(
+  name: string,
+  location: PackageSourceLocation,
+  optional: boolean,
+): string | undefined {
+  const windows = location.platform === "win32";
+  const key = windows ? name.toUpperCase() : name;
+  if (!PROFILE_FOLDERS.has(key)) return undefined;
+  const value = windows ? windowsFolder(location, key) : location.env[key];
+  if (value === undefined && optional) return "";
+  if (!value || value.includes("${")) return undefined;
+  return checkedNpmPath(value, location);
+}
+
+// npm resolves references once. An escaped, malformed or unresolved placeholder
+// must be refused before normalization could erase the evidence with a "..".
+function expandNpmPath(path: string, location: PackageSourceLocation): string | undefined {
+  if (!path.includes("${")) return path;
+  let remaining = PACKAGE_SOURCE_FILE_MAX_BYTES;
+  const expanded = path.replace(
+    /(?<!\\)(\\*)\$\{([A-Za-z_]\w*)(\?)?\}/gu,
+    (match: string, escapes: string, name: string, optional: string | undefined) => {
+      if (escapes.length % 2 === 1) return match;
+      const value = npmProfileFolder(name, location, optional === "?");
+      if (value === undefined || value.length > remaining) return match;
+      remaining -= value.length;
+      return escapes.slice(escapes.length / 2) + value;
+    },
+  );
+  return expanded.includes("${") ? undefined : expanded;
+}
+
+function npmPath(path: string, location: PackageSourceLocation): string | undefined {
+  const expanded = expandNpmPath(path, location);
+  return expanded === undefined ? undefined : checkedNpmPath(expanded, location);
+}
+
+function checkedNpmPath(path: string, location: PackageSourceLocation): string | undefined {
+  const absolute = absolutePackageConfigPath(path, location);
+  if (location.platform === "win32" && absolute?.startsWith("\\\\") && !isWindowsNpmShare(absolute))
+    return undefined;
+  return absolute;
+}
+
+// npm 11's Windows distribution sets its prefix to %APPDATA%\npm. Resolve the profile
+// before joining the suffix so a drive-relative folder or incomplete share cannot become absolute.
+function defaultNpmPrefix(location: PackageSourceLocation): string | undefined {
+  if (location.platform === "win32") {
+    const roaming = windowsFolder(location, "APPDATA");
+    if (roaming !== undefined) {
+      const folder = npmProfileFolder("APPDATA", location, false);
+      return folder === undefined ? undefined : win32.join(folder, "npm");
+    }
+  }
   const binDir = pathDirname(location.platform, location.execPath);
-  return location.platform === "win32" ? binDir : pathDirname(location.platform, binDir);
+  const base = location.platform === "win32" ? binDir : posix.dirname(binDir);
+  const prefix = location.env.PREFIX;
+  return prefix ? npmPath(prefix, location) : checkedNpmPath(base, location);
 }
 
-/** npm's global configuration: `npm_config_globalconfig`, or `<prefix>/etc/npmrc`. */
-export function npmGlobalConfigPath(location: PackageSourceLocation): string {
-  return (
-    packageSourceEnvValue(location.env, "npm_config_globalconfig") ??
-    pathJoin(location.platform, npmPrefix(location), "etc", "npmrc")
-  );
+/** npm reads user settings before locating its global file. Environment wins per key. */
+export function npmGlobalConfigPath(
+  location: PackageSourceLocation,
+  user?: string,
+): string | undefined {
+  const entries = user === undefined ? undefined : npmrcEntries(user);
+  const global =
+    packageSourceEnvValue(location.env, "npm_config_globalconfig") ?? entries?.get("globalconfig");
+  if (global !== undefined) return npmPath(global, location);
+  const configured =
+    packageSourceEnvValue(location.env, "npm_config_prefix") ?? entries?.get("prefix");
+  const prefix =
+    configured === undefined ? defaultNpmPrefix(location) : npmPath(configured, location);
+  return prefix === undefined ? undefined : pathJoin(location.platform, prefix, "etc", "npmrc");
+}
+
+// The launch directory can be a checkout. Only a fixed host path or an explicit home
+// reference can name operator configuration, including on Windows after a drive change.
+function absolutePackageConfigPath(
+  path: string,
+  location: PackageSourceLocation,
+): string | undefined {
+  const windows = location.platform === "win32";
+  const paths = windows ? win32 : posix;
+  const fromHome = path.startsWith("~/") || (windows && path.startsWith("~\\"));
+  const absolute = fromHome ? paths.join(location.realHome, path.slice(2)) : paths.normalize(path);
+  if (!paths.isAbsolute(absolute) || absolute.includes("\0") || absolute.includes("${"))
+    return undefined;
+  if (windows && paths.parse(absolute).root.length < 3) return undefined;
+  return absolute;
 }
 
 export interface NpmConfigFiles {
   /** Where npm reads the user configuration; the file may not exist. */
-  readonly userPath: string;
+  readonly userPath: string | undefined;
+  /** The global configuration selected from the same user file and environment. */
+  readonly globalPath: string | undefined;
   readonly user: string | undefined;
   readonly global: string | undefined;
   /** How many of the two files exist but were refused; their registry is then unknown. */
   readonly refused: number;
 }
 
+const REFUSED_NPM_FILES: NpmConfigFiles = Object.freeze({
+  userPath: undefined,
+  globalPath: undefined,
+  user: undefined,
+  global: undefined,
+  refused: 1,
+});
+
 export function readNpmConfigFiles(
   location: PackageSourceLocation,
   read: PackageSourceFileReader = readPackageSourceFile,
+  readUser: PackageSourceFileReader = read,
 ): NpmConfigFiles {
   const userPath = npmUserConfigPath(location);
-  const user = read(userPath);
-  const global = read(npmGlobalConfigPath(location));
+  // Reject ambiguous operator paths before either reader can access the launch directory.
+  const initial = npmGlobalConfigPath(location);
+  if (userPath === undefined || initial === undefined) return REFUSED_NPM_FILES;
+  const user = readUser(userPath);
+  if (isRefusedFile(user)) return REFUSED_NPM_FILES;
+  const globalPath = user === undefined ? initial : npmGlobalConfigPath(location, user);
+  if (globalPath === undefined) return REFUSED_NPM_FILES;
+  const global = read(globalPath);
   return {
     userPath,
-    user: isRefusedFile(user) ? undefined : user,
+    globalPath,
+    user,
     global: isRefusedFile(global) ? undefined : global,
-    refused: [user, global].filter(isRefusedFile).length,
+    refused: isRefusedFile(global) ? 1 : 0,
   };
 }
 
@@ -195,11 +321,14 @@ function posixPipFiles(location: PackageSourceLocation): readonly string[] {
   const user =
     location.platform === "darwin"
       ? [
-          join(home, ".pip", "pip.conf"),
-          join(xdgConfigHome(location), "pip", "pip.conf"),
-          join(home, "Library", "Application Support", "pip", "pip.conf"),
+          posix.join(home, ".pip", "pip.conf"),
+          posix.join(xdgConfigHome(location), "pip", "pip.conf"),
+          posix.join(home, "Library", "Application Support", "pip", "pip.conf"),
         ]
-      : [join(home, ".pip", "pip.conf"), join(xdgConfigHome(location), "pip", "pip.conf")];
+      : [
+          posix.join(home, ".pip", "pip.conf"),
+          posix.join(xdgConfigHome(location), "pip", "pip.conf"),
+        ];
   return [...system, ...user];
 }
 
@@ -228,7 +357,7 @@ export function uvConfigPaths(location: PackageSourceLocation): readonly string[
       appData === undefined ? undefined : win32.join(appData, "uv", "uv.toml"),
     ].filter((path): path is string => path !== undefined);
   }
-  return ["/etc/uv/uv.toml", join(xdgConfigHome(location), "uv", "uv.toml")];
+  return ["/etc/uv/uv.toml", posix.join(xdgConfigHome(location), "uv", "uv.toml")];
 }
 
 export interface PythonConfigFiles {
@@ -244,8 +373,12 @@ export function readPythonConfigFiles(
   location: PackageSourceLocation,
   read: PackageSourceFileReader = readPackageSourceFile,
 ): PythonConfigFiles {
-  const pip = pipConfigPaths(location).map((path) => read(path));
-  const uv = uvConfigPaths(location).map((path) => read(path));
+  const readSource: PackageSourceFileReader = (path) => {
+    const absolute = absolutePackageConfigPath(path, location);
+    return absolute === undefined ? REFUSED_PACKAGE_SOURCE_FILE : read(absolute);
+  };
+  const pip = pipConfigPaths(location).map(readSource);
+  const uv = uvConfigPaths(location).map(readSource);
   const texts = (reads: readonly (string | undefined | RefusedPackageSourceFile)[]): string[] =>
     reads.filter((text): text is string => typeof text === "string");
   return {

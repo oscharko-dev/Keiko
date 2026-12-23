@@ -1,6 +1,10 @@
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
-import type { CodingWorkbenchStartupMemoryWaitReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  CODING_SESSION_READ_FAILURE_CODES,
+  type CodingWorkbenchStartupMemoryWaitReason,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type {
+  CodingWorkbenchConnectorScope,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
@@ -16,17 +20,35 @@ import { modelSetupStep, type ModelSetupStep, type SetupCondition } from "@/lib/
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import type { WorkbenchModelReadiness } from "./codingWorkbenchModelReadiness";
-import type { CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
-import type {
-  CodingWorkbenchResourceStatus,
-  CodingWorkbenchClientError,
-  CodingWorkbenchMutationKind,
-  CodingWorkbenchRuntimeState,
+import { workbenchRunRefusalTone, type WorkbenchNoticeTone } from "./codingWorkbenchNotice";
+import { verificationDidNotStart, type CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
+import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
+import {
+  codingWorkbenchStartBlocker,
+  toolCheckOffered,
+  type CodingWorkbenchResourceStatus,
+  type CodingWorkbenchClientError,
+  type CodingWorkbenchMutationKind,
+  type CodingWorkbenchRuntimeState,
+  type CodingWorkbenchStartBlocker,
 } from "@/lib/coding-workbench-live-state";
 
 export function cx(...classes: readonly (string | undefined | false)[]): string {
   return classes.filter((value): value is string => typeof value === "string").join(" ");
 }
+
+export const CONNECTOR_SCOPE_MESSAGE_KEYS: Record<
+  CodingWorkbenchConnectorScope,
+  CodingWorkbenchMessageKey
+> = {
+  "source-control.read": "codingWorkbench.approval.connectorScope.source-control.read",
+  "source-control.write": "codingWorkbench.approval.connectorScope.source-control.write",
+  "issue-tracker.read": "codingWorkbench.approval.connectorScope.issue-tracker.read",
+  "issue-tracker.write": "codingWorkbench.approval.connectorScope.issue-tracker.write",
+  "issue-tracker.admin": "codingWorkbench.approval.connectorScope.issue-tracker.admin",
+  "knowledge-base.read": "codingWorkbench.approval.connectorScope.knowledge-base.read",
+  "knowledge-base.write": "codingWorkbench.approval.connectorScope.knowledge-base.write",
+};
 
 export function modeLabel(mode: CodingWorkbenchMode, t: CodingWorkbenchTranslate): string {
   return t(`codingWorkbench.mode.${mode}.label`);
@@ -106,6 +128,49 @@ function runStateLabel(
   return t(`codingWorkbench.runState.${state}`);
 }
 
+export type VerificationSummary = NonNullable<
+  Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
+>;
+
+// The canonical failed count also includes blocked and interrupted steps. Older summaries
+// do not identify all of these subsets. Only an explicit denial proves a step never started.
+export function shownVerificationStatus(
+  summary: VerificationSummary,
+): VerificationSummary["status"] | "notRun" | "incomplete" {
+  if (summary.status === "passed") return summary.passedCount > 0 ? "passed" : "notRun";
+  const denied = summary.deniedCount ?? 0;
+  const unfinished = summary.notRunCount ?? denied;
+  if (summary.failedCount !== unfinished) return summary.status;
+  if (summary.passedCount > 0) return unfinished > 0 ? "partial" : summary.status;
+  return unfinished > denied ? "incomplete" : "notRun";
+}
+
+export function verificationResultLabel(
+  summary: VerificationSummary,
+  t: CodingWorkbenchTranslate,
+): string {
+  return t("codingWorkbench.verification.result", {
+    verifier: t(`codingWorkbench.verification.verifier.${summary.verifierId}`),
+    status: t(`codingWorkbench.verification.status.${shownVerificationStatus(summary)}`),
+  });
+}
+
+// Events can be evicted or lost across reconnects. Only a terminal server snapshot
+// can state which check attempts were last. Without it, report just the end of the run.
+function settledRunLabel(
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  const run = state.run.value;
+  if (verificationDidNotStart(run)) return t("codingWorkbench.verification.incomplete");
+  if (run?.state !== "succeeded") return undefined;
+  const checks = state.run.status === "ready" ? run.latestChecks : undefined;
+  return joinedAnnouncements([
+    t("codingWorkbench.runStatus.finished"),
+    ...(checks ?? []).map((summary) => verificationResultLabel(summary, t)),
+  ]);
+}
+
 /**
  * The information panel's run state (#4667): the verdict the status line gives. A Workbench that
  * cannot start reads "Not ready to start" there too, and a run status still being read is said to
@@ -116,9 +181,11 @@ export function runStateFact(
   t: CodingWorkbenchTranslate,
 ): string {
   if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
+  const pending = pendingStateLabel(state, NO_AWAITED_DECISION, t);
+  if (pending !== undefined) return pending;
   const name = state.run.value?.state ?? "idle";
   if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
-  return runStateLabel(name, t);
+  return settledRunLabel(state, t) ?? runStateLabel(name, t);
 }
 
 // What the person is waiting for when the run's own state does not say it yet. A start waits for
@@ -171,7 +238,7 @@ function runAnnouncement(
   }
   // #3907 (owner: less is more): the run's state is the status; its internal revision counter told
   // the human nothing they could act on.
-  return runStateLabel(snapshot.state, t);
+  return settledRunLabel(state, t) ?? runStateLabel(snapshot.state, t);
 }
 
 function setupKey(status: CodingWorkbenchResourceStatus): CodingWorkbenchMessageKey | undefined {
@@ -246,7 +313,7 @@ function startMemoryAnnouncement(
 /**
  * What the run itself is doing, for the live run status region: its state, its phase
  * when that is one the operator must hear (`runPhaseIsAnnounced`: a model gateway that is being
- * retried), a completed recovery acknowledgement and an active research grant, then — only when
+ * retried) and an active research grant, then — only when
  * there are any — the readiness facts that need attention (`readinessAttentionFacts`). #3873 live
  * review: the region used to open with all the readiness facts, so a reader heard "Model source
  * ready. …" before learning whether the run was still working; the healthy facts now live in the
@@ -263,16 +330,10 @@ export function runStatusAnnouncement(
   awaits: CodingWorkbenchAwaitedDecision = NO_AWAITED_DECISION,
   setupStep: ModelSetupStep | null = null,
 ): string {
-  const snapshot = state.run.value;
-  const recovery =
-    snapshot?.state === "recovery-required" && snapshot.recoveryAcknowledged === true
-      ? t("codingWorkbench.announcement.recoveryComplete")
-      : "";
   return joinedAnnouncements([
     runAnnouncement(state, t, awaits),
     startMemoryAnnouncement(state, t),
     phaseAnnouncement(phase, t),
-    recovery,
     researchAnnouncement(researchGrant, t),
     readinessAttentionFacts(state, t, setupStep),
   ]);
@@ -487,6 +548,7 @@ export function eventTitle(
   t: CodingWorkbenchTranslate,
 ): string {
   if (event.kind !== "status") return t(`codingWorkbench.event.${event.eventKind}`);
+  if (verificationDidNotStart(event)) return t("codingWorkbench.verification.incomplete");
   return event.state === "failed"
     ? t("codingWorkbench.event.runFailed")
     : runStateLabel(event.state, t);
@@ -536,6 +598,7 @@ const NAMED_RUN_FAILURES = [
   "native-memory-bound",
   "native-process-bound",
   "native-resource-monitor-unavailable",
+  ...CODING_SESSION_READ_FAILURE_CODES,
   "output-exhausted-repeated",
   "output-limit-reached",
   "provider-unavailable",
@@ -699,6 +762,7 @@ function eventOutcomeDetail(
  */
 export interface CodingWorkbenchFailureFacts {
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
+  readonly slotHold?: CodingWorkbenchClientError["slotHold"];
   readonly code: string;
   readonly correlationId?: string;
 }
@@ -715,7 +779,12 @@ export function actionFailureAlert(
   t: CodingWorkbenchTranslate,
   extraValues: Readonly<Record<string, string>> = {},
 ): string {
-  const generic = t(summaryKey, { ...extraValues, code: failure.code });
+  const generic = t(
+    summaryKey === "codingWorkbench.alert.startRefusedActiveRun" && failure.slotHold
+      ? `codingWorkbench.hold.${failure.slotHold}`
+      : summaryKey,
+    { ...extraValues, code: failure.code },
+  );
   const issueSummary =
     failure.issueBindingFailure === undefined
       ? ""
@@ -784,19 +853,23 @@ function refreshFailureResource(
 function refreshFailureAlert(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
-): string | null {
+): WorkbenchAlertNotice | null {
   const failure = refreshFailureResource(state);
-  return failure === undefined ? null : t(failure[1]);
+  return failure === undefined
+    ? null
+    : { message: t(failure[1]), tone: "error", failure: state[failure[0]].error };
 }
 
-/** The error selected by visibleAlert; never report another resource's concurrent failure. */
-export function visibleAlertFailure(
+// Only retry the read named by this alert. Pairing and mutations have separate recovery.
+export function alertRefreshTarget(
   state: CodingWorkbenchRuntimeState,
-): CodingWorkbenchClientError | null {
-  const mutationError = shownMutationError(state);
-  if (mutationError !== null) return mutationError;
-  const failure = refreshFailureResource(state);
-  return failure === undefined ? null : state[failure[0]].error;
+): "source" | "run" | undefined {
+  if (state.pairing !== "paired" || shownMutationError(state) !== null) return undefined;
+  const resource = refreshFailureResource(state)?.[0];
+  if (resource === "run") return resource;
+  return resource === "source" && state.runtimePreference === "managed-gateway"
+    ? resource
+    : undefined;
 }
 
 /**
@@ -818,100 +891,74 @@ export function visibleStatusNotice(
     : null;
 }
 
-type StartReadinessResource = "modelSource" | "workspace" | "runtime" | "run";
+const WORKSPACE_HOLD_KEYS = {
+  "run-starting": "codingWorkbench.repository.holdStarting",
+  "retained-undo": "codingWorkbench.repository.holdUndo",
+  "runtime-slot-held": "codingWorkbench.repository.holdOther",
+} as const satisfies Record<RestoredWorkspaceRunHold, CodingWorkbenchMessageKey>;
 
-const START_BLOCKED_KEYS: Readonly<Record<StartReadinessResource, CodingWorkbenchMessageKey>> = {
-  modelSource: "codingWorkbench.composer.blocked.modelSource",
-  workspace: "codingWorkbench.composer.blocked.workspace",
-  runtime: "codingWorkbench.composer.blocked.runtime",
-  run: "codingWorkbench.composer.blocked.run",
-};
-
-// `startBlockedReason` calls this only after `visibleAlert` returned null, and `visibleAlert`
-// already reports every `status === "error"` case through `refreshFailureAlert` — so the "error"
-// branch of this helper would be unreachable here. Keep it to two states: ready → null,
-// everything else → the blocked sentence.
-function resourceStartBlocker(
-  resource: StartReadinessResource,
-  status: CodingWorkbenchResourceStatus,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  if (status === "ready") return null;
-  return t(START_BLOCKED_KEYS[resource]);
+export function workspaceHoldNoticeKey(
+  hold: RestoredWorkspaceRunHold,
+): (typeof WORKSPACE_HOLD_KEYS)[RestoredWorkspaceRunHold] {
+  return WORKSPACE_HOLD_KEYS[hold];
 }
 
-function sourceStartBlocker(
+// #4630: one sentence for every condition that withholds Start. The table is closed over the
+// conditions `canStart` is derived from, so a new one does not compile without its sentence.
+// "Still checking" is said only while something is checked; a settled condition names itself and
+// the next step.
+const START_BLOCKED_KEYS = {
+  "action-pending": "codingWorkbench.composer.blocked.busy",
+  "pairing-failed": "codingWorkbench.composer.blocked.pairingFailed",
+  "pairing-checking": "codingWorkbench.composer.blocked.pairing",
+  unpaired: "codingWorkbench.composer.blocked.unpaired",
+  "source-checking": "codingWorkbench.composer.blocked.modelSource",
+  "source-read-failed": "codingWorkbench.alert.modelSourceRefreshFailed",
+  "source-unverified": "codingWorkbench.source.unavailableReason.tool-calling-unverified",
+  "source-unavailable": "codingWorkbench.composer.blocked.modelSourceUnavailable",
+  "source-unreachable": "codingWorkbench.composer.blocked.modelSourceUnreachable",
+  "workspace-checking": "codingWorkbench.composer.blocked.workspace",
+  "workspace-read-failed": "codingWorkbench.alert.workspaceRefreshFailed",
+  "workspace-unbound": "codingWorkbench.setupHint.choose-repository.body",
+  "workspace-unhealthy": "codingWorkbench.composer.blocked.workspaceUnhealthy",
+  "workspace-held": "codingWorkbench.repository.holdOther",
+  "runtime-checking": "codingWorkbench.composer.blocked.runtime",
+  "runtime-read-failed": "codingWorkbench.alert.runtimeRefreshFailed",
+  "runtime-unavailable": "codingWorkbench.alert.runtimeUnqualified",
+  "run-checking": "codingWorkbench.composer.blocked.run",
+  "run-read-failed": "codingWorkbench.alert.runRefreshFailed",
+  "run-active": "codingWorkbench.composer.blocked.runActive",
+  "run-decision": "codingWorkbench.composer.blocked.runDecision",
+  "model-selection": "codingWorkbench.composer.blocked.modelSelection",
+} as const satisfies Record<CodingWorkbenchStartBlocker, CodingWorkbenchMessageKey>;
+
+// The server's own closed reason, where the condition carries one, is more exact than the table's.
+function namedStartBlockerKey(
   state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  const blocked = resourceStartBlocker("modelSource", state.source.status, t);
-  if (blocked !== null) return blocked;
-  const source = state.source.value;
-  const sourceReady =
-    source?.runtimePreference === state.runtimePreference &&
-    source.available &&
-    !gatewayVerificationContradictsReadiness(source.verification);
-  return sourceReady
-    ? null
-    : (sourceUnavailableReasonText(source, t) ?? t("codingWorkbench.composer.blocked.modelSource"));
+  blocker: CodingWorkbenchStartBlocker,
+): CodingWorkbenchMessageKey | undefined {
+  if (blocker === "source-checking" || blocker === "source-unavailable")
+    return state.source.status === "ready"
+      ? sourceUnavailableReasonKey(state.source.value)
+      : undefined;
+  if (blocker === "runtime-unavailable")
+    return runtimeUnavailableMessageKey(state.runtime.value?.runtimeUnavailableReason);
+  const hold = state.workspace.value?.runHold;
+  return blocker === "workspace-held" && hold !== undefined
+    ? workspaceHoldNoticeKey(hold)
+    : undefined;
 }
 
-function workspaceStartBlocker(
+function startBlockerText(
   state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  const blocked = resourceStartBlocker("workspace", state.workspace.status, t);
-  if (blocked !== null) return blocked;
-  const workspace = state.workspace.value;
-  return workspace?.health === "healthy" && workspace.switching !== true
-    ? null
-    : t("codingWorkbench.composer.blocked.workspace");
-}
-
-function runtimeStartBlocker(
-  state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  const blocked = resourceStartBlocker("runtime", state.runtime.status, t);
-  if (blocked !== null) return blocked;
-  const runtime = state.runtime.value;
-  return runtime?.runtimeAvailable === true && runtime.requestedMode === state.requestedMode
-    ? null
-    : t("codingWorkbench.composer.blocked.runtime");
-}
-
-function runStartBlocker(
-  state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  return resourceStartBlocker("run", state.run.status, t);
-}
-
-// `projectReadiness` withholds Start for a managed-gateway run until a model is selected. Without
-// this step the chain ended in the generic sentence while every resource it names read as ready,
-// so a person whose model proof had lapsed (nothing selected, nothing to check) saw "not ready"
-// with no reason anywhere (#4630).
-function modelSelectionStartBlocker(
-  state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  return state.runtimePreference === "managed-gateway" && state.selectedModelId === null
-    ? t("codingWorkbench.composer.blocked.modelSelection")
-    : null;
-}
-
-function readinessStartBlocker(
-  state: CodingWorkbenchRuntimeState,
+  blocker: CodingWorkbenchStartBlocker,
   t: CodingWorkbenchTranslate,
 ): string {
-  return (
-    sourceStartBlocker(state, t) ??
-    workspaceStartBlocker(state, t) ??
-    runtimeStartBlocker(state, t) ??
-    runStartBlocker(state, t) ??
-    modelSelectionStartBlocker(state, t) ??
-    t("codingWorkbench.composer.blocked.notReady")
-  );
+  if (blocker === "workspace-unhealthy")
+    return t(START_BLOCKED_KEYS[blocker], {
+      health: t(`codingWorkbench.info.health.${state.workspace.value?.health ?? "unknown"}`),
+    });
+  return t(namedStartBlockerKey(state, blocker) ?? START_BLOCKED_KEYS[blocker]);
 }
 
 const MODEL_READINESS_KEYS: Readonly<
@@ -922,15 +969,27 @@ const MODEL_READINESS_KEYS: Readonly<
   "request-failed": "codingWorkbench.source.unavailableReason.conversation-request-failed",
 };
 
-// "Not activated yet" is the normal state until a person activates the model (and again after an update or a changed connection); "did not pass its readiness check" is a
-// failure. The server reports both as one reason, so the sentence is chosen from the catalog's fact.
-function modelReadinessText(
+function sourceStandingAlert(
+  source: CodingWorkbenchRuntimeState["source"]["value"],
   readiness: WorkbenchModelReadiness | null,
   t: CodingWorkbenchTranslate,
-): string | null {
-  return readiness === null
-    ? null
-    : t(MODEL_READINESS_KEYS[readiness.kind], { model: readiness.modelId });
+): WorkbenchAlertNotice | null {
+  // The catalog distinguishes setup from a real failed check or request, even when the source
+  // itself reports the same reason for all three.
+  if (readiness !== null) {
+    return {
+      message: t(MODEL_READINESS_KEYS[readiness.kind], { model: readiness.modelId }),
+      tone: readiness.kind === "not-activated" ? "hint" : "error",
+    };
+  }
+  const message = sourceUnavailableReasonText(source, t);
+  if (message === null) return null;
+  if (source?.unavailableReason === "deployment-policy-disabled") return { message, tone: "info" };
+  // An unanswered tool-calling check reports "tool-calling-unverified". A settled
+  // "no-tool-calling" remains a failed check after the first-start setup above it is satisfied.
+  const failed =
+    source?.verification === "failed" || source?.unavailableReason === "no-tool-calling";
+  return { message, tone: failed ? "error" : "hint" };
 }
 
 // The standing conditions: properties of the selected source or of this installation, not a failed
@@ -943,7 +1002,7 @@ function standingConditionAlert(
   setupVisible: boolean,
   modelReadiness: WorkbenchModelReadiness | null,
   setup: SetupCondition | null,
-): string | null {
+): WorkbenchAlertNotice | null {
   // #4848: a model that still needs setting up is the setup hint's to say, never an alert.
   const modelSetup = modelSetupStep(setup) !== null;
   // The source's own unavailability reason and next step. It reaches a SIGHTED operator only here:
@@ -952,13 +1011,11 @@ function standingConditionAlert(
   // the remedy existed for the sr-only live region alone (#3381 review). Ungated by `setupVisible`,
   // unlike the runtime note below: the bootstrap setup card states the runtime posture itself but
   // says nothing about the model source, so there is nothing to duplicate.
-  const sourceReason =
-    sourceVerificationPending(state.source.value) || modelSetup
+  const sourceAlert =
+    sourceVerificationPending(state.source.value) || modelSetup || toolCheckOffered(state)
       ? null
-      : (modelReadinessText(modelReadiness, t) ??
-        sourceUnavailableReasonText(state.source.value, t));
-  if (sourceReason !== null) return sourceReason;
-  return runtimeStandingAlert(state, t, setupVisible, modelSetup);
+      : sourceStandingAlert(state.source.value, modelReadiness, t);
+  return sourceAlert ?? runtimeStandingAlert(state, t, setupVisible, modelSetup);
 }
 
 function runtimeStandingAlert(
@@ -966,7 +1023,7 @@ function runtimeStandingAlert(
   t: CodingWorkbenchTranslate,
   setupVisible: boolean,
   modelSetup: boolean,
-): string | null {
+): WorkbenchAlertNotice | null {
   // Last: the unqualified runtime, and only while the bootstrap setup section is off screen — it
   // states the same condition itself, and duplicating it would announce it twice to assistive
   // technology. This wording is its own: the setup copy invites binding a workspace, which is
@@ -978,11 +1035,24 @@ function runtimeStandingAlert(
   ) {
     return null;
   }
-  const key = runtimeUnavailableMessageKey(state.runtime.value.runtimeUnavailableReason);
+  if (workbenchRuntimeDisabled(state)) return null;
+  const reason = state.runtime.value.runtimeUnavailableReason;
+  const key = runtimeUnavailableMessageKey(reason);
   // #4848: a runtime that names no reason of its own while the model is still being set up is not
   // reported as a failure; the hint names the step that comes first.
   if (key === undefined && modelSetup) return null;
-  return t(key ?? "codingWorkbench.alert.runtimeUnqualified");
+  return {
+    message: t(key ?? "codingWorkbench.alert.runtimeUnqualified"),
+    tone: runtimeUnavailableTone(reason),
+  };
+}
+
+export function workbenchRuntimeDisabled(state: CodingWorkbenchRuntimeState): boolean {
+  return (
+    state.runtime.status === "ready" &&
+    state.runtime.value?.runtimeAvailable === false &&
+    state.runtime.value.runtimeUnavailableReason === "runtime-disabled"
+  );
 }
 
 // Present the server's first failed prerequisite, without guessing an OS or package lane (#4412).
@@ -1017,6 +1087,20 @@ export function runtimeUnavailableMessageKey(
   return RUNTIME_ACTIVATION_MESSAGE_KEYS.get(reason);
 }
 
+const FAILED_RUNTIME_PREREQUISITES: ReadonlySet<string> = new Set([
+  "portable-runtime-unverified",
+  "managed-runtime-unverified",
+  "payload-missing",
+  "payload-tampered",
+  "secure-read-unavailable",
+  "loopback-unavailable",
+]);
+
+export function runtimeUnavailableTone(reason: string | undefined): "hint" | "info" | "error" {
+  if (reason === "runtime-disabled" || reason === "payload-unapproved") return "info";
+  return reason !== undefined && FAILED_RUNTIME_PREREQUISITES.has(reason) ? "error" : "hint";
+}
+
 // #4068: a start the Windows broker cannot confine names what to change: the work location, or the
 // drive Keiko keeps its worktrees on.
 const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey> = new Map([
@@ -1036,6 +1120,14 @@ const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey>
   ["CODING_RUNTIME_MODEL_CHANGED_DURING_CHECK", "codingWorkbench.alert.startEndedModelChanged"],
   // #4491: the run failed before Keiko could record its task, so nothing of it can be opened.
   ["CODING_RUNTIME_TASK_HISTORY_FAILED", "codingWorkbench.alert.startFailedTaskHistory"],
+  // Loading a saved session can fail on resume or fork. Use the same reason as the timeline.
+  ...CODING_SESSION_READ_FAILURE_CODES.map(
+    (code) =>
+      [
+        `CODING_RUNTIME_${code.replaceAll("-", "_").toUpperCase()}`,
+        `codingWorkbench.event.failure.${code}`,
+      ] as const,
+  ),
   ["CODING_RUNTIME_NATIVE_MEMORY_BOUND", "codingWorkbench.event.failure.native-memory-bound"],
   ["CODING_RUNTIME_NATIVE_PROCESS_BOUND", "codingWorkbench.event.failure.native-process-bound"],
   [
@@ -1048,7 +1140,6 @@ const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey>
 // `startRefused` in the catalog key is all that differs between them; the drift codes share one.
 type StartRefusedAlert =
   | "ActiveRun"
-  | "RecoveryRequired"
   | "IssueContext"
   | "AuthorityExpired"
   | "AuthorityReplayed"
@@ -1071,7 +1162,6 @@ type StartRefusedAlert =
 
 const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> = {
   ACTIVE_RUN_CONFLICT: "ActiveRun",
-  RECOVERY_REQUIRED: "RecoveryRequired",
   ISSUE_CONTEXT_UNAVAILABLE: "IssueContext",
   AUTHORITY_EXPIRED: "AuthorityExpired",
   AUTHORITY_REPLAYED: "AuthorityReplayed",
@@ -1187,7 +1277,13 @@ function mutationFailureAlert(
   );
 }
 
-export function visibleAlert(
+export interface WorkbenchAlertNotice {
+  readonly message: string;
+  readonly tone: WorkbenchNoticeTone;
+  readonly failure?: CodingWorkbenchClientError | null;
+}
+
+export function visibleWorkbenchNotice(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
   setupVisible: boolean,
@@ -1195,14 +1291,39 @@ export function visibleAlert(
   modelReadiness: WorkbenchModelReadiness | null = null,
   checkoutBranchChangedTo: string | null = null,
   setup: SetupCondition | null = null,
-): string | null {
+): WorkbenchAlertNotice | null {
   const mutationError = shownMutationError(state);
-  if (mutationError)
-    return mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo);
+  if (mutationError) {
+    return {
+      message: mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo),
+      tone: workbenchRunRefusalTone(mutationError.code) ?? "error",
+      failure: mutationError,
+    };
+  }
   const refreshAlert = refreshFailureAlert(state, t);
   if (refreshAlert !== null) return refreshAlert;
-  if (!setupVisible && authorityError !== null) return authorityError;
+  if (!setupVisible && authorityError !== null) return { message: authorityError, tone: "error" };
   return standingConditionAlert(state, t, setupVisible, modelReadiness, setup);
+}
+
+export function visibleAlert(...args: Parameters<typeof visibleWorkbenchNotice>): string | null {
+  return visibleWorkbenchNotice(...args)?.message ?? null;
+}
+
+// The same words as the setup hint: a model that is there but too small is not a missing model.
+function modelSetupStepText(
+  state: CodingWorkbenchRuntimeState,
+  step: NonNullable<ReturnType<typeof modelSetupStep>>,
+  t: CodingWorkbenchTranslate,
+): string {
+  const tooSmall =
+    step === "choose-model" &&
+    state.source.value?.unavailableReason === "model-context-window-insufficient";
+  return t(
+    tooSmall
+      ? "codingWorkbench.source.unavailableReason.model-context-window-insufficient"
+      : `codingWorkbench.setupHint.${step}.body`,
+  );
 }
 
 export function startBlockedReason(
@@ -1214,12 +1335,13 @@ export function startBlockedReason(
   setup: SetupCondition | null = null,
 ): string | null {
   if (state.canStart) return null;
-  if (state.mutation.status === "pending") return t("codingWorkbench.composer.blocked.busy");
+  const blocker = codingWorkbenchStartBlocker(state);
+  if (blocker === "action-pending") return startBlockerText(state, blocker, t);
   const alert = visibleAlert(state, t, setupVisible, authorityError, modelReadiness, null, setup);
   if (alert !== null) return alert;
   const step = modelSetupStep(setup);
-  if (step !== null) return t(`codingWorkbench.setupHint.${step}.body`);
-  if (state.pairing === "unknown") return t("codingWorkbench.composer.blocked.pairing");
-  if (state.pairing === "unpaired") return t("codingWorkbench.composer.blocked.unpaired");
-  return readinessStartBlocker(state, t);
+  if (step !== null) return modelSetupStepText(state, step, t);
+  return blocker === null
+    ? t("codingWorkbench.composer.blocked.notReady")
+    : startBlockerText(state, blocker, t);
 }

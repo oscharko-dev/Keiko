@@ -8,6 +8,7 @@ import {
   emitServerDiagnostic,
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
+import { approvalRequestSignal, bindApprovalRequest } from "./approvalRequest.js";
 import type { SidecarPermissionEvent } from "./codingSidecarEventParser.js";
 import { projectOpenCodePermissionEvent } from "./opencodeProtocol.js";
 
@@ -46,7 +47,7 @@ interface Pending {
   readonly contentKey: string | undefined;
   /** Settles the prompt and every waiter that joined it. */
   readonly resolve: (outcome: OpenCodeV2ApprovalOutcome) => void;
-  readonly join: (signal: AbortSignal) => Promise<OpenCodeV2ApprovalOutcome>;
+  readonly join: (signal: AbortSignal | undefined) => Promise<OpenCodeV2ApprovalOutcome>;
 }
 
 export interface OpenCodeV2ApprovalRequests {
@@ -59,14 +60,14 @@ export interface OpenCodeV2ApprovalRequests {
     readonly event: SidecarPermissionEvent;
     readonly actionId?: string | undefined;
     readonly onPermission: (event: SidecarPermissionEvent) => void;
-    readonly signal: AbortSignal;
+    readonly signal: AbortSignal | undefined;
   }): Promise<OpenCodeV2ApprovalDecision>;
   request(input: {
     readonly value: unknown;
     readonly runId: string;
     readonly sessionId: string;
     readonly onPermission: (event: SidecarPermissionEvent) => void;
-    readonly signal: AbortSignal;
+    readonly signal: AbortSignal | undefined;
   }): Promise<OpenCodeV2ApprovalDecision>;
   resolve(runId: string, requestId: string, approved: boolean): boolean;
   close(): void;
@@ -137,16 +138,8 @@ function parsedAsk(value: unknown, runId: string, sessionId: string): ParsedAsk 
     : { event: { ...event, callId: actionId.slice(sessionId.length + 1) }, actionId };
 }
 
-// The decision about one parsed ask, naming its call and its permission request.
-function decided(ask: ParsedAsk, outcome: OpenCodeV2ApprovalOutcome): OpenCodeV2ApprovalDecision {
-  return { outcome, actionId: ask.actionId, requestId: ask.event.requestId };
-}
-
 // A native ask may have no tool call to settle (an action evaluated outside a tool part).
-function nativeDecided(
-  ask: ParsedAsk,
-  outcome: OpenCodeV2ApprovalOutcome,
-): OpenCodeV2ApprovalDecision {
+function decided(ask: ParsedAsk, outcome: OpenCodeV2ApprovalOutcome): OpenCodeV2ApprovalDecision {
   return {
     outcome,
     ...(ask.actionId === "" ? {} : { actionId: ask.actionId }),
@@ -160,8 +153,10 @@ function dispatchPermission(
   onPermission: (event: SidecarPermissionEvent) => void,
   settle: (outcome: OpenCodeV2ApprovalOutcome) => void,
   diagnostics: ServerDiagnosticSink | undefined,
+  lifetime: AbortSignal,
 ): void {
   try {
+    bindApprovalRequest(event, lifetime);
     onPermission(event);
   } catch (error) {
     settle("unavailable");
@@ -205,86 +200,106 @@ function askContentKey(runId: string, event: SidecarPermissionEvent): string | u
     .digest("hex");
 }
 
-// A waiter that joined an open prompt: it gets the prompt's decision, or its own cancellation when
-// its caller goes away first, without disturbing the prompt or the other waiters. `left` runs after
-// a waiter went away on its own, so a prompt nobody waits for any more can be withdrawn.
+// Opening and joining a prompt have the same lifetime. A caller can withdraw its own
+// request while the other callers continue to wait for the person.
+type Waiters = Map<(outcome: OpenCodeV2ApprovalOutcome) => void, AbortSignal | undefined>;
+
 function joinedWaiter(
-  waiters: Set<(outcome: OpenCodeV2ApprovalOutcome) => void>,
-  joinerSignal: AbortSignal,
+  waiters: Waiters,
+  signal: AbortSignal | undefined,
   left: () => void,
 ): Promise<OpenCodeV2ApprovalOutcome> {
-  return new Promise<OpenCodeV2ApprovalOutcome>((joined) => {
+  return new Promise<OpenCodeV2ApprovalOutcome>((resolve) => {
     const finish = (outcome: OpenCodeV2ApprovalOutcome): void => {
-      joinerSignal.removeEventListener("abort", onJoinerAbort);
+      signal?.removeEventListener("abort", onAbort);
       waiters.delete(finish);
-      joined(outcome);
+      resolve(outcome);
     };
-    const onJoinerAbort = (): void => {
+    const onAbort = (): void => {
       finish("cancelled");
       left();
     };
-    if (joinerSignal.aborted) {
+    if (signal?.aborted) {
       finish("cancelled");
       return;
     }
-    waiters.add(finish);
-    joinerSignal.addEventListener("abort", onJoinerAbort, { once: true });
+    waiters.set(finish, signal);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
-// Puts the ask to the human and settles it once: the decision, the one human-decision wait, or every
-// caller going away, whichever comes first. The asker that opened the prompt going away cancels only
-// its own wait while a joined asker still waits for the same decision.
+// The verdict can arrive before the asking call starts. Keep the approved request linked
+// to its remaining callers without retaining the event, the registry or their promises.
+function followApprovedCallers(lifetime: AbortController, waiters: Waiters): void {
+  const signals = new Set(waiters.values());
+  if (signals.has(undefined)) return;
+  let live = 0;
+  const left = (): void => {
+    live -= 1;
+    if (live === 0) lifetime.abort();
+  };
+  for (const signal of signals) {
+    if (signal === undefined || signal.aborted) continue;
+    live += 1;
+    signal.addEventListener("abort", left, { once: true });
+  }
+  if (live === 0) lifetime.abort();
+}
+
 function humanDecision(
-  pending: Map<string, Pending>,
+  state: RegistryState,
   runId: string,
   event: SidecarPermissionEvent,
   onPermission: (event: SidecarPermissionEvent) => void,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
   diagnostics: ServerDiagnosticSink | undefined,
 ): Promise<OpenCodeV2ApprovalOutcome> {
-  return new Promise<OpenCodeV2ApprovalOutcome>((resolve) => {
-    const waiters = new Set<(outcome: OpenCodeV2ApprovalOutcome) => void>();
-    let openerWaits = true;
-    const settle = (outcome: OpenCodeV2ApprovalOutcome): void => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      pending.delete(event.requestId);
-      resolve(outcome);
-      for (const waiter of waiters) waiter(outcome);
-      waiters.clear();
-    };
-    const withdrawUnwaited = (): void => {
-      if (!openerWaits && waiters.size === 0) settle("cancelled");
-    };
-    const join = (joinerSignal: AbortSignal): Promise<OpenCodeV2ApprovalOutcome> =>
-      joinedWaiter(waiters, joinerSignal, withdrawUnwaited);
-    const onAbort = (): void => {
-      openerWaits = false;
-      resolve("cancelled");
-      withdrawUnwaited();
-    };
-    const timer = setTimeout(() => {
-      settle("expired");
-    }, GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS);
-    timer.unref();
-    pending.set(event.requestId, {
-      runId,
-      contentKey: askContentKey(runId, event),
-      resolve: settle,
-      join,
-    });
-    signal.addEventListener("abort", onAbort, { once: true });
-    dispatchPermission(runId, event, onPermission, settle, diagnostics);
+  const waiters: Waiters = new Map();
+  const lifetime = new AbortController();
+  const settle = (outcome: OpenCodeV2ApprovalOutcome): void => {
+    if (state.pending.get(event.requestId)?.resolve !== settle) return;
+    clearTimeout(timer);
+    state.pending.delete(event.requestId);
+    if (outcome === "approved") followApprovedCallers(lifetime, waiters);
+    else lifetime.abort();
+    for (const finish of waiters.keys()) finish(outcome);
+  };
+  const withdrawUnwaited = (): void => {
+    if (waiters.size === 0) settle("cancelled");
+  };
+  const join = (caller: AbortSignal | undefined): Promise<OpenCodeV2ApprovalOutcome> =>
+    joinedWaiter(waiters, caller, withdrawUnwaited);
+  const timer = setTimeout((): void => {
+    settle("expired");
+  }, GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS);
+  timer.unref();
+  state.pending.set(event.requestId, {
+    runId,
+    contentKey: askContentKey(runId, event),
+    resolve: settle,
+    join,
   });
+  const first = join(signal);
+  dispatchPermission(
+    runId,
+    event,
+    onPermission,
+    settle,
+    diagnostics,
+    AbortSignal.any([lifetime.signal, state.shutdown.signal]),
+  );
+  return first;
 }
 
 interface RegistryState {
   readonly pending: Map<string, Pending>;
-  closed: boolean;
+  readonly shutdown: AbortController;
 }
 
-type ApprovalRequestInput = Parameters<OpenCodeV2ApprovalRequests["request"]>[0];
+type ApprovalRequestInput = Pick<
+  Parameters<OpenCodeV2ApprovalRequests["request"]>[0],
+  "runId" | "onPermission" | "signal"
+>;
 
 // The prompt already open for the same thing in the same run, if any: its decision is this ask's.
 function openPromptFor(
@@ -327,16 +342,13 @@ function recordAskBookkeeping(
 // within the per-run and global bounds, or is `unavailable`.
 function askHuman(
   state: RegistryState,
-  input: {
-    readonly runId: string;
-    readonly onPermission: (event: SidecarPermissionEvent) => void;
-    readonly signal: AbortSignal;
-  },
+  input: ApprovalRequestInput,
   event: SidecarPermissionEvent,
   diagnostics: ServerDiagnosticSink | undefined,
 ): Promise<OpenCodeV2ApprovalOutcome> | "unavailable" {
   const { runId, onPermission, signal } = input;
-  if (state.pending.has(event.requestId)) return "unavailable";
+  if (state.pending.has(event.requestId) || approvalRequestSignal(event) !== undefined)
+    return "unavailable";
   const open = openPromptFor(state.pending, runId, event);
   if (open !== undefined) {
     recordAskBookkeeping(diagnostics, runId, "approval-ask-coalesced");
@@ -347,7 +359,7 @@ function askHuman(
     return "unavailable";
   }
   if (state.pending.size >= MAX_PENDING_ASKS) return "unavailable";
-  return humanDecision(state.pending, runId, event, onPermission, signal, diagnostics);
+  return humanDecision(state, runId, event, onPermission, signal, diagnostics);
 }
 
 // Puts one parsed ask to the human.
@@ -357,34 +369,39 @@ async function decideAsk(
   ask: ParsedAsk,
   diagnostics: ServerDiagnosticSink | undefined,
 ): Promise<OpenCodeV2ApprovalDecision> {
-  return decided(ask, await askHuman(state, input, ask.event, diagnostics));
+  const withdrawn = (): boolean => input.signal?.aborted === true || state.shutdown.signal.aborted;
+  if (withdrawn()) return decided(ask, "cancelled");
+  const outcome = await askHuman(state, input, ask.event, diagnostics);
+  // One joined caller leaving invalidates only its own release.
+  return decided(ask, outcome === "approved" && withdrawn() ? "cancelled" : outcome);
 }
 
 /** The existing Keiko approval lane owns the decision; V2 plugin tools have no native ask API. */
 export function createOpenCodeV2ApprovalRequests(
   diagnostics?: ServerDiagnosticSink,
 ): OpenCodeV2ApprovalRequests {
-  const state: RegistryState = { pending: new Map<string, Pending>(), closed: false };
+  const state: RegistryState = {
+    pending: new Map<string, Pending>(),
+    shutdown: new AbortController(),
+  };
   return {
     request: async (input): Promise<OpenCodeV2ApprovalDecision> => {
       const ask = parsedAsk(input.value, input.runId, input.sessionId);
       if (ask === undefined) return UNAVAILABLE;
-      if (input.signal.aborted || state.closed) return decided(ask, "cancelled");
       return decideAsk(state, input, ask, diagnostics);
     },
     requestNative: async (input): Promise<OpenCodeV2ApprovalDecision> => {
       const ask: ParsedAsk = { event: input.event, actionId: input.actionId ?? "" };
-      if (input.signal.aborted || state.closed) return nativeDecided(ask, "cancelled");
-      return nativeDecided(ask, await askHuman(state, input, ask.event, diagnostics));
+      return decideAsk(state, input, ask, diagnostics);
     },
     resolve: (runId, requestId, approved): boolean => {
       const item = state.pending.get(requestId);
-      if (item?.runId !== runId) return false;
+      if (item?.runId !== runId || state.shutdown.signal.aborted) return false;
       item.resolve(approved ? "approved" : "denied");
       return true;
     },
     close: (): void => {
-      state.closed = true;
+      state.shutdown.abort();
       for (const item of state.pending.values()) item.resolve("cancelled");
       state.pending.clear();
     },

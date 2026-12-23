@@ -1,3 +1,4 @@
+// quick-check: guard
 // Gateway-only enforcement for the SERVER Quality Intelligence runtime (Epic #270, Issue #279).
 //
 // Issue #279 STOP CONDITION: QI model calls must not bypass the Keiko Model Gateway — no production

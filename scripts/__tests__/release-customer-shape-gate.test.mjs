@@ -1089,7 +1089,7 @@ describe("native npm runtime qualification", () => {
     expect(native.permissions).toEqual({ contents: "read" });
     expect(native.environment).toBeUndefined();
     expect(native.strategy.matrix.include).toEqual([
-      { runner: "macos-15", target: "macos-arm64", platform: "darwin", arch: "arm64" },
+      { runner: "macos-26", target: "macos-arm64", platform: "darwin", arch: "arm64" },
       { runner: "macos-15-intel", target: "macos-x64", platform: "darwin", arch: "x64" },
       { runner: "windows-2025", target: "windows-x64", platform: "win32", arch: "x64" },
     ]);
@@ -1716,7 +1716,7 @@ function qualificationStepGate(installStep, qualifyStep, steps) {
 }
 
 function qualificationJobGate(qualification) {
-  if (qualification?.["runs-on"] !== "macos-15") return false;
+  if (qualification?.["runs-on"] !== "macos-26") return false;
   if (qualification.needs !== "authorize") return false;
   const steps = qualification.steps;
   const index = (name) => steps.findIndex((step) => step.name === name);
@@ -1760,7 +1760,7 @@ function pullRequestGate(source) {
   const steps = qualification.steps;
   const qualify = steps.findIndex((step) => step.name === "Run customer-shape qualification");
   return (
-    qualification["runs-on"] === "macos-15" &&
+    qualification["runs-on"] === "macos-26" &&
     qualify >= 0 &&
     steps[qualify].run === "npm run qualify:coding-workbench:customer-shape" &&
     ripgrepProvisionGate(steps, qualify)

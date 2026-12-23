@@ -10,22 +10,13 @@ import styles from "./BoundRootTarget.module.css";
 
 // Issue #2619 (ADR-0147 D1/D4) — the focused root is presentation state. It may drive read-only
 // navigation, but it must never supply the missing root of a mutating or executing dispatch: a
-// terminal opened without an explicit project path in a two-root workspace would otherwise run shell
-// commands against whichever root happened to be focused, and re-focusing would silently retarget it.
+// Git window opened without an explicit project path in a two-root workspace could otherwise act
+// on whichever root happened to be focused, and re-focusing would silently retarget it.
 //
 // Each window that resolves one root through this component declares its class here. The exhaustive
 // `Record` is the fail-closed part: a new bound-root surface cannot be added without answering the
 // question, because omitting it does not compile.
-export type BoundRootSurfaceType =
-  | "problems"
-  | "debug"
-  | "terminal"
-  | "commands"
-  | "runtime"
-  | "governedGit"
-  | "governedPullRequest"
-  | "governedMerge"
-  | "containerStatus";
+export type BoundRootSurfaceType = "problems" | "debug" | "governedGit" | "governedPullRequest";
 
 // "execution" covers every surface whose dispatch executes a process, mutates repository state, or
 // has an external effect. "read-only" is the deliberate, enumerated exception ADR-0147 D1 permits.
@@ -45,13 +36,6 @@ export const BOUND_ROOT_SURFACES: Readonly<
   problems: { labelKey: "boundRoot.surface.problems", surfaceClass: "read-only" },
   // Starts a debuggee process via POST /api/editor/debug/sessions.
   debug: { labelKey: "boundRoot.surface.debug", surfaceClass: "execution" },
-  // Spawns host processes via POST /api/terminal/executions.
-  terminal: { labelKey: "boundRoot.surface.terminal", surfaceClass: "execution" },
-  // Spawns package scripts via POST /api/commands/runs.
-  commands: { labelKey: "boundRoot.surface.commands", surfaceClass: "execution" },
-  // Propagates its root into the executing windows below through openWindow, so an implicit root
-  // here becomes an implicit root there.
-  runtime: { labelKey: "boundRoot.surface.runtime", surfaceClass: "execution" },
   // Stages, commits, switches branches, and pushes.
   governedGit: { labelKey: "boundRoot.surface.governedGit", surfaceClass: "execution" },
   // Opens and updates a pull request.
@@ -59,10 +43,6 @@ export const BOUND_ROOT_SURFACES: Readonly<
     labelKey: "boundRoot.surface.governedPullRequest",
     surfaceClass: "execution",
   },
-  // Merges a pull request into its base.
-  governedMerge: { labelKey: "boundRoot.surface.governedMerge", surfaceClass: "execution" },
-  // Starts containers via POST /api/containers/runs.
-  containerStatus: { labelKey: "boundRoot.surface.containerStatus", surfaceClass: "execution" },
 };
 
 // The reason is taken from the shared governance vocabulary rather than re-declared, so the browser

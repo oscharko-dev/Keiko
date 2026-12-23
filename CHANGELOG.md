@@ -5,6 +5,143 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.8.0
+
+### Before you update
+
+- Stop Keiko and copy your data folder before you update. The first start of this version upgrades
+  the database, and Keiko 1.7.2 or older cannot open it afterwards. The folder is called `.keiko`
+  and is in the folder you start Keiko from or in your home folder; if you find both, copy both. If
+  you set another data folder, copy that one. To go back, restore the copy and the keys that belong
+  to it. #4931
+- If you installed Keiko 1.7.1 or 1.7.2 globally with npm on Windows, update it by hand, because
+  these versions cannot install a newer one from the app: stop Keiko, run
+  `npm.cmd install --global --ignore-scripts @oscharko-dev/keiko@1.8.0` with the same Windows
+  account, and check `keiko.cmd --version` before you start Keiko. If your organization manages the
+  installation, ask your administrator. #4931
+
+### New
+
+- The Coding Workbench has a new frame: Changes, History and New task are in the header, the
+  conversation gets most of the height, and questions, status and the input stay at the bottom.
+  #4876 #4923
+- When a Coding Workbench run has finished, a summary shows how the checks ended and how long it
+  took. If files changed, you can review them or prepare a commit from there. On macOS the summary
+  also shows how many files and lines changed. #4876 #4923
+- You can search the loaded messages of a Coding Workbench conversation, see all keyboard shortcuts
+  in one list, and stop a run with Escape; Keiko asks first when the run could be changing files.
+  #4876 #4923
+- While you review changes in the Coding Workbench, Keiko marks the files you have already opened,
+  and you can collect several changed lines and add them to your message together. #4876 #4923
+- On Windows, the Coding Workbench offers Plan, which reads the project and changes nothing. #4931
+- On Windows, a Coding Workbench run can use the Knowledge Pods you select for it. #4931
+- In Settings you choose the search model and the reranker for all Knowledge Pods. Before a new
+  search model is used, Keiko shows how many pods and documents have to be processed again. #4928
+
+### Improved
+
+- When the Coding Workbench cannot change a file, it says why, whether the files were put back and
+  what you can do. #4931
+- A Coding Workbench run that has less protection than usual says so in a notice you can close.
+  #4931 #4941
+- When neither a container nor Keiko's own helper can run project checks on Windows, you can allow
+  them on a copy of the project, with your account's file and network access. #4931
+- Drafts, attachments and answers in the Coding Workbench stay with the task they belong to. #4923
+- An approval in the Coding Workbench counts once and only while its request is open. #4931
+- Keiko reads your npm settings the same way for updates, project checks and Coding Workbench runs,
+  including global settings and redirected folders on Windows. #4931
+- The connector menus in Chat and the Coding Workbench say whether a list is loading, could not be
+  loaded or is empty, and Retry keeps your place. #4959
+- When Git takes too long, the Git window, Files and the editor say so and offer Retry. #4952
+- The Updates window reminds you of the backup before you install. #4931
+
+### Fixed
+
+- Coding Workbench: an ended run no longer blocks the next one, in any window, and nobody has to
+  confirm it. A finished run keeps its result, also when another program still holds one of its files
+  or Keiko cannot confirm that all its programs have ended. #4944
+- Coding Workbench: a run that was cut off shows a note in its task until you close it. The note says
+  what ended the run and which action was still open, and offers a problem report. Keiko never
+  sends that action again by itself. #4944
+- Coding Workbench: when a model calls a tool that does not exist or leaves out a required value,
+  Keiko tells the model and the run goes on. #4944
+- Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it
+  cannot put everything back, it says so and can show where a saved original is. #4931
+- Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no
+  longer moves on to your own folder by itself. It may also ask before it goes on with an old task
+  from History. After the update, a window may ask once for each repository or folder. #4931
+- Coding Workbench: when a build or another program creates files while Keiko reads, Keiko reads
+  again and no longer takes the worktree for damaged. #4931
+- Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a
+  run cannot start. #4630
+- Coding Workbench: a run no longer waits for several gigabytes of free memory. It starts when
+  about 1 GB is available, on macOS also whenever the system reports that memory is not short, and
+  otherwise after one minute, unless macOS itself reports critically low memory. Runs started at the
+  same moment may still follow each other.
+  #4936 #4931
+- Windows: runs and edits work on computers where application control blocks Keiko's own helper
+  programs, and project checks can run after you allow them. #4931
+- Coding Workbench: a single damaged answer from the model gateway no longer ends a coding run; Keiko
+  asks again. #4931
+- Coding Workbench on Windows: a run in Local can change files in your own folder; Keiko used to refuse
+  such changes. #4964
+- Windows: `keiko start` no longer gives up while Keiko is still starting on a busy computer. If it
+  takes very long, Keiko goes on starting and the message says what to do. #4944
+- Windows: `keiko stop` ends Keiko also when PowerShell is blocked or slow, and names what it could
+  not end. #4944
+- Windows: Keiko opens in the browser, recognizes that it already runs and keeps your models on
+  computers that restrict PowerShell scripts, also when PowerShell answers late. #4794 #4959 #4923
+- Redaction now also recognises fine-grained GitHub, npm and GitLab access tokens. #4931
+- Windows: project checks with npm run on computers where Node.js was installed for all users.
+  Windows used to refuse such a check before it started. #4931
+- macOS: a Coding Workbench run starts also when Keiko's process supervisor is blocked; the macOS
+  sandbox still applies. #4941
+- macOS: project checks can read the project's Git index and work with an npm installed through
+  Homebrew. #4931
+- macOS: Keiko opens also in managed browsers that refuse local files. #4794 #4959
+- Chat and Coding Workbench: a picture you attach shows its preview above the input. #4931
+- Chat: queued messages keep their order when the computer's clock changes, and before you
+  send a spoken question Keiko says when it would leave out attached files. #4928
+- Chat: a Jira draft that could not be read can be loaded again. #4959
+- Knowledge Pods: a PDF cited in an answer opens in Keiko instead of showing "Preview failed".
+  #4905
+- The German interface calls Coding History "Coding-Verlauf". #4905
+- Knowledge Pods: Keiko also asks before it adds a redirected user folder or a mounted drive. #4952
+- Files: all controls stay large enough to click when the workspace is scaled down. #4952
+- Editor: choosing a line in the debugger's call stack moves the editor also when the file is
+  already open. #4952
+- You can save a problem report while Keiko's server is not reachable. #4959
+- Model requests follow `NO_PROXY` also for IPv6 addresses and ranges. #4959
+- Linux: stopping a run ends every program it started. #4923
+
+### Known limits
+
+- On a Windows computer where application control blocks Keiko's process supervisor, a Coding
+  Workbench run works without the Windows sandbox: your account's file permissions and your network
+  policy apply. Keiko still checks every tool request against the mode you chose. #4931
+- On Windows, Keiko can stop responding while it prepares a very large project for a check: in our
+  measurement about one minute with 50,000 files and more than three minutes with 200,000. #4931
+- On Windows, a project check that needs Java or Maven can fail when their folder cannot be opened
+  for the sandbox, for example because an administrator installed them in a protected place. #4931
+- On Windows, where your organization does not let script files run, a project check that starts
+  npm again or another tool of the project cannot run. Keiko then usually shows "Cannot run here";
+  otherwise the check counts as failed. #4931
+- On Windows and Linux, the Coding Workbench cannot undo a turn yet, and the summary after a run
+  does not show how many files and lines changed. Changes lists the changed files. #4931
+- Project checks exist for JavaScript and Maven projects. Keiko installs missing packages only with
+  npm; Yarn, pnpm and Maven projects need theirs on the computer already. Python and Gradle projects
+  have no check yet. #4931
+- In a long Coding Workbench task, the search in a Knowledge Pod can close. Start a new task to use
+  it again. #4931
+- Keiko can fail to read a very large answer from Jira. Narrow the question, for example to one
+  project. #4931
+- A Jira report in Chat can end as incomplete, and name a missing permission, at the first issue
+  whose type has no Story Points field, such as a bug. #4931
+- When a great many Knowledge Pod chats are asked and deleted within a day, Keiko can refuse further
+  ones. Restart Keiko to go on. #4931
+- Keiko 1.7.2 or older cannot open the data of this version. It leaves the data untouched, but going
+  back needs the copy you made before the update. #4931
+
 ## 1.7.2
 
 ### Fixed

@@ -47,14 +47,23 @@ function npmRuns(text) {
   );
 }
 
+/** A job that only a manual dispatch starts proves nothing about a pull request. */
+function dispatchOnly(job) {
+  return String(job.if ?? "").startsWith("github.event_name == 'workflow_dispatch' &&");
+}
+
+function jobRuns(jobs) {
+  return jobs.flatMap((job) => (job.steps ?? []).map((step) => withoutComments(step.run ?? "")));
+}
+
 function workflowRuns(file) {
   const workflow = parse(readFileSync(join(workflowsDir, file), "utf8"));
-  const runs = Object.values(workflow.jobs ?? {}).flatMap((job) =>
-    (job.steps ?? []).map((step) => withoutComments(step.run ?? "")),
-  );
+  const jobs = Object.values(workflow.jobs ?? {});
+  const runs = jobRuns(jobs);
+  const pullRequestRuns = jobRuns(jobs.filter((job) => !dispatchOnly(job)));
   const on = workflow.on ?? workflow[true] ?? {};
   const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
-  return { runs, pullRequest: triggers.includes("pull_request") };
+  return { runs, pullRequestRuns, pullRequest: triggers.includes("pull_request") };
 }
 
 /** A gate runner (`node scripts/check-activity-log.mjs`) runs npm scripts by `script: "<name>"`. */
@@ -71,7 +80,7 @@ function pullRequestCoveredScripts() {
     .filter((file) => /\.ya?ml$/u.test(file))
     .map(workflowRuns)
     .filter((workflow) => workflow.pullRequest)
-    .flatMap((workflow) => workflow.runs);
+    .flatMap((workflow) => workflow.pullRequestRuns);
   const lines = texts.flatMap((text) => text.split("\n").map((line) => line.trim()));
   const covered = new Set(texts.flatMap(npmRuns));
   // A script also runs when a step invokes its command directly, with or without extra arguments.

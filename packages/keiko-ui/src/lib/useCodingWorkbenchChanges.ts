@@ -59,6 +59,8 @@ export interface CodingWorkbenchChangesState {
   /** The exact number of changed files Git listed; above `files.length` when the list is bounded. */
   readonly totalFiles: number;
   readonly diffStatus: CodingWorkbenchDiffStatus;
+  /** The shown diff is read again and may still be the content from before that read. */
+  readonly diffRefreshing?: boolean;
   readonly diff: DiffParseResult | null;
   readonly diffTruncated: boolean;
 }
@@ -136,6 +138,7 @@ function readyState(
     diffStatus: diffStatusForMerge(current, selectedPath, sameSelection),
     diff: sameSelection ? current.diff : null,
     diffTruncated: sameSelection ? current.diffTruncated : false,
+    diffRefreshing: sameSelection && current.diffRefreshing === true,
   };
 }
 
@@ -245,13 +248,15 @@ function useChangesSnapshot(input: {
 
 function diffState(
   response: GitRepositoryDiffResponse,
-): Pick<CodingWorkbenchChangesState, "diff" | "diffStatus" | "diffTruncated"> {
-  if (!response.available) return { diff: null, diffStatus: "error", diffTruncated: false };
+): Pick<CodingWorkbenchChangesState, "diff" | "diffStatus" | "diffTruncated" | "diffRefreshing"> {
+  if (!response.available)
+    return { diff: null, diffStatus: "error", diffTruncated: false, diffRefreshing: false };
   const parsed = parseUnifiedDiff(response.diff);
   return {
     diff: parsed,
     diffStatus: parsed.files.length === 0 ? "empty" : "ready",
     diffTruncated: response.truncated || parsed.truncated,
+    diffRefreshing: false,
   };
 }
 
@@ -275,20 +280,26 @@ function useSelectedDiff(input: {
     // refresh fetches the new one. Only surface the loading placeholder when there is nothing
     // to fall back to (initial load or a fresh file selection); otherwise the diff pane would
     // unmount on every change signal, taking any focused control with it.
-    setState((current) =>
-      current.diff === null && current.diffStatus !== "loading"
-        ? { ...current, diffStatus: "loading" }
-        : current,
-    );
+    setState((current) => ({
+      ...current,
+      diffRefreshing: true,
+      ...(current.diff === null ? { diffStatus: "loading" as const } : {}),
+    }));
     void client.getDiff(root, path).then(
       (response) => {
         if (cancelled) return;
-        if (!response.available) setState(unavailable("unavailable"));
+        if (!response.available && response.reason !== "timeout")
+          setState(unavailable("unavailable"));
         else setState((current) => ({ ...current, ...diffState(response) }));
       },
       () => {
         if (!cancelled) {
-          setState((current) => ({ ...current, diffStatus: "error", diff: null }));
+          setState((current) => ({
+            ...current,
+            diffStatus: "error",
+            diff: null,
+            diffRefreshing: false,
+          }));
         }
       },
     );

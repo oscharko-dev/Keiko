@@ -1,4 +1,4 @@
-// Knowledge Pods in a native Coding run. The human picks local Knowledge Pods (capsules or capsule
+// Knowledge Pods in a Coding run. The human picks local Knowledge Pods (capsules or capsule
 // sets) for the run; the run reads exactly those through Keiko's read-only Knowledge documents tool,
 // served by Keiko's managed MCP relay like the Jira and GitHub Pods. OpenCode sees an ordinary MCP
 // server: nothing here depends on its internals.
@@ -29,6 +29,7 @@ import {
   CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
   CODING_RUN_TOOL_LOG_SHAPE,
   CodingRunToolRelay,
+  type CodingRunToolConnections,
   type CodingRunToolInvocationContext,
   closeAllRuns,
   closeBoundRun,
@@ -71,7 +72,7 @@ export interface CodingKnowledgePods {
     base: CodingJiraConnections | undefined,
     binding: CodingKnowledgePodBinding,
     authority: CodingKnowledgeRunAuthority,
-  ) => CodingJiraConnections;
+  ) => CodingRunToolConnections;
   readonly closeRun: (runId: string) => Promise<void>;
   readonly close: () => Promise<void>;
 }
@@ -262,7 +263,7 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
     base: CodingJiraConnections | undefined,
     binding: CodingKnowledgePodBinding,
     authority: CodingKnowledgeRunAuthority,
-  ): CodingJiraConnections {
+  ): CodingRunToolConnections {
     return this.#relay.connections(base, binding, authority);
   }
 

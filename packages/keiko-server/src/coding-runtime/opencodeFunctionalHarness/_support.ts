@@ -98,8 +98,10 @@ export function functionalArtifactAvailable(): boolean {
 }
 
 /** Copies the operator-staged real OpenCode artifact into the test root (env-gated, macOS/Windows). */
-export function stagedFunctionalPortable(testRoot: string): FunctionalPortableOpenCodeRuntime {
-  const stagedRoot = required("KEIKO_OPENCODE_REAL_RESOURCE_ROOT", RESOURCE_ROOT);
+export function stagedFunctionalPortable(
+  testRoot: string,
+  stagedRoot = required("KEIKO_OPENCODE_REAL_RESOURCE_ROOT", RESOURCE_ROOT),
+): FunctionalPortableOpenCodeRuntime {
   const stagedBinary = required("KEIKO_OPENCODE_REAL_BINARY", BINARY);
   const target = platformTarget();
   const executablePath = "payload/bin/opencode";

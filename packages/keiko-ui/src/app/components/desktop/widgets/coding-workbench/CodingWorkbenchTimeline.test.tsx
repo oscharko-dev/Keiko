@@ -289,6 +289,7 @@ function feedWithVerificationOutcomes(): AvailableCodingSafeActivityFeed {
       | "no-runnable-steps"
       | "not-run"
       | "isolation-unavailable"
+      | "scripts-refused"
       | "dependencies-unavailable",
   ): AvailableCodingSafeActivityFeed["turns"][number]["tools"][number] => ({
     callId,
@@ -302,6 +303,7 @@ function feedWithVerificationOutcomes(): AvailableCodingSafeActivityFeed {
     call("verify-empty", "failed", "no-runnable-steps"),
     call("verify-skipped", "failed", "not-run"),
     call("verify-no-isolation", "failed", "isolation-unavailable"),
+    call("verify-no-scripts", "failed", "scripts-refused"),
     call("verify-no-dependencies", "failed", "dependencies-unavailable"),
     call("verify-red", "failed", "failed-check"),
     call("verify-green", "succeeded", "passed"),
@@ -470,15 +472,23 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noIsolation.querySelector('[data-state="isolation-unavailable"]')).toHaveTextContent(
       "Cannot run here",
     );
-    // #4878: the cause names the protection macOS and Windows bring, not a container alone.
-    expect(noIsolation).toHaveTextContent(
-      "only in a protected area, and none is available on this computer",
+    // #4878: a protected check can be refused at launch even with intact helper files.
+    expect(noIsolation).toHaveTextContent("Keiko could not start a protected environment");
+    expect(noIsolation).not.toHaveTextContent(/macOS|Windows|application control/iu);
+    expect(noIsolation).toHaveTextContent("run the check yourself");
+    expect(noIsolation).toHaveTextContent("Any edits are preserved");
+    expect(noIsolation).toHaveTextContent("If permitted, start Docker or Podman and try again");
+    expect(noIsolation).not.toHaveTextContent(/reinstall|the change is kept/iu);
+
+    // ADR-0043 D21: a rule of the organization kept Windows from running the check's script file.
+    const noScripts = card("scripts-refused");
+    expect(noScripts.open).toBe(true);
+    expect(noScripts.querySelector('[data-state="scripts-refused"]')).toHaveTextContent(
+      "Cannot run here",
     );
-    expect(noIsolation).toHaveTextContent("the protection built into macOS and Windows");
-    expect(noIsolation).toHaveTextContent("The change is kept");
-    expect(noIsolation).toHaveTextContent(
-      "Check it yourself, or start Docker and run the check again",
-    );
+    expect(noScripts).toHaveTextContent("Windows did not run a script file it needs");
+    expect(noScripts).toHaveTextContent("It is not a failing check, and your changes are saved.");
+    expect(noScripts).toHaveTextContent("Run the check where script files are allowed");
 
     // #4522: a refused or failed dependency installation ran no check; never "Failed".
     const noDependencies = card("dependencies-unavailable");
@@ -489,9 +499,12 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noDependencies).toHaveTextContent(
       "Keiko could not install the project's dependencies, so no check ran",
     );
-    expect(noDependencies).toHaveTextContent("Install the dependencies in the project folder");
+    expect(noDependencies).toHaveTextContent(
+      "Review the project's dependency settings and resolve the installation issue before verifying again.",
+    );
+    expect(noDependencies).not.toHaveTextContent("Install the dependencies in the project folder");
 
-    for (const unrun of [trust, empty, skipped, noIsolation, noDependencies]) {
+    for (const unrun of [trust, empty, skipped, noIsolation, noScripts, noDependencies]) {
       expect(unrun).not.toHaveTextContent("Failed");
       expect(unrun).not.toHaveTextContent("reported an error");
       expect(unrun.querySelector('[data-state="failed"]')).toBeNull();
@@ -514,6 +527,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(failed[0]?.open).toBe(true);
     expect(failed[0]).toHaveTextContent("Failed");
     expect(failed[0]).toHaveTextContent("A verification check ran and failed.");
+    expect(failed[0]).not.toHaveTextContent("The model received the failing locations");
     expect(failed[0]).not.toHaveTextContent("reported an error");
   });
 
@@ -1133,21 +1147,40 @@ describe("CodingWorkbenchTimeline", () => {
       expect(text("not-run")).toContain("Nicht ausgeführt");
       expect(text("not-run")).toContain("übersprungen, abgelehnt oder abgebrochen");
       expect(text("failed")).toContain("Fehlgeschlagen");
+      expect(text("failed")).toContain(
+        "Eine Verifizierungsprüfung wurde ausgeführt und ist fehlgeschlagen.",
+      );
+      expect(text("failed")).not.toContain("Das Modell hat die fehlerhaften Stellen erhalten");
       expect(text("succeeded")).toContain("bestanden");
       expect(text("isolation-unavailable")).toContain("Hier nicht möglich");
-      expect(text("isolation-unavailable")).toContain(
-        "Schutz, der in macOS und Windows eingebaut ist",
+      const isolated = text("isolation-unavailable");
+      expect(isolated).toContain(
+        "Keiko konnte für diese Prüfung keine geschützte Umgebung starten",
       );
-      expect(text("isolation-unavailable")).toContain("Deine Änderung bleibt erhalten");
+      expect(isolated).not.toMatch(/Windows|macOS/u);
+      expect(isolated).toContain("führe die Prüfung selbst aus");
+      expect(isolated).toContain("Vorhandene Änderungen bleiben erhalten");
+      expect(isolated).toContain("Wenn erlaubt, starte Docker oder Podman");
+      expect(isolated).not.toMatch(/neu installieren|Deine Änderung bleibt erhalten/iu);
+      expect(text("scripts-refused")).toContain("Hier nicht möglich");
+      expect(text("scripts-refused")).toContain("Diese Prüfung ließ sich nicht abschließen");
+      expect(text("scripts-refused")).toContain("Das ist keine fehlgeschlagene Prüfung");
       expect(text("dependencies-unavailable")).toContain("Abhängigkeiten fehlen");
       expect(text("dependencies-unavailable")).toContain(
         "Keiko konnte die Abhängigkeiten des Projekts nicht installieren",
+      );
+      expect(text("dependencies-unavailable")).toContain(
+        "Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
+      );
+      expect(text("dependencies-unavailable")).not.toContain(
+        "Installiere die Abhängigkeiten selbst",
       );
       for (const state of [
         "waiting-for-trust",
         "no-runnable-steps",
         "not-run",
         "isolation-unavailable",
+        "scripts-refused",
         "dependencies-unavailable",
       ]) {
         expect(text(state)).not.toContain("Fehlgeschlagen");
@@ -1212,7 +1245,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(container).not.toHaveTextContent("15 ms");
     // The refusal reads as a sentence, never the raw code.
     expect(
-      screen.getByText("The file changed since the agent read it, so the edit was not applied."),
+      screen.getByText("The file changed since the last read. Ask the agent to read it again."),
     ).toBeInTheDocument();
     expect(container).not.toHaveTextContent("CONTENT_HASH_MISMATCH");
     expect(screen.getByText("Affected file: packages/ui/deep/Conflict.tsx")).toBeInTheDocument();
@@ -1419,6 +1452,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(rows[0]).toHaveTextContent("2 calls");
     expect(rows[2]).toHaveTextContent("Coding run failed");
     expect(rows[2]).toHaveAttribute("data-event-tone", "attention");
+    expect(rows[2]).toHaveAttribute("data-severity", "error");
     expect(rows[2]).not.toHaveTextContent("Seq.");
     expect(rows[2]).not.toHaveTextContent("runtime-failed");
   });
@@ -2816,14 +2850,15 @@ describe("CodingWorkbenchTimeline native tool labels", () => {
         expect(shown[index]).not.toBe(fallback);
       }
     });
-    expect(shown).toContain("Dateien ändern");
+    expect(shown).toContain("Datei bearbeiten");
+    expect(shown).toContain("Prüfung ausführen");
     expect(shown).toContain("Git-Commit");
   });
 
   it("keeps the existing Keiko tool labels", async () => {
     const container = await renderIn("en", ["keiko_git_status", "keiko_workspace_read"]);
 
-    expect(titles(container)).toEqual(["Git status", "Workspace read"]);
+    expect(titles(container)).toEqual(["Git status", "Read file"]);
   });
 
   // #3907: the governed task-branch tool reads as what it does, in both languages.
@@ -3739,7 +3774,7 @@ describe("Timeline — verification gap on a failed run", () => {
   const GAP_SENTENCES = {
     "no-check-run": /no check ran after the last change/iu,
     "check-failed": /A check failed after the last change/iu,
-    "check-not-started": /The check could not start/iu,
+    "check-not-started": /The check could not be carried out/iu,
     "budget-exhausted": /used up its budget of tool calls or changed bytes/iu,
   } as const;
 
@@ -3777,11 +3812,13 @@ describe("Timeline — verification gap on a failed run", () => {
   }
 
   it.each(Object.entries(GAP_SENTENCES))(
-    "names the gap %s under the ordinary failed-run title, with no check button",
+    "names the gap %s under its settlement title",
     (gap, sentence) => {
       const { container } = renderGap(gap as keyof typeof GAP_SENTENCES);
       expect(container).toHaveTextContent(sentence);
-      expect(container).toHaveTextContent(/Coding run failed/u);
+      expect(container).toHaveTextContent(
+        gap === "check-not-started" ? /Done, not fully verified/u : /Coding run failed/u,
+      );
       expect(container).not.toHaveTextContent(/Changes not checked/u);
       expect(container).not.toHaveTextContent(/internal error/iu);
       expect(screen.queryByRole("button", { name: "Run the check now" })).toBeNull();

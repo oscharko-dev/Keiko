@@ -132,7 +132,7 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   ],
   agents: ["runId", "workflow"],
   editor: ["openFiles", "layoutJson", "rootSessionsJson", "rootBinding"],
-  files: ["activeFilePath", "activeDirectoryPath", "resolvedRoot", "rootBinding"],
+  files: ["activeFilePath", "activeDirectoryPath", "resolvedRoot", "selectionRoot", "rootBinding"],
   // The Coding Workbench can explicitly open the user-selected repository rather than an active
   // task worktree. Retain only this closed marker, never an arbitrary binding instruction.
   governedGit: ["rootBinding"],
@@ -140,7 +140,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   // the window to whichever of the shell's project and the active task binding loaded first. A
   // Coding History pick (`historySelection`) is consumed once and stays out.
   // `leftRunId` is the run the person left with New task, so a reload does not follow it back.
-  // `repositoryPinned` marks a repository a run pinned into the window (U-3); without it a reload
+  // `repositoryPinned` marks a repository a run or a followed worktree pinned into the window (U-3);
+  // without it a reload
   // would report the pin as the person's own pick.
   coding: [
     "repositoryPath",
@@ -148,7 +149,15 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "targetBranch",
     "targetBranchRoot",
     "executionLocation",
+    "executionLocationRoot",
+    // Where the window worked, by repository, and whether that record is complete since the window
+    // was created: after a reload it never moves to the person's own checkout by itself (#4931).
+    "workPlacesRecorded",
+    "followedWorktreeRoots",
+    "localWorkRoots",
+    "openWorkRoots",
     "leftRunId",
+    "heldDraftTaskId",
     "taskSeedReference",
     // Parallel Coding Workbenches (owner decision 2026-12-12): the server slot the window owns, so a
     // reload reconnects each window to its own runs and active workspace.
@@ -215,6 +224,16 @@ function sanitizeCodingRoot(value: unknown): AppWindow["cfg"][string] {
   const text = boundedSecretFreeText(value, MAX_CODING_ROOT_LENGTH);
   if (typeof text !== "string" || CONTROL_CHARACTER.test(text)) return undefined;
   return isLocalAbsolutePath(text) ? text : undefined;
+}
+
+function sanitizeCodingRoots(value: unknown): AppWindow["cfg"][string] {
+  if (!Array.isArray(value)) return undefined;
+  const roots = value
+    .slice(0, 16)
+    .map(sanitizeCodingRoot)
+    .filter((root): root is string => typeof root === "string");
+  // An empty list says that there is none; a list that lost an entry says nothing for certain.
+  return roots.length < value.length ? undefined : roots;
 }
 
 // A restored branch keeps a git ref-name shape: no control character, space, `..`, leading `-`,
@@ -284,7 +303,13 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:targetBranch": sanitizeCodingBranch,
   "coding:targetBranchRoot": sanitizeCodingRoot,
   "coding:executionLocation": sanitizeCodingExecutionLocation,
+  "coding:executionLocationRoot": sanitizeCodingRoot,
+  "coding:workPlacesRecorded": sanitizeSetMarker,
+  "coding:followedWorktreeRoots": sanitizeCodingRoots,
+  "coding:localWorkRoots": sanitizeCodingRoots,
+  "coding:openWorkRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
+  "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,
   "coding:taskSeedReference": sanitizeChatHandoffReference,
   "files:rootBinding": sanitizeCodingRepositoryBinding,

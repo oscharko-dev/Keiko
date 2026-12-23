@@ -30,6 +30,7 @@ import {
 } from "./codingSessionContinuity.js";
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
+import { OPENCODE_HISTORY_RESPONSE_MAX_BYTES } from "./opencodeProtocol.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import { releaseSchedulerLease } from "./opencodeScheduleLease.js";
 import {
@@ -52,6 +53,7 @@ import {
   type RetainedSessionStore,
   type RetainResult,
 } from "./opencodeSessionRetention.js";
+import { createOpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
 
 const RUN = "run-continuation-1";
 const WORKSPACE = "/work/space";
@@ -911,6 +913,83 @@ function continuation(intent: RunContinuation["intent"]): RunContinuation {
     ageMs: 0,
   };
 }
+
+describe.each(["resume", "fork"] as const)("%s complete history read", (kind) => {
+  function bind(
+    fetch: typeof globalThis.fetch,
+    signal?: AbortSignal,
+  ): ReturnType<typeof bindContinuedSession> {
+    const client = createOpenCodeV2HttpClient({
+      endpoint: "http://127.0.0.1:1984/",
+      password: "test-only",
+      fetch,
+    });
+    const intent: ContinuityIntent =
+      kind === "resume"
+        ? RESUME
+        : { kind, sourceTaskId: TASK, boundary: { kind: "turn", ordinal: 0, userTurnCount: 1 } };
+    return bindContinuedSession(
+      { ...fakeClient().client, messages: (id, abort) => client.messages(id, abort) },
+      continuation(intent),
+      WORKSPACE,
+      signal,
+    );
+  }
+
+  it.each([
+    { label: "transport", failure: new TypeError("fetch failed") },
+    { label: "non-Error", failure: { message: "opencode-v2-history-oversized" } },
+    { label: "unrelated size", failure: new Error("opencode-v2-text-oversized") },
+  ])("propagates the original $label rejection without retry", async ({ failure }) => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(failure);
+    await expect(bind(fetch)).rejects.toBe(failure);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves cancellation during the message request", async () => {
+    const stop = new AbortController();
+    const reason = new DOMException("cancelled", "AbortError");
+    const read = bind((_input, init) => {
+      stop.abort(reason);
+      init?.signal?.throwIfAborted();
+      return Promise.resolve(Response.json({ data: [] }));
+    }, stop.signal);
+    await expect(read).rejects.toBe(reason);
+  });
+
+  it("propagates the V2 client's malformed message envelope error", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ data: {} }));
+    await expect(bind(fetch)).rejects.toThrow("opencode-v2-envelope-invalid");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a response over the V2 byte limit and keeps the cause", async () => {
+    const response = Response.json(
+      { data: [] },
+      { headers: { "content-length": String(OPENCODE_HISTORY_RESPONSE_MAX_BYTES + 1) } },
+    );
+    await expect(bind(() => Promise.resolve(response))).resolves.toMatchObject({
+      ok: false,
+      reason: "history-oversized",
+      error: new Error("opencode-v2-response-oversized"),
+    });
+  });
+
+  it("refuses history over the complete V2 read bound and keeps the cause", async () => {
+    const read = bind((input) => {
+      const { searchParams } = new URL(new Request(input).url);
+      const start = Number(searchParams.get("cursor"));
+      const length = Number(searchParams.get("limit"));
+      const data = Array.from({ length }, (_, i) => message(`msg_${String(start + i)}`, "user"));
+      return Promise.resolve(Response.json({ data, cursor: { next: String(start + length) } }));
+    });
+    await expect(read).resolves.toMatchObject({
+      ok: false,
+      reason: "history-oversized",
+      error: new Error("opencode-v2-history-oversized"),
+    });
+  });
+});
 
 describe("binding a run to the retained session it resumes", () => {
   it("resumes the one retained session in the run's workspace and reads what it already holds", async () => {

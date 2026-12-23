@@ -10,6 +10,7 @@ import { PodGroupHeading } from "@/app/local-knowledge/pod-row";
 import { GitHubPodCard } from "./GitHubPodCard";
 import { GitHubPodEditor } from "./GitHubPodEditor";
 import { ConnectDialog } from "./ConnectDialog";
+import { UnreadList, useUnreadList, type UnreadListState } from "./UnreadList";
 import { GitHubMark } from "@/app/local-knowledge/pod-icon";
 import styles from "./connectors.module.css";
 
@@ -18,8 +19,8 @@ type GitHubPodEditing = GitHubPodView | "new" | undefined;
 
 /**
  * The GitHub Pods section. In the Knowledge Pods overview (`createRequest` set) it is the GitHub
- * group: it shows only while it has a pod, the overview's one Create pod menu opens its editor, and
- * it has no create button of its own.
+ * group: it shows while it has a pod or once its lists could not be read, the overview's one Create
+ * pod menu opens its editor, and it has no create button of its own.
  */
 
 export function GitHubPodsPanel({
@@ -30,16 +31,20 @@ export function GitHubPodsPanel({
   /** Told how many GitHub pods the overview group shows, so the overview knows it is not empty. */
   readonly onPodCount?: (count: number) => void;
 } = {}): ReactNode {
-  const { catalog, connections, editing, setEditing } = useGitHubPodsPanel(
-    createRequest,
-    onPodCount,
-  );
+  const state = useGitHubPodsPanel(createRequest, onPodCount);
+  const { catalog, connections, lists, editing, setEditing } = state;
   const id = useId();
   const create = useRef<HTMLButtonElement | null>(null);
   const hub = createRequest !== undefined;
-  if (hub && hiddenInOverview(catalog, connections, editing)) return null;
+  const panel = useRef<HTMLElement>(null);
+  if (hub && hiddenInOverview(state)) return null;
   return (
-    <section className={`${styles.scope} ${styles.cmpEmbedded} acx-panel`} aria-labelledby={id}>
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className={`${styles.scope} ${styles.cmpEmbedded} acx-panel`}
+      aria-labelledby={id}
+    >
       <PanelHeading
         hub={hub}
         id={id}
@@ -55,9 +60,10 @@ export function GitHubPodsPanel({
       />
       <GitHubPodsFeedback
         catalog={catalog}
-        adding={editing === "new" || hub}
-        connectionsFailed={connections.failed}
-        onRetry={() => retryBoth(catalog, connections)}
+        silentWhenEmpty={editing === "new" || (hub && !lists.spoke)}
+        lists={lists}
+        focusPanel={() => panel.current?.focus()}
+        onRetry={state.retry}
       />
       <GitHubPodList
         catalog={catalog}
@@ -111,15 +117,10 @@ function GitHubPodEditing({
   );
 }
 
-function retryBoth(
-  catalog: ReturnType<typeof useGitHubPodsCatalog>,
-  connections: ReturnType<typeof useGitHubConnections>,
-): void {
-  catalog.reload();
-  connections.reload();
-}
-
 interface GitHubPodsPanelState {
+  /** The Pods and the connections as one read: a failure of either is answered by the one Retry. */
+  readonly lists: UnreadListState;
+  readonly retry: () => void;
   readonly catalog: ReturnType<typeof useGitHubPodsCatalog>;
   readonly connections: ReturnType<typeof useGitHubConnections>;
   readonly editing: GitHubPodEditing;
@@ -137,19 +138,32 @@ function useGitHubPodsPanel(
   }, [catalog.pods.length, onPodCount]);
   const connections = useGitHubConnections();
   const [editing, setEditing] = useState<GitHubPodEditing>();
+  const lists = useUnreadList({
+    loading: catalog.loading || connections.reading,
+    failed: catalog.failed || connections.failed,
+  });
   useEffect(() => {
     if (createRequest !== undefined && createRequest > 0) setEditing("new");
   }, [createRequest]);
-  return { catalog, connections, editing, setEditing };
+  return {
+    catalog,
+    connections,
+    lists,
+    retry: (): void => {
+      catalog.reload();
+      connections.reload();
+    },
+    editing,
+    setEditing,
+  };
 }
 
-/** In the overview an empty or loading GitHub group is not there; a failure still speaks. */
-function hiddenInOverview(
-  catalog: ReturnType<typeof useGitHubPodsCatalog>,
-  connections: ReturnType<typeof useGitHubConnections>,
-  editing: GitHubPodEditing,
-): boolean {
-  if (editing !== undefined || catalog.failed || connections.failed) return false;
+/**
+ * In the overview an empty or loading GitHub group is not there. Once a failure was shown the group
+ * stays, also when the next read finds no Pod: the focus that Retry held stays in the group.
+ */
+function hiddenInOverview({ catalog, lists, editing }: GitHubPodsPanelState): boolean {
+  if (editing !== undefined || lists.failed || lists.spoke) return false;
   return catalog.pods.length === 0;
 }
 
@@ -293,27 +307,33 @@ function GitHubPodList({
 
 function GitHubPodsFeedback({
   catalog,
-  adding,
-  connectionsFailed,
+  silentWhenEmpty,
+  lists,
+  focusPanel,
   onRetry,
 }: {
-  readonly connectionsFailed: boolean;
+  readonly lists: UnreadListState;
+  readonly focusPanel: () => void;
   readonly catalog: ReturnType<typeof useGitHubPodsCatalog>;
-  readonly adding: boolean;
+  readonly silentWhenEmpty: boolean;
   readonly onRetry: () => void;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  if (catalog.loading) return <output>{t("githubPods.loading")}</output>;
-  if (catalog.failed || connectionsFailed)
+  if (lists.failed || lists.reading)
     return (
-      <div role="alert" className="acx-actions">
-        <p>{t(catalog.failed ? "githubPods.loadFailed" : "githubPods.connectionsFailed")}</p>
-        <Button type="button" variant="ghost" onClick={onRetry}>
-          {t("githubPods.retry")}
-        </Button>
-      </div>
+      <UnreadList
+        failure={t(catalog.failed ? "githubPods.loadFailed" : "githubPods.connectionsFailed")}
+        reading={lists.reading}
+        focusPanel={focusPanel}
+        onRetry={onRetry}
+      />
     );
-  if (catalog.pods.length === 0 && !adding)
+  if (catalog.pods.length > 0) return null;
+  // Not known yet: the first read, or a failed one that waits for the connections to be read too.
+  // Once a failure was answered with "no Pod", that line stays while the list is read again.
+  if (catalog.failed || (catalog.loading && !lists.spoke))
+    return <output>{t("githubPods.loading")}</output>;
+  if (!silentWhenEmpty)
     return <p className={`acx-empty ${styles.cmpPodEmpty}`}>{t("githubPods.empty")}</p>;
   return null;
 }

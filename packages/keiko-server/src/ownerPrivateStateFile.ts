@@ -43,6 +43,24 @@ export class OwnerPrivateFileRefused extends Error {
   }
 }
 
+/**
+ * `not-run`: the check gave no usable answer at all (it did not start, was too slow or broke off).
+ * `inconclusive`: it answered, but could not inspect this file.
+ */
+export const OWNER_CHECK_GAPS = ["not-run", "inconclusive"] as const;
+export type OwnerCheckGap = (typeof OWNER_CHECK_GAPS)[number];
+
+/**
+ * Refused because the check has no answer for the file, not because it found the file open to others.
+ * Every reader refuses it like any other file; only `readActivationRecordFile` reads on.
+ */
+export class OwnerPrivateFileUnproven extends OwnerPrivateFileRefused {
+  public constructor(public readonly gap: OwnerCheckGap) {
+    super("not-owner-private");
+    this.name = "OwnerPrivateFileUnproven";
+  }
+}
+
 /** Reads files named up front; on Windows all of them are inspected by one process. */
 export interface OwnerPrivateReader {
   readonly read: (path: string, maxBytes: number) => Buffer | undefined;
@@ -64,6 +82,44 @@ export function assertOwnerPrivateHostPath(path: string, platform: NodeJS.Platfo
 
 export function readOwnerPrivateFile(path: string, maxBytes: number): Buffer | undefined {
   return ownerPrivateReaderFor([path]).read(path, maxBytes);
+}
+
+export interface ActivationRecordBytes {
+  readonly bytes: Buffer;
+  /** Set when the owner check had no answer and the content is used without it. */
+  readonly ownerCheck?: OwnerCheckGap | undefined;
+}
+
+/**
+ * The record of activated models, and no other file (ADR-0171 D2): when the owner check has no answer,
+ * its content is used without one, so a PC that refuses or delays PowerShell does not forget every
+ * activation. The record holds digests only, and each entry must still match the installation, the
+ * connection and the credential. A file the check found not private stays refused.
+ */
+export function readActivationRecordFile(
+  path: string,
+  maxBytes: number,
+): ActivationRecordBytes | undefined {
+  try {
+    const bytes = readOwnerPrivateFile(path, maxBytes);
+    return bytes === undefined ? undefined : { bytes };
+  } catch (error) {
+    if (!(error instanceof OwnerPrivateFileUnproven)) throw error;
+    const bytes = readChecked(path, maxBytes, namedFileCheck);
+    return bytes === undefined ? undefined : { bytes, ownerCheck: error.gap };
+  }
+}
+
+// Without the inspection nothing binds the descriptor to the name, and Windows opens through a link:
+// the opened file must still be the regular file at this path.
+function namedFileCheck(path: string): OwnerPrivateCheck {
+  return (descriptor) => {
+    const named = lstatSync(path, { bigint: true });
+    if (!named.isFile()) throw new OwnerPrivateFileRefused("not-regular-file");
+    const opened = fstatSync(descriptor, { bigint: true });
+    if (named.dev !== opened.dev || named.ino !== opened.ino)
+      throw new OwnerPrivateFileRefused("not-owner-private");
+  };
 }
 
 /**
@@ -131,6 +187,7 @@ function windowsCheck(
     const opened = fstatSync(descriptor, { bigint: true });
     const principal = inspection?.principal;
     if (principal === undefined) throw new OwnerPrivateFileRefused("not-owner-private");
+    if (facts.kind === "unavailable") throw new OwnerPrivateFileUnproven("inconclusive");
     const verdict = windowsOwnerPrivateVerdict(facts, principal, opened);
     if (verdict.kind === "owner-private") return;
     throw new OwnerPrivateFileRefused(
@@ -139,7 +196,8 @@ function windowsCheck(
   };
 }
 
-// An inspection that cannot run at all proves nothing: every file is refused (owner decision).
+// An inspection that cannot run at all proves nothing: every file is refused (owner decision), and
+// only the record of activated models is then read without it (`readActivationRecordFile`).
 function inspectOrRefuse(
   paths: readonly string[],
   inspect: typeof inspectWindowsOwnerPrivateFiles,
@@ -147,7 +205,8 @@ function inspectOrRefuse(
   try {
     return inspect(paths, { securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID) });
   } catch {
-    throw new OwnerPrivateFileRefused("not-owner-private");
+    // The inspection has already recorded why it could not run (security.windows-owner-private.refused).
+    throw new OwnerPrivateFileUnproven("not-run");
   }
 }
 

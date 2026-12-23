@@ -61,7 +61,11 @@ export interface ActiveWorkspaceApi {
   // throw. `refresh` is NOT a mutation and keeps its narrower meaning: it resolves `true` only when
   // THIS operation settled the state, so a superseded refresh never announces success.
   // Atomic switch: activate/resume the target and bind all surfaces to it.
-  readonly switchTo: (workspaceId: string) => Promise<boolean>;
+  /**
+   * `onPlaceOpen` says that this workspace is the person's own folder and they have not chosen it
+   * here: nothing is active then, and the answer is `false`. Without it that is a refusal.
+   */
+  readonly switchTo: (workspaceId: string, onPlaceOpen?: () => void) => Promise<boolean>;
   // Clear the active pointer → unbound mode.
   readonly clearActive: () => Promise<boolean>;
   readonly pause: (workspaceId: string) => Promise<boolean>;

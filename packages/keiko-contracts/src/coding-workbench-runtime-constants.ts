@@ -49,6 +49,16 @@ export const CODING_WORKBENCH_RUNTIME_STATE_NAMES: readonly CodingWorkbenchRunti
     "recovery-required",
   ] as const);
 
+// A resume can fail while reading the retained session. Only the closed cause travels with
+// the run, never the session contents or transport error text.
+export const CODING_SESSION_READ_FAILURE_CODES = Object.freeze([
+  "session-read-unavailable",
+  "session-read-timeout",
+  "session-read-incomplete",
+  "session-read-invalid",
+  "session-read-oversized",
+] as const);
+
 export type CodingWorkbenchRuntimeFailureCode =
   | "runtime-unavailable"
   | "active-run-conflict"
@@ -130,7 +140,8 @@ export type CodingWorkbenchRuntimeFailureCode =
   // with the refusal class instead of looping until an operator stops it. `edits-blocked`: three
   // refusals since the run's last applied edit that the model cannot repair by changing its edit —
   // no connected Workbench, lost workspace access, a denied path or policy, a governed read of a
-  // file that cannot be edited. `edit-retries-exhausted`: fifteen refusals of any kind since then (an
+  // file that cannot be edited. An incomplete rollback stops on the first failure for review.
+  // `edit-retries-exhausted`: fifteen refusals of any kind since then (an
   // edit that does not apply, a stale base), alone or mixed with those. The settlement line names
   // the latest refusal's closed reason.
   | "edits-blocked"
@@ -157,15 +168,14 @@ export type CodingWorkbenchRuntimeFailureCode =
   | "runtime-supervisor-no-desktop"
   | "runtime-supervisor-image-path"
   | "runtime-supervisor-refused"
-  | "runtime-path-lookup-denied";
+  | "runtime-path-lookup-denied"
+  | (typeof CODING_SESSION_READ_FAILURE_CODES)[number];
 
 /**
- * #4068: refusals of a start the Windows broker cannot confine. A confined Windows run reads only
- * what it is granted, and Keiko grants a workspace only as a Keiko-managed worktree (ADR-0043 D18).
- * A start in the operator's own checkout or folder is refused before anything spawns with
- * `workspace-location-unsupported`; one whose worktree lies on another volume than Windows, where
- * the AppContainer cannot resolve its path, with `workspace-volume-unsupported`. No run exists when
- * they are answered, so no run snapshot ever carries one: they are not run failure codes.
+ * #4068: a protected Windows folder is refused before launch as `workspace-location-unsupported`.
+ * The verified supervisor must first answer its probe before the AppContainer volume restriction
+ * applies. A different volume then returns `workspace-volume-unsupported` and the pending run
+ * settles as failed. Neither refusal code is stored as a run failure code.
  * `workspace-selection-mismatch` is the same kind: the start stated a repository other than the
  * server's active workspace (the Workbench showed one folder while the global pointer was on
  * another) and is refused before any authority, snapshot or history exists.
@@ -344,4 +354,5 @@ export const CODING_WORKBENCH_RUNTIME_FAILURE_CODES: readonly CodingWorkbenchRun
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
     "runtime-path-lookup-denied",
+    ...CODING_SESSION_READ_FAILURE_CODES,
   ] as const);

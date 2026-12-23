@@ -71,6 +71,7 @@ import {
 import { OpenAiAdapter } from "./openai-adapter.js";
 import { countGatewayPromptTokens } from "./prompt-token-accounting.js";
 import { createGatewayToolCatalogBridge, GatewayToolCatalogError } from "./toolCatalogBridge.js";
+import { handedBackAnswer } from "./toolCallHandBack.js";
 import {
   admissionBudgetFor,
   bufferedCallBudgetMs,
@@ -1036,10 +1037,10 @@ function withDiscardedUsage(
   return tally.attemptCount === 0 ? response : { ...response, discardedAttemptUsage: { ...tally } };
 }
 
-// A catalog rejection is retried only WITH its schema correction (`requestAfterToolSchemaRejection`):
-// one that carries no repair would replay the identical request.
+// A catalog rejection is retried only WITH a correction of the arguments or of the tool's name
+// (`requestAfterToolSchemaRejection`): without one the identical request would be replayed.
 function unrepairableCatalogRejection(error: Error): boolean {
-  return error instanceof GatewayToolCatalogError && error.repair === undefined;
+  return error instanceof GatewayToolCatalogError && !error.hasCorrection();
 }
 
 // A failure the call's retry loop can still act on after its stream delivered nothing but
@@ -1899,7 +1900,10 @@ export class Gateway {
         this.retryLogContext(route, ids, attempt.announcer),
       );
     } catch (error) {
-      throw this.settleBufferedFailure(attempt.state, ids, route, elapsed(), error, request);
+      // No correction is left: the coding runtime answers the model's mistaken call itself.
+      result = handedBackAnswer(error);
+      if (result === undefined)
+        throw this.settleBufferedFailure(attempt.state, ids, route, elapsed(), error, request);
     }
     const forwardsReasoning = this.forwardsReasoning(request);
     this.settleCompletedCall(attempt.state, request, route.provider, result);
@@ -1992,7 +1996,7 @@ export class Gateway {
       attempt.state.correctionPending = true;
       return;
     }
-    if (previousError instanceof GatewayToolCatalogError && previousError.repair !== undefined) {
+    if (previousError instanceof GatewayToolCatalogError && previousError.hasCorrection()) {
       attempt.state.repair = previousError.repair;
       attempt.state.correctionPending = true;
       attempt.state.request = this.requestAfterToolSchemaRejection(
@@ -2030,10 +2034,7 @@ export class Gateway {
       state.outputRepair.steered = granted;
       attempts.request = steeredRepairRequest(state.prepared, granted.reason);
       attempts.correctionPending = true;
-    } else if (
-      previousError instanceof GatewayToolCatalogError &&
-      previousError.repair !== undefined
-    ) {
+    } else if (previousError instanceof GatewayToolCatalogError && previousError.hasCorrection()) {
       attempts.schemaRepair = previousError.repair;
       attempts.correctionPending = true;
       attempts.request = this.requestAfterToolSchemaRejection(
@@ -2650,7 +2651,15 @@ export class Gateway {
     state: PreparedStream,
     failedAttempt?: Error,
   ): AsyncGenerator<GatewayStreamChunk> {
-    const opened = await this.openRetriedStream(state, failedAttempt);
+    let opened: OpenedStream;
+    try {
+      opened = await this.openRetriedStream(state, failedAttempt);
+    } catch (error) {
+      const handedBack = this.handedBackChunk(state, error);
+      if (handedBack === undefined) throw error;
+      yield handedBack;
+      return;
+    }
     let resumable: Error | undefined;
     try {
       resumable = yield* this.deliverUntilCommitted(state, opened);
@@ -2677,9 +2686,22 @@ export class Gateway {
       }
       return undefined;
     } catch (error) {
-      if (committed || !resumableAfterReasoning(state, error)) throw error;
-      return error;
+      if (!committed && resumableAfterReasoning(state, error)) return error;
+      const handedBack = this.handedBackChunk(state, error);
+      if (handedBack === undefined) throw error;
+      yield handedBack;
+      return undefined;
     }
+  }
+
+  // The terminal answer in place of a tool-call rejection nothing can correct any more: the coding
+  // runtime gets the call and answers the model (`toolCallHandBack.ts`). Undefined for every other
+  // failure, which stays the caller's to rethrow.
+  private handedBackChunk(state: PreparedStream, error: unknown): GatewayStreamChunk | undefined {
+    const response = handedBackAnswer(error);
+    if (response === undefined) return undefined;
+    state.promptAdmission.recordUsageOf(response.usage);
+    return { type: "done", response };
   }
 
   // One streamed attempt of the call (`state`: its route, ids, adapter, prompt admission and the

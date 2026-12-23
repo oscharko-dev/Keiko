@@ -489,7 +489,6 @@ describe("restart restoration (AC1)", () => {
     it.each([
       ["run-starting", "locked", false],
       ["retained-undo", "locked", false],
-      ["recovery-unacknowledged", "recovery-required", true],
     ] as const)(
       "projects the %s hold without changing the workspace row",
       async (reason, status, operatorActionRequired) => {

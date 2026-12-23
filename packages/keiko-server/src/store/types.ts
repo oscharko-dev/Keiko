@@ -1,3 +1,4 @@
+import type { ApplyDeps } from "@oscharko-dev/keiko-tools";
 import type { ChatToolTranscriptUpdate } from "./chatToolTranscript.js";
 import type { ChatToolMutationStore } from "./chatToolMutationTypes.js";
 import type { ChatReadGrantStore } from "../atlassian/chatReadGrantState.js";
@@ -181,6 +182,7 @@ export interface ChatHistoryPage extends ChatsResponse {
 }
 
 export interface UiStore {
+  readonly patchCleanup?: ApplyDeps["cleanupStore"];
   readonly jiraReportExports?: JiraReportExportStore;
   readonly chatToolReadGrants?: ChatReadGrantStore;
   /** #4213: whether memory was on for a message, and how far each Chat has been learned. */

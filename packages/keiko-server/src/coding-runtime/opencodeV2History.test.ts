@@ -1,3 +1,4 @@
+import { checkProperty } from "../../../../tests/support/property-testing.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
 import { describe, expect, it, vi } from "vitest";
@@ -455,6 +456,64 @@ describe("OpenCode V2 native tool history", () => {
       );
     },
   );
+});
+
+// A model may call a tool it was not offered (ADR-0003, #4944). The pinned runtime lists the call as
+// streaming, then running, then failed with this error (observed on the real binary), and the turn
+// goes on. Until 1.8.0 the first such row ended the run.
+describe("a call of a tool the run does not offer", () => {
+  const OFFERS = ["direct", "code-mode", "native"] as const;
+
+  function row(
+    toolProfile: (typeof OFFERS)[number],
+    name: string,
+    state: Record<string, unknown>,
+  ): unknown {
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "run-unoffered",
+      activityLog: undefined,
+      toolProfile,
+    });
+    const [user = {}, assistant = {}] = toolHistory(name);
+    const part = { type: "tool", id: "call_1", name, time: { created: 2 }, state };
+    return projection
+      .project("ses_unoffered", [user, { ...assistant, content: [part] }], undefined)
+      .map((event) => projection.takeSignal(event))
+      .find((signal) => signal?.kind === "tool");
+  }
+
+  it.each(OFFERS)("shows the call as a step that failed (%s)", (toolProfile) => {
+    expect(row(toolProfile, "bash", { status: "streaming", input: "{" })).toMatchObject({
+      tool: "bash",
+      state: "pending",
+    });
+    expect(row(toolProfile, "bash", { status: "running", input: {} })).toMatchObject({
+      tool: "bash",
+      state: "running",
+    });
+    expect(
+      row(toolProfile, "bash", {
+        status: "error",
+        input: {},
+        error: { type: "tool.execution", message: 'No tool named "shell" is currently available.' },
+      }),
+    ).toMatchObject({ tool: "bash", state: "failed" });
+  });
+
+  it.each(["direct", "code-mode"] as const)(
+    "still refuses a row that says such a tool completed (%s)",
+    (toolProfile) => {
+      expect(() =>
+        row(toolProfile, "bash", { status: "completed", input: {}, output: "x" }),
+      ).toThrow("opencode-v2-tool-invalid");
+    },
+  );
+
+  it.each(OFFERS)("refuses a name no tool can have (%s)", (toolProfile) => {
+    expect(() => row(toolProfile, "ba sh;\n", { status: "running", input: {} })).toThrow(
+      "opencode-v2-tool-invalid",
+    );
+  });
 });
 
 // #3878: OpenCode records the model's reasoning (`reasoning_content`) as a `reasoning` content
@@ -1723,7 +1782,7 @@ it("preserves only the original native execute parent in the captured inactive p
   expect(() =>
     createOpenCodeV2HistoryProjection().project(
       "ses_native_parent",
-      toolHistory("execute", "running"),
+      toolHistory("execute", "completed"),
       undefined,
     ),
   ).toThrow("opencode-v2-tool-invalid");
@@ -3613,6 +3672,58 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
     metadata: { status: "completed", truncated: false, exit },
   });
 
+  it.each([
+    "npm.cmd test",
+    "NPX.CMD vitest run",
+    "node.exe --test",
+    ".\\mvnw.cmd test",
+    ".\\gradlew.bat test",
+  ])("credits both Windows launcher outcomes without accepting a masked exit for %s", (command) => {
+    const check = (line: string, exit: number): unknown => {
+      const projection = createOpenCodeV2HistoryProjection({
+        runId: "run-shell",
+        activityLog: undefined,
+        toolProfile: "direct",
+        windowsShell: true,
+      });
+      const events = projection.project(
+        "ses_shell",
+        shellHistory(completed(exit, line)),
+        undefined,
+      );
+      return events
+        .flatMap((event) => projection.takeSignal(event) ?? [])
+        .find((signal) => signal.kind === "tool");
+    };
+    expect(check(command, 0)).toMatchObject({ exitCode: 0, exitStatusCheck: "test" });
+    expect(check(command, 1)).toMatchObject({ exitCode: 1, exitStatusCheck: "test" });
+    expect(check(command + " || echo done", 0)).not.toHaveProperty("exitStatusCheck");
+    expect(check(command + " --help", 0)).not.toHaveProperty("exitStatusCheck");
+    expect(toolSignals(shellHistory(completed(0, command)))[0]).not.toHaveProperty(
+      "exitStatusCheck",
+    );
+  });
+
+  it("only credits the shell bound to this direct Windows run", () => {
+    const history = shellHistory(completed(3));
+    const project = (windowsShell: boolean): readonly unknown[] => {
+      const projection = createOpenCodeV2HistoryProjection({
+        runId: "run-shell",
+        activityLog: undefined,
+        toolProfile: "direct",
+        windowsShell,
+      });
+      return projection
+        .project("ses_shell", history, undefined)
+        .flatMap((event) => projection.takeSignal(event) ?? [])
+        .filter((signal) => signal.kind === "tool");
+    };
+    expect(() => project(false)).toThrow("opencode-v2-tool-invalid");
+    expect(project(true)).toEqual([
+      expect.objectContaining({ callId: "call_shell", state: "failed", exitCode: 3 }),
+    ]);
+  });
+
   it("projects a command that exited non-zero as a failed call carrying its exit status", () => {
     expect(toolSignals(shellHistory(completed(3)))).toEqual([
       expect.objectContaining({ kind: "tool", callId: "call_shell", state: "failed", exitCode: 3 }),
@@ -3777,6 +3888,54 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
       shellHistory({ ...completed(0), input: { command: "ls", workdir: "packages/web" } }),
     )[0];
     expect(listing).not.toHaveProperty("ownWorkdir");
+  });
+
+  it("normalizes CI for a full native check without dropping changed scopes", async () => {
+    const target = (command: string, workdir: string): unknown => {
+      const [signal] = toolSignals(shellHistory({ ...completed(0), input: { command, workdir } }));
+      return (signal as Record<string, unknown>).checkScopeDigest;
+    };
+    await checkProperty({
+      name: "native verification scope",
+      generate: (random) => ({
+        ci: random.pick(["CI=1", "env CI=1", "CI=true", "env CI=true"]),
+        packageName: "app" + String(random.integer(1, 1000)),
+        separator: random.pick([" ", "  ", "\t"]),
+        script: random.pick(["test", "lint", "typecheck", "build"]),
+      }),
+      property: ({ ci, packageName, separator, script }) => {
+        const check = "npm run " + script;
+        const wrapped = ci + separator + check;
+        const full = target(check, packageName);
+        expect(full).toMatch(/^[a-f0-9]{64}$/u);
+        expect(target(wrapped, packageName)).toBe(full);
+        expect(target(wrapped, packageName + "-other")).not.toBe(full);
+        for (const other of [
+          wrapped + " -- --coverage",
+          wrapped + ":" + packageName,
+          "SCOPE=" + packageName + " " + wrapped,
+        ]) {
+          const scoped = target(other, packageName);
+          expect(scoped).toBeDefined();
+          expect(scoped).not.toBe(full);
+        }
+      },
+    });
+  });
+
+  it("binds a native check to its command and working directory without exposing either", () => {
+    const target = (command: string, workdir?: string): unknown => {
+      const [signal] = toolSignals(shellHistory({ ...completed(0), input: { command, workdir } }));
+      return (signal as Record<string, unknown>).checkScopeDigest;
+    };
+    const a = target("npm test", "packages/a");
+    expect(a).toMatch(/^[a-f0-9]{64}$/u);
+    expect(target("npm test", "packages/a")).toBe(a);
+    expect(target("npm test", "packages/b")).not.toBe(a);
+    expect(target("npm test")).toBe(target("npm test", "."));
+    expect(target("cd packages/a && npm test")).not.toBe(target("cd packages/b && npm test"));
+    expect(target("npm test -- test/a.js")).not.toBe(target("npm test -- test/b.js"));
+    expect(target("ls")).toBeUndefined();
   });
 
   it("carries no exit status for a job moved to the background or a malformed one", () => {

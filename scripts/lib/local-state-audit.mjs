@@ -132,10 +132,18 @@ const LK_ENC_SCOPE_VALUE = "reconstructive-columns/v3";
 // artifact. These mirror packages/keiko-security/src/redaction.ts. Value-assignment checks explicitly
 // allow the product placeholder so correctly redacted `"token": "[REDACTED]"` artifacts pass.
 const REDACTED_PLACEHOLDER = "[REDACTED]";
+const NPM_TOKEN_LABEL = "npm access token";
 const SECRET_SHAPE_PATTERNS = [
   { label: "OpenAI-style API key", re: /\bsk-[A-Za-z0-9_-]{16,}/g },
   { label: "GitHub token", re: /\bgh[pousr]_[A-Za-z0-9]{20,}/g },
   { label: "GitHub fine-grained token", re: /\bgithub_pat_\w{20,}/g },
+  { label: NPM_TOKEN_LABEL, re: /npm_[A-Za-z0-9]{36,}/g },
+  // A shorter one needs a capital letter and a digit, so that npm's own variable names stay out.
+  {
+    label: NPM_TOKEN_LABEL,
+    re: /npm_(?=[a-z0-9]{0,19}[A-Z])(?=[A-Za-z]{0,19}\d)[A-Za-z0-9]{20,}/g,
+  },
+  { label: "GitLab access token", re: /glpat-(?=[a-z_-]{0,19}[A-Z0-9])[A-Za-z0-9_-]{20,}/g },
   { label: "AWS access key id", re: /\bAKIA[0-9A-Z]{16}\b/g },
   { label: "Slack token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
   { label: "Google API key", re: /\bAIza[0-9A-Za-z_-]{20,}/g },

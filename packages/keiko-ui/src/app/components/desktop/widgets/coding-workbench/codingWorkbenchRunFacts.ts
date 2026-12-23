@@ -28,6 +28,28 @@ export interface CodingWorkbenchRunPhaseInput {
   readonly pendingDecision: boolean;
 }
 
+/** The turn stays in its first-step wait until it has an assistant message or a tool call. */
+export function awaitedFirstStep(
+  feed: AvailableCodingSafeActivityFeed | null,
+  generating: boolean,
+): string | undefined {
+  if (!generating) return undefined;
+  const turn = feed?.turns.at(-1);
+  if (turn === undefined) return "run-start";
+  const answered =
+    turn.tools.length > 0 || turn.messages.some((message) => message.role === "assistant");
+  return answered ? undefined : turn.turnId;
+}
+
+/** Before the first step, the transcript owns the more specific model or MCP wait. */
+export function runDockPhase(
+  phase: CodingWorkbenchRunPhase | null,
+  feed: AvailableCodingSafeActivityFeed | null,
+): CodingWorkbenchRunPhase | null {
+  const firstStepPhase = phase === "model" || phase === "mcp";
+  return firstStepPhase && awaitedFirstStep(feed, true) !== undefined ? null : phase;
+}
+
 // The vetted verifier tool (opencodeToolSchemas.ts); any other tool is ordinary tool work.
 const VERIFIER_TOOL = "keiko_verification";
 const UNSETTLED_TOOL_STATES: ReadonlySet<string> = new Set(["pending", "running"]);
@@ -43,9 +65,35 @@ export function settledRunState(state: CodingWorkbenchRuntimeStateName): boolean
   return TERMINAL_RUN_STATES.has(state);
 }
 
+export function verificationDidNotStart(
+  status: Pick<CodingWorkbenchRuntimeSnapshot, "state" | "failureCode" | "verificationGap"> | null,
+): boolean {
+  return (
+    status?.state === "failed" &&
+    status.failureCode === "verification-not-evidenced" &&
+    status.verificationGap === "check-not-started"
+  );
+}
+
+export function verificationCounts(
+  summary: NonNullable<
+    Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
+  >,
+): {
+  readonly failed: number;
+  readonly unrun: number;
+} {
+  const unrun = summary.notRunCount ?? summary.deniedCount ?? 0;
+  return { failed: summary.failedCount - unrun, unrun };
+}
+
+export function runCanAwaitDecision(state: CodingWorkbenchRuntimeStateName | undefined): boolean {
+  return state === "running" || state === "paused" || state === "awaiting-approval";
+}
+
 function awaitsDecision(input: CodingWorkbenchRunPhaseInput): boolean {
   const snapshot = input.snapshot;
-  if (snapshot === null) return false;
+  if (snapshot === null || !runCanAwaitDecision(snapshot.state)) return false;
   if (input.pendingDecision || snapshot.pendingPermission !== undefined) return true;
   if (snapshot.state === "awaiting-approval") return true;
   return snapshot.state === "paused" && snapshot.pauseReason !== undefined;
@@ -230,7 +278,10 @@ export function runStartedAt(
   return start === undefined ? null : instant(start.occurredAt);
 }
 
-/** When a settled run settled: its terminal status event, else the settled snapshot's update. */
+/**
+ * When a settled run settled: its terminal status event, else the time the snapshot names. An undo
+ * after the run moves `updatedAt`, so a snapshot changed since carries its own `settledAt`.
+ */
 export function runSettledAt(
   snapshot: CodingWorkbenchRuntimeSnapshot | null,
   events: readonly CodingWorkbenchRuntimeSseEvent[],
@@ -239,7 +290,7 @@ export function runSettledAt(
   const terminal = runEvents(events, snapshot.runId).find(
     (event) => event.kind === "status" && TERMINAL_RUN_STATES.has(event.state),
   );
-  return instant(terminal?.occurredAt ?? snapshot.updatedAt);
+  return instant(terminal?.occurredAt ?? snapshot.settledAt ?? snapshot.updatedAt);
 }
 
 /** A run duration in the operator's language: "45 s", "2 min 14 s", "1 h 3 min". */

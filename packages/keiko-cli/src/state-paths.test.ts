@@ -1,6 +1,6 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, parse, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
@@ -17,11 +17,13 @@ import {
   KEIKO_STATE_FILES,
   UI_SHUTDOWN_REQUEST_FILE,
   classifyPid,
+  clearOpenPrograms,
   clearShutdownRequest,
   defaultUiDataDir,
   defaultIsProcessAlive,
   isInsidePath,
   peekShutdownRequest,
+  readOpenPrograms,
   readPidFile,
   readPidRecord,
   removePidFileIfMatches,
@@ -33,6 +35,7 @@ import {
   resolveContainedStateDir,
   scanRuntimeState,
   writeExclusivePidFile,
+  writeOpenPrograms,
   writeShutdownRequest,
   type RuntimeStateCategory,
 } from "./state-paths.js";
@@ -58,6 +61,33 @@ describe("resolveStateDir", () => {
     symlinkSync(outside, join(cwd, DEFAULT_STATE_DIR_NAME), "junction");
     expect(() => resolveContainedStateDir(cwd, {}, cwd)).toThrow(
       expect.objectContaining({ code: "STATE_DIR_ESCAPE" }),
+    );
+  });
+
+  it("says from the top folder of a drive which step helps", () => {
+    const top = parse(process.cwd()).root;
+    const home = makeRoot();
+    const says = (step: string): Error =>
+      expect.objectContaining({
+        message: expect.stringMatching(
+          new RegExp(`top folder of that drive .*Change to ${step}`, "u"),
+        ) as string,
+      }) as Error;
+    expect(() => resolveContainedStateDir(top, {}, home)).toThrow(says("another folder"));
+    const chosen = resolveContainedStateDir(top, {}, home, join(home, "state"));
+    // The home folder would not help here: the chosen folder lies inside it as well.
+    expect(() => {
+      assertStateDirOutsideStartFolder(top, chosen, {});
+    }).toThrow(says("a folder that does not contain the state directory"));
+    expect(() => {
+      assertStateDirOutsideStartFolder(top, chosen, { KEIKO_UI_DATA_DIR: join(home, "data") });
+    }).toThrow(says("a folder that does not contain KEIKO_UI_DATA_DIR"));
+  });
+
+  it("names the home folder rule from there when the chosen state directory breaks that one", () => {
+    const top = parse(process.cwd()).root;
+    expect(() => resolveContainedStateDir(top, {}, makeRoot(), makeRoot())).toThrow(
+      "outside the user's home directory",
     );
   });
 
@@ -211,6 +241,30 @@ describe("KEIKO_STATE_FILES", () => {
     expect(KEIKO_STATE_FILES).toContain(UI_SHUTDOWN_REQUEST_FILE);
     expect(KEIKO_STATE_FILES).toContain("launcher-state.json");
     expect(KEIKO_STATE_FILES).toContain("portable-install-state.json");
+  });
+});
+
+describe("the note about programs a server could not end", () => {
+  it("keeps at most eight ids, and none reads as an empty note", () => {
+    const stateDir = makeRoot();
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    writeOpenPrograms(stateDir, [11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    expect(readOpenPrograms(stateDir)).toEqual([11, 12, 13, 14, 15, 16, 17, 18]);
+    clearOpenPrograms(stateDir);
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    writeOpenPrograms(stateDir, []);
+    expect(readOpenPrograms(stateDir)).toEqual([]);
+  });
+
+  it("reads nothing out of a damaged note or through a link", () => {
+    const stateDir = makeRoot();
+    const note = join(stateDir, "ui.open-programs");
+    writeFileSync(note, "open-programs 12; rm\n");
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    rmSync(note);
+    writeFileSync(join(stateDir, "other"), "open-programs 12\n");
+    linkSync(join(stateDir, "other"), note);
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
   });
 });
 

@@ -1,0 +1,108 @@
+"use client";
+
+import { useId, useLayoutEffect, type ReactNode, type RefObject } from "react";
+import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
+import {
+  useCodingWorkbenchTranslate,
+  type CodingWorkbenchTranslate,
+} from "./coding-workbench-i18n";
+import styles from "./CodingWorkbenchRunStatus.module.css";
+
+// #4931: a run without its process guard works, with less protection than usual. That is worth
+// knowing and asks for nothing, so it is the closable notice of design-system/messages.html#notices.
+// The run's details explain it in full, also after the person closed it.
+
+const InfoIcon = Icons.info;
+const SECURITY_PAGE =
+  "https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md";
+
+export type RunProtection = "windows" | "macos";
+
+const COPY = {
+  windows: {
+    title: "codingWorkbench.protection.windows.title",
+    body: "codingWorkbench.protection.windows.body",
+    detail: "codingWorkbench.protection.windows.detail",
+    href: `${SECURITY_PAGE}#without-the-windows-sandbox`,
+  },
+  macos: {
+    title: "codingWorkbench.protection.macos.title",
+    body: "codingWorkbench.protection.macos.body",
+    detail: "codingWorkbench.protection.macos.body",
+    href: `${SECURITY_PAGE}#coding-run-confinement`,
+  },
+} as const;
+
+function ProtectionLink({
+  protection,
+  t,
+}: {
+  readonly protection: RunProtection;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <a
+      className={styles.cmpProtectionLink}
+      href={COPY[protection].href}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {t("codingWorkbench.protection.link")}{" "}
+      <span className="sr-only">{t("codingWorkbench.protection.newTab")}</span>
+    </a>
+  );
+}
+
+/** The notice itself. The caller decides when it shows. */
+export function CodingWorkbenchProtectionNotice({
+  protection,
+  focusAfter,
+  onClose,
+}: {
+  readonly protection: RunProtection;
+  /** Takes the focus over when the notice leaves with it: closed here or in another tab. */
+  readonly focusAfter: RefObject<HTMLElement | null>;
+  readonly onClose: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const id = useId();
+  useLayoutEffect(
+    () => (): void => {
+      // Runs just before the notice is taken off the page, while the focus is still inside it.
+      if (document.getElementById(id)?.contains(document.activeElement) === true)
+        focusAfter.current?.focus();
+    },
+    [id, focusAfter],
+  );
+  return (
+    <InlineMessage
+      id={id}
+      tone="info"
+      compact
+      announce
+      data-testid="coding-runtime-process-guard"
+      icon={<InfoIcon size={18} />}
+      title={t(COPY[protection].title)}
+      body={t(COPY[protection].body)}
+      close={{ label: t("codingWorkbench.protection.close"), onClose }}
+    >
+      <ProtectionLink protection={protection} t={t} />
+    </InlineMessage>
+  );
+}
+
+/** The full explanation inside the run's details, where it stays for as long as the run is shown. */
+export function RunProtectionFact({
+  protection,
+}: {
+  readonly protection: RunProtection;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <p data-testid="coding-runtime-protection">
+      {`${t(COPY[protection].title)}. ${t(COPY[protection].detail)} `}
+      <ProtectionLink protection={protection} t={t} />
+    </p>
+  );
+}

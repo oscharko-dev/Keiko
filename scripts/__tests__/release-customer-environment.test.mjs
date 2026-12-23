@@ -829,9 +829,9 @@ describe("customer environment release workflow", () => {
       ["windows-daily-start", "windows-2025"],
       ["windows-publish", "windows-2025"],
       ["windows-ordinary-pc", "windows-2025"],
-      ["macos-seatbelt", "macos-26"],
-      ["macos-daily-start", "macos-26"],
-      ["workbench-recovery", "macos-26"],
+      ["macos-seatbelt", "macos-15-intel"],
+      ["macos-daily-start", "macos-15-intel"],
+      ["workbench-recovery", "macos-15-intel"],
       ["pod-turns", "ubuntu-24.04"],
       ["workbench-memory", "windows-2025"],
     ]);

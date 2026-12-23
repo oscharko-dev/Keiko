@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { checkProperty } from "../../../../tests/support/property-testing.js";
 import {
   npmGlobalConfigPath,
   npmUserConfigPath,
@@ -43,6 +44,73 @@ describe("package source file locations", () => {
         execPath: "C:\\Program Files\\nodejs\\node.exe",
       }),
     ).toBe("C:\\Program Files\\nodejs\\etc\\npmrc");
+  });
+
+  it("uses npm's Windows profile prefix unless the operator supplied a more specific path", () => {
+    const location = {
+      platform: "win32",
+      execPath: "C:/Program Files/nodejs/node.exe",
+      realHome: "C:/Users/p",
+    } as const;
+    const profile = { AppData: "D:/Roaming Profile" };
+    const custom = { ...profile, NPM_CONFIG_PREFIX: "E:/tools" };
+    expect(npmGlobalConfigPath({ ...location, env: profile })).toBe(
+      String.raw`D:\Roaming Profile\npm\etc\npmrc`,
+    );
+    expect(npmGlobalConfigPath({ ...location, env: custom })).toBe(String.raw`E:\tools\etc\npmrc`);
+    expect(
+      npmGlobalConfigPath({
+        ...location,
+        env: { ...custom, npm_config_globalconfig: "F:/corp/npmrc" },
+      }),
+    ).toBe(String.raw`F:\corp\npmrc`);
+    expect(npmGlobalConfigPath(linux({ APPDATA: "D:/Roaming" }))).toBe("/opt/node/etc/npmrc");
+  });
+
+  it("uses npm's optional profile reference when present and resolves a missing optional segment once", () => {
+    const location = linux({ HOME: "/home/p" });
+    expect(npmGlobalConfigPath(location, "prefix=${HOME?}/tools")).toBe("/home/p/tools/etc/npmrc");
+    expect(npmGlobalConfigPath(location, "prefix=/opt/${XDG_CONFIG_HOME?}/tools")).toBe(
+      "/opt/tools/etc/npmrc",
+    );
+  });
+
+  it.each([{ realHome: "/p/${HOME}" }, { execPath: "/p/${HOME}/bin/node" }])(
+    "keeps literal home and executable defaults out of expansion (%j)",
+    (defaults) => {
+      const paths: string[] = [];
+      const config = readNpmConfigFiles({ ...linux({ HOME: "/p" }), ...defaults }, (path) => {
+        paths.push(path);
+        return undefined;
+      });
+      expect(config.refused).toBe(1);
+      expect(paths).toEqual([]);
+    },
+  );
+
+  it("validates the profile before attaching a share name", () => {
+    const input = { ...linux({ APPDATA: String.raw`\\profiles` }), platform: "win32" as const };
+    expect(npmGlobalConfigPath(input, "prefix=${APPDATA}/staff")).toBeUndefined();
+  });
+
+  it("keeps an unresolved directory reference invalid even if a parent segment would remove it", async () => {
+    await checkProperty({
+      name: "npm directory references are resolved once before normalization",
+      generate: (random) => ({
+        key: random.pick(["globalconfig", "prefix"]),
+        name: random.pick(["HOME", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "XDG_CONFIG_HOME"]),
+      }),
+      property: ({ key, name }) => {
+        const reference = "${" + name + "}";
+        const setting = key + "=/opt/" + reference + "/../tools";
+        for (const value of [undefined, "${HOME}", "relative"]) {
+          const location = linux({});
+          expect(
+            npmGlobalConfigPath({ ...location, env: { [name]: value } }, setting),
+          ).toBeUndefined();
+        }
+      },
+    });
   });
 
   it("lists pip's files lowest precedence first, PIP_CONFIG_FILE last", () => {
@@ -105,6 +173,44 @@ describe("readPackageSourceFile", () => {
     }
   });
 
+  it.each(["PIP_CONFIG_FILE", "UV_CONFIG_FILE", "XDG_CONFIG_HOME"])(
+    "rejects a checkout-relative %s before reading the path",
+    (variable) => {
+      const paths: string[] = [];
+      const result = readPythonConfigFiles(linux({ [variable]: "project/private" }), (file) => {
+        paths.push(file);
+        return undefined;
+      });
+      expect(paths.some((path) => path.startsWith("project"))).toBe(false);
+      expect(result.refused).toBeGreaterThan(0);
+    },
+  );
+
+  it("also refuses a relative Windows app data source", () => {
+    const result = readPythonConfigFiles(
+      {
+        ...linux({ APPDATA: "profile" }),
+        realHome: "D:/Users/p",
+        platform: "win32",
+      },
+      (file) => {
+        expect(file).not.toMatch(/^profile/u);
+        return undefined;
+      },
+    );
+    expect(result.refused).toBeGreaterThan(0);
+  });
+
+  it("refuses ambiguous npm paths at the common file reader", () => {
+    const paths: string[] = [];
+    const result = readNpmConfigFiles(linux({ npm_config_userconfig: "./.npmrc" }), (file) => {
+      paths.push(file);
+      return undefined;
+    });
+    expect(paths).toEqual([]);
+    expect(result.refused).toBeGreaterThan(0);
+  });
+
   it("reads the npm and Python files through an injected reader", () => {
     const files: Record<string, string> = {
       "/home/p/.npmrc": "user",
@@ -114,6 +220,7 @@ describe("readPackageSourceFile", () => {
     };
     const read = (path: string): string | undefined => files[path];
     expect(readNpmConfigFiles(linux(), read)).toEqual({
+      globalPath: "/opt/node/etc/npmrc",
       userPath: "/home/p/.npmrc",
       user: "user",
       global: "global",

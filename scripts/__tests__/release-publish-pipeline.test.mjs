@@ -1306,7 +1306,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(publishLine).toMatch(/npm \["publish","[^"]*keiko-root\.tgz",/u);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["run","prepack"'))).toBe(false);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["pack"'))).toBe(false);
-      expect(lastRun.calls.filter((line) => line.includes('"--config","-"'))).toHaveLength(6);
+      // Six qualification artifacts and the customer environment receipt.
+      expect(lastRun.calls.filter((line) => line.includes('"--config","-"'))).toHaveLength(7);
       expect(lastRun.calls.join("\n")).not.toContain("actions-store.example.invalid");
       expect(lastRun.calls.join("\n")).not.toContain("synthetic-publisher-request");
       // Where the OIDC endpoint exists, the publish attests provenance — and only there.

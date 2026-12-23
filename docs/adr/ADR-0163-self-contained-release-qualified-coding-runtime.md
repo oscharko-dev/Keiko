@@ -356,8 +356,49 @@ binds the helper digest and supervisor source identity to the same exact qualifi
 different signature kind, workflow identity, receipt, helper, or source tree is rejected.
 
 The process port uses the fixed helper path, empty environment, no shell, no caller-controlled
-arguments, and a server-owned safe working directory. Failure to construct this port keeps the
-complete packaged runtime unavailable.
+arguments, and a server-owned safe working directory. An invalid binding or failed point-of-use
+verification keeps the read closed.
+
+For Coding Workbench only on Windows and macOS, a known missing or policy-refused reader selects
+the workspace package's contained descriptor for text. On macOS, a creation refusal for a verified
+reader takes the same path after a second verification.
+
+On Windows x64, discovery of a missing executable requires the bound file to be absent under
+intact directories. A creation error alone does not prove this. For a present, verified reader,
+a probe closes stdin without sending a frame and expects the fixed empty-request reply. An exit
+without a reply or an unrecognized reply is remembered for that file identity and version.
+A verified reader whose creation was refused with `UNKNOWN`, `EACCES` or `EPERM` uses the contained
+descriptor for that request, including if the refusal occurred after a successful probe. No process
+was created and it received no request. The creation refusal is not remembered. While a probe
+is still waiting, each read may use the contained descriptor while the probe is observed separately.
+The installation is checked again before fallback. A pipe or resource fault, a failed verification,
+an interrupted request, an invalid reply to a file request, cancellation or a read deadline keeps
+the read closed.
+
+The Windows contained read requires the canonical local spelling, a bounded regular file with one
+link, matching descriptor metadata, and the same parent lineage and canonical name after the read.
+The lexical check excludes device, alternate stream and UNC paths. The native canonical name also
+exposes drive mappings that resolve to UNC paths. Node opens by pathname, leaving a gap between the
+checks and the opening for a concurrent filesystem change. Content is released only after the
+descriptor and later path checks agree. The native reader can enforce the boundary while opening.
+
+A Windows verification step can use its attested supervisor without the reader. The npm step
+checks the native layout and attests the supervisor and any selected step Node.js. It never
+loads the reader. Native MCP requires its own verified Windows process owner before an
+npm copy can participate in selection. Neither
+consumer may run an unverified helper.
+
+The server retains the deny list, live run binding before and after the operation, complete byte
+limit, no-follow path checks and rejection of hard links. Text is decoded as strict UTF-8.
+Text snapshots retain the descriptor's size and modification time. A definitive Windows probe
+refusal, an eligible creation refusal from the probe, or a waiting probe also admits regular-file
+metadata and raw bytes within the same full-file size limit.
+These calls use the same verified descriptor and recheck the run before returning results.
+The same fallback permits bounded directory listings. It compares bigint identifiers and times
+for the directory and every parent up to the canonical workspace root before and after the
+listing. Node's directory stream exposes no opened directory identity. A folder exchanged and
+restored wholly during that interval can expose foreign names, and any later file read still
+has to prove the file on its own descriptor before releasing content.
 
 ### D6 — OpenCode is mandatory and remains behind Keiko
 
@@ -523,7 +564,8 @@ shipped: its first customer double-click found three dead ends, each of which is
    cannot start or become active within the launcher's eight-second availability window, portable
    launch proceeds without terminating the manager, which keeps owning the bounded permission flow,
    and the Workbench verifies Seatbelt isolation at run start (ADR-0043 D23). That Seatbelt
-   fallback has no Endpoint Security process-exit proof. A signature-probe failure or an invalid manager file
+   fallback has no Endpoint Security process-exit proof; on the `keiko-native` profile it keeps the
+   sampled memory and process bounds of ADR-0043 D23, and `keiko-gateway` has none there. A signature-probe failure or an invalid manager file
    still refuses launch. Unsigned: activation is **waived** (`waived-unsigned`), because an Endpoint
    Security extension can never load without an Apple-entitled signature, and requiring it turned
    an impossible precondition into a permanent, silent launch failure. The waiver is announced on

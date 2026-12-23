@@ -68,13 +68,13 @@ const zoomControls = {
 
 describe("Workspace shell accessibility", () => {
   it("passes jest-axe across the shell regions and focused governance panel", async () => {
-    const reviewWindow = appWindow({
-      id: "review-1",
-      type: "review",
+    const agentWindow = appWindow({
+      id: "agents-1",
+      type: "agents",
       cfg: { runId: "run-123" },
     });
     const wsContextValue: WsContextValue = {
-      active: reviewWindow,
+      active: agentWindow,
       winCount: 1,
     };
 
@@ -103,7 +103,7 @@ describe("Workspace shell accessibility", () => {
           />
           <div className="stage">
             <Workspace
-              ws={workspace({ wins: [reviewWindow] })}
+              ws={workspace({ wins: [agentWindow] })}
               wsRef={{ current: null }}
               onNewChat={vi.fn()}
             />
@@ -113,7 +113,7 @@ describe("Workspace shell accessibility", () => {
         <Footer
           backendHealth={{ state: "loaded", health: { status: "ok", version: "1.2.3" } }}
           winCount={1}
-          windows={[reviewWindow]}
+          windows={[agentWindow]}
           windowPaletteOpen={false}
           onToggleWindowPalette={vi.fn()}
           onSelectWindow={vi.fn()}
@@ -140,7 +140,7 @@ describe("Workspace shell accessibility", () => {
     // not compute outline rendering or colour contrast.)
     document.documentElement.setAttribute("data-theme", "light");
     try {
-      const reviewWindow = appWindow({ id: "review-1", type: "review", cfg: { runId: "run-123" } });
+      const agentWindow = appWindow({ id: "agents-1", type: "agents", cfg: { runId: "run-123" } });
       const { container } = render(
         <div className="app" data-theme="light">
           <Header
@@ -166,7 +166,7 @@ describe("Workspace shell accessibility", () => {
             />
             <div className="stage">
               <Workspace
-                ws={workspace({ wins: [reviewWindow] })}
+                ws={workspace({ wins: [agentWindow] })}
                 wsRef={{ current: null }}
                 onNewChat={vi.fn()}
               />
@@ -176,7 +176,7 @@ describe("Workspace shell accessibility", () => {
           <Footer
             backendHealth={{ state: "loaded", health: { status: "ok", version: "1.2.3" } }}
             winCount={1}
-            windows={[reviewWindow]}
+            windows={[agentWindow]}
             windowPaletteOpen={false}
             onToggleWindowPalette={vi.fn()}
             onSelectWindow={vi.fn()}
@@ -217,11 +217,11 @@ describe("Workspace shell accessibility", () => {
   it("passes jest-axe while the clipboard status pill is announcing an outcome", async () => {
     // A non-empty `wins` keeps the workspace out of its empty-state layout
     // (the avatar scene) — irrelevant to this assertion.
-    const reviewWindow = appWindow({ id: "review-1", type: "review", cfg: { runId: "run-123" } });
+    const agentWindow = appWindow({ id: "agents-1", type: "agents", cfg: { runId: "run-123" } });
     const copySelectedWindows = vi.fn(() => ({ captured: 1, skipped: 0, overflow: 0 }));
     const { container } = render(
       <Workspace
-        ws={workspace({ wins: [reviewWindow], api: api({ copySelectedWindows }) })}
+        ws={workspace({ wins: [agentWindow], api: api({ copySelectedWindows }) })}
         wsRef={{ current: null }}
         onNewChat={vi.fn()}
       />,

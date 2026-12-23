@@ -110,7 +110,6 @@ function canaryRuntimeDeps(channel: UiHandlerDeps["codingAppSessionChannel"]): U
     decideApproval: operation,
     stop: operation,
     takeover: operation,
-    acknowledgeRecovery: operation,
     pause: operation,
     resume: operation,
     submitFollowUp: operation,

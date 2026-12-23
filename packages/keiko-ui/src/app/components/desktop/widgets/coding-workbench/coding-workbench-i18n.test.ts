@@ -132,9 +132,9 @@ describe("Coding Workbench translations", () => {
       expect(text).toMatch(/merge/iu);
     }
     expect(en).toContain("draft pull request");
-    expect(en).toContain("Merge remains separately approval-gated");
-    expect(de).toContain("Draft-Pull-Request");
-    expect(de).toContain("Merge bleibt separat genehmigungspflichtig");
+    expect(en).toContain("Merge requires separate approval");
+    expect(de).toContain("Pull-Request-Entwurf");
+    expect(de).toContain("Für einen Merge ist eine separate Genehmigung erforderlich");
     expect(translateCodingWorkbench("en", "codingWorkbench.controls.help")).toContain(
       "server-confirmed mode",
     );
@@ -172,6 +172,29 @@ describe("Coding Workbench translations", () => {
     expect(en).not.toMatch(/\bverified\b(?!\s*evaluation)/u);
   });
 
+  it("explains evaluation status without promising release-only process protection", () => {
+    const key = "codingWorkbench.setup.runtimeEvaluation";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toContain("unverified evaluation runtime");
+    expect(de).toContain("ungeprüfte Evaluations-Runtime");
+    for (const message of [en, de]) {
+      expect(message).not.toMatch(/Endpoint[ -]Security|release|byte for byte|Byte für Byte/iu);
+    }
+    expect(en).toContain("No Apple or Microsoft code signature has been confirmed");
+    expect(de).toContain("Keiko hat keine Apple- oder Microsoft-Codesignatur bestätigt");
+    expect(en).toContain("against the expected hashes");
+    expect(de).toContain("anhand der erwarteten Hashwerte");
+  });
+
+  it.each([
+    "codingWorkbench.readiness.runtime.evaluation",
+    "codingWorkbench.announcement.runtime.evaluation",
+  ] as const)("distinguishes missing signature evidence from unsigned files in %s", (key) => {
+    expect(translateCodingWorkbench("en", key)).toMatch(/platform signature unconfirmed/iu);
+    expect(translateCodingWorkbench("de", key)).toMatch(/Plattformsignatur unbestätigt/iu);
+  });
+
   // #3878: the timeline shows the model's reasoning now, so its boundary copy says what is shown
   // instead of promising that reasoning is never exposed, and the reasoning is called unverified.
   it("describes the timeline's model reasoning as unverified in both catalogs", () => {
@@ -190,12 +213,14 @@ describe("Coding Workbench translations", () => {
     "codingWorkbench.activity.toolState.no-runnable-steps",
     "codingWorkbench.activity.toolState.not-run",
     "codingWorkbench.activity.toolState.isolation-unavailable",
+    "codingWorkbench.activity.toolState.scripts-refused",
     "codingWorkbench.activity.verification.passed",
     "codingWorkbench.activity.verification.failed-check",
     "codingWorkbench.activity.verification.waiting-for-trust",
     "codingWorkbench.activity.verification.no-runnable-steps",
     "codingWorkbench.activity.verification.not-run",
     "codingWorkbench.activity.verification.isolation-unavailable",
+    "codingWorkbench.activity.verification.scripts-refused",
     "codingWorkbench.activity.toolState.not-done",
     "codingWorkbench.activity.toolState.waiting-for-approval",
     "codingWorkbench.activity.git.waiting-for-approval",
@@ -295,6 +320,12 @@ describe("Coding Workbench translations", () => {
     }
     expect(translateCodingWorkbench("en", key)).toContain("on this Windows computer");
     expect(translateCodingWorkbench("de", key)).toContain("auf diesem Windows-Computer");
+  });
+
+  it("describes a refused Windows lookup on either process backend", () => {
+    const key = "codingWorkbench.event.failure.runtime-path-lookup-denied";
+    expect(translateCodingWorkbench("en", key)).not.toContain("protected coding environment");
+    expect(translateCodingWorkbench("de", key)).not.toContain("geschützten Coding-Umgebung");
   });
 
   it("points a refused folder grant at a folder that belongs to the person", () => {
@@ -431,6 +462,103 @@ describe("Coding Workbench translations", () => {
     expect(de).not.toMatch(/interne[nr]? Fehler/iu);
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
   });
+
+  it("explains who can edit, why editing stopped and what to do when a check cannot run", () => {
+    const edits = "codingWorkbench.event.failure.edits-blocked";
+    expect(translateCodingWorkbench("en", edits)).toMatch(
+      /^Keiko stopped this run because it could not safely apply an edit\./u,
+    );
+    expect(translateCodingWorkbench("de", edits)).toMatch(
+      /^Keiko hat diesen Lauf beendet, weil sich eine Änderung nicht sicher anwenden ließ\./u,
+    );
+    const tools = "codingWorkbench.info.toolProfile.mapped";
+    expect(translateCodingWorkbench("en", tools)).toContain(
+      "The agent can edit files when the selected mode allows it.",
+    );
+    expect(translateCodingWorkbench("de", tools)).toContain(
+      "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt.",
+    );
+    const guard = "codingWorkbench.protection.macos.body";
+    expect(translateCodingWorkbench("en", guard)).toContain("You don’t need to do anything.");
+    expect(translateCodingWorkbench("de", guard)).toContain("Du musst nichts tun.");
+    const check = "codingWorkbench.activity.verification.isolation-unavailable";
+    expect(translateCodingWorkbench("en", check)).toContain("run the check yourself");
+    expect(translateCodingWorkbench("de", check)).toContain("führe die Prüfung selbst aus");
+    for (const locale of ["en", "de"] as const) {
+      expect(translateCodingWorkbench(locale, check)).not.toMatch(/Windows|macOS/iu);
+      expect(translateCodingWorkbench(locale, guard)).not.toMatch(/Endpoint Security/iu);
+    }
+  });
+
+  it("says what a run without the Windows sandbox lacks, what holds and who can change it", () => {
+    // The closable notice stays at two short sentences; the run's details give the full explanation.
+    // Both name the exact file, so the person can hand it on (follow-up of 2026-12-21, #4931).
+    const HELPER = "keiko-runtime-supervisor.exe";
+    const short = "codingWorkbench.protection.windows.body";
+    for (const [locale, rights, still, who] of [
+      [
+        "en",
+        "your account’s file and network access",
+        "the mode you chose still applies",
+        "your IT team",
+      ],
+      [
+        "de",
+        "Datei- und Netzwerkrechte deines Kontos",
+        "der gewählte Modus gilt weiter",
+        "deine IT",
+      ],
+    ] as const) {
+      const notice = translateCodingWorkbench(locale, short);
+      for (const part of [rights, still, who, HELPER]) expect(notice).toContain(part);
+      expect(notice.match(/[.!?](?:\s|$)/gu)).toHaveLength(2);
+      expect(notice.length).toBeLessThan(160);
+    }
+    const key = "codingWorkbench.protection.windows.detail";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toContain("the file and network access of your account");
+    expect(en).toContain("Your mode, approvals and the audit trail still apply.");
+    expect(en).toContain("your IT team can allow it by the hash of the file");
+    for (const text of [en, de]) {
+      expect(text).toContain(HELPER);
+      expect(text).toContain(String.raw`runtime\native`);
+      // Keiko does not sign the file, so nobody is sent to look for a publisher.
+      expect(text).not.toMatch(/publisher|signature|signatur|herausgeber/iu);
+    }
+    expect(en).toContain("You don’t need to do anything.");
+    expect(de).toContain("Du musst nichts tun.");
+    expect(de).toContain("die Datei- und Netzwerkrechte deines Kontos");
+    expect(de).toContain("Modus, Freigaben und Prüfprotokoll gelten weiter.");
+    expect(de).toContain("kann deine IT es über den Hash der Datei freigeben");
+  });
+
+  it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {
+    const key = "codingWorkbench.event.failure.edits-blocked";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toContain("If a rollback was incomplete, review the workspace before trying again");
+    expect(en).toContain("Edits may be refused several times in a row");
+    expect(de).toContain("Wenn eine Änderung nicht vollständig rückgängig gemacht wurde");
+    expect(de).toContain("prüfe den Arbeitsbereich vor jedem neuen Versuch");
+    expect(de).toContain("Änderungen können mehrmals hintereinander abgelehnt werden");
+  });
+
+  it.each(["en", "de"] as const)(
+    "keeps the single incomplete rollback guidance on a refused start in %s",
+    (locale) => {
+      const code = "CODING_RUNTIME_EDITS_BLOCKED";
+      const alert = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.alert.startRefusedEditsBlocked",
+        { code },
+      );
+      expect(alert).toContain(
+        translateCodingWorkbench(locale, "codingWorkbench.event.failure.edits-blocked"),
+      );
+      expect(alert).toContain(code);
+    },
+  );
 
   it("names the missing Workbench among the causes an edit block has", () => {
     expect(translateCodingWorkbench("en", "codingWorkbench.event.failure.edits-blocked")).toContain(
@@ -611,12 +739,12 @@ describe("Coding Workbench translations", () => {
     }
   });
 
-  it("keeps the internal-error sentence for a genuine internal failure", () => {
+  it("says after a run that ended unexpectedly that the changes stay and how to go on (#4944)", () => {
     expect(translateCodingWorkbench("en", "codingWorkbench.event.failure.runtime")).toMatch(
-      /internal error/iu,
+      /ended unexpectedly.*changes so far are still there.*next message/iu,
     );
     expect(translateCodingWorkbench("de", "codingWorkbench.event.failure.runtime")).toMatch(
-      /internen Fehler/iu,
+      /unerwartet beendet.*Änderungen.*nächste Nachricht/iu,
     );
   });
 
@@ -726,39 +854,38 @@ describe("Coding Workbench native profile copy", () => {
     }
   });
 
-  // The three modes as the native OpenCode profile enforces them: what asks, what runs, where the
-  // internet is, and what no mode ever allows (Keiko delivers through Git, never the agent's shell;
-  // nothing outside the workspace; no secret files).
-  it("describes each mode for the native profile in both catalogs", () => {
+  it("describes agent authority and distinguishes Windows project checks in both languages", () => {
     const modes = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
-    for (const mode of modes) {
-      for (const locale of ["en", "de"] as const) {
+    for (const locale of ["en", "de"] as const) {
+      for (const mode of modes) {
         const text = translateCodingWorkbench(locale, `codingWorkbench.mode.${mode}.description`);
         expect(text).toContain(".env");
-        expect(text).toMatch(locale === "en" ? /Keiko/u : /Keiko/u);
         expect(text).toMatch(
-          locale === "en" ? /never by the agent's shell/u : /nie die Shell des Agenten/u,
+          locale === "en" ? /agent’s direct file access/u : /direkten Dateizugriff des Agenten/u,
         );
-        expect(text).toMatch(
-          locale === "en" ? /outside the workspace/u : /außerhalb des Arbeitsbereichs/u,
+        expect(text).toContain("Keiko");
+        expect(text).not.toMatch(
+          /shell|no internet access|internet only here|never accessible|Internetzugriff gibt es nicht|Internet nur hier|nie zugänglich/iu,
         );
       }
-    }
-    expect(translateCodingWorkbench("en", "codingWorkbench.mode.governed-assist.short")).toBe(
-      "Reads freely; asks before every file change and command",
-    );
-    expect(translateCodingWorkbench("en", "codingWorkbench.mode.supervised-coding.short")).toBe(
-      "Routine edits and vetted project commands run; other commands ask",
-    );
-    expect(translateCodingWorkbench("en", "codingWorkbench.mode.autonomous-delivery.short")).toBe(
-      "Works without asking within the task's authority; internet only here",
-    );
-    for (const mode of ["governed-assist", "supervised-coding"] as const) {
-      expect(translateCodingWorkbench("en", `codingWorkbench.mode.${mode}.description`)).toContain(
-        "no internet access",
+      const full = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.mode.autonomous-delivery.description",
       );
-      expect(translateCodingWorkbench("de", `codingWorkbench.mode.${mode}.description`)).toContain(
-        "Internetzugriff gibt es nicht",
+      expect(full).toContain(
+        locale === "en"
+          ? "Merge requires separate approval"
+          : "Für einen Merge ist eine separate Genehmigung erforderlich",
+      );
+      const profile = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.info.toolProfile.mappedPlan",
+      );
+      expect(profile).not.toMatch(/shell/iu);
+      expect(profile).toContain(
+        locale === "en"
+          ? "account’s file and network access"
+          : "Datei- und Netzwerkrechten deines Kontos",
       );
     }
   });

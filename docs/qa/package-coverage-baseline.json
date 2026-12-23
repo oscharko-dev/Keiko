@@ -18,7 +18,7 @@
       }
     },
     "keiko-cli": {
-      "files": 84,
+      "files": 85,
       "uncoveredFiles": 0,
       "uncoveredLines": 621,
       "totalLines": 8089,
@@ -66,7 +66,7 @@
       }
     },
     "keiko-contracts": {
-      "files": 286,
+      "files": 287,
       "uncoveredFiles": 13,
       "uncoveredLines": 1726,
       "totalLines": 20942,
@@ -222,7 +222,7 @@
       }
     },
     "keiko-model-gateway": {
-      "files": 67,
+      "files": 68,
       "uncoveredFiles": 0,
       "uncoveredLines": 249,
       "totalLines": 6313,
@@ -270,7 +270,7 @@
       }
     },
     "keiko-security": {
-      "files": 62,
+      "files": 70,
       "uncoveredFiles": 2,
       "uncoveredLines": 260,
       "totalLines": 4923,
@@ -282,7 +282,7 @@
       }
     },
     "keiko-server": {
-      "files": 1337,
+      "files": 1358,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,
@@ -306,7 +306,7 @@
       }
     },
     "keiko-tools": {
-      "files": 78,
+      "files": 80,
       "uncoveredFiles": 0,
       "uncoveredLines": 382,
       "totalLines": 5339,
@@ -318,7 +318,7 @@
       }
     },
     "keiko-ui": {
-      "files": 922,
+      "files": 932,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,
@@ -330,7 +330,7 @@
       }
     },
     "keiko-verification": {
-      "files": 21,
+      "files": 22,
       "uncoveredFiles": 0,
       "uncoveredLines": 31,
       "totalLines": 1168,
@@ -678,11 +678,6 @@
       "lines": 0
     },
     "packages/keiko-ui/src/lib/commands-api.ts": {
-      "governance": "ratcheted",
-      "tolerance": 0.5,
-      "lines": 0
-    },
-    "packages/keiko-ui/src/lib/container-api.ts": {
       "governance": "ratcheted",
       "tolerance": 0.5,
       "lines": 0

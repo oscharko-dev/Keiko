@@ -99,7 +99,7 @@ describe("portable release-trust workflow", () => {
     const stage = workflowJob("stage");
     expect(stage.strategy.matrix.include).toEqual([
       { platform_target: "windows-x64", runner: "windows-2025" },
-      { platform_target: "macos-arm64", runner: "macos-15" },
+      { platform_target: "macos-arm64", runner: "macos-26" },
       { platform_target: "macos-x64", runner: "macos-15-intel" },
     ]);
     expect(stage.if).toContain("github.event_name == 'push'");
@@ -233,10 +233,22 @@ describe("portable release-trust workflow", () => {
     expect(assemble.if).toContain("needs.secure-read-harness.result == 'success'");
     const harness = workflowJob("secure-read-harness");
     expect(harness.if).toBe(workflowJob("stage").if);
-    expect(harness.strategy.matrix.include).toEqual(workflowJob("stage").strategy.matrix.include);
-    expect(namedStep(harness, "Run executable secure-read adversarial harness").run).toBe(
-      "node native/secure-workspace-read/test-protocol.mjs",
+    // Every staged target is attacked exactly once: macos-arm64 inside its stage, the others beside.
+    const inStage = namedStep(
+      workflowJob("stage"),
+      "Run executable secure-read adversarial harness",
     );
+    expect(inStage.if).toBe("matrix.platform_target == 'macos-arm64'");
+    expect(harness.strategy.matrix.include).toEqual(
+      workflowJob("stage").strategy.matrix.include.filter(
+        (leg) => leg.platform_target !== "macos-arm64",
+      ),
+    );
+    const besideStage = namedStep(harness, "Run executable secure-read adversarial harness");
+    for (const step of [inStage, besideStage]) {
+      expect(step.run).toBe("node native/secure-workspace-read/test-protocol.mjs");
+      expect(step["continue-on-error"]).toBeUndefined();
+    }
     // A stable tag assembles only after its release inputs were judged; a dev rehearsal leaves them
     // to Core quality and may find the job skipped, never failed.
     expect(assemble.if).toContain(

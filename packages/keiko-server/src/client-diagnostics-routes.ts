@@ -82,6 +82,7 @@ import {
   CLIENT_CODING_WORKBENCH_TOOL_PROFILES,
   CLIENT_CODING_WORKBENCH_INTERACTIONS,
   CLIENT_CODING_WORKBENCH_READINESS_RETRY_OUTCOMES,
+  CLIENT_CODING_WORKBENCH_START_BLOCKERS,
   CLIENT_CODING_WORKBENCH_DELIVERY_STEPS,
   CLIENT_CODING_WORKBENCH_DELIVERY_STATES,
   CLIENT_CODING_WORKBENCH_PROGRESS_STATES,
@@ -103,6 +104,7 @@ import {
   CLIENT_EDITOR_LINE_ENDING_SOURCES,
   CLIENT_GROUNDING_MUTATION_SURFACES,
   CLIENT_VOICE_DIALOGUE_FAILURE_STAGES,
+  CLIENT_GIT_CLIENT_OPERATION_KINDS,
   CLIENT_GIT_CLIENT_OPERATION_FAILURE_OUTCOMES,
   CLIENT_SESSION_REPAIR_ROUTINE_OUTCOMES,
   isClientBindingIngestRequest,
@@ -536,14 +538,7 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: [
-        "repository-clone",
-        "repository-register",
-        "checkout-selection",
-        "status-read",
-        "branches-read",
-        "summary-read",
-      ],
+      values: CLIENT_GIT_CLIENT_OPERATION_KINDS,
     },
     // Routine outcomes never reach this failure line. Repository failures retain both the
     // lifecycle settlement and this structured diagnostic with frames and cause evidence.
@@ -1150,6 +1145,40 @@ const CLIENT_SESSION_REPAIR_FAILED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// PR #3625 review: a manual retry's attempt, minted client-side the moment Retry is clicked so its
+// settlement — `client.git-operation.settled` below, or `client.diagnostic` on a genuine failure —
+// can carry the SAME correlation id even when a newer automatic read supersedes it before it
+// settles. Without this line, a superseded retry left no trace that the operator ever retried.
+const CLIENT_GIT_OPERATION_ATTEMPTED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "client.git-operation.attempted",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "client-diagnostics-routes.logClientGitOperationAttempted",
+  fields: {
+    operation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [
+        "status-read",
+        "branches-read",
+        "summary-read",
+        "remotes-read",
+        "repository-clone",
+        "repository-register",
+      ],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "start",
+  analyzerProjection: "timeline",
+  failureClasses: ["client-git-operation"],
+  proofIds: ["client.git-operation.attempted.line"],
+  releaseImpact: "patch",
+});
+
 // PR #3625 review: a git-client operation settling as ROUTINE evidence — an add-repository result
 // discarded after it actually succeeded, or a manual retry that recovered or was superseded by a
 // newer read — reaches this lifecycle-appropriate operation instead of the failure-shaped
@@ -1168,14 +1197,7 @@ const CLIENT_GIT_OPERATION_SETTLED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: [
-        "repository-clone",
-        "repository-register",
-        "checkout-selection",
-        "status-read",
-        "branches-read",
-        "summary-read",
-      ],
+      values: CLIENT_GIT_CLIENT_OPERATION_KINDS,
     },
     outcome: {
       type: "string",
@@ -1196,67 +1218,6 @@ const CLIENT_GIT_OPERATION_SETTLED_OPERATION = defineActivityLogOperation({
   analyzerProjection: "timeline",
   failureClasses: ["client-git-operation"],
   proofIds: ["client.git-operation.settled.line"],
-  releaseImpact: "patch",
-});
-
-// PR #3625 review: a manual retry's attempt, minted client-side the moment Retry is clicked so its
-// settlement — `client.git-operation.settled` above, or `client.diagnostic` on a genuine failure —
-// can carry the SAME correlation id even when a newer automatic read supersedes it before it
-// settles. Without this line, a superseded retry left no trace that the operator ever retried.
-const CLIENT_GIT_OPERATION_ATTEMPTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "client.git-operation.attempted",
-  category: "diagnostic",
-  owner: "keiko-server",
-  emitter: "client-diagnostics-routes.logClientGitOperationAttempted",
-  fields: {
-    operation: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: [
-        "status-read",
-        "branches-read",
-        "summary-read",
-        "repository-clone",
-        "repository-register",
-      ],
-    },
-  },
-  causal: "correlation",
-  lifecycle: "start",
-  analyzerProjection: "timeline",
-  failureClasses: ["client-git-operation"],
-  proofIds: ["client.git-operation.attempted.line"],
-  releaseImpact: "patch",
-});
-
-// PR #3678 review: the chat's Knowledge Pod picker offered no usable pod. The availability counts
-// used to ride only the free-text message, which ingest reduces to a digest, so the log could not
-// tell a missing bound pod from one still indexing. One line per distinct picture, counts only.
-const CLIENT_KNOWLEDGE_CATALOG_UNAVAILABLE_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "client.knowledge-catalog.unavailable",
-  category: "diagnostic",
-  owner: "keiko-server",
-  emitter: "client-diagnostics-routes.logClientKnowledgeCatalog",
-  fields: {
-    podCount: { type: "integer", dataClass: "count", required: true },
-    readyPodCount: { type: "integer", dataClass: "count", required: true },
-    setCount: { type: "integer", dataClass: "count", required: true },
-    boundCount: { type: "integer", dataClass: "count", required: true },
-    missingCount: { type: "integer", dataClass: "count", required: true },
-    notReadyCount: { type: "integer", dataClass: "count", required: true },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
-  },
-  causal: "correlation",
-  lifecycle: "state",
-  analyzerProjection: "timeline",
-  failureClasses: ["client-knowledge-catalog"],
-  proofIds: ["client.knowledge-catalog.unavailable.line"],
   releaseImpact: "patch",
 });
 
@@ -1475,6 +1436,8 @@ const CLIENT_EVIDENCE_INSPECTED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const RESTORED_RUN_COUNT = { type: "integer", dataClass: "count", required: true } as const;
+
 // #3876 review: after a reload the Workbench restores a settled run's conversation from Coding
 // History into the timeline, within the safe-activity contract's bounds, and shows what the feed
 // cannot carry in the transcript. One line per distinct restoration: where the run's messages went,
@@ -1489,12 +1452,12 @@ const CLIENT_CODING_RUN_RESTORED_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "client-diagnostics-routes.logCodingClientReport",
   fields: {
-    timelineCount: { type: "integer", dataClass: "count", required: true },
-    transcriptCount: { type: "integer", dataClass: "count", required: true },
-    cutCount: { type: "integer", dataClass: "count", required: true },
-    turnCount: { type: "integer", dataClass: "count", required: true },
-    feedBytes: { type: "integer", dataClass: "count", required: true },
-    transcriptChars: { type: "integer", dataClass: "count", required: true },
+    timelineCount: RESTORED_RUN_COUNT,
+    transcriptCount: RESTORED_RUN_COUNT,
+    cutCount: RESTORED_RUN_COUNT,
+    turnCount: RESTORED_RUN_COUNT,
+    feedBytes: RESTORED_RUN_COUNT,
+    transcriptChars: RESTORED_RUN_COUNT,
     historyTruncated: { type: "boolean", dataClass: "closed-enum", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -1604,6 +1567,12 @@ const CLIENT_CODING_WORKBENCH_INTERACTION_OPERATION = defineActivityLogOperation
       dataClass: "closed-enum",
       required: false,
       values: CLIENT_CODING_WORKBENCH_READINESS_RETRY_OUTCOMES,
+    },
+    startBlocker: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: CLIENT_CODING_WORKBENCH_START_BLOCKERS,
     },
     attempt: { type: "integer", dataClass: "count", required: false },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -2385,6 +2354,34 @@ function projectClientStageContext(
   if (request.voiceDialogueStage !== undefined)
     extra.voiceDialogueStage = request.voiceDialogueStage;
 }
+
+// PR #3678 review: the chat's Knowledge Pod picker offered no usable pod. The availability counts
+// used to ride only the free-text message, which ingest reduces to a digest, so the log could not
+// tell a missing bound pod from one still indexing. One line per distinct picture, counts only.
+const CLIENT_KNOWLEDGE_CATALOG_UNAVAILABLE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "client.knowledge-catalog.unavailable",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "client-diagnostics-routes.logClientKnowledgeCatalog",
+  fields: {
+    podCount: { type: "integer", dataClass: "count", required: true },
+    readyPodCount: { type: "integer", dataClass: "count", required: true },
+    setCount: { type: "integer", dataClass: "count", required: true },
+    boundCount: { type: "integer", dataClass: "count", required: true },
+    missingCount: { type: "integer", dataClass: "count", required: true },
+    notReadyCount: { type: "integer", dataClass: "count", required: true },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["client-knowledge-catalog"],
+  proofIds: ["client.knowledge-catalog.unavailable.line"],
+  releaseImpact: "patch",
+});
 
 function logClientKnowledgeCatalog(
   request: ClientDiagnosticIngestRequest,

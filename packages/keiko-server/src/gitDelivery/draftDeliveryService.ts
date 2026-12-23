@@ -1,3 +1,10 @@
+import { bindDraftRenewal } from "../coding-runtime/codingRuntimeDraftDeliveryStore.js";
+import { sameVerifiedCheckout } from "./verifiedCommitFacts.js";
+import {
+  approvalRequestIsLive,
+  issueApprovalOnce,
+  withdrawApprovalRequest,
+} from "../coding-runtime/approvalRequest.js";
 import type {
   CodingRuntimeDeliveryResult,
   CodingRuntimeDeliveryReview,
@@ -143,7 +150,8 @@ function deliveryAction(proposal: PreparedDraftDelivery): "push" | "pull-request
 export class DraftDeliveryController implements DraftDeliveryService {
   private generation = 0;
   private busy = false;
-  private proposal: PreparedDraftDelivery | undefined;
+  private proposal:
+    (PreparedDraftDelivery & { readonly checkout: DraftDeliveryRunContext }) | undefined;
   private leases = new WeakMap<
     object,
     { proposal: PreparedDraftDelivery; claim: GitDeliveryApprovalRequirement }
@@ -152,9 +160,14 @@ export class DraftDeliveryController implements DraftDeliveryService {
   private store(): typeof DEFAULT_GIT_DELIVERY_APPROVAL_STORE {
     return this.options.execution?.approvalStore ?? DEFAULT_GIT_DELIVERY_APPROVAL_STORE;
   }
+  private withdrawProposal(): void {
+    if (this.proposal !== undefined) withdrawApprovalRequest(this.proposal.approvalBinding);
+    this.proposal = undefined;
+  }
+
   public invalidate(): void {
     this.generation += 1;
-    this.proposal = undefined;
+    this.withdrawProposal();
     this.leases = new WeakMap();
   }
   public review(id: string): PreparedDraftDelivery | undefined {
@@ -162,19 +175,25 @@ export class DraftDeliveryController implements DraftDeliveryService {
     const context = this.options.context();
     if (value?.record.proposalId !== id || context?.runId !== value.record.binding.runId)
       return undefined;
-    if (value.expiresAtMs <= draftNow(this.options) || !context.stillAuthorized()) return undefined;
+    if (!sameVerifiedCheckout(context, value.checkout) || !context.stillAuthorized())
+      return undefined;
+    if (!approvalRequestIsLive(value.approvalBinding, value.expiresAtMs, draftNow(this.options)))
+      return undefined;
     const current = currentDraft(this.options, context);
     return sameProposal(current, value) ? value : undefined;
   }
   public issueApproval(id: string): GitDeliveryIssuedApproval | undefined {
     const proposal = this.review(id);
     if (proposal === undefined) return undefined;
-    const issued = this.store().issue({
-      binding: proposal.approvalBinding,
-      approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
-      nowMs: draftNow(this.options),
-      ttlMs: proposal.expiresAtMs - draftNow(this.options),
-    });
+    const issued = issueApprovalOnce(proposal.approvalBinding, () =>
+      this.store().issue({
+        binding: proposal.approvalBinding,
+        approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
+        nowMs: draftNow(this.options),
+        ttlMs: proposal.expiresAtMs - draftNow(this.options),
+      }),
+    );
+    if (issued === undefined) return undefined;
     draftApprovalChanged(this.options, proposal, "approval-issued");
     return issued;
   }
@@ -199,11 +218,21 @@ export class DraftDeliveryController implements DraftDeliveryService {
     draftApprovalChanged(this.options, proposal, "approval-consumed");
     return lease;
   }
-  public proposePush(): Promise<CodingRuntimeDeliveryResult> {
-    return this.run((context) => this.preparePush(context));
+  public proposePush(signal?: AbortSignal): Promise<CodingRuntimeDeliveryResult> {
+    return this.run((context) => this.preparePush(context), { check: () => true, signal }, true);
   }
-  public proposePullRequest(title: string): Promise<CodingRuntimeDeliveryResult> {
-    return this.run((context) => this.preparePullRequest(context, title));
+  public proposePullRequest(
+    title: string,
+    signal?: AbortSignal,
+  ): Promise<CodingRuntimeDeliveryResult> {
+    return this.run(
+      (context) => this.preparePullRequest(context, title),
+      {
+        check: () => true,
+        signal,
+      },
+      true,
+    );
   }
   public reconcile(): Promise<CodingRuntimeDeliveryResult> {
     return this.run((context) => this.reconcileCurrent(context));
@@ -235,20 +264,39 @@ export class DraftDeliveryController implements DraftDeliveryService {
   private async run(
     work: (context: DraftDeliveryRunContext) => Promise<CodingRuntimeDeliveryResult>,
     guard?: DeliveryGuard,
+    preparingProposal = false,
   ): Promise<CodingRuntimeDeliveryResult> {
     const context = this.context(guard);
     if (context === undefined) return this.contextRefusal();
     if (this.busy) return this.busyRefusal(context);
+    const before = preparingProposal ? this.draftRevision(context) : undefined;
     this.busy = true;
     try {
       assertDraftAuthority(context);
       return this.loggedRefusal(context, await work(context));
     } catch (error) {
+      if (this.cancelledUnchangedProposal(context, before, guard?.signal))
+        return this.loggedRefusal(context, unavailable("authority-denied"));
       return this.failure(context, error);
     } finally {
       this.busy = false;
     }
   }
+  private cancelledUnchangedProposal(
+    context: DraftDeliveryRunContext,
+    before: number | null | undefined,
+    signal: AbortSignal | undefined,
+  ): boolean {
+    return (
+      before !== undefined && signal?.aborted === true && this.draftRevision(context) === before
+    );
+  }
+
+  // Preparation can be cancelled with no changed ledger and another live proposal still waiting.
+  private draftRevision(context: DraftDeliveryRunContext): number | null {
+    return currentDraft(this.options, context)?.revision ?? null;
+  }
+
   // The run has no verified delivery context (`repository-required`), or the caller's guard no
   // longer holds (`authority-denied`). Both used to answer one bare refusal with no log line, so the
   // model saw no cause and invented one (Coding Workbench live lab, 2026-10-30).
@@ -292,7 +340,7 @@ export class DraftDeliveryController implements DraftDeliveryService {
     return unavailable("operation-in-flight");
   }
   private failure(context: DraftDeliveryRunContext, error: unknown): CodingRuntimeDeliveryResult {
-    this.proposal = undefined;
+    this.withdrawProposal();
     const reason = error instanceof DraftDeliveryFailure ? error.reason : "provider-failed";
     const failureKind = errorKindOf(error);
     const detail = describeError(error);
@@ -396,9 +444,9 @@ export class DraftDeliveryController implements DraftDeliveryService {
   ): Promise<CodingRuntimeDeliveryResult> | undefined {
     if (prior?.binding.headSha !== binding.headSha || prior.phase === "recovery-required")
       return undefined;
-    return prior.phase !== "push-proposed" || this.review(prior.proposalId) !== undefined
-      ? Promise.resolve(recorded(prior))
-      : this.reconcileCurrent(context);
+    return prior.phase === "push-proposed"
+      ? this.repeatedProposal(context, prior, binding)
+      : Promise.resolve(recorded(prior));
   }
   private async pushProposal(
     context: DraftDeliveryRunContext,
@@ -450,7 +498,8 @@ export class DraftDeliveryController implements DraftDeliveryService {
     if (recordRefusal !== undefined) return unavailable(recordRefusal);
     const binding = pullRequestBindingOf(current.binding);
     await assertDraftLocalCandidate(this.options, context, binding);
-    if (this.samePrProposal(current, title)) return recorded(current);
+    if (current.phase === "pr-proposed")
+      return this.repeatedProposal(context, current, binding, title);
     if (current.phase !== "pushed") return this.reconcileCurrent(context);
     const remote = await readDraftRemoteState(this.options, context, binding);
     assertKnownDraftIdentity(current, remote);
@@ -518,10 +567,30 @@ export class DraftDeliveryController implements DraftDeliveryService {
       return [];
     }
   }
-  private samePrProposal(record: DraftDeliveryRecord, title: string): boolean {
-    if (record.phase !== "pr-proposed") return false;
-    const proposal = this.review(record.proposalId);
-    return proposal?.command.kind === "pr-create" && proposal.command.title === title;
+  private repeatedProposal(
+    context: DraftDeliveryRunContext,
+    record: DraftDeliveryRecord,
+    binding: DraftDeliveryBinding,
+    title?: string,
+  ): Promise<CodingRuntimeDeliveryResult> {
+    const proposal = this.proposal;
+    if (
+      proposal === undefined ||
+      !sameDraftRecord(record, proposal.record) ||
+      !sameVerifiedCheckout(context, proposal.checkout) ||
+      (proposal.command.kind === "pr-create" && proposal.command.title !== title)
+    )
+      return this.reconcileCurrent(context);
+    if (this.review(record.proposalId) !== undefined) return Promise.resolve(recorded(record));
+    const next = proposalRecord(this.options, binding, proposal.command, record);
+    if (!bindDraftRenewal(proposal, next)) return this.reconcileCurrent(context);
+    // Preserve the reviewed bytes and expected remote head. Execution rechecks both under
+    // a new, separately approved binding. A restart has no in-memory withdrawal proof.
+    storeDraft(this.options, context, next, record.revision);
+    const review = { ...proposal.review, record: next };
+    return Promise.resolve(
+      this.acceptProposal(context, next, proposal.command, review, proposal.expectedRemoteHead),
+    );
   }
   private pullRequestProposal(
     context: DraftDeliveryRunContext,
@@ -564,7 +633,9 @@ export class DraftDeliveryController implements DraftDeliveryService {
     expectedRemoteHead: string | undefined,
   ): CodingRuntimeDeliveryResult {
     assertDraftAuthority(context);
+    this.withdrawProposal();
     this.proposal = Object.freeze({
+      checkout: context,
       record,
       command: Object.freeze(command),
       review: Object.freeze(review),
@@ -656,7 +727,7 @@ export class DraftDeliveryController implements DraftDeliveryService {
     const adopted = this.getOrAdopt(context);
     if (adopted === undefined) return unavailable("verified-commit-required");
     branchBindingOf(adopted.binding);
-    this.proposal = undefined;
+    this.withdrawProposal();
     if (adopted.phase === "pushed" || adopted.phase === "recovery-required")
       return recorded(adopted);
     return recorded(
@@ -701,7 +772,7 @@ export class DraftDeliveryController implements DraftDeliveryService {
     );
     if (!stillCurrent()) return unavailable("proposal-unavailable");
     assertKnownDraftIdentity(current, remote);
-    this.proposal = undefined;
+    this.withdrawProposal();
     if (current.phase !== "recovery-required")
       current = advanceDraft(
         this.options,

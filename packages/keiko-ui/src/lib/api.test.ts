@@ -1887,6 +1887,18 @@ describe("files API helpers", () => {
     );
   });
 
+  it("forwards an abort signal from fetchGitBlame to the underlying fetch", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("request seen"));
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const input = { root: "/repo", path: "src/a.ts", startLine: 1, maxLines: 20 };
+    await expect(fetchGitBlame(input, controller.signal)).rejects.toThrow("request seen");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(init.signal?.aborted).toBe(true);
+  });
+
   // #2906 review (comment 3865167732): fetchGitStructuredDiff had no `signal` parameter at all,
   // so the git-gutter bridge's per-refresh AbortController could never stop an in-flight
   // structured-diff request early -- a superseded refresh just had its stale result ignored on
@@ -2877,6 +2889,27 @@ describe("cloneRepository", () => {
       signal: controller.signal,
     });
     const rejection = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort(new DOMException("Cancelled", "AbortError"));
+    await rejection;
+  });
+
+  it("sends a remotes read with the caller's correlation id and cancellation", async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const rejection = expect(
+      fetchGitRemotes("/repo", { signal: controller.signal, correlationId: "ui_remotes-0001" }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.stringify([...new Headers(fetchMock.mock.calls[0]?.[1]?.headers)])).toContain(
+      "ui_remotes-0001",
+    );
+
     controller.abort(new DOMException("Cancelled", "AbortError"));
     await rejection;
   });

@@ -1,4 +1,5 @@
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { codingToolEditPresentation } from "./codingToolFacade.js";
 
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -95,10 +96,12 @@ function firstTurnToolStates(
 // #4491: a user message Keiko dispatched itself keeps its closed origin in the feed; the person's
 // own message never carries one, and an origin on an assistant message is refused.
 describe("coding safe-activity projection: the origin of a user message", () => {
-  function openProjection(): ReturnType<typeof createCodingSafeActivityProjection> {
+  function openProjection(
+    record: (event: ServerDiagnosticRecord) => void = () => undefined,
+  ): ReturnType<typeof createCodingSafeActivityProjection> {
     const projection = createCodingSafeActivityProjection({
       now: () => 1_721_323_200_000,
-      diagnostics: { record: (): void => undefined },
+      diagnostics: { record },
     });
     projection.open({
       runId: RUN_ID,
@@ -108,6 +111,68 @@ describe("coding safe-activity projection: the origin of a user message", () => 
     });
     return projection;
   }
+
+  it("reports a broken progress subscriber once without interrupting or changing history", () => {
+    const record = vi.fn();
+    const projection = openProjection(record);
+    const healthy = vi.fn();
+    const before = projection.currentContent();
+    projection.subscribeContent(vi.fn(), () => {
+      throw new Error("private-progress-body");
+    });
+    projection.subscribeContent(vi.fn(), healthy);
+    const step = projection.beginModelStep?.(RUN_ID);
+    step?.write({ step: 1, chars: 4 });
+    step?.write({ step: 1, chars: 8 });
+    expect(healthy).toHaveBeenCalledTimes(2);
+    expect(projection.currentContent()).toEqual(before);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        correlationId: RUN_ID,
+        operation: "coding-runtime.safe-activity",
+        source: "coding-runtime.progress-subscriber",
+        errorClass: "Error",
+      }),
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain("private-progress-body");
+  });
+
+  it("starts a subscriber attached during progress delivery on the next frame", () => {
+    const projection = openProjection();
+    const late = vi.fn();
+    const register = vi.fn().mockImplementationOnce(() => {
+      projection.subscribeContent(vi.fn(), late);
+    });
+    projection.subscribeContent(vi.fn(), register);
+    const step = projection.beginModelStep?.(RUN_ID);
+    step?.write({ step: 1, chars: 4 });
+    expect(register).toHaveBeenCalledOnce();
+    expect(late).not.toHaveBeenCalled();
+    step?.write({ step: 1, chars: 12 });
+    expect(late).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ runId: RUN_ID, chars: 12 }),
+    );
+  });
+
+  it("routes live counts only to the current step and never stores them in history", () => {
+    const projection = openProjection();
+    const activity = vi.fn();
+    const counts = vi.fn();
+    projection.subscribeContent(activity, counts);
+    expect(projection.beginModelStep?.("foreign")).toBeUndefined();
+    const first = projection.beginModelStep?.(RUN_ID);
+    const second = projection.beginModelStep?.(RUN_ID);
+    first?.write({ step: 1, chars: 12 });
+    second?.write({ step: 2, chars: 24 });
+    expect(activity).not.toHaveBeenCalled();
+    expect(counts.mock.calls).toEqual([
+      [{ kind: "model-progress", runId: RUN_ID, step: 2, chars: 24 }],
+    ]);
+    expect(projection.currentContent()?.feed).not.toHaveProperty("chars");
+    projection.interrupt(RUN_ID, "run-ended");
+    second?.write({ step: 2, chars: 36 });
+    expect(counts).toHaveBeenCalledTimes(1);
+  });
 
   it("projects a Keiko turn with its origin, the person's without one, and validates the feed", () => {
     const projection = openProjection();
@@ -2873,6 +2938,36 @@ describe("failed tool rows", () => {
     // A stop is recorded once per run as the interruption, never as a failed call.
     expect(failedLines(log)).toEqual([]);
   });
+
+  it.each([
+    ["POLICY_DENIED", "keiko-refused"],
+    ["EDIT_LEASE_REFUSED", "keiko-refused"],
+    ["EDIT_COMMIT_FAILED", "tool-error"],
+    ["TIMED_OUT", "timed-out"],
+  ] as const)(
+    "keeps the origin of %s in both the timeline and the failed call log",
+    (code, failureOrigin) => {
+      const log = createBufferedServerLogSink();
+      const projection = assistantTurn({ activityLog: log });
+      const presentation = codingToolEditPresentation({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code }],
+      });
+      projection.ingest(RUN_ID, {
+        kind: "tool",
+        messageId: "msg_answer",
+        callId: "call_edit",
+        tool: "keiko_changeset_edit",
+        occurredAt: "2026-07-18T17:00:00.002Z",
+        state: "failed",
+        presentation,
+      });
+      expect(projection.currentContent()?.feed).toMatchObject({
+        turns: [{ tools: [{ presentation: { refusalReason: code, failureOrigin } }] }],
+      });
+      expect(failedLines(log)).toMatchObject([{ correlationId: RUN_ID, extra: { failureOrigin } }]);
+    },
+  );
 
   it("writes the line of a failed call the full turn had no room for", () => {
     const log = createBufferedServerLogSink();

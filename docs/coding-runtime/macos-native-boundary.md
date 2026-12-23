@@ -6,8 +6,9 @@ uses the dev-lane process backend (`macos-app-sandbox`, ADR-0163 D9). This page 
 states about that boundary. Each statement names the test that proves it from the shell of a real
 run of the pinned runtime, and the positive control that shows the same action succeeds
 unconfined. A sentence without a proof is not published; what does not hold is listed under
-limits. The proofs run on macOS 15 on Apple silicon, from the runtime a checkout stages; Intel Macs,
-other macOS releases and the portable `Keiko.app` are not proven here.
+limits. The proofs run on macOS 26 on Apple silicon, from the runtime a checkout stages; Intel Macs,
+other macOS releases and the portable `Keiko.app` are not proven here. No workflow runs on macOS 15
+on Apple silicon: GitHub assigned no such runner when the jobs moved (22 December 2026).
 
 The proofs run in the **macOS native boundary** lane (`.github/workflows/macos-native-boundary.yml`)
 on a pull request that touches the boundary, every night, and before every release, where the npm
@@ -27,6 +28,10 @@ Suites, abbreviated below:
   `.github/workflows/coding-workbench-customer-shape.yml`.
 - **C**: `packages/keiko-tools/src/exec.darwin-custody.test.ts`, a governed check step on the real
   kernel.
+
+The lane also runs `packages/keiko-security/src/macos-url-opener.darwin.real.test.ts`, the browser
+opener against the system's osascript (ADR-0141, Opener delivery). It is no statement about the
+coding boundary.
 
 Governed checks (type check, tests, lint, build) run on this Mac without a container runtime under
 Seatbelt with the step's sandbox member, and a step settles only once the member proves that no

@@ -367,7 +367,10 @@ export function holdsKeikoDataFolder(
   folders: readonly string[] = keikoDataFolders(),
 ): boolean {
   if (!isAbsolute(path)) return false;
-  return folders.some(
-    (folder) => containsPath(path, folder) || containsPath(path, folderSystemName(folder)),
-  );
+  // The launch path itself can be a link or short name. Keep the lexical comparisons too:
+  // state can be announced before it exists, and a link below the launch folder can point out.
+  const resolved = systemName(path) ?? path;
+  const holds = (folder: string): boolean =>
+    containsPath(path, folder) || (path !== resolved && containsPath(resolved, folder));
+  return folders.some((folder) => holds(folder) || holds(folderSystemName(folder)));
 }

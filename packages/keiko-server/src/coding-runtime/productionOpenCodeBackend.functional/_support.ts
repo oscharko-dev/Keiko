@@ -41,7 +41,7 @@ import {
   type ServerDiagnosticSink,
 } from "../../diagnostics-log.js";
 import type { VerificationRunnerManager } from "../../editor/verificationRunner.js";
-import { editorAgentWorkspaceRootDigest } from "../../editor/agentAuthorityRegistry.js";
+import { reviewedEditIdentity } from "../runtimeEditIdentity.js";
 import type { WorkspaceLifecycleService } from "../../task-workspace/types.js";
 import type { CodingRuntimeEvidenceAggregator } from "../codingRuntimeEvidenceAggregator.js";
 import type {
@@ -599,14 +599,7 @@ function functionalMutationLeaseRequest(
 ): CodingRuntimeEditorMutationLeaseRequest | undefined {
   const authorityRef = action.authorityRef;
   if (authorityRef === undefined) return undefined;
-  return {
-    authorityRef,
-    runId: authorityRef.runId,
-    envelopeDigest: authorityRef.envelopeDigest,
-    workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
-    actionId: action.actionId,
-    idempotencyKey: action.idempotencyKey,
-  };
+  return reviewedEditIdentity(action, authorityRef, workspaceRoot);
 }
 
 function editorDenied(code: string): FunctionalEditorActionResult {

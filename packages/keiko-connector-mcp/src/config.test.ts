@@ -79,7 +79,9 @@ it("accepts only a Windows owner-private verdict for the opened configuration fi
     verdict.mockReturnValueOnce({ kind: "owner-private" });
     const parse = vi.fn(jiraConfig);
     try {
-      expect(() => loadConfiguration(["--config", path], parse)).toThrow(/Limit access/u);
+      expect(() => loadConfiguration(["--config", path], parse)).toThrow(
+        /could not confirm that the configuration file is private.*nobody else can change/u,
+      );
       expect(parse).not.toHaveBeenCalled();
       expect(loadConfiguration(["--config", path], parse).writesEnabled).toBe(false);
       expect(inspect.mock.calls.map(([files]) => files)).toEqual([[path], [path]]);

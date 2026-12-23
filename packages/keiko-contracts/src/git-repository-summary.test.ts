@@ -186,7 +186,12 @@ describe("validateGitRepositorySummary", () => {
 // GitRepositorySummary but none were validated when present.
 describe("validateGitRepositorySummary optional fields (KEIKO-0310)", () => {
   it("accepts every declared unavailable reason with a bounded message", () => {
-    for (const reason of ["not-a-repository", "unsafe-repository", "git-error"] as const) {
+    for (const reason of [
+      "not-a-repository",
+      "unsafe-repository",
+      "git-error",
+      "timeout",
+    ] as const) {
       const input = validSummary();
       delete input.upstream;
       delete input.lastSync;
@@ -405,7 +410,12 @@ describe("validateGitRemotesResponse", () => {
   });
 
   it("accepts every declared unavailable reason (KEIKO-0310)", () => {
-    for (const reason of ["not-a-repository", "unsafe-repository", "git-error"] as const) {
+    for (const reason of [
+      "not-a-repository",
+      "unsafe-repository",
+      "git-error",
+      "timeout",
+    ] as const) {
       expect(
         validateGitRemotesResponse({ ...validRemotes(), available: false, remotes: [], reason }),
       ).toEqual({ ok: true });

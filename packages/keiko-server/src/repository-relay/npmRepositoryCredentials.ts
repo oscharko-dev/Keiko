@@ -22,7 +22,7 @@ import {
  * from the given environment; any other `${...}` form is refused.
  */
 const NPM_ENV = /^([A-Za-z_]\w*)$/u;
-const NPMRC_MAX_CHARS = 256 * 1024;
+export const NPMRC_MAX_CHARS = 256 * 1024;
 const SCOPE_REGISTRY = /^(@[a-z0-9][\w.-]*):registry$/iu;
 const AUTH_KEY = /^(\/\/.+\/):(_authToken|_auth|username|_password)$/u;
 
@@ -36,15 +36,47 @@ function unquoted(value: string): string {
     : value;
 }
 
+// npm's ini reader decodes directory settings before substituting environment
+// variables. A comment in a profile value must not change the pinned registry.
+function npmrcDirectory(value: string): string {
+  const stripped = unquoted(value);
+  if (stripped !== value) {
+    if (value.startsWith("'")) return stripped.trim();
+    // Double quotes use JSON string escapes. An unmatched escape, raw quote
+    // or control character leaves the quoted value invalid as a host path.
+    const literal = stripped.replace(/\\(?:["\\/bfnrt]|u[\da-fA-F]{4})/gu, "");
+    if (/["\\\p{Cc}]/u.test(literal)) return value;
+    const decoded: unknown = JSON.parse(value);
+    return typeof decoded === "string" ? decoded.trim() : value;
+  }
+  return unescapedDirectory(value);
+}
+
+function unescapedDirectory(value: string): string {
+  let result = "";
+  for (let i = 0; i < value.length; i++) {
+    const char = value.charAt(i);
+    if (char === ";" || char === "#") break;
+    if (char === "\\" && i + 1 < value.length && String.raw`\;#`.includes(value.charAt(i + 1))) i++;
+    result += value.charAt(i);
+  }
+  return result.trim();
+}
+
 /** The `key=value` pairs of an ini-style config; the last occurrence of a key wins. */
-function npmrcEntries(npmrc: string): ReadonlyMap<string, string> {
+export function npmrcEntries(npmrc: string): ReadonlyMap<string, string> {
   const entries = new Map<string, string>();
-  for (const line of npmrc.slice(0, NPMRC_MAX_CHARS).split(/\r?\n/u)) {
+  for (const line of npmrc.split(/\r?\n/u)) {
     const text = line.trim();
     if (text === "" || text.startsWith(";") || text.startsWith("#")) continue;
     const separator = text.indexOf("=");
     if (separator <= 0) continue;
-    entries.set(text.slice(0, separator).trim(), unquoted(text.slice(separator + 1).trim()));
+    const key = text.slice(0, separator).trim();
+    const value = text.slice(separator + 1).trim();
+    entries.set(
+      key,
+      key === "globalconfig" || key === "prefix" ? npmrcDirectory(value) : unquoted(value),
+    );
   }
   return entries;
 }
@@ -85,6 +117,14 @@ function authForRegistry(
     if (found !== undefined) return found;
   }
   return undefined;
+}
+
+/** Whether the selected registry's nearest auth entry needs the host process environment. */
+export function npmCredentialUsesEnvironment(npmrc: string, registryUrl: string): boolean {
+  if (npmrc.length > NPMRC_MAX_CHARS) return true;
+  const url = new URL(registryUrl);
+  const auth = authForRegistry(authByPrefix(npmrcEntries(npmrc), url.protocol), url);
+  return auth !== undefined && Object.values(auth).some(isInterpolated);
 }
 
 type FieldResolution =
@@ -200,6 +240,9 @@ export function resolveNpmRegistries(
   ownOrigin?: string,
 ): RepositoryResolution {
   const tally = new RefusalTally();
+  if (npmrc.length > NPMRC_MAX_CHARS) {
+    return { repositories: [], refusals: { "document-refused": 1 } };
+  }
   const entries = npmrcEntries(npmrc);
   const allowedEnv = repositoryResolutionEnvironment(env);
   const repositories: ResolvedRepository[] = [];

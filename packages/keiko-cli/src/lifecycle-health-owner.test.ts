@@ -121,14 +121,15 @@ async function start(deps: LifecycleCliDeps): Promise<number> {
 }
 
 describe("UI startup launch-bound health admission", () => {
+  // An answer that does not match is never a healthy start; the process still lives and is kept.
   it.each(["matched", "foreign", "missing", "invalid", "late"] as const)(
-    "admits only a timely matching fresh launch: %s",
+    "admits only a timely matching fresh launch, and ends none: %s",
     async (health) => {
       const { deps, pidPath, killed, spawned } = fixture("fresh", health);
       expect(await start(deps)).toBe(health === "matched" ? 0 : 1);
       expect(spawned).toHaveBeenCalledTimes(1);
-      expect(killed).toHaveBeenCalledTimes(health === "matched" ? 0 : 1);
-      expect(existsSync(pidPath)).toBe(health === "matched");
+      expect(killed).not.toHaveBeenCalled();
+      expect(existsSync(pidPath)).toBe(true);
     },
   );
 

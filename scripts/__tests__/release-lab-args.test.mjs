@@ -1,9 +1,24 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { claimOutputDirectory, parseArgs } from "../testing/release-lab/prepare-artifact.mjs";
-import { splitArgs } from "../testing/release-lab/run.mjs";
+import {
+  splitArgs,
+  releaseLabExitCode,
+  journeyReport,
+  collectResults,
+} from "../testing/release-lab/run.mjs";
 import { hostCommand } from "../testing/release-lab/windows-command.mjs";
 
 // On Windows the lab runs npm.cmd and npx.cmd through cmd.exe, which receives the arguments joined
@@ -62,6 +77,64 @@ describe("release lab commands", () => {
     }
   });
 
+  it("refuses a filesystem root and the working directory or its parents even with a valid claim", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-release-lab-cwd-"));
+    try {
+      claimOutputDirectory(dir);
+      const cwd = join(dir, "run");
+      claimOutputDirectory(cwd);
+      const script = fileURLToPath(
+        new URL("../testing/release-lab/prepare-artifact.mjs", import.meta.url),
+      );
+      for (const target of [parse(dir).root, ".", cwd, ".."]) {
+        // Even a broken guard cannot remove files or run an install in this child.
+        const result = spawnSync(
+          process.execPath,
+          ["--permission", "--allow-fs-read=*", script, "--out", target],
+          { cwd, encoding: "utf8" },
+        );
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(
+          "refusing a filesystem root, working directory or its parent",
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a link to a claimed output directory and preserves the original files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-release-lab-link-"));
+    try {
+      const out = join(dir, "out");
+      claimOutputDirectory(out);
+      const witness = join(out, "partial.tgz");
+      writeFileSync(witness, "");
+      const link = join(dir, "alias");
+      symlinkSync(out, link, "junction");
+      expect(() => claimOutputDirectory(link)).toThrow(/symbolic link/u);
+      expect(existsSync(witness)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Creating a file symlink on Windows can require elevation. Directory junctions above do not.
+  it.skipIf(process.platform === "win32")("refuses a borrowed ownership marker", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-release-lab-marker-"));
+    try {
+      const out = join(dir, "owned");
+      claimOutputDirectory(out);
+      const foreign = join(dir, "foreign");
+      mkdirSync(foreign);
+      const marker = ".keiko-release-lab-output";
+      symlinkSync(join(out, marker), join(foreign, marker));
+      expect(() => claimOutputDirectory(foreign)).toThrow(/not claimed by this release lab/u);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("replaces only an output directory the lab claimed, also after a failed run", () => {
     const dir = mkdtempSync(join(tmpdir(), "keiko-release-lab-out-"));
     try {
@@ -81,5 +154,60 @@ describe("release lab commands", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("default release smoke evidence", () => {
+  const catalogue = JSON.parse(
+    readFileSync(new URL("../../tests/e2e/journeys/catalogue.json", import.meta.url), "utf8"),
+  );
+  const clock = catalogue.journeys
+    .flatMap((j) => j.cases)
+    .find((c) => c.title.startsWith("uf-4630 "));
+  function report(status, grep = splitArgs([]).run.grep, expectedStatus = "passed") {
+    const results = collectResults({
+      specs: [
+        { file: "release-smoke.spec.ts", title: "unrelated pass", tests: [{ status: "expected" }] },
+        ...(status === undefined
+          ? []
+          : [{ file: clock.spec, title: clock.title, tests: [{ status, expectedStatus }] }]),
+      ],
+    });
+    return {
+      grep,
+      globalErrors: 0,
+      counts: { passed: 1, failed: 0, flaky: 0 },
+      journeys: journeyReport(catalogue, results),
+    };
+  }
+
+  it.each([undefined, "skipped"])(
+    "rejects a green report without the time advance case (%s)",
+    (status) => {
+      expect(releaseLabExitCode(report(status), 0)).toBe(2);
+    },
+  );
+  it.each(["@smoke", "uf-4757"])("rejects a mixed pass and skip in %s", (grep) => {
+    const green = report("expected", grep);
+    const mixed = { ...green, counts: { ...green.counts, skipped: 1 } };
+    expect(releaseLabExitCode(mixed, 0)).toBe(2);
+    expect(releaseLabExitCode(mixed, 1)).toBe(1);
+    expect(releaseLabExitCode({ ...mixed, counts: { ...mixed.counts, failed: 1 } }, 0)).toBe(1);
+  });
+
+  it("accepts the time advance case only when the rest of the lab passes too", () => {
+    expect(releaseLabExitCode(report("expected"), 0)).toBe(0);
+    expect(releaseLabExitCode(report("expected"), 1)).toBe(1);
+    expect(releaseLabExitCode(report(undefined, "uf-4757"), 0)).toBe(0);
+    expect(releaseLabExitCode({ ...report("expected"), journeys: [] }, 0)).toBe(2);
+  });
+  it("does not count an expected failure as proof of time advance", () => {
+    expect(releaseLabExitCode(report("expected", "@smoke", "failed"), 0)).not.toBe(0);
+  });
+  it("requires the unique J22 time advance case", () => {
+    const result = report("expected");
+    const journey = result.journeys.find((item) => item.id === "J22");
+    expect(releaseLabExitCode({ ...result, journeys: [journey, journey] }, 0)).toBe(2);
+    expect(releaseLabExitCode({ ...result, journeys: [{ ...journey, id: "J23" }] }, 0)).toBe(2);
   });
 });

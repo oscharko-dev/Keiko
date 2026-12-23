@@ -1,3 +1,4 @@
+import { unavailableWindowsSupervisor } from "./windowsHelperAvailability.js";
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -76,9 +77,10 @@ import type {
 import { createPackagedSecureWorkspaceTextReadPort } from "./packagedSecureWorkspaceTextRead.js";
 import type { ProductionCodingRuntimeResolverInput } from "./productionCodingRuntimeResolver.js";
 import { portableInstallLayoutPresent } from "./productionPortableCodingRuntime.js";
-import type {
-  SecureWorkspaceTextReadDeps,
-  SecureWorkspaceTextReadPort,
+import {
+  createContainedWorkspaceTextReadPort,
+  type SecureWorkspaceTextReadDeps,
+  type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 
 type ProductionOpenCodePorts = Pick<
@@ -265,6 +267,7 @@ function recordUnqualifiedInstall(
 }
 
 export interface ProductionOpenCodeActivationInput {
+  readonly scheduleWorkspacePatchCleanup?: ProductionOpenCodeBackendInput["scheduleWorkspacePatchCleanup"];
   readonly historyCapture?: ProductionOpenCodeBackendInput["historyCapture"];
   /** The server's native session continuity service (S02/S03, #3904); absent keeps fresh sessions. */
   readonly sessionContinuity?: ProductionOpenCodeBackendInput["sessionContinuity"];
@@ -289,7 +292,10 @@ export interface ProductionOpenCodeActivationInput {
     "waitForObservedRequest" | "verifyObserved" | "clear" | "toolProfile" | "bindContinuationRoute"
   > &
     Partial<
-      Pick<OpenCodeGatewayReadinessRegistry, "bindMappedMcpTools" | "mappedMcpReadinessRejected">
+      Pick<
+        OpenCodeGatewayReadinessRegistry,
+        "bindMappedMcpTools" | "mappedMcpReadinessRejected" | "bindWindowsShell"
+      >
     >;
   readonly resolveGatewayRunMetadata?:
     ((modelId: string) => CodingWorkbenchSidecarGatewayRunMetadata | undefined) | undefined;
@@ -461,6 +467,7 @@ function activatedPorts(
 ): ProductionOpenCodePorts {
   return {
     backend: createProductionOpenCodeBackend({
+      scheduleWorkspacePatchCleanup: input.scheduleWorkspacePatchCleanup,
       historyCapture: input.historyCapture,
       sessionContinuity: input.sessionContinuity,
       requiresCompleteReasoningHistory: input.requiresCompleteReasoningHistory,
@@ -571,17 +578,11 @@ function recordWorkbenchActivation(
   );
 }
 
-/**
- * #4068 (ADR-0043 D21): the verified supervisor confines every Windows run itself, as the signed-in
- * user, in an AppContainer without network capabilities. No installed service gates readiness and
- * nothing asks for elevation. Every Windows launch carries the gateway policy and only that
- * supervisor can enforce it, so a Windows runtime without a supervisor pin or helper stays
- * unavailable. No host state changes this, hence a constant rather than a probe.
- */
+/** Only a verified discovery can distinguish an unavailable helper from a missing pin. */
 export function windowsRuntimeRefusal(
   portable: ResolvedPortableOpenCodeRuntime,
 ): "gateway-service-unqualified" | undefined {
-  if (portable.target !== "windows-x64") return undefined;
+  if (portable.target !== "windows-x64" || unavailableWindowsSupervisor(portable)) return undefined;
   return windowsGatewayHelperPin(portable) === undefined || portable.nativeHelperPath === undefined
     ? "gateway-service-unqualified"
     : undefined;
@@ -652,6 +653,7 @@ function resolveRuntime(input: RuntimeDiscoveryHost): ResolvedRuntime {
   const activityLog = input.activityLog ?? processServerLogSink();
   const correlationId = newCorrelationId();
   const host = {
+    workbench: true,
     env: input.env,
     platform: input.platform,
     arch: input.arch,
@@ -720,9 +722,14 @@ function recordDevLaneDiscovery(
           lane: discovery.runtime.lane,
           target: discovery.runtime.target,
           evidenceClass: discovery.runtime.evidenceClass,
-          secureReadHelperSha256: discovery.runtime.secureRead.artifact.sha256,
-          secureReadByteCap:
-            discovery.runtime.secureRead.artifact.byteCap ?? SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
+          ...(discovery.runtime.secureRead
+            ? {
+                secureReadHelperSha256: discovery.runtime.secureRead.artifact.sha256,
+                secureReadByteCap:
+                  discovery.runtime.secureRead.artifact.byteCap ??
+                  SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
+              }
+            : {}),
           ...(discovery.runtime.nativeHelperSha256 === undefined
             ? {}
             : { runtimeSupervisorSha256: discovery.runtime.nativeHelperSha256 }),
@@ -795,10 +802,17 @@ function resolveSecureRead(
   if (input.secureWorkspaceTextRead !== undefined) return input.secureWorkspaceTextRead;
   if (input.resolveWorkspaceRoot === undefined) return undefined;
   try {
+    if ("readerUnavailable" in portable && portable.readerUnavailable !== undefined)
+      return createContainedWorkspaceTextReadPort({
+        unavailable: portable.readerUnavailable,
+        resolveWorkspaceRoot: input.resolveWorkspaceRoot,
+      });
     const safeCwd = join(input.runtimeStateDir, "coding-runtime", "secure-read");
     mkdirSync(safeCwd, { recursive: true, mode: 0o700 });
     if (isDevLaneRuntime(portable)) {
+      if (!portable.secureRead) return undefined;
       return createDevLaneSecureWorkspaceTextReadPort({
+        allowContainedReadOnLaunchRefusal: true,
         binding: portable.secureRead,
         resolveWorkspaceRoot: input.resolveWorkspaceRoot,
         safeCwd,
@@ -806,6 +820,7 @@ function resolveSecureRead(
     }
     if ("evidenceClass" in portable) return undefined;
     return createPackagedSecureWorkspaceTextReadPort({
+      allowContainedReadOnLaunchRefusal: true,
       runtime: portable,
       resolveWorkspaceRoot: input.resolveWorkspaceRoot,
       safeCwd,

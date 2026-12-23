@@ -103,6 +103,64 @@ describe("released Windows gateway helper pin", () => {
     });
   });
 
+  it.each(["production", "evaluation"] as const)(
+    "offers the approved Windows Workbench without the installed supervisor (%s)",
+    (lane) => {
+      const root = portableInstall(lane);
+      const input = {
+        env: {},
+        platform: "win32" as const,
+        arch: "x64",
+        installRoot: root,
+        attestation: attestation(root),
+        windowsPortableApproval: evaluationArtifactApproval(),
+      };
+      const path = join(root, "runtime", "native", "keiko-runtime-supervisor.exe");
+      expect(discoverQualifiedPortableOpenCode(input)).toBeDefined();
+      unlinkSync(path);
+      expect(discoverQualifiedPortableOpenCode(input)).toBeUndefined();
+      const workbench = { ...input, workbench: true };
+      const runtime = discoverQualifiedPortableOpenCode(workbench);
+      expect(runtime?.windowsSupervisorUnavailable).toBe("missing");
+      expect(runtime?.nativeHelperPath).toBeUndefined();
+      expect(runtime?.nativeHelperSha256).toBeUndefined();
+      expect(discoverReleasedWindowsGatewayHelper(workbench)).toBeUndefined();
+      unlinkSync(join(root, "runtime", "native", "keiko-secure-workspace-read.exe"));
+      expect(discoverQualifiedPortableOpenCode(workbench)?.readerUnavailable).toBe("missing");
+      writeFileSync(path, "changed");
+      expect(discoverQualifiedPortableOpenCode(workbench)).toBeUndefined();
+    },
+  );
+
+  it("keeps installed gateway discovery strict with shared Workbench options", () => {
+    const root = portableInstall("evaluation");
+    const input = {
+      env: {},
+      platform: "win32" as const,
+      arch: "x64",
+      installRoot: root,
+      workbench: true,
+      windowsPortableApproval: evaluationArtifactApproval(),
+    };
+    unlinkSync(join(root, "runtime", "native", "keiko-secure-workspace-read.exe"));
+    expect(discoverQualifiedPortableOpenCode(input)?.readerUnavailable).toBe("missing");
+    expect(discoverReleasedWindowsGatewayHelper(input)).toBeUndefined();
+  });
+
+  it("refuses a missing evaluation supervisor if the sidecar lacks independent approval", () => {
+    const root = portableInstall("evaluation");
+    unlinkSync(join(root, "runtime", "native", "keiko-runtime-supervisor.exe"));
+    expect(
+      discoverQualifiedPortableOpenCode({
+        env: {},
+        platform: "win32",
+        arch: "x64",
+        installRoot: root,
+        workbench: true,
+      }),
+    ).toBeUndefined();
+  });
+
   it("never promotes a self-consistent manifest without independent artifact approval", () => {
     const runtime = discoverEvaluation(portableInstall("evaluation"));
     expect(runtime).toBeDefined();

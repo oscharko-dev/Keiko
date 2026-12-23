@@ -46,7 +46,7 @@ function Invoke-AccountProgram([string]$Name, [string]$Password, [string]$Progra
     $start.UserName = $Name
     $start.Password = ConvertTo-SecureString $Password -AsPlainText -Force
     $process = [System.Diagnostics.Process]::Start($start)
-    if (!$process.WaitForExit($Minutes * 60000)) {
+    if (-not $process.WaitForExit($Minutes * 60000)) {
         Write-Host "the account script did not end within $Minutes minutes"
     } else { Write-Host "the account script ended with $($process.ExitCode)" }
     Stop-AccountProcesses $Name
@@ -60,7 +60,7 @@ function Invoke-AccountProgram([string]$Name, [string]$Password, [string]$Progra
 }
 
 function Remove-StandardAccount([string]$Name) {
-    if (!(Get-LocalUser -Name $Name -ErrorAction SilentlyContinue)) { return }
+    if (-not (Get-LocalUser -Name $Name -ErrorAction SilentlyContinue)) { return }
     Stop-AccountProcesses $Name
     Remove-LocalUser -Name $Name
 }

@@ -188,6 +188,22 @@ describe("GET /api/git/summary", () => {
     expect((result.body as { remotes?: unknown }).remotes ?? []).toEqual([]);
   });
 
+  it("answers unavailable, not an empty remote list, when the remote read failed", async () => {
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(porcelain(["# branch.head main", "# branch.ab +0 -0"])))
+      .mockResolvedValueOnce({ ...ok(""), exitCode: 128, stderr: "fatal: bad config line 1" })
+      .mockResolvedValue(ok(""));
+
+    const result = await handleGitSummary(
+      ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      deps(runner, (value) => value),
+    );
+
+    expect(result.body).toMatchObject({ available: false, reason: "git-error" });
+  });
+
   it("deduplicates repeated summary reads for the same deps and root within the TTL", async () => {
     const runner = vi
       .fn<GitProcessRunner>()
@@ -734,21 +750,29 @@ describe("GET /api/git/history", () => {
     });
   });
 
-  it("returns empty history for a repository with no commits", async () => {
-    const runner = vi
-      .fn<GitProcessRunner>()
-      .mockResolvedValueOnce(ok(`${root}\n`))
-      .mockResolvedValueOnce(
-        fail("fatal: your current branch 'main' does not have any commits yet"),
+  // An empty-repository diagnostic from a run the deadline ended proves nothing: the read is incomplete.
+  it.each([
+    ["reports empty history", undefined, { available: true, entries: [] }],
+    ["reports the timeout", true, { available: false, reason: "timeout", entries: [] }],
+  ] as const)(
+    "%s when an exit-128 empty-repository diagnostic has timedOut=%s",
+    async (_name, timedOut, expected) => {
+      const runner = vi
+        .fn<GitProcessRunner>()
+        .mockResolvedValueOnce(ok(`${root}\n`))
+        .mockResolvedValueOnce({
+          ...fail("fatal: your current branch 'main' does not have any commits yet", 128),
+          ...(timedOut === undefined ? {} : { timedOut }),
+        });
+
+      const result = await handleGitHistory(
+        ctx(`/api/git/history?root=${encodeURIComponent(root)}`),
+        deps(runner),
       );
 
-    const result = await handleGitHistory(
-      ctx(`/api/git/history?root=${encodeURIComponent(root)}`),
-      deps(runner),
-    );
-
-    expect(result.body).toMatchObject({ available: true, entries: [] });
-  });
+      expect(result.body).toMatchObject(expected);
+    },
+  );
 
   it("rejects a non-integer limit with a 400", async () => {
     const runner = vi.fn<GitProcessRunner>();

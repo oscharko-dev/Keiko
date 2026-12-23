@@ -5,17 +5,25 @@ import { describe, expect, it } from "vitest";
 import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
 
 describe("OpenCode selectable primary agents (#3897)", () => {
-  it("offers plan only on the native service, whose own policy makes it read-only", () => {
+  it("offers Plan on the native service under its own read-only policy", () => {
     expect(openCodeSelectableAgents("native")).toEqual(CODING_WORKBENCH_AGENTS);
     expect(openCodeSelectableAgents("native")).toContain("plan");
   });
 
   it.each(OPENCODE_TOOL_PROFILES.filter((profile) => profile !== "native"))(
-    "keeps the governed %s profile on the default agent: its mapped tools bypass OpenCode's plan policy",
+    "keeps %s on Build without a verified target",
     (profile) => {
       expect(openCodeSelectableAgents(profile)).toEqual(["build"]);
     },
   );
+
+  it("admits the two built-in agents only for Windows direct and native profiles", () => {
+    expect(openCodeSelectableAgents("direct", "windows-x64")).toEqual(CODING_WORKBENCH_AGENTS);
+    expect(openCodeSelectableAgents("direct", "macos-arm64")).toEqual(["build"]);
+    expect(openCodeSelectableAgents("direct", "linux-x64")).toEqual(["build"]);
+    expect(openCodeSelectableAgents("code-mode", "windows-x64")).toEqual(["build"]);
+    expect(isAgentAdmitted(CODING_WORKBENCH_AGENTS, "reviewer", false)).toBe(false);
+  });
 
   it("never offers an agent outside the closed Workbench vocabulary", () => {
     for (const profile of OPENCODE_TOOL_PROFILES) {

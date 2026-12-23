@@ -52,6 +52,8 @@ export interface FolderSelectionRequest {
   readonly root: string;
   readonly requestedBy: string;
   readonly correlationId?: string;
+  /** The person chose their own folder for this Workbench (see `OwnFolderChoice`). */
+  readonly placeChosen?: boolean | undefined;
   /** Reselecting a persisted record: the folder must still have the identity it was saved with. */
   readonly expectedWorkspaceId?: string;
 }
@@ -172,7 +174,7 @@ function requireFolderRoot(store: UiStore, root: string, correlationId?: string)
   }
   if (isGitRepository(root)) {
     throw new TaskWorkspaceError(
-      "INVALID_REQUEST",
+      "FOLDER_IS_REPOSITORY",
       "This folder is a Git repository; select it as a repository instead.",
     );
   }
@@ -190,6 +192,7 @@ function recordFolderSelection(
     workspaceId: folderWorkspaceId(identity),
     taskId: folderTaskId(identity),
     correlationId: request.correlationId,
+    placeChoice: request.placeChosen === true ? "person" : undefined,
     workspaceKind: "folder",
   });
 }
@@ -213,7 +216,12 @@ function activateFolder(
   const workspaceId = folderWorkspaceId(identity);
   return pointerStore.transaction(() => {
     instances.upsert(folderInstance(request.root, identity, atIso, instances.getById(workspaceId)));
-    pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso });
+    pointerStore.set({
+      workspaceId,
+      setBy: request.requestedBy,
+      atIso,
+      placeChosen: request.placeChosen === true,
+    });
     const active = getActive();
     if (active === undefined) {
       throw new TaskWorkspaceError("POINTER_DRIFT", "The folder could not be verified.");

@@ -292,7 +292,6 @@ function createCodingWorkbenchRuntimeActions({
     sourceSequence,
   } = resources;
   const {
-    acknowledgeRecovery,
     cancelStart,
     decideApproval,
     pause,
@@ -321,7 +320,10 @@ function createCodingWorkbenchRuntimeActions({
       // The same model picked again changes nothing, so a Start that waits on it keeps waiting and
       // the explicit check is asked for only when no Start already runs it.
       if (modelId !== null && stateRef.current.selectedModelId === modelId) {
-        if (intent.current.startWait === null) void refreshSource(false, undefined, true);
+        if (intent.current.startWait === null && stateRef.current.checkingToolsFor !== modelId) {
+          dispatch({ kind: "tool-check-started", modelId });
+          void refreshSource(false, undefined, true);
+        }
         return;
       }
       // Another model ends the wait of a Start that was checking the old one.
@@ -359,7 +361,6 @@ function createCodingWorkbenchRuntimeActions({
     stop,
     takeover,
     retry,
-    acknowledgeRecovery,
     pause,
     resume,
     submitFollowUp,
@@ -384,7 +385,6 @@ export function useCodingWorkbenchRuntimeActions(
     sourceSequence,
   } = resources;
   const {
-    acknowledgeRecovery,
     cancelStart,
     decideApproval,
     pause,
@@ -415,7 +415,6 @@ export function useCodingWorkbenchRuntimeActions(
           sourceSequence,
         },
         mutations: {
-          acknowledgeRecovery,
           cancelStart,
           decideApproval,
           pause,
@@ -431,7 +430,6 @@ export function useCodingWorkbenchRuntimeActions(
         },
       }),
     [
-      acknowledgeRecovery,
       cancelStart,
       decideApproval,
       dispatch,

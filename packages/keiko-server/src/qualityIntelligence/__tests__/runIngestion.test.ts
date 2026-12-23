@@ -1315,6 +1315,18 @@ describe("ingestInlineSources — capsule source (Issue #717)", () => {
     expect(result.ingestedAtoms[0]?.atom.redactionStatus).toBe("redacted");
   });
 
+  it.each([
+    ["github", "pat", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7H", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9"].join("_"),
+    ["npm", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2"].join("_"),
+    ["glpat", "Aa1Bb2Cc3Dd4Ee5Ff6Gg"].join("-"),
+  ])("keeps an issuer-prefixed access token out of the source label %#", (token) => {
+    const docs = [{ documentId: "notes", text: "Plain requirement text." }];
+    const resolver = (_capsuleId: string): readonly { documentId: string; text: string }[] => docs;
+    const result = ingest(inputWithResolver([capsuleSource(`Notes ${token}`, "cap-l")], resolver));
+    expect(result.ingestedAtoms).not.toHaveLength(0);
+    expect(JSON.stringify(result)).not.toContain(token);
+  });
+
   // ── Byte-budget parity with workspace/file sources (Epic #710, Issue #717) ──
   it("caps an oversized capsule document to the per-document byte budget", () => {
     const huge = "A".repeat(64_000); // 64 KB > 16 KB per-document cap

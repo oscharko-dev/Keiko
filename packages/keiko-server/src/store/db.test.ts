@@ -1248,3 +1248,29 @@ describe("openNodeUiDatabase — store.opened activity log (Wave 4a, epic #3233 
     }
   });
 });
+
+it("rotates locked originals so an older blocked page cannot starve later cleanup", () => {
+  const store = createInMemoryUiStore();
+  try {
+    const cleanup = store.patchCleanup;
+    if (cleanup === undefined) throw new Error("Missing patch cleanup store");
+    const scope = "1".repeat(64);
+    const receipts = Array.from({ length: 65 }, (_, index) => ({
+      scope,
+      token: `12345678-9123-4123-a123-${String(index).padStart(12, "0")}`,
+      identityDigest: "2".repeat(64),
+      contentDigest: "3".repeat(64),
+    }));
+    cleanup.remember(receipts);
+    const first = cleanup.pending(scope);
+    expect(first).toHaveLength(64);
+    expect(first).not.toContainEqual(receipts[64]);
+    // No original was removable. A later authorized edit must still see the next receipt.
+    expect(cleanup.pending(scope)[0]).toEqual(receipts[64]);
+    expect(cleanup.pending("4".repeat(64))).toEqual([]);
+    cleanup.forget(receipts.map(({ token }) => token));
+    expect(cleanup.pending(scope)).toEqual([]);
+  } finally {
+    store.close();
+  }
+});

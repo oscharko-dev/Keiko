@@ -21,13 +21,14 @@ export function viewportOverlayPosition(input: {
   readonly viewportHeight: number;
   readonly gap: number;
   readonly preferUp: boolean;
+  readonly minimumHeightAbove?: number;
 }): OverlayPosition {
   const edge = 16;
   const width = Math.max(0, Math.min(input.width, input.viewportWidth - edge * 2));
   const above = Math.max(0, input.anchor.top - edge - input.gap);
   const below = Math.max(0, input.viewportHeight - input.anchor.bottom - edge - input.gap);
   const openUp = input.preferUp
-    ? above >= Math.min(input.height, 96) || above >= below
+    ? above >= Math.min(input.height, input.minimumHeightAbove ?? 96) || above >= below
     : below < input.height && above > below;
   const maxHeight = Math.max(
     0,

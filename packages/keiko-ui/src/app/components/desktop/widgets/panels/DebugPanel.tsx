@@ -20,6 +20,7 @@ import type {
   WatchEvaluationResult,
   WatchExpression,
 } from "@oscharko-dev/keiko-contracts";
+import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { resolveDebugLaunchTarget } from "../cards/debugLaunchTarget";
 import { debugStartFailure, type DebugStartFailure } from "../cards/debugRequestError";
@@ -614,19 +615,21 @@ export function DebugPanel({
     });
   };
 
-  // A frame already open in the active editor only needs to be revealed (scrolled/highlighted) via
-  // the lightweight onRevealFrame path; routing it through openEditorFile as well would re-run a
-  // full window layout patch and un-minimize/z-bump the editor window on every single step, even
-  // though neither the open file nor the window needs to change. Only a frame in a DIFFERENT file
-  // needs the heavier open-a-file path, which already reveals the target line via lineStart/lineEnd.
+  // Prefer an in-place reveal when the host supplies one. A matching filename alone
+  // cannot move the cursor, so other hosts need the same addressed request as a file switch.
   const selectFrame = (frame: StackFrame): void => {
     setSelectedFrameRef(frame.frameRef);
-    if (frame.sourceFileId !== undefined && frame.sourceFileId === activeFile) {
-      onRevealFrame?.(frame);
+    const request = frameRequest(root, frame);
+    if (request === null) return;
+    if (request.path === activeFile && onRevealFrame !== undefined) {
+      onRevealFrame(frame);
       return;
     }
-    const request = frameRequest(root, frame);
-    if (request !== null) openEditorFile?.(request);
+    if (openEditorFile === undefined) return;
+    const settle = startFilesNavigationEvidence("editor project selection");
+    const result = openEditorFile(request);
+    settle(undefined, result.ok ? "applied" : "unavailable");
+    setActionError(!result.ok);
   };
 
   const expand = (row: TreeRow): void => {

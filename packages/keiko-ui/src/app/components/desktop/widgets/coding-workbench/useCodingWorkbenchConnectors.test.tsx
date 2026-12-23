@@ -1,8 +1,10 @@
+import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { AtlassianConnectorMetadata } from "@/lib/atlassian-connectors-api";
+import { notifyGitHubConnectorsChanged } from "@/lib/github-pods-api";
 
 import type { McpServerCatalogStatus, McpServerChoice } from "../../useMcpServerChoices";
 import { offeredCodingWorkbenchPodTools } from "@/lib/coding-workbench-live-state";
@@ -477,10 +479,86 @@ describe("a Jira or GitHub Pod pick from a list that cannot admit it", () => {
     expect(result.current.jiraPodId).toBeUndefined();
     expect(result.current.githubPodId).toBeUndefined();
   });
+
+  it("withdraws a GitHub Pod choice until the post-change catalog read settles", async () => {
+    github.list.mockResolvedValue([gitHubPod(true)]);
+    const list = (): Promise<readonly AtlassianConnectorMetadata[]> => Promise.resolve([]);
+    const first = renderHook(() => useCodingWorkbenchConnectors(list));
+    const sibling = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(sibling.result.current.menu.github?.pods).toHaveLength(1));
+    act(() => first.result.current.menu.github?.onChange(GITHUB_POD));
+    expect(first.result.current.githubPodId).toBe(GITHUB_POD);
+    const read = deferred<readonly GitHubPodView[]>();
+    github.list.mockReturnValue(read.promise);
+    const oldPick = sibling.result.current.menu.github?.onChange;
+    act(() => {
+      notifyGitHubConnectorsChanged();
+      oldPick?.(GITHUB_POD);
+    });
+    expect(sibling.result.current.githubPodId).toBeUndefined();
+    expect(sibling.result.current.menu.github?.loading).toBe(true);
+    expect(first.result.current.githubPodId).toBe(GITHUB_POD);
+    act(() => first.result.current.menu.github?.onChange(null));
+    expect(first.result.current.githubPodId).toBeUndefined();
+    await act(async () => read.resolve([gitHubPod(false)]));
+    act(() => oldPick?.(GITHUB_POD));
+    expect(sibling.result.current.githubPodId).toBeUndefined();
+  });
 });
 
 // #4698 review: a runtime that cannot serve Pods never gets one sent, and the menu says why.
 describe("the runtime's Pod capability", () => {
+  it("does not read hidden Jira or GitHub lists on the Knowledge-only chooser", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result, rerender } = renderHook(
+      (enabled: boolean) => useCodingWorkbenchConnectors(list, "explicit", enabled),
+      { initialProps: false },
+    );
+    act(() => result.current.menu.onOpen?.());
+    expect(list).not.toHaveBeenCalled();
+    expect(github.list).not.toHaveBeenCalled();
+    rerender(true);
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(github.list).toHaveBeenCalledTimes(1);
+    rerender(false);
+    act(() => result.current.menu.onOpen?.());
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(github.list).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps only Knowledge scopes on the mapped relay alongside explicit server choices", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list, "explicit"));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    const knowledgeScopes = [{ kind: "capsule" as const, capsuleId: "cap-one" }];
+    const masked = withPodTools(
+      {
+        ...result.current,
+        knowledgeScopes,
+        githubPodId: OTHER_POD,
+        connectorScopes: ["issue-tracker.admin"],
+      },
+      "knowledge",
+    );
+    expect(masked.menu.knowledge).toBeDefined();
+    expect(masked.menu.knowledge).toBe(result.current.menu.knowledge);
+    expect(masked.menu).toMatchObject({
+      pods: [],
+      github: undefined,
+      jiraAdministrationEnabled: false,
+      knowledgeOnly: true,
+    });
+    expect(masked).toMatchObject({
+      jiraPodId: undefined,
+      githubPodId: undefined,
+      connectorScopes: undefined,
+      knowledgeScopes,
+      mcpServers: [],
+    });
+  });
+
   it("sends a picked Pod only where readiness said the runtime serves Pods", async () => {
     const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
@@ -515,7 +593,9 @@ describe("the runtime's Pod capability", () => {
     await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
     act(() => result.current.menu.onPodChange(READY_POD));
     await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
-    const offered = (runtimePreference: "managed-gateway" | "codex-subscription"): boolean | null =>
+    const offered = (
+      runtimePreference: "managed-gateway" | "codex-subscription",
+    ): ReturnType<typeof offeredCodingWorkbenchPodTools> =>
       offeredCodingWorkbenchPodTools({ runtimePreference, podTools: true });
 
     const codex = withPodTools(result.current, offered("codex-subscription"));

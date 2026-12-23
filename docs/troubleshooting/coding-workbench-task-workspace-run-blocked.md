@@ -70,75 +70,62 @@ preparation and checks that cancellation again before spawning. Delayed startup 
 actual stop result and cannot dispatch work after cancellation. Read the existing
 `coding-runtime.run.shutdown` event's `stateBefore` and `outcome` together with the settlement;
 `stateBefore=starting` is no longer an `invalid-intent` refusal. If teardown cannot prove complete
-tree exit, the honest result remains `recovery-required` rather than a reusable cancelled slot.
+tree exit, the run keeps its result and its note says that a program may still be running.
 
-After acknowledging a retained recovery entry in the Workbench, repository selection is available
-again only when the runtime manager reports `stopped`. The recovery entry stays visible until its
-successor starts. If selection still reports `RUN_ACTIVE` (`LOCK_CONTENTION` before #4666), the
-acknowledgement is absent or
-the host remains active / unreaped; deleting history or repeatedly restarting does not establish
-process containment.
+A run that was still working when the process ended shows the note "The run was interrupted" in its
+task. It blocks nothing: the same window, every other window and a new task can start at once.
 
 ---
 
-## After a restart, every repository is refused in the Coding Workbench
+## An interrupted run refuses every later start or repository (up to 1.7.2)
 
-| Field             | Value                                                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Severity          | High                                                                                                                     |
-| Surface           | Local server / Coding Workbench                                                                                          |
-| Stable identifier | `RUN_ACTIVE`, `coding-runtime.run.recovery-pending`, `coding-runtime.workspace-selection.refused`, `ACTIVE_RUN_CONFLICT` |
+| Field             | Value                                                                                                                                   |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Severity          | High                                                                                                                                    |
+| Surface           | Local server / Coding Workbench                                                                                                         |
+| Stable identifier | `CODING_RUNTIME_ACTIVE_RUN_CONFLICT`, `RUN_ACTIVE`, `coding-runtime.run.recovery-pending`, `coding-runtime.workspace-selection.refused` |
 
 **Symptom**
 
-Choosing another repository in the Coding Workbench fails, for every repository and on every retry
-(choosing the repository that is already selected answers `200` `unchanged` and is not refused).
-Releases before #4666 showed the generic "The selected checkout could not be opened. Choose a branch
-in Git, then try again." Since #4666 the notice says that a Coding run is still active or waits for its
-recovery to be confirmed. Confirmed removal of a repository with Coding tasks (the request
-carrying `removeCodingHistory=true`) is refused with `ACTIVE_RUN_CONFLICT` when the run that holds
-the slot is a run of that repository, or a run whose repository Keiko cannot tell; a run of another
-repository never refuses it. The unconfirmed request is answered with `PROJECT_HAS_CODING_TASKS`
-first.
+A run ends as "Recovery required". After "Acknowledge recovery" the button turns grey, and the next
+message is still refused, in the same window, in a new window and with a new worktree. Choosing
+another repository can fail as well. On Windows it can continue after Keiko was stopped and started
+again (#4944, #4965, #4966).
 
 **Root Cause**
 
-A run was live when the previous Keiko process ended without settling it: the machine restarted (an
-operating system update, for one), the process crashed, or a quit could not end the run cleanly. An
-ordinary quit that stops the run records it as cancelled and leaves nothing behind. At the next start
-a run left unsettled is `recovery-required` and keeps the runtime slot, because Keiko cannot know
-whether its last action went through. Until a person acknowledges the recovery, every task-workspace selection is refused
-with `RUN_ACTIVE` (`409` on `POST /api/task-workspaces/local`; releases before #4666 answered
-`LOCK_CONTENTION`), whichever repository is chosen.
-The "Reconcile before retrying" card at the top of the Workbench is the way out. The older generic
-text pointed at the branch instead.
+Up to 1.7.2 a run whose end Keiko could not prove kept its place until a person confirmed it. When
+the proof came late or a clean-up step failed once, the place stayed taken after the confirmation as
+well. A slow or refused PowerShell and a file of the run that another program holds were enough.
+
+Since 1.8.0 an ended run never blocks a later one. Finished work keeps its result. A run that was cut
+off is closed at once and shows the note "The run was interrupted". If one of its programs may still
+be running, the note says so and offers a new worktree. Nobody has to confirm anything.
 
 **Diagnostic Steps**
 
-1. Look for `op: "coding-runtime.run.recovery-pending"` after the latest `store.opened`. It names
-   the `runId` that holds the slot, whether this start interrupted it (`origin: "interrupted"`) or an
-   earlier one did (`carried-over`), and whether it was `acknowledged`.
-2. Each refused selection writes `op: "coding-runtime.workspace-selection.refused"` under the
-   request's correlation id. Its `blockedBy` is `recovery-unacknowledged`, `run-executing` or
-   `runtime-slot-held`. The same correlation carries the `task-workspace.lifecycle` line with
-   `operation: "activate"` and `failureKind: "RUN_ACTIVE"`, and the `request` line with
-   `status: 409`.
-3. `blockedBy: "runtime-slot-held"` means the runtime manager has not proven the process tree of the
-   run named by `runId` gone. Read that run's `coding-runtime.reap.stage` lines.
+1. Check the version: `keiko --version`. Releases before 1.8.0 show the symptom above.
+2. In 1.8.0 or later, look for `op: "coding-runtime.run.recovery-pending"` after the latest
+   `store.opened`. It names each run that this start closed (`origin: "interrupted"`), that an earlier
+   version had left open (`carried-over`) or whose Windows process was never proven to be gone
+   (`unchecked`).
+3. A refused selection writes `op: "coding-runtime.workspace-selection.refused"` with `blockedBy`:
+   `run-starting` and `run-executing` name a live run; `runtime-slot-held` names a run that is
+   ending right now. A refused start writes `coding-runtime.operation.refused` with `slotHold`.
+   `action-finishing` means that an action of Keiko, such as a check, still ends in that folder.
+4. Read the `coding-runtime.reap.stage` lines of that run. The folder is free after 60 s at the
+   latest; `folder-hold-expired` records that the limit was reached.
 
 **Resolution**
 
-In the Coding Workbench, check the interrupted run's result where it acted (files, Jira, Git), then
-press "Acknowledge recovery" on the "Reconcile before retrying" card and choose "Retry" on the
-repository notice.
+Update to 1.8.0. Runs that an earlier version left open are closed at the first start.
 
-If the selection is still refused after the acknowledgement and the refusal's `blockedBy` is
-`runtime-slot-held`, Keiko could not prove that the run's processes ended. Neither "Acknowledge
-recovery" nor "Stop run" frees that slot, because Keiko will not hand a repository to a new run while
-an old process might still write into it. Quit Keiko and start it again, then acknowledge the
-recovery as above if the card shows it once more. Do not delete Keiko's state folder or reinstall to get past this. It clears the
-block only because it discards the run's record together with every repository registration, Coding
-History and chat.
+On an earlier version, quit Keiko, end its remaining processes or restart the computer, and start
+Keiko again. Do not delete Keiko's state folder and do not reinstall: that discards every repository
+registration, Coding History and chat.
+
+In the interrupted task, check the result of the last action where it acted (files, Jira, Git)
+before you go on. Keiko never sends it again by itself.
 
 ---
 
@@ -835,7 +822,8 @@ F9; runs `run-65084062444586162471229658028402064666` and
   `deadline-exhausted`, which counts the same `maxRuntimeMs` over the repair.
 - `model-call-failure` — the coding sidecar gateway reported the run's most recent model call as
   failed, and no later call of the run was answered. `stream-incomplete` (a timeout, a refused or
-  dropped connection, a stream that broke before the answer completed) settles
+  dropped connection, a stream that broke before the answer completed or carried a damaged data line,
+  which the gateway logs as `errorKind=validation-failed`) settles
   `provider-unavailable`, and so does `provider-failed` when the gateway also found that the provider
   could not serve the call — a retryable provider status (408, 429, 5xx), a rate limit or an open
   breaker that outlasted the gateway's outage window; that call's

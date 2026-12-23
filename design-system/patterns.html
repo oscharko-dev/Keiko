@@ -562,7 +562,7 @@
             provider, credentials or chat model) is the step <em>Set up a model</em>. Configured
             models that nobody activated yet, and the capability reasons that only mean something
             after a check (no tool calling, not coding-capable, tool calling unverified, not ready),
-            are the step <em>Activate a model</em> while no model is activated and one waits for its
+            are the step <em>Activate a model</em> while no model was checked and one waits for its
             check. A Workbench without a repository adds <em>Choose a repository</em>, which opens
             the window's own picker. The <a href="messages.html#mapping">shared mapping</a> treats
             an inactive runtime or a model that needs a larger context as setup. A policy denial is
@@ -683,6 +683,13 @@
             diff at the same size, in a viewer that stays fitted to the screen. Text, images and
             file metadata each sit in a named reading region that can receive Tab focus and scroll
             from the keyboard.
+          </p>
+          <p>
+            A short text, a list of keys or a question opens in the <b>compact</b> viewer (<span
+              class="cls"
+              >compact</span
+            >): the same window, at most 640 px wide and only as tall as what it says. A reading
+            window that holds one sentence looks broken.
           </p>
           <p>
             A multi-file diff has a file list beside the changes. When the reading area narrows,

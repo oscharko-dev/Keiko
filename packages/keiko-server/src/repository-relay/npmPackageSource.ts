@@ -1,4 +1,4 @@
-import { resolveNpmRegistries } from "./npmRepositoryCredentials.js";
+import { NPMRC_MAX_CHARS, resolveNpmRegistries } from "./npmRepositoryCredentials.js";
 import type { NpmConfigFiles, PackageSourceEnv } from "./packageSourceFiles.js";
 import type { RepositoryCredential, RepositoryRefusalCounts } from "./repositoryRelayTargets.js";
 
@@ -34,8 +34,13 @@ function environmentRegistryLines(env: PackageSourceEnv): readonly string[] {
  * npm's configuration as one text in npm's precedence: the global file, then the user file, then
  * the environment. The ini reader keeps the last occurrence of a key, so a later layer wins.
  */
-export function mergedNpmConfig(files: NpmConfigFiles, env: PackageSourceEnv = {}): string {
-  return [files.global ?? "", files.user ?? "", ...environmentRegistryLines(env)].join("\n");
+export function mergedNpmConfig(
+  files: Pick<NpmConfigFiles, "global" | "user">,
+  env: PackageSourceEnv = {},
+): string {
+  return [files.global, files.user, ...environmentRegistryLines(env)]
+    .filter((layer) => layer !== undefined)
+    .join("\n");
 }
 
 export type NpmPackageSource =
@@ -81,6 +86,9 @@ export function resolveNpmPackageSource(
 ): NpmPackageSource {
   // `null` asks for the default registry only: the registry any unscoped package comes from.
   const scope = options.scope === null ? "" : (options.scope ?? KEIKO_PACKAGE_SCOPE).toLowerCase();
+  // Check before looking for a declaration. A tail can also override the default registry's auth.
+  if (text.length > NPMRC_MAX_CHARS)
+    return { status: "refused", refusals: { "document-refused": 1 } };
   const declared = declaredKey(text, scope);
   if (declared === undefined) return { status: "default", registryUrl: PUBLIC_NPM_REGISTRY };
   const resolution = resolveNpmRegistries(text, env, options.ownOrigin);

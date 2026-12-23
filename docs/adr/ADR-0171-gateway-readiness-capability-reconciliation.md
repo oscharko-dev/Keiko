@@ -46,6 +46,12 @@ restored records and a count discarded per closed reason (`first-start`, `unread
 rest is counted under `capacity`), and a change that failed midway persists what it removed but never what it
 added. The credential is stored as a per-installation scrypt derivation, never a plain hash, and a
 record whose removal cannot be written is withdrawn whole and reported as a failed Deactivate.
+Amended 2026-12-23 (activated models lost on Windows): when the owner check of Windows has no answer
+for this one file (PowerShell refused, too slow or stopped, or the file could not be inspected), its
+content is used, because an activated model must survive a restart. The record holds digests only,
+every entry must still match the installation, the connection and the credential, and in
+the default location whoever can write it can also write `keiko.config.json` beside it. A record the check found not private is
+discarded as before, and every other file that needs the owner check stays refused.
 
 ## Context
 
@@ -159,10 +165,20 @@ its tool calling was never confirmed (the state after Gateway Setup, whose tool-
 without a verdict, or after an activation whose own step did) or its proof aged out, the Workbench
 lists the activated, not refuted models of that kind instead of an empty picker and offers one
 explicit action, "Check tool calling" (amended 2026-11-19). The action sends `check=1` for the
-selected model, exactly as a pick does, and the alert names that action; opening a window, a timer or
-a passive read still dispatches nothing. With an eligible model present the picker lists eligible
-models only, as before. The press is recorded as `client.coding-workbench.interaction`
-`tool-check-requested` (no fields). A connection is the provider entry
+selected model, exactly as a pick does. A status notice names the action. Opening a window, a timer or
+a passive read never starts a tool check. When another model is ready, the picker keeps the
+selected model if its proof expired in this window. It also keeps an explicitly saved model
+whose proof expired between visits. Both cases require a fresh check before Start or Retry.
+The person can select a ready alternative. Other expired entries stay out of the picker.
+A saved choice under renewal waits for the existing check. Once a window adopts a model,
+selecting a different one in a peer changes the preference for future windows only.
+During an explicit check the Workbench shows progress for the selected model and keeps the
+draft. A passive source refresh alone does not announce a tool check.
+The press is recorded as `client.coding-workbench.interaction`
+`tool-check-requested` (no fields). A window left open past the proof's 24 hours judges the proof by
+its own catalog entry: although its source was read while the proof was fresh, it names the lapsed
+proof and offers the same action, and never says that a check is running when none is (#4630). A
+connection is the provider entry
 with its credential; a proof another model's check persists advances the generation without
 changing the connection, so it repeats no check. Startup and explicit readiness probes share the
 interactive gateway's silence floor (#4038; fifteen minutes since the 2026-11-24 owner decision,
@@ -172,7 +188,8 @@ caller's wait and never authorizes an unverified model or cancels the configurat
 
 Chat creation uses the stored result as a default-model preference. Send, regeneration, grounded
 questions, model lists, page loads and passive Workbench profile reads consume the stored result
-without scheduling provider readiness work; only activation in Settings > Models starts a check.
+without scheduling provider readiness work. People request checks through activation or rechecking
+in Settings > Models, or explicitly check tool calling in the Workbench.
 This includes
 old failed results and unavailable observations. A passive profile read does not await background
 verification. Failed startup remains visible until explicit Settings verification, connection
@@ -362,9 +379,9 @@ over ready candidates only when no human choice remains, with the election Chat 
 wire order only as the tie-break). A human choice whose forced tool-call proof lapsed or was
 withdrawn is also kept pending while the server renews it: the models wire reports
 `toolCallingRenewalPending` for a LiteLLM chat model whose automatic verification is open, and the
-browser holds only such a choice (`isCodingWorkbenchProofRenewing`). A choice that is refuted,
-never proven, not a chat model, observed unready or not being renewed still falls back to a usable
-alternative. The retired wire field `conversationReadinessStale` is removed from the contract:
+browser distinguishes this state (`isCodingWorkbenchProofRenewing`) from an expired choice held
+for an explicit check under D2. A refuted, never proven, non-chat or unready model still falls
+back to a usable alternative. The retired wire field `conversationReadinessStale` is removed from the contract:
 cached success stays ready. `CONVERSATION_READINESS_CACHED_AFTER_MS` distinguishes fresh and cached
 admission evidence only; it is not an expiry. Explicit verification or a changed connection can
 replace that result. A definitive authentication or missing-model failure on an actual model call

@@ -45,7 +45,10 @@ import {
   isOpenCodePermissionRejection,
   isOpenCodeToolExecutionFailure,
 } from "./opencodeNativeTools.js";
-import { openCodeNativeVerificationKind } from "./opencodeNativePolicy.js";
+import {
+  openCodeNativeCheckDigest,
+  openCodeNativeVerificationKind,
+} from "./opencodeNativePolicy.js";
 import {
   boundedToolText,
   openCodeToolDetail,
@@ -64,13 +67,30 @@ const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_N
 interface HistoryTools {
   readonly profile: OpenCodeToolProfile;
   readonly mappedMcpToolNames: ReadonlySet<string>;
+  readonly windowsShell: boolean;
   readonly memoryRecallRows: "managed" | "configured";
 }
 
 function historyToolAdmitted(name: string, tools: HistoryTools): boolean {
   if (tools.profile === "native") return isAdmissibleOpenCodeToolName(name);
   if (HISTORY_TOOLS.has(name)) return true;
+  if (tools.profile === "direct" && name === "shell") return tools.windowsShell;
   return tools.profile === "code-mode" ? name === "execute" : tools.mappedMcpToolNames.has(name);
+}
+
+/**
+ * A model may call a tool it was not offered (ADR-0003): the runtime lists the call, starts nothing
+ * for it and answers the model with an error. Such a row is a failed step of the turn. A row that
+ * says an unoffered tool has completed contradicts the run's tool set and is never projected.
+ */
+function assertHistoryTool(
+  name: string,
+  state: Readonly<Record<string, unknown>>,
+  tools: HistoryTools,
+): void {
+  if (historyToolAdmitted(name, tools)) return;
+  if (state.status === "completed" || !isAdmissibleOpenCodeToolName(name))
+    throw new Error("opencode-v2-tool-invalid");
 }
 const NATIVE_RETRY_FIELDS: ReadonlySet<string> = new Set(["attempt", "at", "error"]);
 
@@ -186,6 +206,7 @@ const NATIVE_QUESTION_OPERATION = defineActivityLogOperation({
 interface HistoryActivity {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   readonly mappedMcpToolNames?: Iterable<string> | undefined;
+  readonly windowsShell?: boolean | undefined;
   /**
    * Whether a `keiko-memory_` tool row is Keiko's own recall (#4698 review): its row then shows the
    * closed status and the memory count only, never the recalled text, which the person reads through
@@ -705,8 +726,8 @@ function toolState(
   if (state === undefined) throw new Error("opencode-v2-tool-state-invalid");
   const { id, name } = toolIdentity(part);
   assertToolInput(part, state);
-  if (!historyToolAdmitted(name, tools)) throw new Error("opencode-v2-tool-invalid");
-  const exit = name === "shell" ? shellExitEvidence(state) : {};
+  assertHistoryTool(name, state, tools);
+  const exit = name === "shell" ? shellExitEvidence(state, tools.windowsShell) : {};
   const displayState = displayToolState(name, state);
   // What the row shows beside its state: the command, the error, the output's ends and the origin
   // of a failure (owner order 2026-11-25). Credential floor only; never logged or stored.
@@ -769,28 +790,38 @@ function nativeEditNotUtf8(name: string, state: Readonly<Record<string, unknown>
 }
 
 /** A finished shell call's exit status, the check it speaks for, and whether it chose its directory. */
-function shellExitEvidence(state: Readonly<Record<string, unknown>>): {
+function shellExitEvidence(
+  state: Readonly<Record<string, unknown>>,
+  windows: boolean,
+): {
   readonly exitCode?: number;
   readonly exitStatusCheck?: VerificationKind;
+  readonly checkScopeDigest?: string;
   readonly ownWorkdir?: true;
 } {
   const exitCode = shellExitCode(state);
   if (exitCode === undefined) return {};
-  const exitStatusCheck = shellLineCheck(state);
+  // Only the finished line still has the operators between commands. Its own status has to
+  // prove the check before we can compare its scope to any earlier attempt.
+  const input = record(state.input);
+  if (!input) return { exitCode };
+  const command = input.command;
+  if (typeof command !== "string") return { exitCode };
+  const exitStatusCheck = openCodeNativeVerificationKind([command], windows);
   if (exitStatusCheck === undefined) return { exitCode };
-  return shellOwnWorkdir(state)
-    ? { exitCode, exitStatusCheck, ownWorkdir: true }
-    : { exitCode, exitStatusCheck };
-}
-
-/**
- * The project check a finished shell call's exit status speaks for (#3897 review). The permission
- * check sees the line split into its commands, without the operators between them; the finished
- * part still holds the whole line, so only it can show that no later command decided the status.
- */
-function shellLineCheck(state: Readonly<Record<string, unknown>>): VerificationKind | undefined {
-  const command = record(state.input)?.command;
-  return typeof command === "string" ? openCodeNativeVerificationKind([command]) : undefined;
+  const ownWorkdir = shellOwnWorkdir(state);
+  if (ownWorkdir && typeof input.workdir !== "string") return { exitCode };
+  const checkScopeDigest = openCodeNativeCheckDigest(
+    command,
+    ownWorkdir ? String(input.workdir) : ".",
+    windows,
+  );
+  return {
+    exitCode,
+    exitStatusCheck,
+    checkScopeDigest,
+    ...(ownWorkdir ? { ownWorkdir: true as const } : {}),
+  };
 }
 
 /**
@@ -1969,6 +2000,7 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
     this.tools = {
       profile: activity?.toolProfile ?? "direct",
       mappedMcpToolNames: new Set(activity?.mappedMcpToolNames),
+      windowsShell: activity?.windowsShell === true,
       memoryRecallRows: activity?.memoryRecallRows ?? "managed",
     };
     openCodeVisibleToolNames(this.tools.profile);

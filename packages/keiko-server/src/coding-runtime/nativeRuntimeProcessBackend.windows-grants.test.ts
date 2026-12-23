@@ -436,7 +436,8 @@ describe("a confined Windows launch", () => {
         createFileServerLogSink(stateDir, { env: { KEIKO_LOG_LEVEL: "debug" } }),
       );
       helper.controlOutput.write(answer(1, [2, 3, 5, 7]));
-      helper.controlOutput.write(answer(2, [0xc0000142, 0]));
+      helper.controlOutput.end(answer(2, [0xc0000142, 0]));
+      helper.emit("exit", 0);
       await new Promise((settle) => setImmediate(settle));
 
       const analyzed = analyzeLogText(readPersistedActivityLog(stateDir));
@@ -468,7 +469,8 @@ describe("a confined Windows launch", () => {
   it.each([0, 137, 0xc0000142])("records root exit code %i of the reaped tree", async (code) => {
     const { helper, activityLog } = spawnConfined();
     helper.controlOutput.write(answer(1, [0, 0, 0, 0]));
-    helper.controlOutput.write(answer(2, [code, 0]));
+    helper.controlOutput.end(answer(2, [code, 0]));
+    helper.emit("exit", 0);
     await new Promise((settle) => setImmediate(settle));
 
     const event = activityLog.events.find(

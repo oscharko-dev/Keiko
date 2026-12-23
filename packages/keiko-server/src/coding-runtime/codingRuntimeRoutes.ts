@@ -1,7 +1,17 @@
 // Public, content-free lifecycle boundary for the Coding Workbench runtime.
 // POST CSRF and JSON content-type enforcement is centralized in server.ts.
 
+import { askWindowsPowerShellAgain } from "@oscharko-dev/keiko-security";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  CODING_SESSION_READ_FAILURE_CODES,
+  CODING_WORKBENCH_SLOT_HOLDS,
+  type CodingWorkbenchSlotHold,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isSessionReadFailureCode,
+  type SessionReadFailureCode,
+} from "./opencodeReadinessFailure.js";
 import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
@@ -78,7 +88,11 @@ import type {
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
 import type { ScheduleControlReason } from "./codingScheduledWakes.js";
-import { openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
+import {
+  openCodeSelectableAgents,
+  runtimeServesMappedKnowledge,
+  runtimeServesPods,
+} from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -94,7 +108,6 @@ const RUNTIME_MUTATION_OPERATIONS = [
   "stop",
   "takeover",
   "retry",
-  "recovery-ack",
   "pause",
   "resume",
   "research-revoke",
@@ -169,8 +182,11 @@ const RUNTIME_REFUSAL_REASONS = [
   "runtime-supervisor-image-path",
   "runtime-supervisor-refused",
   "runtime-path-lookup-denied",
+  "session-read-failed",
   "payload-too-large",
-] as const satisfies readonly RuntimeMutationRefusalReason[];
+] as const satisfies readonly (
+  Exclude<RuntimeMutationRefusalReason, SessionReadFailureCode> | "session-read-failed"
+)[];
 
 const CODING_RUNTIME_OPERATION_REFUSED_BASE = {
   contractKind: "activity-log-operation",
@@ -200,6 +216,18 @@ const CODING_RUNTIME_OPERATION_REFUSED_FIELDS = {
     required: true,
     values: RUNTIME_REFUSAL_REASONS,
   },
+  slotHold: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CODING_WORKBENCH_SLOT_HOLDS,
+  },
+  readFailure: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CODING_SESSION_READ_FAILURE_CODES,
+  },
   runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
 } as const;
 
@@ -214,6 +242,11 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   Readonly<Record<RuntimeMutationRefusalReason, ActivityLogErrorKind>>
 > = {
   "runtime-unavailable": "unavailable",
+  "session-read-timeout": "timeout",
+  "session-read-unavailable": "unavailable",
+  "session-read-incomplete": "unavailable",
+  "session-read-invalid": "validation-failed",
+  "session-read-oversized": "validation-failed",
   "start-abandoned": "cancelled",
   "issue-context-unavailable": "unavailable",
   "model-unavailable": "unavailable",
@@ -362,6 +395,7 @@ function runChannelProjection<Payload extends { readonly session: string }>(
 // A start refused for a state the person can change answers 409; a malformed request 400.
 const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCode> = new Set([
   "active-run-conflict",
+  ...CODING_SESSION_READ_FAILURE_CODES,
   "recovery-required",
   "model-unavailable",
   "workspace-unqualified",
@@ -392,6 +426,7 @@ function failureResult(
   issueBindingFailure?: CodingWorkbenchIssueBindingFailure,
   modelRefusalReason?: CodingWorkbenchModelRefusalReason,
   widenedSelectionField?: CodingWorkbenchRetryWidenedField,
+  slotHold?: CodingWorkbenchSlotHold,
 ): RouteResult {
   const status = failureStatus(failureCode);
   return {
@@ -407,6 +442,7 @@ function failureResult(
       ),
       ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
       ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+      ...(slotHold === undefined ? {} : { slotHold }),
       ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
     },
   };
@@ -437,6 +473,7 @@ function logRuntimeOperationRefusal(
   operation: RuntimeMutationOperationName,
   runId: string | undefined,
   reason: RuntimeMutationRefusalReason,
+  slotHold?: CodingWorkbenchSlotHold,
 ): void {
   (deps.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
@@ -446,7 +483,14 @@ function logRuntimeOperationRefusal(
         correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
         errorKind: runtimeRefusalErrorKind(reason),
       },
-      { operation, reason, ...(runId === undefined ? {} : { runId }) },
+      {
+        operation,
+        ...(slotHold === undefined ? {} : { slotHold }),
+        ...(isSessionReadFailureCode(reason)
+          ? { reason: "session-read-failed" as const, readFailure: reason }
+          : { reason }),
+        ...(runId === undefined ? {} : { runId }),
+      },
     ),
   );
 }
@@ -457,8 +501,9 @@ function logMutationRefusal(
   operation: RuntimeMutationOperationName,
   runId: string | undefined,
   reason: RuntimeMutationRefusalReason,
+  slotHold?: CodingWorkbenchSlotHold,
 ): void {
-  logRuntimeOperationRefusal(deps, ctx.correlationId, operation, runId, reason);
+  logRuntimeOperationRefusal(deps, ctx.correlationId, operation, runId, reason, slotHold);
 }
 
 // A request that carries a prompt may carry the images and PDFs the human attached to it, inline;
@@ -526,7 +571,7 @@ interface MutationConcealment {
  * as routing facts that never grant a route; D2 makes the launcher-attested app session the
  * authority. Enforcement was scoped to the content-bearing question and research reads (W1.5,
  * #2478), which left the authority-GRANTING lifecycle mutations — start, approve, stop, takeover,
- * retry, recovery-ack, pause, resume, follow-up, research revoke, answer, reject — reachable by any
+ * retry, pause, resume, follow-up, research revoke, answer, reject — reachable by any
  * same-user local process that replayed those routing facts. Every one of them funnels through this
  * helper, so the boundary lives here once: a route that cannot mutate without `mutation()` cannot
  * forget the guard, and a future lifecycle route inherits it by construction.
@@ -618,8 +663,8 @@ function refuseLostAdmission({
   );
 }
 
-function isPauseControl(operation: RuntimeMutationOperationName): boolean {
-  return operation === "pause" || operation === "resume";
+function isPairedControl(operation: RuntimeMutationOperationName): boolean {
+  return operation === "pause" || operation === "resume" || operation === "approval";
 }
 
 function runtimeMutationResult(
@@ -631,13 +676,15 @@ function runtimeMutationResult(
   if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
   if (result.controlAdmissionLost === true) return refuseLostAdmission(input);
   // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
-  logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
+  const hold = result.failureCode === "active-run-conflict" ? result.slotHold : undefined;
+  logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result), hold);
   return failureResult(
     result.failureCode,
     ctx.correlationId,
     result.issueBindingFailure,
     result.modelRefusalReason,
     result.widenedSelectionField,
+    hold,
   );
 }
 
@@ -661,7 +708,7 @@ async function mutateReadBody(
   const { correlationId } = ctx;
   // A control checks paired admission before projecting any bounded-body outcome.
   const admissionSignal =
-    body.kind === "rejected" && !isPauseControl(operationName) ? undefined : abandoned;
+    body.kind === "rejected" && !isPairedControl(operationName) ? undefined : abandoned;
   const admission =
     admissionSignal === undefined
       ? undefined
@@ -711,13 +758,15 @@ async function mutation(
   );
 }
 
-// The client gave up on run admission (its deadline, Stop or a closed page) before an answer. A body
-// fully read also closes the request side, so only the response's own close says this.
+// A fully read body closes the request side. Only an unfinished response closing means
+// the client abandoned a run or control, possibly before this handler took ownership.
 function clientAbandonSignal(ctx: RouteContext): AbortSignal {
   const abandoned = new AbortController();
-  ctx.res.once("close", () => {
+  const close = (): void => {
     if (!ctx.res.writableFinished) abandoned.abort();
-  });
+  };
+  if (ctx.res.destroyed) close();
+  else ctx.res.once("close", close);
   return abandoned.signal;
 }
 
@@ -786,11 +835,21 @@ function composedProfileReadiness(
   deps: UiHandlerDeps,
 ): Pick<
   CodingWorkbenchRuntimeReadiness,
-  "selectableAgents" | "promptInputs" | "toolProfile" | "podTools" | "configuredMcpSelection"
+  | "selectableAgents"
+  | "promptInputs"
+  | "toolProfile"
+  | "podTools"
+  | "knowledgePodTools"
+  | "configuredMcpSelection"
 > {
-  const profile = deps.openCodeGatewayReadinessRegistry?.toolProfile ?? "direct";
+  const configured = deps.openCodeGatewayReadinessRegistry?.toolProfile;
+  const profile = configured ?? "direct";
+  const target =
+    deps.codingRuntimeHostQualified === true && configured !== undefined
+      ? deps.codingRuntimePortableTarget
+      : undefined;
   return {
-    selectableAgents: openCodeSelectableAgents(profile),
+    selectableAgents: openCodeSelectableAgents(profile, target),
     promptInputs: openCodePromptInputs(profile),
     // A mapped profile is never labeled native (#4068 W12).
     toolProfile: profile === "native" ? "native" : "mapped",
@@ -798,6 +857,14 @@ function composedProfileReadiness(
     // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
     // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).
     podTools: runtimeServesPods("keiko-sidecar", profile),
+    ...(runtimeServesMappedKnowledge(
+      "keiko-sidecar",
+      profile,
+      target,
+      deps.codingRuntimeConfiguredMcpSelection,
+    )
+      ? { knowledgePodTools: true }
+      : {}),
     ...(deps.codingRuntimeHostQualified === true
       ? { configuredMcpSelection: deps.codingRuntimeConfiguredMcpSelection ?? "unavailable" }
       : {}),
@@ -830,15 +897,17 @@ export async function handleCodingRuntimeReadiness(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const values = ctx.url.searchParams.getAll("requestedMode");
+  const opened = ctx.url.searchParams.getAll("opened");
   const parsed = parseCodingWorkbenchRuntimeReadinessRequest({ requestedMode: values[0] });
-  if (
-    values.length !== 1 ||
-    [...ctx.url.searchParams.keys()].some((key) => key !== "requestedMode")
-  ) {
+  if (!validReadinessQuery(ctx.url.searchParams, values, opened))
     return failureResult("invalid-intent", ctx.correlationId);
-  }
   if (!parsed.ok) return failureResult("invalid-intent", ctx.correlationId);
   const availability = codingRuntimeAvailability(deps);
+  // A PowerShell that ended without an answer may have been unblocked since. The Workbench reads this
+  // answer often; only its first read after opening lets the next check try once more.
+  if (opened[0] === "1") askWindowsPowerShellAgain();
+  if (availability.runtimeAvailable && opened[0] === "1")
+    deps.codingRuntimeWarmWindowsSupervisor?.(ctx.correlationId);
   return {
     status: 200,
     body: {
@@ -852,6 +921,19 @@ export async function handleCodingRuntimeReadiness(
       ...composedProfileReadiness(deps),
     },
   };
+}
+
+function validReadinessQuery(
+  query: URLSearchParams,
+  modes: readonly string[],
+  openings: readonly string[],
+): boolean {
+  return (
+    modes.length === 1 &&
+    openings.length <= 1 &&
+    (openings.length === 0 || openings[0] === "1") &&
+    [...query.keys()].every((key) => key === "requestedMode" || key === "opened")
+  );
 }
 
 async function runtimeReadinessAuthority(
@@ -932,7 +1014,7 @@ function runMutationRoute(
   return (ctx, deps): Promise<RouteResult> => {
     const runId = ctx.params.runId;
     if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
-    const abandoned = isPauseControl(operationName) ? clientAbandonSignal(ctx) : undefined;
+    const abandoned = isPairedControl(operationName) ? clientAbandonSignal(ctx) : undefined;
     return mutation(
       ctx,
       deps,
@@ -946,8 +1028,10 @@ function runMutationRoute(
   };
 }
 
-export const handleCodingRuntimeApproval = runMutationRoute("approval", (runtime, runId, body) =>
-  runtime.decideApproval(runId, body),
+export const handleCodingRuntimeApproval = runMutationRoute(
+  "approval",
+  (runtime, runId, body, _correlationId, authority, abandoned) =>
+    runtime.decideApproval(runId, body, authority, abandoned),
 );
 
 export const handleCodingRuntimeStop = runMutationRoute("stop", (runtime, runId, body) =>
@@ -976,11 +1060,6 @@ export function handleCodingRuntimeRetry(
     abandoned,
   );
 }
-export const handleCodingRuntimeRecoveryAcknowledgement = runMutationRoute(
-  "recovery-ack",
-  (runtime, runId, body) => runtime.acknowledgeRecovery(runId, body),
-);
-
 export const handleCodingRuntimePause = runMutationRoute(
   "pause",
   (runtime, runId, body, _correlationId, authority, abandoned) =>
@@ -1579,11 +1658,6 @@ export const CODING_RUNTIME_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/retry",
     handler: handleCodingRuntimeRetry,
-  },
-  {
-    method: "POST",
-    pattern: "/api/coding-workbench/runtime/runs/:runId/recovery-ack",
-    handler: handleCodingRuntimeRecoveryAcknowledgement,
   },
   {
     method: "POST",

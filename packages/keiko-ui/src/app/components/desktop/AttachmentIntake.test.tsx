@@ -268,7 +268,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
 
     const sent = {
       id: "sent-user",
@@ -304,7 +307,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
     view.rerender(
       <ChatSessionProvider value={{ ...session, activeChat: makeChat({ id: "chat-2" }) }}>
         <ChatWindow />
@@ -327,7 +333,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
     const message = (
       id: string,
       role: "user" | "assistant",
@@ -350,7 +359,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
         <ChatWindow />
       </ChatSessionProvider>,
     );
-    expect(screen.getByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    expect(screen.getByText(/8 MiB/u).closest("output:not([role])")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
     view.rerender(
       <ChatSessionProvider
         value={{ ...session, messages: [...answered, message("sent", "user", 4)] }}
@@ -361,10 +373,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     expect(screen.queryByText(/8 MiB/u)).toBeNull();
   });
 
-  it("AttachRejectionAlert renders role='alert' with the rejection message (AC #2)", () => {
-    // Test the alert component directly — it is the sole source of rejection announcements.
+  it("announces an attachment rejection politely as a composer warning", () => {
     render(<AttachRejectionAlert reason="unsupported-type" mimeType="image/svg+xml" />);
-    const alert = screen.getByRole("alert");
+    const alert = screen.getByRole("status");
+    expect(alert).toHaveAttribute("data-tone", "warning");
     expect(alert.textContent).toContain("cannot be attached");
     expect(alert.textContent).toContain("image/svg+xml");
   });
@@ -382,7 +394,7 @@ describe("AC #3 — pending attachment removal", () => {
     api.resetModelRequestCache();
   });
 
-  it("renders a remove button for each pending attachment", () => {
+  it("renders removable pending attachments above the chat draft", () => {
     const attachment: PendingAttachment = {
       id: "att-1",
       kind: "document",
@@ -395,7 +407,11 @@ describe("AC #3 — pending attachment removal", () => {
 
     renderWindow(session);
 
-    expect(screen.getByRole("button", { name: "Remove attachment README.md" })).toBeInTheDocument();
+    const attachmentButton = screen.getByRole("button", { name: "Remove attachment README.md" });
+    const draft = screen.getByRole("textbox", { name: "Chat message" });
+    expect(
+      attachmentButton.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("calls removePendingAttachment with the attachment id when remove button clicked", async () => {

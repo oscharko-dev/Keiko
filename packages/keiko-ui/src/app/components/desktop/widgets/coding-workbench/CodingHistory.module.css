@@ -261,7 +261,10 @@
 }
 .cmpSessionActions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
+  /* The same place with and without a task title. */
+  margin-inline-start: auto;
 }
 .cmpSessionAction {
   display: inline-flex;
@@ -279,6 +282,16 @@
 .cmpSessionAction:hover:not(:disabled) {
   background: var(--surface-secondary);
   color: var(--text-primary);
+}
+.cmpSessionAction[data-caption="true"] {
+  width: auto;
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+  white-space: nowrap;
+}
+.cmpSessionAction[data-caption="true"] svg {
+  width: 1rem;
+  height: 1rem;
 }
 .cmpSessionAction:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -300,6 +313,9 @@
   font-size: var(--text-caption);
   color: var(--text-secondary);
 }
+.cmpSchedules[data-in-panel="true"] {
+  padding: 0;
+}
 .cmpSchedules > ul {
   display: grid;
   gap: var(--space-1);
@@ -316,7 +332,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.cmpSchedules > p {
+.cmpSchedules > :is(p, output) {
   margin: 0;
 }
 .cmpScheduleActions {

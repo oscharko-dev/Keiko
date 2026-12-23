@@ -20,7 +20,16 @@ const SUBJECT_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   webfetch: ["url"],
   websearch: ["query"],
   skill: ["name"],
+  keiko_verification: ["verifierId"],
 };
+
+const CHANGESET_EDIT_TOOL = "keiko_changeset_edit";
+
+/** One valid JSON string on one line. */
+const JSON_STRING = String.raw`"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`;
+
+/** A `file` argument of a Keiko edit, on its own line at any depth. */
+const CHANGESET_FILE = new RegExp(`^ +"file": (${JSON_STRING}),?$`, "gmu");
 
 /** A unified diff's hunk header, at the start of a line. */
 const HUNK_HEADER = /^@@ -\d/mu;
@@ -32,8 +41,21 @@ export function isFileChangeTool(tool: CodingSafeActivityTool): boolean {
   return FILE_CHANGE_TOOLS.has(tool.tool);
 }
 
+/**
+ * The files a Keiko edit touches, from the whole call. A cut call may name more files than its
+ * visible part, so it names none.
+ */
+export function changesetFiles(tool: CodingSafeActivityTool): readonly string[] {
+  const input = tool.presentation?.input;
+  if (tool.tool !== CHANGESET_EDIT_TOOL || input === undefined || input.truncated) return [];
+  const files = [...input.text.matchAll(CHANGESET_FILE)].map((match) => jsonString(match[1]) ?? "");
+  return [...new Set(files.filter((file) => file !== ""))];
+}
+
 /** The call's subject from its arguments, or undefined when it names none Keiko can read. */
 export function toolArgumentSubject(tool: CodingSafeActivityTool): string | undefined {
+  const files = changesetFiles(tool);
+  if (files.length === 1 && files[0] !== undefined) return shortPath(files[0]);
   const text = readableArguments(tool);
   if (text === undefined) return undefined;
   for (const key of subjectKeys(tool.tool)) {
@@ -65,9 +87,11 @@ function readableArguments(tool: CodingSafeActivityTool): string | undefined {
 // argument is one line `  "key": "value"`. The pattern admits only valid JSON string escapes, so
 // the literal it matched always parses; a nested key (deeper indent) never matches.
 function topLevelString(text: string, key: string): string | undefined {
-  const literal = String.raw`"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`;
-  const match = new RegExp(`^  "${key}": (${literal}),?$`, "mu").exec(text);
-  const value: unknown = match?.[1] === undefined ? undefined : JSON.parse(match[1]);
+  return jsonString(new RegExp(`^  "${key}": (${JSON_STRING}),?$`, "mu").exec(text)?.[1]);
+}
+
+function jsonString(literal: string | undefined): string | undefined {
+  const value: unknown = literal === undefined ? undefined : JSON.parse(literal);
   return typeof value === "string" ? value : undefined;
 }
 

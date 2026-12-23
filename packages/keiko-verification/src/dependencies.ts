@@ -3,10 +3,9 @@
 // Workbench run 15, 2026-09-10: every `build` step failed within 200 ms on a missing binary, and
 // the model had no governed way to install anything). Before the first script step the
 // orchestrator installs the manifest's declared dependencies when the installed tree is not
-// current. This is the ONE verification command that keeps host network: `npm install
-// --ignore-scripts` executes no package or project code — it only resolves and unpacks what the
-// manifest declares — and the code it fetches runs solely inside the sandboxed, egress-denied steps
-// that follow. Only npm's own configuration applies: the child gets the ephemeral HOME every
+// current. Only the bootstrap fetches packages. Its `npm install --ignore-scripts` executes
+// no package or project code. Project steps use their own execution policy and never receive
+// the install's proxy configuration. The install child gets the ephemeral HOME every
 // governed command gets. A project `.npmrc` may contain only explicit script-restricting flags;
 // source, credential, interpolation and execution overrides refuse the bootstrap.
 //
@@ -23,11 +22,13 @@
 // package below the workspace's own manifests names. After npm exits, the tree it installed is
 // still held to the same rule.
 
+import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "./plan.js";
 import { createHash } from "node:crypto";
 import { join, relative, sep } from "node:path";
 import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
+  CommandDeniedError,
   CommandTimeoutError,
   DEFAULT_SANDBOX_POLICY,
   runCommand,
@@ -97,7 +98,7 @@ export const DEPENDENCY_INSTALL_ARGS: readonly string[] = Object.freeze([
 /**
  * npm's default registry: the one origin a lockfile entry may be fetched from when the person has
  * not configured another. The child's HOME is ephemeral and a project `.npmrc` admits only
- * script-restricting flags, so no repository-controlled configuration can name another.
+ * script restrictions or an opt-out when no root lockfile exists. It cannot change the registry.
  */
 export const DEPENDENCY_APPROVED_REGISTRY = "https://registry.npmjs.org/";
 
@@ -218,6 +219,13 @@ export interface DependencyBootstrapDeps {
     | undefined;
   readonly resolveDependencyInstallTarget?:
     (() => Promise<NonNullable<DependencyBootstrapDeps["dependencyInstallTarget"]>>) | undefined;
+  readonly windowsWorkbenchHost?: RunCommandDeps["windowsWorkbenchHost"];
+  // Only the orchestrator can recognize a proven non-start and select the host for the plan.
+  readonly windowsHostAfterProbe?:
+    | ((
+        error: unknown,
+      ) => Pick<RunCommandDeps, "windowsWorkbenchHost" | "sandboxAvailability"> | undefined)
+    | undefined;
   /**
    * The platform of a host-native consumer that shares the workspace's installed tree (the native
    * coding runtime's shell). An install for another platform would replace that consumer's native
@@ -543,8 +551,12 @@ function targetText(value: unknown, pattern: RegExp): string {
 
 function snapshotInstallTarget(
   target: DependencyInstallTarget | undefined,
+  required = false,
 ): DependencyInstallTarget | undefined {
-  if (target === undefined) return undefined;
+  if (target === undefined) {
+    if (required) throw new DependencyTargetError();
+    return undefined;
+  }
   const data = targetData(target);
   const os = targetChoice(data.os, ["linux", "darwin", "win32"] as const);
   const libc = targetChoice(data.libc, ["glibc", "musl", "none"] as const);
@@ -975,6 +987,22 @@ function hostShellPlanRefusal(
   }
 }
 
+function approvedProjectSettings(text: string, root: string, fs: WorkspaceFs): boolean {
+  const settings = new Set(text.split(/[\r\n]+/u).map((raw) => raw.trim()));
+  // Without a root lockfile this opts out of a write already prohibited by --no-save.
+  // Never let npm ignore existing pins. Rechecked at spawn, before npm can read the project.
+  if (
+    settings.delete("package-lock=false") &&
+    LOCKFILES.some((name) => optionalInspectionStat(fs, join(root, name)) !== undefined)
+  )
+    return false;
+  for (const line of settings) {
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    if (!SAFE_PROJECT_NPM_SETTINGS.has(line)) return false;
+  }
+  return true;
+}
+
 function projectNpmConfigApproved(
   root: string,
   fs: WorkspaceFs,
@@ -987,15 +1015,7 @@ function projectNpmConfigApproved(
     if (!stat.isFile || stat.isSymbolicLink || stat.size > 16_384) return false;
     const read = fs.readFileUtf8SameDescriptor?.(path, 16_384, "reject", stat);
     if (read === undefined) return false;
-    return read.rawText.split(/[\r\n]+/u).every((raw) => {
-      const line = raw.trim();
-      return (
-        line === "" ||
-        line.startsWith("#") ||
-        line.startsWith(";") ||
-        SAFE_PROJECT_NPM_SETTINGS.has(line)
-      );
-    });
+    return approvedProjectSettings(read.rawText, root, fs);
   } catch (error) {
     reportDependencyBootstrapFailure({ onFailure }, "inspection", error);
     return false;
@@ -1105,11 +1125,14 @@ function installDeps(deps: DependencyBootstrapDeps, egressUserconfig: string): R
     spawn: (command, args, options): ReturnType<SpawnFn> => {
       // Recheck after executable/cwd resolution, immediately before handing paths to npm.
       assertInstallDirectory(deps.workspace.root, deps.fs);
+      if (optionalInspectionStat(deps.fs, join(deps.workspace.root, "node_modules")) !== undefined)
+        installationFingerprint(deps.workspace.root, deps.fs, deps.dependencyInstallTarget);
       if (!projectNpmConfigApproved(deps.workspace.root, deps.fs, deps.onFailure)) {
         throw new InstallInspectionError("DEPENDENCY_PROJECT_NPM_CONFIG_UNSAFE");
       }
-      if (optionalInspectionStat(deps.fs, join(deps.workspace.root, "node_modules")) !== undefined)
-        installationFingerprint(deps.workspace.root, deps.fs, deps.dependencyInstallTarget);
+      if (deps.windowsWorkbenchHost !== undefined && !deps.windowsWorkbenchHost()) {
+        throw new CommandDeniedError("Windows Workbench execution is no longer authorized", "npm");
+      }
       return deps.spawn(command, args, options);
     },
     processEnv: deps.processEnv,
@@ -1373,13 +1396,25 @@ async function installBehindProxy(
 async function resolveBootstrapDeps(
   deps: DependencyBootstrapDeps,
 ): Promise<DependencyBootstrapDeps> {
-  const target =
-    deps.resolveDependencyInstallTarget === undefined
-      ? deps.dependencyInstallTarget
-      : await deps.resolveDependencyInstallTarget();
-  if (deps.resolveDependencyInstallTarget !== undefined && target === undefined)
-    throw new DependencyTargetError();
-  return { ...deps, dependencyInstallTarget: snapshotInstallTarget(target) };
+  let target = deps.dependencyInstallTarget;
+  if (deps.resolveDependencyInstallTarget !== undefined) {
+    try {
+      target = await deps.resolveDependencyInstallTarget();
+    } catch (error) {
+      const host = deps.windowsHostAfterProbe?.(error);
+      if (host?.windowsWorkbenchHost === undefined) throw error;
+      // Use the ordinary host target and receipt. The probe still counts as a wait, so
+      // admittedBootstrapPlan must recheck the project before any installation starts.
+      return { ...deps, ...host, dependencyInstallTarget: undefined };
+    }
+  }
+  return {
+    ...deps,
+    dependencyInstallTarget: snapshotInstallTarget(
+      target,
+      deps.resolveDependencyInstallTarget !== undefined,
+    ),
+  };
 }
 
 function targetResolutionFailure(
@@ -1388,6 +1423,17 @@ function targetResolutionFailure(
   error: unknown,
 ): DependencyBootstrapOutcome {
   completedInstalls.delete(deps.workspace.root);
+  if (
+    error instanceof CommandDeniedError &&
+    error.message.startsWith(ISOLATION_UNAVAILABLE_DENIAL_PREFIX)
+  ) {
+    return settled(
+      "refused",
+      plan.lockfile,
+      ISOLATION_UNAVAILABLE_DENIAL_PREFIX + "the dependency target probe could not start",
+      "install-target-invalid",
+    );
+  }
   return settled(
     error instanceof DependencyTargetError ? "refused" : rejectedInstallState(error),
     plan.lockfile,

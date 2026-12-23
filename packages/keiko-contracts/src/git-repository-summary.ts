@@ -1,17 +1,17 @@
 // Read-only Git repository summary + remotes wire contract (Issue #1573, Epic #1572).
 // Pure types + validation helpers only: no filesystem, no process, no clock, no crypto.
-// Reuses GitRepositoryState / GitUnavailableReason / GitRepositoryValidation from git-repository.
+// Reuses GitRepositoryState / GitReadUnavailableReason / GitRepositoryValidation from git-repository.
 
 import type {
   GitOperationInProgress,
   GitRepositoryState,
-  GitUnavailableReason,
+  GitReadUnavailableReason,
   GitRepositoryValidation,
 } from "./git-repository.js";
 import {
   GIT_REPOSITORY_STATES,
-  isBoundedGitMessage,
-  isGitWireUnavailableReason,
+  validateGitBranchState,
+  validateGitReadOptionals,
   validateHeadState,
 } from "./git-repository.js";
 
@@ -43,7 +43,7 @@ export interface GitRepositorySummary {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly message?: string | undefined;
   readonly branch?: string | undefined;
   readonly detached: boolean;
@@ -71,7 +71,7 @@ export interface GitRemotesResponse {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly remotes: readonly GitRemoteSummary[];
   readonly truncated: boolean;
 }
@@ -203,32 +203,11 @@ function isGitLastSyncMetadata(value: unknown): value is GitLastSyncMetadata {
   return value.lastFetchAtMs === undefined || isNonNegativeInteger(value.lastFetchAtMs);
 }
 
-// Fields validateGitRepositorySummary and validateGitRemotesResponse both declare (KEIKO-0310):
-// a closed-union `reason`, a bounded free-text `message` (summary only -- GitRemotesResponse has
-// no message field), and a server-private `repositoryRoot`, all optional.
-function validateWireEnvelopeOptionals(
-  input: Readonly<Record<string, unknown>>,
-  reasons: string[],
-  options: { readonly checkMessage: boolean },
-): void {
-  if (input.reason !== undefined && !isGitWireUnavailableReason(input.reason)) {
-    reasons.push("reason invalid");
-  }
-  if (options.checkMessage && input.message !== undefined && !isBoundedGitMessage(input.message)) {
-    reasons.push("message must be a bounded string when present");
-  }
-  if (input.repositoryRoot !== undefined && !isString(input.repositoryRoot)) {
-    reasons.push("repositoryRoot must be a string when present");
-  }
-}
-
 function validateSummaryBranchFields(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
 ): void {
-  if (input.branch !== undefined && !isString(input.branch)) {
-    reasons.push("branch must be a string when present");
-  }
+  validateGitBranchState(input, reasons);
   if (input.upstream !== undefined && !isGitUpstreamSummary(input.upstream)) {
     reasons.push("upstream must be { ref, remote?, branch? } when present");
   }
@@ -241,9 +220,6 @@ function validateSummaryCounters(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
 ): void {
-  if (!isBoolean(input.available)) reasons.push("available must be a boolean");
-  if (!isBoolean(input.detached)) reasons.push("detached must be a boolean");
-  if (!isBoolean(input.clean)) reasons.push("clean must be a boolean");
   if (!isBoolean(input.truncated)) reasons.push("truncated must be a boolean");
   for (const key of [
     "ahead",
@@ -271,7 +247,7 @@ function validateRepositoryEnvelope(
   if (!GIT_REPOSITORY_STATES.includes(input.state as GitRepositoryState)) {
     reasons.push("state invalid");
   }
-  validateWireEnvelopeOptionals(input, reasons, { checkMessage });
+  validateGitReadOptionals(input, reasons, { checkMessage });
 }
 
 // The summary is a compact wire envelope with required counters, ahead/behind, and a remotes
