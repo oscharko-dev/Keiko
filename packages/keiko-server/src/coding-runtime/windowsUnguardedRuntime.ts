@@ -5,7 +5,7 @@ import {
   type WindowsProbeTrigger,
 } from "./windowsProgramProbe.js";
 import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
-import type { HelperUnavailable } from "./windowsHelperAvailability.js";
+import type { WindowsSupervisorAbsence } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 // #4931 (ADR-0043 D21): corporate application control (AppLocker, WDAC, third-party allowlisting)
 // blocks the unsigned per-run copy of `keiko-runtime-supervisor.exe`. Keiko must still work there,
@@ -116,14 +116,14 @@ export function recordProcessGuardUnavailable(
   runId: string,
   reason:
     | Exclude<HelperLaunchProbeOutcome, "started">
-    | HelperUnavailable
+    | WindowsSupervisorAbsence
     | "stopped-before-start"
     | "probe-timeout",
 ): void {
   sink.write(
     activityLogEvent(
       RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION,
-      { level: "warn", correlationId: runId },
+      { level: reason === "chosen-standalone" ? "info" : "warn", correlationId: runId },
       { reason },
     ),
   );

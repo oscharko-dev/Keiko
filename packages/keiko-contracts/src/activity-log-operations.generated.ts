@@ -52914,6 +52914,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         values: [
           "missing",
           "policy-refused",
+          "chosen-standalone",
           "spawn-refused",
           "stopped-before-start",
           "probe-failed",

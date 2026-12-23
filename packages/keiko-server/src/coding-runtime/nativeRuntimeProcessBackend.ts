@@ -5,7 +5,7 @@ import {
 import {
   unavailableHelperReason,
   unavailableHelperPreparation,
-  type HelperUnavailable,
+  type WindowsSupervisorAbsence,
 } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 import { releaseAfterWindowsProbe } from "./windowsProgramProbe.js";
@@ -147,7 +147,7 @@ export const WINDOWS_SUPERVISOR_LAUNCH_MS = 120_000;
 export interface NativeRuntimeProcessBackendOptions {
   readonly useWindowsRelayConfinement?: boolean;
   readonly helperPath: string | undefined;
-  readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
+  readonly windowsSupervisorUnavailable?: WindowsSupervisorAbsence | undefined;
   readonly expectedHelperSha256?: string | undefined;
   readonly runtimeRoots: readonly string[];
   readonly workspaceRoot: string;
@@ -182,7 +182,7 @@ class MacosSupervisorProfileTooLarge extends Error {
 interface ValidatedBackendOptions {
   readonly useWindowsRelayConfinement: boolean;
   readonly helperPath: string | undefined;
-  readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
+  readonly windowsSupervisorUnavailable?: WindowsSupervisorAbsence | undefined;
   readonly expectedHelperSha256?: string | undefined;
   readonly runtimeRoots: readonly string[];
   readonly workspaceRoot: string;
@@ -960,7 +960,7 @@ async function prepareWindowsSupervisor(
   correlationId: string,
 ): Promise<
   | { copy: VerifiedHelperExecutionCopy | undefined }
-  | { unavailable: HelperUnavailable | "probe-waiting" }
+  | { unavailable: WindowsSupervisorAbsence | "probe-waiting" }
 > {
   signal.throwIfAborted();
   const { helperPath, expectedHelperSha256, windowsSupervisorUnavailable } = options;

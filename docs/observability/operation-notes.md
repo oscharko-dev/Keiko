@@ -1708,7 +1708,8 @@ its own warning on the same correlation. Retrying with narrower grants requires 
 removal of every drive mapping, including stranded letters.
 
 `runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
-The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
+The reason `chosen-standalone` is no fault: the person chose, for this project, the conditions of
+OpenCode alone, so the line is informational. `missing` or `policy-refused` covers discovery or private copy preparation. A refused
 creation after preparation records `spawn-refused`. The lane event carries digests only for
 the native images actually verified.
 

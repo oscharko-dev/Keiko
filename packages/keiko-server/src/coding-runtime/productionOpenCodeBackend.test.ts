@@ -727,6 +727,38 @@ describe("production OpenCode backend composition", () => {
     },
   );
 
+  // #3897: the person chooses per project between Keiko's sandbox and OpenCode's own conditions.
+  it.each([
+    ["native", "standalone", "chosen-standalone"],
+    ["native", "sandbox", undefined],
+    ["native", undefined, undefined],
+    ["direct", "standalone", undefined],
+  ] as const)(
+    "starts a pinned Windows run in the %s profile with the stored choice %s",
+    (profile, choice, absence) => {
+      const root = mkdtempSync(join(tmpdir(), "keiko-windows-choice-"));
+      try {
+        const portable = brokerRuntime(root, "npm-runtime-package");
+        const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+        const resolveWindowsIsolation = vi.fn(() => choice);
+        createProductionOpenCodeBackend({
+          ...backendInput(root, portable),
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry(profile),
+          resolveWindowsIsolation,
+        }).createRun(runInput(root));
+        const options = factory.mock.calls.at(-1)?.[0];
+        expect(options?.windowsSupervisorUnavailable).toBe(absence);
+        expect(options?.helperPath).toBe(
+          absence === undefined ? portable.nativeHelperPath : undefined,
+        );
+        expect(options?.expectedHelperSha256 === undefined).toBe(absence !== undefined);
+        expect(resolveWindowsIsolation).toHaveBeenCalledTimes(profile === "native" ? 1 : 0);
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
   // #4068 (ADR-0043 D21): every pinned Windows lane runs through its verified supervisor, which
   // confines the tree itself as the signed-in user; readiness asks no installed service.
   it.each(["dev-checkout", "npm-runtime-package", "portable-evaluation"] as const)(
@@ -1071,7 +1103,7 @@ describe("production OpenCode backend composition", () => {
       const input = {
         ...backendInput(root, portable),
         ripgrep: UNVERIFIED_RIPGREP,
-        activityLog: { write: (event: ServerLogEvent) => events.push(event) },
+        activityLog: { write: (event: ServerLogEvent): number => events.push(event) },
       };
       const common = join(repositoryRoot, ".git");
 
@@ -3359,6 +3391,52 @@ describe("ripgrep on the OpenCode launch", () => {
           extra: { toolProfile: "mapped", outcome: "verified" },
         });
         expect(JSON.stringify(result.events)).not.toContain(root);
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it.each(["pinned", "missing"] as const)(
+    "gives a native Windows run the system names its shell needs with a %s supervisor",
+    (helper) => {
+      const root = tmpRoot();
+      try {
+        const runtime = windowsDevLaneRuntime(root);
+        const portable =
+          helper === "pinned"
+            ? runtime
+            : {
+                ...runtime,
+                nativeHelperPath: undefined,
+                nativeHelperSha256: undefined,
+                windowsSupervisorUnavailable: "missing" as const,
+              };
+        const tools = join(root, "host-tools");
+        const system = resolveWindowsSystemDirectory();
+        const result = launch(root, portable, {
+          native: true,
+          key: "win32-x64",
+          processEnv: {
+            ...CONTENT_ENV,
+            Path: tools,
+            PATH: tools,
+            SystemRoot: system,
+            COMSPEC: "untrusted",
+            PATHEXT: ".JS",
+            JAVA_HOME: join(root, "jdk"),
+          },
+        });
+        const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
+        expect(child).toMatchObject({
+          SystemRoot: system,
+          WINDIR: system,
+          ComSpec: resolveWindowsSystemBinary("cmd.exe"),
+          PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          JAVA_HOME: join(root, "jdk"),
+        });
+        expect(child.PATH?.split(delimiter)).toContain(tools);
+        expect(Object.values(child)).not.toContain("untrusted");
       } finally {
         rmSync(root, { force: true, recursive: true });
       }

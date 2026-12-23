@@ -1,4 +1,7 @@
-import { unavailableWindowsSupervisor } from "./windowsHelperAvailability.js";
+import {
+  unavailableWindowsSupervisor,
+  type WindowsSupervisorAbsence,
+} from "./windowsHelperAvailability.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import {
@@ -235,6 +238,8 @@ export type ResolvedPortableOpenCodeRuntime =
   | FunctionalPortableOpenCodeRuntime
   | DevLanePortableOpenCodeRuntime;
 
+export type WindowsRunIsolation = "sandbox" | "standalone";
+
 export interface ProductionOpenCodeBackendInput {
   readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
   readonly portable: ResolvedPortableOpenCodeRuntime;
@@ -269,6 +274,12 @@ export interface ProductionOpenCodeBackendInput {
         "bindMappedMcpTools" | "mappedMcpReadinessRejected" | "bindWindowsShell"
       >
     >;
+  /**
+   * The person's stored choice for one project on Windows: Keiko's sandbox without a shell, or the
+   * same conditions as OpenCode alone, with one. Absent, or nothing stored, means the sandbox.
+   */
+  readonly resolveWindowsIsolation?:
+    ((workspaceRoot: string) => WindowsRunIsolation | undefined) | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
   /** The host environment from which the runtime inherits only allowlisted names. */
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
@@ -639,6 +650,8 @@ type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
  * names and the kernel read allowlist cannot disagree.
  */
 type LaunchInput = QualifiedMcpBackendInput & {
+  /** Read once per run, so the shell, the texts and the supervisor cannot disagree. */
+  readonly windowsIsolation: WindowsRunIsolation | undefined;
   readonly ripgrep: OpenCodeRipgrepResolution;
 };
 
@@ -682,11 +695,29 @@ function withVerifiedRipgrep(
     native,
     ripgrep,
   );
-  const host = input.windowsMappedShell
+  const host = windowsShellRuns(input, toolProfile)
     ? windowsShellEnvironment(input.processEnv ?? {})
     : input.processEnv;
   const processEnv = ripgrepLaunchEnvironment(host, ripgrep, native || input.windowsMappedShell);
-  return { ...input, ...(processEnv === undefined ? {} : { processEnv }), ripgrep };
+  return {
+    ...input,
+    ...(processEnv === undefined ? {} : { processEnv }),
+    ripgrep,
+    windowsIsolation: windowsRunIsolation(input, run.context.workspaceRoot, toolProfile),
+  };
+}
+
+/**
+ * Where a native run on Windows works. A PC that refuses the helper changes nothing here: a run gets
+ * a shell only after the person has read what that means and chosen it for this project.
+ */
+export function windowsRunIsolation(
+  input: Pick<ProductionOpenCodeBackendInput, "portable" | "resolveWindowsIsolation">,
+  workspaceRoot: string,
+  toolProfile: OpenCodeToolProfile,
+): WindowsRunIsolation | undefined {
+  if (toolProfile !== "native" || input.portable.target !== "windows-x64") return undefined;
+  return input.resolveWindowsIsolation?.(workspaceRoot) ?? "sandbox";
 }
 
 function compositionPortableInput(
@@ -2124,6 +2155,20 @@ function correlationBytes(callId: string, value: unknown): number {
   return Buffer.byteLength(callId, "utf8") + Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
+/** Without these a Windows shell finds neither its interpreter nor `npm.cmd` on the `PATH`. */
+const WINDOWS_SYSTEM_ENV_NAMES = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"] as const;
+
+/** Every Windows run whose model has a shell: the native profile, or the mapped one. */
+function windowsShellRuns(
+  input: Pick<QualifiedMcpBackendInput, "portable" | "windowsMappedShell">,
+  toolProfile: OpenCodeToolProfile,
+): boolean {
+  return (
+    input.windowsMappedShell ||
+    (toolProfile === "native" && input.portable.target === "windows-x64")
+  );
+}
+
 // Only executable lookup, locale and tool homes reach a Windows mapped shell. The supervisor
 // pins SystemRoot itself. The plain child needs it too. Both use the OS-owned command interpreter
 // and private launch profile, without the caller's shell, package, proxy or startup overrides.
@@ -2134,7 +2179,7 @@ function windowsShellEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     ?.split(delimiter)
     .filter((entry) => isAbsolute(entry))
     .join(delimiter);
-  for (const name of ["PATH", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT"]) {
+  for (const name of ["PATH", ...WINDOWS_SYSTEM_ENV_NAMES]) {
     for (const alias of environmentVariableNames(source, name, "win32"))
       Reflect.deleteProperty(resolved, alias);
   }
@@ -2162,10 +2207,7 @@ function windowsShellInheritedEnvAllowlist(env: NodeJS.ProcessEnv): readonly str
   const homes = new Set(["JAVA_HOME", "MAVEN_HOME", "M2_HOME", "GRADLE_HOME"]);
   return [
     "PATH",
-    "SystemRoot",
-    "WINDIR",
-    "ComSpec",
-    "PATHEXT",
+    ...WINDOWS_SYSTEM_ENV_NAMES,
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
@@ -2207,7 +2249,10 @@ function launchEnvAllowlist(
   input: LaunchInput,
   toolProfile: OpenCodeToolProfile,
 ): readonly string[] {
-  if (toolProfile === "native") return nativeInheritedEnvAllowlist(input.processEnv ?? process.env);
+  if (toolProfile === "native") {
+    const names = nativeInheritedEnvAllowlist(input.processEnv ?? process.env);
+    return windowsShellRuns(input, toolProfile) ? [...names, ...WINDOWS_SYSTEM_ENV_NAMES] : names;
+  }
   if (input.windowsMappedShell) return windowsShellInheritedEnvAllowlist(input.processEnv ?? {});
   return ripgrepMappedInheritedEnvNames(input.ripgrep);
 }
@@ -2268,6 +2313,8 @@ function runtimeSupervisor(
     (isDevLaneRuntime(portable) || isEvaluationLaneRuntime(portable))
   )
     return appSandboxSupervisor(portable, input, run, toolProfile);
+  if (input.windowsIsolation === "standalone")
+    return composedSupervisor(input, run, toolProfile, undefined, "chosen-standalone");
   const supervisorPin = windowsGatewayHelperPin(portable);
   const unavailable = unavailableWindowsSupervisor(portable);
   if (!unavailable && isDevLaneRuntime(portable) && portable.nativeHelperPath === undefined)
@@ -2280,7 +2327,7 @@ function composedSupervisor(
   run: ProductionRuntimeBackendInput,
   toolProfile: OpenCodeToolProfile,
   supervisorPin: string | undefined,
-  unavailable: ReturnType<typeof unavailableWindowsSupervisor>,
+  unavailable: WindowsSupervisorAbsence | undefined,
 ): RuntimeProcessSupervisor {
   const workspaceRoot = run.context.workspaceRoot;
   const gatewayConfinement = runtimeGatewayConfinement(input.portable, input, run, toolProfile);
@@ -2288,7 +2335,7 @@ function composedSupervisor(
     runId: run.minted.authorityRef.runId,
     ...(supervisorPin || unavailable ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
-      helperPath: input.portable.nativeHelperPath,
+      helperPath: unavailable === undefined ? input.portable.nativeHelperPath : undefined,
       ...(unavailable
         ? { windowsSupervisorUnavailable: unavailable, useWindowsRelayConfinement: true }
         : {}),
