@@ -122,19 +122,33 @@ function newEntry(key, observation) {
   };
 }
 
-/** Adds one more sighting: a finding promotes a review item, the first screenshot is kept. */
+/**
+ * Adds one more sighting: a finding promotes a review item, the first screenshot is kept. A finding
+ * lists only the places where it was a finding: a sighting that was only a review item there (2-D
+ * content, forced colours, a control off screen) never counts as a place of the finding.
+ */
 function absorb(entry, observation) {
+  if (observation.outcome === "review" && entry.outcome === "finding") return;
   if (observation.outcome === "finding" && entry.outcome === "review") {
     entry.outcome = "finding";
     entry.detail = observation.detail ?? entry.detail;
+    entry.screenshot = null;
+    entry.screenshotError = null;
+    entry.places = [];
   }
-  if (entry.screenshot === null && observation.screenshot !== undefined) {
+  keepScreenshot(entry, observation);
+  addPlace(entry, observation);
+}
+
+/** The first screenshot of an entry, or the reason the first attempt had none. */
+function keepScreenshot(entry, observation) {
+  if (entry.screenshot !== null) return;
+  if (observation.screenshot !== undefined) {
     entry.screenshot = observation.screenshot;
     entry.screenshotError = null;
-  } else if (entry.screenshot === null && observation.screenshotError !== undefined) {
+  } else if (observation.screenshotError !== undefined) {
     entry.screenshotError ??= observation.screenshotError;
   }
-  addPlace(entry, observation);
 }
 
 function byCriterionThenKey(a, b) {

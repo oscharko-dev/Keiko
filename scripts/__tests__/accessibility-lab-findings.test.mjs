@@ -130,6 +130,22 @@ describe("accessibility lab findings", () => {
     expect(merged.findings[0].en301549).toBe("9.2.4.7");
   });
 
+  it("lists as places of a finding only where it was a finding, never a review-only sighting", () => {
+    const reviewThere = { surface: "window:editor", outcome: "review" };
+    for (const order of [
+      [observation(reviewThere), observation()],
+      [observation(), observation(reviewThere)],
+    ]) {
+      const merged = mergeObservations(order);
+      expect(merged.findings).toHaveLength(1);
+      expect(merged.review).toHaveLength(0);
+      expect(merged.findings[0].places).toEqual([
+        { surface: "window:settings", conditions: ["dark/baseline/en/100%"] },
+      ]);
+      expect([...tableBySurface(merged.findings).keys()]).toEqual(["window:settings"]);
+    }
+  });
+
   it("keeps an uncertain observation a review item until a sure one of the same defect arrives", () => {
     const reviewOnly = mergeObservations([observation({ outcome: "review" })]);
     expect(reviewOnly.findings).toHaveLength(0);
