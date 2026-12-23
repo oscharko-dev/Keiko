@@ -1,0 +1,402 @@
+// Document corpus lab (#4836): event tracking, judging, the negative control's damage and the result.
+import { Buffer } from "node:buffer";
+import { describe, expect, it } from "vitest";
+
+import {
+  breakZipCentralDirectory,
+  isRedAtRightPlace,
+  NEGATIVE_CONTROL_CAUSE,
+  PDF_KEEP_BYTES,
+  selectControlEntries,
+  truncatePdf,
+} from "../testing/document-corpus-lab/negative-control.mjs";
+import {
+  causeProblems,
+  createDocumentTracker,
+  INTERRUPTED_CODE,
+  isClosedCause,
+  judge,
+  mergeResumed,
+  messageDigest,
+  outcomeKey,
+} from "../testing/document-corpus-lab/outcome.mjs";
+import {
+  buildResult,
+  compareResults,
+  EXIT_BENCH_FAILURE,
+  EXIT_FINDINGS,
+  EXIT_OK,
+  failedResult,
+  stableProjection,
+  toMarkdown,
+} from "../testing/document-corpus-lab/result.mjs";
+import { buildDocx, buildTextPdf } from "../testing/document-corpus-lab/test-documents.mjs";
+
+const doc = (name) => `doc:cap:src:${name}`;
+
+describe("document corpus lab: event tracking", () => {
+  it("keeps per document only outcomes, closed codes, digests and counts", () => {
+    const tracker = createDocumentTracker();
+    for (const event of [
+      { kind: "job-started" },
+      { kind: "document-extracted", documentId: doc("a.pdf"), relativePath: "a.pdf" },
+      { kind: "document-chunked", documentId: doc("a.pdf"), chunkCount: 3 },
+      { kind: "document-embedded", documentId: doc("a.pdf"), vectorCount: 2 },
+      { kind: "document-embedded", documentId: doc("a.pdf"), vectorCount: 1 },
+      { kind: "document-extracted", documentId: doc("b.docx"), relativePath: "sub/b.docx" },
+      {
+        kind: "document-failed",
+        relativePath: "c.pdf",
+        error: { code: "DISCOVERY_FAILED:MALFORMED_INPUT", message: "secret text" },
+      },
+      {
+        kind: "document-skipped",
+        documentId: doc("d.pdf"),
+        relativePath: "d.pdf",
+        reason: "unsupported",
+      },
+      { kind: "document-failed", documentId: "unknown", error: { code: "X", message: "" } },
+    ]) {
+      tracker.observe(event);
+    }
+    const snapshot = tracker.snapshot();
+    expect(snapshot["a.pdf"]).toEqual({ outcome: "indexed", chunks: 3, vectors: 3 });
+    expect(snapshot["b.docx"]).toEqual({ outcome: "empty", chunks: 0, vectors: 0 });
+    expect(snapshot["c.pdf"]).toEqual({
+      outcome: "failed",
+      cause: "DISCOVERY_FAILED:MALFORMED_INPUT",
+      messageSha256: messageDigest("secret text"),
+      chunks: 0,
+      vectors: 0,
+    });
+    expect(JSON.stringify(snapshot)).not.toContain("secret text");
+    expect(snapshot["d.pdf"].outcome).toBe("skipped-unsupported");
+    expect(snapshot["(unattributed)"].outcome).toBe("failed");
+    expect(tracker.settledCount()).toBe(4);
+  });
+
+  it("marks a document only reported unchanged, and keeps an earlier final state over it", () => {
+    const tracker = createDocumentTracker();
+    tracker.observe({
+      kind: "document-skipped",
+      documentId: doc("u.pdf"),
+      relativePath: "u.pdf",
+      reason: "unchanged",
+    });
+    tracker.observe({
+      kind: "document-skipped",
+      documentId: doc("v.pdf"),
+      relativePath: "v.pdf",
+      reason: "unsupported",
+    });
+    tracker.observe({
+      kind: "document-skipped",
+      documentId: doc("v.pdf"),
+      relativePath: "v.pdf",
+      reason: "already-embedded",
+    });
+    expect(tracker.snapshot()["u.pdf"].outcome).toBe("unchanged");
+    expect(tracker.snapshot()["v.pdf"].outcome).toBe("skipped-unsupported");
+    expect(messageDigest(undefined)).toBe(messageDigest(""));
+  });
+
+  it("merges a cancelled and a resumed run into the final state", () => {
+    const first = { "a.pdf": { outcome: "indexed" }, "b.pdf": { outcome: "failed", cause: "C" } };
+    const resumed = {
+      "a.pdf": { outcome: "unchanged" },
+      "b.pdf": { outcome: "failed", cause: "C" },
+      "c.pdf": { outcome: "indexed" },
+    };
+    expect(mergeResumed(first, resumed)).toEqual({
+      "a.pdf": { outcome: "indexed" },
+      "b.pdf": { outcome: "failed", cause: "C" },
+      "c.pdf": { outcome: "indexed" },
+    });
+    expect(mergeResumed({ "a.pdf": { outcome: "indexed" } }, {})).toEqual({
+      "a.pdf": { outcome: "indexed" },
+    });
+    expect(mergeResumed({}, { "n.pdf": { outcome: "unchanged" } })).toEqual({
+      "n.pdf": { outcome: "unchanged" },
+    });
+  });
+
+  it("projects a state to its outcome, cause and digest", () => {
+    expect(outcomeKey(undefined)).toBe("missing");
+    expect(outcomeKey({ outcome: "indexed", chunks: 9 })).toBe("indexed||");
+    expect(outcomeKey({ outcome: "failed", cause: "C", messageSha256: "h" })).toBe("failed|C|h");
+  });
+});
+
+describe("document corpus lab: judging", () => {
+  it("compares outcome and, for a failure, the cause", () => {
+    expect(judge({ outcome: "indexed" }, { outcome: "indexed" })).toBe("as-expected");
+    expect(judge({ outcome: "indexed" }, { outcome: "failed", cause: "C" })).toBe("finding");
+    expect(judge({ outcome: "failed", cause: "A" }, { outcome: "failed", cause: "B" })).toBe(
+      "finding",
+    );
+    expect(judge({ outcome: "failed", cause: "A" }, { outcome: "failed", cause: "A" })).toBe(
+      "as-expected",
+    );
+    expect(judge({ outcome: "undecided" }, { outcome: "indexed" })).toBe("undecided");
+  });
+
+  it("finds open causes and the recovery code for an in-process failure", () => {
+    expect(isClosedCause("DISCOVERY_FAILED:PARSER_FAILED")).toBe(true);
+    expect(isClosedCause("MAJORITY_DOCUMENTS_FAILED")).toBe(true);
+    expect(isClosedCause("DISCOVERY_FAILED:NOPE")).toBe(false);
+    expect(isClosedCause(undefined)).toBe(false);
+    expect(causeProblems({ outcome: "indexed" })).toEqual([]);
+    expect(causeProblems({ outcome: "failed", cause: INTERRUPTED_CODE })).toEqual([
+      "interrupted-code-for-in-process-failure",
+    ]);
+    expect(causeProblems({ outcome: "failed", cause: "something odd" })).toEqual([
+      "cause-outside-closed-set",
+    ]);
+    expect(causeProblems({ outcome: "failed", cause: "PERSISTENCE_FAILED" })).toEqual([]);
+  });
+});
+
+describe("document corpus lab: negative control damage", () => {
+  it("cuts a PDF after its header", () => {
+    const pdf = buildTextPdf(["hello"]);
+    const cut = truncatePdf(pdf);
+    expect(cut.length).toBe(PDF_KEEP_BYTES);
+    expect(cut.subarray(0, 8).toString("latin1")).toBe("%PDF-1.4");
+    expect(truncatePdf(Buffer.from("%PDF")).length).toBe(4);
+  });
+
+  it("removes every end-of-central-directory signature and refuses a non-ZIP", () => {
+    const docx = buildDocx(["hello"]);
+    const broken = breakZipCentralDirectory(docx);
+    expect(broken.length).toBe(docx.length);
+    expect(broken.includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))).toBe(false);
+    const doubled = Buffer.concat([docx, docx]);
+    expect(breakZipCentralDirectory(doubled).includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))).toBe(
+      false,
+    );
+    expect(() => breakZipCentralDirectory(Buffer.from("plain"))).toThrow(/no ZIP/);
+  });
+
+  it("selects the first indexable PDF and Office file, or none", () => {
+    const pdf = { id: "p", url: "https://x.test/p.pdf", expected: { outcome: "indexed" } };
+    const failingPdf = {
+      id: "q",
+      url: "https://x.test/q.pdf",
+      expected: { outcome: "failed", cause: "C" },
+    };
+    const xlsx = { id: "x", url: "https://x.test/x.xlsx", expected: { outcome: "indexed" } };
+    const selected = selectControlEntries([failingPdf, pdf, xlsx]);
+    expect(selected.map((control) => [control.entry.id, control.damage])).toEqual([
+      ["p", "truncated-pdf-body"],
+      ["x", "broken-zip-central-directory"],
+    ]);
+    expect(selectControlEntries([pdf])).toBeUndefined();
+  });
+
+  it("is red only when the damaged copy fails with the fixed cause", () => {
+    expect(isRedAtRightPlace({ outcome: "failed", cause: NEGATIVE_CONTROL_CAUSE })).toBe(true);
+    expect(isRedAtRightPlace({ outcome: "indexed" })).toBe(false);
+    expect(isRedAtRightPlace({ outcome: "failed", cause: "DISCOVERY_FAILED:PARSER_FAILED" })).toBe(
+      false,
+    );
+  });
+});
+
+function corpusOf(...entries) {
+  return { digest: "d".repeat(64), documents: entries };
+}
+
+function entry(id, expected, properties = ["acroform"]) {
+  return {
+    id,
+    url: `https://x.test/${id}.pdf`,
+    sha256: id.padEnd(64, "0"),
+    sizeBytes: 10,
+    properties,
+    expected,
+  };
+}
+
+function record(observed, problems = []) {
+  return { observed, problems, job: { durationMs: 5, peakRssBytes: 100 } };
+}
+
+function runOf({ records, unavailable = [], control = true, batch = {} }) {
+  return {
+    available: [...records.keys()].map((id) => records.get(id).entry),
+    unavailable,
+    records: new Map([...records].map(([id, value]) => [id, value.record])),
+    allDocuments: {
+      status: "succeeded",
+      problems: [],
+      differsFromSingle: [],
+      counts: {},
+      job: { durationMs: 1 },
+      ...batch.all,
+    },
+    cancelResume: {
+      status: "succeeded",
+      problems: [],
+      statusEqual: true,
+      countsEqual: true,
+      differsFromUninterrupted: [],
+      cancelledAt: { settled: 1, corpus: 2 },
+      job: { durationMs: 2 },
+      ...batch.cancel,
+    },
+    negativeControl: {
+      ok: control,
+      entries: [
+        {
+          id: "a",
+          damage: "truncated-pdf-body",
+          observed: { outcome: "failed", cause: NEGATIVE_CONTROL_CAUSE },
+          problems: [],
+          red: control,
+        },
+      ],
+    },
+  };
+}
+
+describe("document corpus lab: result", () => {
+  const indexed = entry("a", { outcome: "indexed" });
+  const failing = entry("b", { outcome: "failed", cause: "DISCOVERY_FAILED:PARSER_FAILED" }, [
+    "encrypted-user-password",
+  ]);
+  const open = entry("c", { outcome: "undecided" }, ["xfa"]);
+
+  it("exits 0 when every decided document is as expected, undecided ones reported apart", () => {
+    const records = new Map([
+      ["a", { entry: indexed, record: record({ outcome: "indexed" }) }],
+      [
+        "b",
+        {
+          entry: failing,
+          record: record({ outcome: "failed", cause: "DISCOVERY_FAILED:PARSER_FAILED" }),
+        },
+      ],
+      ["c", { entry: open, record: record({ outcome: "indexed" }) }],
+    ]);
+    const result = buildResult({
+      corpus: corpusOf(indexed, failing, open),
+      run: runOf({ records }),
+      setup: { summary: "s" },
+      runId: "r1",
+    });
+    expect(result.summary).toEqual({ "as-expected": 2, finding: 0, undecided: 1 });
+    expect(result.exitCode).toBe(EXIT_OK);
+    const markdown = toMarkdown(result);
+    expect(markdown).toContain("| encrypted-user-password | 1 | 1 | 0 | 0 |");
+    expect(markdown).toContain("| xfa | 1 | 0 | 0 | 1 |");
+    expect(markdown).toContain("red at the right place");
+    expect(markdown).not.toContain("| rotated-pages |");
+  });
+
+  it("exits 1 for a wrong cause, a broken invariant, an unavailable document or a batch difference", () => {
+    const wrong = new Map([
+      [
+        "b",
+        {
+          entry: failing,
+          record: record({ outcome: "failed", cause: "DISCOVERY_FAILED:MALFORMED_INPUT" }),
+        },
+      ],
+    ]);
+    expect(
+      buildResult({
+        corpus: corpusOf(failing),
+        run: runOf({ records: wrong }),
+        setup: { summary: "s" },
+      }).exitCode,
+    ).toBe(EXIT_FINDINGS);
+    const broken = new Map([
+      ["a", { entry: indexed, record: record({ outcome: "indexed" }, ["job-left-running"]) }],
+    ]);
+    expect(
+      buildResult({
+        corpus: corpusOf(indexed),
+        run: runOf({ records: broken }),
+        setup: { summary: "s" },
+      }).documents[0].verdict,
+    ).toBe("finding");
+    const gone = runOf({
+      records: new Map([["a", { entry: indexed, record: record({ outcome: "indexed" }) }]]),
+      unavailable: [{ entry: failing, outcome: "not-available" }],
+    });
+    const goneResult = buildResult({
+      corpus: corpusOf(indexed, failing),
+      run: gone,
+      setup: { summary: "s" },
+    });
+    expect(goneResult.documents.map((row) => row.id)).toEqual(["a", "b"]);
+    expect(goneResult.exitCode).toBe(EXIT_FINDINGS);
+    const ok = new Map([["a", { entry: indexed, record: record({ outcome: "indexed" }) }]]);
+    for (const batch of [
+      { all: { differsFromSingle: ["a"] } },
+      { all: { problems: ["job-left-running"] } },
+      { cancel: { countsEqual: false } },
+      { cancel: { differsFromUninterrupted: ["a"] } },
+      { cancel: { problems: ["escaped-throw"] } },
+    ]) {
+      const result = buildResult({
+        corpus: corpusOf(indexed),
+        run: runOf({ records: ok, batch }),
+        setup: { summary: "s" },
+      });
+      expect(result.exitCode).toBe(EXIT_FINDINGS);
+      expect(result.batchFindings.length).toBe(1);
+    }
+  });
+
+  it("exits 2 when the negative control is not red, and for a failed run", () => {
+    const ok = new Map([["a", { entry: indexed, record: record({ outcome: "indexed" }) }]]);
+    const result = buildResult({
+      corpus: corpusOf(indexed),
+      run: runOf({ records: ok, control: false }),
+      setup: { summary: "s" },
+    });
+    expect(result.exitCode).toBe(EXIT_BENCH_FAILURE);
+    expect(toMarkdown(result)).toContain("NOT red");
+    const failed = failedResult({
+      corpus: corpusOf(indexed),
+      setup: { summary: "s" },
+      reason: "the product is not built",
+      runId: "r",
+    });
+    expect(failed.exitCode).toBe(EXIT_BENCH_FAILURE);
+    expect(toMarkdown(failed)).toContain("Bench failure: the product is not built");
+    expect(failedResult({ corpus: null, setup: {}, reason: "x" }).corpusDigest).toBeNull();
+  });
+
+  it("compares two runs on every field except durations, memory and the run id", () => {
+    const ok = new Map([["a", { entry: indexed, record: record({ outcome: "indexed" }) }]]);
+    const left = buildResult({
+      corpus: corpusOf(indexed),
+      run: runOf({ records: ok }),
+      setup: { summary: "s" },
+      runId: "one",
+    });
+    const slower = new Map([
+      [
+        "a",
+        {
+          entry: indexed,
+          record: { ...record({ outcome: "indexed" }), job: { durationMs: 999, peakRssBytes: 1 } },
+        },
+      ],
+    ]);
+    const right = buildResult({
+      corpus: corpusOf(indexed),
+      run: runOf({ records: slower }),
+      setup: { summary: "s" },
+      runId: "two",
+    });
+    expect(compareResults(left, right)).toEqual([]);
+    const changed = structuredClone(right);
+    changed.documents[0].observed.outcome = "failed";
+    expect(compareResults(left, changed)).toEqual(["documents.0.observed.outcome"]);
+    expect(compareResults(1, 2)).toEqual(["(root)"]);
+    expect(stableProjection([{ durationMs: 1, a: 1 }])).toEqual([{ a: 1 }]);
+  });
+});

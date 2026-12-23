@@ -1,0 +1,169 @@
+// Document corpus lab (#4836): turns the product's indexing event stream into a body-free outcome
+// per document, and judges an outcome against the expectation the corpus list fixed beforehand.
+//
+// A document's cause is the closed `IndexingJobError.code` the product reports for it. The message
+// is kept only as a SHA-256, never as text, a path or document content.
+import { createHash } from "node:crypto";
+
+// The product's closed failure codes a document or a job may carry. A code outside this list is a
+// finding of its own: the product named no real cause. Sources: `DiscoveryErrorCode`
+// (discovery/types.ts, reported as `DISCOVERY_FAILED:<code>`), `IndexingErrorCode`
+// (indexing/types.ts), the job-closure code of #4834 and `INDEXING_EMBEDDING_STOPPED_ERROR_CODES`.
+export const DISCOVERY_CODES = Object.freeze([
+  "PATH_ESCAPE",
+  "READ_FAILED",
+  "OVERSIZED_FILE",
+  "UNSUPPORTED_FORMAT",
+  "CANCELLED",
+  "MALFORMED_INPUT",
+  "PARSER_TIMEOUT",
+  "PARSER_FAILED",
+  "STAT_FAILED",
+  "LIMIT_REACHED",
+  "INVALID_SCOPE",
+]);
+export const INDEXING_CODES = Object.freeze([
+  "INCOMPATIBLE_EMBEDDING_IDENTITY",
+  "EMBEDDING_ADAPTER_FAILED",
+  "EMBEDDING_GATEWAY_UNAVAILABLE",
+  "MAJORITY_DOCUMENTS_FAILED",
+  "DISCOVERY_FAILED",
+  "CHUNKING_FAILED",
+  "CONTEXTUAL_RETRIEVAL_FAILED",
+  "POLICY_DENIED",
+  "CANCELLED",
+  "CAPSULE_NOT_FOUND",
+  "INVALID_OPTIONS",
+  "PERSISTENCE_FAILED",
+  "INDEXING_INTERNAL_ERROR",
+]);
+// Written only by store recovery for a job a process left `running`; never a real in-process cause.
+export const INTERRUPTED_CODE = "INDEXING_INTERRUPTED";
+
+const CLOSED_CODES = new Set([
+  ...INDEXING_CODES,
+  ...DISCOVERY_CODES.map((code) => `DISCOVERY_FAILED:${code}`),
+]);
+
+/** Whether a reported cause code belongs to the product's closed sets. */
+export function isClosedCause(code) {
+  return typeof code === "string" && CLOSED_CODES.has(code);
+}
+
+export function messageDigest(message) {
+  return createHash("sha256")
+    .update(typeof message === "string" ? message : "")
+    .digest("hex");
+}
+
+function baseName(relativePath) {
+  return String(relativePath).split(/[\\/]/).pop();
+}
+
+/**
+ * Collects one job's events per document file. Only counts, closed codes and digests are kept.
+ * `settled` counts documents that reached a final event, which the cancel step waits for.
+ */
+export function createDocumentTracker() {
+  const pathById = new Map();
+  const states = new Map();
+  const settled = new Set();
+  const stateOf = (name) => {
+    if (!states.has(name)) states.set(name, { chunks: 0, vectors: 0, terminal: undefined });
+    return states.get(name);
+  };
+  const nameFor = (event) =>
+    event.relativePath === undefined
+      ? pathById.get(String(event.documentId))
+      : baseName(event.relativePath);
+  const handlers = {
+    "document-extracted": (event) => {
+      pathById.set(String(event.documentId), baseName(event.relativePath));
+      stateOf(baseName(event.relativePath));
+    },
+    "document-chunked": (event, name) => {
+      stateOf(name).chunks = event.chunkCount;
+    },
+    "document-embedded": (event, name) => {
+      stateOf(name).vectors += event.vectorCount;
+      settled.add(name);
+    },
+    "document-failed": (event, name) => {
+      stateOf(name).terminal = {
+        outcome: "failed",
+        cause: event.error.code,
+        messageSha256: messageDigest(event.error.message),
+      };
+      settled.add(name);
+    },
+    "document-skipped": (event, name) => {
+      const state = stateOf(name);
+      if (event.reason === "unsupported") state.terminal = { outcome: "skipped-unsupported" };
+      else state.terminal ??= { outcome: "unchanged" };
+      settled.add(name);
+    },
+  };
+  return {
+    observe(event) {
+      const handler = handlers[event.kind];
+      if (handler === undefined) return;
+      const name = nameFor(event) ?? "(unattributed)";
+      handler(event, name);
+    },
+    settledCount: () => settled.size,
+    snapshot: () => snapshotStates(states),
+  };
+}
+
+function finalOutcome(state) {
+  if (state.terminal !== undefined) return state.terminal;
+  return { outcome: state.chunks > 0 ? "indexed" : "empty" };
+}
+
+function snapshotStates(states) {
+  const out = {};
+  for (const name of [...states.keys()].sort()) {
+    const state = states.get(name);
+    out[name] = { ...finalOutcome(state), chunks: state.chunks, vectors: state.vectors };
+  }
+  return out;
+}
+
+/**
+ * Merges a cancelled run and its resumed run into the state the store ends in. A document the
+ * resumed run only reports as unchanged keeps what the first run gave it.
+ */
+export function mergeResumed(first, resumed) {
+  const merged = {};
+  for (const name of [...new Set([...Object.keys(first), ...Object.keys(resumed)])].sort()) {
+    const before = first[name];
+    const after = resumed[name];
+    if (after === undefined || (after.outcome === "unchanged" && before !== undefined)) {
+      merged[name] = before;
+    } else {
+      merged[name] = after;
+    }
+  }
+  return merged;
+}
+
+/** Projection of a document state used for equality: outcome, cause and its digest. */
+export function outcomeKey(state) {
+  if (state === undefined) return "missing";
+  return [state.outcome, state.cause ?? "", state.messageSha256 ?? ""].join("|");
+}
+
+/** Judges an observed outcome against the fixed expectation of its entry. */
+export function judge(expected, observed) {
+  if (expected.outcome === "undecided") return "undecided";
+  if (observed.outcome !== expected.outcome) return "finding";
+  if (expected.outcome === "failed" && observed.cause !== expected.cause) return "finding";
+  return "as-expected";
+}
+
+/** Problems with how a failure is named: an open code, or the recovery code for an in-process run. */
+export function causeProblems(observed) {
+  if (observed.outcome !== "failed") return [];
+  if (observed.cause === INTERRUPTED_CODE) return ["interrupted-code-for-in-process-failure"];
+  return isClosedCause(observed.cause) ? [] : ["cause-outside-closed-set"];
+}
