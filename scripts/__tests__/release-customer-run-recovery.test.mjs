@@ -186,6 +186,8 @@ describe("a run that breaks in the middle", () => {
     expect(recoveryDefect(way, facts)).toBeUndefined();
     expect(recoveryDefect(way, { ...facts, met: 0 })).toBe("not-measured");
     expect(recoveryDefect(way, { ...facts, met: 0, lost: 1 })).toBe("other-program-ended");
+    const later = [...answered("ended"), ...answered("ended-failed")];
+    expect(recoveryDefect(way, { ...facts, answers: later })).toBe("a-message-did-not-run");
   });
 
   it("prints closed facts of the run and of every refused start", () => {

@@ -12,7 +12,8 @@ import { parseProcess } from "./customer-processes.mjs";
 
 const SYSTEM = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 const PING = join(SYSTEM, "PING.EXE");
-const WAITS = ["-n", "3000", "127.0.0.1"];
+// Longer than any job, so that none of them ends by itself.
+const WAITS = ["-n", "9000", "127.0.0.1"];
 const ORPHANS = 300;
 const STARTS = 6_000;
 const WANTED = 5;
@@ -22,7 +23,8 @@ const LISTING =
 const start = (program, args) =>
   spawn(program, args, { stdio: "ignore", detached: true, windowsHide: true });
 
-function processTable() {
+/** One reading that is there or throws; a reading without its reader is none. */
+export function processTable() {
   const shell = join(SYSTEM, "WindowsPowerShell", "v1.0", "powershell.exe");
   const args = ["-NoProfile", "-NonInteractive", "-Command", LISTING];
   const text = execFileSync(shell, args, {
@@ -30,7 +32,10 @@ function processTable() {
     windowsHide: true,
     maxBuffer: 2 ** 24,
   });
-  return text.split(/\r?\n/u).flatMap((line) => parseProcess(line) ?? []);
+  const table = text.split(/\r?\n/u).flatMap((line) => parseProcess(line) ?? []);
+  if (!table.some(({ pid }) => pid === process.pid))
+    throw new Error("the process table is no whole one");
+  return table;
 }
 
 const ended = (child) => new Promise((resolve) => child.once("exit", resolve));
@@ -66,7 +71,15 @@ async function reuseNumbers(orphans) {
 
 /** Ends the older programs, each by its number and its start time. */
 export function endOrphans(orphans, table) {
-  for (const orphan of orphans.values()) if (alive(table, orphan)) process.kill(orphan.pid);
+  for (const orphan of orphans.values()) {
+    if (!alive(table, orphan)) continue;
+    try {
+      process.kill(orphan.pid);
+    } catch (error) {
+      // It ended since the reading.
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
 }
 
 function endTree(pid) {

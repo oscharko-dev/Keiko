@@ -30,7 +30,7 @@ import {
 } from "./customer-window.mjs";
 import { FULL_ACCESS, prepareWorkbench, until } from "./customer-workbench.mjs";
 import { holdOpen } from "./windows-file-identity.mjs";
-import { alive, endOrphans, startOrphans } from "./windows-stale-parent.mjs";
+import { alive, endOrphans, processTable, startOrphans } from "./windows-stale-parent.mjs";
 
 const HELPER = "keiko-runtime-supervisor.exe";
 const RUNTIME = "opencode.exe";
@@ -208,9 +208,10 @@ function oneMistakeEndedTheRun({ mistake, holds }, { state }) {
 }
 
 /** Programs that Keiko did not start go on, whatever numbers the processes of a run get. */
-function otherProgramsDefect({ others }, { met, lost }) {
+function otherProgramsDefect({ others }, { met, lost, answers }) {
   if (!others) return undefined;
   if (lost > 0) return "other-program-ended";
+  if (answers.some(({ outcome }) => outcome !== "ended")) return "a-message-did-not-run";
   return met > 0 ? undefined : "not-measured";
 }
 
@@ -442,13 +443,13 @@ class Bench {
     throw tried.find(({ reason }) => reason !== undefined).reason;
   }
 
-  /** Processes of the runtime's own tree whose number once belonged to a parent of the others. */
+  /**
+   * Runtimes whose number once belonged to a parent of the others. Only the runtime itself lives from
+   * the start of a run to its end; Keiko may never have listed a short program below it.
+   */
   metNumbers(others) {
-    const known = [...(this.processes?.known.values() ?? [])];
-    const isRuntime = ({ name }) => name.toLowerCase() === RUNTIME;
-    const roots = new Set(known.filter(isRuntime).map(({ pid }) => pid));
-    return known.filter(
-      (entry) => others.has(entry.pid) && (isRuntime(entry) || roots.has(entry.parent)),
+    return [...(this.processes?.known.values() ?? [])].filter(
+      ({ name, pid }) => others.has(pid) && name.toLowerCase() === RUNTIME,
     );
   }
 
@@ -565,12 +566,14 @@ async function workBeside(bench, { window, workbench, others }) {
     answers.push({ step: "same-window", ...(await sendNext(window, workbench)) });
     count = met();
   }
-  // Until the run's own processes are gone, and one more reading after that.
-  await sleep(PLACE_MS);
-  const lost = [...others.values()].filter((other) => !alive(bench.table, other)).length;
   // The first run may already have met one, and the person's next message has to run all the same.
   if (answers.length === 0)
     answers.push({ step: "same-window", ...(await sendNext(window, workbench)) });
+  // Keiko ends what is left of a run at the end of it, so the others are counted after that.
+  await until(() => bench.left().length === 0, RETRY_MS, "programs of the run went on");
+  await sleep(POLL_MS);
+  const table = processTable();
+  const lost = [...others.values()].filter((other) => !alive(table, other)).length;
   return { answers, met: count, lost, others: others.size };
 }
 
@@ -603,7 +606,7 @@ async function runBrokenWay(bench, session, way) {
   try {
     return await breakRunOf(bench, session, way, others);
   } finally {
-    if (others !== undefined) endOrphans(others, bench.table);
+    if (others !== undefined) endOrphans(others, processTable());
   }
 }
 
