@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, posix as posixPath } from "node:path";
 
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,6 +37,7 @@ import {
   proofRef,
   REGISTER_PATH,
   WORKFLOW_PATH,
+  guardedChange,
 } from "../verify-mac-proof.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -553,14 +554,17 @@ async function prove(pr, mac = machine(), extra = ["--key", key.path], checkout 
 const proofRefs = () => git(work, "ls-remote", "origin", "refs/mac-proofs/*");
 
 posix("a run in the VM", () => {
-  it.each(["out", "vm", "vmtool"])(
+  it.each(["out", "vm", "vmtool", "ssh-key", "key"])(
     "starts nothing when --%s points outside the working, home and temporary folders",
     async (flag) => {
       const pr = pullRequest();
       const mac = machine();
-      const { code, text } = await prove(pr, mac, ["--no-sign", `--${flag}`, "/proc/keiko-proof"]);
+      const running = vi.spyOn(mac.tools, "running");
+      const sign = flag === "key" ? ["--key", key.path] : ["--no-sign"];
+      const { code, text } = await prove(pr, mac, [...sign, `--${flag}`, "/proc/keiko-proof"]);
       expect(code).toBe(2);
       expect(text).toContain(`NOT CHECKED: --${flag} must lie in`);
+      expect(running).not.toHaveBeenCalled();
       expect(proofRefs()).toBe("");
     },
   );
@@ -933,6 +937,31 @@ describe("the parts of a run", () => {
 });
 
 describe("this repository", () => {
+  it("leaves no pull request that changes a module of the verification to a proof", () => {
+    const root = join(import.meta.dirname, "..", "..");
+    const seen = new Set();
+    const walk = (path) => {
+      if (seen.has(path)) return;
+      seen.add(path);
+      const source = readFileSync(join(root, path), "utf8");
+      for (const [, specifier] of source.matchAll(/(?:from|import)\s+"(\.[^"]+)"/gu)) {
+        walk(posixPath.join(posixPath.dirname(path), specifier));
+      }
+    };
+    for (const entry of ["run", "sign", "verify"]) walk(`scripts/${entry}-mac-proof.mjs`);
+    expect(seen.size).toBeGreaterThan(8);
+    expect([...seen].filter((path) => guardedChange([path]) === undefined)).toEqual([]);
+  });
+
+  it("registers no signing key while a check's latest calibration is still pending", () => {
+    const root = join(import.meta.dirname, "..", "..");
+    const { signers, checks } = JSON.parse(readFileSync(join(root, REGISTER_PATH), "utf8"));
+    const pending = checks.filter(
+      ({ history }) => typeof history.at(-1).calibration?.tree !== "string",
+    );
+    expect(signers.length === 0 ? [] : pending.map(({ id }) => id)).toEqual([]);
+  });
+
   it("keeps every registered red control applicable to the current source", () => {
     const root = join(import.meta.dirname, "..", "..");
     const { checks } = JSON.parse(readFileSync(join(root, REGISTER_PATH), "utf8"));

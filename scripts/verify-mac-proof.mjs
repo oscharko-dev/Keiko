@@ -26,15 +26,31 @@ export const NAMESPACE = "keiko-mac-proof";
 export const SIGNER_NAME = "keiko-mac";
 export const proofRef = (tree, check) => `refs/mac-proofs/${tree}/${check}`;
 
-// The verification itself. A change to it is never accepted with a proof, although dev's copy is the
-// one that runs. What the job runs from the tree is only the code under test, as on a hosted runner.
+// A proof counts for no pull request that changes one of these: the workflow, the register, and every
+// module the verification loads (a test walks the imports and holds the list complete).
 const KEPT = [
   ".github/actions/",
   ".github/workflows/ci.yml",
   "docs/qa/mac-proof.json",
+  "packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts",
+  "packages/keiko-server/src/coding-runtime/ripgrepRuntime.ts",
   "scripts/lib/ci-local/expressions.mjs",
   "scripts/lib/ci-local/node-release.mjs",
+  "scripts/lib/coding-runtime-releases.mjs",
+  "scripts/lib/compare-strings.mjs",
+  "scripts/lib/digest.mjs",
+  "scripts/lib/host-executable.mjs",
+  "scripts/lib/is-main-module.mjs",
+  "scripts/lib/json-argument.mjs",
+  "scripts/lib/json.mjs",
   "scripts/lib/mac-proof/",
+  "scripts/lib/portable-download-bounds.mjs",
+  "scripts/lib/portable-step-node.mjs",
+  "scripts/lib/stable-version.mjs",
+  "scripts/lib/started-directly.mjs",
+  "scripts/portable-runtime-approvals.mjs",
+  "scripts/portable-runtime.mjs",
+  "scripts/release-workspace-policy.mjs",
   "scripts/run-mac-proof.mjs",
   "scripts/sign-mac-proof.mjs",
   "scripts/verify-mac-proof.mjs",
@@ -43,7 +59,9 @@ const KEPT = [
 export function guardedChange(paths) {
   const kept = (path) => {
     const name = path.toLowerCase();
-    return KEPT.some((entry) => name === entry || (entry.endsWith("/") && name.startsWith(entry)));
+    return KEPT.some(
+      (entry) => name === entry.toLowerCase() || (entry.endsWith("/") && name.startsWith(entry)),
+    );
   };
   return paths.find(kept);
 }
