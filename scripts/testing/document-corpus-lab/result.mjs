@@ -175,7 +175,11 @@ function controlLines(negativeControl) {
 function cancelPointText(at) {
   if (at === undefined) return "not reached";
   const late = `${String(at.startedAfterCancel ?? 0)} documents and ${String(at.embeddingsAfterCancel ?? 0)} embedding requests`;
-  return `${String(at.settled)} of ${String(at.corpus)} documents, then ${late} started after the cancel`;
+  const where =
+    at.settled === null
+      ? "no end of the cancelled run"
+      : `${String(at.settled)} of ${String(at.corpus)} documents`;
+  return `${where}, then ${late} started after the cancel`;
 }
 
 function wholeCorpusLines({ allDocuments, cancelResume }) {

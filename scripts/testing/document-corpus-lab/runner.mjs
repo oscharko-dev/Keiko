@@ -276,7 +276,9 @@ function cancelResumeFindings(result, available, cancelAfter) {
   if (result.resumed === null) marker = "resume-not-reached";
   else if (!ended) marker = "cancelled-run-without-end";
   if (marker === null) return [];
-  const breaches = ended ? cancelBreach(cancelled, available.length, cancelAfter) : [];
+  // Work started after the cancel is named wherever the run stopped, an end or not.
+  const late = lateWork(cancelled) > 0 ? ["cancel-not-honoured"] : [];
+  const breaches = ended ? cancelBreach(cancelled, available.length, cancelAfter) : late;
   return [...new Set([...breaches, ...bothRunsProblems(result, available), marker])];
 }
 
@@ -371,8 +373,10 @@ function cancelFinding(job, available, cancelAfter) {
 
 // Where the cancelled run stopped, and the work it started after the cancel (0 when healthy).
 function cancelPoint(cancelled, corpus) {
+  const ended = cancelled.job.status !== "no-terminal-event";
   return {
-    settled: settledAtCancel(cancelled.job),
+    // A run that never ended reports no counters: null, shown as such.
+    settled: ended ? settledAtCancel(cancelled.job) : null,
     corpus,
     startedAfterCancel: cancelled.startedAfterAbort ?? 0,
     embeddingsAfterCancel: cancelled.embeddingAfterAbort ?? 0,
@@ -384,26 +388,40 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const documents = available.map((entry) => ({ entry }));
   const job = await runJob(ctx, "cancel-resume", documents, { mode: "cancel-resume", cancelAfter });
   if (job.status !== "completed") return { status: job.status, problems: [job.status], job };
-  const early = cancelResumeFindings(job.result, available, cancelAfter);
-  if (early.length > 0) return { status: "not-judged", problems: early, job };
   const { cancelled, resumed, counts } = job.result;
+  const cancelledAt = cancelPoint(cancelled, available.length);
+  const early = cancelResumeFindings(job.result, available, cancelAfter);
+  if (early.length > 0) return { status: "not-judged", problems: early, cancelledAt, job };
   const productFinding = cancelFinding(job, available, cancelAfter);
   if (productFinding !== null) return productFinding;
   const problems = bothRunsProblems(job.result, available);
-  const cancelledAt = cancelPoint(cancelled, available.length);
+  const state = resumedState(job.result, available, uninterrupted);
   if (!cancelledMidway(cancelled, available.length)) {
-    // The lab could not test the cancel itself, but any other problem of both runs is still the
-    // product's finding; only a step with none ends the run as a lab failure, and stays visible.
-    if (problems.length > 0) return { status: "not-judged", problems, cancelledAt, job };
+    // The lab could not test the cancel itself, but any other problem of both runs, and a resumed
+    // state that differs from the uninterrupted job, is still the product's finding; only a step with
+    // neither ends the run as a lab failure, and stays visible.
+    if (problems.length > 0 || !state.same) {
+      return { status: "not-judged", problems, cancelledAt, ...state.fields, counts, job };
+    }
     ctx.cancelResume = { status: "not-judged", problems: [] };
     throw new BenchFailure("the cancelled job did not stop in the middle of the corpus");
   }
-  const own = projection(job.result, available);
   return {
     status: resumed.job.status,
     midway: true,
     cancelledAt,
     problems,
+    ...state.fields,
+    counts,
+    job,
+  };
+}
+
+// The resumed state against the uninterrupted all-documents job: status, pod counts, and every
+// document's outcome and cause.
+function resumedState(result, available, uninterrupted) {
+  const { resumed, counts } = result;
+  const fields = {
     statusEqual: resumed.job.status === uninterrupted.status,
     countsEqual:
       // A pod summary that failed after a job leaves its counts null: that job's named finding.
@@ -412,10 +430,13 @@ async function runCancelResume(ctx, available, uninterrupted) {
       uninterrupted.counts !== undefined &&
       sameCounts(counts, uninterrupted.counts),
     differsFromUninterrupted:
-      uninterrupted.projection === undefined ? [] : differingIds(own, uninterrupted.projection),
-    counts,
-    job,
+      uninterrupted.projection === undefined
+        ? []
+        : differingIds(projection(result, available), uninterrupted.projection),
   };
+  const same =
+    fields.statusEqual && fields.countsEqual && fields.differsFromUninterrupted.length === 0;
+  return { fields, same };
 }
 
 async function runNegativeControl(ctx, available) {

@@ -403,8 +403,9 @@ describe("document corpus lab: run edge cases", () => {
           settledSeen: 2,
         },
         resumed: { job: { status: "succeeded" }, notRunning: true, escaped: null },
-        documents: {},
-        counts: { chunkCount: 1, vectorCount: 1, documentCount: 2 },
+        // The resumed state equals the uninterrupted job: nothing but the cancel point is wrong.
+        documents: indexedDocuments([pdf, docx]),
+        counts: { chunkCount: 1, vectorCount: 1 },
       });
     await expect(
       runCorpus(
@@ -787,6 +788,11 @@ function twoEntryCache(prefix) {
   return { cacheDir, pdf, docx, entries: [pdf, docx] };
 }
 
+// The documents of an uninterrupted all-documents job over these entries, every one indexed.
+function indexedDocuments(entries) {
+  return Object.fromEntries(entries.map((entry) => [fileNameFor(entry), { outcome: "indexed" }]));
+}
+
 function indexedSingle(entries, extra = {}) {
   return () =>
     completed({
@@ -794,9 +800,7 @@ function indexedSingle(entries, extra = {}) {
       counts: { chunkCount: 1, vectorCount: 1, documentCount: 1 },
       notRunning: true,
       escaped: null,
-      documents: Object.fromEntries(
-        entries.map((entry) => [fileNameFor(entry), { outcome: "indexed" }]),
-      ),
+      documents: indexedDocuments(entries),
       afterJobErrors: [],
       ...extra,
     });
@@ -807,7 +811,7 @@ function resumedStub(resumed, resumedStatus) {
   if (resumed === null) return { resumed: null, counts: null };
   return {
     resumed: { job: { status: resumedStatus }, notRunning: true, escaped: null },
-    counts: { chunkCount: 1, vectorCount: 1, documentCount: 2 },
+    counts: { chunkCount: 1, vectorCount: 1, documentCount: 1 },
   };
 }
 
@@ -853,6 +857,11 @@ function cancelResumeStub(options) {
     });
 }
 
+// A cancel that settled every document, with a resumed state equal to the uninterrupted job.
+function sameState(fixture, extra = {}) {
+  return { settled: 2, documents: indexedDocuments(fixture.entries), ...extra };
+}
+
 async function runStubbed(fixture, cancelResume, single = indexedSingle(fixture.entries)) {
   return await runCorpus(
     { documents: fixture.entries },
@@ -868,7 +877,7 @@ async function runStubbed(fixture, cancelResume, single = indexedSingle(fixture.
 describe("document corpus lab: cancel and resume judged only in the middle", () => {
   it("refuses only a cancel that settled every document through work under way", async () => {
     const fixture = twoEntryCache("midway");
-    await expect(runStubbed(fixture, cancelResumeStub({ settled: 2 }))).rejects.toThrow(
+    await expect(runStubbed(fixture, cancelResumeStub(sameState(fixture)))).rejects.toThrow(
       /did not stop in the middle/,
     );
     // Every other outcome is the product's finding, fail-closed.
@@ -949,9 +958,30 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
     const unasked = await runStubbed(fixture, cancelResumeStub({ settled: 1, abortSent: false }));
     expect(unasked.cancelResume.problems).toEqual(["cancelled-without-cancel"]);
     // Every document settled, but only through work already under way: the lab could not test.
-    await expect(runStubbed(fixture, cancelResumeStub({ settled: 2 }))).rejects.toThrow(
+    await expect(runStubbed(fixture, cancelResumeStub(sameState(fixture)))).rejects.toThrow(
       /did not stop in the middle/,
     );
+    // Not in the middle, but the resumed state lost documents: the product's finding all the same.
+    const lost = await runStubbed(fixture, cancelResumeStub({ settled: 2 }));
+    expect(lost.cancelResume).toMatchObject({ status: "not-judged", problems: [] });
+    expect(lost.cancelResume.differsFromUninterrupted).toEqual(["pdf-a", "doc-a"]);
+    const lostResult = buildResult({
+      corpus: { digest: "x", documents: fixture.entries },
+      run: lost,
+      setup: { summary: "s" },
+    });
+    expect(lostResult.batchFindings).toContain("cancel-resume-document-differs");
+    // Work after the cancel is named even when the cancelled run never ended.
+    const noEnd = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 1, status: "no-terminal-event", startedAfterAbort: 1 }),
+    );
+    expect(noEnd.cancelResume.problems).toEqual([
+      "cancel-not-honoured",
+      "job-without-end",
+      "cancelled-run-without-end",
+    ]);
+    expect(noEnd.cancelResume.cancelledAt).toMatchObject({ settled: null, startedAfterCancel: 1 });
   });
 
   it("records a cancelled run without an end and a failed reopen as findings, not lab failures", async () => {
@@ -1050,7 +1080,7 @@ describe("document corpus lab: after-job failures, attribution and partial resul
 
   it("keeps the rows gathered before a lab failure in the failed result", async () => {
     const fixture = twoEntryCache("partial");
-    const failure = await runStubbed(fixture, cancelResumeStub({ settled: 2 })).catch(
+    const failure = await runStubbed(fixture, cancelResumeStub(sameState(fixture))).catch(
       (error) => error,
     );
     expect(failure).toBeInstanceOf(BenchFailure);
