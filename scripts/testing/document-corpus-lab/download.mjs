@@ -43,6 +43,14 @@ export async function isCachedAndVerified(cacheDir, entry) {
   return (await sha256OfFile(path)) === entry.sha256;
 }
 
+/**
+ * Discards a body the lab will not read. A body the remote side already broke rejects the discard;
+ * that is the address's failure, named by the refusal that follows, never a lab failure.
+ */
+async function discardBody(response) {
+  await response.body?.cancel().catch(() => undefined);
+}
+
 function nextAddress(response, current) {
   const location = response.headers.get("location");
   if (location === null) throw new DownloadRefusal("not-available", "redirect without a target");
@@ -74,7 +82,7 @@ export async function fetchFollowing(address, fetchImpl, signal) {
       throw new DownloadRefusal("not-available", "the address did not answer");
     }
     if (!REDIRECT_STATUSES.has(response.status)) return response;
-    await response.body?.cancel();
+    await discardBody(response);
     current = nextAddress(response, current);
   }
   throw new DownloadRefusal("redirect-refused", `more than ${String(MAX_REDIRECTS)} redirects`);
@@ -154,11 +162,11 @@ async function transfer(entry, partPath, { fetchImpl, stallMs }) {
   try {
     const response = await fetchFollowing(entry.url, fetchImpl, controller.signal);
     if (response.status !== 200 || response.body === null) {
-      await response.body?.cancel();
+      await discardBody(response);
       throw new DownloadRefusal("not-available", `the address answered ${String(response.status)}`);
     }
     if (declaredLengthProblem(response, entry) !== undefined) {
-      await response.body.cancel();
+      await discardBody(response);
       throw new DownloadRefusal("size-exceeded", "the announced size is over the declared size");
     }
     checkTransfer(await streamIntoPart(response, partPath, entry, stall), entry);

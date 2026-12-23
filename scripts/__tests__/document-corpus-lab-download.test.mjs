@@ -140,6 +140,25 @@ describe("document corpus lab: download", () => {
     expect(credentials.calls).toHaveLength(1);
   });
 
+  it("names a remote body broken after the headers as the address's failure, not the lab's", async () => {
+    const broken = () =>
+      new globalThis.ReadableStream({
+        start(controller) {
+          controller.error(new Error("connection reset"));
+        },
+      });
+    const gone = scripted(new globalThis.Response(broken(), { status: 404 }));
+    expect(
+      (await downloadEntry(entry(), { cacheDir: cacheDir(), fetchImpl: gone.fetchImpl })).status,
+    ).toBe("not-available");
+    const moved = scripted(
+      new globalThis.Response(broken(), { status: 302, headers: { location: "ftp://x.test/a" } }),
+    );
+    expect(
+      (await downloadEntry(entry(), { cacheDir: cacheDir(), fetchImpl: moved.fetchImpl })).status,
+    ).toBe("redirect-refused");
+  });
+
   it("refuses a malformed redirect address for that entry alone", async () => {
     const bad = scripted(answer(302, { headers: { location: "https://[bad" } }));
     expect(
