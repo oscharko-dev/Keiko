@@ -327,6 +327,28 @@ describe("browser", () => {
     expect(required.state.closed).toBe(1);
   });
 
+  it("closes the browser when its request filter cannot be set up", async () => {
+    const { state, chromium, loadModules } = fakeChromium({ cookieAfterGoto: true });
+    const launch = chromium.launchPersistentContext;
+    chromium.launchPersistentContext = async (...args) => {
+      const context = await launch(...args);
+      context.route = async () => {
+        throw new Error("Target page, context or browser has been closed");
+      };
+      return context;
+    };
+    await expect(
+      openPairedBrowser({
+        origin: "http://127.0.0.1:4103",
+        launcherSecret: "w".repeat(64),
+        profileDir: tempRoot(),
+        chromium,
+        loadModules,
+      }),
+    ).rejects.toThrow("has been closed");
+    expect(state.closed).toBe(1);
+  });
+
   it("is a browser failure when Chromium does not start", async () => {
     const chromium = {
       launchPersistentContext: async () => {

@@ -129,22 +129,25 @@ export async function openPairedBrowser({
   const engine = chromium ?? (await import("@playwright/test")).chromium;
   const context = await launchContext(engine, profileDir, proxyUrl);
   let blocked = 0;
-  await context.route("**/*", (route) => {
-    if (allowedRequestUrl(route.request().url())) return route.continue();
-    blocked += 1;
-    return route.abort("blockedbyclient");
-  });
-  const page = context.pages()[0] ?? (await context.newPage());
-  const session = { context, page, secret: launcherSecret, now, pairingTimeoutMs, loadModules };
+  let session;
   let pairedVia;
   try {
+    await context.route("**/*", (route) => {
+      if (allowedRequestUrl(route.request().url())) return route.continue();
+      blocked += 1;
+      return route.abort("blockedbyclient");
+    });
+    const page = context.pages()[0] ?? (await context.newPage());
+    session = { context, page, secret: launcherSecret, now, pairingTimeoutMs, loadModules };
     if (beforeFirstNavigation !== undefined) await beforeFirstNavigation(page, context);
     pairedVia = await pair(session, { origin, required: pairingRequired });
   } catch (error) {
-    // A browser that could not pair is closed here, so its profile is free for the next start.
+    // A browser that could not be set up or pair is closed here, so its profile is free for the
+    // next start.
     await context.close();
     throw error;
   }
+  const { page } = session;
   return {
     browser: context.browser(),
     context,

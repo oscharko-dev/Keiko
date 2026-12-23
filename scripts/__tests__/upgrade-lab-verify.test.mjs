@@ -629,6 +629,17 @@ describe("snapshot", () => {
     );
   });
 
+  it("names a snapshot that cannot be copied", () => {
+    const { sandbox } = stoppedStores();
+    rmSync(sandbox.profileDir, { recursive: true, force: true });
+    expect(() => takeSnapshot(sandbox, join(tempRoot(), "snap"), treesOnly)).toThrow(
+      expect.objectContaining({
+        reason: "negative-control",
+        message: "the snapshot could not be copied",
+      }),
+    );
+  });
+
   it("refuses a link inside the sandbox", () => {
     const { sandbox } = stoppedStores();
     const outside = tempRoot();

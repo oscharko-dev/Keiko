@@ -147,7 +147,7 @@ function targetFailure({ to, from }, label, error) {
   const what = reason === "target-start" ? "did not start" : "did not stop cleanly";
   return new BenchError(
     reason,
-    `${to.label} ${what} in the ${label} start after ${from.label}: ${error.reason}`,
+    `${to.label} ${what} in the ${label} start after ${from.label}: ${error.message}`,
     { cause: error },
   );
 }

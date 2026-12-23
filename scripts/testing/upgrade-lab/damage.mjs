@@ -66,8 +66,14 @@ export function copyProtectedAcls(
 }
 
 function copyTree(from, to, options) {
-  rmSync(to, { recursive: true, force: true });
-  cpSync(from, to, { recursive: true, filter: refuseLinks, errorOnExist: true, force: false });
+  try {
+    rmSync(to, { recursive: true, force: true });
+    cpSync(from, to, { recursive: true, filter: refuseLinks, errorOnExist: true, force: false });
+  } catch (error) {
+    // A file a process still holds (EBUSY on Windows) gets a named reason, not "internal".
+    if (error instanceof BenchError) throw error;
+    throw new BenchError("negative-control", "the snapshot could not be copied", { cause: error });
+  }
   copyProtectedAcls(from, to, options);
 }
 
