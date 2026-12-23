@@ -235,6 +235,11 @@
     "reason": "An absent, unreadable or invalid own manifest declares no Node.js range; the verdict becomes the closed unknown value that process.started records as nodeSupport. Start is never refused on it."
   },
   {
+    "path": "packages/keiko-cli/src/state-paths.ts",
+    "owner": "readOpenPrograms",
+    "reason": "#4966: the note exists only after a stop that left a program open. An absent or unreadable note is the closed undefined, and keiko stop then leaves out one sentence of advice; the ending server recorded the open run on its own shutdown line before it wrote the note."
+  },
+  {
     "path": "packages/keiko-cli/src/ui.ts",
     "owner": "prepareUiProcessScope",
     "reason": "Native identity refusal precedes all durable writers. Fixed content-free CLI stderr reports the refusal and startup returns before constructing state; actual absent-port and SQLite controls verify this boundary."

@@ -2064,11 +2064,10 @@ function reportOpenPrograms(
   report: Awaited<ReturnType<NonNullable<UiHandlerDeps["dispose"]>>>,
 ): void {
   if (report === undefined) return;
-  try {
+  const errorKind = runShutdownHook(() => {
     writeOpenPrograms(stateDir, report.processIds);
-  } catch (error) {
-    warnShutdownHookFailed(safeCliErrorKind(error));
-  }
+  });
+  if (errorKind !== undefined) warnShutdownHookFailed(errorKind);
 }
 
 // Every Keiko service has ended and the Activity Log is sealed when the command returns. What can
