@@ -1042,6 +1042,8 @@ describe("this repository", () => {
 
   it("takes verifier and register from dev, for its own pull requests and for dev itself", () => {
     const job = parse(workflow).jobs["mac-proof"];
+    // Without it the condition on `tree-verified` would always read as not verified.
+    expect(job.needs).toBe("verified-tree");
     expect(job.if).toBe(
       "${{ needs.verified-tree.outputs.tree-verified != 'true' && " +
         "vars.KEIKO_MAC_PROOF == 'on' && ((github.event_name == 'push' && " +

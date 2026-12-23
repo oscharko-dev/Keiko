@@ -45,7 +45,7 @@
             "ourMac": "green",
             "github": "green",
             "redControls": ["a reader that accepts every path"],
-            "where": "the job's steps in the disposable VM, guest macOS 27.3.1, runner of commit ef24ef137"
+            "where": "the job's steps in the disposable VM, guest macOS 27.3.1"
           }
         }
       ]

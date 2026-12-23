@@ -562,6 +562,21 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed.indexOf("✔ npm run check:activity-log")).toBeGreaterThan(0);
   }, 60_000);
 
+  it("runs the context quality check before the others, alone", async () => {
+    checkout({ "check:context-quality": 'node -e ""' });
+    writeFileSync(
+      join(root, ".github", "workflows", "ci.yml"),
+      workflow("npm run check:a\nnpm run check:context-quality"),
+    );
+    git("add", ".");
+    commitSigned();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(0);
+    const timed = printed.indexOf("✔ npm run check:context-quality");
+    expect(timed).toBeGreaterThan(0);
+    expect(timed).toBeLessThan(printed.indexOf("✔ npm run check:a"));
+  }, 60_000);
+
   it("is red when the secret scan is red, and says when ci.yml has none", async () => {
     checkout();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
