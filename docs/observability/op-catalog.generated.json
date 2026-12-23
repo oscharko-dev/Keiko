@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3972f6d8a24f173b3c788c4f01f08f21e82f0bd83b7a98498c4a880dbe720656",
+    "catalogDigest": "a08341dabe0c07a65e0dcda2b886f5b56f7a7e5da2e3182e20759c018fee4d79",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -62701,8 +62701,8 @@
         "failureClasses": ["task-workspace-binding-observer-failed"],
         "proofIds": ["task-workspace.binding-observer.failed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/task-workspace/active-store.ts:18",
-        "emitterSites": ["packages/keiko-server/src/task-workspace/active-store.ts:40"]
+        "registrationSite": "packages/keiko-server/src/task-workspace/active-store.ts:22",
+        "emitterSites": ["packages/keiko-server/src/task-workspace/active-store.ts:44"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -62741,8 +62741,8 @@
         "failureClasses": ["workspace-identity-capability"],
         "proofIds": ["task-workspace.identity.creation-time-probe.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/task-workspace/activity-log.ts:226",
-        "emitterSites": ["packages/keiko-server/src/task-workspace/activity-log.ts:680"]
+        "registrationSite": "packages/keiko-server/src/task-workspace/activity-log.ts:234",
+        "emitterSites": ["packages/keiko-server/src/task-workspace/activity-log.ts:696"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -62847,6 +62847,12 @@
             "required": false,
             "values": ["unborn"]
           },
+          "placeChoice": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["person"]
+          },
           "driftMarker": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -62913,7 +62919,7 @@
         "proofIds": ["task-workspace.lifecycle.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/task-workspace/activity-log.ts:83",
-        "emitterSites": ["packages/keiko-server/src/task-workspace/activity-log.ts:367"]
+        "emitterSites": ["packages/keiko-server/src/task-workspace/activity-log.ts:377"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -110718,6 +110724,12 @@
                   "required": false
                 },
                 {
+                  "name": "placeChoice",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "workspaceId",
                   "type": "string",
                   "dataClass": "opaque-id",
@@ -139463,6 +139475,12 @@
                   "required": false
                 },
                 {
+                  "name": "placeChoice",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "workspaceId",
                   "type": "string",
                   "dataClass": "opaque-id",
@@ -146831,14 +146849,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3933",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3949",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:4031",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:4047",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152388,13 +152406,13 @@
     {
       "op": "task-workspace.binding-observer.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/task-workspace/active-store.ts:21",
+      "site": "packages/keiko-server/src/task-workspace/active-store.ts:25",
       "package": "keiko-server"
     },
     {
       "op": "task-workspace.identity.creation-time-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/task-workspace/activity-log.ts:229",
+      "site": "packages/keiko-server/src/task-workspace/activity-log.ts:237",
       "package": "keiko-server"
     },
     {

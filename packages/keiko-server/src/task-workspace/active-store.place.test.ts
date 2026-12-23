@@ -1,0 +1,281 @@
+// #4931: a Workbench that last worked in a worktree never moves into the person's own folder without
+// their choice. The server keeps where each window worked, by repository, and the pointer store is the
+// one place that admits a selection.
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from "../store/schema.js";
+import {
+  MAX_WORKSPACE_POINTER_SLOT,
+  buildActiveWorkspacePointerStoreOverDatabase,
+  type ActiveWorkspacePointerStore,
+} from "./active-store.js";
+import { buildWorkspaceInstanceStoreOverDatabase } from "./store.js";
+
+const AT = "2026-12-23T00:00:00.000Z";
+const ROOT = "/repo";
+const OTHER = "/other";
+const LOCAL = `local:${"a".repeat(64)}`;
+const OTHER_LOCAL = `local:${"b".repeat(64)}`;
+const FOLDER = `folder:${"c".repeat(64)}`;
+const WORKTREE = "ws_worktree";
+
+let db: DatabaseSync;
+
+function instance(
+  workspaceId: string,
+  repositoryRoot: string,
+  executionLocation: "local" | "worktree",
+): WorkspaceInstance {
+  const local = executionLocation === "local";
+  return {
+    schemaVersion: "1",
+    workspaceId,
+    taskId: `task-${workspaceId.slice(0, 16)}`,
+    repositoryId: `repo_${repositoryRoot.slice(1)}`,
+    repositoryRoot,
+    baseBranch: "main",
+    taskBranch: local ? "main" : "keiko/task/x",
+    ...(local ? { executionLocation } : {}),
+    managedWorktreePath: local ? repositoryRoot : `/managed/${workspaceId}`,
+    gitdirIdentity: "gitdir-hash",
+    lifecycleState: "active",
+    health: "healthy",
+    lock: null,
+    createdAt: AT,
+    updatedAt: AT,
+    driftMarkers: [],
+    recoveryHints: [],
+    auditCorrelationId: workspaceId,
+  };
+}
+
+function seedInstances(): void {
+  const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+  instances.upsert(instance(LOCAL, ROOT, "local"));
+  instances.upsert(instance(OTHER_LOCAL, OTHER, "local"));
+  instances.upsert(instance(WORKTREE, ROOT, "worktree"));
+}
+
+function select(
+  store: ActiveWorkspacePointerStore,
+  workspaceId: string,
+  placeChosen?: boolean,
+): void {
+  store.set({
+    workspaceId,
+    setBy: "op",
+    atIso: AT,
+    ...(placeChosen === undefined ? {} : { placeChosen }),
+  });
+}
+
+function places(): readonly string[] {
+  return db
+    .prepare(
+      "SELECT slot, repository_root, place FROM task_workspace_slot_place ORDER BY slot, repository_root",
+    )
+    .all()
+    .map((row) => `${String(row.slot)} ${String(row.repository_root)} ${String(row.place)}`);
+}
+
+describe("a Workbench's own folder", () => {
+  beforeEach(() => {
+    db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    seedInstances();
+  });
+  afterEach(() => {
+    db.close();
+  });
+
+  type Before = "nothing" | "local" | "worktree" | "worktree gone" | "chosen after worktree";
+  const BEFORE: Readonly<Record<Before, (store: ActiveWorkspacePointerStore) => void>> = {
+    nothing: () => undefined,
+    local: (store) => {
+      select(store, LOCAL);
+      store.clear();
+    },
+    worktree: (store) => {
+      select(store, WORKTREE);
+    },
+    "worktree gone": (store) => {
+      select(store, WORKTREE);
+      buildWorkspaceInstanceStoreOverDatabase(db).delete(WORKTREE);
+    },
+    "chosen after worktree": (store) => {
+      select(store, WORKTREE);
+      select(store, LOCAL, true);
+      store.clear();
+    },
+  };
+  const REFUSED: readonly Before[] = ["worktree", "worktree gone"];
+  const table = [0, 1, MAX_WORKSPACE_POINTER_SLOT].flatMap((slot) =>
+    (Object.keys(BEFORE) as Before[]).flatMap((before) =>
+      [undefined, false, true].map((placeChosen) => ({ slot, before, placeChosen })),
+    ),
+  );
+
+  it.each(table)(
+    "slot $slot after $before with choice $placeChosen",
+    ({ slot, before, placeChosen }) => {
+      const store = buildActiveWorkspacePointerStoreOverDatabase(db, slot);
+      BEFORE[before](store);
+      const pointer = store.get();
+      const known = places();
+      const attempt = (): void => {
+        select(store, LOCAL, placeChosen);
+      };
+      if (REFUSED.includes(before) && placeChosen !== true) {
+        expect(attempt).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+        expect(store.get()).toEqual(pointer);
+        expect(places()).toEqual(known);
+      } else {
+        attempt();
+        expect(store.get()?.workspaceId).toBe(LOCAL);
+        expect(places()).toEqual([`${String(slot)} ${ROOT} local`]);
+      }
+    },
+  );
+
+  it("keeps the record of one window and one repository apart from every other", () => {
+    const first = buildActiveWorkspacePointerStoreOverDatabase(db, 0);
+    const second = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    select(first, WORKTREE);
+    select(first, OTHER_LOCAL);
+    select(second, LOCAL);
+    expect(places()).toEqual([`0 ${OTHER} local`, `0 ${ROOT} worktree`, `1 ${ROOT} local`]);
+    expect(() => {
+      select(first, LOCAL);
+    }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+  });
+
+  it("tells no observer about a refused selection and rolls back what came with it", () => {
+    const store = buildActiveWorkspacePointerStoreOverDatabase(db);
+    select(store, WORKTREE);
+    const heard = vi.fn();
+    store.onBindingChange(heard);
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    expect(() =>
+      store.transaction(() => {
+        instances.upsert({ ...instance(LOCAL, ROOT, "local"), taskBranch: "feature" });
+        select(store, LOCAL);
+      }),
+    ).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+    expect(heard).not.toHaveBeenCalled();
+    expect(instances.getById(LOCAL)?.taskBranch).toBe("main");
+  });
+});
+
+// The last released version that kept no record is 1.7.2, at schema 107.
+describe("the first start after an older Keiko", () => {
+  const RELEASED = 107;
+
+  beforeEach(() => {
+    db = new DatabaseSync(":memory:");
+    db.exec("PRAGMA foreign_keys = ON");
+    for (const migration of MIGRATIONS.filter(({ version }) => version <= RELEASED)) {
+      db.exec(migration.sql);
+      migration.apply?.(db);
+    }
+    db.exec(`PRAGMA user_version = ${String(RELEASED)}`);
+    for (const path of [ROOT, OTHER])
+      db.prepare(
+        "INSERT INTO projects (path, name, created_at, last_opened_at) VALUES (?, 'p', 1, 1)",
+      ).run(path);
+  });
+  afterEach(() => {
+    db.close();
+  });
+
+  function pointTo(slot: number, workspaceId: string): void {
+    if (slot === 0)
+      db.prepare(
+        "INSERT INTO task_workspace_active_pointer (workspace_id, set_by, set_at, updated_at) VALUES (?, 'op', ?, ?)",
+      ).run(workspaceId, AT, AT);
+    else
+      db.prepare(
+        "INSERT INTO task_workspace_slot_pointer (slot, workspace_id, set_by, set_at, updated_at) VALUES (?, ?, 'op', ?, ?)",
+      ).run(slot, workspaceId, AT, AT);
+  }
+
+  function ranIn(runId: string, workspaceId: string | null): void {
+    db.prepare(
+      `INSERT INTO coding_runtime_snapshots (run_id, schema_version, state, revision,
+        requested_mode, runtime_source, model_source, created_at, updated_at, terminal_at, task_digest,
+        workspace_digest, operator_digest, authority_digest, binding_digest, provenance_digest, workspace_id)
+        VALUES (?, '1', 'succeeded', 1, 'governed-assist', 'keiko-sidecar', 'keiko-model-gateway',
+        'c', 'u', 't', 'task', 'w', 'o', 'a', 'b', 'p', ?)`,
+    ).run(runId, workspaceId);
+  }
+
+  const everySlot = (root: string, place: string): readonly string[] =>
+    Array.from(
+      { length: MAX_WORKSPACE_POINTER_SLOT + 1 },
+      (_, slot) => `${String(slot)} ${root} ${place}`,
+    );
+
+  it("asks nobody who only ever worked in their own folder", () => {
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    instances.upsert(instance(LOCAL, ROOT, "local"));
+    pointTo(0, LOCAL);
+    ranIn("run-local", LOCAL);
+    ranIn("run-folder", FOLDER);
+    runMigrations(db);
+    expect(places()).toEqual([]);
+    const store = buildActiveWorkspacePointerStoreOverDatabase(db, 3);
+    select(store, LOCAL);
+    expect(store.get()?.workspaceId).toBe(LOCAL);
+  });
+
+  it("asks in every window once a worktree exists, except where a window works in the folder", () => {
+    seedInstances();
+    pointTo(0, WORKTREE);
+    pointTo(2, LOCAL);
+    runMigrations(db);
+    expect(places().filter((row) => row.endsWith("local"))).toEqual([`2 ${ROOT} local`]);
+    expect(places()).toHaveLength(16);
+    const moved = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    expect(() => {
+      select(moved, LOCAL);
+    }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+    select(moved, OTHER_LOCAL);
+    select(buildActiveWorkspacePointerStoreOverDatabase(db, 2), LOCAL);
+  });
+
+  it.each([
+    ["kept its workspace id", WORKTREE],
+    ["predates the workspace id", null],
+  ])("asks everywhere when a run whose worktree is gone %s", (_name, workspaceId) => {
+    ranIn("run-gone", workspaceId);
+    runMigrations(db);
+    expect(new Set(places())).toEqual(
+      new Set([...everySlot(ROOT, "worktree"), ...everySlot(OTHER, "worktree")]),
+    );
+  });
+
+  it("changes nothing when the upgrade is interrupted, and finishes at the next start", () => {
+    seedInstances();
+    pointTo(0, WORKTREE);
+    const before = db.prepare("SELECT * FROM task_workspace_instances ORDER BY workspace_id").all();
+    const exec = db.exec.bind(db);
+    const interrupted = vi.spyOn(db, "exec").mockImplementation((sql) => {
+      if (sql === `PRAGMA user_version = ${String(SCHEMA_VERSION)}`) throw new Error("power lost");
+      exec(sql);
+    });
+    expect(() => {
+      runMigrations(db);
+    }).toThrow("power lost");
+    interrupted.mockRestore();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: RELEASED });
+    expect(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_workspace_slot_place'").get(),
+    ).toBeUndefined();
+    runMigrations(db);
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
+    expect(places()).toEqual(everySlot(ROOT, "worktree"));
+    expect(
+      db.prepare("SELECT * FROM task_workspace_instances ORDER BY workspace_id").all(),
+    ).toEqual(before);
+  });
+});

@@ -473,6 +473,7 @@ export async function handleSetActiveTaskWorkspace(
         workspaceId,
         requestedBy,
         acquireLock: body.acquireLock === true,
+        placeChosen: placeChosen(body),
         correlationId: ctx.correlationId,
       });
       return {
@@ -490,6 +491,9 @@ async function setAdmittedActiveWorkspace(
 ): Promise<ActiveWorkspaceView> {
   const { workspaceId, acquireLock, correlationId } = request;
   assertRepositoryRegistered(deps, workspaceId);
+  const target = deps.workspaceProvisioning?.getInstance(workspaceId);
+  if (target?.executionLocation === "local")
+    lifecycle.assertOwnFolder?.(target.repositoryRoot, request.placeChosen === true);
   const checkoutRelease = await reserveStoredLocalSelection(
     deps,
     workspaceId,
@@ -586,6 +590,11 @@ async function withAdmittedSelection<T>(
   } finally {
     release();
   }
+}
+
+/** Only the literal `true` claims the person's choice of their own folder (`OwnFolderChoice`). */
+function placeChosen(body: Record<string, unknown>): boolean {
+  return body.placeChosen === true;
 }
 
 interface InPlaceSelection {
@@ -717,6 +726,7 @@ async function readInPlaceSelection(
     recordUnchangedSelection(deps, current, ctx.correlationId);
     return { body, realRoot: resolved.realRoot, requestedBy, current, release: noReservation };
   }
+  guard.assertOwnFolder?.(resolved.realRoot, placeChosen(body));
   const checkoutRelease =
     branch === undefined
       ? undefined
@@ -779,6 +789,7 @@ function selectLocalCheckout(
       root: realRoot,
       branch,
       requestedBy,
+      placeChosen: placeChosen(body),
       checkoutRelease: selection.checkoutRelease,
       ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
     });
@@ -816,6 +827,7 @@ function folderSelectionIntent(body: Record<string, unknown>): FolderWorkspaceSe
   return {
     root: requireSafeField(body.root, "root"),
     requestedBy: requireSafeField(body.requestedBy, "requestedBy"),
+    ...(placeChosen(body) ? { placeChosen: true as const } : {}),
   };
 }
 
@@ -899,6 +911,7 @@ async function applyClaimedFolderSelection(
         selectFolder({
           root: selection.realRoot,
           requestedBy: selection.requestedBy,
+          placeChosen: placeChosen(body),
           ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
         });
       return { status: 200, body: redacted(deps, { active }) };

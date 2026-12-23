@@ -60597,6 +60597,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["unborn"],
       },
+      placeChoice: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["person"],
+      },
       driftMarker: {
         type: "string",
         dataClass: "closed-enum",

@@ -870,6 +870,7 @@ describe("POST /api/task-workspaces/local", () => {
       root: repoRoot,
       branch: created.instance.taskBranch,
       requestedBy: "u",
+      placeChosen: true,
     });
 
     expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
@@ -1470,8 +1471,36 @@ describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
     deps.store.createProject(repoRoot, "repository");
     const response = await postFolder({ root: repoRoot, requestedBy: "u" });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: "INVALID_REQUEST" } });
+    expect(await response.json()).toMatchObject({ error: { code: "FOLDER_IS_REPOSITORY" } });
     expect(fixture.pointer.get()).toBeUndefined();
+  });
+
+  // The folder was a repository whose worktree this Workbench used, and lost its `.git` since.
+  it("opens a folder after a worktree only when the person chose it", async () => {
+    const fixture = await folderRouteFixture();
+    deps.store.createProject(repoRoot, "repository");
+    const worktree = (await (await provision("t1")).json()) as ProvisionBody;
+    const activated = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify({ workspaceId: worktree.instance.workspaceId, requestedBy: "u" }),
+    });
+    expect(activated.status).toBe(200);
+    rmSync(join(repoRoot, ".git"), { recursive: true, force: true });
+    const folder = { root: repoRoot, requestedBy: "u" } as const;
+    const refused = await postFolder(folder);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "PLACE_CHOICE_REQUIRED" } });
+    // The worktree lost its repository and with it the pointer; what the Workbench knew stays.
+    expect(fixture.pointer.get()).toBeUndefined();
+    // The choice belongs to the reserved request: it cannot be added to it afterwards.
+    const { attemptToken } = (await (await folderPost("/attempt", folder)).json()) as {
+      attemptToken: string;
+    };
+    const added = await folderPost("", { ...folder, placeChosen: true, attemptToken });
+    expect(added.status).toBe(404);
+    expect((await postFolder({ ...folder, placeChosen: true })).status).toBe(200);
+    expect(fixture.pointer.get()?.workspaceId).toMatch(/^folder:/u);
   });
 
   it("refuses an unregistered folder and a missing requester before selecting", async () => {
@@ -1758,11 +1787,15 @@ describe("lifecycle actions under a live run", () => {
     },
   );
 
-  function activateRequest(workspaceId: string, acquireLock = false): Promise<Response> {
+  function activateRequest(
+    workspaceId: string,
+    acquireLock = false,
+    placeChosen?: true,
+  ): Promise<Response> {
     return browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
       method: "POST",
       headers: csrfHeaders(),
-      body: JSON.stringify({ workspaceId, requestedBy: "u", acquireLock }),
+      body: JSON.stringify({ workspaceId, requestedBy: "u", acquireLock, placeChosen }),
     });
   }
 
@@ -1879,7 +1912,12 @@ describe("lifecycle actions under a live run", () => {
       { cause: "runtime-slot-held", runId: "run-other", undoWindowOpen: true },
       { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "release" },
     );
-    const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    const response = await postLocal({
+      root: repoRoot,
+      branch: "main",
+      requestedBy: "u",
+      placeChosen: true,
+    });
     expect(response.status).toBe(409);
     expect(fixture.selectLocal).not.toHaveBeenCalled();
   });
@@ -1897,7 +1935,12 @@ describe("lifecycle actions under a live run", () => {
       { cause: "run-executing", runId: "run-other" },
       { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "release" },
     );
-    const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    const response = await postLocal({
+      root: repoRoot,
+      branch: "main",
+      requestedBy: "u",
+      placeChosen: true,
+    });
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
     expect(fixture.selectLocal).not.toHaveBeenCalled();
@@ -1924,7 +1967,12 @@ describe("lifecycle actions under a live run", () => {
       }
 
       try {
-        const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+        const response = await postLocal({
+          root: repoRoot,
+          branch: "main",
+          requestedBy: "u",
+          placeChosen: true,
+        });
 
         expect(response.status).toBe(409);
         expect(await response.json()).toMatchObject({ error: { code: refusalCode } });
@@ -1942,14 +1990,24 @@ describe("lifecycle actions under a live run", () => {
     const { fixture } = await liveRunFixture();
     const release = holdWorkbenchCheckout(repoRoot);
     try {
-      const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+      const response = await postLocal({
+        root: repoRoot,
+        branch: "main",
+        requestedBy: "u",
+        placeChosen: true,
+      });
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: { code: "LOCK_CONTENTION" } });
       expect(fixture.selectLocal).not.toHaveBeenCalled();
     } finally {
       release?.();
     }
-    await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    await postLocal({
+      root: repoRoot,
+      branch: "main",
+      requestedBy: "u",
+      placeChosen: true,
+    });
     expect(fixture.selectLocal).toHaveBeenCalledOnce();
   });
 
@@ -1959,7 +2017,7 @@ describe("lifecycle actions under a live run", () => {
     const { fixture, other } = await liveRunFixture();
     execFileSync("git", ["branch", "feature"], { cwd: repoRoot });
     const local = (await (
-      await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" })
+      await postLocal({ root: repoRoot, branch: "main", requestedBy: "u", placeChosen: true })
     ).json()) as { readonly active: { readonly instance: { readonly workspaceId: string } } };
     const localId = local.active.instance.workspaceId;
     expect((await activateRequest(other)).status).toBe(200);
@@ -1973,7 +2031,7 @@ describe("lifecycle actions under a live run", () => {
     try {
       // The Git Client operation that holds the claim has moved HEAD and is still finishing.
       execFileSync("git", ["checkout", "-q", "feature"], { cwd: repoRoot });
-      const refused = await activateRequest(localId);
+      const refused = await activateRequest(localId, false, true);
       expect(refused.status).toBe(409);
       expect(await refused.json()).toMatchObject({ error: { code: "LOCK_CONTENTION" } });
       expect(head()).toBe("feature");
@@ -1983,11 +2041,56 @@ describe("lifecycle actions under a live run", () => {
     } finally {
       release?.();
     }
-    expect((await activateRequest(localId)).status).toBe(200);
+    expect((await activateRequest(localId, false, true)).status).toBe(200);
     expect(head()).toBe("main");
     expect(fixture.undoWindowOpen()).toBe(false);
     expect(workbenchCheckoutHeld(repoRoot)).toBe(false);
   });
+
+  // #4931: whichever way a request reaches the person's own folder, a Workbench that last worked in a
+  // worktree of this repository gets there only with their choice, and a refusal costs it nothing.
+  it.each(["local", "active"] as const)(
+    "opens the person's own folder through /%s after a worktree only when they chose it",
+    async (route) => {
+      const { fixture, active } = await liveRunFixture();
+      const chosen = { root: repoRoot, branch: "main", requestedBy: "u", placeChosen: true };
+      const stored = (await (await postLocal(chosen)).json()) as {
+        readonly active: { readonly instance: { readonly workspaceId: string } };
+      };
+      expect((await activateRequest(active)).status).toBe(200);
+      fixture.setUndoWindowOpen(true);
+      fixture.admitWorkspaceSelection.mockClear();
+      fixture.sink.events.length = 0;
+      const select = (placeChosen?: unknown): Promise<Response> =>
+        route === "local"
+          ? postLocal({ root: repoRoot, branch: "main", requestedBy: "u", placeChosen })
+          : browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
+              method: "POST",
+              headers: csrfHeaders(),
+              body: JSON.stringify({
+                workspaceId: stored.active.instance.workspaceId,
+                requestedBy: "u",
+                placeChosen,
+              }),
+            });
+      for (const claim of [undefined, false, "true", 1, null]) {
+        const refused = await select(claim);
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ error: { code: "PLACE_CHOICE_REQUIRED" } });
+      }
+      expect(fixture.pointer.get()?.workspaceId).toBe(active);
+      expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+      expect(fixture.undoWindowOpen()).toBe(true);
+      expect(
+        fixture.sink.events.find((event) => event.extra?.failureKind === "PLACE_CHOICE_REQUIRED"),
+      ).toMatchObject({ op: "task-workspace.lifecycle", errorKind: "authority-denied" });
+      expect((await select(true)).status).toBe(200);
+      expect(fixture.pointer.get()?.workspaceId).toBe(stored.active.instance.workspaceId);
+      expect(
+        fixture.sink.events.filter((event) => event.extra?.placeChoice === "person"),
+      ).toHaveLength(1);
+    },
+  );
 
   it("holds the Local target while admitting the selection and releases it after the switch", async () => {
     const { fixture } = await liveRunFixture();
@@ -1998,9 +2101,8 @@ describe("lifecycle actions under a live run", () => {
       expect(workbenchCheckoutHeld(repoRoot)).toBe(true);
       return admit();
     });
-    expect((await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" })).status).toBe(
-      200,
-    );
+    const chosen = { root: repoRoot, branch: "main", requestedBy: "u", placeChosen: true };
+    expect((await postLocal(chosen)).status).toBe(200);
     expect(fixture.undoWindowOpen()).toBe(false);
     expect(workbenchCheckoutHeld(repoRoot)).toBe(false);
   });
@@ -2009,7 +2111,8 @@ describe("lifecycle actions under a live run", () => {
   // and whose branch only the shared-checkout claim may change: the lifecycle refuses both outright.
   it.each(["pause", "handoff"])("never lets %s take a Local checkout", async (action) => {
     await liveRunFixture();
-    const local = (await (await postLocal()).json()) as {
+    const chosen = { root: repoRoot, branch: "main", requestedBy: "u", placeChosen: true };
+    const local = (await (await postLocal(chosen)).json()) as {
       readonly active: { readonly instance: { readonly workspaceId: string } };
     };
     const response = await act(local.active.instance.workspaceId, action);
@@ -2026,7 +2129,12 @@ describe("lifecycle actions under a live run", () => {
       { cause: "run-executing", runId: "run-other" },
       { executionLocation: "local", repositoryRoot: alias, taskBranch: "release" },
     );
-    const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    const response = await postLocal({
+      root: repoRoot,
+      branch: "main",
+      requestedBy: "u",
+      placeChosen: true,
+    });
     expect(response.status).toBe(409);
     expect(fixture.selectLocal).not.toHaveBeenCalled();
   });
@@ -2038,7 +2146,12 @@ describe("lifecycle actions under a live run", () => {
       { cause: "run-executing", runId: "run-other" },
       { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "main" },
     );
-    await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    await postLocal({
+      root: repoRoot,
+      branch: "main",
+      requestedBy: "u",
+      placeChosen: true,
+    });
     expect(fixture.selectLocal).toHaveBeenCalledOnce();
   });
 

@@ -31417,6 +31417,12 @@
               "required": false
             },
             {
+              "name": "placeChoice",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "workspaceId",
               "type": "string",
               "dataClass": "opaque-id",
@@ -60024,6 +60030,12 @@
             },
             {
               "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "placeChoice",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false

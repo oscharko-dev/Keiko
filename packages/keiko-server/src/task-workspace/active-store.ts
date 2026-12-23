@@ -5,6 +5,9 @@
 // Window 0 uses the original singleton row (V8). The other windows have one row each in
 // task_workspace_slot_pointer (V95). Both tables use the same SQLite connection as the workspace
 // instance store, so a change can update the instance and its selections in one transaction.
+//
+// Next to the pointer stands where each window last worked, by repository (V113). It outlives the
+// pointer and the workspace, so a worktree that is gone is still known here.
 
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -14,6 +17,7 @@ import {
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { getServerLogger } from "../observability/index.js";
 import { afterCommit, withImmediateTransaction } from "../store/transaction.js";
+import { TaskWorkspaceError } from "./errors.js";
 
 const WORKSPACE_BINDING_OBSERVER_FAILED = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -66,7 +70,14 @@ export interface ActiveWorkspacePointerStore {
      * its workspace id): observers hear a change although the id stays. Not persisted.
      */
     readonly rebinds?: boolean;
+    /** The person chose their own folder for this window. Only the request that carries it says so. */
+    readonly placeChosen?: boolean;
   }) => ActiveWorkspacePointer;
+  /**
+   * Refuses the person's own folder at `repositoryRoot` as `set` will, before a request gives up
+   * anything for it. `set` alone decides.
+   */
+  readonly assertOwnFolder?: ((repositoryRoot: string, placeChosen: boolean) => void) | undefined;
   /** Delete the singleton row → unbound mode. Idempotent. */
   readonly clear: () => void;
   /** Commits a workspace record and its selection changes together on this store's connection. */
@@ -82,9 +93,60 @@ export interface ActiveWorkspacePointerStore {
   readonly onBindingChange: (listener: () => void) => () => void;
 }
 
-type PointerWrites = Omit<ActiveWorkspacePointerStore, "onBindingChange" | "transaction">;
+type PointerWrites = Omit<
+  ActiveWorkspacePointerStore,
+  "onBindingChange" | "transaction" | "assertOwnFolder"
+>;
 
 const UNOBSERVED = Symbol("unobserved");
+
+const SQL_WORKSPACE_PLACE = `
+SELECT repository_root, execution_location FROM task_workspace_instances WHERE workspace_id = ?`;
+const SQL_PLACE_GET = `
+SELECT place FROM task_workspace_slot_place WHERE slot = ? AND repository_root = ?`;
+const SQL_PLACE_SET = `
+INSERT INTO task_workspace_slot_place (slot, repository_root, place) VALUES (?, ?, ?)
+ON CONFLICT(slot, repository_root) DO UPDATE SET place = excluded.place`;
+
+interface WorkspacePlaceRow {
+  readonly repository_root: string;
+  readonly execution_location: "local" | "worktree";
+}
+
+/**
+ * A window that last worked in a worktree of this repository never moves into the person's own
+ * folder without their choice (#4931). Whatever the browser remembers or guesses, every selection
+ * passes here. The request can only claim the choice: this stops our own mistakes, not a page that
+ * lies about it, which already holds the person's session.
+ */
+function assertOwnFolder(
+  db: DatabaseSync,
+  slot: number,
+  repositoryRoot: string,
+  placeChosen: boolean,
+): void {
+  if (placeChosen || db.prepare(SQL_PLACE_GET).get(slot, repositoryRoot)?.place !== "worktree")
+    return;
+  throw new TaskWorkspaceError(
+    "PLACE_CHOICE_REQUIRED",
+    "This Workbench last worked in a worktree of this repository. Choose where to work.",
+  );
+}
+
+function admitPlace(
+  db: DatabaseSync,
+  slot: number,
+  workspaceId: string,
+  placeChosen: boolean,
+): void {
+  const row = db.prepare(SQL_WORKSPACE_PLACE).get(workspaceId) as unknown as
+    WorkspacePlaceRow | undefined;
+  // Without a workspace the pointer's foreign key refuses the write.
+  if (row === undefined) return;
+  if (row.execution_location === "local")
+    assertOwnFolder(db, slot, row.repository_root, placeChosen);
+  db.prepare(SQL_PLACE_SET).run(slot, row.repository_root, row.execution_location);
+}
 
 /**
  * The one place a pointer reports its binding changes. Every pointer write in the server (lifecycle,
@@ -92,9 +154,12 @@ const UNOBSERVED = Symbol("unobserved");
  * no path can change the binding without its observers hearing it. A pointer row the database
  * removed on its own (its instance deleted, `ON DELETE CASCADE`) is reported at the next read or
  * write of this store, since no write of it committed that change.
+ *
+ * For the same reason it is the one place that lets a window into the person's own folder.
  */
 function observedPointerStore(
   db: DatabaseSync,
+  slot: number,
   writes: PointerWrites,
 ): ActiveWorkspacePointerStore {
   const listeners = new Set<() => void>();
@@ -120,10 +185,16 @@ function observedPointerStore(
   return {
     clearPeerSelections: transactionalPeerClear(db, writes.clearPeerSelections),
     transaction: (write) => withImmediateTransaction(db, write),
+    assertOwnFolder: (repositoryRoot, placeChosen): void => {
+      assertOwnFolder(db, slot, repositoryRoot, placeChosen);
+    },
     get,
     set: (input): ActiveWorkspacePointer => {
       const before = get()?.workspaceId;
-      const pointer = writes.set(input);
+      const pointer = withImmediateTransaction(db, () => {
+        admitPlace(db, slot, input.workspaceId, input.placeChosen === true);
+        return writes.set(input);
+      });
       publish(before, input.rebinds === true ? pointer.workspaceId : undefined);
       return pointer;
     },
@@ -220,7 +291,7 @@ RETURNING workspace_id, set_by, set_at, updated_at
 `;
 
 function buildSlotPointerStore(db: DatabaseSync, slot: number): ActiveWorkspacePointerStore {
-  return observedPointerStore(db, {
+  return observedPointerStore(db, slot, {
     get: (): ActiveWorkspacePointer | undefined => {
       const row = db.prepare(SQL_SLOT_GET).get(slot) as unknown as PointerRow | undefined;
       return row === undefined ? undefined : rowToPointer(row);
@@ -267,7 +338,7 @@ export function buildActiveWorkspacePointerStoreOverDatabase(
 }
 
 function buildPrimaryPointerStore(db: DatabaseSync): ActiveWorkspacePointerStore {
-  return observedPointerStore(db, {
+  return observedPointerStore(db, 0, {
     get: (): ActiveWorkspacePointer | undefined => {
       const row = db.prepare(SQL_GET).get() as unknown as PointerRow | undefined;
       return row === undefined ? undefined : rowToPointer(row);

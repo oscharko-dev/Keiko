@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 112;
+export const SCHEMA_VERSION = 113;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -1854,6 +1854,44 @@ const WINDOWS_PATCH_INTENTS_SQL = `CREATE TABLE coding_patch_cleanup_intents (
  checksum TEXT NOT NULL CHECK(length(checksum)=64)
 ) STRICT;
 CREATE INDEX coding_patch_cleanup_intents_scope ON coding_patch_cleanup_intents(scope);`;
+
+// V113 (#4931): where each Workbench slot last worked, by repository. The person's own folder is bound
+// only when this does not name a worktree, or with their explicit choice (`active-store.ts`). An older
+// store kept no such record, so whatever points to a worktree counts for every slot: a worktree that
+// exists for the repository, or a run whose workspace is gone, which only happens to worktrees and no
+// longer says which repository it was. A slot that works in the folder right now keeps that. Whoever
+// only ever worked in their own folder gets no row and no question.
+const WORKSPACE_SLOT_PLACE_SQL = `CREATE TABLE task_workspace_slot_place (
+  slot             INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 15),
+  repository_root  TEXT NOT NULL,
+  place            TEXT NOT NULL CHECK (place IN ('local', 'worktree')),
+  PRIMARY KEY (slot, repository_root)
+) STRICT;
+WITH RECURSIVE slots(slot) AS (VALUES (0) UNION ALL SELECT slot + 1 FROM slots WHERE slot < 15)
+INSERT INTO task_workspace_slot_place (slot, repository_root, place)
+  SELECT slots.slot, worked.root, 'worktree' FROM slots CROSS JOIN (
+    SELECT repository_root AS root FROM task_workspace_instances
+      WHERE execution_location = 'worktree'
+    UNION
+    SELECT path FROM projects WHERE EXISTS (
+      SELECT 1 FROM coding_runtime_snapshots AS run
+      WHERE run.workspace_id IS NULL OR (
+        run.workspace_id NOT LIKE 'local:%' AND run.workspace_id NOT LIKE 'folder:%'
+        AND NOT EXISTS (
+          SELECT 1 FROM task_workspace_instances AS kept WHERE kept.workspace_id = run.workspace_id
+        )
+      )
+    )
+  ) AS worked;
+UPDATE task_workspace_slot_place SET place = 'local' WHERE EXISTS (
+  SELECT 1 FROM (
+    SELECT 0 AS slot, workspace_id FROM task_workspace_active_pointer
+    UNION ALL SELECT slot, workspace_id FROM task_workspace_slot_pointer
+  ) AS bound JOIN task_workspace_instances AS instance USING (workspace_id)
+  WHERE bound.slot = task_workspace_slot_place.slot
+    AND instance.repository_root = task_workspace_slot_place.repository_root
+    AND instance.execution_location = 'local'
+);`;
 
 function needsPreviewCleanupIntents(db: DatabaseSync): boolean {
   return (
@@ -4038,6 +4076,7 @@ export const MIGRATIONS: readonly Migration[] = [
     ${WORKBENCH_RECOVERY_SQL}
     ${WINDOWS_PATCH_INTENTS_SQL}`,
   },
+  { version: 113, sql: WORKSPACE_SLOT_PLACE_SQL },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {
