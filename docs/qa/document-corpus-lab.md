@@ -133,7 +133,7 @@ Observed outcomes may also be `empty` (processed without any chunk), `not-embedd
 vector and no failure), `missing` (no outcome for the document at all), `hang`, `crash`,
 `memory-limit`, `unchanged` (only on a resume, for a document whose earlier state the product keeps),
 and, for a file the run cannot use, `not-available`, `checksum-mismatch` or another
-download reason. No entry can expect any of these, so each is always a finding, and so is an event
+download reason. No entry can expect any of these, so each is always a finding, for an undecided entry too, and so is an event
 no document name fits, kept under the key `(unattributed)`: one whose path is not exactly the name of a
 file the lab placed in the job's folder goes there too, so a name the product made up never enters the result. Product output is untrusted: every
 event is checked against the product's closed `IndexingEvent` union, and an event of another kind
@@ -168,7 +168,8 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    the status open). A job whose documents are expected to index but which ends `failed` is
    a finding, and so is a job cause outside the closed sets or `INDEXING_INTERRUPTED`. Undecided
    entries that could tip the rule leave the status open, but a job that never reached its end is
-   always a finding (`job-without-end`). The product raises a counter for every document it settles
+   always a finding (`job-without-end`), and so is a single or all-documents job that ends
+   `cancelled`, which the lab never asks of them (`cancelled-without-cancel`). The product raises a counter for every document it settles
    before the event leaves, so in every run that reached its end its counters (processed, failed and
    skipped documents) must equal the documents the lab saw settle; otherwise the run shows
    `job-counters-inconsistent`.
