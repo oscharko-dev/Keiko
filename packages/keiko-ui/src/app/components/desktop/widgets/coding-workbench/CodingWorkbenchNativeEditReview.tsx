@@ -13,7 +13,7 @@ import type { DiffViewLabels } from "../cards/shared/diffView";
 import { diffLabels } from "./CodingWorkbenchChanges";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
-import { nativeEditDiffFile } from "./nativeEditDiff";
+import { changedFileCount, nativeEditDiffFile } from "./nativeEditDiff";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const DiffIcon = Icons.diff;
@@ -27,6 +27,14 @@ function editLabels(t: CodingWorkbenchTranslate): DiffViewLabels {
         ? t(`codingWorkbench.approval.native.edit.${status}`)
         : undefined,
   };
+}
+
+function helpKey(
+  changes: readonly CodingWorkbenchNativeActionChange[],
+): "codingWorkbench.approval.native.edit.helpOne" | "codingWorkbench.approval.native.edit.help" {
+  return changedFileCount(changes) === 1
+    ? "codingWorkbench.approval.native.edit.helpOne"
+    : "codingWorkbench.approval.native.edit.help";
 }
 
 /**
@@ -46,7 +54,10 @@ export function CodingWorkbenchNativeEditReview({
   const [large, setLarge] = useState(false);
   const openButton = useRef<HTMLButtonElement>(null);
   // Several Workbenches can show a decision at once: the headings' ids are this Workbench's own.
-  const idPrefix = useWorkbenchDomId()("coding-workbench-native-edit");
+  const domId = useWorkbenchDomId();
+  const idPrefix = domId("coding-workbench-native-edit");
+  // The question can be answered elsewhere while the large view is open; its card is then gone.
+  const composerId = domId("coding-workbench-task-intent");
   const masked = changes.some((change) => change.masked === true);
   const title = t("codingWorkbench.approval.native.edit.region");
   return (
@@ -63,9 +74,7 @@ export function CodingWorkbenchNativeEditReview({
       >
         <EditDiff files={files} labels={labels} idPrefix={idPrefix} />
       </section>
-      <p className={styles.approvalResearchDetail}>
-        {t("codingWorkbench.approval.native.edit.help")}
-      </p>
+      <p className={styles.approvalResearchDetail}>{t(helpKey(changes))}</p>
       {large ? (
         <LargeEditView
           title={title}
@@ -74,7 +83,7 @@ export function CodingWorkbenchNativeEditReview({
           idPrefix={`${idPrefix}-large`}
           masked={masked}
           close={() => setLarge(false)}
-          returnFocus={() => openButton.current}
+          returnFocus={() => openButton.current ?? document.getElementById(composerId)}
           t={t}
         />
       ) : null}
@@ -170,7 +179,7 @@ const EditDiff = memo(function EditDiff({
   return (
     <div className={`rv-body ${styles["cmp-approval-edit-files"] ?? ""}`}>
       <CodingWorkbenchDiffFiles
-        surface="changeset-review"
+        surface="approval-diff"
         files={files}
         idPrefix={idPrefix}
         labels={labels}

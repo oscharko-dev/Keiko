@@ -9,6 +9,11 @@ import { parseUnifiedDiff } from "../cards/shared/diffParser";
 
 const LINE_SIGNS = { add: "+", del: "-", ctx: " ", meta: "" } as const;
 
+/** One file can be changed in several steps; the person is asked about the files. */
+export function changedFileCount(changes: readonly CodingWorkbenchNativeActionChange[]): number {
+  return new Set(changes.map(({ path }) => path)).size;
+}
+
 /**
  * One file of a pending edit in the shape the shared diff view renders. What the person approves is
  * the text the server sent, so the parsed lines must be exactly that text; a file the parser reads

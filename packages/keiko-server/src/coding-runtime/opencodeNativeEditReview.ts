@@ -10,6 +10,7 @@ import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/
 
 import {
   parseNativeEditHunks,
+  codePoint,
   projectNativeEditHunks,
   visibleFormatChars,
   type NativeEditHunk,
@@ -28,6 +29,12 @@ export interface OpenCodeNativeEditChange {
   readonly file: string;
   readonly status: CodingWorkbenchNativeActionChange["status"];
   readonly patch: string;
+  /** `write` puts a byte order mark before the content, which its diff leaves out. */
+  readonly byteOrderMark?: true;
+  /** The producer took the common indentation out of the diff, so its lines are not the file's. */
+  readonly reindented?: true;
+  /** The file the old side is read from; the header names it unless a name was rewritten. */
+  readonly previous?: string;
 }
 
 /** The plugin sends nothing beyond these bounds, so a request that does is malformed. */
@@ -63,7 +70,7 @@ export function parseNativeEditChanges(
 
 function parseChange(entry: unknown): OpenCodeNativeEditChange | undefined {
   if (typeof entry !== "object" || entry === null) return undefined;
-  const { file, status, patch } = entry as Readonly<Record<string, unknown>>;
+  const { file, status, patch, ...flags } = entry as Readonly<Record<string, unknown>>;
   if (
     typeof file !== "string" ||
     file.length === 0 ||
@@ -71,7 +78,13 @@ function parseChange(entry: unknown): OpenCodeNativeEditChange | undefined {
   )
     return undefined;
   if (!STATUSES.has(status) || typeof patch !== "string") return undefined;
-  return { file, status: status as OpenCodeNativeEditChange["status"], patch };
+  return {
+    file,
+    status: status as OpenCodeNativeEditChange["status"],
+    patch,
+    ...(flags.byteOrderMark === true ? { byteOrderMark: true as const } : {}),
+    ...(flags.reindented === true ? { reindented: true as const } : {}),
+  };
 }
 
 /** What the card shows, and the digest of the raw change the answer belongs to. */
@@ -102,16 +115,18 @@ function projectedReview(
   changes: readonly OpenCodeNativeEditChange[],
   workspaceRoot: string,
 ): OpenCodeNativeEditReview | undefined {
-  const shown: CodingWorkbenchNativeActionChange[] = [];
+  // Counted before anything is masked: a change that is too long is refused without that work.
+  const parsed: { readonly change: OpenCodeNativeEditChange; readonly facts: ShownFacts }[] = [];
   let changedLines = 0;
   for (const change of changes) {
-    const facts = nativeEditFacts(change);
-    if (facts.hunks === undefined) return undefined;
-    changedLines += countChangedLines(facts.hunks);
-    shown.push(projectedChange(change, facts.previous, facts.hunks, workspaceRoot));
+    const { previous, hunks } = nativeEditFacts(change);
+    if (hunks === undefined) return undefined;
+    changedLines += countChangedLines(hunks);
+    parsed.push({ change, facts: { previous, hunks } });
   }
-  if (changedLines > CODING_WORKBENCH_APPROVAL_REVIEW_MAX_COUNT || !withinShownBounds(shown))
-    return undefined;
+  if (changedLines > CODING_WORKBENCH_APPROVAL_REVIEW_MAX_COUNT) return undefined;
+  const shown = parsed.map(({ change, facts }) => projectedChange(change, facts, workspaceRoot));
+  if (!withinShownBounds(shown)) return undefined;
   return {
     changes: shown,
     digest: createHash("sha256").update(JSON.stringify(changes), "utf8").digest("hex"),
@@ -135,15 +150,20 @@ function withinShownBounds(shown: readonly CodingWorkbenchNativeActionChange[]):
   );
 }
 
+type ShownFacts = NativeEditFacts & { readonly hunks: readonly NativeEditHunk[] };
+
 function projectedChange(
   change: OpenCodeNativeEditChange,
-  previous: string | undefined,
-  hunks: readonly NativeEditHunk[],
+  { previous, hunks }: ShownFacts,
   workspaceRoot: string,
 ): CodingWorkbenchNativeActionChange {
   const path = displayPath(change.file, workspaceRoot);
   const source = previous === undefined ? path : displayPath(previous, workspaceRoot);
-  const { text, masked } = projectNativeEditHunks(hunks);
+  const created = change.status === "added";
+  const { text, masked } = projectNativeEditHunks(
+    created && change.byteOrderMark === true ? withByteOrderMark(hunks) : hunks,
+    { created },
+  );
   return {
     path,
     ...(source === path ? {} : { previousPath: source }),
@@ -153,8 +173,19 @@ function projectedChange(
   };
 }
 
+/** The mark is written before the first line of a new file, so it is shown there. */
+function withByteOrderMark(hunks: readonly NativeEditHunk[]): readonly NativeEditHunk[] {
+  const [first, ...rest] = hunks;
+  if (first === undefined) return hunks;
+  const at = first.lines.findIndex(({ sign }) => sign === "+");
+  const lines = first.lines.map((line, index) =>
+    index === at ? { ...line, content: `\uFEFF${line.content}` } : line,
+  );
+  return [{ ...first, lines }, ...rest];
+}
+
 export interface NativeEditFacts {
-  /** The name the header gives the old side, when it is not the edited file itself. */
+  /** The file the old side is read from, when it is not the edited file itself. */
   readonly previous: string | undefined;
   /** `undefined` when the text is not a unified diff that agrees with its own headers. */
   readonly hunks: readonly NativeEditHunk[] | undefined;
@@ -164,13 +195,19 @@ export interface NativeEditFacts {
  * The header is read and then dropped from the shown text: it can carry an absolute path, and the
  * path and the kind of change are shown as facts of their own.
  */
-export function nativeEditFacts({ file, patch }: OpenCodeNativeEditChange): NativeEditFacts {
+export function nativeEditFacts(change: OpenCodeNativeEditChange): NativeEditFacts {
+  const { file, patch } = change;
   const start = /^@@ /mu.exec(patch)?.index ?? patch.length;
-  const header = /^--- (.+)$/mu.exec(patch.slice(0, start))?.[1];
+  const previous = change.previous ?? headerSource(patch.slice(0, start), file);
   return {
-    previous: header === undefined || namesFile(header, file) ? undefined : header.split("\t")[0],
+    previous: previous === file ? undefined : previous,
     hunks: parseNativeEditHunks(patch.slice(start)),
   };
+}
+
+function headerSource(head: string, file: string): string | undefined {
+  const header = /^--- (.+)$/mu.exec(head)?.[1];
+  return header === undefined || namesFile(header, file) ? undefined : header.split("\t")[0];
 }
 
 /** A header may put the name in quotes or a time stamp behind it; neither makes it another file. */
@@ -183,7 +220,10 @@ function namesFile(header: string, file: string): boolean {
   );
 }
 
+/** The name relative to the workspace; a space at its edge belongs to it and is written out. */
 function displayPath(path: string, workspaceRoot: string): string {
+  if (path !== path.trim())
+    return path.replaceAll(/^\s+|\s+$/gu, (edge) => Array.from(edge, codePoint).join(""));
   const relative = workspaceRelative(path, workspaceRoot);
   return visibleFormatChars(relative === undefined || relative === "" ? path : relative);
 }

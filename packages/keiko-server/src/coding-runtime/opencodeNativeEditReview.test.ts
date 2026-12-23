@@ -44,6 +44,14 @@ describe("parseNativeEditChanges", () => {
     expect(parseNativeEditChanges(changes, undefined)).toBeNull();
   });
 
+  it("reads what the plugin noted from the call, and nothing else", () => {
+    const noted = { ...change({ patch: "" }), byteOrderMark: true, reindented: true };
+    expect(parseNativeEditChanges([{ ...noted, previous: "b.ts" }], 0)).toEqual([noted]);
+    expect(parseNativeEditChanges([{ ...noted, byteOrderMark: "yes", reindented: 1 }], 0)).toEqual([
+      change({ patch: "" }),
+    ]);
+  });
+
   it("reads an absent change as absent, never as malformed", () => {
     expect(parseNativeEditChanges(undefined, 12)).toBeUndefined();
     expect(parseNativeEditChanges(null, 12)).toBeUndefined();
@@ -104,12 +112,29 @@ describe("openCodeNativeEditReview", () => {
 
   it("does not take a changed line for the header", () => {
     const hunks = "@@ -1,2 +1,1 @@\n--- other.ts\n keep\n";
-    const entry = change({ patch: producerPatch("src/a.ts", hunks) });
-    expect(review([entry]).changes[0]).toEqual({
+    expect(review([change({ patch: hunks })]).changes[0]).toEqual({
       path: "src/a.ts",
       status: "modified",
       patch: hunks,
     });
+  });
+
+  it("shows a byte order mark on the first line of the new file it is written to", () => {
+    const hunks = "@@ -0,0 +1,2 @@\n+a\n+b\n";
+    const entry = change({
+      status: "added",
+      patch: producerPatch("src/a.ts", hunks),
+      byteOrderMark: true,
+    });
+    expect(review([entry]).changes[0]?.patch).toBe("@@ -0,0 +1,2 @@\n+‹U+FEFF›a\n+b\n");
+    // A file that already has a mark keeps it: no line changes because of it.
+    const kept = change({ byteOrderMark: true });
+    expect(review([kept]).changes[0]?.patch).toBe(HUNK);
+  });
+
+  it("writes out a space at the edge of a file name, which makes it another file", () => {
+    expect(review([change({ file: "src/a.ts " })]).changes[0]?.path).toBe("src/a.ts‹U+0020›");
+    expect(review([change({ file: " src/a.ts" })]).changes[0]?.path).toBe("‹U+0020›src/a.ts");
   });
 
   it("removes a credential, says so and keeps every line", () => {

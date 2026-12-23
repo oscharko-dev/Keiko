@@ -19,6 +19,7 @@ import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { cx } from "./codingWorkbenchLabels";
 import { CodingWorkbenchNativeEditReview } from "./CodingWorkbenchNativeEditReview";
+import { changedFileCount } from "./nativeEditDiff";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const PERMISSION_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
@@ -92,10 +93,12 @@ export function nativeActionTitle(
     );
   if (action.githubThread !== undefined)
     return t("codingWorkbench.approval.native.permission.githubThread");
-  if (action.changes !== undefined)
-    return action.changes.length === 1
+  if (action.changes !== undefined) {
+    const count = changedFileCount(action.changes);
+    return count === 1
       ? t("codingWorkbench.approval.native.edit.titleOne")
-      : t("codingWorkbench.approval.native.edit.title", { count: String(action.changes.length) });
+      : t("codingWorkbench.approval.native.edit.title", { count: String(count) });
+  }
   return nativePermissionLabel(action.permission, t);
 }
 
@@ -161,33 +164,46 @@ export function CodingWorkbenchNativeActionReview({
       {ownMessageKey(PERMISSION_MESSAGE_KEYS, action.permission) === undefined && (
         <p className={styles.approvalResearchDetail}>{action.permission}</p>
       )}
-      {action.resources.length === 0 ? (
-        <p className={styles.approvalResearchDetail}>
-          {t("codingWorkbench.approval.native.noResources")}
-        </p>
-      ) : (
-        <ul
-          className={cx(styles["cmp-approval-commit-message"], styles.approvalChangedFiles)}
-          aria-label={t("codingWorkbench.approval.native.resources")}
-          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- bounded model-selected text must be keyboard-scrollable
-          tabIndex={0}
-        >
-          {action.resources.map((resource, index) => (
-            <li
-              className={cx(styles.approvalChangedFile, styles["cmp-approval-native-resource"])}
-              key={`${String(index)}:${resource}`}
-            >
-              {resource}
-            </li>
-          ))}
-        </ul>
-      )}
+      <NativeResources resources={action.resources} t={t} />
       {isNativeEdit(action) ? null : (
         <p className={styles.approvalResearchDetail}>
           {t(help ?? "codingWorkbench.approval.native.help")}
         </p>
       )}
     </fieldset>
+  );
+}
+
+/** What the action names, line by line, in one bounded block that the keyboard can scroll. */
+function NativeResources({
+  resources,
+  t,
+}: {
+  readonly resources: readonly string[];
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (resources.length === 0)
+    return (
+      <p className={styles.approvalResearchDetail}>
+        {t("codingWorkbench.approval.native.noResources")}
+      </p>
+    );
+  return (
+    <ul
+      className={cx(styles["cmp-approval-commit-message"], styles.approvalChangedFiles)}
+      aria-label={t("codingWorkbench.approval.native.resources")}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- bounded model-selected text must be keyboard-scrollable
+      tabIndex={0}
+    >
+      {resources.map((resource, index) => (
+        <li
+          className={cx(styles.approvalChangedFile, styles["cmp-approval-native-resource"])}
+          key={`${String(index)}:${resource}`}
+        >
+          {resource}
+        </li>
+      ))}
+    </ul>
   );
 }
 

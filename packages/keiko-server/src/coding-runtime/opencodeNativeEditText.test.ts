@@ -14,10 +14,10 @@ function hunksOf(before: string, after: string): string {
   return before === after ? "" : patch.slice(patch.indexOf("\n@@ ") + 1);
 }
 
-function shown(text: string): { readonly text: string; readonly masked: boolean } {
+function shown(text: string, created = false): { readonly text: string; readonly masked: boolean } {
   const hunks = parseNativeEditHunks(text);
   if (hunks === undefined) throw new TypeError("expected readable hunks");
-  return projectNativeEditHunks(hunks);
+  return projectNativeEditHunks(hunks, { created });
 }
 
 /** One hunk that only adds these lines. */
@@ -89,11 +89,26 @@ describe("the credentials of a shown change", () => {
   it("keeps a long path or a command that stands in a key block readable", () => {
     const lines = [
       `# ${BEGIN}`,
-      "/usr/local/share/keiko/tools/bin/remove-everything",
-      "reboot",
+      "/usr/local/share/Keiko9/tools/bin/remove-everything",
+      "reboot --now",
+      KEY_LINE,
       END,
     ];
-    expect(shown(adding(lines)).text).toBe(adding(lines));
+    expect(shown(adding(lines)).text).toBe(adding([...lines.slice(0, 3), "[REDACTED]", END]));
+  });
+
+  it("takes a line for key material from 40 mixed characters with few slashes on", () => {
+    const body = "aB3".repeat(20);
+    const block = (line: string): string => shown(adding([BEGIN, line, "tail()", KEY_LINE])).text;
+    expect(block(body.slice(0, 40))).toContain("+[REDACTED]\n");
+    for (const line of [
+      body.slice(0, 39),
+      body.toLowerCase().slice(0, 40),
+      "aB/3".repeat(10),
+      "aBc".repeat(20),
+    ])
+      expect(block(line)).toContain(`+${line}\n`);
+    expect(block(`${"aB3".repeat(12)}/aB3`)).toContain("+[REDACTED]\n");
   });
 
   it("reads one line of the largest change without failing", () => {
@@ -171,6 +186,9 @@ describe("characters nobody can see", () => {
     ["a tag character", "a\u{e0041}", "a‹U+E0041›"],
     ["a lone carriage return", "safe()\revil()", "safe()‹U+000D›evil()"],
     ["a variation selector on a letter", "a\ufe0f", "a‹U+FE0F›"],
+    ["a variation selector on a digit that is no keycap", "1\ufe0f0", "1‹U+FE0F›0"],
+    ["a no-break space", "a\u00a0b", "a‹U+00A0›b"],
+    ["a thin and an empty braille space", "\u2009\u2800", "‹U+2009›‹U+2800›"],
   ])("writes out %s", (_name, text, expected) => {
     expect(visibleFormatChars(text)).toBe(expected);
   });
@@ -189,5 +207,17 @@ describe("characters nobody can see", () => {
   it("does not take a last line without a line break for a mixed ending", () => {
     const text = hunksOf("a\r\nb", "a\r\nc");
     expect(shown(text).text).toBe(text);
+  });
+
+  it("writes out a carriage return that ends a file without a line break", () => {
+    const text = shown(hunksOf("a\r\nb", "a\r\nb\r")).text;
+    expect(text).toContain("+b‹U+000D›\n\\ No newline");
+    expect(text).toContain(" a\r\n");
+  });
+
+  it("writes out every carriage return of a new file, whose endings nobody knows yet", () => {
+    expect(shown("@@ -0,0 +1,2 @@\n+a\r\n+b\r\n", true).text).toBe(
+      "@@ -0,0 +1,2 @@\n+a‹U+000D›\n+b‹U+000D›\n",
+    );
   });
 });

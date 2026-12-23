@@ -1,6 +1,14 @@
-/* A row without number, sign and text would have no height: an empty line is still a line. */
+/*
+ * A row without number, sign and text would have no height: an empty line is still a line. A line
+ * wider than the view scrolls with its colour, and never squeezes its numbers and its sign.
+ */
 .cmpDiffLine {
   min-block-size: 1lh;
+  min-inline-size: max-content;
+}
+
+.cmpDiffLine > * {
+  flex-shrink: 0;
 }
 
 /* The button is the number cell. Only rows with a reference target need the extra height. */
