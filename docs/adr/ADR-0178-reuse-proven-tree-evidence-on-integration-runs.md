@@ -10,6 +10,7 @@ downloadable — see the second D1 amendment. Since 2026-12-19 (#4812, ADR-0131)
 runs after CI in `sonar-dev-analysis.yml`; `coverage-sonar` on `dev` only merges its coverage.
 Amended 2026-11-21 (owner order to stop paying for runs that cannot tell anything, PR #4513) and
 2026-12-22 (#4931): an edit of a pull request's title or description starts no CI run — see D6.
+Amended 2026-12-23 (owner order, #4947): on `dev` the unit of reuse is one job or matrix leg — see D9.
 
 ## Amends
 
@@ -143,7 +144,8 @@ succeed.
 2. a merged pull request exists whose `merge_commit_sha` is exactly this commit, which excludes a
    pull request that merely contains it;
 3. that pull request's head tree sha equals this commit's tree sha;
-4. a completed `pull_request` run of the same workflow on that head concluded `success`;
+4. a completed `pull_request` run of the same workflow on that head concluded `success` (on a push
+   to `dev`, a run that did not still proves its green jobs: D9);
 5. that run _executed_ every job D1 skips — a candidate that skipped one is not evidence, which
    forecloses a chain in which one reuse authorizes the next.
 
@@ -258,10 +260,44 @@ as a check that `dev` reused and never ran. Before this, only
 of a tree whose pull-request analysis had passed. `dev` still analyzes every push for code scanning;
 the release only stops waiting for it.
 
-The evidence exists only when the pull request's run completed green on its last head. A head
-merged before that has no evidence, `dev` runs the full matrix, and the release waits for it
-(1.7.2: more than 60 minutes). Integration therefore goes through GitHub native auto-merge, which
+A head merged before its run completed leaves jobs without a result, `dev` runs those (before D9 the
+full matrix), and the release waits for them (1.7.2: more than 60 minutes). Integration therefore goes through GitHub native auto-merge, which
 merges the moment the required checks succeed on the exact head.
+
+### D9 — On `dev` the unit of reuse is one job, not one run (#4947)
+
+D2 asked for a run that was green as a whole. That is the wrong unit: a run of 29 reusable jobs and
+legs in which one got no machine proves 28 of them. On 2026-12-23 #4969 was merged that way, with the
+owner's approval and the missing leg proven on the project's own Mac; `dev` then measured all 29
+again on the identical tree, about 380 runner minutes, and turned red on the one leg that again got
+no machine. The 1.7.2 merge (#4934) had cost the same rerun two days before.
+
+On a push to `dev` whose tree equals the pull-request head's (D2, points 1 to 3), and only when no run
+is green as a whole, the resolver therefore reads the newest `pull_request` run on that head job by
+job:
+
+- A job or matrix leg counts as proven only when its newest attempt concluded `success`. Failed,
+  cancelled, skipped, still running, or repeated right now means unproven. Older runs do not count.
+- `Verified tree` publishes the proven ones by name (`proven-gates`, and `proven-legs` for a matrix
+  that is proven in part). Every reusable job carries the guard with its own name, and a missing
+  output means "run".
+- An unproven job or leg runs on `dev`. A proven leg of the secure-read matrix starts on a Linux
+  runner and ends at once, so it waits for no scarce machine.
+- A coverage shard is reused only when its job succeeded, its file is still there, and the run
+  measured the full test plan. `coverage-sonar` merges the proving run's files with the ones measured
+  here. A scoped run keeps its own rule (D1, #4900); if that rule fails, all suites run.
+- The `ci` aggregate accepts `skipped` only for a gate the resolver names. Any other gate must have
+  run and passed on this commit, so a real failure in the pull request stays red on `dev`.
+
+A merge group and a push to another integration branch keep the whole-run rule. Not covered, because
+they are no repetition of a pull-request proof: `dev`'s CodeQL analysis (a pull request reports only on
+its changed lines, and code scanning keeps its alert state per branch), and the portable rehearsal,
+which no pull request runs. `workflow hygiene` does repeat on `dev`: it takes half a minute, as long as
+asking for its proof would.
+
+`scripts/__tests__/dev-run-repeats-nothing.test.mjs` runs the real resolvers, conditions and matrices
+for each single unproven job and for both merges named above, and fails when a proven job would run
+again or an unproven one would not.
 
 ## Consequences
 

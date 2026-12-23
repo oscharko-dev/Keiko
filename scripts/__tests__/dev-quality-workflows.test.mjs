@@ -934,7 +934,7 @@ describe("dev quality workflows", () => {
     // tree, so SonarCloud's branch history keeps moving. The clause is pinned exactly together with
     // `!cancelled()` and the guard, so none of the three can be altered without failing here.
     expect(coverageJob).toContain(
-      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
+      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
     );
     expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
     expect(coverageJob).toContain("needs.coverage-packages.result");

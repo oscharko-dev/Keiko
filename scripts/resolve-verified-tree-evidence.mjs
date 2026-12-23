@@ -16,9 +16,12 @@
 //   * anything other than a `push` to a protected integration branch or a `merge_group` -> no reuse
 //   * no merged pull request whose `merge_commit_sha` is exactly this commit -> no reuse
 //   * the pull-request head tree differs from this commit's tree by one byte -> no reuse
-//   * no completed `pull_request` CI run on that head, or it did not conclude `success` -> no reuse
-//   * the candidate run SKIPPED any job whose result would now be reused -> no reuse
+//   * no `pull_request` CI run on that head -> no reuse
+//   * a job that did not run there, or did not conclude `success` -> THAT job runs here
 //   * any API error, malformed payload, or unreadable field -> no reuse
+// The unit of reuse on a push to `dev` is one job, one matrix leg. A pull-request run that is not
+// green as a whole still proves every job that succeeded in it: on 2026-12-23 one leg of #4969 got
+// no machine, and `dev` measured 28 proven jobs again (ADR-0178 D9).
 // Because a workflow file lives inside the tree, editing CI itself changes the tree and forces a
 // full run by construction. There is no path by which reuse can outlive the evidence it cites.
 //
@@ -28,46 +31,84 @@
 import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
-import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "./lib/hotfix-lane.mjs";
+import {
+  FULL_CROSS_PLATFORM_EXCLUDE,
+  HOTFIX_LANE_JOB_NAME,
+  HOTFIX_SKIPPED_JOB_NAMES,
+} from "./lib/hotfix-lane.mjs";
+
+const shardLegs = (name, count) =>
+  Array.from({ length: count }, (_, index) => ({
+    name: name.replace("#", String(index + 1)),
+    leg: { shard: index + 1 },
+  }));
+
+/**
+ * Every job of ci.yml whose verdict an integration run may reuse, under its workflow key. `legs`
+ * names the matrix legs with the matrix values that select them.
+ */
+export const REUSABLE_GATES = Object.freeze({
+  "semantic-duplication": { name: "Semantic duplication" },
+  "core-quality": { name: "Core quality" },
+  "repository-lint": { name: "Repository lint" },
+  "sonar-rules-engine": { name: "SonarJS rules after a rule engine change" },
+  "coverage-ui": { name: "Coverage suite (keiko-ui)" },
+  "coverage-sonar": { name: "Coverage and SonarCloud" },
+  "build-scan-sbom-smoke": { name: "Build, scan, SBOM, smoke" },
+  "coverage-packages": { legs: shardLegs("Coverage shard (packages #/6)", 6) },
+  "coverage-scripts": { legs: shardLegs("Coverage shard (scripts #/3)", 3) },
+  "portable-secure-read": {
+    legs: ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"].map((target) => ({
+      name: `Portable secure-read smoke (${target})`,
+      leg: { platform_target: target },
+    })),
+  },
+  "firefox-smoke": { legs: shardLegs("Firefox smoke (shard #/2)", 2) },
+  "webkit-smoke": { legs: shardLegs("WebKit smoke (shard #/2)", 2) },
+  ui: { name: "ui" },
+});
+
+/**
+ * The one matrix whose legs depend on the change (a pull request may run macOS alone), so its legs
+ * are read from the run: it is proven when at least one ran and every one that ran succeeded.
+ */
+const CROSS_PLATFORM = Object.freeze({
+  gate: "cross-platform-smoke",
+  prefix: "Cross-platform smoke",
+  legs: [
+    { name: "Cross-platform smoke (macos-latest)", leg: { os: "macos-latest", leg: "full" } },
+    ...["full", "install", "install-optional"].map((leg) => ({
+      name: `Cross-platform smoke (windows-latest${leg === "full" ? "" : `, ${leg}`})`,
+      leg: { os: "windows-latest", leg },
+    })),
+  ],
+});
+
+/** The suites whose coverage files `dev` needs: resolve-reusable-coverage.mjs decides on them. */
+const COVERAGE_SUITES = Object.freeze(["coverage-packages", "coverage-scripts", "coverage-ui"]);
+
+const legsOf = (gate) => gate.legs ?? [{ name: gate.name }];
 
 /** Jobs whose verdict this run reuses. A candidate that skipped one of them is not evidence. */
-export const REUSED_JOB_NAMES = Object.freeze([
-  "Semantic duplication",
-  "Core quality",
-  "Repository lint",
-  "SonarJS rules after a rule engine change",
-  "Coverage suite (keiko-ui)",
-  "Coverage and SonarCloud",
-  "Build, scan, SBOM, smoke",
-  "Coverage shard (packages 1/6)",
-  "Coverage shard (packages 2/6)",
-  "Coverage shard (packages 3/6)",
-  "Coverage shard (packages 4/6)",
-  "Coverage shard (packages 5/6)",
-  "Coverage shard (packages 6/6)",
-  "Coverage shard (scripts 1/3)",
-  "Coverage shard (scripts 2/3)",
-  "Coverage shard (scripts 3/3)",
-  "Portable secure-read smoke (linux-x64)",
-  "Portable secure-read smoke (windows-x64)",
-  "Portable secure-read smoke (macos-arm64)",
-  "Portable secure-read smoke (macos-x64)",
-  "Firefox smoke (shard 1/2)",
-  "Firefox smoke (shard 2/2)",
-  "WebKit smoke (shard 1/2)",
-  "WebKit smoke (shard 2/2)",
-  "ui",
-]);
+export const REUSED_JOB_NAMES = Object.freeze(
+  Object.values(REUSABLE_GATES).flatMap((gate) => legsOf(gate).map(({ name }) => name)),
+);
 
 /** Job-name prefixes whose verdict this run reuses (matrix legs carry a suffix). */
-export const REUSED_JOB_PREFIXES = Object.freeze(["Cross-platform smoke"]);
+export const REUSED_JOB_PREFIXES = Object.freeze([CROSS_PLATFORM.prefix]);
 
 const API_ROOT = "https://api.github.com";
 
 const SHA = /^[0-9a-f]{40}$/u;
 
 /** @typedef {{ verified: false, reason: string }} NotVerified */
-/** @typedef {{ verified: true, runId: number, headSha: string, treeSha: string, lane?: "full" | "hotfix" }} Verified */
+/**
+ * What a pull-request run proved. `gates` are the workflow keys of the jobs that need not run,
+ * `legs` the single proven legs of a matrix that is not proven as a whole, `unproven` the job names
+ * without a success.
+ * @typedef {{ gates: string[], legs: Record<string, object[]>, unproven: string[] }} Proof
+ */
+/** @typedef {{ verified: true, runId: number, headSha: string, treeSha: string, lane?: "full" | "hotfix", proof: Proof }} Verified */
 
 /**
  * Read a required environment variable, failing closed when it is absent or blank.
@@ -313,6 +354,113 @@ async function runRecordedArtifact(repo, runId, name, token) {
   );
 }
 
+const JOBS_PER_PAGE = 100;
+const MAX_JOB_PAGES = 10;
+
+/** Whether `job` replaces what is known about its name: a later attempt, or a worse result of one. */
+function supersedes(job, known) {
+  if (known === undefined || job.run_attempt > known.run_attempt) return true;
+  return job.run_attempt === known.run_attempt && known.conclusion === "success";
+}
+
+/**
+ * The newest result of every job of a run, over all its attempts. A job that runs again right now
+ * has no conclusion yet and therefore proves nothing, whatever its earlier attempt said.
+ * @param {string} repo
+ * @param {number} runId
+ * @param {string} token
+ * @returns {Promise<Map<string, unknown>>}
+ */
+export async function newestConclusions(repo, runId, token) {
+  const newest = new Map();
+  for (let page = 1; page <= MAX_JOB_PAGES; page += 1) {
+    const { jobs } = /** @type {{ jobs?: unknown }} */ (
+      await api(
+        `/repos/${repo}/actions/runs/${runId}/jobs?filter=all&per_page=${JOBS_PER_PAGE}&page=${page}`,
+        token,
+      )
+    );
+    if (!Array.isArray(jobs)) throw new Error(`run ${runId} returned no job list`);
+    for (const job of jobs) {
+      if (typeof job?.name !== "string" || !Number.isInteger(job.run_attempt)) {
+        throw new Error(`run ${runId} returned an unreadable job`);
+      }
+      if (supersedes(job, newest.get(job.name))) newest.set(job.name, job);
+    }
+    if (jobs.length < JOBS_PER_PAGE) {
+      return new Map([...newest].map(([name, { conclusion }]) => [name, conclusion]));
+    }
+  }
+  throw new Error(`run ${runId} has more jobs than this resolver reads`);
+}
+
+function crossPlatformProven(conclusions) {
+  const ran = [...conclusions].filter(([name]) => name.startsWith(CROSS_PLATFORM.prefix));
+  return ran.length > 0 && ran.every(([, conclusion]) => conclusion === "success");
+}
+
+/**
+ * Sort the reusable jobs into proven and unproven ones. A hotfix run that proved itself with its
+ * lane job counts for the jobs that lane replaces (docs/qa/hotfix-lane.md).
+ * @param {Map<string, unknown>} conclusions
+ * @returns {Proof & { lane: "full" | "hotfix" }}
+ */
+export function proofOf(conclusions) {
+  const hotfix = conclusions.get(HOTFIX_LANE_JOB_NAME) === "success";
+  const proven = ({ name }) =>
+    conclusions.get(name) === "success" || (hotfix && HOTFIX_SKIPPED_JOB_NAMES.includes(name));
+  /** @type {Proof} */
+  const proof = { gates: [], legs: {}, unproven: [] };
+  const sort = (key, legs, whole) => {
+    if (whole) {
+      proof.gates.push(key);
+      return;
+    }
+    const done = legs.filter((leg) => proven(leg));
+    if (done.length > 0) proof.legs[key] = done.map(({ leg }) => leg);
+    proof.unproven.push(...legs.filter((leg) => !proven(leg)).map(({ name }) => name));
+  };
+  for (const [key, gate] of Object.entries(REUSABLE_GATES)) {
+    const legs = legsOf(gate);
+    sort(key, legs, legs.every(proven));
+  }
+  sort(CROSS_PLATFORM.gate, CROSS_PLATFORM.legs, crossPlatformProven(conclusions));
+  return { ...proof, lane: hotfix ? "hotfix" : "full" };
+}
+
+/** The proof of a run in which every reusable job succeeded. */
+function completeProof() {
+  return { gates: [...Object.keys(REUSABLE_GATES), CROSS_PLATFORM.gate], legs: {}, unproven: [] };
+}
+
+/**
+ * What the newest pull-request run on the head proved when none is green as a whole. Only the newest
+ * run counts, so an older success never outvotes a newer failure.
+ * @param {string} repo
+ * @param {string} headSha
+ * @param {string} workflowFile
+ * @param {string} token
+ * @returns {Promise<{ runId: number, lane: "full" | "hotfix", proof: Proof } | null>}
+ */
+export async function resolvePartialPullRequestRun(repo, headSha, workflowFile, token) {
+  const { workflow_runs: runs } = /** @type {{ workflow_runs?: unknown }} */ (
+    await api(
+      `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${headSha}&event=pull_request&per_page=100`,
+      token,
+    )
+  );
+  if (!Array.isArray(runs)) return null;
+  const runId = runs
+    .filter((run) => run?.event === "pull_request" && run.head_sha === headSha)
+    .map(({ id }) => id)
+    .filter(Number.isSafeInteger)
+    .reduce((newest, id) => Math.max(newest, id), 0);
+  if (runId === 0) return null;
+  const { lane, ...proof } = proofOf(await newestConclusions(repo, runId, token));
+  const something = proof.gates.length > 0 || Object.keys(proof.legs).length > 0;
+  return something ? { runId, lane, proof } : null;
+}
+
 /**
  * Decide whether this run may reuse pull-request evidence for its exact tree.
  * @returns {Promise<Verified | NotVerified>}
@@ -363,14 +511,22 @@ async function provenIntegration(repo, pull, workflowFile, token, separateDevCov
     token,
     separateDevCoverage,
   );
-  if (green === null) {
+  const identity = { verified: /** @type {const} */ (true), headSha: pull.headSha, treeSha };
+  if (green !== null) {
+    const lane = await evidenceLane(repo, green.runId, token, separateDevCoverage);
+    return { ...identity, runId: green.runId, lane, proof: completeProof() };
+  }
+  // Only `dev` runs the coverage chain from files, so only there can single jobs be left out.
+  const partial = separateDevCoverage
+    ? await resolvePartialPullRequestRun(repo, pull.headSha, workflowFile, token)
+    : null;
+  if (partial === null) {
     return {
       verified: false,
       reason: `pull request #${pull.number} head ${pull.headSha} has no complete green CI run`,
     };
   }
-  const lane = await evidenceLane(repo, green.runId, token, separateDevCoverage);
-  return { verified: true, runId: green.runId, headSha: pull.headSha, treeSha, lane };
+  return { ...identity, ...partial };
 }
 
 /**
@@ -386,11 +542,47 @@ async function evidenceLane(repo, runId, token, devPush) {
 }
 
 /**
+ * The proven jobs as the workflow reads them: `,key,key/leg,`, so that `contains(…, ',ui,')` finds
+ * exactly one key and an absent output means "run". On `dev` the coverage suites are left to
+ * resolve-reusable-coverage.mjs, which knows whether their files can still be downloaded.
+ * @param {Proof} proof
+ * @param {boolean} devPush
+ * @returns {string}
+ */
+export function provenGates(proof, devPush) {
+  const suites = devPush ? COVERAGE_SUITES : [];
+  const secureRead = (proof.legs["portable-secure-read"] ?? []).map(
+    (leg) =>
+      `portable-secure-read/${/** @type {{ platform_target: string }} */ (leg).platform_target}`,
+  );
+  const keys = [...proof.gates.filter((gate) => !suites.includes(gate)), ...secureRead];
+  return keys.length === 0 ? "" : `,${keys.join(",")},`;
+}
+
+/**
+ * The matrix legs to leave out, per workflow key. The cross-platform list replaces the exclusions
+ * the workflow otherwise uses, so it repeats them.
+ * @param {Proof} proof
+ * @returns {Record<string, object[]>}
+ */
+export function provenLegs(proof) {
+  const crossPlatform = proof.legs[CROSS_PLATFORM.gate];
+  return {
+    ...proof.legs,
+    ...(crossPlatform === undefined
+      ? {}
+      : { [CROSS_PLATFORM.gate]: [...FULL_CROSS_PLATFORM_EXCLUDE, ...crossPlatform] }),
+  };
+}
+
+/**
  * Publish the verdict as step outputs and a human-readable line.
  * @param {Verified | NotVerified} evidence
  * @returns {Promise<void>}
  */
 export async function publish(evidence) {
+  const devPush =
+    process.env.KEIKO_EVENT_NAME === "push" && process.env.GITHUB_REF === "refs/heads/dev";
   const outputPath = process.env.GITHUB_OUTPUT;
   const lines = evidence.verified
     ? [
@@ -399,6 +591,9 @@ export async function publish(evidence) {
         `evidence-head-sha=${evidence.headSha}`,
         `evidence-tree-sha=${evidence.treeSha}`,
         `evidence-lane=${evidence.lane ?? "full"}`,
+        `proven-gates=${provenGates(evidence.proof, devPush)}`,
+        `proven-legs=${JSON.stringify(provenLegs(evidence.proof))}`,
+        `unproven-jobs=${JSON.stringify(evidence.proof.unproven)}`,
       ]
     : [
         "tree-verified=false",
@@ -406,9 +601,18 @@ export async function publish(evidence) {
         "evidence-head-sha=",
         "evidence-tree-sha=",
         "evidence-lane=",
+        "proven-gates=",
+        "proven-legs=",
+        "unproven-jobs=",
       ];
   if (typeof outputPath === "string" && outputPath !== "") {
     await appendFile(outputPath, `${lines.join("\n")}\n`, "utf8");
+  }
+  if (evidence.verified && evidence.proof.unproven.length > 0) {
+    console.log(
+      `tree ${evidence.treeSha}: run ${evidence.runId} on head ${evidence.headSha} proved all but these jobs, which run here: ${evidence.proof.unproven.join("; ")}`,
+    );
+    return;
   }
   if (evidence.verified) {
     console.log(
