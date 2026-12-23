@@ -406,11 +406,37 @@ export async function useModelConnection(page, { title, text }) {
 
 // ---------------------------------------------------------------- repository
 
-async function repositoryCombo(page) {
+/**
+ * The Git window with its repository picker, or with its connect panel (`connect: true`): a window
+ * whose remembered repository cannot be opened any more shows that panel instead of the picker.
+ */
+async function gitWindow(page) {
   const git = await openWindow(page, "Git");
   const combo = git.getByRole("combobox", { name: "Repository" });
+  const panel = git.getByRole("heading", { name: "No repository connected" });
+  const connect = await Promise.any([
+    combo.waitFor({ timeout: WINDOW_TIMEOUT_MS }).then(() => false),
+    panel.waitFor({ timeout: WINDOW_TIMEOUT_MS }).then(() => true),
+  ]);
+  return { git, combo, connect };
+}
+
+async function repositoryCombo(page) {
+  const { git, combo } = await gitWindow(page);
   await combo.waitFor({ timeout: WINDOW_TIMEOUT_MS });
   return { git, combo };
+}
+
+/**
+ * On the connect panel a person opens the repository from its Recent list; one not listed there,
+ * or one that does not open (an unavailable entry), is not there for the person.
+ */
+async function openFromRecent(git, name) {
+  const entry = git.getByRole("button", { name: new RegExp(`^${name}\\s`, "u") }).first();
+  if (!(await appears(entry))) return undefined;
+  await entry.click();
+  const branch = git.getByRole("button", { name: /^Branch: /u });
+  return (await appears(branch, WINDOW_TIMEOUT_MS)) ? git : undefined;
 }
 
 export async function seedRepository(page, { path }) {
@@ -426,7 +452,8 @@ export async function seedRepository(page, { path }) {
 }
 
 async function selectRepository(page, name) {
-  const { git, combo } = await repositoryCombo(page);
+  const { git, combo, connect } = await gitWindow(page);
+  if (connect) return openFromRecent(git, name);
   await combo.click();
   const option = page.getByRole("option", { name: new RegExp(`^${name},`, "u") });
   if (!(await appears(option.first()))) {

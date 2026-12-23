@@ -76,13 +76,13 @@ never stored is a failed seed too.
 
 A check is `kept` when the new version shows the same record the old one showed and the item still
 works. Otherwise it is `lost`, with the part that failed: `missing` (the new version does not show
-the item, for example a chat absent from Chat History after its wait), `changed` (the record
-differs, for example a chat that opens without its messages, a history without commits or a Pod that
-never settles) or `unusable` (the record is the same, the use failed). A read that throws (a
-window that does not open, a page that crashed), or a use whose page closed or crashed, is
-`unreadable`: the lab could not look, so it
-proves nothing, and the run does not count (exit 2). A function the start version does not have is
-`not-applicable`, with the reason.
+the item, for example a chat absent from Chat History after its wait, or a repository the Git
+window neither lists nor opens from its Recent list when it shows its connect panel), `changed`
+(the record differs, for example a chat that opens without its messages, a history without commits
+or a Pod that never settles) or `unusable` (the record is the same, the use failed). A read that
+throws (a window that does not open, a page that crashed), or a use whose page closed or crashed,
+is `unreadable`: the lab could not look, so it proves nothing, and the run does not count (exit 2).
+A function the start version does not have is `not-applicable`, with the reason.
 
 The model connection follows owner decision ADR-0171 D2: a restored model is active without any new
 model request. The lab counts the model readiness checks (the requests that offer the readiness

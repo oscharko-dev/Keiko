@@ -525,6 +525,59 @@ describe("repository", () => {
   });
 });
 
+describe("repository on the connect panel", () => {
+  // A window whose remembered repository cannot be opened shows the connect panel, no picker.
+  const connectPanel = (more) => (method, path) => {
+    if (method === "waitFor" && path.includes("combobox:Repository")) return timedOut("no picker");
+    return more(method, path);
+  };
+
+  it("opens the repository from the Recent list and reads it", async () => {
+    const { page, log } = fakePage(
+      connectPanel((method, path) => {
+        if (method === "innerText" && path.includes("list:Commit history"))
+          return "init abc1234 Upgrade Lab 2026-01-01";
+        return undefined;
+      }),
+    );
+    expect(await ui.readRepository(page, { name: "sample-repo" })).toEqual({
+      name: "sample-repo",
+      branch: "main",
+      head: "init abc1234",
+    });
+    const clicked = (fragment) =>
+      log.some((line) => line.startsWith("click ") && line.includes(fragment));
+    expect(clicked("button:^sample-repo\\s")).toBe(true);
+    expect(clicked("combobox:Repository")).toBe(false);
+  });
+
+  it("reports a repository the Recent list lacks, or that does not open, as missing", async () => {
+    const absent = fakePage(
+      connectPanel((method, path) =>
+        method === "waitFor" && path.includes("button:^sample-repo")
+          ? timedOut("absent")
+          : undefined,
+      ),
+    );
+    expect(await ui.readRepository(absent.page, { name: "sample-repo" })).toBeUndefined();
+    const unavailable = fakePage(
+      connectPanel((method, path) =>
+        method === "waitFor" && path.endsWith("button:^Branch: ") ? timedOut("closed") : undefined,
+      ),
+    );
+    expect(await ui.readRepository(unavailable.page, { name: "sample-repo" })).toBeUndefined();
+  });
+
+  it("cannot read a Git window that shows neither the picker nor the connect panel", async () => {
+    const { page } = fakePage((method, path) =>
+      method === "waitFor" && /combobox:Repository|heading:No repository connected/u.test(path)
+        ? timedOut("nothing")
+        : undefined,
+    );
+    await expect(ui.readRepository(page, { name: "sample-repo" })).rejects.toThrow();
+  });
+});
+
 describe("Knowledge Pod", () => {
   it("creates a pod and adds its documents through the file dialog", async () => {
     const { page, log } = fakePage();
