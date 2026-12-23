@@ -81,10 +81,28 @@ function declaredLengthProblem(response, entry) {
   return Number.isFinite(length) && length > entry.sizeBytes ? length : undefined;
 }
 
+/**
+ * The response body, with a broken or stalled stream named `not-available`. Errors of the local
+ * file stay as they are: a full disk is a lab failure, never a gone address.
+ */
+async function* guardedBody(body) {
+  const iterator = body[Symbol.asyncIterator]();
+  for (;;) {
+    let step;
+    try {
+      step = await iterator.next(); // NOSONAR typescript:S9382 -- the stream yields one chunk at a time.
+    } catch {
+      throw new DownloadRefusal("not-available", "the transfer stopped before the end");
+    }
+    if (step.done === true) return;
+    yield step.value;
+  }
+}
+
 async function writeCapped(body, file, entry, stall) {
   const hash = createHash("sha256");
   let written = 0;
-  for await (const chunk of body) {
+  for await (const chunk of guardedBody(body)) {
     stall.touch();
     written += chunk.byteLength;
     if (written > entry.sizeBytes) {
@@ -138,11 +156,10 @@ async function transfer(entry, partPath, { fetchImpl, stallMs }) {
       throw new DownloadRefusal("size-exceeded", "the announced size is over the declared size");
     }
     checkTransfer(await streamIntoPart(response, partPath, entry, stall), entry);
-  } catch (error) {
-    if (error instanceof DownloadRefusal) throw error;
-    throw new DownloadRefusal("not-available", "the transfer stopped before the end");
   } finally {
     stall.stop();
+    // Ends a body left half read, for example after the size cap refused it.
+    controller.abort();
   }
 }
 
@@ -159,8 +176,10 @@ export async function downloadEntry(
     renameSync(partPath, cachePathFor(cacheDir, entry));
     return { id: entry.id, status: "downloaded" };
   } catch (error) {
-    const status = error instanceof DownloadRefusal ? error.status : "not-available";
-    return { id: entry.id, status, detail: error instanceof Error ? error.message : "" };
+    // Only the lab's own refusals are an entry's status; any other error (the local disk, a file
+    // held by another program) ends the download as a lab failure with exit code 2.
+    if (!(error instanceof DownloadRefusal)) throw error;
+    return { id: entry.id, status: error.status, detail: error.message };
   } finally {
     rmSync(partPath, { force: true });
   }

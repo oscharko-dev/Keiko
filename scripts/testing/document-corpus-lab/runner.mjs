@@ -116,8 +116,9 @@ function jobProblems(result) {
 /**
  * The status a job over these entries must end with, from their fixed expectations and the
  * product's own rule (orchestrator `resolveJobStatus`): every document failing ends `failed`; so
- * do more embedding-stage failures than documents indexed or skipped, while discovery failures stay
- * out of that count. Undecided entries that could tip the rule leave the status open.
+ * do more failed documents than documents indexed or skipped. The product leaves only walk-level
+ * scope errors out of that count, and those are never an entry's expectation, so every failed entry
+ * counts. Undecided entries that could tip the rule leave the status open.
  */
 export function expectedJobStatus(entries) {
   const outcomes = entries.map((entry) => entry.expected);
@@ -125,12 +126,9 @@ export function expectedJobStatus(entries) {
   const healthy = count((e) => e.outcome === "indexed" || e.outcome === "skipped-unsupported");
   const failed = count((e) => e.outcome === "failed");
   const undecided = count((e) => e.outcome === "undecided");
-  const embedFailed = count(
-    (e) => e.outcome === "failed" && !e.cause.startsWith("DISCOVERY_FAILED:"),
-  );
   if (undecided === 0 && failed > 0 && healthy === 0) return "failed";
-  if (embedFailed > healthy + undecided) return "failed";
-  if (healthy > 0 && embedFailed + undecided <= healthy) return "succeeded";
+  if (failed > healthy + undecided) return "failed";
+  if (healthy > 0 && failed + undecided <= healthy) return "succeeded";
   return undefined;
 }
 
@@ -261,6 +259,11 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const early = cancelResumeFindings(job.result);
   if (early.length > 0) return { status: "not-judged", problems: early, job };
   const { cancelled, resumed, counts } = job.result;
+  // A cancel the lab sent that the job did not end on is the product's finding; a cancel the lab
+  // never sent, or one that landed before or after every document, means the lab could not test.
+  if (cancelled.job.status !== "cancelled" && cancelled.abortSent === true) {
+    return { status: "not-judged", problems: ["cancel-not-honoured"], job };
+  }
   if (!cancelledMidway(cancelled, available.length)) {
     throw new BenchFailure("the cancelled job did not stop in the middle of the corpus");
   }

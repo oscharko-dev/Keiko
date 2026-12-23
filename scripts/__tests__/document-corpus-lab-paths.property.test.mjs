@@ -176,6 +176,13 @@ describe("document corpus lab: section paths", () => {
         expect(terminal?.kind).toBe("job-completed");
         expect(terminal?.result.status).toBe("succeeded");
         expect(running).toBeUndefined();
+        // A succeeding job proves uniqueness only if the sections were stored and embedded.
+        const stored = (kind, field) =>
+          events
+            .filter((event) => event.kind === kind)
+            .reduce((sum, event) => sum + event[field], 0);
+        expect(stored("document-chunked", "chunkCount")).toBeGreaterThan(0);
+        expect(stored("document-embedded", "vectorCount")).toBeGreaterThan(0);
       },
     });
     // The property is vacuous unless repeated paths were actually generated.

@@ -84,15 +84,18 @@ export function childEnvironment(peakPath, memoryLimitBytes, source = process.en
   };
 }
 
-function watchProgress(child, noProgressMs, onHang) {
+const SYSTEM_TIMERS = { setTimeout, clearTimeout };
+
+// Every message from the job restarts the no-progress timer: only silence ends a job as a hang.
+function watchProgress(child, noProgressMs, onHang, timers) {
   let timer;
   const reset = () => {
-    clearTimeout(timer);
-    timer = setTimeout(onHang, noProgressMs);
+    timers.clearTimeout(timer);
+    timer = timers.setTimeout(onHang, noProgressMs);
   };
   child.on("message", reset);
   reset();
-  return () => clearTimeout(timer);
+  return () => timers.clearTimeout(timer);
 }
 
 function collectStderrTail(child) {
@@ -115,6 +118,7 @@ export function spawnJob(spec, options = {}) {
     childPath = CHILD_PATH,
     forkImpl = fork,
     now = Date.now,
+    timers = SYSTEM_TIMERS,
   } = options;
   mkdirSync(jobDir, { recursive: true });
   const specPath = join(jobDir, "spec.json");
@@ -130,20 +134,26 @@ export function spawnJob(spec, options = {}) {
   });
   return awaitEnd(
     child,
-    { resultPath, peakPath, memoryLimitBytes, noProgressMs },
+    { resultPath, peakPath, memoryLimitBytes, noProgressMs, timers },
     () => now() - started,
   );
 }
 
-function awaitEnd(child, { resultPath, peakPath, memoryLimitBytes, noProgressMs }, elapsed) {
+function awaitEnd(child, limits, elapsed) {
+  const { resultPath, peakPath, memoryLimitBytes, noProgressMs, timers } = limits;
   return new Promise((resolvePromise) => {
     let hung = false;
     let settled = false;
     const stderrTail = collectStderrTail(child);
-    const stopWatch = watchProgress(child, noProgressMs, () => {
-      hung = true;
-      child.kill("SIGKILL");
-    });
+    const stopWatch = watchProgress(
+      child,
+      noProgressMs,
+      () => {
+        hung = true;
+        child.kill("SIGKILL");
+      },
+      timers,
+    );
     const finish = (code) => {
       if (settled) return;
       settled = true;

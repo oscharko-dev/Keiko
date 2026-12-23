@@ -88,6 +88,12 @@ describe("document corpus lab: download", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("ends with a lab error, not a gone address, when the local cache cannot be written", async () => {
+    const missing = join(cacheDir(), "absent");
+    const { fetchImpl } = scripted(answer(200));
+    await expect(downloadEntry(entry(), { cacheDir: missing, fetchImpl })).rejects.toThrow();
+  });
+
   it("stops a transfer that passes the declared size mid-stream", async () => {
     const dir = cacheDir();
     const { fetchImpl } = scripted(answer(200, { body: [BYTES, BYTES] }));

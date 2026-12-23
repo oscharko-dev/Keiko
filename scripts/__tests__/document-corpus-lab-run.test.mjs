@@ -2,6 +2,7 @@
 // processes index them through the product; small child scripts written here stand for a crash, a
 // hang, a runaway and a job that cannot set itself up. Needs `npm run build:packages`.
 import { Buffer } from "node:buffer";
+import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -178,7 +179,7 @@ describe("document corpus lab: measured job process", () => {
     ).toContain("result.json");
   }, 120_000);
 
-  it("never calls a long healthy job a hang because of its total duration", () => {
+  it("classifies an exit from its code, its result and the memory marker alone", () => {
     expect(
       classifyExit({
         hung: false,
@@ -361,6 +362,22 @@ describe("document corpus lab: run edge cases", () => {
         },
       ),
     ).rejects.toThrow(/did not stop in the middle/);
+    const ignored = () => {
+      const job = lateCancel();
+      job.result.cancelled.abortSent = true;
+      return job;
+    };
+    const run = await runCorpus(
+      { documents: [pdf, docx] },
+      {
+        cacheDir,
+        runDir: join(cacheDir, "run3"),
+        log: () => undefined,
+        spawn: stubSpawn({ single, all: single, "cancel-resume": ignored }),
+      },
+    );
+    expect(run.cancelResume.status).toBe("not-judged");
+    expect(run.cancelResume.problems).toEqual(["cancel-not-honoured"]);
   });
 
   it("turns a damaged entry reported as indexed into an untrustworthy run", async () => {
@@ -419,32 +436,68 @@ describe("document corpus lab: run edge cases", () => {
 describe("document corpus lab: progress, exits and environment", () => {
   const dir = freshDir("progress");
 
-  it("keeps a job that reports progress alive past the no-progress limit", async () => {
-    const steady = childScript(
-      dir,
-      "steady",
-      [
-        'import { readFileSync, writeFileSync } from "node:fs";',
-        'const spec = JSON.parse(readFileSync(process.argv[2], "utf8"));',
-        'process.send({ type: "progress" });',
-        'const beat = setInterval(() => process.send({ type: "progress" }), 100);',
-        "setTimeout(() => {",
-        "  clearInterval(beat);",
-        '  writeFileSync(spec.resultPath, JSON.stringify({ mode: "single" }));',
-        "  process.exit(0);",
-        "}, 4500);",
-        "",
-      ].join("\n"),
-    );
+  // A clock the test moves by hand, so the no-progress rule is checked without waiting.
+  function manualTimers() {
+    let clock = 0;
+    let nextId = 0;
+    const due = new Map();
+    return {
+      setTimeout: (fn, ms) => {
+        nextId += 1;
+        due.set(nextId, { fn, at: clock + ms });
+        return nextId;
+      },
+      clearTimeout: (id) => due.delete(id),
+      advance(ms) {
+        clock += ms;
+        for (const [id, timer] of [...due]) {
+          if (timer.at > clock) continue;
+          due.delete(id);
+          timer.fn();
+        }
+      },
+    };
+  }
+
+  function fakeChild() {
+    const child = new EventEmitter();
+    child.killed = false;
+    child.kill = () => {
+      child.killed = true;
+    };
+    return child;
+  }
+
+  it("keeps a job that reports progress alive past the no-progress limit and stops a silent one", async () => {
     const spec = { mode: "single", docsDir: dir, storeDir: dir };
-    const job = await spawnJob(spec, {
-      jobDir: join(dir, "j-steady"),
-      childPath: steady,
-      noProgressMs: 3000,
+    const timers = manualTimers();
+    const steady = fakeChild();
+    const jobDir = join(dir, "j-steady");
+    const pending = spawnJob(spec, { jobDir, forkImpl: () => steady, timers, noProgressMs: 1000 });
+    for (let beat = 0; beat < 5; beat += 1) {
+      timers.advance(900);
+      steady.emit("message", { type: "progress" });
+    }
+    expect(steady.killed).toBe(false);
+    writeFileSync(join(jobDir, "result.json"), JSON.stringify({ mode: "single" }));
+    writeFileSync(join(jobDir, "peak-rss.txt"), "1");
+    steady.emit("close", 0);
+    expect((await pending).status).toBe("completed");
+
+    const silent = fakeChild();
+    const quiet = spawnJob(spec, {
+      jobDir: join(dir, "j-silent"),
+      forkImpl: () => silent,
+      timers,
+      noProgressMs: 1000,
     });
-    expect(job.status).toBe("completed");
-    expect(job.durationMs).toBeGreaterThan(3000);
-  }, 60_000);
+    timers.advance(999);
+    expect(silent.killed).toBe(false);
+    timers.advance(1);
+    expect(silent.killed).toBe(true);
+    silent.emit("close", null);
+    expect((await quiet).status).toBe("hang");
+  });
 
   it("calls exit code 3 a crash unless the child wrote its own setup record", async () => {
     const abort = childScript(dir, "abort", "process.exit(3);\n");
@@ -618,6 +671,25 @@ describe("document corpus lab: after-job failures, attribution and partial resul
     expect(toMarkdown(result)).toContain("observed before the failure");
     expect(toMarkdown(failedResult({ setup: {}, reason: "r" }))).not.toContain("observed before");
   });
+
+  it("shows a property declared uncovered in the property table with its reason", () => {
+    const markdown = toMarkdown({
+      corpusDigest: "d",
+      corpusEntries: 0,
+      setup: { summary: "s" },
+      uncoveredProperties: [{ property: "identity-h-without-tounicode", reason: "no clear terms" }],
+      documents: [],
+      allDocuments: { status: "succeeded" },
+      cancelResume: { status: "succeeded" },
+      negativeControl: { entries: [] },
+      summary: { "as-expected": 0, finding: 0, undecided: 0 },
+      batchFindings: [],
+      exitCode: 0,
+    });
+    expect(markdown).toContain(
+      "| identity-h-without-tounicode | 0, not covered: no clear terms | - | - | - |",
+    );
+  });
 });
 
 describe("document corpus lab: the job's own end is judged", () => {
@@ -633,7 +705,10 @@ describe("document corpus lab: the job's own end is judged", () => {
     expect(expectedJobStatus([parser])).toBe("failed");
     expect(expectedJobStatus([open])).toBeUndefined();
     expect(expectedJobStatus([parser, open])).toBeUndefined();
-    expect(expectedJobStatus([indexed, parser, parser, parser])).toBe("succeeded");
+    // Per-document discovery failures count against the majority like any other failure.
+    expect(expectedJobStatus([indexed, parser, parser])).toBe("failed");
+    expect(expectedJobStatus([indexed, parser])).toBe("succeeded");
+    expect(expectedJobStatus([indexed, indexed, parser, parser])).toBe("succeeded");
     expect(expectedJobStatus([indexed, embed, embed])).toBe("failed");
     expect(expectedJobStatus([indexed, embed, open])).toBeUndefined();
     expect(expectedJobStatus([])).toBeUndefined();

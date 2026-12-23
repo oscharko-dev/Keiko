@@ -242,6 +242,7 @@ describe("document corpus lab: command line", () => {
     expect(await commandRun({ ...options, runId: "one" })).toBe(0);
     expect(await commandRun({ ...options, runId: "two" })).toBe(0);
     expect(lines.filter((line) => line.startsWith("PASS run"))).toHaveLength(2);
+    expect(lines.some((line) => line.includes("undecided"))).toBe(false);
     const first = join(dir, "runs", "one", "result.json");
     const second = join(dir, "runs", "two", "result.json");
     expect(readFileSync(join(dir, "runs", "one", "result.md"), "utf8")).toContain(

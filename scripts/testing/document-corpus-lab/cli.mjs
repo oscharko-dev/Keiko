@@ -38,7 +38,7 @@ export const DEFAULT_LAB_DIR = join(REPO_ROOT, ".keiko-lab", "document-corpus-la
 
 export const SETUP = Object.freeze({
   summary:
-    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter), no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment, one non-recursive folder source holding copies named <id>.<extension>",
+    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: the server's operator variables (large-document threshold, discovery limits, contextual retrieval) not applied, OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter), no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment, one non-recursive folder source holding copies named <id>.<extension>",
   parserRegistry: "createDefaultParserRegistry",
   progressiveExtractors: "createProgressivePdfExtractor",
   largeDocumentPolicy: "DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
@@ -48,6 +48,7 @@ export const SETUP = Object.freeze({
   logSink: "heartbeat only",
   resume: "resume: true on a reopened store",
   network: "global fetch refused",
+  operatorVariables: "not applied",
   environment: INHERITED_ENVIRONMENT,
   source: "one folder source, recursive: false, over copies named <id>.<extension>",
   memoryLimitBytes: MEMORY_LIMIT_BYTES,
@@ -136,8 +137,11 @@ function writeResult(runDir, result, log) {
   mkdirSync(runDir, { recursive: true });
   writeFileSync(join(runDir, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
   writeFileSync(join(runDir, "result.md"), toMarkdown(result));
+  // Undecided entries are named on the line itself: a PASS never hides them.
+  const undecided = result.summary?.undecided ?? 0;
+  const open = undecided > 0 ? `, ${String(undecided)} undecided (not counted as green)` : "";
   log(
-    `${result.exitCode === EXIT_OK ? "PASS" : "FAIL"} run: exit code ${String(result.exitCode)}; result in ${join(runDir, "result.json")}`,
+    `${result.exitCode === EXIT_OK ? "PASS" : "FAIL"} run: exit code ${String(result.exitCode)}${open}; result in ${join(runDir, "result.json")}`,
   );
   return result.exitCode;
 }

@@ -176,6 +176,8 @@ export async function runOnce(product, store, options) {
   return {
     job: jobSummary(terminal),
     escaped,
+    // Whether the lab sent the cancel, so a run that ignored it is told apart from one never asked.
+    abortSent: controller.signal.aborted,
     notRunning,
     documents: tracker.snapshot(),
     names: tracker.names(),
