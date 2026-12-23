@@ -309,7 +309,7 @@ describe("runStartVersion", () => {
     fakes.startFailure = { "1.7.2": "readiness" };
     await expect(runStartVersion(scenarioContext().context)).rejects.toMatchObject({
       reason: "target-start",
-      message: expect.stringContaining("1.7.2 did not start on the data of 1.6.0 (clean)"),
+      message: expect.stringContaining("1.7.2 did not start in the clean start after 1.6.0"),
     });
     fakes.startFailure = { "1.6.0": "start" };
     await expect(runStartVersion(scenarioContext().context)).rejects.toMatchObject({

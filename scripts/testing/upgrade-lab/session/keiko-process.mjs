@@ -72,11 +72,20 @@ export async function portFree(port, host = LOOPBACK_HOST, createListener = crea
   }
 }
 
-export function killTree(pid, platform = process.platform, run = spawnSync) {
-  if (platform === "win32") {
-    run("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    return;
-  }
+const TASKKILL_NOT_FOUND = 128;
+
+function killWindowsTree(pid, run) {
+  const killed = run("taskkill", ["/PID", String(pid), "/T", "/F"], {
+    windowsHide: true,
+    stdio: "ignore",
+  });
+  const status = killed?.status;
+  // 128: no such process, it is gone already.
+  if (status === 0 || status === TASKKILL_NOT_FOUND) return;
+  throw new Error(`taskkill ended with ${String(status ?? killed?.error)}`);
+}
+
+function killPosixTree(pid) {
   try {
     process.kill(-pid, "SIGKILL");
   } catch {
@@ -87,6 +96,11 @@ export function killTree(pid, platform = process.platform, run = spawnSync) {
       if (error?.code !== "ESRCH") throw error;
     }
   }
+}
+
+export function killTree(pid, platform = process.platform, run = spawnSync) {
+  if (platform === "win32") killWindowsTree(pid, run);
+  else killPosixTree(pid);
 }
 
 // Every server still running, with the kill its start used: a bench that crashes kills them all,
@@ -108,8 +122,11 @@ export function killLiveServers() {
       failed.push(error);
     }
   }
-  if (failed.length > 0)
-    throw new AggregateError(failed, `${String(failed.length)} kill(s) failed`);
+  if (failed.length > 0) {
+    throw Object.assign(new AggregateError(failed, `${String(failed.length)} kill(s) failed`), {
+      live: live.length,
+    });
+  }
   return live.length;
 }
 
@@ -201,8 +218,19 @@ async function awaitReadiness(state, deps, readinessTimeoutMs) {
   if (exited || !deps.alive(state.pid))
     throw new BenchError("start", "the server exited before it was ready");
   if (!ready) {
+    throw new BenchError("readiness", "the server did not answer its health probe in time", {
+      cause: killFailure(state, deps),
+    });
+  }
+}
+
+/** Kills the server's tree; returns the kill's error, so the caller keeps its own reason. */
+function killFailure(state, deps) {
+  try {
     deps.killTree(state.pid);
-    throw new BenchError("readiness", "the server did not answer its health probe in time");
+    return undefined;
+  } catch (error) {
+    return error;
   }
 }
 
@@ -212,8 +240,9 @@ async function stopClean(state, deps, timeoutMs = CLEAN_STOP_TIMEOUT_MS) {
   writeFileSync(request, `${String(state.pid)}\n`, { flag: "wx" });
   const finished = await settledWithin(state.exited, timeoutMs, deps);
   if (finished === undefined) {
-    deps.killTree(state.pid);
-    throw new BenchError("stop-clean", "the server did not stop after the shutdown request");
+    throw new BenchError("stop-clean", "the server did not stop after the shutdown request", {
+      cause: killFailure(state, deps),
+    });
   }
   await confirmGone(state, deps, "clean stop");
   // `keiko stop` removes its request once the process is gone; so does the bench.
@@ -222,7 +251,9 @@ async function stopClean(state, deps, timeoutMs = CLEAN_STOP_TIMEOUT_MS) {
 }
 
 async function stopUnclean(state, deps) {
-  deps.killTree(state.pid);
+  const failed = killFailure(state, deps);
+  if (failed !== undefined)
+    throw new BenchError("stop-unclean", "the kill failed", { cause: failed });
   const finished = await settledWithin(state.exited, KILL_WAIT_MS, deps);
   if (finished === undefined) throw new BenchError("stop-unclean", "the server survived the kill");
   await confirmGone(state, deps, "unclean stop");
@@ -245,7 +276,7 @@ export async function startKeiko(options, overrides = {}) {
   } = options;
   // A port another process holds would answer the health probe for a server that never started.
   if (!(await deps.portFree(port)))
-    throw new BenchError("start", "the server port is taken before the start");
+    throw new BenchError("port-left", "the server port is taken before the start");
   const child = spawnServer({ execArgv: [], extraEnv: {}, ...options, ipc, secretChannel }, deps);
   if (!Number.isInteger(child.pid))
     throw new BenchError("start", "the server process did not start");

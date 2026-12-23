@@ -61,6 +61,16 @@ const USES = Object.freeze({
   },
 });
 
+/**
+ * True when `error` came from a page that is gone (closed or crashed): such a use proves nothing
+ * about the item, so the check ends unreadable, never as a loss.
+ */
+export function pageGone(page, error) {
+  if (page?.isClosed?.() === true) return true;
+  if (error?.name === "TargetClosedError") return true;
+  return /Target crashed|has been closed/u.test(String(error?.message ?? ""));
+}
+
 /** A use answers `true`, `false` or `{ ok, next }` when it changed what a later start must show. */
 function useOutcome(use, expected) {
   if (use.error !== undefined) return { usable: false, next: expected };
@@ -107,7 +117,13 @@ async function verifyOne(check, context) {
       )
     : { value: false };
   const { usable, next } = useOutcome(use, expected[check]);
-  const verdict = judge({ expected: expected[check], observed, usable, readable });
+  const gone = use.error !== undefined && pageGone(page, use.error);
+  const verdict = judge({
+    expected: expected[check],
+    observed,
+    usable,
+    readable: readable && !gone,
+  });
   if (verdict.status === "lost") await context.report(check, "lost", verdict.part);
   return {
     check: {

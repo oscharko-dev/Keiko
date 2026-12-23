@@ -148,10 +148,11 @@ async function reservePorts() {
 
 /** Fills `state` as it goes, so a failure still reports every start version that finished. */
 async function runAll(options, out, services, state) {
+  // Reset first, so a failed install leaves no earlier run's sandbox logs behind.
+  const root = resetLabFolder(out, "sandboxes");
   const to = prepareTarget(options.to, out);
   state.to = to;
   const sides = options.from.map((target) => prepareSide(target, out));
-  const root = resetLabFolder(out, "sandboxes");
   for (const from of sides) {
     const context = {
       from,
@@ -239,7 +240,7 @@ async function stopEverything(services, out, stopMs) {
   try {
     left = killLiveServers();
   } catch (error) {
-    left = 1;
+    left = error?.live ?? 1;
     note("a Keiko server")(error);
   }
   for (const [what, stop] of [
@@ -312,6 +313,16 @@ export async function main(
 // The services of the run in progress, for a crash to stop.
 const running = { services: undefined };
 const CRASH_CLEANUP_MS = 10_000;
+const FORCED_EXIT_MS = 5_000;
+
+/**
+ * Ends with `code`: node exits on its own once nothing runs, and is forced out a moment later when
+ * a lab service that did not stop still holds it, so the console output is not cut short.
+ */
+function endWith(code) {
+  process.exitCode = code;
+  setTimer(() => process.exit(code), FORCED_EXIT_MS).unref();
+}
 
 /**
  * A stray rejection must never end the run with exit 1, which means "an item was lost". Before the
@@ -319,7 +330,11 @@ const CRASH_CLEANUP_MS = 10_000;
  */
 async function benchCrash(error) {
   process.stderr.write(`[upgrade-lab] bench failure (internal): ${inspect(error, { depth: 4 })}\n`);
-  killLiveServers();
+  try {
+    killLiveServers();
+  } catch (killError) {
+    process.stderr.write(`[upgrade-lab] ${inspect(killError, { depth: 4 })}\n`);
+  }
   const { services } = running;
   await Promise.race([
     Promise.allSettled([services?.mock?.stop(), services?.proxy?.close()]),
@@ -332,17 +347,12 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   process.on("unhandledRejection", benchCrash);
   process.on("uncaughtException", benchCrash);
   main(process.argv.slice(2)).then(
-    (code) => {
-      // A lab service that did not stop would keep node alive: once the result is written, the
-      // lab ends with its code.
-      if (code === 2) process.exit(code);
-      process.exitCode = code;
-    },
+    (code) => endWith(code),
     (error) => {
       process.stderr.write(
         `[upgrade-lab] bench failure (${benchFailureReason(error)}): ${error.message}\n`,
       );
-      process.exitCode = 2;
+      endWith(2);
     },
   );
 }

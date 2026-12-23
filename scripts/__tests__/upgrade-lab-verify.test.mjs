@@ -36,7 +36,7 @@ import {
 } from "../testing/upgrade-lab/seed.mjs";
 import { settles } from "../testing/upgrade-lab/adapters/workspace-ui.mjs";
 import { createSandbox } from "../testing/upgrade-lab/session/sandbox.mjs";
-import { judge, recordDigest, verifyThroughUi } from "../testing/upgrade-lab/verify.mjs";
+import { judge, recordDigest, pageGone, verifyThroughUi } from "../testing/upgrade-lab/verify.mjs";
 
 const require = createRequire(import.meta.url);
 const roots = [];
@@ -198,6 +198,25 @@ describe("verifyThroughUi", () => {
       "repository use error",
       "repository lost unusable",
     ]);
+  });
+
+  it("counts a use on a page that closed or crashed as unreadable, never as a loss", async () => {
+    const { adapter } = fakeAdapter();
+    adapter.ui.usePod = async () => {
+      throw Object.assign(new Error("Target page, context or browser has been closed"), {
+        name: "TargetClosedError",
+      });
+    };
+    const { checks } = await verifyThroughUi(context(adapter));
+    expect(statusOf(checks)["knowledge-pod"]).toBe("lost:unreadable");
+  });
+
+  it("knows a gone page by its state, its error name or its message", () => {
+    expect(pageGone({ isClosed: () => true }, new Error("x"))).toBe(true);
+    expect(pageGone({}, Object.assign(new Error("x"), { name: "TargetClosedError" }))).toBe(true);
+    expect(pageGone({}, new Error("page.click: Target crashed"))).toBe(true);
+    expect(pageGone({ isClosed: () => false }, new Error("preview did not open"))).toBe(false);
+    expect(pageGone(undefined, undefined)).toBe(false);
   });
 
   it("treats a pod answer without every document as unusable", async () => {

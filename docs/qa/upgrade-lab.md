@@ -132,8 +132,10 @@ package file counts as the same only at the same path: its label holds a digest 
 
 A new version that does not start, answer or pair on the old data ends with exit 2 under its own
 reason, `target-start`. That can be the upgrade defect itself, for example a migration that throws:
-read the server log before you call it a lab fault, and never retry it away. After any exit 2 the
-lab ends its process, so a lab service that did not stop cannot keep it running.
+read the server log before you call it a lab fault, and never retry it away. A port another process
+holds before a start is `port-left`, a lab fault. Once the result is written the lab ends its
+process, at the latest a few seconds later, so a lab service that did not stop cannot keep it
+running.
 
 A usage error or an output folder the lab refuses also ends with exit 2, before the lab writes any
 `result.json`: the error goes to the console only.

@@ -234,10 +234,19 @@ describe("server arguments and secret handoff", () => {
 
   it("kills the whole tree with taskkill on Windows", () => {
     const calls = [];
-    killTree(42, "win32", (...args) => calls.push(args));
+    const taskkill =
+      (status) =>
+      (...args) => {
+        calls.push(args);
+        return { status };
+      };
+    killTree(42, "win32", taskkill(0));
     expect(calls[0][0]).toBe("taskkill");
     expect(calls[0][1]).toEqual(["/PID", "42", "/T", "/F"]);
     expect(calls[0][2]).toMatchObject({ windowsHide: true });
+    // 128: the process is gone already.
+    expect(() => killTree(42, "win32", taskkill(128))).not.toThrow();
+    expect(() => killTree(42, "win32", taskkill(1))).toThrow("taskkill ended with 1");
   });
 
   it("kills the group elsewhere, falls back to the pid, and accepts a process already gone", () => {
@@ -410,9 +419,28 @@ describe("startKeiko", () => {
       { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4114 },
       running.deps,
     );
-    expect(() => killLiveServers()).toThrow("1 kill(s) failed");
+    expect(() => killLiveServers()).toThrow(
+      expect.objectContaining({ message: "1 kill(s) failed", live: 2 }),
+    );
     expect(running.state.alive).toBe(false);
     expect(killLiveServers()).toBe(0);
+  });
+
+  it("names a kill that failed in an unclean stop", async () => {
+    const world = fakeWorld();
+    world.deps.killTree = () => {
+      throw new Error("taskkill ended with 1");
+    };
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4115 },
+      world.deps,
+    );
+    await expect(server.stopUnclean()).rejects.toMatchObject({
+      reason: "stop-unclean",
+      cause: { message: "taskkill ended with 1" },
+    });
+    world.exit(1);
+    await server.exited;
   });
 
   it("refuses a port another process holds, before anything is spawned", async () => {
@@ -423,7 +451,7 @@ describe("startKeiko", () => {
         { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4109 },
         world.deps,
       ),
-    ).rejects.toMatchObject({ reason: "start" });
+    ).rejects.toMatchObject({ reason: "port-left" });
     expect(world.state.started).toBe(false);
   });
 

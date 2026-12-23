@@ -547,8 +547,7 @@ export async function usePod(page, { name, question }) {
     .getByRole("group")
     .filter({ hasText: /Knowledge evidence/u })
     .last();
-  await evidence.waitFor({ timeout: 10_000 }).catch(() => undefined);
-  const text = (await evidence.count()) > 0 ? await evidence.innerText() : "";
+  const text = (await appears(evidence, 10_000)) ? await evidence.innerText() : "";
   const match = /(\d+)\s*\/\s*\d+\s+references/u.exec(text);
   await closeAllWindows(page);
   return { answered: true, references: match === null ? 0 : Number(match[1]) };

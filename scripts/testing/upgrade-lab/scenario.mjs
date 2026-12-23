@@ -121,7 +121,7 @@ function targetStartFailure({ to, from }, label, error) {
   if (!(error instanceof BenchError) || !TARGET_START_REASONS.has(error.reason)) return error;
   return new BenchError(
     "target-start",
-    `${to.label} did not start on the data of ${from.label} (${label}): ${error.reason}`,
+    `${to.label} did not start in the ${label} start after ${from.label}: ${error.reason}`,
     { cause: error },
   );
 }
@@ -171,7 +171,7 @@ function verifyStart(context, { sandbox, port, fixtures, expected, label, readin
 async function damageCases(context, clean) {
   const cases = [];
   for (const kind of Object.keys(DAMAGE_KINDS)) {
-    if (Object.hasOwn(context.from.adapter.missing, kind)) {
+    if (context.from.adapter.missing[kind] !== undefined) {
       // The start version never had this item: nothing to damage, nothing to prove.
       cases.push({ kind, outcome: "not-applicable", removedRecords: 0, checks: [] });
       continue;
