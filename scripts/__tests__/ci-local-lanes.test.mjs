@@ -651,6 +651,22 @@ describe.skipIf(process.platform === "win32")("the Node.js release", () => {
 });
 
 describe("the answer of a job's container", () => {
+  it.each([
+    ["nothing", null],
+    ["no result", { steps: [] }],
+    ["a result that is no text", { result: true, steps: [] }],
+    ["no list of steps", { result: "success" }],
+  ])("fails a job that answered with %s", (_, answer) => {
+    const folder = mkdtempSync(join(tmpdir(), "ci-local-result-"));
+    try {
+      const path = join(folder, "result.json");
+      writeFileSync(path, JSON.stringify(answer));
+      expect(readResult(path, 0)).toMatchObject({ result: "failure", steps: [] });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it("is read only from a regular file, and only its answers", () => {
     const folder = mkdtempSync(join(tmpdir(), "ci-local-result-"));
     try {

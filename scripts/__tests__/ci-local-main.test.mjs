@@ -207,6 +207,24 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("starts no configured filter process and no file monitor on the checkout", async () => {
+    const directory = join(root, "repository");
+    const git = gitIn(directory);
+    const [filtered, watched] = [join(root, "process-ran"), join(root, "monitor-ran")];
+    writeFileSync(join(directory, ".gitattributes"), "package.json filter=marker\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "attributes");
+    const monitor = join(root, "monitor.sh");
+    writeFileSync(monitor, `#!/bin/sh\ntouch '${watched}'\n`);
+    chmodSync(monitor, 0o755);
+    git("config", "filter.marker.process", `touch '${filtered}'`);
+    git("config", "core.fsmonitor", monitor);
+    utimesSync(join(directory, "package.json"), new Date(), new Date(Date.now() + 60_000));
+    expect(await runMain("--list")).toBe(0);
+    expect(existsSync(filtered)).toBe(false);
+    expect(existsSync(watched)).toBe(false);
+  });
+
   it("runs nothing on this machine itself and reads no other workflow when told so", async () => {
     const directory = join(root, "repository");
     const git = gitIn(directory);

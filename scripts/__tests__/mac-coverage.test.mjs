@@ -715,6 +715,21 @@ posix("a run on the Mac", () => {
     git(work, "merge", "-q", "--no-ff", "--no-edit", pr.head);
   }
 
+  it("starts no filter of this account while it checks out and damages the change", async () => {
+    const pr = pullRequest(".gitattributes", "* filter=marker\n");
+    const marker = join(root, "filter-ran");
+    // On dev first, so the run's own helper switches no branch once the filter is there.
+    git(work, "checkout", "-q", "dev");
+    for (const part of ["clean", "smudge"]) {
+      git(work, "config", `filter.marker.${part}`, `touch '${marker}'; cat`);
+    }
+    git(work, "config", "filter.marker.required", "true");
+    const { code, text } = await run(["--no-sign", "--head", pr.head, "--red-control"]);
+    expect(text).not.toContain("NOT CHECKED");
+    expect(code).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("publishes proofs the verifier accepts and whose files come back", async () => {
     const pr = pullRequest();
     const { code, text, folder } = await run(signing(pr));

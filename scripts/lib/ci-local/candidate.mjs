@@ -36,8 +36,9 @@ function configuredFilters(executable, cwd, env) {
   try {
     const names = execFileSync(executable, args, { cwd, encoding: "utf8", env, stdio: "pipe" });
     return [...new Set([...names.matchAll(/^filter\.(.+)\.[^.\n]+$/gmu)].map(([, name]) => name))];
-  } catch {
-    // Exit 1 says that there is none.
+  } catch (error) {
+    // Exit 1 says that there is none; any other failure must not leave the filters on.
+    if (error.status !== 1) throw error;
     return [];
   }
 }
