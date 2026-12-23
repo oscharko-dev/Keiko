@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+// Proves a published release as a person gets it (#4931): a standard account installs it from the
+// public registry with `npm install --global`, asks `keiko --version`, starts it, uses the
+// interface, lets one Workbench task run and stops it. The verdict counts what is still running.
+//
+//   node scripts/testing/release-lab/measure-published.mjs <version> <version> fresh <result.json>
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
+import {
+  activateCustomerModel,
+  selectRepository,
+  startSimpleRun,
+  watchRun,
+} from "./customer-workbench.mjs";
+import { reportTimeline } from "./customer-product.mjs";
+import { attempt, installedServer, installRelease, npm, PACKAGE } from "./update-install.mjs";
+import { hostCommand } from "./windows-command.mjs";
+import { processTable } from "./windows-stale-parent.mjs";
+import { isMainModule } from "../../lib/is-main-module.mjs";
+
+const REGISTRY = "--registry=https://registry.npmjs.org/";
+// What Keiko brings or starts; after a stop none of these may be new.
+const OURS = /^(?:node|opencode|keiko[-a-z]*|rg|git|cmd|powershell)\.exe$/iu;
+const SETTLE_MS = 15_000;
+
+/** The integrity the registry states and the one of the file it hands out. */
+async function integrity(version) {
+  const name = `${PACKAGE.join("/")}@${version}`;
+  const stated = (await npm(["view", name, "dist.integrity", REGISTRY])).stdout.trim();
+  const folder = mkdtempSync(join(homedir(), "keiko-published-"));
+  await npm(["pack", name, "--pack-destination", folder, REGISTRY]);
+  const [file] = readdirSync(folder).filter((entry) => entry.endsWith(".tgz"));
+  const digest = createHash("sha512")
+    .update(readFileSync(join(folder, file)))
+    .digest("base64");
+  return { stated, downloaded: `sha512-${digest}` };
+}
+
+/** The command a person types, from the installer's own global folder on the path. */
+function keiko(args) {
+  const host = hostCommand("keiko", args);
+  // SECURITY-SHELL-OK: hostCommand quotes every argument and refuses what cmd.exe cannot carry.
+  const result = spawnSync(host.command, host.args, {
+    shell: host.shell,
+    encoding: "utf8",
+    timeout: 180_000,
+  });
+  const said = `${result.stdout}${result.stderr}`.trim().replaceAll(/\s*\r?\n\s*/gu, " | ");
+  return { code: result.status, said: said.slice(0, 400) };
+}
+
+/** Programs that are there now and were not before this measurement. */
+function newPrograms(before) {
+  const known = new Set(before.map(({ pid, created }) => `${pid}.${created}`));
+  return processTable()
+    .filter(({ pid, name, created }) => !known.has(`${pid}.${created}`) && OURS.test(name))
+    .filter(({ pid }) => pid !== process.pid)
+    .map(({ name }) => name.toLowerCase());
+}
+
+async function useInterface(server) {
+  const session = await server.pair();
+  const answers = await session.request("GET", "/api/config");
+  const preflight = await session.request("GET", "/api/update/preflight");
+  await activateCustomerModel(session);
+  await selectRepository(session, server.repository);
+  const run = await startSimpleRun(session, server.repository);
+  const finished = await watchRun(session, run.runId);
+  return {
+    interface: answers.status,
+    runningVersion: preflight.json?.currentVersion ?? null,
+    run: finished?.state ?? null,
+  };
+}
+
+async function measure(version, publish) {
+  const before = processTable();
+  const facts = { version, sha512: await integrity(version) };
+  const modules = (await npm(["root", "--global"])).stdout.trim();
+  facts.install = await installRelease(modules, version);
+  facts.versionSaid = keiko(["--version"]);
+  // A person's own first start and stop, with no setting of the lab.
+  facts.plainStart = keiko(["start", "--no-open"]);
+  facts.plainStop = keiko(["stop"]);
+  const twin = await startCustomerShapeLiteLlmTwin();
+  const server = await installedServer(modules, twin);
+  try {
+    server.start();
+    Object.assign(facts, await useInterface(server));
+    server.stop();
+    facts.stopped = true;
+  } catch (error) {
+    facts.broke = error.message.slice(0, 600);
+  } finally {
+    if (!facts.stopped) facts.finalStop = attempt(server.stop);
+    publish(facts);
+    reportTimeline(server.stateDir);
+    await twin.close();
+  }
+  await sleep(SETTLE_MS);
+  facts.left = newPrograms(before);
+  publish({ ...facts, verdict: verdictOf(version, facts) });
+}
+
+// What a person expects, in the order they meet it, with the word for the first thing that is not so.
+const EXPECTED = Object.freeze([
+  ["broke", ({ broke }) => broke === undefined],
+  ["other-file", ({ sha512 }) => sha512?.stated === sha512?.downloaded],
+  ["not-installed", ({ install }, v) => install?.installed === v && install.exit === 0],
+  [
+    "other-version",
+    ({ versionSaid }, v) => versionSaid?.code === 0 && versionSaid.said.includes(v),
+  ],
+  ["start-or-stop-failed", (f) => f.plainStart?.code === 0 && f.plainStop?.code === 0],
+  ["interface-silent", (f, v) => f.interface === 200 && f.runningVersion === v],
+  ["run-failed", ({ run }) => run === "succeeded"],
+  ["programs-left", ({ left = [] }) => left.length === 0],
+]);
+
+/** One closed word; the first thing that is not as a person expects it. */
+export function verdictOf(version, facts) {
+  return EXPECTED.find(([, holds]) => !holds(facts, version))?.[0] ?? "green";
+}
+
+const [version, again, way, output] = process.argv.slice(2);
+if (isMainModule(import.meta.url)) {
+  if (way !== "fresh") throw new Error("the only way is fresh");
+  if (version !== again)
+    throw new Error("usage: measure-published.mjs VERSION VERSION fresh RESULT");
+  await measure(version, (result) => {
+    const text = `${JSON.stringify(result, null, 2)}\n`;
+    writeFileSync(output, text);
+    process.stdout.write(text);
+  });
+}

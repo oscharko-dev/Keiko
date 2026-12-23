@@ -622,7 +622,7 @@ describe("customer environment release workflow", () => {
       default: false,
     });
     expect(calibration).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
+      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && inputs.customer_profile != 'published' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
     });
@@ -633,6 +633,7 @@ describe("customer environment release workflow", () => {
         ...Object.keys(PROFILES),
         "update",
         "update-window",
+        "published",
         "cleanup",
         "cleanup-busy",
         "cleanup-macos",
@@ -679,7 +680,7 @@ describe("customer environment release workflow", () => {
       "stage-customer-candidate":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'process-numbers' && inputs.customer_candidate != ''",
       "customer-candidate":
-        "${{ !startsWith(inputs.customer_profile, 'cleanup') && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' }}",
+        "${{ !startsWith(inputs.customer_profile, 'cleanup') && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && inputs.customer_profile != 'published' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' }}",
       "measure-cleanup":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && (inputs.customer_profile == 'cleanup' || inputs.customer_profile == 'cleanup-busy') && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-guard":
@@ -706,6 +707,8 @@ describe("customer environment release workflow", () => {
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup-macos' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-update":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'update'",
+      "measure-published":
+        "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'published'",
       "measure-update-window":
         "${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'update-window' && needs.stage-customer-candidate.result == 'success' }}",
     });

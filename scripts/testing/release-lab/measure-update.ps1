@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To, [Parameter(Mandatory)][string]$Way,
-    [ValidateSet('measure-update.mjs', 'measure-update-window.mjs')][string]$Script = 'measure-update.mjs')
+    [ValidateSet('measure-update.mjs', 'measure-update-window.mjs', 'measure-published.mjs')][string]$Script = 'measure-update.mjs')
 # Runs the measurement as a fresh standard account with the Node.js of the official installer.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"

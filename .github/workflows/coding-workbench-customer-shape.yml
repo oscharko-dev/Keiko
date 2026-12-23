@@ -43,6 +43,7 @@ on:
           - workbench-memory
           - update
           - update-window
+          - published
           - cleanup
           - cleanup-busy
           - cleanup-macos
@@ -409,7 +410,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && inputs.customer_profile != 'published' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
     permissions:
       actions: read
       contents: read
@@ -479,7 +480,7 @@ jobs:
   customer-candidate:
     name: Customer environment candidate
     needs: stage-customer-candidate
-    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' }}
+    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && inputs.customer_profile != 'published' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' }}
     permissions:
       actions: read
       contents: read
@@ -1170,6 +1171,57 @@ jobs:
         env:
           UPDATE_WAY: ${{ matrix.way }}
         run: ./scripts/testing/release-lab/measure-update.ps1 -From 1.7.1 -To 1.7.2 -Way $env:UPDATE_WAY
+
+  measure-published:
+    # A measurement, not a gate: the published release as a standard account gets it from the
+    # public registry, installed fresh and over the release before it.
+    name: Measure the published release on Windows (${{ matrix.way }})
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'published'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - way: fresh
+            from: 1.8.0
+            script: measure-published.mjs
+          - way: stopped
+            from: 1.7.2
+            script: measure-update.mjs
+    steps:
+      - name: Refuse a candidate this measurement would not install
+        env:
+          CANDIDATE: ${{ inputs.customer_candidate }}
+        shell: bash
+        run: test -z "$CANDIDATE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Node.js with its official installer
+        shell: pwsh
+        run: |
+          $node = & ./scripts/testing/release-lab/install-node-msi.ps1
+          $node | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Build the lab API client
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+      - name: Restore stock Windows sandbox prerequisites
+        shell: pwsh
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Prove the published release as a standard account
+        shell: powershell
+        env:
+          MEASURE_FROM: ${{ matrix.from }}
+          MEASURE_WAY: ${{ matrix.way }}
+          MEASURE_SCRIPT: ${{ matrix.script }}
+        run: ./scripts/testing/release-lab/measure-update.ps1 -From $env:MEASURE_FROM -To 1.8.0 -Way $env:MEASURE_WAY -Script $env:MEASURE_SCRIPT
 
   measure-update-window:
     # What becomes of a Workbench window that the published release saved, once the next version
