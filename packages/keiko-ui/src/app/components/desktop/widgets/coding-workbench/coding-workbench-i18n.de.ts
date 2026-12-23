@@ -1725,6 +1725,20 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.unavailable":
     "Die angeforderte Aktion ist nicht abrufbar. Ist dieser Browser nicht verbunden, wähle „Browser verbinden“, um sie vor der Entscheidung zu sehen.",
   "codingWorkbench.approval.native.retry": "Angeforderte Aktion erneut laden",
+  "codingWorkbench.approval.native.edit.titleOne": "Darf Keiko diese Datei ändern?",
+  "codingWorkbench.approval.native.edit.title": "Darf Keiko diese {count} Dateien ändern?",
+  "codingWorkbench.approval.native.edit.region": "Die Änderung, die Keiko schreiben würde",
+  "codingWorkbench.approval.native.edit.help":
+    "Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes eine der Dateien, schreibt Keiko nichts.",
+  "codingWorkbench.approval.native.edit.masked":
+    "Passwörter und Schlüssel in dieser Änderung sind hier verdeckt. Keiko schreibt sie trotzdem.",
+  "codingWorkbench.approval.native.edit.open": "Groß öffnen",
+  "codingWorkbench.approval.native.edit.close": "Änderung schließen",
+  "codingWorkbench.approval.native.edit.added": "neue Datei",
+  "codingWorkbench.approval.native.edit.deleted": "wird gelöscht",
+  "codingWorkbench.approval.native.edit.noLines": "Es ändert sich keine Zeile.",
+  "codingWorkbench.approval.native.edit.notShown":
+    "Diese Änderung lässt sich nicht anzeigen und deshalb nicht genehmigen. Ablehnen lässt den Agenten weiterarbeiten.",
   "codingWorkbench.approval.native.permission.shell": "Shell-Befehl",
   "codingWorkbench.approval.native.permission.edit": "Dateiänderung",
   "codingWorkbench.approval.native.permission.write": "Dateiänderung",

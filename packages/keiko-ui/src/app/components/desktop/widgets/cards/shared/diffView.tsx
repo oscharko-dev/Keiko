@@ -444,6 +444,7 @@ export function DiffFileSection({
   const cf = changedFiles.find((c) => c.path === file.path);
   const ext = file.path.includes(".") ? (file.path.split(".").pop() ?? "code") : "code";
   const lang = presentationLanguage(file.path, ext, presentation);
+  const fileState = labels?.fileState?.(file.status);
 
   return (
     <section
@@ -458,9 +459,13 @@ export function DiffFileSection({
             {labels?.previousPath(file.oldPath) ?? ` (was ${file.oldPath})`}
           </span>
         )}
-        <span className="rv-sr-only">
-          {file.status} {fileLabel}
-        </span>
+        {labels?.fileState === undefined ? (
+          <span className="rv-sr-only">
+            {file.status} {fileLabel}
+          </span>
+        ) : fileState === undefined ? null : (
+          <span className="rv-oldpath">{fileState}</span>
+        )}
         <span className="spacer" />
         <span className="rv-stat add">+{file.addedLines}</span>
         <span className="rv-stat del">−{file.removedLines}</span>
@@ -481,9 +486,11 @@ export function DiffFileSection({
         tabIndex={0}
         onFocusCapture={reportDirectDiffViewportFocus}
       >
-        {file.binary ? (
+        {file.binary || (file.hunks.length === 0 && labels?.noLines !== undefined) ? (
           <p className="rv-empty-p">
-            {labels?.binaryFile ?? "Binary file — no text diff to display."}
+            {file.binary
+              ? (labels?.binaryFile ?? "Binary file — no text diff to display.")
+              : labels?.noLines}
           </p>
         ) : (
           <DiffLineCommentContext.Provider value={lineComments}>

@@ -1424,6 +1424,14 @@ output.helpText {
   font-size: var(--text-caption);
 }
 
+/* A long change scrolls in its own block, so the answers never leave the card. */
+.cmp-approval-edit-diff {
+  max-block-size: 24rem;
+  overflow: auto;
+  border-radius: var(--radius-control);
+}
+
+.cmp-approval-edit-diff:focus-visible,
 .cmp-approval-commit-message:focus-visible,
 .cmp-approval-commit-summary:focus-visible {
   outline: 2px solid var(--focus-ring);

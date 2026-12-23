@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { CodingWorkbenchNativeActionChange } from "@oscharko-dev/keiko-contracts";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
@@ -73,10 +74,18 @@ async function offerLongEdit(page: Page): Promise<void> {
   );
 }
 
+// The same long change as the governed edit, asked by OpenCode's own edit tool: without file headers.
+const NATIVE_EDIT: readonly CodingWorkbenchNativeActionChange[] = [
+  { path: LONG_FILE, status: "modified", patch: LONG_PATCH.slice(LONG_PATCH.indexOf("@@")) },
+  { path: "src/settings/index.ts", previousPath: "src/settings.ts", status: "modified", patch: "" },
+  { path: "src/settings/legacy.ts", status: "deleted", patch: "@@ -1,1 +0,0 @@\n-export {};\n" },
+];
+
 interface Decision {
   readonly name: string;
   readonly state: "awaiting-approval" | "running";
   readonly offer?: (page: Page) => Promise<void>;
+  readonly nativeEdit?: readonly CodingWorkbenchNativeActionChange[];
   readonly title: string;
   readonly answers: readonly [string, string];
 }
@@ -89,6 +98,13 @@ const DECISIONS: readonly Decision[] = [
     offer: offerLongEdit,
     title: "Review the proposed file change",
     answers: ["Apply change", "Reject change"],
+  },
+  {
+    name: "native edit",
+    state: "awaiting-approval",
+    nativeEdit: NATIVE_EDIT,
+    title: "May Keiko change these 3 files?",
+    answers: ["Approve once", "Deny"],
   },
   {
     name: "question with many answers",
@@ -163,6 +179,7 @@ for (const decision of DECISIONS) {
       await page.setViewportSize({ width, height });
       const fixture = await installLiveCodingWorkbenchRuntime(page, {
         initialState: decision.state,
+        nativeEdit: decision.nativeEdit,
       });
       // A failed read above the conversation gives way to the decision (#4947).
       await page.route(`**/runs/${FIXTURE_RUN_ID}/skills`, (route) =>
@@ -217,6 +234,35 @@ for (const decision of DECISIONS) {
     });
   }
 }
+
+test("a native edit shows its whole change, also large, and is approved once @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const fixture = await installLiveCodingWorkbenchRuntime(page, {
+    initialState: "awaiting-approval",
+    nativeEdit: NATIVE_EDIT,
+  });
+  await fixture.open();
+  const dock = fixture.workbench.locator('[data-decision="true"]');
+  const change = dock.getByRole("region", { name: "The change Keiko would write" });
+  await expect(change).toContainText("export const DEFAULTS = {};");
+  await expect(change).toContainText("export const DEFAULT_79 = 79;");
+  await expect(change).toContainText("will be deleted");
+  await expect(change).toContainText("No line changes.");
+
+  await dock.getByRole("button", { name: "Open large" }).click();
+  const viewer = page.getByRole("dialog", { name: "The change Keiko would write" });
+  await expect(viewer).toContainText("export const DEFAULT_79 = 79;");
+  await page.keyboard.press("1");
+  await expect(viewer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  await expect(dock.getByRole("button", { name: "Open large" })).toBeFocused();
+  expect(fixture.approvalDecisionCount()).toBe(0);
+  await page.keyboard.press("1");
+  await expect.poll(() => fixture.approvalDecisionCount()).toBe(1);
+});
 
 // One question with one choice is answered by its options themselves: they are the list that scrolls,
 // and the row below them, which only rejects the question, is not pinned over them.

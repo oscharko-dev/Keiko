@@ -4136,7 +4136,8 @@ function unavailableRuntimeActionEvent(
  *
  * Deliberately NOT attached to the runtime event: the paths are model-selected content and ride
  * only the authenticated app-session channel, never a snapshot, the SSE projection, or evidence
- * (#2644). Only the path, the file count and the line counts travel — never a byte of the patch.
+ * (#2644). Only the path, the file count and the line counts of a governed edit travel; its patch is
+ * reviewed in the changeset card.
  */
 /** The most asks whose review facts a run keeps; the runtime's own pending-ask bound. */
 const MAX_PENDING_APPROVAL_REVIEWS = 64;

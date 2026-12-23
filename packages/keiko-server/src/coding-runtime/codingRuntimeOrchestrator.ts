@@ -3668,7 +3668,7 @@ export class CodingRuntimeOrchestrator {
    * AUTHENTICATED approval-review channel only (#2802). A human cannot exercise control over a
    * change they are not shown (ADR-0129 D1), so the path list and the change magnitude reach the
    * card — but never through the unauthenticated status or SSE projection, which stay content-free
-   * (#2644), and never a byte of the patch.
+   * (#2644). A native edit also carries its exact change here, because that change is the decision.
    *
    * Fails closed in every stale shape: a run that is not the current one, a run that is no longer
    * awaiting a decision, a challenge that was already consumed or has expired, and a review the

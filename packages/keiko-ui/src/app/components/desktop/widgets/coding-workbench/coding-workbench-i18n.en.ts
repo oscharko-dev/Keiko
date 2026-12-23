@@ -1653,6 +1653,20 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.unavailable":
     "The requested action is unavailable. If this browser is not connected, choose Connect browser to see it before deciding.",
   "codingWorkbench.approval.native.retry": "Retry loading the requested action",
+  "codingWorkbench.approval.native.edit.titleOne": "May Keiko change this file?",
+  "codingWorkbench.approval.native.edit.title": "May Keiko change these {count} files?",
+  "codingWorkbench.approval.native.edit.region": "The change Keiko would write",
+  "codingWorkbench.approval.native.edit.help":
+    "Keiko writes exactly this change, once. If somebody else saves one of the files first, Keiko writes nothing.",
+  "codingWorkbench.approval.native.edit.masked":
+    "Passwords and keys in this change are hidden here. Keiko still writes them.",
+  "codingWorkbench.approval.native.edit.open": "Open large",
+  "codingWorkbench.approval.native.edit.close": "Close the change",
+  "codingWorkbench.approval.native.edit.added": "new file",
+  "codingWorkbench.approval.native.edit.deleted": "will be deleted",
+  "codingWorkbench.approval.native.edit.noLines": "No line changes.",
+  "codingWorkbench.approval.native.edit.notShown":
+    "This change cannot be shown, so it cannot be approved. Deny it so the agent can continue.",
   "codingWorkbench.approval.native.permission.shell": "Shell command",
   "codingWorkbench.approval.native.permission.edit": "File change",
   "codingWorkbench.approval.native.permission.write": "File change",

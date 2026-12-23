@@ -1381,7 +1381,8 @@ export const handleCodingRuntimeMemories = runChannelProjection(
  * they are not shown (ADR-0129 D1) — and the paths are model-selected, so like the research ask
  * they may not ride the general runtime snapshot or the SSE projection (#2644). An unpaired caller
  * receives the one constant content-free payload BEFORE any run resolution, so this route is never
- * an existence oracle (ADR-0141 D6). Patch bytes, file bodies and model prose are not carried.
+ * an existence oracle (ADR-0141 D6). A native edit carries its exact change here, and only here; a
+ * governed one carries paths and counts. File bodies and model prose are not carried.
  */
 export const handleCodingRuntimeApprovalReview = runChannelProjection(
   unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,

@@ -7,7 +7,10 @@
 // constants this module defines.
 
 import type { ReactNode } from "react";
-import type { GitEditorDiffLine as DiffLine } from "@oscharko-dev/keiko-contracts";
+import type {
+  GitEditorDiffFileStatus,
+  GitEditorDiffLine as DiffLine,
+} from "@oscharko-dev/keiko-contracts";
 import { langOf, highlightLines } from "./syntaxHighlight";
 import type { Token } from "./syntaxHighlight";
 import type { ChangedSpan } from "./diffIntraline";
@@ -25,6 +28,10 @@ export interface DiffViewLabels {
   readonly binaryFile: string;
   readonly previousPath: (path: string) => string;
   readonly elevatedReview: string;
+  /** What happens to the file, for a surface that shows a change before it is written. */
+  readonly fileState?: (status: GitEditorDiffFileStatus) => string | undefined;
+  /** Said in place of the lines of a file whose content does not change. */
+  readonly noLines?: string;
 }
 
 // Issue #2710 — line-number gutters, the sign gutter, and screen-reader-only

@@ -4674,7 +4674,62 @@ describe("CodingWorkbenchWindow", () => {
     const review = screen.getByRole("group", { name: "What the agent wants to do" });
     expect(review).toHaveTextContent("src/app.ts");
     expect(review).toHaveTextContent("src/app.test.ts");
+    // File names alone are not the change: without it there is nothing to approve.
+    const approve = screen.getByRole("button", { name: "Approve once" });
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAccessibleDescription(/^This change cannot be shown/u);
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+  });
+
+  function nativeEditReview(): UseCodingWorkbenchApprovalReviewResult {
+    const patch = "@@ -1,1 +1,1 @@\n-const a = 1;\n+const a = 2;\n";
+    return {
+      status: "ready",
+      review: {
+        requestId: "permission-native-edit-1",
+        nativeAction: {
+          permission: "edit",
+          resources: ["src/app.ts"],
+          changes: [{ path: "src/app.ts", status: "modified", patch }],
+        },
+        paths: ["src/app.ts"],
+        pathsTruncated: false,
+        fileCount: 1,
+        addedLines: 1,
+        deletedLines: 1,
+      },
+      retry: vi.fn(),
+    };
+  }
+
+  it("offers a native edit for approval only together with its exact change", () => {
+    approvalReviewHookMock.mockReturnValue(nativeEditReview());
+    renderWorkbench(nativeEditApprovalState());
+    expect(
+      screen.getByRole("heading", { name: "May Keiko change this file?" }),
+    ).toBeInTheDocument();
+    const change = screen.getByRole("region", { name: "The change Keiko would write" });
+    expect(change).toHaveTextContent("const a = 1;");
+    expect(change).toHaveTextContent("const a = 2;");
     expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+  });
+
+  it("answers no approval with a number key pressed in the large view of its change", () => {
+    approvalReviewHookMock.mockReturnValue(nativeEditReview());
+    const runtimeActions = actions();
+    renderWorkbench(nativeEditApprovalState(), runtimeActions);
+    fireEvent.click(screen.getByRole("button", { name: "Open large" }));
+    const dialog = screen.getByRole("dialog", { name: "The change Keiko would write" });
+    fireEvent.keyDown(
+      within(dialog).getByRole("region", { name: "The change Keiko would write" }),
+      { key: "1" },
+    );
+    expect(runtimeActions.decideApproval).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close the change" }));
+    fireEvent.keyDown(screen.getByRole("heading", { name: "May Keiko change this file?" }), {
+      key: "1",
+    });
+    expect(runtimeActions.decideApproval).toHaveBeenCalledTimes(1);
   });
 
   function nativeAskState(
