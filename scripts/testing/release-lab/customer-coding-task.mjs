@@ -120,12 +120,14 @@ export function addNpmAnswerProject(root) {
 
 const NPM_ANSWER = String.raw`import { spawnSync } from "node:child_process";
 const kind = (line) =>
-  /keiko-step-npm-/iu.test(line) ? "copy of npm" : /Program Files/iu.test(line) ? "Program Files" : "elsewhere";
-const short = (text) => text.replace(/[A-Za-z]:\\\S.*\\/gu, "").replace(/\s+/gu, " ").trim().slice(0, 200);
-const ask = (command) => spawnSync(command, { shell: true, encoding: "utf8" });
+  /keiko-step-npm-/iu.test(line) ? "copy of npm" : /Program Files/iu.test(line) ? "Program Files" :
+  /^[A-Z]:\\[^\\]+$/iu.test(line) ? "the root of a drive" : "elsewhere";
+const short = (text) => text.replace(/[A-Za-z]:\\(?:\S.*\\)?/gu, "").replace(/\s+/gu, " ").trim().slice(0, 200);
+const ask = (command) => spawnSync(command, { shell: true, encoding: "utf8", timeout: 60_000 });
 const lines = ask("where npm.cmd").stdout.trim().split(/\r?\n/u).filter((line) => line !== "");
 console.log("npm.cmd found in: " + (lines.map(kind).join(", ") || "no folder"));
 for (const [name, command] of [
+  ["a launcher of Windows", "%SystemRoot%\\System32\\winrm.cmd"],
   ["a second npm", "npm --version"],
   ["a tool of the project", ".\\keiko-lab-tool.cmd"],
 ]) {
@@ -423,7 +425,7 @@ export function reportAnswer(result, label = "refused step") {
   // The path hides what follows it in the same sentence, so the closed words are named on their own.
   const codes = text.match(/\b(?:E[A-Z]{3,15}|[\w-]+\.(?:exe|cmd)|errno:? -?\d+)\b/gu) ?? [];
   process.stderr.write(`${label} names: ${[...new Set(codes)].slice(0, 12).join(" ")}\n`);
-  process.stderr.write(`${label}: ${withoutPaths(text).slice(0, 800)}\n`);
+  process.stderr.write(`${label}: ${withoutPaths(text).slice(0, 1200)}\n`);
 }
 
 function rightAnswer({ proves, refusal }, result, reason) {

@@ -338,7 +338,8 @@ async function judgeNestedNpm(context, session, guarded) {
   const own = activityLogLines(context.stateDir).slice(before);
   const defect = singleCheckDefect(planned?.answer) ?? guardDefect(own);
   process.stdout.write(`${way.name}: ${told}, ${defect ?? "as expected"}\n`);
-  // Only prints what Windows answers a second npm and a tool of the project; the verdict stands.
+  // Only prints what Windows answers a launcher of its own, a second npm and a tool of the project;
+  // the verdict stands.
   if (defect !== undefined || process.env.KEIKO_CUSTOMER_SCRIPT_RULES === "enforced")
     await sayNpmAnswer(context, session, { ...way, name: "npm-answer" });
   return defect === undefined ? [] : [`${way.name}-${defect}`];

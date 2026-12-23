@@ -1,8 +1,10 @@
 // What Windows answers a standard account when a rule refuses a script file: the launcher itself, a
-// copy of npm's launcher and a tool of the project. It runs outside Keiko and judges nothing; the
-// answers tell how a refusal can be recognised. Prints exit codes and output without any path.
+// copy of npm's launcher, a tool of the project and the installed npx.cmd named through a drive
+// letter, as Keiko's sandbox names folders (npx, so that the log tells it from npm.cmd). It runs
+// outside Keiko and judges nothing; the answers tell how a refusal can be recognised. Prints exit
+// codes and output without any path.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import process from "node:process";
@@ -60,8 +62,29 @@ function measure(home, temp) {
     "npm run test, its script finds the installed npm.cmd": () => npm("test", process.env),
     "npm run tool, a launcher in node_modules": () => npm("tool", process.env),
   };
-  for (const [name, start] of Object.entries(starts))
-    process.stdout.write(`script rules, ${name}: ${JSON.stringify(answerOf(start()))}\n`);
+  for (const [name, start] of Object.entries(starts)) say(name, start());
+  throughDriveLetter(installed, (drive) => {
+    say("the installed npx.cmd through a drive letter", commandLine(`${drive}\\npx.cmd --version`));
+  });
+}
+
+function say(name, result) {
+  process.stdout.write(`script rules, ${name}: ${JSON.stringify(answerOf(result))}\n`);
+}
+
+/** Names `folder` through a free drive letter for one measurement and gives the letter back. */
+function throughDriveLetter(folder, measureIt) {
+  const drive = ["R:", "S:", "T:", "V:"].find((letter) => !existsSync(`${letter}\\`));
+  const mapped = drive && spawnSync("subst", [drive, folder], { timeout: LIMIT_MS });
+  if (mapped?.status !== 0) {
+    process.stdout.write("script rules, no drive letter: not measured\n");
+    return;
+  }
+  try {
+    measureIt(drive);
+  } finally {
+    spawnSync("subst", [drive, "/D"], { timeout: LIMIT_MS });
+  }
 }
 
 function main() {

@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OPENCODE_MODEL_VISIBLE_TOOLS } from "../../packages/keiko-server/dist/coding-runtime/opencodeToolSchemas.js";
 import {
@@ -294,6 +295,13 @@ describe("customer coding task", () => {
       expect(stdout).toMatch(/^npm\.cmd found in: /u);
       expect(stdout).toMatch(/^a second npm ended with 0: \d+\.\d+\.\d+$/mu);
       expect(stdout).not.toContain(tmpdir());
+      expect(stdout).toMatch(/^a launcher of Windows ended with /mu);
+      const script = readFileSync(join(project, "npm-answer.mjs"), "utf8");
+      const [, body] = /const short = (.+);$/mu.exec(script);
+      const short = runInNewContext(`(${body})`);
+      // A file at the root of a drive letter keeps no path that would hide the answers after it.
+      expect(short("'R:\\node.exe' R:\\a folder\\npm.cmd refused")).toBe("'npm.cmd refused");
+      expect(short("'R:\\node.exe' refused")).toBe("'node.exe' refused");
     } finally {
       rmSync(project, { force: true, recursive: true });
     }
