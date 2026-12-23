@@ -1141,6 +1141,11 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   runtime's `PATH`. A managed task worktree gets read through the capability
   `keiko.workspace.<32 hex>`, derived from the worktree's canonical path. The mapped tool profile
   changes files through Keiko's facade, so the confined runtime never writes the worktree itself.
+  The native profile's tools write files themselves (2026-12-23, #3897): its tree gets modify on the
+  workspace in place of that capability, revoked with the tree's other grants, and a linked
+  worktree's common Git directory becomes readable through a capability of its own. The relay still
+  reaches the gateway only, so a native run is admitted there with loopback-only egress in every
+  mode. Windows keeps the mapped profile until the native one is proven there.
   No other path is granted. The state directory is owner-private with inheritable entries, and a
   resumed run's database copy is handed back to that inherited DACL (ADR-0182), so the tree's grant
   reaches every file there.

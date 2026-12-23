@@ -2300,7 +2300,12 @@ function composedSupervisor(
               workspaceRoot,
               input.processEnv ?? process.env,
             ),
-            windowsFilesystemGrants: windowsFilesystemGrants(input.portable, input, run),
+            windowsFilesystemGrants: windowsFilesystemGrants(
+              input.portable,
+              input,
+              run,
+              toolProfile,
+            ),
           }
         : {}),
       runtimeRoots: [join(input.portable.installRoot, input.portable.sidecar.payloadRootPath)],
@@ -2516,12 +2521,14 @@ function nativeFilesystemFields(
  * What a confined Windows tree may reach on disk (#4068, ADR-0043 D18). Its runtime and its private
  * state are granted to the tree alone. The workspace, a Keiko-managed worktree or the operator's own
  * admitted folder, is readable through that workspace's capability. The mapped profile's tools act
- * through Keiko's facade, so the private state is the only writable grant.
+ * through Keiko's facade, so the private state is the only writable grant. The native profile's
+ * tools write files themselves, so its tree also writes the workspace (#3897).
  */
 export function windowsFilesystemGrants(
   portable: ResolvedPortableOpenCodeRuntime,
   input: Pick<LaunchInput, "runtimeStateRoot" | "ripgrep" | "processEnv">,
   run: ProductionRuntimeBackendInput,
+  toolProfile: OpenCodeToolProfile,
 ): readonly WindowsFilesystemGrant[] {
   const runtimeRoot = join(portable.installRoot, portable.sidecar.payloadRootPath);
   const grants: WindowsFilesystemGrant[] = [
@@ -2541,15 +2548,34 @@ export function windowsFilesystemGrants(
   )
     grants.push({ path: input.ripgrep.directory, access: "read", principal: "tree" });
   // The native launch adds a read grant once it owns the relayed tree's exact supervisor copy.
-  if (grantableWindowsWorkspace(input, run)) {
-    grants.push({
-      path: run.context.workspaceRoot,
-      access: "read",
-      principal: "capability",
-      capability: windowsWorkspaceCapability(run.context.workspaceRoot),
-    });
-  }
+  if (grantableWindowsWorkspace(input, run))
+    grants.push(
+      ...(toolProfile === "native"
+        ? nativeWindowsWorkspaceGrants(run)
+        : [windowsCapabilityReadGrant(run.context.workspaceRoot)]),
+    );
   return grants;
+}
+
+/** The workspace a native tree writes, and a linked worktree's Git directory, which it only reads. */
+function nativeWindowsWorkspaceGrants(
+  run: ProductionRuntimeBackendInput,
+): readonly WindowsFilesystemGrant[] {
+  const { workspaceRoot } = run.context;
+  const git = resolveNativeGitMetadata(workspaceRoot, run.resolveWorkspaceRootAccess());
+  return [
+    { path: workspaceRoot, access: "modify", principal: "tree" },
+    ...git.readRoots.map(windowsCapabilityReadGrant),
+  ];
+}
+
+function windowsCapabilityReadGrant(path: string): WindowsFilesystemGrant {
+  return {
+    path,
+    access: "read",
+    principal: "capability",
+    capability: windowsWorkspaceCapability(path),
+  };
 }
 
 /** A managed worktree, or the operator's own folder outside the protected locations (ADR-0043 D21). */
@@ -2564,7 +2590,7 @@ function grantableWindowsWorkspace(
   );
 }
 
-/** One capability per managed worktree, so only that worktree's runs can read it. */
+/** One capability per folder, so only the runs of that folder can read it. */
 export function windowsWorkspaceCapability(workspaceRoot: string): string {
   const identity = createHash("sha256").update(workspaceRoot.toLowerCase()).digest("hex");
   return `keiko.workspace.${identity.slice(0, 32)}`;
@@ -2616,7 +2642,10 @@ function runtimeGatewayConfinement(
     runtimeArtifactDigest: portable.sidecar.shippedExecutableSha256,
     modelProfileDigest: codingRuntimeFactDigest(run.context.modelProfile),
     profile: native ? "keiko-native" : "keiko-gateway",
-    ...(native ? { egress: nativeEgress(run.minted.effectiveMode) } : {}),
+    // The Windows confinement reaches the gateway only, in every mode.
+    ...(native && portable.target !== "windows-x64"
+      ? { egress: nativeEgress(run.minted.effectiveMode) }
+      : {}),
     ...gatewayFilesystem(portable, input, run, native),
   });
 }

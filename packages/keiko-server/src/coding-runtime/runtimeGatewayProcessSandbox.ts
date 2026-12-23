@@ -75,16 +75,35 @@ function childExecutablePolicy(
   return git === undefined ? "namespace-inherited" : "runtime-and-attested-git-only";
 }
 
+interface WindowsConfinementGrants {
+  readonly grants: readonly {
+    readonly path: string;
+    readonly principal: "tree" | "capability";
+  }[];
+  /** The run's workspace as the grants name it. */
+  readonly workspaceRoot: string;
+}
+
+function windowsWorktreeAccess(
+  grants: WindowsConfinementGrants["grants"],
+  workspaceRoot: string,
+): "tree-modify" | "capability-read" | "none" {
+  const principal = grants.find((grant) => grant.path === workspaceRoot)?.principal;
+  if (principal === undefined) return "none";
+  return principal === "tree" ? "tree-modify" : "capability-read";
+}
+
 /**
  * A confined Windows tree handed to the broker (ADR-0043 D18, #4068). Every descendant inherits the
  * per-tree AppContainer token. The grants are counted, never named: the tree's own SID receives its
- * runtime and private state, and a managed worktree is readable only through its capability.
+ * runtime and private state, and the workspace of a native run. Any other workspace is readable only
+ * through its capability.
  */
 export function recordWindowsGatewayConfinementSpawned(
   sink: ServerLogSink,
   runId: string,
   policy: RuntimeGatewayConfinement,
-  grants: readonly { readonly principal: "tree" | "capability" }[],
+  { grants, workspaceRoot }: WindowsConfinementGrants,
 ): void {
   sink.write(
     activityLogEvent(
@@ -100,9 +119,7 @@ export function recordWindowsGatewayConfinementSpawned(
         profile: policy.profile,
         childExecutablePolicy: "appcontainer-inherited",
         windowsTreeGrantCount: grants.filter((grant) => grant.principal === "tree").length,
-        windowsWorktreeAccess: grants.some((grant) => grant.principal === "capability")
-          ? "capability-read"
-          : "none",
+        windowsWorktreeAccess: windowsWorktreeAccess(grants, workspaceRoot),
       },
     ),
   );

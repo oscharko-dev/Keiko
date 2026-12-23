@@ -594,7 +594,7 @@ function spawnWindowsGateway(
     launched: (): void => {
       observation.launched();
       if (options.spawnHelper === spawnNativeHelper)
-        recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, grants);
+        recordWindowsTree(options, runId, policy, grants);
     },
     observeJob: (deadlineAtMs): Promise<NativeJobObservation> =>
       checkObservedJob(options, runId, observation, deadlineAtMs),
@@ -610,8 +610,21 @@ function spawnWindowsGateway(
   });
   child.controlInput.write(packet);
   if (options.spawnHelper !== spawnNativeHelper)
-    recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
+    recordWindowsTree(options, request.runId, policy, grants);
   return tree;
+}
+
+function recordWindowsTree(
+  options: ValidatedBackendOptions,
+  runId: string,
+  policy: RuntimeGatewayConfinement,
+  grants: readonly WindowsFilesystemGrant[],
+): void {
+  const workspaceRoot = safeRealDirectory(options.workspaceRoot);
+  recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, {
+    grants,
+    workspaceRoot,
+  });
 }
 
 function recordWindowsStartupRefusal(
@@ -1162,12 +1175,17 @@ function assertNativeGatewaySupported(
   if (options.identity.platform === "darwin") return;
   if (
     !supportsWindowsRelayConfinement(options) ||
-    policy.profile !== "keiko-gateway" ||
-    policy.filesystem ||
+    !windowsRelayEnforces(policy) ||
     request.egressPolicy.kind !== "loopback-only" ||
     policy.envelopeDigest !== request.authorityEnvelopeDigest
   )
     throw new Error(GATEWAY_UNSUPPORTED_ON_HOST_REASON);
+}
+
+/** The relay reaches the gateway only, and the grants, not the policy, name what a tree may touch. */
+function windowsRelayEnforces(policy: RuntimeGatewayConfinement): boolean {
+  if (policy.filesystem !== undefined) return false;
+  return policy.profile === "keiko-gateway" || policy.egress === "loopback-only";
 }
 
 function supportsWindowsRelayConfinement(options: ValidatedBackendOptions): boolean {

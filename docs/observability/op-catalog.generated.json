@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5a00bd429fa835fbc3a0ae9ea9291124da1e9f88ff877b8809024a9cb8414b57",
+    "catalogDigest": "12d4406f84f49022a1381c9d79bb22d909aa78920735142213469a9d47064570",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -54478,8 +54478,8 @@
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:391",
           "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:472",
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:624",
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1075",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:637",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1088",
           "packages/keiko-server/src/coding-runtime/darwinRuntimeResourceMonitor.ts:136",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:600",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:672"
@@ -54530,7 +54530,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:662",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:782"
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:795"
         ]
       },
       {
@@ -54655,7 +54655,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": false,
-            "values": ["capability-read", "none"]
+            "values": ["tree-modify", "capability-read", "none"]
           }
         },
         "causal": "correlation",
@@ -54666,8 +54666,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:273",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/runtimeGatewayProcessSandbox.ts:90",
-          "packages/keiko-server/src/coding-runtime/runtimeGatewayProcessSandbox.ts:162"
+          "packages/keiko-server/src/coding-runtime/runtimeGatewayProcessSandbox.ts:109",
+          "packages/keiko-server/src/coding-runtime/runtimeGatewayProcessSandbox.ts:179"
         ]
       },
       {
@@ -54733,7 +54733,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:378",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/runtimeGatewayProcessSandbox.ts:124"
+          "packages/keiko-server/src/coding-runtime/runtimeGatewayProcessSandbox.ts:141"
         ]
       },
       {
@@ -54774,7 +54774,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:411",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/runtimeGatewayProcessSandbox.ts:145"
+          "packages/keiko-server/src/coding-runtime/runtimeGatewayProcessSandbox.ts:162"
         ]
       },
       {
@@ -54827,7 +54827,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:210",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1130",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1143",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:648"
         ]
       },
@@ -147020,39 +147020,39 @@
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1099",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1112",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1314",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1332",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1553",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:1571",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:632",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:645",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:654",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:667",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:794",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:807",
       "package": "keiko-server"
     },
     {
