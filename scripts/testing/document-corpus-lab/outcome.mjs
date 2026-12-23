@@ -138,7 +138,7 @@ export function eventFlaw(event) {
   return EVENT_SHAPES[event.kind](event) ? null : `malformed-event:${event.kind}`;
 }
 
-function trackerHandlers({ pathById, stateOf, settled }) {
+function trackerHandlers({ pathById, stateOf, settle }) {
   return {
     "document-extracted": (event, name) => {
       pathById.set(String(event.documentId), name);
@@ -149,7 +149,7 @@ function trackerHandlers({ pathById, stateOf, settled }) {
     },
     "document-embedded": (event, name) => {
       stateOf(name).vectors += event.vectorCount;
-      settled.add(name);
+      settle(name);
     },
     "document-failed": (event, name) => {
       stateOf(name).terminal = {
@@ -157,13 +157,13 @@ function trackerHandlers({ pathById, stateOf, settled }) {
         cause: safeCause(event.error.code),
         messageSha256: messageDigest(event.error.message),
       };
-      settled.add(name);
+      settle(name);
     },
     "document-skipped": (event, name) => {
       const state = stateOf(name);
       if (event.reason === "unsupported") state.terminal = { outcome: "skipped-unsupported" };
       else state.terminal ??= { outcome: "unchanged" };
-      settled.add(name);
+      settle(name);
     },
   };
 }
@@ -173,8 +173,9 @@ export const UNATTRIBUTED = "(unattributed)";
 
 /**
  * Collects one job's events per document file. Only counts, closed codes and digests are kept.
- * `settled` counts documents that reached a final event, which the cancel step waits for. `names`
- * seeds document id to file name pairs an earlier run on the same store learned (see `names()`).
+ * `settled` counts documents that reached a final event, which the cancel step waits for, each
+ * unattributed one on its own. `names` seeds document id to file name pairs an earlier run on the
+ * same store learned (see `names()`).
  * `placed` holds the file names the lab put into the job's folder: an event naming any other file
  * is kept under `(unattributed)`, a finding, so a name the product made up never enters the result.
  */
@@ -194,7 +195,14 @@ export function createDocumentTracker({ names = [], placed } = {}) {
     event.relativePath === undefined
       ? pathById.get(String(event.documentId))
       : knownName(event.relativePath);
-  const handlers = trackerHandlers({ pathById, stateOf, settled });
+  // Unattributed events share one key, so each one that settles a document is counted on its own:
+  // the product counts every such document, and the counter check must not blame it for that.
+  let unattributedSettled = 0;
+  const settle = (name) => {
+    if (name === UNATTRIBUTED) unattributedSettled += 1;
+    else settled.add(name);
+  };
+  const handlers = trackerHandlers({ pathById, stateOf, settle });
   return {
     observe(event) {
       const handler = handlers[event.kind];
@@ -202,7 +210,7 @@ export function createDocumentTracker({ names = [], placed } = {}) {
       const name = nameFor(event) ?? UNATTRIBUTED;
       handler(event, name);
     },
-    settledCount: () => settled.size,
+    settledCount: () => settled.size + unattributedSettled,
     // Documents with any event so far; one first seen after the cancel is work the job started late.
     seenCount: () => states.size,
     names: () => [...pathById],

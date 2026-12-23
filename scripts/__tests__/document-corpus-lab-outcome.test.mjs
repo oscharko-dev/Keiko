@@ -58,6 +58,17 @@ describe("document corpus lab: event tracking", () => {
     expect(safeErrorName(42)).toMatch(/^unnamed-error:/u);
   });
 
+  it("counts every unattributed settle event, as the product counts every such document", () => {
+    const tracker = createDocumentTracker({ placed: new Set(["a.pdf"]) });
+    const failure = { code: "DISCOVERY_FAILED:READ_FAILED", message: "m" };
+    tracker.observe({ kind: "document-failed", error: failure });
+    tracker.observe({ kind: "document-failed", error: failure });
+    tracker.observe({ kind: "document-failed", relativePath: "a.pdf", error: failure });
+    tracker.observe({ kind: "document-failed", relativePath: "a.pdf", error: failure });
+    expect(tracker.settledCount()).toBe(3);
+    expect(Object.keys(tracker.snapshot())).toEqual(["(unattributed)", "a.pdf"]);
+  });
+
   it("keeps per document only outcomes, closed codes, digests and counts", () => {
     const tracker = createDocumentTracker();
     for (const event of [
