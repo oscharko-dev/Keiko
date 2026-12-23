@@ -1171,7 +1171,7 @@ could no longer be read: found before the question (then nobody was asked, and n
 `coding-runtime.approval.decided` line follows for its `requestId`) or after the approval. The edit
 was refused and nothing was written. `nothing-to-review` also covers an edit that was never asked
 because its change could not be shown whole and true. `editRefusal` names the reason of both:
-`changed`; `no-change` (the edit does not apply), `no-file` (no file and no folder at the path),
+`changed`; `no-change` (the edit does not apply), `no-file` (no file and no folder at the path, or a link to a folder),
 `not-showable` (too large, too many files or no readable diff), `occupied` (a new or moved file would replace one that
 exists), `unfaithful` (the shown lines are not the file's), `unreadable` (no UTF-8 text, or larger than
 64 MiB), `reindented` (any change of the `patch` tool, whose diff leaves out the indentation) or

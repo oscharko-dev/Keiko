@@ -697,6 +697,7 @@ function unavailableManager(): CodingRuntimeManager {
     health: () => ({ status: "stopped" }),
     // No qualified runtime host means no run and therefore nothing to review; fail closed.
     pendingApprovalReview: () => undefined,
+    releaseApprovalReview: () => undefined,
     result: () => undefined,
   };
 }

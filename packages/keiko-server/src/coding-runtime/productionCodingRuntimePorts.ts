@@ -447,7 +447,7 @@ function buildProductionRuntimeManager(
     declineApproval: (request) =>
       context.lifetimes.manager(request.runId)?.declineApproval?.(request) ?? false,
     releaseApprovalReview: (runId, requestId) =>
-      context.lifetimes.manager(runId)?.releaseApprovalReview?.(runId, requestId),
+      context.lifetimes.manager(runId)?.releaseApprovalReview(runId, requestId),
     pause: (runId) => pauseProductionRuntime(context, runId),
     resume: (runId, requestedMode) => resumeProductionRuntime(context, runId, requestedMode),
     keepPauseHold: (runId) => context.lifetimes.authority(runId)?.keepPauseHold(runId),

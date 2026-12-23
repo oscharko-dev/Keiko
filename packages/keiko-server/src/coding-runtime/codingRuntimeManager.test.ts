@@ -50,6 +50,7 @@ import {
 
 import {
   createCodingRuntimeManager as createProductionCodingRuntimeManager,
+  MAX_QUEUED_APPROVALS_PER_RUN,
   resolveCodingRuntimeSidecarLaunchTarget,
   type CodingRuntimeManager,
   type CodingRuntimeManagerDeps,
@@ -7962,6 +7963,12 @@ it("shows a native edit with the change it would write and keeps the change off 
   expect(manager.pendingApprovalReview("run-1991", "permission-7")).toMatchObject({
     paths: [],
     fileCount: 0,
+  });
+  // The shown ask keeps its facts while the queue behind it fills up and one more arrives.
+  for (let index = 0; index <= MAX_QUEUED_APPROVALS_PER_RUN + 1; index += 1)
+    askFiles(`permission-${String(100 + index)}`, ["src/f0.ts"], edit.changes.slice(0, 1));
+  expect(manager.pendingApprovalReview("run-1991", "permission-100")).toMatchObject({
+    fileCount: 1,
   });
   const stopping = manager.stop("run-1991");
   harness.children[0]?.exit(0);

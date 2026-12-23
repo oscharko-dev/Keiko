@@ -764,7 +764,7 @@ function fixtureFrom({
       expiresAtMs: 1,
     })),
     declineApproval: vi.fn<NonNullable<CodingRuntimeManager["declineApproval"]>>(() => true),
-    releaseApprovalReview: vi.fn<NonNullable<CodingRuntimeManager["releaseApprovalReview"]>>(),
+    releaseApprovalReview: vi.fn<CodingRuntimeManager["releaseApprovalReview"]>(),
     pause: vi.fn<CodingRuntimeManager["pause"]>(() => ({ ok: true, paused: true })),
     resume: vi.fn<CodingRuntimeManager["resume"]>(() => ({ ok: true, paused: false })),
     reconcile: vi.fn<CodingRuntimeManager["reconcile"]>(() =>

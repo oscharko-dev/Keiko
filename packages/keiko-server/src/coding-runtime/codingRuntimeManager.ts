@@ -688,7 +688,7 @@ export interface CodingRuntimeManager {
    * Drops the review kept for an ask that was answered, whichever way and by whom: the change it
    * shows takes the room of the next one. An ask nobody answers drops with its expiry.
    */
-  releaseApprovalReview?(runId: string, requestId: string): void;
+  releaseApprovalReview(runId: string, requestId: string): void;
   pause(runId: string): CodingRuntimePauseResult;
   resume(runId: string, requestedMode?: CodingWorkbenchMode): CodingRuntimePauseResult;
   /**

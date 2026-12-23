@@ -436,6 +436,7 @@ function fixtureRepositoryManager(): CodingRuntimeManager {
     stop: () => Promise.resolve({ ok: true, status: "stopped" }),
     health: () => ({ status: "stopped" }),
     result: () => undefined,
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: () => undefined,
     issueApproval: unused,
     pause: unused,

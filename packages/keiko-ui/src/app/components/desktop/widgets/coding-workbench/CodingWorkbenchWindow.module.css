@@ -1440,6 +1440,7 @@ output.helpText {
 .cmp-approval-edit-files :global(.rv-path) {
   min-inline-size: 0;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* The words line up with the file names and code of the shared diff rows (12px). */

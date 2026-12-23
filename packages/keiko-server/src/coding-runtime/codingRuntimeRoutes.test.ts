@@ -308,6 +308,7 @@ function runtime(
     researchGrant: (runId: string) => (runId === "run-1" ? researchGrant : undefined),
     approvedSkills: (runId: string) => (runId === "run-1" ? approvedSkills : undefined),
     memoriesUsed: () => ({ memories: [], partial: false, unavailable: false }),
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: (runId: string) =>
       runId === "run-1"
         ? {

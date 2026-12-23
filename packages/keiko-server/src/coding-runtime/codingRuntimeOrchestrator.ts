@@ -3869,7 +3869,7 @@ export class CodingRuntimeOrchestrator {
       );
       return false;
     } finally {
-      this.deps.manager.releaseApprovalReview?.(runId, requestId);
+      this.deps.manager.releaseApprovalReview(runId, requestId);
     }
   }
 
