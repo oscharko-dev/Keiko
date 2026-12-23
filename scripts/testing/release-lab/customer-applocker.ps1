@@ -190,6 +190,17 @@ function Enable-FileScanner {
     if (!$scans -or $excluded) { throw 'not measured: Microsoft Defender does not scan every file' }
 }
 
+function Get-InstalledNodeState {
+    # Every file with its content and its rights, because Keiko may only read an installed program.
+    $folder = Join-Path $env:ProgramFiles 'nodejs'
+    $entries = @(Get-Item -LiteralPath $folder) + @(Get-ChildItem -LiteralPath $folder -Recurse -Force)
+    if ($entries.Count -lt 1000) { throw 'not measured: the installed Node.js is not complete' }
+    foreach ($entry in $entries) {
+        $digest = if ($entry.PSIsContainer) { 'folder' } else { (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash }
+        '{0} {1} {2}' -f $entry.FullName, $digest, (Get-Acl -LiteralPath $entry.FullName).Sddl
+    }
+}
+
 function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password) {
     $latest = Get-WinEvent -LogName $eventLog -MaxEvents 1 -ErrorAction SilentlyContinue
     $after = if ($latest) { $latest.RecordId } else { 0 }
@@ -522,11 +533,15 @@ try {
                 & icacls.exe (Join-Path $env:ProgramFiles 'nodejs') /grant '*S-1-15-2-1:(OI)(CI)(RX)'
                 if ($LASTEXITCODE -ne 0) { throw 'Could not let the sandbox read Node.js' }
             }
+            $before = Get-InstalledNodeState
             # Each state gets its own answer, so one failure does not hide the other.
             try { Invoke-CustomerCase $case $sid '' $password } catch {
                 Write-Host $_.Exception.Message
                 $failed += $case
             }
+            $changed = @(Compare-Object $before (Get-InstalledNodeState))
+            Write-Host "installed Node.js after ${case}: $($before.Count) entries, $($changed.Count) differences"
+            if ($changed) { $failed += "$case changed the installed Node.js" }
         }
         if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
         return

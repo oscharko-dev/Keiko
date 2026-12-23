@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   countOutcomes,
   guardDefect,
+  npmCopiesIn,
   holdsLogin,
   publishDefect,
   publishPlan,
@@ -248,6 +249,17 @@ describe("the end of a coding task", () => {
     expect(guardDefect([run, { op: "runtime.process-guard.unavailable" }, inside])).toBe(
       "without-the-process-guard",
     );
+  });
+
+  it("finds only Keiko's own copies of npm in the temporary folder", () => {
+    for (const name of [
+      "keiko-step-npm-12-AbCdEf",
+      "keiko-step-node-1",
+      "npm-12",
+      "a-keiko-step-npm-1",
+    ])
+      mkdirSync(join(folder, name));
+    expect(npmCopiesIn(folder)).toEqual(["keiko-step-npm-12-AbCdEf"]);
   });
 
   it("finds a login wherever Keiko wrote it", () => {

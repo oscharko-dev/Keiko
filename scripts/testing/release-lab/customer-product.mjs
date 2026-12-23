@@ -112,7 +112,7 @@ const STEP_REASON = /^[a-z-]{1,32}:[a-z-]{1,64}$/u;
 export function protectionRecords(lines) {
   return lines
     .filter(({ op }) => PROTECTED_STEP.test(op ?? ""))
-    .slice(-60)
+    .slice(-120)
     .map((line) => {
       const fields = Object.entries({ ...line, ...line.extra }).filter(
         ([name, value]) =>

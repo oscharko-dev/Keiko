@@ -1,7 +1,8 @@
 // The end of a coding task: the person's change is committed and pushed from the Workbench, in its
 // window, to a Git server that asks for a login. The server decides whether the commit arrived.
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -23,7 +24,12 @@ import {
 } from "./customer-coding-task.mjs";
 import { failureTimeline } from "./customer-product.mjs";
 import { buttonsDefect, createProject, runWay } from "./customer-replaced-programs.mjs";
-import { ASK_FIRST, FULL_ACCESS, prepareWorkbench } from "./customer-workbench.mjs";
+import {
+  ASK_FIRST,
+  FULL_ACCESS,
+  pairCustomerProduct,
+  prepareWorkbench,
+} from "./customer-workbench.mjs";
 import { PlaceQuestion, undoLastTurn } from "./customer-window.mjs";
 import { signInToGit, startGitServer } from "./git-server.mjs";
 import { ownWork } from "./own-folder.mjs";
@@ -39,6 +45,9 @@ const WAYS = [
   { name: "publish-full-access", worktree: true, mode: FULL_ACCESS, inWindow: true },
   { name: "publish-ask-first", worktree: true, mode: ASK_FIRST, inWindow: true },
 ];
+const AFTER_RESTART = { ...WAYS[0], name: "publish-after-restart" };
+/** Keiko's own copies of npm in the person's temporary folder, for a machine that needs one. */
+const NPM_COPY = /^keiko-step-npm-/u;
 
 /**
  * A measurement repeats the first way, because a failure in one of many tasks is still a failure.
@@ -298,6 +307,34 @@ async function judgeWay(context, session, way, { server, guarded }) {
   return defect;
 }
 
+/** The copies of npm in a folder; the process that made one removes no copy when it ends. */
+export function npmCopiesIn(folder) {
+  return readdirSync(folder).filter((name) => NPM_COPY.test(name));
+}
+
+/**
+ * Where Keiko had to copy npm, the task once more after a restart: it needs a copy of its own, and
+ * nothing of the ended Keiko may stay in the person's temporary folder.
+ */
+async function judgeAfterRestart(context, { server, guarded }) {
+  if (!guarded) return [];
+  const ended = npmCopiesIn(tmpdir());
+  process.stdout.write(`copies of npm: ${String(ended.length)}\n`);
+  if (ended.length === 0) return [];
+  context.stop();
+  context.start();
+  const session = await pairCustomerProduct(context);
+  const defect = await judgeWay(context, session, AFTER_RESTART, { server, guarded: true });
+  const now = npmCopiesIn(tmpdir());
+  const left = now.filter((name) => ended.includes(name));
+  process.stdout.write(
+    `copies of npm after a restart: ${String(now.length)}, left over: ${String(left.length)}\n`,
+  );
+  return [defect, left.length > 0 ? "npm-copy-left-over" : undefined]
+    .filter((found) => found !== undefined)
+    .map((found) => `${AFTER_RESTART.name}-${found}`);
+}
+
 /** The first way that did not end with the commit on the server. */
 export async function qualifyPublish(context, { guarded = false } = {}) {
   const folder = join(context.stateDir, "..", "git-server");
@@ -320,6 +357,7 @@ export async function qualifyPublish(context, { guarded = false } = {}) {
     }
     process.stdout.write(`failed ${String(defects.length)} of ${String(ways.length)}\n`);
     process.stdout.write(`${JSON.stringify({ outcomes: countOutcomes(outcomes) })}\n`);
+    defects.push(...(await judgeAfterRestart(context, { server, guarded })));
     process.stdout.write(`${JSON.stringify({ gitServer: server.facts })}\n`);
     if (holdsLogin(activityLogLines(context.stateDir), server.login)) return "login-in-log";
     return defects[0] ?? PASSED;
