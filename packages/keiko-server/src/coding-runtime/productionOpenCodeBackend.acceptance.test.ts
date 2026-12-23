@@ -694,6 +694,33 @@ describe("the acceptance case set (#4492)", () => {
   });
 });
 
+// Every platform runs this: the cases below expect an exact list, so no governed line may go missing.
+describe("the governed checks an acceptance case counts", () => {
+  const line = (
+    state: string,
+    steps?: readonly string[],
+  ): Parameters<typeof governedVerificationLines>[0][number] => ({
+    op: "coding-runtime.verification",
+    extra: { state, ...(steps === undefined ? {} : { steps }) },
+  });
+
+  it("leaves out the two lines of a shell check only", () => {
+    expect(governedVerificationLines([line("native-proof"), line("shared-target")])).toEqual([]);
+  });
+
+  it("keeps a governed check between them, whatever its state", () => {
+    const states = ["not-run", "target-bound", "proof-unavailable", "credited"];
+    expect(
+      governedVerificationLines([
+        line("shared-target"),
+        line("passed", ["test:passed"]),
+        ...states.map((state) => line(state)),
+        line("shared-target"),
+      ]),
+    ).toEqual([GOVERNED_PASSED, ...states]);
+  });
+});
+
 describe.skipIf(!acceptanceEnabled())(
   "Coding acceptance task on macOS without a container runtime (#4492)",
   () => {
@@ -1616,11 +1643,7 @@ function settledFacts(
           ]
         : [],
     ),
-    governedVerifications: log.events.flatMap((event) =>
-      event.op === "coding-runtime.verification" && !SHELL_CHECK_STATES.has(event.extra?.state)
-        ? [[event.extra?.state, ...stepList(event.extra?.steps)].map(String).join(" ")]
-        : [],
-    ),
+    governedVerifications: governedVerificationLines(log.events),
     // The governed installation's own line, under the run's correlation: it is in the run's
     // timeline, whatever the verifier's steps then did.
     dependencyBootstraps: log.events.flatMap((event) =>
@@ -1658,6 +1681,16 @@ function recordActivityLog(): BufferedServerLogSink {
     resetServerLogger();
   });
   return sink;
+}
+
+function governedVerificationLines(
+  events: readonly Pick<BufferedServerLogSink["events"][number], "op" | "extra">[],
+): readonly string[] {
+  return events.flatMap(({ op, extra }) =>
+    op === "coding-runtime.verification" && !SHELL_CHECK_STATES.has(extra?.state)
+      ? [[extra?.state, ...stepList(extra?.steps)].map(String).join(" ")]
+      : [],
+  );
 }
 
 function stepList(steps: unknown): readonly unknown[] {
