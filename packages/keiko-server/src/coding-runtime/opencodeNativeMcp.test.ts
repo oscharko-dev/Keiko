@@ -99,6 +99,24 @@ describe("the MCP servers a native run admits (#3903)", () => {
     },
   );
 
+  // A local server is a process of its own with the person's rights; no run sandbox holds it.
+  it("leaves every local server out of a sandboxed run, also one behind Keiko's relay", () => {
+    const relays = new Map([[LOCAL.name, { url: "http://127.0.0.1:9/relay", capability: "c" }]]);
+    for (const managed of [true, false]) {
+      const admission = openCodeNativeMcpAdmission({
+        servers: [LOCAL, REMOTE],
+        mode: "autonomous-delivery",
+        home: HOME,
+        platform: "win32",
+        managed,
+        ...(managed ? { relays } : {}),
+        sandboxed: true,
+      });
+      expect([...admission.grants.servers.keys()]).not.toContain(LOCAL.name);
+      expect(admission.refusedLocalServerCount).toBe(1);
+    }
+  });
+
   it("refuses nothing when no local server is registered on a platform without a launcher", () => {
     const admission = openCodeNativeMcpAdmission({
       servers: [REMOTE],

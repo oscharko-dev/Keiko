@@ -14704,7 +14704,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["no-env-scrubbing-launcher"],
+        values: ["no-env-scrubbing-launcher", "sandboxed-run"],
       },
       refusedServerCount: {
         type: "integer",

@@ -531,7 +531,7 @@ const NATIVE_MCP_LOCAL_REFUSED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["no-env-scrubbing-launcher"],
+      values: ["no-env-scrubbing-launcher", "sandboxed-run"],
     },
     refusedServerCount: { type: "integer", dataClass: "count", required: true },
   },
@@ -2892,7 +2892,7 @@ function runLaunchProfile(
   readonly mcp: OpenCodeNativeMcpAdmission | undefined;
 } {
   const mcp = nativeMcpAdmission(input, request, runRoot, mcpChecks);
-  recordNativeMcpLocalRefused(input.activityLog, request, mcp);
+  recordNativeMcpLocalRefused(input.activityLog, request, mcp, input.toolIsolation);
   const profile = buildOpenCodeLaunchProfile({
     executable: request.executablePath,
     stateRoot: runRoot,
@@ -2998,6 +2998,7 @@ function nativeMcpAdmission(
     managed: hostManagesMcp(input),
     grantedServers: input.mcpGrantedServers,
     platform: input.mcpPlatform,
+    sandboxed: isolationWithholdsShell(input.toolIsolation),
   });
   if (input.mappedMcp === true && servers.some(({ name }) => !admitted.grants.servers.has(name))) {
     throw new CodingRuntimeLaunchRejectedError("mcp-server-unavailable");
@@ -3333,11 +3334,12 @@ function recordNativeFormatterBound(
   );
 }
 
-/** A native run left local MCP servers out for want of an env-scrubbing launcher: a count only. */
+/** A native run left local MCP servers out, sandboxed or without a launcher: a count only. */
 function recordNativeMcpLocalRefused(
   activityLog: ServerLogSink | undefined,
   request: OpenCodeLifecyclePrepareRequest,
   mcp: OpenCodeNativeMcpAdmission | undefined,
+  isolation: OpenCodeToolIsolation | undefined,
 ): void {
   if (mcp === undefined || mcp.refusedLocalServerCount === 0) return;
   (activityLog ?? processServerLogSink()).write(
@@ -3346,7 +3348,7 @@ function recordNativeMcpLocalRefused(
       { correlationId: request.runId },
       {
         runId: request.runId,
-        reason: "no-env-scrubbing-launcher",
+        reason: isolationWithholdsShell(isolation) ? "sandboxed-run" : "no-env-scrubbing-launcher",
         refusedServerCount: mcp.refusedLocalServerCount,
       },
     ),
