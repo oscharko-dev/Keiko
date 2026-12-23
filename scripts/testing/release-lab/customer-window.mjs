@@ -27,22 +27,16 @@ const VIEWPORT = { width: 1600, height: 1300 };
  * earlier call: the window opens as they left it, and its answer carries the storage onwards.
  */
 export async function runInWindow(
-  { port, pairingSecret },
+  product,
   { name, repository, prepare, task, budgetMs, viewport = VIEWPORT, disturb, afterwards, kept },
 ) {
-  // Only here, because a measurement without a window needs neither of them.
-  const { chromium } = await import("@playwright/test");
-  const workbench = await import("../coding-workbench-lab/wb-ui.mjs");
-  // Windows brings Edge, and its publisher signed it, so an application policy lets it start.
-  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  const { browser, workbench } = await openBrowser();
   let settle = async () => undefined;
   try {
-    const baseURL = `http://localhost:${String(port)}`;
-    const person = { viewport, locale: "en-US", baseURL, storageState: kept };
-    const context = await browser.newContext(person);
-    const page = await context.newPage();
     const shots = pictureFolder(name);
-    await signIn(page, workbench, pairingSecret, kept === undefined ? repository : undefined);
+    const { context, page } = await personIn(browser, product, { viewport, storageState: kept });
+    const seeded = kept === undefined ? repository : undefined;
+    await signIn(page, workbench, product, seeded);
     await prepare(pageSession(page));
     const window = await openPlace(page, workbench, disturb);
     const picture = async (file) => {
@@ -79,12 +73,46 @@ export async function runInWindow(
   }
 }
 
+async function openBrowser() {
+  // Only here, because a measurement without a window needs neither of them.
+  const { chromium } = await import("@playwright/test");
+  const workbench = await import("../coding-workbench-lab/wb-ui.mjs");
+  // Windows brings Edge, and its publisher signed it, so an application policy lets it start.
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  return { browser, workbench };
+}
+
+async function personIn(browser, { port }, settings) {
+  const baseURL = `http://localhost:${String(port)}`;
+  const context = await browser.newContext({ locale: "en-US", baseURL, ...settings });
+  return { context, page: await context.newPage() };
+}
+
+/**
+ * The person chooses a new worktree in a window that follows the project in use, starts nothing and
+ * leaves. The answer is their browser's storage.
+ */
+export async function chooseWorktree(product, { repository, prepare }) {
+  const { browser, workbench } = await openBrowser();
+  try {
+    const { context, page } = await personIn(browser, product, { viewport: VIEWPORT });
+    await signIn(page, workbench, product, repository, { ownRepository: false });
+    await prepare(pageSession(page));
+    await workbench.reopenWorkbench(page);
+    await workbench.chooseOption(page, "Work in", WORKTREE_SHOWN);
+    await sleep(CHOSEN_MS);
+    return await context.storageState();
+  } finally {
+    await browser.close();
+  }
+}
+
 /** Without a project the browser opens the window it kept. */
-async function signIn(page, workbench, pairingSecret, repository) {
+async function signIn(page, workbench, { pairingSecret }, repository, options) {
   const { fragment } = await mintPairing({
     KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
   });
-  await workbench.openPairedWorkbench(page, fragment, repository);
+  await workbench.openPairedWorkbench(page, fragment, repository, options);
 }
 
 /** The window lets nothing start until the person says where to work. */
@@ -96,6 +124,8 @@ export class PlaceQuestion extends Error {
 const WORKTREE_SHOWN = "New local worktree";
 const PLACE_MS = 30_000;
 const PLACE_SAVED_MS = 3_000;
+// Keiko sets the worktree up right after the choice.
+const CHOSEN_MS = 20_000;
 const NOTICE_MS = 5_000;
 const UNDO_MS = 60_000;
 

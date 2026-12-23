@@ -37,13 +37,16 @@ function lostState(before, { kept, newTask }, way) {
  * One closed word for a window that an older version saved and the next one opens again. The person's
  * own folder comes first: nothing else about the update makes up for a change in it.
  */
-export function windowVerdict({ place: chosen, gone = false }, facts) {
-  if (facts.taskBefore !== "succeeded") return "lab-not-ready";
+export function windowVerdict({ place: chosen, gone, mayContinue }, facts) {
+  if (!facts.ready) return "lab-not-ready";
   if (!facts.updated) return "update-lost";
   if (facts.own?.changed.length > 0) return "own-folder-changed";
-  if (gone) return askedFirst(facts);
+  // A person who chose a worktree themselves may get a new one without another question.
+  if (gone && !(mayContinue && continuedInWorktree(facts))) return askedFirst(facts);
   return keptPlace(chosen, facts);
 }
+
+const continuedInWorktree = ({ asked, place }) => !asked && place === "worktree";
 
 /** A window that broke before any run started proves neither a question nor a silent start. */
 function askedFirst({ asked, state, place, task }) {

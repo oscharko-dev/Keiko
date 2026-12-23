@@ -96,9 +96,9 @@ const UI_TIMEOUT_MS = 60_000;
  * window keeps the canonical path, as Keiko registers a project: an alias such as macOS's `/var`
  * for `/private/var` never matches the canonical root of the task workspace bound to it (#4271).
  */
-export async function seedWorkbenchWindow(page, repo) {
+export async function seedWorkbenchWindow(page, repo, { ownRepository = true } = {}) {
   await page.addInitScript(
-    ({ argument: { root, w, h }, storageKeys }) => {
+    ({ argument: { root, w, h, cfg }, storageKeys }) => {
       // This runs on every load. A person who loads the page again finds the window as they left it.
       if (globalThis.sessionStorage.getItem("keiko-lab-seeded") === root) return;
       globalThis.sessionStorage.setItem("keiko-lab-seeded", root);
@@ -111,12 +111,16 @@ export async function seedWorkbenchWindow(page, repo) {
         h,
         z: 10,
         zoom: 1,
-        cfg: { repositoryPath: root },
+        cfg,
         max: false,
       };
       globalThis.localStorage.setItem(storageKeys.workspace, JSON.stringify([windowState]));
     },
-    await workspaceStorageArgs(page, { root: realpathSync(repo), ...windowSize(page) }),
+    await workspaceStorageArgs(page, {
+      ...{ root: realpathSync(repo), ...windowSize(page) },
+      // Without a repository of its own the window follows the project that is in use.
+      cfg: ownRepository ? { repositoryPath: realpathSync(repo) } : {},
+    }),
   );
 }
 
@@ -131,7 +135,7 @@ function windowSize(page) {
  * data store only to a paired browser (#4673), so pairing comes before the window. Without a lab copy
  * the browser opens the window it kept.
  */
-export async function openPairedWorkbench(page, fragment, repo) {
+export async function openPairedWorkbench(page, fragment, repo, options) {
   const paired = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/coding-workbench/app-session/pair",
     { timeout: UI_TIMEOUT_MS },
@@ -140,7 +144,7 @@ export async function openPairedWorkbench(page, fragment, repo) {
   paired.catch(() => undefined);
   await page.goto(`/${fragment}`);
   if (!(await paired).ok()) throw new Error("the lab browser was not paired");
-  if (repo !== undefined) await seedWorkbenchWindow(page, repo);
+  if (repo !== undefined) await seedWorkbenchWindow(page, repo, options);
   await page.goto("/");
   return waitForWorkbench(page);
 }

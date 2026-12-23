@@ -8,9 +8,11 @@
 //
 // <to> is a version or the path of a packed archive. Ways: `worktree` and `local` (the place the
 // person worked in before the update, which has to stay), `worktree-gone` (the worktree is deleted
-// during the update, so Keiko has to ask) and `worktree-gone-unasked` (the same with a release that
-// does not ask yet, which proves that the measurement sees it).
-import { rmSync, writeFileSync } from "node:fs";
+// during the update, so Keiko has to ask), `worktree-gone-unasked` (the same with a release that
+// does not ask yet, which proves that the measurement sees it), `worktree-chosen` (the person chose
+// a worktree and started nothing) and `worktree-chosen-gone` (that one is deleted as well).
+import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   CUSTOMER_SHAPE_MODEL,
@@ -25,7 +27,7 @@ import {
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { reportTimeline } from "./customer-product.mjs";
-import { PlaceQuestion, runInWindow } from "./customer-window.mjs";
+import { chooseWorktree, PlaceQuestion, runInWindow } from "./customer-window.mjs";
 import {
   activateCustomerModel,
   FULL_ACCESS,
@@ -47,6 +49,11 @@ const WAYS = {
     gone: true,
     expected: ["not-asked-local", "own-folder-changed"],
   },
+  "worktree-chosen": { place: "worktree", chosen: true, expected: ["kept-working"] },
+  "worktree-chosen-gone": {
+    ...{ place: "worktree", chosen: true, gone: true, mayContinue: true },
+    expected: ["kept-working", "asked"],
+  },
 };
 
 /** Selects the place of work as the window does and answers the folder the task works in. */
@@ -56,8 +63,23 @@ async function choosePlace(session, repository, place) {
   return repository;
 }
 
-async function useWindow(server, { place }) {
+/** The newest worktree of the project that still exists, or the project itself. */
+function folderInUse(repository) {
+  const listed = execFileSync("git", ["worktree", "list", "--porcelain"], {
+    cwd: repository,
+    encoding: "utf8",
+  });
+  const folders = [...listed.matchAll(/^worktree (.+)$/gmu)].map(([, folder]) => folder);
+  return realpathSync(folders.filter((folder) => existsSync(folder)).at(-1));
+}
+
+async function useWindow(server, { place, chosen }) {
   let root;
+  if (chosen) {
+    const prepare = (session) => selectRepository(session, server.repository);
+    const kept = await chooseWorktree(server, { repository: server.repository, prepare });
+    return { root: folderInUse(server.repository), kept };
+  }
   const shown = await runInWindow(server, {
     name: "before-the-update",
     repository: server.repository,
@@ -71,21 +93,27 @@ async function useWindow(server, { place }) {
 }
 
 /** The person opens the window they left and gives it a task that changes a file. */
-async function workOn(server, { gone }, { root: chosen, kept }) {
-  // Without its worktree a release that does not ask works in the person's own folder.
-  const root = gone ? server.repository : chosen;
-  const plan = codingTaskPlan(root);
+async function workOn(server, { kept }) {
+  // Only once the run asks its model it is certain in which folder it works.
+  let root;
+  let plan;
+  const next = (...request) => {
+    root ??= folderInUse(server.repository);
+    plan ??= codingTaskPlan(root);
+    return plan.next(...request);
+  };
   try {
     const { snapshot, text } = await runInWindow(server, {
       name: "after-the-update",
       repository: server.repository,
-      prepare: () => server.twin.planToolSequence(plan),
+      prepare: () => server.twin.planToolSequence({ next }),
       task: { text: CODING_TASK, model: CUSTOMER_SHAPE_MODEL, mode: FULL_ACCESS },
       budgetMs: TASK_MS,
       kept,
     });
     process.stdout.write(`window: ${withoutPaths(text).replaceAll("\n", " | ").slice(-1_500)}\n`);
-    return { asked: false, state: snapshot.state, task: codingTaskVerdict(plan.results, root) };
+    const task = plan ? codingTaskVerdict(plan.results, root) : "model-not-asked";
+    return { asked: false, state: snapshot.state, task };
   } catch (error) {
     if (error instanceof PlaceQuestion) return { asked: true };
     return { asked: false, task: "broke", reason: withoutPaths(error.message).slice(0, 300) };
@@ -96,6 +124,20 @@ async function placeInUse(session) {
   const { status, json } = await session.request("GET", "/api/task-workspaces/active");
   if (status !== 200) return "unreadable";
   return placeOf(json);
+}
+
+/** An archive has to bring another version, a published release its own. */
+const isInstalled = ({ exit, installed }, from, to) =>
+  exit === 0 &&
+  VERSION.test(installed) &&
+  (to.endsWith(".tgz") ? installed !== from : installed === to);
+
+const isReady = ({ chosen }, taskBefore, saved) =>
+  chosen ? saved?.place === "worktree" : taskBefore === "succeeded";
+
+function deleteWorktree({ repository }, root) {
+  if (root === repository) throw new Error("no worktree was made");
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
 async function measure({ from, to, way }) {
@@ -112,16 +154,16 @@ async function measure({ from, to, way }) {
     const compare = way.place === "worktree" ? ownWork(server.repository, SOURCE) : undefined;
     const before = await useWindow(server, way);
     server.stop();
-    if (way.gone) rmSync(before.root, { recursive: true, force: true, maxRetries: 5 });
+    if (way.gone) deleteWorktree(server, before.root);
     const update = await installRelease(modules, to);
     server.start();
-    const after = await workOn(server, way, before);
+    const after = await workOn(server, before);
+    const saved = savedWindow(before.kept);
     const facts = {
-      ...{ taskBefore: before.taskBefore, saved: savedWindow(before.kept), update },
-      updated:
-        update.exit === 0 &&
-        VERSION.test(update.installed) &&
-        (to.endsWith(".tgz") ? update.installed !== from : update.installed === to),
+      ...{ taskBefore: before.taskBefore, saved, update },
+      worktreeBefore: before.root !== server.repository,
+      ready: isReady(way, before.taskBefore, saved),
+      updated: isInstalled(update, from, to),
       ...after,
       own: compare?.(),
       place: await placeInUse(await server.pair()),

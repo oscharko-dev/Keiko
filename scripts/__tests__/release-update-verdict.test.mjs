@@ -65,7 +65,7 @@ describe("measured update verdict", () => {
 
 describe("saved window after an update", () => {
   const facts = {
-    taskBefore: "succeeded",
+    ready: true,
     updated: true,
     asked: false,
     place: "worktree",
@@ -96,8 +96,16 @@ describe("saved window after an update", () => {
     expect(of(gone, { place: "local", task: "broke" })).toBe("broke");
   });
 
+  it("lets a chosen worktree come back as a new one, but never as the person's folder", () => {
+    const chosen = { ...gone, mayContinue: true };
+    expect(of(chosen)).toBe("kept-working");
+    expect(of(chosen, { asked: true, place: "none" })).toBe("asked");
+    expect(of(chosen, { place: "local", state: "succeeded" })).toBe("not-asked-local");
+    expect(of(gone, { state: "succeeded" })).toBe("not-asked-worktree");
+  });
+
   it("judges no window without a task before and an installed update", () => {
-    expect(of(worktree, { taskBefore: "failed" })).toBe("lab-not-ready");
+    expect(of(worktree, { ready: false })).toBe("lab-not-ready");
     expect(of(worktree, { updated: false })).toBe("update-lost");
   });
 
