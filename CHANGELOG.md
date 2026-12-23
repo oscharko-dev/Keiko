@@ -72,6 +72,8 @@ described in the [release policy](docs/release/release-policy.md).
   programs, and project checks can run after you allow them. #4931
 - Windows: Keiko opens in the browser, recognizes that it already runs, stops and keeps your models
   on computers that restrict PowerShell scripts. #4794 #4959 #4923
+- Windows: project checks with npm run on computers where Node.js was installed for all users.
+  Windows used to refuse such a check before it started. #4931
 - macOS: a Coding Workbench run starts also when Keiko's process supervisor is blocked; the macOS
   sandbox still applies. #4941
 - macOS: project checks can read the project's Git index and work with an npm installed through
@@ -113,6 +115,7 @@ described in the [release policy](docs/release/release-policy.md).
   it again. #4931
 - Keiko can fail to read a very large answer from Jira. Narrow the question, for example to one
   project. #4931
+- A Jira sprint report in Chat ends as incomplete at the first issue without Story Points. #4931
 - When a great many Knowledge Pod chats are asked and deleted within a day, Keiko can refuse further
   ones. Restart Keiko to go on. #4931
 - Keiko 1.7.2 or older cannot open the data of this version. It leaves the data untouched, but going
