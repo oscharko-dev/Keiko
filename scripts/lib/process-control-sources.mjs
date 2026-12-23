@@ -628,20 +628,21 @@ export function flowRows({ pulls, pullRuns, comments }) {
 }
 
 /**
+ * The run whose verdict stands, of runs listed newest first. A watched signal is also red when an
+ * older night was run again and ended red after the newest one. A green re-run clears nothing: it
+ * judged an older commit.
+ */
+function standingVerdict(ordered, alarmsRed) {
+  const [newest] = ordered;
+  if (!alarmsRed || newest === undefined || isRed(newest)) return newest;
+  const after = Date.parse(newest.updated_at);
+  return ordered.find((run) => isRed(run) && Date.parse(run.updated_at) > after) ?? newest;
+}
+
+/**
  * The newest decided run of a scheduled workflow and whether it is overdue. Its age counts from its
  * start: a re-run of an old night judges the old commit again and is not a fresh measurement.
  */
-/**
- * The run whose verdict stands, of runs listed newest first. A watched signal is judged by what ended
- * last, a re-run of an older night included.
- */
-function standingVerdict(ordered, alarmsRed) {
-  if (!alarmsRed) return ordered[0];
-  const [last] = [...ordered].sort(
-    (left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at),
-  );
-  return last;
-}
 
 export function monitorState({ workflow, maxHours, stopsReuse, alarmsRed }, runs, now) {
   const ordered = [...runs].sort(

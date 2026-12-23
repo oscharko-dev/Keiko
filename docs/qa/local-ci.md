@@ -186,7 +186,8 @@ The red one must fail in the same job for the same reason.
 One required check, `Portable secure-read smoke (macos-arm64)`, is answered by the project's own Mac.
 The job's leg keeps its name, runs on a Linux runner and passes only with a signed proof for this exact
 tree. On a pull request it is red at once without one; no macOS runner is requested or waited for. The
-push run of `dev` asks again, and without a proof that counts then, a hosted Mac does the check. Keys, checks and
+push run of `dev` asks again, and without a proof that counts then, a hosted Mac does the check. A proof that stops
+counting between that question and the leg's own turns the leg red; "Re-run all jobs" asks anew. Keys, checks and
 calibrations are in [`docs/qa/mac-proof.json`](mac-proof.json). The repository variable
 `KEIKO_MAC_PROOF=off` puts the leg back on a hosted Mac, after "Re-run all jobs": a re-run of failed
 jobs keeps who answers.

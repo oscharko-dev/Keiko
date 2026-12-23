@@ -636,6 +636,10 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitSigned();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     expect(await main([], root)).toBe(0);
+    const ended = spawned.indexOf("end check:context-quality");
+    expect(spawned.indexOf("start check:context-quality")).toBeGreaterThanOrEqual(0);
+    expect(spawned.indexOf("start check:a")).toBeGreaterThan(ended);
+    expect(ended).toBeGreaterThan(0);
   }, 60_000);
 
   it("is red when the secret scan is red, and says when ci.yml has none", async () => {

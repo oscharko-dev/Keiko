@@ -1,12 +1,15 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   api,
   candidateProvedEveryReusedJob,
+  MAC_PROOF_JOB,
+  MAC_PROOF_STEP,
+  provenGates,
   publish,
   newestConclusions,
   proofOf,
@@ -19,6 +22,7 @@ import {
   resolveMergedPullRequest,
   resolveTreeSha,
 } from "../resolve-verified-tree-evidence.mjs";
+import { parse } from "yaml";
 
 import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "../lib/hotfix-lane.mjs";
 
@@ -723,5 +727,72 @@ describe("publish", () => {
     expect(written).toContain("tree-verified=false");
     expect(written).toContain("evidence-run-id=\n");
     expect(logs.join("\n")).toContain("full matrix required");
+  });
+});
+
+// A key can be removed and the proof switched off after a pull request's run: a success that rests
+// on the proof is asked for again on `dev` instead of being lent.
+describe("a success that rests on a Mac proof", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const jobsWith = (steps, without = []) =>
+    FULL_RUN_JOBS.filter(({ name }) => !without.includes(name)).map((job) => ({
+      ...job,
+      run_attempt: 1,
+      ...(job.name === MAC_PROOF_JOB ? { steps } : {}),
+    }));
+  const asked = (conclusion) => [{ name: MAC_PROOF_STEP, conclusion }];
+  const resting = [
+    ["the proof was asked for", asked("success")],
+    ["the steps are missing", undefined],
+    ["no step is listed", []],
+    ["the step has no conclusion", asked(null)],
+  ];
+
+  it.each(resting)("lends no green run when %s", async (_, steps) => {
+    stubFetch({ "/jobs": { body: { jobs: jobsWith(steps) } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
+  });
+
+  it.each(resting)("leaves only that leg to dev of a partial run when %s", async (_, steps) => {
+    stubFetch({ "/jobs": { body: { jobs: jobsWith(steps) } } });
+    const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+    expect(proof.unproven).toEqual([MAC_PROOF_JOB]);
+    const lent = provenGates(proof, true);
+    expect(lent).not.toContain(",portable-secure-read,");
+    expect(lent).not.toContain("portable-secure-read/macos-arm64");
+    expect(lent).toContain(",portable-secure-read/windows-x64,");
+  });
+
+  it("lends no hotfix run either", async () => {
+    const jobs = [
+      ...jobsWith(asked("success"), HOTFIX_SKIPPED_JOB_NAMES),
+      { name: HOTFIX_LANE_JOB_NAME, conclusion: "success", run_attempt: 1 },
+    ];
+    stubFetch({ "/jobs": { body: { jobs } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
+    const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+    expect(proof.lane).toBe("hotfix");
+    expect(proof.unproven).toContain(MAC_PROOF_JOB);
+  });
+
+  it("lends the leg a hosted Mac answered", async () => {
+    stubFetch({ "/jobs": { body: { jobs: jobsWith(asked("skipped")) } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
+    expect(proofOf(await newestConclusions(REPO, 1, TOKEN)).unproven).toEqual([]);
+  });
+
+  it("finds the job and the step under the names ci.yml gives them", () => {
+    const ci = parse(
+      readFileSync(resolve(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"),
+    );
+    const leg = ci.jobs["portable-secure-read"];
+    expect(leg.name.replace("${{ matrix.platform_target }}", "macos-arm64")).toBe(MAC_PROOF_JOB);
+    const step = leg.steps.find(({ name }) => name === MAC_PROOF_STEP);
+    expect(step?.if).toBe("env.OURS == 'true'");
   });
 });

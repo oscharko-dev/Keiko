@@ -637,6 +637,12 @@ describe("red and unstable runs", () => {
       attempt(world, again, 2, "failure");
       attempt(world, again, 1, "success");
       expect((await measure(world, [])).keys).toEqual(["failing-sonar-dev-analysis"]);
+      // A green re-run of the older night, ending last, clears no red of the newer one.
+      const red = { ...green, conclusion: "failure" };
+      const older = { ...again, conclusion: "success" };
+      world.monitors.set("sonar-dev-analysis.yml", [red, older]);
+      attempt(world, red, 1, "failure");
+      expect((await measure(world, [])).keys).toEqual(["failing-sonar-dev-analysis"]);
       // The same re-run ended before the green night: the newer verdict stands.
       world.monitors.set("sonar-dev-analysis.yml", [green, { ...again, updated_at: hour(8) }]);
       expect((await measure(world, [])).keys).toEqual([]);
