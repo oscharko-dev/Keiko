@@ -563,10 +563,12 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }, 60_000);
 
   it("runs the context quality check before the others, alone", async () => {
-    // check:a comes first in ci.yml and passes only when the timed check has already finished.
+    // check:a comes first in ci.yml and passes only when the timed check has already finished. The
+    // timed check finishes late on purpose, so that a parallel run cannot pass by chance.
     checkout({
       "check:a": "node -e \"process.exit(require('fs').existsSync('.git/timed') ? 0 : 1)\"",
-      "check:context-quality": "node -e \"require('fs').writeFileSync('.git/timed', '')\"",
+      "check:context-quality":
+        "node -e \"setTimeout(() => require('fs').writeFileSync('.git/timed', ''), 3000)\"",
     });
     writeFileSync(
       join(root, ".github", "workflows", "ci.yml"),
