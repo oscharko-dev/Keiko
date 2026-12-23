@@ -42,7 +42,7 @@ is replaced in the job process before any product code loads, so a call to it fa
 in a job needs the network, and the run itself never fetches anything. A job inherits only an
 allowlist of variables (`INHERITED_ENVIRONMENT` in `job-runner.mjs`: what Node and the OS need to
 start a process and find a temporary folder, plus `KEIKO_USEARCH_BINARY_PATH` for the digest-checked
-vector runtime); every other variable, the product's tokenizer switches (`KEIKO_QWEN3_*`) included,
+vector runtime); every other variable, the product's tokenizer switches (`KEIKO_LOCAL_KNOWLEDGE_TOKENIZER`, `KEIKO_QWEN3_TOKENIZER_*`) included,
 stays out, so two machines index alike.
 
 ## Same setup as the product, and the differences
@@ -63,13 +63,15 @@ uses only public exports. The differences, stated again in every result's `setup
 - **The store is encrypted with a fixed lab key**: like the server, every job store opens with
   `encrypted-key-provider`, so the sealed-span and sealed-label code of the store runs; the key is
   derived from a public label instead of the vault key, the same in every run and no secret. The
-  store opens without the server's log sink, which only records recovery. The section paths
+  store opens without the server's log sink, which only logs (recovery, the state-path check,
+  corruption quarantine, a refused encryption) and changes nothing that is indexed. The section paths
   property test opens its store the same way.
 - **No vector index options and no abandoned-job recovery on open**: the vector index serves only
   retrieval, which the lab does not run; on open the server keeps a valid resumable `running` job
   and ends every other one left `running` as `failed` with `INDEXING_INTERRUPTED` (or `cancelled`),
   marking the capsule `error`. The lab's jobs end on their own, so no healthy outcome changes; a job
-  the lab reports as `job-left-running` is one the server would end that way after a restart.
+  the lab reports as `job-left-running` is one the server would end that way after a restart,
+  unless it is a valid resumable job, which the server keeps for resume.
 - The operator variables the server reads (`KEIKO_LK_LARGE_DOC_THRESHOLD_BYTES`, discovery limits,
   contextual retrieval) never reach the job; the defaults apply.
 - **No audit sink** (the server passes `createSqliteAuditSink`), and the **log sink** only feeds the
