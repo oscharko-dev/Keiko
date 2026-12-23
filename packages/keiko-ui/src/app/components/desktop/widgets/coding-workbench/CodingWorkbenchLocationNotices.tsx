@@ -16,7 +16,7 @@ import type {
   LocationFailureReason,
   WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
-import type { StartPlaceQuestion } from "./workbenchWorkPlace";
+import { asksForPlace, type StartPlaceQuestion } from "./workbenchWorkPlace";
 
 const WarningIcon = Icons.warning;
 
@@ -29,6 +29,8 @@ const LOCATION_FAILURE_KEYS = {
   unbound: "codingWorkbench.repository.locationUnbound",
   "run-active": "codingWorkbench.repository.locationRunActive",
 } as const satisfies Record<LocationFailureReason, Parameters<CodingWorkbenchTranslate>[0]>;
+
+type AnsweredQuestion = Exclude<StartPlaceQuestion, "unsupported">;
 
 const QUESTION_KEYS = {
   lost: {
@@ -44,7 +46,7 @@ const QUESTION_KEYS = {
     body: "codingWorkbench.repository.startFolderBody",
   },
 } as const satisfies Record<
-  StartPlaceQuestion,
+  AnsweredQuestion,
   Record<"title" | "body", Parameters<CodingWorkbenchTranslate>[0]>
 >;
 
@@ -57,6 +59,7 @@ export function locationBlockerKey(
   state: Pick<WorkbenchExecutionLocationState, "error" | "denied" | "reason" | "question">,
 ): Parameters<CodingWorkbenchTranslate>[0] {
   if (state.denied) return "codingWorkbench.repository.deniedBlocker";
+  if (state.question === "unsupported") return "codingWorkbench.repository.folderModeUnsupported";
   if (state.question !== undefined) return QUESTION_KEYS[state.question].body;
   if (!state.error) return "codingWorkbench.repository.locationBinding";
   return state.reason === undefined
@@ -81,12 +84,11 @@ function StartPlaceNotice({
   repositoryRoot,
   offeredLocations,
   onSelectLocation,
-}: LocationChoiceProps & { readonly question: StartPlaceQuestion }): ReactNode {
+}: LocationChoiceProps & { readonly question: AnsweredQuestion }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   // An ordinary folder has no worktree to offer, so its one answer is the folder itself.
   const inFolder = question === "folder";
-  const localOffered =
-    inFolder || offeredLocations === undefined || offeredLocations.includes("local");
+  const localOffered = offeredLocations === undefined || offeredLocations.includes("local");
   return (
     <InlineMessage
       tone="warn"
@@ -127,9 +129,9 @@ function StartPlaceNotice({
 export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
   const { locationState } = props;
   const t = useCodingWorkbenchTranslate();
-  // The selector explains a folder that Keiko or Git refuses. While the checkout is being read the start control
+  // The selector explains a folder that Keiko or Git refuses, or in which no run can work. While the checkout is being read the start control
   // keeps its readiness explanation, and the dock stays steady.
-  if (locationState.question !== undefined)
+  if (asksForPlace(locationState.question))
     return <StartPlaceNotice {...props} question={locationState.question} />;
   if (locationState.denied || locationState.reason === "unsafe-repository") return null;
   if (!locationState.error) return null;

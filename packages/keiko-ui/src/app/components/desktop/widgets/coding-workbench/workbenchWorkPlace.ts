@@ -23,8 +23,17 @@ export const UNKNOWN_WORK_PLACES: WorkPlaceRecord = {
 /**
  * "lost": the worktree is gone. "unknown": nothing says where this window works. "folder": this is no
  * repository, so there is no worktree to offer, and nothing says the window works here.
+ * "unsupported": the same, but the runtime does not work in place either, so there is no answer
+ * except another repository.
  */
-export type StartPlaceQuestion = "lost" | "unknown" | "folder";
+export type StartPlaceQuestion = "lost" | "unknown" | "folder" | "unsupported";
+
+/** The question has an answer for the person to give, and its own notice. */
+export function asksForPlace(
+  question: StartPlaceQuestion | undefined,
+): question is Exclude<StartPlaceQuestion, "unsupported"> {
+  return question !== undefined && question !== "unsupported";
+}
 
 export interface StartPlace {
   readonly location: WorkbenchExecutionLocation;
@@ -78,14 +87,15 @@ function offeredPlace(
   return offered[0] ?? location;
 }
 
-// No worktree can be made here, and no location is offered. The window works in the folder already, or
+// No worktree can be made here. The window works in the folder already, or
 // what is known says Local; a worktree the person chose or lost does not turn into the folder itself.
 function folderPlace(input: StartPlaceInput, record: WorkPlaceRecord): StartPlace {
-  const { root, instance } = input;
+  const { root, instance, offered } = input;
+  const inPlace = offered === undefined || offered.includes("local");
   const worksHere = instance?.workspaceKind === "folder" && instance.repositoryRoot === root;
   return worksHere || knownPlace(input, record) === "local"
     ? { location: "local" }
-    : { location: "worktree", question: "folder" };
+    : { location: "worktree", question: inPlace ? "folder" : "unsupported" };
 }
 
 /**

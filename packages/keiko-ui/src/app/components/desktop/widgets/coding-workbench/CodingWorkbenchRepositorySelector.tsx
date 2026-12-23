@@ -447,7 +447,7 @@ function LocationChip({
   t,
   placement,
 }: {
-  readonly location: WorkbenchExecutionLocation;
+  readonly location: WorkbenchExecutionLocation | null;
   readonly offered?: readonly WorkbenchExecutionLocation[] | undefined;
   readonly locked: boolean;
   readonly busy: boolean;
@@ -459,16 +459,21 @@ function LocationChip({
   const options = ALL_LOCATIONS.filter(
     (candidate) => candidate === location || offered.includes(candidate),
   ).map((value) => ({ value, label: t(LOCATION_LABEL_KEYS[value]) }));
+  const name = t(
+    location === null
+      ? "codingWorkbench.repository.startPlaceTitle"
+      : LOCATION_LABEL_KEYS[location],
+  );
   return (
     <KeikoSelect
-      value={location}
+      value={location ?? ""}
       sections={[{ options }]}
       onValueChange={(value): void => onSelect(value === "worktree" ? "worktree" : "local")}
       busy={busy}
       disabled={locked || options.length < 2}
       ariaLabel={t("codingWorkbench.repository.locationLabel")}
       leadingVisual={<LocationIcon size={15} aria-hidden="true" />}
-      {...chipTrigger(placement, t(LOCATION_LABEL_KEYS[location]))}
+      {...chipTrigger(placement, name)}
       menuPopoverMinWidth={260}
       showMenuHeader={false}
       menuPlacement="up"
@@ -847,7 +852,8 @@ interface CodingWorkbenchRepositorySelectorProps {
   readonly busy?: boolean;
   readonly onSelect: (root: string) => void;
   readonly onSelectBranch: (branch: string) => void;
-  readonly location: WorkbenchExecutionLocation;
+  /** Null while the person has not said where to work. */
+  readonly location: WorkbenchExecutionLocation | null;
   /** The locations the runtime can confine (#4068); absent, both are offered. */
   readonly offeredLocations?: readonly WorkbenchExecutionLocation[] | undefined;
   readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
@@ -868,7 +874,7 @@ function LocationSelectorField({
   placement,
   t,
 }: {
-  readonly location: WorkbenchExecutionLocation;
+  readonly location: WorkbenchExecutionLocation | null;
   readonly offered: readonly WorkbenchExecutionLocation[] | undefined;
   readonly locked: boolean;
   readonly busy: boolean;
@@ -1152,7 +1158,7 @@ export function CodingWorkbenchRepositorySelector(
         placement={placement}
       />
       <LocationSelectorField
-        location={state.folderMode ? "local" : props.location}
+        location={state.folderMode && props.location !== null ? "local" : props.location}
         offered={props.offeredLocations}
         locked={locationLocked(locked, root, state)}
         busy={busy}

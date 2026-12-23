@@ -282,6 +282,7 @@ const locationInputs = vi.hoisted(
     }[],
 );
 const requestWorkspaceSelection = vi.hoisted(() => vi.fn());
+const requestFreshWorktree = vi.hoisted(() => vi.fn());
 // What a Workbench window created by this version knows about where it worked: nothing yet.
 const NEW_WINDOW_PLACES = { complete: true, worktreeRoots: [], localRoots: [] };
 const lostWorktree = vi.hoisted(() => ({ current: false }));
@@ -302,6 +303,7 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
     retry: () => void;
     retrySelection: () => void;
     requestSelection: (...args: unknown[]) => void;
+    requestFreshWorktree: () => void;
   } => {
     locationInputs.push({
       folderMode: input.folderMode,
@@ -319,6 +321,7 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
       retry: vi.fn(),
       retrySelection: vi.fn(),
       requestSelection: requestWorkspaceSelection,
+      requestFreshWorktree,
     };
   },
 }));
@@ -2079,6 +2082,13 @@ describe("CodingWorkbenchWindow", () => {
       expect(start).toHaveAttribute("aria-disabled", "true");
       await user.click(start);
       expect(liveActions.start).not.toHaveBeenCalled();
+      // The place control names no place, and a worktree picked there is the notice's own answer.
+      const place = screen.getByRole("combobox", { name: "Work in" });
+      expect(place).toHaveTextContent("Select an option");
+      await user.click(place);
+      await user.click(screen.getByRole("option", { name: "New local worktree" }));
+      expect(requestFreshWorktree).toHaveBeenCalledOnce();
+      expect(onSelectLocation).not.toHaveBeenCalled();
       await user.click(within(notice).getByRole("button", { name: "Work in Local" }));
       expect(onSelectLocation).toHaveBeenCalledExactlyOnceWith("local");
     } finally {

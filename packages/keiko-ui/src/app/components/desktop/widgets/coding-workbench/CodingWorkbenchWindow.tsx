@@ -32,7 +32,12 @@ import {
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
-import { startPlaceOf, type StartPlace, type WorkPlaceRecord } from "./workbenchWorkPlace";
+import {
+  asksForPlace,
+  startPlaceOf,
+  type StartPlace,
+  type WorkPlaceRecord,
+} from "./workbenchWorkPlace";
 import { useDockEnd } from "./useDockEnd";
 import { useBoundSummaryDraft, type SummaryDraft } from "./useBoundSummaryDraft";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
@@ -820,6 +825,12 @@ function branchReadFailed({ error, gitRefusal }: RepositoryBranchState): boolean
   return error !== null || gitRefusal !== undefined;
 }
 
+// Whether this is a repository or an ordinary folder decides what is asked, so the first answer is
+// waited for. Nothing is bound before it either.
+function branchUnread({ loading, response }: RepositoryBranchState): boolean {
+  return loading && response === null;
+}
+
 // A repository takes the locations the runtime can confine (#4068).
 function workbenchStartPlace(
   branchInventory: Pick<RepositoryBranchState, "ordinaryFolder" | "response">,
@@ -938,11 +949,14 @@ interface WorkbenchContextControlsProps {
   readonly onSelectBranch: (branch: string, repositoryRoot: string | null) => void;
   readonly onOpenGit: (target: CodingWorkbenchGitTarget) => void;
   readonly location: WorkbenchExecutionLocation;
+  /** The person has not said yet where the next run works, so no place is shown as chosen. */
+  readonly placeOpen: boolean;
   readonly offeredLocations: readonly WorkbenchExecutionLocation[] | undefined;
   readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
   readonly placement?: "composer" | "setup";
   readonly catalogRefresh: CatalogRefreshProps;
   readonly requestSelection: WorkbenchExecutionLocationState["requestSelection"];
+  readonly requestFreshWorktree: WorkbenchExecutionLocationState["requestFreshWorktree"];
 }
 
 function WorkbenchContextControls({
@@ -956,11 +970,13 @@ function WorkbenchContextControls({
   onSelectBranch,
   onOpenGit,
   location,
+  placeOpen,
   offeredLocations,
   onSelectLocation,
   placement = "composer",
   catalogRefresh,
   requestSelection,
+  requestFreshWorktree,
 }: WorkbenchContextControlsProps): ReactNode {
   const branch = runIsActive
     ? runDisplayedBranch(runWorkspace, activeWorkspace)
@@ -981,9 +997,11 @@ function WorkbenchContextControls({
         requestSelection({ kind: "branch", root: repositoryRoot, branch: chosen });
         onSelectBranch(chosen, repositoryRoot);
       }}
-      location={location}
+      location={placeOpen ? null : location}
       offeredLocations={offeredLocations}
       onSelectLocation={(chosen) => {
+        // The same answer as the question's own button.
+        if (placeOpen && chosen === "worktree") return requestFreshWorktree();
         requestSelection({ kind: "location", root: repositoryRoot, location: chosen });
         onSelectLocation(chosen);
       }}
@@ -1858,6 +1876,7 @@ export function CodingWorkbenchWindow({
     activeInstance: activeWorkspace.activeInstance,
     question,
     branchLoading: branchInventory.loading,
+    branchUnread: branchUnread(branchInventory),
     branchError: branchReadFailed(branchInventory),
     branchRefusal: branchInventory.gitRefusal,
     branchDenied: branchInventory.denied,
@@ -3589,12 +3608,14 @@ function renderWorkbenchRepositoryControls(
       onSelectRepository={props.onSelectRepository}
       onSelectBranch={props.onSelectBranch}
       location={props.location}
+      placeOpen={locationState.question !== undefined}
       offeredLocations={offeredExecutionLocations(state)}
       onSelectLocation={props.onSelectLocation}
       onOpenGit={props.onOpenGit}
       placement={placement}
       catalogRefresh={catalogRefreshOf(locationState)}
       requestSelection={locationState.requestSelection}
+      requestFreshWorktree={locationState.requestFreshWorktree}
     />
   );
 }
@@ -3884,7 +3905,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       questions,
       editorBridge,
       actionNotice: props.actionNotice,
-      asksWhereToWork: locationState.question !== undefined,
+      asksWhereToWork: asksForPlace(locationState.question),
       t,
     });
   const sessionStreamRef = useRef<HTMLDivElement>(null);

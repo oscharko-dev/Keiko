@@ -1,4 +1,12 @@
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -359,6 +367,38 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     expect(location).toHaveTextContent("New local worktree");
     expect(location).toBeDisabled();
     expect(screen.queryByTestId("coding-workbench-folder-unsupported")).not.toBeInTheDocument();
+  });
+
+  it("names no place while the person has not chosen one, and still offers both", async () => {
+    selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+    listBranches.mockResolvedValue(branchList(["main"]));
+    const onSelectLocation = vi.fn();
+    renderSelector({ location: null, branch: "main", onSelectLocation });
+
+    await waitFor(() => expect(listBranches).toHaveBeenCalled());
+    const location = screen.getByRole("combobox", { name: "Work in" });
+    expect(location).toHaveTextContent("Select an option");
+    fireEvent.click(location);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Local",
+      "New local worktree",
+    ]);
+    fireEvent.click(screen.getByRole("option", { name: "Local" }));
+    expect(onSelectLocation).toHaveBeenCalledExactlyOnceWith("local");
+  });
+
+  it("names no place in an ordinary folder either until the person has chosen it", async () => {
+    selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+    listBranches.mockResolvedValue({
+      ...(branchList([]) as object),
+      available: false,
+      state: "unavailable",
+      reason: "not-a-repository",
+    });
+    renderSelector({ location: null });
+
+    expect(await screen.findByTestId("coding-workbench-folder-hint")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Work in" })).not.toHaveTextContent("Local");
   });
 
   it("says an ordinary folder cannot run where only a worktree is confined", async () => {

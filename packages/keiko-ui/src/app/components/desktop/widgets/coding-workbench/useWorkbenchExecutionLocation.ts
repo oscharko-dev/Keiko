@@ -43,6 +43,7 @@ import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySele
 import { locallyAvailable } from "./codingWorkbenchRepositoryAvailability";
 import {
   UNKNOWN_WORK_PLACES,
+  asksForPlace,
   workPlacesAfter,
   type StartPlaceQuestion,
   type WorkPlaceRecord,
@@ -224,8 +225,15 @@ const LOCATION_FAILURE_REASONS: Readonly<Record<string, LocationFailureReason>> 
   RUN_ACTIVE: "run-active",
 };
 
-function locationFailureReason(error: unknown): LocationFailureReason | undefined {
-  return error instanceof ApiError ? LOCATION_FAILURE_REASONS[error.code] : undefined;
+// Without Git, a repository reads like an ordinary folder. The server sees that it is one and does
+// not select it as a folder: Git is what is missing.
+function locationFailureReason(
+  error: unknown,
+  folderMode: boolean,
+): LocationFailureReason | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  if (folderMode && error.code === "INVALID_REQUEST") return "git-unreadable";
+  return LOCATION_FAILURE_REASONS[error.code];
 }
 
 interface LocationInput {
@@ -238,6 +246,8 @@ interface LocationInput {
   /** What the person answers before anything is bound, from the one rule (`startPlaceOf`). */
   readonly question?: StartPlaceQuestion | undefined;
   readonly branchLoading: boolean;
+  /** The branch read has not answered once for this root. */
+  readonly branchUnread?: boolean | undefined;
   readonly branchError: boolean;
   /** The branch read was refused as an access decision. */
   readonly branchDenied: boolean;
@@ -606,7 +616,7 @@ function reportBindingAttemptFailure(
   }
   reportBindingFailure(error, correlationId);
   return {
-    reason: locationFailureReason(error),
+    reason: locationFailureReason(error, attempt.input.folderMode),
     recovery:
       phase === "refresh"
         ? { kind: "refresh" }
@@ -906,6 +916,7 @@ function openQuestion(input: LocationInput): StartPlaceQuestion | undefined {
     !input.workspaceError &&
     // An unread branch is named with its own way out first; the choice needs that read as well.
     !input.branchError &&
+    input.branchUnread !== true &&
     !input.runIsActive;
   return answerable ? input.question : undefined;
 }
@@ -947,7 +958,7 @@ function useWorktreeChoice(
   // A branch that is read again takes nothing away from the question, so it stays where it is.
   const shown = !attempt.pending && input.locationsPending !== true && attempt.failure === null;
   const question = shown ? input.question : undefined;
-  const answer = useWorktreeChoiceReport(question !== undefined, ready, input.root);
+  const answer = useWorktreeChoiceReport(asksForPlace(question), ready, input.root);
   return {
     question,
     requestSelection: (target): void => {

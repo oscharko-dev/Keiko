@@ -708,7 +708,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko does not know where this Coding Workbench worked in this repository. Local is your own folder.",
   "codingWorkbench.repository.startFolderTitle": "Work directly in this folder?",
   "codingWorkbench.repository.startFolderBody":
-    "This folder is not a Git repository, so there is no worktree here. Local is your own folder. You can also choose a repository.",
+    "Keiko found no Git repository here, so there is no worktree. Local is your own folder. You can also choose a repository.",
   "codingWorkbench.repository.worktreeLostNew": "New worktree",
   "codingWorkbench.repository.worktreeLostLocal": "Work in Local",
   "codingWorkbench.repository.locationUnregistered":

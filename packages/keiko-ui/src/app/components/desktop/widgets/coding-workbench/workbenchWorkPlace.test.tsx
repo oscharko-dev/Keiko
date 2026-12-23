@@ -267,9 +267,11 @@ describe("where a window's next run works in an ordinary folder", () => {
         keysOf(RECORDS).map((record) => {
           const cfg = { ...LAYOUTS[layout], ...RECORDS[record], ...CHOICES[choice] };
           const place = placeOf(cfg, FOLDER_ACTIVE[active], offered, true);
-          // There is never a worktree to go on in, and the question says so.
+          // There is never a worktree to go on in, and the question says so. A runtime that works in
+          // new worktrees only leaves nothing to answer.
+          const asked = offered?.join() === "worktree" ? "unsupported" : "folder";
           expect(place.question ?? place.location).toBe(
-            place.location === "local" ? "local" : "folder",
+            place.location === "local" ? "local" : asked,
           );
           return letter(place);
         }),

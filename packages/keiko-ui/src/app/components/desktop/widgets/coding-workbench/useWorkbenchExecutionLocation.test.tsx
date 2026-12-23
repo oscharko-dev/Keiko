@@ -1440,6 +1440,42 @@ describe("a checkout failure the server named as a refusal", () => {
     expect(result.current.question).toBeUndefined();
   });
 
+  it("asks once the branch read has answered, and keeps asking while it is read again", () => {
+    const unanswered = {
+      ...input,
+      branchError: false,
+      branchDenied: false,
+      branchLoading: true,
+      question: "folder" as const,
+    };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: { ...unanswered, branchUnread: true },
+    });
+    expect(result.current.question).toBeUndefined();
+    rerender({ ...unanswered, branchUnread: false });
+    expect(result.current.question).toBe("folder");
+  });
+
+  // Without Git a repository reads like an ordinary folder, and the server does not select it as one.
+  it.each([
+    ["INVALID_REQUEST", "git-unreadable"],
+    ["UNSAFE_PATH", undefined],
+  ])("names the cause of a folder refused with %s", async (code, reason) => {
+    mocks.selectFolderWorkspace.mockRejectedValue(new ApiError(code, "refused", 400));
+    const { result } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: {
+        ...input,
+        branch: undefined,
+        location: "local" as const,
+        folderMode: true,
+        branchError: false,
+        branchDenied: false,
+      },
+    });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.reason).toBe(reason);
+  });
+
   it("is not denied for an ordinary failure", () => {
     const { result } = renderHook(() =>
       useWorkbenchExecutionLocation({ ...input, branchDenied: false }),

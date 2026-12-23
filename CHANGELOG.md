@@ -63,7 +63,7 @@ described in the [release policy](docs/release/release-policy.md).
   cannot put everything back, it says so and can show where a saved original is. #4931
 - Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer
   moves on to your own folder by itself. After the update, an older window asks once for each
-  repository. #4931
+  repository or folder. #4931
 - Coding Workbench: when a build or another program creates files while Keiko reads, Keiko reads
   again and no longer takes the worktree for damaged. #4931
 - Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a

@@ -54,10 +54,11 @@ function gitRefusalOf(state: BranchReadState): GitRefusal | undefined {
   return reason === undefined ? undefined : GIT_REFUSALS[reason];
 }
 
+// The last answer stands while the same root is read again: a folder does not turn into a repository
+// and back whenever the window regains focus.
 function isOrdinaryFolder(state: BranchReadState): boolean {
   return (
     state.root !== null &&
-    !state.loading &&
     state.error === null &&
     !state.denied &&
     state.response?.available === false &&

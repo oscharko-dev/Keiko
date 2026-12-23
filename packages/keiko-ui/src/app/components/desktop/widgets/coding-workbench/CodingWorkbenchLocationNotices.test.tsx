@@ -208,19 +208,27 @@ describe("a worktree that is gone", () => {
     expect(screen.getByRole("button", { name: "Work in Local" })).toBeInTheDocument();
   });
 
-  it.each([undefined, ["worktree"]] as const)(
-    "offers an ordinary folder itself and no worktree, where %s is offered",
-    (offeredLocations) => {
-      const locationState = state({ question: "folder" });
-      render(<Notices locationState={locationState} offeredLocations={offeredLocations} />);
-      expect(screen.getByTestId("coding-worktree-lost")).toHaveTextContent(
-        "Work directly in this folder?",
-      );
-      expect(screen.getAllByRole("button")).toHaveLength(1);
-      fireEvent.click(screen.getByRole("button", { name: "Work in Local" }));
-      expect(locationState.requestSelection).toHaveBeenCalledOnce();
-    },
-  );
+  it("offers an ordinary folder itself and no worktree", () => {
+    const locationState = state({ question: "folder" });
+    render(<Notices locationState={locationState} />);
+    expect(screen.getByTestId("coding-worktree-lost")).toHaveTextContent(
+      "Work directly in this folder?",
+    );
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Work in Local" }));
+    expect(locationState.requestSelection).toHaveBeenCalledOnce();
+  });
+
+  it("asks nothing in a folder where no run can work, and names that as the reason", () => {
+    const locationState = state({ question: "unsupported" });
+    const { container } = render(
+      <Notices locationState={locationState} offeredLocations={["worktree"]} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+    expect(locationBlockerKey(locationState)).toBe(
+      "codingWorkbench.repository.folderModeUnsupported",
+    );
+  });
 
   it("names it as the reason the start waits", () => {
     expect(locationBlockerKey(state({ question: "lost" }))).toBe(
