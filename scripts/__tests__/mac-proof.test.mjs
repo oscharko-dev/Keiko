@@ -838,6 +838,7 @@ posix("a run in the VM", () => {
     const pr = pullRequest();
     const answer = await prove(pr, machine(), ["--no-sign", "--base=--all"]);
 
+    expect(answer.code).toBe(2);
     expect(answer.text).toContain("--base is a full commit id");
   });
 

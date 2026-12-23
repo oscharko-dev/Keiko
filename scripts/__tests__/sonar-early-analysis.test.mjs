@@ -99,7 +99,7 @@ describe("the early SonarCloud answer", () => {
 
   it.each([
     ["counted issues that are never listed", cloud({ counted: counts(2) }), "but lists none"],
-    ["an answer without an issue count", cloud({ counted: {} }), "counted no issues"],
+    ["an answer without an issue count", cloud({ counted: {} }), "named no issue count"],
     ["a failed analysis", cloud({ status: "FAILED" }), "did not process"],
     ["a cancelled analysis", cloud({ status: "CANCELED" }), "did not process"],
     ["an analysis that never finishes", cloud({ status: "PENDING" }), "in time"],

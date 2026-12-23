@@ -52,7 +52,7 @@ function countedFor({ pullRequests }, pullRequest, headSha) {
     throw new Error("SonarCloud's analysis is not of this head commit.");
   }
   const counts = [entry.status?.bugs, entry.status?.vulnerabilities, entry.status?.codeSmells];
-  if (!counts.every(Number.isSafeInteger)) throw new Error("SonarCloud counted no issues.");
+  if (!counts.every(Number.isSafeInteger)) throw new Error("SonarCloud named no issue count.");
   return counts.reduce((sum, count) => sum + count, 0);
 }
 
