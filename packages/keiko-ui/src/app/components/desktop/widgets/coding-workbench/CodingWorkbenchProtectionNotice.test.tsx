@@ -109,9 +109,9 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     expect(notice).toHaveAccessibleName("This run works without the Windows sandbox");
     const words = within(notice).getByRole("status");
     expect(words).toHaveTextContent(
-      "It has your account’s file and network access, and the mode you chose still applies. If Keiko’s helper is blocked, your IT team can allow it.",
+      "It has your account’s file and network access, and the mode you chose still applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow it.",
     );
-    expect(words).not.toHaveTextContent(/macOS|supervisor|AppContainer/u);
+    expect(words).not.toHaveTextContent(/macOS|AppContainer|Job Object/u);
     expect(within(words).queryByRole("button")).toBeNull();
     expect(within(words).queryByRole("link")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -372,7 +372,9 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     const fact = screen.getByTestId("coding-runtime-protection");
     expect(fact).toBeVisible();
     expect(fact).toHaveTextContent("This run works without the Windows sandbox.");
-    expect(fact).toHaveTextContent("Keiko’s sandbox helper isn’t available on this computer");
+    expect(fact).toHaveTextContent(
+      "Keiko’s sandbox helper, keiko-runtime-supervisor.exe, isn’t available on this computer",
+    );
     expect(fact).toHaveTextContent("Your mode, approvals and the audit trail still apply.");
     expect(within(fact).getByRole("link")).toHaveAttribute(
       "href",

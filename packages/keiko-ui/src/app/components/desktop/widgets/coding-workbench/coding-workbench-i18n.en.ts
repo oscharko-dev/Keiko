@@ -1626,9 +1626,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
   "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
   "codingWorkbench.protection.windows.body":
-    "It has your account’s file and network access, and the mode you chose still applies. If Keiko’s helper is blocked, your IT team can allow it.",
+    "It has your account’s file and network access, and the mode you chose still applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow it.",
   "codingWorkbench.protection.windows.detail":
-    "Keiko’s sandbox helper isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. If your organization blocks the helper, your IT team can allow it.",
+    "Keiko’s sandbox helper, keiko-runtime-supervisor.exe, isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything. If your organization blocks the helper, your IT team can allow it by the hash of the file, which can change with an update. The file is in the runtime\\native folder of the Keiko installation. Keiko starts a checked copy of it from a temporary folder, so a rule for the path isn’t enough.",
   "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
   "codingWorkbench.protection.macos.body":
     "Keiko can’t independently confirm when the run’s processes end. You don’t need to do anything.",
