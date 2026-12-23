@@ -1793,6 +1793,8 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
   it.each([
     "the question was over before",
     "the answer came while the draft was loading",
+    "the workspace was still being read",
+    "the workspace could not be read",
     "another repository opened",
   ])("leaves the text of a task behind when %s", async (reason) => {
     const onDraftReset = vi.fn();
@@ -1804,6 +1806,8 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
         bound === null || workspaceId === undefined
           ? null
           : { ...bound, workspaceId, repositoryRoot: root },
+      loading: workspaceId === undefined && reason === "the workspace was still being read",
+      readFailed: workspaceId === undefined && reason === "the workspace could not be read",
     });
     const { result, rerender } = renderHook(
       ({ current, root = "/repo", loading = false }) =>
@@ -1826,7 +1830,8 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
     if (reason === "another repository opened")
       rerender({ current: at("ws-new", "/elsewhere"), root: "/elsewhere" });
     else {
-      rerender({ current: at("ws-one"), loading: reason !== "the question was over before" });
+      if (!reason.startsWith("the workspace"))
+        rerender({ current: at("ws-one"), loading: reason !== "the question was over before" });
       rerender({ current: at("ws-new") });
     }
     await waitFor(() => expect(result.current.conversationId).toBeUndefined());

@@ -1337,6 +1337,11 @@ function useReleaseDraftOf(
   );
 }
 
+/** Before the workspace was read the window asks nothing yet, however open the place is. */
+function placeAsked({ placeOpen, workspace }: SessionInput): boolean {
+  return placeOpen === true && workspace?.loading === false && !workspace.readFailed;
+}
+
 /**
  * The displayed task beside which the window asks where to work. It is read from what is on screen,
  * so it holds however the task came there, also after a reload, and ends with that task's display or
@@ -1349,7 +1354,7 @@ function taskAwaitingPlace(
 ): string | undefined {
   if (task === null) return undefined;
   const opened = Boolean(input.workspace?.activeInstance);
-  if (input.placeOpen === true && !opened) return task.task.id;
+  if (!opened && placeAsked(input)) return task.task.id;
   if (opened && taskScopeMatches(task, input, false)) return undefined;
   return awaiting === task.task.id ? awaiting : undefined;
 }
