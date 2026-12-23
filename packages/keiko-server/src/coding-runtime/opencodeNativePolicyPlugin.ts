@@ -339,9 +339,9 @@ function windowsShellSource(): readonly string[] {
     "  if (seen === undefined) return {};",
     "  return { shellLines: [...seen.lines].slice(0, 2), shellDirectories: [...seen.directories].slice(0, 2) };",
     "}",
-    "// A file planted in the task folder must not make a later command run it: cmd is told not to",
-    "// look for programs there, Git to open a bare repository only when named and to start no monitor.",
-    "function ignorePlantedPrograms(env) {",
+    "// A command runs the programs of the person's installation: cmd looks for them on the PATH",
+    "// alone, Git opens a bare repository only when named and starts no monitor.",
+    "function useInstalledPrograms(env) {",
     '  env.NoDefaultCurrentDirectoryInExePath = "1";',
     "  const first = Number(env.GIT_CONFIG_COUNT) || 0;",
     '  const settings = [["safe.bareRepository", "explicit"], ["core.fsmonitor", "false"]];',
@@ -528,7 +528,7 @@ function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
     windowsShell
       ? '      if (event.env) event.env.npm_config_offline = "true";'
       : "      if ((fullAccess || npmRelayBound) && event.env) delete event.env.npm_config_offline;",
-    '      if (process.platform === "win32" && event.env) ignorePlantedPrograms(event.env);',
+    '      if (process.platform === "win32" && event.env) useInstalledPrograms(event.env);',
     "    });",
     '    await ctx.tool.hook("execute.after", (event) => filterResult(ctx, event));',
     "    // Code Mode stays available. The producer asserts no permission for a Code Mode program",

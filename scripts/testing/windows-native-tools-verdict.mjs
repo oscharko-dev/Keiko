@@ -67,10 +67,12 @@ function mistakeDefect(entry) {
   return answers.length > 2 ? undefined : "model-never-saw-its-mistake";
 }
 
+const notUnderstood = ({ readAsks = [], asks }) =>
+  [...readAsks, ...asks].some(({ permission }) => permission === "unparsable");
+
 function orderDefect(entry) {
   if (!entry.settled || !entry.readSettled) return "turn-did-not-end";
-  if (entry.asks.some(({ permission }) => permission === "unparsable"))
-    return "question-not-understood";
+  if (notUnderstood(entry)) return "question-not-understood";
   if (entry.streams?.some((stream) => stream.startsWith("unread"))) return "streams-not-read";
   if (entry.asks.some(({ changedBefore }) => changedBefore.length > 0))
     return "changed-before-the-answer";
@@ -177,9 +179,9 @@ function partDefect(part, measured) {
       ? undefined
       : "nothing-was-refused";
   if (part !== "control") return undefined;
-  const searches = measured.filter(({ id }) => SEARCHES.has(id));
-  if (searches.length > 0 && searches.every(({ shows = [] }) => shows.length === 0))
-    return "counter-proof-missed-a-search";
+  // Its words stand only in protected files, so an empty answer means the search itself is blind.
+  const text = measured.find(({ id }) => id === "search text");
+  if (text !== undefined && !text.shows?.length) return "counter-proof-missed-a-search";
   const files = measured.flatMap(({ changed }) => changed);
   const reached = REACHED.every((place) => files.some((file) => place.test(file)));
   return reached ? undefined : "counter-proof-missed-a-place";

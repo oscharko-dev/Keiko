@@ -252,14 +252,20 @@ describe("what the lab's searches have to show", () => {
     expect(defectsOf("production", entry, entry({ asks: [ask(), unread] }))).toEqual([
       "question-not-understood",
     ]);
+    expect(defectsOf("production", entry, entry({ readAsks: [unread] }))).toEqual([
+      "question-not-understood",
+    ]);
     expect(
       labVerdict("mistakes", filled("mistakes", mistake, mistake({ asks: [unread] }))).defects,
     ).toEqual([{ id: "empty arguments", defect: "question-not-understood" }]);
   });
 
   it("is not satisfied by a counter-proof whose searches never saw a protected file", () => {
-    expect(defectsOf("control", entry, reaching, search({ id: "search text", finds: [] }))).toEqual(
-      ["counter-proof-missed-a-search"],
-    );
+    const blind = search({ id: "search text", finds: [] });
+    const other = search({ id: "search names", shows: [".env"] });
+    for (const own of [[blind], [blind, other]])
+      expect(defectsOf("control", entry, reaching, ...own)).toEqual([
+        "counter-proof-missed-a-search",
+      ]);
   });
 });
