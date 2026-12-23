@@ -19,6 +19,11 @@ function describeStep(method, args) {
   return method;
 }
 
+/** What Playwright throws when a wait runs out. */
+function timedOut(message) {
+  return Object.assign(new Error(message), { name: "TimeoutError" });
+}
+
 const TERMINAL = new Set([
   "reload",
   "click",
@@ -319,7 +324,7 @@ describe("model connection", () => {
       tools: false,
     });
     const none = fakePage((method, path) => {
-      if (method === "waitFor" && path.includes(row)) return new Error("not listed");
+      if (method === "waitFor" && path.includes(row)) return timedOut("not listed");
       if (method === "count" && path.includes("text:Connected")) return 0;
       return undefined;
     });
@@ -341,13 +346,13 @@ describe("model connection", () => {
       // The section says "Configured" until models are listed and the readiness is known.
       if (method === "count" && path.includes("text:Connected")) return rowRead ? 1 : 0;
       if (method === "waitFor" && path.includes("text:Connected") && !rowRead)
-        return new Error("still Configured");
+        return timedOut("still Configured");
       return undefined;
     });
     expect((await ui.readModelConnection(late.page)).connected).toBe(true);
     const configured = fakePage((method, path) => {
       if (method === "innerText" && path.includes(row)) return "e2e-chat-model Uses tools Active";
-      if (method === "waitFor" && path.includes("text:Connected")) return new Error("Configured");
+      if (method === "waitFor" && path.includes("text:Connected")) return timedOut("Configured");
       return undefined;
     });
     expect((await ui.readModelConnection(configured.page)).connected).toBe(false);
@@ -414,9 +419,7 @@ describe("chat", () => {
 
   it("reports a chat missing from the history, and a turn without an answer", async () => {
     const missing = fakePage((method, path) =>
-      method === "waitFor" && path.includes("button:^Lab chat\\b")
-        ? new Error("absent")
-        : undefined,
+      method === "waitFor" && path.includes("button:^Lab chat\\b") ? timedOut("absent") : undefined,
     );
     expect(await ui.readChat(missing.page, { title: "Lab chat" })).toBeUndefined();
     expect(await ui.useChat(missing.page, { title: "Lab chat", text: "x" })).toBeUndefined();
@@ -428,7 +431,7 @@ describe("chat", () => {
 
   it("reads a chat whose messages are gone as a chat without turns", async () => {
     const empty = fakePage((method, path) => {
-      if (method === "waitFor" && path.endsWith("article: > first")) return new Error("no turn");
+      if (method === "waitFor" && path.endsWith("article: > first")) return timedOut("no turn");
       if (method === "evaluate" && path.endsWith("log:Conversation")) return { turns: [] };
       return undefined;
     });
@@ -482,7 +485,7 @@ describe("repository", () => {
       (method, path) => {
         if (method === "getAttribute" && path.endsWith("button:^Branch: ")) return "Branch: main";
         if (method === "getAttribute" && path.endsWith("tab:History")) return "true";
-        if (method === "waitFor" && path.includes("list:Commit history")) return new Error("empty");
+        if (method === "waitFor" && path.includes("list:Commit history")) return timedOut("empty");
         return undefined;
       },
       { passTime: true },
@@ -497,7 +500,7 @@ describe("repository", () => {
   it("reports a repository missing from the list, and a file without its marker", async () => {
     const missing = fakePage((method, path) =>
       method === "waitFor" && path.includes("option:^sample-repo,")
-        ? new Error("absent")
+        ? timedOut("absent")
         : undefined,
     );
     expect(await ui.readRepository(missing.page, { name: "sample-repo" })).toBeUndefined();
@@ -510,7 +513,7 @@ describe("repository", () => {
     ).toBe(false);
     expect(has(missing.log, "key Escape")).toBe(true);
     const unmarked = fakePage((method, path) =>
-      method === "waitFor" && path.includes("text:MARK") ? new Error("absent") : undefined,
+      method === "waitFor" && path.includes("text:MARK") ? timedOut("absent") : undefined,
     );
     expect(
       await ui.useRepository(unmarked.page, {
@@ -558,7 +561,7 @@ describe("Knowledge Pod", () => {
   it("counts no documents for a pod that never settles", async () => {
     const { page } = fakePage((method, path) =>
       method === "waitFor" && path.includes("text:^(Ready|Empty|Needs)")
-        ? new Error("still processing")
+        ? timedOut("still processing")
         : undefined,
     );
     expect(await ui.readPod(page, { name: "Lab pod" })).toEqual({ name: "Lab pod", documents: 0 });
@@ -567,7 +570,7 @@ describe("Knowledge Pod", () => {
   it("reports a missing pod and an answer without evidence", async () => {
     const missing = fakePage((method, path) =>
       method === "waitFor" && path.endsWith("button:Open Knowledge Pod Lab pod")
-        ? new Error("not listed")
+        ? timedOut("not listed")
         : undefined,
     );
     expect(await ui.readPod(missing.page, { name: "Lab pod" })).toBeUndefined();
@@ -645,10 +648,21 @@ describe("Knowledge Pod in the Local Knowledge window (1.5.15 to 1.6.x)", () => 
     const missing = fakePage((method, path) => {
       if (method === "count" && path.endsWith("button:Back to Knowledge Pods")) return 0;
       if (method === "waitFor" && path.endsWith("button:Actions for Knowledge Pod Lab pod"))
-        return new Error("not listed");
+        return timedOut("not listed");
       return undefined;
     });
     expect(await localKnowledge.readPod(missing.page, { name: "Lab pod" })).toBeUndefined();
+  });
+});
+
+describe("presence", () => {
+  it("answers false when the wait runs out and throws when the page broke", async () => {
+    const locator = (error) => ({ waitFor: async () => Promise.reject(error) });
+    expect(await ui.appears(locator(timedOut("absent")))).toBe(false);
+    expect(await ui.appears({ waitFor: async () => undefined })).toBe(true);
+    await expect(ui.appears(locator(new Error("Target page has been closed")))).rejects.toThrow(
+      "Target page has been closed",
+    );
   });
 });
 
@@ -672,9 +686,7 @@ describe("model connection on the gateway card (1.5.15)", () => {
 
   it("reads a card without the chat model, and an inactive model without tools", async () => {
     const without = fakePage((method, path) =>
-      method === "waitFor" && path.includes("text:e2e-chat-model")
-        ? new Error("absent")
-        : undefined,
+      method === "waitFor" && path.includes("text:e2e-chat-model") ? timedOut("absent") : undefined,
     );
     expect(await modelCard.readModelConnection(without.page)).toEqual({
       connected: true,
@@ -684,9 +696,9 @@ describe("model connection on the gateway card (1.5.15)", () => {
     });
     const inactive = fakePage((method, path) => {
       if (method !== "waitFor") return undefined;
-      if (path.includes("status:Model eligibility: Activated")) return new Error("absent");
-      if (path.includes("text:^tools yes\\b")) return new Error("absent");
-      if (path.includes("text:^Gateway connected$")) return new Error("absent");
+      if (path.includes("status:Model eligibility: Activated")) return timedOut("absent");
+      if (path.includes("text:^tools yes\\b")) return timedOut("absent");
+      if (path.includes("text:^Gateway connected$")) return timedOut("absent");
       return undefined;
     });
     expect(await modelCard.readModelConnection(inactive.page)).toEqual({

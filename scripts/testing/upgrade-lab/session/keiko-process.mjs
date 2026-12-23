@@ -80,7 +80,12 @@ export function killTree(pid, platform = process.platform, run = spawnSync) {
   try {
     process.kill(-pid, "SIGKILL");
   } catch {
-    process.kill(pid, "SIGKILL");
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      // Gone already, before its exit event removed it from the live list.
+      if (error?.code !== "ESRCH") throw error;
+    }
   }
 }
 
@@ -88,11 +93,23 @@ export function killTree(pid, platform = process.platform, run = spawnSync) {
 // since on Windows a server is not detached and would outlive the lab.
 const LIVE_SERVERS = new Set();
 
-/** Kills every server this process started and that has not exited; returns how many. */
+/**
+ * Kills every server this process started and that has not exited; returns how many. Every kill is
+ * tried; a kill that failed is thrown afterwards.
+ */
 export function killLiveServers() {
   const live = [...LIVE_SERVERS];
   LIVE_SERVERS.clear();
-  for (const { pid, kill } of live) kill(pid);
+  const failed = [];
+  for (const { pid, kill } of live) {
+    try {
+      kill(pid);
+    } catch (error) {
+      failed.push(error);
+    }
+  }
+  if (failed.length > 0)
+    throw new AggregateError(failed, `${String(failed.length)} kill(s) failed`);
   return live.length;
 }
 

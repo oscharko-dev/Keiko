@@ -96,11 +96,17 @@ export async function settingsTab(page, tab) {
   return settings;
 }
 
-/** True once `locator` is there, false when it has not appeared within the presence time. */
+/**
+ * True once `locator` is there, false when it has not appeared within the presence time. Any other
+ * failure (a closed or crashed page) is thrown, so it ends as unreadable and never as a loss.
+ */
 export function appears(locator, timeoutMs = PRESENCE_TIMEOUT_MS) {
   return locator.waitFor({ timeout: timeoutMs }).then(
     () => true,
-    () => false,
+    (error) => {
+      if (error?.name === "TimeoutError") return false;
+      throw error;
+    },
   );
 }
 

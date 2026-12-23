@@ -6,7 +6,7 @@
 //
 // Exit 0: every item kept. Exit 1: an item was lost (listed in result.json and summary.md).
 // Exit 2: the bench itself failed, or its negative control did not prove it; the run does not count.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { inspect } from "node:util";
 import { clearTimeout as clearTimer, setTimeout as setTimer } from "node:timers";
@@ -232,18 +232,23 @@ async function bounded(action, ms) {
  */
 async function stopEverything(services, out, stopMs) {
   running.services = undefined;
-  const left = killLiveServers();
   const problems = [];
+  const note = (what) => (error) =>
+    problems.push(`${what} did not stop: ${inspect(error, { depth: 4 })}`);
+  let left;
+  try {
+    left = killLiveServers();
+  } catch (error) {
+    left = 1;
+    note("a Keiko server")(error);
+  }
   for (const [what, stop] of [
     ["model mock", () => services.mock?.stop()],
     ["proxy", () => services.proxy?.close()],
   ]) {
     // Each service is stopped even when the one before failed, and within a bound; a failed or
     // hanging stop is written down.
-    await bounded(stop, stopMs).catch((error) =>
-      // NOSONAR typescript:S9382 -- one service after the other
-      problems.push(`${what} did not stop: ${inspect(error, { depth: 4 })}`),
-    );
+    await bounded(stop, stopMs).catch(note(what)); // NOSONAR typescript:S9382 -- one after the other
   }
   if (left > 0) problems.unshift(`${String(left)} Keiko server(s) still ran after the run; killed`);
   if (problems.length === 0) return undefined;
@@ -271,6 +276,9 @@ export async function main(
       `the output folder lies under "${segment}", which Keiko refuses as a repository`,
     );
   const out = claimLabOutput(options.out, BENCH);
+  // A reused output folder keeps its npm artifacts, never an earlier run's verdict or error.
+  for (const stale of ["result.json", "summary.md", "bench-error.log"])
+    rmSync(join(out, stale), { force: true });
   const realFolders = realKeikoFolders();
   const realBefore = listingDigest(realFolders);
   const services = {
@@ -325,6 +333,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   process.on("uncaughtException", benchCrash);
   main(process.argv.slice(2)).then(
     (code) => {
+      // A lab service that did not stop would keep node alive: once the result is written, the
+      // lab ends with its code.
+      if (code === 2) process.exit(code);
       process.exitCode = code;
     },
     (error) => {

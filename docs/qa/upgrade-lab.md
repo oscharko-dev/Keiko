@@ -28,8 +28,8 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
 - `--no-negative-control` skips the planted damage. Such a run is quicker for working on the lab,
   but it cannot prove that the lab sees a loss, so it never counts: it ends with exit 2
   (`negative-control-skipped`) whatever it found.
-- `--to` must name a version an adapter can verify (1.7.0 and later) and must differ from every
-  `--from`.
+- `--to` must name a version an adapter can verify (1.7.0 up to, not including, 2.0.0) and must
+  differ from every `--from`.
 
 Close your own Keiko before a run. The lab lists your Keiko folders before and after the run, and a
 Keiko that writes to them meanwhile fails the run (exit 2), although the lab did not touch them.
@@ -111,7 +111,8 @@ would refuse its own model activation after a restore (`OwnerPrivateFileRefused`
 
 A case is `red-at-the-right-place` when exactly its check is lost and every other check has the
 status it had in the clean scenario. `already-lost` (the check was lost in the clean scenario
-already) and `not-applicable` are reported as they are. `wrong` (the damage went unseen, or a
+already) and `not-applicable` (also every kind the start version's adapter lists in `missing`:
+the lab plants no damage there) are reported as they are. `wrong` (the damage went unseen, or a
 second check turned red) means the lab is broken: the run does not count (exit 2).
 
 ## Reading the result
@@ -129,14 +130,22 @@ package file counts as the same only at the same path: its label holds a digest 
 | 1    | an item was lost: `losses` lists version, scenario, check and part                                                                                                                                                                                             |
 | 2    | the lab failed (install, start, pairing, stop, seed, negative control missing or skipped, unreadable check, real folder touched, a Keiko server or lab service still running after the run, unknown version range, unsupported target): the run does not count |
 
+A new version that does not start, answer or pair on the old data ends with exit 2 under its own
+reason, `target-start`. That can be the upgrade defect itself, for example a migration that throws:
+read the server log before you call it a lab fault, and never retry it away. After any exit 2 the
+lab ends its process, so a lab service that did not stop cannot keep it running.
+
 A usage error or an output folder the lab refuses also ends with exit 2, before the lab writes any
 `result.json`: the error goes to the console only.
 
-For a person, and never in the result: `<out>/bench-error.log` (the error of a failed run),
-`<out>/sandboxes/<version>-clean/logs/` (clean, second start and every damage case) and
-`<out>/sandboxes/<version>-unclean/logs/` (the server log, `verify-<start>.log` with every read or use that
-threw and every lost check, `verify-<start>-<check>.png`, the page when a check was lost, and
-`failure.png`, the page when a step failed) and the sandboxes themselves.
+For a person, and never in the result: `<out>/bench-error.log` (the error of a failed run; a new run
+in the same folder first removes the earlier `result.json`, `summary.md` and `bench-error.log`) and
+the sandboxes themselves. Each sandbox keeps its logs in `logs/`:
+`<out>/sandboxes/<version>-clean/` for the clean start, the second start and every damage case, and
+`<out>/sandboxes/<version>-unclean/` for the unclean stop. Both hold the server log,
+`verify-<start>.log` with every read or use that threw and every lost check,
+`verify-<start>-<check>.png`, the page when a check was lost, `failure.png`, the page when a step
+failed, and `failure.log`, every cleanup step after a failure that did not work.
 
 ## Isolation
 

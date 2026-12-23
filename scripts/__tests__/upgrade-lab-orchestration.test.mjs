@@ -22,10 +22,16 @@ const fakes = vi.hoisted(() => ({
 vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
   killLiveServers: () => {
     fakes.killCalls += 1;
+    if (fakes.killError !== undefined) throw fakes.killError;
     return fakes.leftServers;
   },
   startKeiko: async ({ artifact, port }) => {
     fakes.started.push(`${artifact.productVersion}@${String(port)}`);
+    const failing = fakes.startFailure?.[artifact.productVersion];
+    if (failing !== undefined) {
+      const { BenchError } = await import("../testing/upgrade-lab/session/bench-error.mjs");
+      throw new BenchError(failing, "no answer");
+    }
     return {
       origin: `http://127.0.0.1:${String(port)}`,
       stopClean: async () => {
@@ -169,6 +175,8 @@ beforeEach(() => {
     screenshotError: undefined,
     runError: undefined,
     leftServers: 0,
+    killError: undefined,
+    startFailure: undefined,
     killCalls: 0,
     mockStops: 0,
     mockStopHangs: false,
@@ -295,6 +303,42 @@ describe("runStartVersion", () => {
     }
     expect(written.some((line) => line.includes("screenshot: Error: page crashed"))).toBe(true);
     expect(fakes.stops).toEqual(["unclean"]);
+  });
+
+  it("names a new version that cannot start on the old data, and keeps an old version's failure", async () => {
+    fakes.startFailure = { "1.7.2": "readiness" };
+    await expect(runStartVersion(scenarioContext().context)).rejects.toMatchObject({
+      reason: "target-start",
+      message: expect.stringContaining("1.7.2 did not start on the data of 1.6.0 (clean)"),
+    });
+    fakes.startFailure = { "1.6.0": "start" };
+    await expect(runStartVersion(scenarioContext().context)).rejects.toMatchObject({
+      reason: "start",
+    });
+  });
+
+  it("damages no item the start version never had", async () => {
+    const { context, lines } = scenarioContext();
+    context.from.adapter.missing = { "knowledge-pod": "no pods yet" };
+    const section = await runStartVersion(context);
+    expect(lines.some((line) => line.endsWith("damage-knowledge-pod"))).toBe(false);
+    expect(section.negativeControl.find((entry) => entry.kind === "knowledge-pod")).toEqual({
+      kind: "knowledge-pod",
+      outcome: "not-applicable",
+      removedRecords: 0,
+      checks: [],
+    });
+  });
+
+  it("turns a damage that cannot be planted into a negative-control failure", async () => {
+    const { context } = scenarioContext();
+    context.from.adapter.damage.chat = () => {
+      throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+    };
+    await expect(runStartVersion(context)).rejects.toMatchObject({
+      reason: "negative-control",
+      message: "the chat damage could not be planted",
+    });
   });
 
   it("stops the server when the browser does not close after a good step", async () => {
@@ -424,6 +468,31 @@ describe("main", () => {
     });
     expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("no answer within 20 ms");
     expect(fakes.proxyCloses).toBe(1);
+  });
+
+  it("still stops the services when killing a leftover server failed", async () => {
+    fakes.killError = new Error("access denied");
+    const out = join(tempRoot(), "out");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "process-left",
+    });
+    expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("access denied");
+    expect([fakes.mockStops, fakes.proxyCloses]).toEqual([1, 1]);
+  });
+
+  it("drops an earlier run's error when the output folder is used again", async () => {
+    fakes.runError = new Error("window did not open");
+    const out = join(tempRoot(), "out");
+    const run = () =>
+      main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined });
+    expect(await run()).toBe(2);
+    expect(existsSync(join(out, "bench-error.log"))).toBe(true);
+    fakes.runError = undefined;
+    expect(await run()).toBe(0);
+    expect(existsSync(join(out, "bench-error.log"))).toBe(false);
   });
 
   it("stops every service and kills leftover servers also after a failed run", async () => {

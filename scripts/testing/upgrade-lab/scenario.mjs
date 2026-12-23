@@ -113,11 +113,35 @@ async function seedOld(context, sandbox, port, stop) {
   return { fixtures, expected: run.value, record: startRecord(`${from.label}:seed`, run) };
 }
 
-async function verifyNew(context, { sandbox, port, fixtures, expected, label }) {
+// A new version that cannot start, answer or pair on the old data may be the upgrade defect itself.
+const TARGET_START_REASONS = new Set(["start", "readiness", "pairing"]);
+
+/** The error to report for a failed start of the new version: start failures get their own reason. */
+function targetStartFailure({ to, from }, label, error) {
+  if (!(error instanceof BenchError) || !TARGET_START_REASONS.has(error.reason)) return error;
+  return new BenchError(
+    "target-start",
+    `${to.label} did not start on the data of ${from.label} (${label}): ${error.reason}`,
+    { cause: error },
+  );
+}
+
+async function verifyNew(context, job) {
   const { to, from, mock } = context;
-  context.progress(`${from.label} -> ${to.label}: ${label}`);
+  context.progress(`${from.label} -> ${to.label}: ${job.label}`);
   const readinessAtStart = mock.readinessRequests();
-  const run = await withKeiko({ side: to, sandbox, port, fixtures, stop: "clean" }, (page) =>
+  let run;
+  try {
+    run = await verifyStart(context, { ...job, readinessAtStart });
+  } catch (error) {
+    throw targetStartFailure(context, job.label, error);
+  }
+  return { ...run.value, record: startRecord(`${to.label}:${job.label}`, run) };
+}
+
+function verifyStart(context, { sandbox, port, fixtures, expected, label, readinessAtStart }) {
+  const { to, from, mock } = context;
+  return withKeiko({ side: to, sandbox, port, fixtures, stop: "clean" }, (page) =>
     verifyThroughUi({
       page,
       adapter: to.adapter,
@@ -142,12 +166,16 @@ async function verifyNew(context, { sandbox, port, fixtures, expected, label }) 
       },
     }),
   );
-  return { ...run.value, record: startRecord(`${to.label}:${label}`, run) };
 }
 
 async function damageCases(context, clean) {
   const cases = [];
   for (const kind of Object.keys(DAMAGE_KINDS)) {
+    if (Object.hasOwn(context.from.adapter.missing, kind)) {
+      // The start version never had this item: nothing to damage, nothing to prove.
+      cases.push({ kind, outcome: "not-applicable", removedRecords: 0, checks: [] });
+      continue;
+    }
     restoreSnapshot(clean.sandbox, clean.snapshotDir);
     const removed = plantDamage({
       kind,

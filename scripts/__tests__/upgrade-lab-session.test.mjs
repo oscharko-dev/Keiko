@@ -9,7 +9,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { URL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   BENCH_FAILURE_REASONS,
@@ -239,6 +239,26 @@ describe("server arguments and secret handoff", () => {
     expect(calls[0][1]).toEqual(["/PID", "42", "/T", "/F"]);
     expect(calls[0][2]).toMatchObject({ windowsHide: true });
   });
+
+  it("kills the group elsewhere, falls back to the pid, and accepts a process already gone", () => {
+    const failure = (code) => Object.assign(new Error(code), { code });
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw failure("ESRCH");
+    });
+    try {
+      expect(() => killTree(42, "linux")).not.toThrow();
+      expect(kill.mock.calls).toEqual([
+        [-42, "SIGKILL"],
+        [42, "SIGKILL"],
+      ]);
+      kill.mockImplementation(() => {
+        throw failure("EPERM");
+      });
+      expect(() => killTree(42, "linux")).toThrow("EPERM");
+    } finally {
+      kill.mockRestore();
+    }
+  });
 });
 
 /** A fake server process and clock: health answers after `readyAfter` polls, exit on demand. */
@@ -371,6 +391,26 @@ describe("startKeiko", () => {
     gone.exit(0);
     await exited.exited;
     expect(killLiveServers()).toBe(1);
+    expect(running.state.alive).toBe(false);
+    expect(killLiveServers()).toBe(0);
+  });
+
+  it("tries every kill, then throws the ones that failed", async () => {
+    killLiveServers(); // servers earlier tests left to their fakes
+    const stubborn = fakeWorld();
+    stubborn.deps.killTree = () => {
+      throw new Error("access denied");
+    };
+    await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4113 },
+      stubborn.deps,
+    );
+    const running = fakeWorld();
+    await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4114 },
+      running.deps,
+    );
+    expect(() => killLiveServers()).toThrow("1 kill(s) failed");
     expect(running.state.alive).toBe(false);
     expect(killLiveServers()).toBe(0);
   });

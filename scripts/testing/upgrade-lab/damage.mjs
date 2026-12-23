@@ -94,7 +94,14 @@ export function restoreSnapshot(sandbox, snapshotDir, options) {
 export function plantDamage({ kind, adapter, sandbox, seeded }) {
   const damage = adapter.damage[kind];
   if (damage === undefined) throw new BenchError("negative-control", `no damage for ${kind}`);
-  const removed = damage({ dataDir: sandbox.dataDir, profileDir: sandbox.profileDir, seeded });
+  let removed;
+  try {
+    removed = damage({ dataDir: sandbox.dataDir, profileDir: sandbox.profileDir, seeded });
+  } catch (error) {
+    throw new BenchError("negative-control", `the ${kind} damage could not be planted`, {
+      cause: error,
+    });
+  }
   if (removed < 1)
     throw new BenchError("negative-control", `the ${kind} damage found nothing to remove`);
   return removed;
