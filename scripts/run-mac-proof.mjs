@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { parseArgs, TextDecoder } from "node:util";
 
 import { approvedRelease } from "./lib/ci-local/node-release.mjs";
@@ -342,7 +342,23 @@ function prove(cwd, prepared, run, { at, key }) {
   return true;
 }
 
-const FLAGS = ["head", "vm", "vmtool", "ssh-key", "key", "pull", "out", "base", "check"];
+const PATH_FLAGS = ["vm", "vmtool", "ssh-key", "key", "out"];
+const FLAGS = ["head", "pull", "base", "check", ...PATH_FLAGS];
+
+// A path named on the command line is used only inside the working directory, the home folder or
+// the temporary folder, never where a crafted argument or a link points (SonarCloud S8707).
+function confined(flag, path) {
+  const inside = permittedNewPath(path);
+  if (inside !== undefined) return inside;
+  throw new NotCheckedError(
+    `--${flag} must lie in the working directory, the home folder or the temporary folder`,
+  );
+}
+
+function confinedPaths(values) {
+  const given = PATH_FLAGS.filter((flag) => values[flag] !== undefined);
+  return Object.fromEntries(given.map((flag) => [flag, confined(flag, values[flag])]));
+}
 
 function options(argv) {
   const spec = Object.fromEntries(FLAGS.map((name) => [name, { type: "string" }]));
@@ -361,24 +377,14 @@ function options(argv) {
   if (!/^[0-9a-f]{40}$/u.test(values.head)) throw new NotCheckedError("--head is a full commit id");
   const pull = Number(values.pull ?? 0);
   if (!Number.isSafeInteger(pull) || pull < 0) throw new NotCheckedError("--pull is a number");
-  return { ...values, sign, pull, check: values.check ?? "mac-arm64-secure-read" };
-}
-
-// A path named on the command line is used only inside the working directory, the home folder or
-// the temporary folder, never where a crafted argument or a link points (SonarCloud S8707).
-function confined(flag, path) {
-  const inside = permittedNewPath(path);
-  if (inside !== undefined) return inside;
-  throw new NotCheckedError(
-    `--${flag} must lie in the working directory, the home folder or the temporary folder`,
-  );
+  const check = values.check ?? "mac-arm64-secure-read";
+  return { ...values, ...confinedPaths(values), sign, pull, check };
 }
 
 function outputFolder(out) {
   if (out !== undefined) {
-    const directory = confined("out", out);
-    mkdirSync(directory, { recursive: true });
-    return directory;
+    mkdirSync(out, { recursive: true });
+    return out;
   }
   const parent = join(homedir(), "keiko-mac-checks");
   mkdirSync(parent, { recursive: true });
@@ -393,9 +399,8 @@ async function proveOne(cwd, values, tools, out) {
   const prepared = prepare({ ...values, cwd });
   const parse = pinnedParser({ lockfile: prepared.lockfile, directory: out, fetch: tools.fetch });
   if (tools.running()) throw new NotCheckedError("a VM of an earlier run is still running");
-  const vmtool = confined("vmtool", values.vmtool);
-  const vm = { tools: { ...tools, vmtool }, base: confined("vm", values.vm) };
-  const guest = new Guest({ ...vm, directory: out, sshKey: resolve(values["ssh-key"]) });
+  const vm = { tools: { ...tools, vmtool: values.vmtool }, base: values.vm };
+  const guest = new Guest({ ...vm, directory: out, sshKey: values["ssh-key"] });
   const stop = () => void guest.stop().finally(() => process.exit(2));
   for (const signal of SIGNALS) process.once(signal, stop);
   try {
@@ -410,7 +415,7 @@ async function proveOne(cwd, values, tools, out) {
     const write = () => writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`);
     write();
     if (values.sign) {
-      report.published = prove(cwd, prepared, run, { at, key: resolve(values.key) });
+      report.published = prove(cwd, prepared, run, { at, key: values.key });
       write();
     }
     return report;

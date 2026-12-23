@@ -188,6 +188,9 @@ node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <p
   --ssh-key <key of the VM> --key <signing key>
 ```
 
+Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`) must lie inside
+the working directory, the home folder or the temporary folder, after links are followed.
+
 Sign from a clean checkout of the current `dev`, best a clone used for nothing else: the command
 refuses any other. It takes nothing from the checkout's installed packages: the one parser it needs is
 downloaded as `dev`'s lockfile pins it and checked against that digest. It starts no VM while one of
@@ -220,7 +223,10 @@ The job `mac-proof` of `ci.yml` asks which checks are proven:
   script of its tree. The verifier runs on the Node.js of the runner image.
 - A job that did not succeed covers nothing.
 - It runs only for pull requests into `dev` from branches of this repository, never for a fork or for a
-  `release/`, `hotfix/` or `dependabot/` branch. Tags run everything on GitHub.
+  `release/`, `hotfix/` or `dependabot/` branch. The tag and publish workflows run their own jobs
+  and never read a proof, but they rely on the `dev` run of the tagged commit, which may reuse the
+  pull request's evidence. Cut releases from a `release/` or `hotfix/` branch, so that run is a full
+  one.
 - A proof counts only for the same tree, when `ci.yml` of the merge commit equals `dev`'s byte for
   byte, for 24 hours, and when no file of the verification itself changed. What the job runs from the
   tree is the code under test, as on a hosted runner.
