@@ -413,14 +413,11 @@ function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
   return [
     '    await ctx.shell.hook("create.before", (event) => {',
     "      for (const name of Object.keys(event.env ?? {})) {",
-    ...(windowsShell
-      ? [
-          "        const key = name.toUpperCase();",
-          '        if (ENV_DENYLIST.has(key) || key.startsWith("KEIKO_")) delete event.env[name];',
-        ]
-      : [
-          '        if (ENV_DENYLIST.has(name) || name.startsWith("KEIKO_")) delete event.env[name];',
-        ]),
+    // Windows reads an environment name without its case, so the strip does too.
+    windowsShell
+      ? "        const key = name.toUpperCase();"
+      : '        const key = process.platform === "win32" ? name.toUpperCase() : name;',
+    '        if (ENV_DENYLIST.has(key) || key.startsWith("KEIKO_")) delete event.env[name];',
     "      }",
     "      // The runtime's own package manager stays offline; a shell may reach registries at Full access",
     "      // or, below it, only the relay that a bound npm registry of the person names.",

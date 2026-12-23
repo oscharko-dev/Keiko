@@ -85,6 +85,7 @@ async function pluginHarness(
   answer: { readonly effect: "allow" | "deny"; readonly message?: string } = { effect: "allow" },
   extraEnv: Readonly<Record<string, string>> = {},
   source: string = createGeneratedOpenCodeNativePolicyPlugin(),
+  platform: NodeJS.Platform = "darwin",
 ): Promise<Harness> {
   const requests: PolicyRequest[] = [];
   const fetch = (_url: string, init: { body: string }): Promise<Response> => {
@@ -97,6 +98,7 @@ async function pluginHarness(
       .replace("export default", "const plugin =") + "\nplugin;",
   ).runInNewContext({
     process: {
+      platform,
       env: {
         KEIKO_TOOL_FACADE_URL: "http://127.0.0.1:9/facade",
         KEIKO_TOOL_FACADE_CAPABILITY: "capability",
@@ -245,6 +247,38 @@ describe("generated native policy plugin resource bounds (#3897)", () => {
     await harness.evaluate(atBound);
     expect(atBound.effect).toBe("allow");
     expect(harness.requests).toHaveLength(1);
+  });
+});
+
+describe("the environment of a shell the native agent starts", () => {
+  async function shellEnvironment(platform: NodeJS.Platform): Promise<readonly string[]> {
+    const harness = await pluginHarness(
+      "supervised-coding",
+      { effect: "allow" },
+      {},
+      createGeneratedOpenCodeNativePolicyPlugin(),
+      platform,
+    );
+    const env = {
+      KEIKO_TOOL_FACADE_CAPABILITY: "a",
+      Keiko_Model_Gateway_Capability: "b",
+      opencode_server_password: "c",
+      Path: "p",
+    };
+    harness.shell({ env });
+    return Object.keys(env);
+  }
+
+  it("keeps Keiko's keys out on Windows whatever the case of their names", async () => {
+    expect(await shellEnvironment("win32")).toEqual(["Path"]);
+  });
+
+  it("compares names with their case where the system does", async () => {
+    expect(await shellEnvironment("darwin")).toEqual([
+      "Keiko_Model_Gateway_Capability",
+      "opencode_server_password",
+      "Path",
+    ]);
   });
 });
 
