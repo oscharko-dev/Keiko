@@ -468,7 +468,7 @@ export function openCodeNativeVerificationScope(command: string, windows = false
 // The check calls a line may narrow by naming files, each with the call that runs them all. Nothing
 // else is equated: another script, an option or a package selector is a check of its own.
 const NARROWABLE_CALL =
-  /^((?:CI=(?:1|true) )?(?:node --test|npx (?:vitest run|jest|mocha|playwright test)|(?:python3? -m )?pytest|npm (?:test|run [A-Za-z0-9_-]+)(?= --)))(?: --)?((?: [A-Za-z0-9_][A-Za-z0-9_./-]*)+)$/u;
+  /^((?:CI=(?:1|true) )?(?:node --test|npx (?:vitest run|jest|mocha|playwright test)|(?:python3? -m )?pytest|npm (?:test|run test(?::[A-Za-z0-9_-]+)?)(?= --)))(?: --)?((?: (?:\.\/)?[A-Za-z0-9_][A-Za-z0-9_./-]*)+)(?: 2>&1)?$/u;
 
 // The same line without its file names, or undefined when the line is not such a narrowing.
 function wholeRunLine(command: string): string | undefined {
