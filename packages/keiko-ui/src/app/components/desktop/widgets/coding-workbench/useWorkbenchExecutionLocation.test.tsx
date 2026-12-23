@@ -113,7 +113,7 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
     offered: undefined,
     record,
   });
-  useRecordedWorkPlace(instance, root, record, setRecord);
+  useRecordedWorkPlace(instance, root, selected, record, setRecord);
   const state = useWorkbenchExecutionLocation({
     ...heldCheckout,
     root,
@@ -302,10 +302,24 @@ describe("a window whose worktree is gone", () => {
   ] as const)("writes down where it works: %s", (_what, saved, instance, next) => {
     const onRecord = vi.fn();
     renderHook(() => {
-      useRecordedWorkPlace(instance, "/repo", { ...NEW_WINDOW, ...saved }, onRecord);
+      useRecordedWorkPlace(instance, "/repo", undefined, { ...NEW_WINDOW, ...saved }, onRecord);
     });
     expect(onRecord).toHaveBeenCalledExactlyOnceWith({ ...NEW_WINDOW, ...next });
   });
+
+  // The choice is stored before the workspace follows it. Seen again in between, the old worktree
+  // replaced the chosen Local, and the way back to the repository opened a worktree unasked.
+  it.each([true, false])(
+    "keeps a chosen Local while the worktree is still active: %s",
+    (complete) => {
+      const onRecord = vi.fn();
+      const chosen = { complete, worktreeRoots: [], localRoots: ["/repo"] };
+      renderHook(() => {
+        useRecordedWorkPlace(worktreeOfTheWindow, "/repo", "local", chosen, onRecord);
+      });
+      expect(onRecord).not.toHaveBeenCalled();
+    },
+  );
 
   // An older Keiko could move a window to Local unasked, so seeing it there is no choice.
   it.each([[{}], [{ worktreeRoots: ["/other", "/repo"] }]] as const)(
@@ -314,7 +328,7 @@ describe("a window whose worktree is gone", () => {
       const onRecord = vi.fn();
       renderHook(() => {
         const older = { ...NEW_WINDOW, complete: false, ...saved };
-        useRecordedWorkPlace(LOCAL, "/repo", older, onRecord);
+        useRecordedWorkPlace(LOCAL, "/repo", undefined, older, onRecord);
       });
       expect(onRecord).not.toHaveBeenCalled();
     },
@@ -359,7 +373,7 @@ describe("a window whose worktree is gone", () => {
     const onRecord = vi.fn();
     renderHook(() => {
       const record = { ...NEW_WINDOW, worktreeRoots: ["/other"] };
-      useRecordedWorkPlace(instance, "/other", record, onRecord);
+      useRecordedWorkPlace(instance, "/other", undefined, record, onRecord);
     });
     expect(onRecord).not.toHaveBeenCalled();
   });
@@ -372,7 +386,7 @@ describe("a window whose worktree is gone", () => {
     const onRecord = vi.fn();
     renderHook(() => {
       const record = { ...NEW_WINDOW, worktreeRoots: ["/repo", "/shown"] };
-      useRecordedWorkPlace(instance, "/shown", record, onRecord);
+      useRecordedWorkPlace(instance, "/shown", undefined, record, onRecord);
     });
     expect(onRecord).not.toHaveBeenCalled();
   });

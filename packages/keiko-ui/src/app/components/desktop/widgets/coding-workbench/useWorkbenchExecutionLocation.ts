@@ -53,11 +53,12 @@ const OPERATOR = "studio-operator";
  * Records where the window works, as soon as its workspace says so. Another repository or no active
  * workspace changes nothing about it: coming back must not open the person's own folder. An older
  * Keiko could move its window to Local unasked, so without a complete record only the person's
- * choice makes Local a record.
+ * choice makes Local a record. A choice the workspace does not follow yet is not overwritten by it.
  */
 export function useRecordedWorkPlace(
   instance: WorkspaceInstance | null,
   shownRoot: string | null,
+  selected: WorkbenchExecutionLocation | undefined,
   record: WorkPlaceRecord = UNKNOWN_WORK_PLACES,
   onRecord: ((record: WorkPlaceRecord) => void) | undefined,
 ): void {
@@ -66,7 +67,8 @@ export function useRecordedWorkPlace(
   const place = instance?.executionLocation === "local" ? "local" : "worktree";
   const known = JSON.stringify(record);
   const remember = useEffectEvent((): void => {
-    if (root === undefined || (place === "local" && !record.complete)) return;
+    if (root === undefined || (selected ?? place) !== place) return;
+    if (place === "local" && !record.complete) return;
     const next = workPlacesAfter(record, root, place);
     if (next !== record) onRecord?.(next);
   });

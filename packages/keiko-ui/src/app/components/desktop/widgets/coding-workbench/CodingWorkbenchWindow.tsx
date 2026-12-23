@@ -1830,6 +1830,7 @@ export function CodingWorkbenchWindow({
   useRecordedWorkPlace(
     activeWorkspace.activeInstance,
     repositoryRoot,
+    selectedLocation,
     workPlaces,
     onRecordWorkPlace,
   );
