@@ -2347,30 +2347,65 @@ describe("the workflow", () => {
           GITHUB_REPOSITORY: "o/r",
           RUN_URL: "https://example.invalid/runs/1",
           issue: step(name).env.issue,
+          NOTICE_BOARD: "https://example.invalid/issues/1",
         },
       });
       const text = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
-      return { status: result.status, output: text(output), calls: text(calls) };
+      const { status, stdout } = result;
+      return { status, stdout, output: text(output), calls: text(calls) };
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   }
 
-  it.skipIf(process.platform === "win32").each([0, 1, 2, 3])(
-    "keeps exit code %i of the measurement",
-    (nodeExit) => {
-      const result = shell("Measure and update the notice board", { nodeExit, args: ["-e"] });
-      expect(result.status).toBe(nodeExit);
-      expect(result.output).toBe(`code=${String(nodeExit)}\n`);
-      expect(result.calls).toContain("report-process-control.mjs --publish");
-    },
-  );
+  // An alarm is a finding about the process: red would hide the real reds of the commit it stands on.
+  it.skipIf(process.platform === "win32").each([
+    [0, 0],
+    [3, 0],
+    [1, 1],
+    [2, 2],
+  ])("after exit code %i of the measurement the step ends with %i", (nodeExit, status) => {
+    const result = shell("Measure and update the notice board", { nodeExit, args: ["-e"] });
+    expect(result.status).toBe(status);
+    expect(result.output).toBe(nodeExit === 0 ? "calm=yes\n" : "");
+    expect(result.calls).toContain("report-process-control.mjs --publish");
+    const warning = "::warning title=Process control alarm::";
+    expect(result.stdout.includes(warning)).toBe(nodeExit === 3);
+    expect(result.stdout.includes("https://example.invalid/issues/1")).toBe(nodeExit === 3);
+  });
+
+  it("gives every step less time than the job, so a stalled one still raises the alarm", () => {
+    const { steps, "timeout-minutes": whole } = source.jobs.measure;
+    const limits = steps.map((entry) => entry["timeout-minutes"]);
+    expect(limits.every((limit) => Number.isInteger(limit) && limit > 0)).toBe(true);
+    expect(limits.reduce((sum, limit) => sum + limit, 0)).toBeLessThan(whole);
+  });
+
+  it("lets local proofs count only after a measurement without a stopping alarm", () => {
+    const { measure: measuring, permit } = source.jobs;
+    expect(measuring.outputs).toEqual({ calm: "${{ steps.measure.outputs.calm }}" });
+    expect(step("Measure and update the notice board").id).toBe("measure");
+    expect(permit.needs).toBe("measure");
+    expect(permit.if).toBe("${{ needs.measure.outputs.calm == 'yes' }}");
+    expect(permit.permissions).toEqual({});
+    expect(JSON.stringify(source.jobs)).not.toContain("continue-on-error");
+    // The lock names both jobs, so the document and the workflow must not drift apart.
+    const lock = readText("docs/qa/process-control.md").split("### The lock on proof reuse")[1];
+    expect(lock).toContain(`\`${permit.name}\``);
+    expect(lock).toContain(`\`${measuring.name}\``);
+    const board = `/issues/${String(committed.noticeBoardIssue)}`;
+    expect(step("Measure and update the notice board").env.NOTICE_BOARD).toMatch(
+      new RegExp(`${board}$`, "u"),
+    );
+  });
 
   it.skipIf(process.platform === "win32")(
     "raises one measurement alarm, and only when nothing was measured",
     () => {
       const name = "Raise an alarm when nothing was measured";
-      expect(step(name).if).toBe("${{ failure() && steps.measure.outputs.code != '3' }}");
+      expect(step(name).if).toBe("${{ failure() }}");
+      // Last, because it sees only the failures of the steps before it.
+      expect(source.jobs.measure.steps.at(-1).name).toBe(name);
       const raised = shell(name, {});
       expect(raised.status).toBe(0);
       expect(raised.calls).toContain(`issues/${String(committed.noticeBoardIssue)}/comments`);

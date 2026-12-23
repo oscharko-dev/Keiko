@@ -3,13 +3,13 @@
 # pull-request runs or unstable tests rise, and whether a scheduled quality run is missing. Alarms go
 # to one permanent issue, one comment each.
 #
-# A run that concludes `success` is meant as the permission for local proofs to replace a check: an
-# open stopping alarm, a failed measurement and a run that never happened all lack it.
+# An open alarm leaves the run green: it is no fault of the commit. Red means that nobody measured. Only
+# the job `Local proofs may count` permits a local proof; with a stopping alarm it is skipped.
 #
 # `workflow_run` is the only trigger GitHub offers for "this check has finished"; on the push itself no
 # result exists yet. CodeQL was the last check of 15 of the 20 merges before 2026-12-22 04:48Z. One
 # start per merge keeps the requests below the hourly limit; a check that ends later is judged by the
-# next measurement, so until then a success says nothing about that check.
+# next measurement, so until then the permission says nothing about that check.
 # Of the triggering run only its origin is read, nothing is executed: the checkout is always `dev`.
 #
 # It reads metadata only, never a log, an artifact or a pull request's code. No `npm ci`: the report
@@ -46,8 +46,11 @@ jobs:
       group: process-control
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # A healthy measurement takes 15 seconds to about two minutes; 10 bounds a stalled API.
-    timeout-minutes: 10
+    # A healthy measurement takes 15 seconds to about two minutes. The limits of the steps add up to less
+    # than this one: when the job itself runs out of time, GitHub cancels it and no alarm step runs.
+    timeout-minutes: 20
+    outputs:
+      calm: ${{ steps.measure.outputs.calm }}
     permissions:
       actions: read
       # Why a failed job never started stands in its annotation, which `actions` does not cover.
@@ -57,15 +60,18 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           # `dev`. Named as the default branch, never as anything the triggering run brings along.
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 2
         with:
           node-version: "26.13.1"
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
+        timeout-minutes: 1
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Measure and update the notice board
         id: measure
@@ -74,16 +80,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          NOTICE_BOARD: ${{ github.server_url }}/${{ github.repository }}/issues/4951
         run: |
           set +e
           node scripts/report-process-control.mjs --publish
           code=$?
-          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+          # A word: `== '0'` compares numbers, and an unset output could count as 0.
+          if [ "${code}" -eq 0 ]; then
+            echo "calm=yes" >> "${GITHUB_OUTPUT}"
+          fi
+          # Exit 3 is a measured alarm. It is on the notice board and in the summary of this run.
+          if [ "${code}" -eq 3 ]; then
+            echo "::warning title=Process control alarm::No local proof may replace a check on GitHub. ${NOTICE_BOARD}"
+            exit 0
+          fi
           exit "${code}"
-      # Exit 3 is a measured alarm and already on the board. Everything else means nobody measured,
-      # which must not look like "no alarm". Plain shell, because the program itself may be broken.
+      # Nobody measured, and that must not look like "no alarm". Plain shell, because the program itself
+      # may be broken.
       - name: Raise an alarm when nothing was measured
-        if: ${{ failure() && steps.measure.outputs.code != '3' }}
+        if: ${{ failure() }}
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -111,3 +127,15 @@ jobs:
           esac
           page="$(printf '%s%s\n\n%s\n' "${note}" "${RUN_URL}" "${page}")"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${issue}" -f body="${page}" --silent
+
+  # The lock on proof reuse (docs/qa/process-control.md). Skipped is not a permission.
+  permit:
+    name: Local proofs may count
+    needs: measure
+    if: ${{ needs.measure.outputs.calm == 'yes' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Say what this success means
+        run: echo "Measured, and no open alarm stops local proofs."

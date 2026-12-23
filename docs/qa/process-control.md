@@ -142,7 +142,9 @@ ones into the plan and set `flowLimitsSettled` to `true`. From then on the plan 
 ## When it alarms
 
 1. **Stop.** While an alarm marked "no local proof replaces a check on GitHub" is open, the workflow
-   ends red, which keeps local proofs from counting (below). Start no further gate change.
+   skips its job `Local proofs may count`, which keeps local proofs from counting (below). The run
+   itself stays green and carries a warning, because the alarm says nothing about the commit it stands
+   on. Start no further gate change.
 2. **Contain.** If a gate change let the defects through, take its way back. The alarm names the newest
    one that is older than the newest defect: the time a finding was reported, not the merge it is
    counted at, and for a red full control the start of its first red run.
@@ -194,18 +196,20 @@ A control that stops working must not look like a calm process:
   the window is full. That run ends red, so it permits nothing; if GitHub refuses the alarm as well, the
   board is simply not updated. The next measurement judges both merges.
 - **The workflow does not run at all.** The board says when it was last measured, and a local proof may
-  count only after a recent success (below).
+  count only after a recent permission (below).
 
 ### The lock on proof reuse
 
 No local proof replaces a GitHub check yet. This is the contract for the change that introduces it:
-a proof from a developer machine counts only while the newest `process-control.yml` run on `dev`
-that finished without being skipped ended `success` and is at most 36 hours old, and its verifier reads that rule from the base
-revision, not from the pull request. An open stopping alarm, a failed measurement and a silent
-control then all lead to the same safe state: every check runs on GitHub. After a merge the previous
-verdict stands until CodeQL has finished, usually within 40 minutes. It was the last check of 15 of the
-20 merges before 2026-12-22. A check that ends later is judged by the next measurement, at the latest
-after the next six-hourly one.
+a proof from a developer machine counts only while the job `Local proofs may count` ended `success`
+in the newest `process-control.yml` run on `dev` that finished without being skipped, and the job
+`Measure the delivery process` of that run finished at most 36 hours ago. Its verifier reads that
+rule from the base revision, not from the pull request. The conclusion of the run is never the
+permission: a run with an open alarm is also green, and only its job is skipped. An open stopping
+alarm, a failed measurement and a silent control then all lead to the same safe state: every check
+runs on GitHub. After a merge the previous verdict stands until CodeQL has finished, usually within
+40 minutes. It was the last check of 15 of the 20 merges before 2026-12-22. A check that ends later
+is judged by the next measurement, at the latest after the next six-hourly one.
 
 While local proofs are only compared with GitHub and replace nothing yet, `--proofs <file.jsonl>`
 adds those comparisons to a run by hand: one local green that GitHub calls red ends it with exit 3.
