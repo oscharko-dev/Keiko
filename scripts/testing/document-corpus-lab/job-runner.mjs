@@ -68,6 +68,15 @@ function labFailedInJob(code, result) {
   return (code === BENCH_ERROR_EXIT && result?.benchError !== undefined) || code === LAB_IO_EXIT;
 }
 
+// A clean exit: completed with a readable result. A child that wrote its result and said so but
+// left one the lab cannot read hit the lab's own I/O; one that ended without saying so was ended by
+// someone else (the product, once started).
+function cleanExit(result, done, started) {
+  if (result !== undefined && result.benchError === undefined) return "completed";
+  if (done || !started) return "bench-error";
+  return "crash";
+}
+
 /** How a finished job process is classified; only counts and closed statuses leave it. */
 export function classifyExit({
   hung,
@@ -77,11 +86,13 @@ export function classifyExit({
   result,
   memoryLimitBytes,
   started = true,
+  done = false,
 }) {
-  if (hung) return "hang";
+  // A child silent before the lab's own modules loaded never reached the product.
+  if (hung) return started ? "hang" : "bench-error";
   if (overMemory(memoryMarker, peakRssBytes, memoryLimitBytes)) return "memory-limit";
   if (labFailedInJob(code, result)) return "bench-error";
-  if (code === 0 && result !== undefined && result.benchError === undefined) return "completed";
+  if (code === 0) return cleanExit(result, done, started);
   // A process that never started, or ended before the lab's own modules loaded, is the lab's failure.
   return started ? "crash" : "bench-error";
 }
@@ -196,40 +207,49 @@ export function spawnJob(spec, options = {}) {
   );
 }
 
+// What the job said about itself: `started` once the lab's own modules loaded, `done` once its
+// result was written.
+function trackLifecycle(child) {
+  const state = { hung: false, started: false, done: false };
+  child.on("message", (message) => {
+    if (message?.type === "started") state.started = true;
+    if (message?.type === "done") state.done = true;
+  });
+  return state;
+}
+
+function classifyFinished(code, state, { limits, stderrTail, elapsed }) {
+  const peakRssBytes = readPeak(limits.peakPath);
+  const result = readResult(limits.resultPath);
+  const status = classifyExit({
+    ...state,
+    code,
+    peakRssBytes,
+    memoryMarker: stderrTail().includes(MEMORY_MARKER),
+    result,
+    memoryLimitBytes: limits.memoryLimitBytes,
+  });
+  const kept = status === "completed" ? result : undefined;
+  return { status, exitCode: code, result: kept, peakRssBytes, durationMs: elapsed() };
+}
+
 function awaitEnd(child, limits, elapsed) {
-  const { resultPath, peakPath, memoryLimitBytes, noProgressMs, timers, probe } = limits;
+  const { noProgressMs, timers, probe } = limits;
   return new Promise((resolvePromise) => {
-    let hung = false;
     let settled = false;
-    let started = false;
-    child.on("message", (message) => {
-      if (message?.type === "started") started = true;
-    });
+    const state = trackLifecycle(child);
     const stderrTail = collectStderrTail(child);
-    const stopWatch = watchProgress(
-      child,
-      noProgressMs,
-      () => {
-        hung = true;
-        child.kill("SIGKILL");
-      },
-      { timers, probe },
-    );
-    const classify = (code) => {
-      const peakRssBytes = readPeak(peakPath);
-      const result = readResult(resultPath);
-      const memoryMarker = stderrTail().includes(MEMORY_MARKER);
-      const input = { hung, code, peakRssBytes, memoryMarker, result, memoryLimitBytes, started };
-      const status = classifyExit(input);
-      const kept = status === "completed" ? result : undefined;
-      return { status, exitCode: code, result: kept, peakRssBytes, durationMs: elapsed() };
+    const onHang = () => {
+      state.hung = true;
+      child.kill("SIGKILL");
     };
+    const stopWatch = watchProgress(child, noProgressMs, onHang, { timers, probe });
     const finish = (code) => {
       if (settled) return;
       settled = true;
       stopWatch();
       try {
-        resolvePromise(classify(code));
+        resolvePromise(classifyFinished(code, state, { limits, stderrTail, elapsed }));
       } catch {
         // The lab could not read what the job left (a locked or vanished file): its own failure.
         const durationMs = elapsed();

@@ -268,11 +268,12 @@ function cancelledMidway(cancelled, corpusSize) {
 /**
  * How the cancelled run broke the cancel contract, or null for the only two outcomes that are not
  * the product's finding: it ended `cancelled` in the middle (judged further), or it settled every
- * document only through work already under way when the cancel came (the lab could not test).
- * Every other outcome is named, fail-closed: a fatal failure, which wins over a cancel in the product
- * (resolveJobStatus); fewer settled documents than the cancel waited for; `cancelled` though the lab
- * never sent the cancel; a cancel ignored to the end or past every document by starting new ones; or
- * counters that contradict the documents the lab saw settle.
+ * document, by its counters and by the events the lab saw alike, only through work already under
+ * way when the cancel came (the lab could not test). Every other outcome is named, fail-closed: a
+ * fatal failure, which wins over a cancel in the product (resolveJobStatus); fewer settled documents
+ * than the cancel waited for; `cancelled` though the lab never sent the cancel; a cancel ignored to
+ * the end or past every document by starting new ones; or counters that contradict the corpus size or
+ * the documents the lab saw settle.
  */
 function cancelBreach(cancelled, corpusSize, cancelAfter) {
   const { status } = cancelled.job;
@@ -282,10 +283,17 @@ function cancelBreach(cancelled, corpusSize, cancelAfter) {
     return `cancel-not-reached:${String(cancelAfter)}`;
   }
   if (status !== "cancelled") return "cancel-not-honoured";
+  return cancelledRunBreach(cancelled, corpusSize, cancelAfter);
+}
+
+// A run that ended `cancelled` on the lab's cancel: its counters must fit the corpus and what the lab
+// saw; past every document it must have started nothing new after the cancel.
+function cancelledRunBreach(cancelled, corpusSize, cancelAfter) {
   const settled = settledAtCancel(cancelled.job);
-  if (!(settled >= cancelAfter)) return "job-counters-inconsistent";
+  if (!(settled >= cancelAfter && settled <= corpusSize)) return "job-counters-inconsistent";
   if (settled < corpusSize) return null;
-  return (cancelled.startedAfterAbort ?? 0) > 0 ? "cancel-not-honoured" : null;
+  if ((cancelled.startedAfterAbort ?? 0) > 0) return "cancel-not-honoured";
+  return cancelled.settledSeen === corpusSize ? null : "job-counters-inconsistent";
 }
 
 function unhonouredCancelProblems(result, named) {

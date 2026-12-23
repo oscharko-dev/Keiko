@@ -232,7 +232,8 @@ export async function runOnce(product, store, options) {
     }
     if (step.done === true) break;
     heartbeat();
-    const flaw = eventFlaw(step.value);
+    // Nothing may follow the job's end: an event after it is the job's finding too.
+    const flaw = watch.terminal === undefined ? eventFlaw(step.value) : "malformed-event:after-end";
     if (flaw === null) observeEvent(watch, step.value);
     else malformed.add(flaw);
   }
@@ -250,6 +251,8 @@ export async function runOnce(product, store, options) {
     // Documents the job first reported after the cancel: work it started although asked to stop.
     startedAfterAbort:
       watch.seenAtAbort === undefined ? 0 : tracker.seenCount() - watch.seenAtAbort,
+    // Documents the lab saw settle, checked against the product's own counters.
+    settledSeen: tracker.settledCount(),
     notRunning,
     documents: tracker.snapshot(),
     names: tracker.names(),
@@ -273,6 +276,7 @@ function runSummary(run) {
     malformedEvents: run.malformedEvents,
     abortSent: run.abortSent,
     startedAfterAbort: run.startedAfterAbort,
+    settledSeen: run.settledSeen,
     notRunning: run.notRunning,
   };
 }
@@ -374,7 +378,10 @@ async function main(specPath) {
     process.exit(BENCH_ERROR_EXIT);
   }
   writeRecord(spec.resultPath, result);
-  send({ type: "done" });
+  // `done` says the result is written; the exit waits until the parent has it.
+  await new Promise((resolve) =>
+    process.send ? process.send({ type: "done" }, resolve) : resolve(),
+  );
   process.exit(0);
 }
 

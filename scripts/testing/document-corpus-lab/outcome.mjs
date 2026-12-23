@@ -73,36 +73,41 @@ const isObject = (value) => typeof value === "object" && value !== null;
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
 const isError = (value) => isObject(value) && typeof value.code === "string";
+const isText = (value) => typeof value === "string";
+const optionalText = (value) => value === undefined || typeof value === "string";
 const RESULT_COUNTERS = [
   "totalDocuments",
   "processedDocuments",
   "failedDocuments",
   "skippedDocuments",
 ];
-// IndexingResult as the lab reads it: a status, whole-number counters, and a failure with a code.
+// IndexingResult as the lab reads it: whole-number counters and a failure with a code.
 const isResult = (value) =>
   isObject(value) &&
-  typeof value.status === "string" &&
   RESULT_COUNTERS.every((key) => isCount(value[key])) &&
   (value.lastError === undefined || isError(value.lastError));
+// Each terminal kind carries a result with its own status (the orchestrator's terminal step).
+const endsWith = (status) => (event) => isResult(event.result) && event.result.status === status;
+const SKIP_REASONS = new Set(["unchanged", "already-embedded", "unsupported"]);
 
 /** The kinds that end a job; each carries the job's result. */
 export const TERMINAL_KINDS = new Set(["job-completed", "job-cancelled", "job-failed"]);
 
-// Every kind of the product's closed IndexingEvent union, with the fields the lab reads. Product
-// output is untrusted: an event of another kind or without those fields is the job's finding, never
-// a fault of the lab's tracking.
+// Every kind of the product's closed IndexingEvent union, with the fields the lab reads and their
+// closed values. Product output is untrusted: an event of another kind, without those fields or with
+// a value outside its union is the job's finding, never a fault of the lab's tracking.
 const EVENT_SHAPES = {
   "job-started": () => true,
-  "document-discovered": () => true,
-  "document-extracted": (event) => typeof event.relativePath === "string",
-  "document-chunked": (event) => isCount(event.chunkCount),
-  "document-embedded": (event) => isCount(event.vectorCount),
-  "document-skipped": (event) => typeof event.reason === "string",
-  "document-failed": (event) => isError(event.error),
-  "job-completed": (event) => isResult(event.result),
-  "job-cancelled": (event) => isResult(event.result),
-  "job-failed": (event) => isResult(event.result),
+  "document-discovered": (event) => isText(event.relativePath),
+  "document-extracted": (event) => isText(event.documentId) && isText(event.relativePath),
+  "document-chunked": (event) => isText(event.documentId) && isCount(event.chunkCount),
+  "document-embedded": (event) => isText(event.documentId) && isCount(event.vectorCount),
+  "document-skipped": (event) => isText(event.documentId) && SKIP_REASONS.has(event.reason),
+  "document-failed": (event) =>
+    optionalText(event.documentId) && optionalText(event.relativePath) && isError(event.error),
+  "job-completed": endsWith("succeeded"),
+  "job-cancelled": endsWith("cancelled"),
+  "job-failed": endsWith("failed"),
 };
 
 /** The problem with an event the product yielded, or null when the lab can read it. */

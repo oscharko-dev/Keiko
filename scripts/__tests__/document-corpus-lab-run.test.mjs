@@ -167,7 +167,12 @@ describe("document corpus lab: measured job process", () => {
   it("classifies a crash, a hang, a runaway and a job that cannot set itself up", async () => {
     const crash = childScript(dir, "crash", `${STARTED}process.exit(7);\n`);
     const early = childScript(dir, "early", "process.exit(7);\n");
-    const hang = childScript(dir, "hang", "setInterval(() => undefined, 1000);\n");
+    const hang = childScript(dir, "hang", `${STARTED}setInterval(() => undefined, 1000);\n`);
+    const unstartedHang = childScript(
+      dir,
+      "unstarted-hang",
+      "setInterval(() => undefined, 1000);\n",
+    );
     const runaway = childScript(
       dir,
       "runaway",
@@ -199,6 +204,13 @@ describe("document corpus lab: measured job process", () => {
       noProgressMs: 300,
     });
     expect(hung.status).toBe("hang");
+    // Silent before the lab's own modules loaded: it never reached the product.
+    const neverStarted = await spawnJob(spec, {
+      jobDir: join(dir, "j-unstarted-hang"),
+      childPath: unstartedHang,
+      noProgressMs: 300,
+    });
+    expect(neverStarted.status).toBe("bench-error");
     const ran = await spawnJob(spec, {
       jobDir: join(dir, "j-runaway"),
       childPath: runaway,
@@ -383,6 +395,7 @@ describe("document corpus lab: run edge cases", () => {
           escaped: null,
           abortSent: true,
           startedAfterAbort: 0,
+          settledSeen: 2,
         },
         resumed: { job: { status: "succeeded" }, notRunning: true, escaped: null },
         documents: {},
@@ -552,6 +565,7 @@ describe("document corpus lab: progress, exits and environment", () => {
       { mode: "single", docsDir: dir, storeDir },
       { jobDir: join(dir, "j-grows"), forkImpl: () => silent, timers, noProgressMs: 1000 },
     );
+    silent.emit("message", { type: "started" });
     writeFileSync(join(storeDir, "knowledge.sqlite-wal"), "window 1");
     timers.advance(1000);
     expect(silent.killed).toBe(false);
@@ -585,6 +599,7 @@ describe("document corpus lab: progress, exits and environment", () => {
       timers,
       noProgressMs: 1000,
     });
+    silent.emit("message", { type: "started" });
     timers.advance(999);
     expect(silent.killed).toBe(false);
     timers.advance(1);
@@ -599,6 +614,26 @@ describe("document corpus lab: progress, exits and environment", () => {
     const job = await spawnJob(spec, { jobDir: join(dir, "j-abort"), childPath: abort });
     expect(job).toMatchObject({ status: "crash", exitCode: 3 });
   }, 60_000);
+
+  it("names a result the job wrote but the lab cannot read as the lab's failure", async () => {
+    const child = fakeChild();
+    const jobDir = join(dir, "j-unreadable-result");
+    mkdirSync(join(jobDir, "result.json"), { recursive: true });
+    const pending = spawnJob(
+      { mode: "single", docsDir: dir, storeDir: dir },
+      { jobDir, forkImpl: () => child, timers: manualTimers() },
+    );
+    writeFileSync(join(jobDir, "result.json", "x"), "");
+    child.emit("message", { type: "started" });
+    child.emit("message", { type: "done" });
+    child.emit("close", 0);
+    expect((await pending).status).toBe("bench-error");
+    // Without `done`, a clean exit after the start without a result was the product's doing.
+    expect(classifyExit({ hung: false, code: 0, result: undefined, started: true })).toBe("crash");
+    expect(
+      classifyExit({ hung: false, code: 0, result: undefined, started: true, done: true }),
+    ).toBe("bench-error");
+  });
 
   it("names a file the lab cannot read after the job as the lab's failure", async () => {
     const child = fakeChild();
@@ -660,6 +695,7 @@ function cancelResumeStub({
   errors = [],
   abortSent = true,
   startedAfterAbort = 0,
+  settledSeen = settled,
 }) {
   return () =>
     completed({
@@ -672,6 +708,7 @@ function cancelResumeStub({
         escaped,
         abortSent,
         startedAfterAbort,
+        settledSeen,
       },
       resumed:
         resumed === null ? null : { job: { status: "succeeded" }, notRunning: true, escaped: null },
@@ -702,6 +739,11 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
     // Every other outcome is the product's finding, fail-closed.
     const zero = await runStubbed(fixture, cancelResumeStub({ settled: 0 }));
     expect(zero.cancelResume.problems[0]).toBe("job-counters-inconsistent");
+    // Counters past the corpus, or every document settled by the counters but not by the events.
+    const overcount = await runStubbed(fixture, cancelResumeStub({ settled: 5 }));
+    expect(overcount.cancelResume.problems[0]).toBe("job-counters-inconsistent");
+    const unseen = await runStubbed(fixture, cancelResumeStub({ settled: 2, settledSeen: 1 }));
+    expect(unseen.cancelResume.problems[0]).toBe("job-counters-inconsistent");
     const unreached = await runStubbed(
       fixture,
       cancelResumeStub({ settled: 1, status: "succeeded", abortSent: false }),
@@ -1026,6 +1068,37 @@ describe("document corpus lab: who a throw belongs to", () => {
     const run = await runOnce(fakeProduct([], new RangeError("x")), {}, options);
     expect(run.escaped).toBe("RangeError");
     expect(run.job.status).toBe("no-terminal-event");
+  });
+
+  it("checks every field the lab reads against its closed values", async () => {
+    const holder = Object.create(null);
+    const result = (status) => ({
+      status,
+      totalDocuments: 1,
+      processedDocuments: 1,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+    });
+    const run = await runOnce(
+      fakeProduct([
+        { kind: "document-embedded", documentId: holder, vectorCount: 1 },
+        { kind: "document-failed", relativePath: holder, error: { code: "PARSER_FAILED" } },
+        { kind: "document-skipped", documentId: "d", reason: "bored" },
+        { kind: "job-completed", result: result("cancelled") },
+        { kind: "job-completed", result: result("succeeded") },
+        { kind: "document-discovered", relativePath: "late.pdf" },
+      ]),
+      {},
+      options,
+    );
+    expect(run.malformedEvents).toEqual([
+      "malformed-event:after-end",
+      "malformed-event:document-embedded",
+      "malformed-event:document-failed",
+      "malformed-event:document-skipped",
+      "malformed-event:job-completed",
+    ]);
+    expect(run.job.status).toBe("succeeded");
   });
 
   it("records events the lab cannot read as the job's finding", async () => {
