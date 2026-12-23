@@ -8,8 +8,11 @@ import process from "node:process";
 import { clearInterval, setInterval } from "node:timers";
 import { fileURLToPath } from "node:url";
 
+const SCRIPT = fileURLToPath(import.meta.url);
 const SUFFIX = ".keiko-lab-neighbour";
-const PAUSE_MS = 15;
+// The strong case: more than thirty changes a second in each folder.
+export const BUSY_PAUSE_MS = 15;
+const CLEANING_PAUSE_MS = 15;
 
 function ignoreNeighbour(repository) {
   const info = join(repository, ".git", "info");
@@ -18,9 +21,9 @@ function ignoreNeighbour(repository) {
 }
 
 /** Starts the neighbour; `end` stops it and tells how many files it made beside the project's. */
-export function startBusyFolder(repository, folders) {
+export function startBusyFolder(repository, folders, pauseMs = BUSY_PAUSE_MS) {
   ignoreNeighbour(repository);
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...folders], {
+  const child = spawn(process.execPath, [SCRIPT, String(pauseMs), ...folders], {
     stdio: ["pipe", "pipe", "inherit"],
     windowsHide: true,
   });
@@ -50,7 +53,7 @@ function attempt(change) {
   }
 }
 
-function runNeighbour(folders) {
+function runNeighbour([pauseMs, ...folders]) {
   const files = folders.map((folder) => join(folder, `file${SUFFIX}`));
   let turn = 0;
   let made = 0;
@@ -59,7 +62,7 @@ function runNeighbour(folders) {
     if (turn % 2 === 0) made += attempt(() => writeFileSync(file, "")) ? 1 : 0;
     else attempt(() => rmSync(file, { force: true }));
     turn += 1;
-  }, PAUSE_MS);
+  }, Number(pauseMs));
   process.stdin.resume().once("end", () => {
     clearInterval(timer);
     process.stdout.write(String(made));
@@ -69,8 +72,8 @@ function runNeighbour(folders) {
       left = left.filter((file) => !attempt(() => rmSync(file, { force: true })));
       tries -= 1;
       if (left.length === 0 || tries === 0) clearInterval(cleaning);
-    }, PAUSE_MS);
+    }, CLEANING_PAUSE_MS);
   });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) runNeighbour(process.argv.slice(2));
+if (process.argv[1] === SCRIPT) runNeighbour(process.argv.slice(2));

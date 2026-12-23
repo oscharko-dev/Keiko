@@ -2,7 +2,7 @@
 // error of a refused or damaged executable, and whether Windows PowerShell 5.1 lists all processes
 // for a program that asks over a private pipe with a small environment. Decides no gate case.
 import { execFile, spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -19,6 +19,7 @@ const SMALL = {
 };
 const ANSWER_MS = 60_000;
 const REFUSAL_MS = 180_000;
+const WATCH_MS = 150_000;
 
 /** The line the Workbench writes to PowerShell; the second form names the module of each command. */
 export function processQuery(named) {
@@ -146,10 +147,13 @@ function execFileAnswer(executable) {
 async function executableErrors(program) {
   const folder = mkdtempSync(join(homedir(), "keiko-lab-facts-"));
   const refused = join(folder, "refused.exe");
+  const watched = join(folder, "watched.exe");
   try {
     copyFileSync(program, refused);
+    copyFileSync(program, watched);
     const states = ["missing", "empty", "damaged", "folder", "denied"];
     const facts = { allowed: await startAnswer(program), refused: await startAnswers(refused) };
+    facts.refusedAgain = await movedByStarts(watched);
     for (const state of states) {
       facts[state] = await startAnswers(join(dirname(program), "states", `${state}.exe`));
     }
@@ -157,6 +161,29 @@ async function executableErrors(program) {
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+const FILE_FACTS = ["ino", "nlink", "size", "mtimeNs", "ctimeNs", "birthtimeNs"];
+
+/**
+ * Whether Windows itself changes a program's file when it checks a start: each start of a fresh copy
+ * that moved a fact, with the second it came in. The names say what moved, never a value.
+ */
+export async function movedByStarts(executable, durationMs = WATCH_MS) {
+  const began = performance.now();
+  const moves = [];
+  let starts = 0;
+  while (starts === 0 || performance.now() - began < durationMs) {
+    const before = lstatSync(executable, { bigint: true });
+    const { way } = await startAnswer(executable);
+    const after = lstatSync(executable, { bigint: true });
+    starts += 1;
+    const moved = FILE_FACTS.filter((name) => before[name] !== after[name]);
+    const second = Math.round((performance.now() - began) / 1_000);
+    if (moved.length > 0) moves.push({ start: starts, second, way, moved });
+    await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, durationMs)));
+  }
+  return { starts, moves };
 }
 
 async function startAnswers(executable) {

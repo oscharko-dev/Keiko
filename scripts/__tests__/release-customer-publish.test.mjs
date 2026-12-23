@@ -25,6 +25,7 @@ import {
 } from "../testing/release-lab/customer-publish.mjs";
 import { startBusyFolder } from "../testing/release-lab/busy-folder.mjs";
 import { signInToGit, startGitServer } from "../testing/release-lab/git-server.mjs";
+import { ownWork } from "../testing/release-lab/own-folder.mjs";
 
 const REPAIRED_SOURCE = "export function sum(a, b) {\n  return a + b;\n}\n";
 let folder;
@@ -38,18 +39,20 @@ afterEach(() => {
 
 describe("repeating the task", () => {
   it("runs each way once unless a measurement repeats it", () => {
-    expect(waysOf(undefined, false).map(({ name }) => name)).toEqual([
+    expect(waysOf(undefined, undefined).map(({ name }) => name)).toEqual([
       "publish-full-access",
       "publish-ask-first",
     ]);
-    const repeated = waysOf("3", false);
+    const repeated = waysOf("3", undefined);
     expect(repeated.map(({ name }) => name)).toEqual([
       "publish-full-access-1",
       "publish-full-access-2",
       "publish-full-access-3",
     ]);
-    expect(new Set(waysOf("4", true).map(({ mode }) => mode)).size).toBe(2);
-    expect(() => waysOf("0", false)).toThrow("invalid");
+    expect(new Set(waysOf("4", "15").map(({ mode }) => mode)).size).toBe(2);
+    expect(waysOf("1", "250")[0].folderPauseMs).toBe(250);
+    expect(() => waysOf("0", undefined)).toThrow("invalid");
+    expect(() => waysOf("1", "0")).toThrow("invalid");
   });
 
   it("lets another program work beside the project's files and leaves nothing behind", async () => {
@@ -69,6 +72,28 @@ describe("repeating the task", () => {
     expect(await neighbour.end()).toBeGreaterThan(0);
     expect(readdirSync(src)).toEqual(["sum.js"]);
     expect(readdirSync(folder).sort()).toEqual([".git", "src"]);
+  });
+});
+
+describe("the person's own folder", () => {
+  it("names every file a task changed there and whether the person's change survived", () => {
+    mkdirSync(join(folder, "src"));
+    mkdirSync(join(folder, ".git"));
+    const file = join(folder, "src", "sum.js");
+    writeFileSync(file, "a - b;\n");
+    const compare = ownWork(folder, "src/sum.js");
+    writeFileSync(join(folder, ".git", "index"), "not the person's");
+    writeFileSync(join(folder, "file.keiko-lab-neighbour"), "");
+    expect(compare()).toEqual({ changed: [], ownChangeKept: true });
+    const own = readFileSync(file, "utf8");
+    writeFileSync(file, own.replace("a - b", "a / b"));
+    writeFileSync(join(folder, "new.js"), "");
+    expect(compare()).toEqual({ changed: ["new.js", "src/sum.js"], ownChangeKept: true });
+    writeFileSync(file, "a - b;\n");
+    expect(compare().ownChangeKept).toBe(false);
+    writeFileSync(file, own);
+    rmSync(join(folder, "new.js"));
+    expect(compare().changed).toEqual([]);
   });
 });
 

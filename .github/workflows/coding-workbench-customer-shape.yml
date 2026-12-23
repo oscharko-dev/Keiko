@@ -623,7 +623,7 @@ jobs:
       fail-fast: false
       matrix:
         # The busy folder: another program works beside the files that Keiko reads.
-        machine: ${{ fromJSON(inputs.customer_profile == 'publish-busy-folder' && '["busy folder"]' || '["1","2","3","4"]') }}
+        machine: ${{ fromJSON(inputs.customer_profile == 'publish-busy-folder' && '["busy folder","normal folder"]' || '["1","2","3","4"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -659,8 +659,10 @@ jobs:
           $params = @{
             OutputPath = (Join-Path $env:RUNNER_TEMP 'repeated')
             CustomerProfile = 'windows-publish'; Repeats = 30
-            BusyFolder = $env:MACHINE -eq 'busy folder'
           }
+          # The strong case fails or passes at once; a normal rhythm needs the larger number.
+          if ($env:MACHINE -eq 'busy folder') { $params.FolderPauseMs = 15; $params.Repeats = 12 }
+          if ($env:MACHINE -eq 'normal folder') { $params.FolderPauseMs = 250 }
           if ($env:CANDIDATE_SHA256) {
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
             $params.Sha256 = $env:CANDIDATE_SHA256

@@ -21,11 +21,12 @@ const VIEWPORT = { width: 1600, height: 1300 };
  * Opens the window on a project, prepares the place of work through the same signed-in browser and
  * runs one task to its end. The person approves what they are asked and applies every change; `text`
  * is what the window shows them at the end, `notice` what became of the notice about the run's guard
- * and `buttons` whether they saw each button they needed without scrolling.
+ * and `buttons` whether they saw each button they needed without scrolling. `afterwards` works on in
+ * the window that is still open.
  */
 export async function runInWindow(
   { port, pairingSecret },
-  { name, repository, prepare, task, budgetMs, viewport = VIEWPORT },
+  { name, repository, prepare, task, budgetMs, viewport = VIEWPORT, afterwards },
 ) {
   // Only here, because a measurement without a window needs neither of them.
   const { chromium } = await import("@playwright/test");
@@ -68,6 +69,7 @@ export async function runInWindow(
     const notice = await closeNotice(window);
     // Keiko remembers the close, so a picture that fails must not lose it here.
     if (notice.closable) await picture("notice-closed.png").catch(() => undefined);
+    await afterwards?.(window, picture);
     return { runId, snapshot, text, notice, buttons };
   } finally {
     // A run that is still going would refuse the next task, which then looks like Keiko's defect.
@@ -77,6 +79,24 @@ export async function runInWindow(
 }
 
 const NOTICE_MS = 5_000;
+const UNDO_MS = 60_000;
+
+/** The person takes the last turn back; the answer is what the window made of it. */
+export async function undoLastTurn(window) {
+  const undo = window.getByRole("button", { name: "Undo last turn", exact: true });
+  if (!(await undo.isVisible())) return "not-offered";
+  try {
+    await undo.click({ timeout: NOTICE_MS });
+    await window
+      .getByRole("button", { name: "Confirm undo", exact: true })
+      .click({ timeout: NOTICE_MS });
+    await window.getByText("The last turn is undone").first().waitFor({ timeout: UNDO_MS });
+    return "undone";
+  } catch (error) {
+    if (error.name !== "TimeoutError") throw error;
+    return "not-undone";
+  }
+}
 
 /**
  * The notice that a run works without its process guard: a person reads it and closes it. `gone` is

@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startBusyFolder } from "./busy-folder.mjs";
 import {
@@ -23,10 +24,13 @@ import {
 import { failureTimeline } from "./customer-product.mjs";
 import { buttonsDefect, createProject, runWay } from "./customer-replaced-programs.mjs";
 import { ASK_FIRST, FULL_ACCESS, prepareWorkbench } from "./customer-workbench.mjs";
+import { undoLastTurn } from "./customer-window.mjs";
 import { signInToGit, startGitServer } from "./git-server.mjs";
+import { ownWork } from "./own-folder.mjs";
 
 const TASK = `${CODING_TASK} Then commit the change and push it.`;
 const TASK_MS = 480_000;
+const SETTLED_MS = 1_000;
 const PASSED = "commit-on-server";
 /** Both work in a new worktree, because Keiko never pushes the main branch of a project. */
 const WAYS = [
@@ -38,12 +42,18 @@ const WAYS = [
  * A measurement repeats the first way, because a failure in one of many tasks is still a failure.
  * With a busy folder it repeats both ways in turn, while another program works beside the files.
  */
-export function waysOf(repeats, busyFolder) {
+export function waysOf(repeats, folderPause) {
+  if (folderPause !== undefined && !/^[1-9][0-9]{0,4}$/u.test(folderPause))
+    throw new Error("the pause of the busy folder is invalid");
   if (repeats === undefined) return WAYS;
   if (!/^[1-9][0-9]?$/u.test(repeats)) throw new Error("the number of repeated tasks is invalid");
   return Array.from({ length: Number(repeats) }, (_, index) => {
-    const way = busyFolder ? WAYS[index % WAYS.length] : WAYS[0];
-    return { ...way, name: `${way.name}-${String(index + 1)}`, busyFolder };
+    const way = folderPause ? WAYS[index % WAYS.length] : WAYS[0];
+    return {
+      ...way,
+      name: `${way.name}-${String(index + 1)}`,
+      ...(folderPause && { folderPauseMs: Number(folderPause) }),
+    };
   });
 }
 
@@ -144,27 +154,65 @@ export function publishDefect({ coding, results, state, server, buttons }) {
   return buttonsDefect({ name: "publish" }, buttons);
 }
 
+/**
+ * What a task beside a busy folder did to the person's own folder, and whether undoing it brings the
+ * folder back. `facts` is the state before any undo.
+ */
+function watchOwnFolder(repository) {
+  const compare = ownWork(repository, SOURCE);
+  let facts;
+  return {
+    afterwards: async (window, picture) => {
+      await sleep(SETTLED_MS);
+      facts = compare();
+      const report = { ownFolder: facts };
+      if (facts.changed.length > 0) {
+        report.undo = await undoLastTurn(window);
+        await sleep(SETTLED_MS);
+        report.afterUndo = compare();
+        await picture("after-undo.png");
+      }
+      process.stdout.write(`${JSON.stringify(report)}\n`);
+    },
+    // A task that broke has no window left to undo anything in.
+    facts: () => {
+      if (facts !== undefined) return facts;
+      facts = compare();
+      process.stdout.write(`${JSON.stringify({ ownFolder: facts })}\n`);
+      return facts;
+    },
+  };
+}
+
 /** The task in the window, on request with another program beside the files it reads. */
 async function runTask(context, session, way, repository) {
+  const { folderPauseMs } = way;
+  const watched = folderPauseMs === undefined ? undefined : watchOwnFolder(repository);
   let plan;
   let neighbour;
   try {
     const ended = await runWay(context, session, way, {
-      ...{ repository, text: TASK, budgetMs: TASK_MS },
+      ...{ repository, text: TASK, budgetMs: TASK_MS, afterwards: watched?.afterwards },
       plan: (root) => {
-        if (way.busyFolder) neighbour = startBusyFolder(repository, [join(root, "src"), root]);
+        if (watched !== undefined)
+          neighbour = startBusyFolder(repository, [join(root, "src"), root], folderPauseMs);
         // The change is staged and tested as it stands, so the other program ends before that.
         return (plan = publishPlan(root, () => void neighbour?.end()));
       },
     });
     if ((await neighbour?.end()) === 0) throw new Error("no other program worked beside the files");
-    return { ...ended, plan };
+    return { ...ended, plan, own: watched?.facts() };
   } finally {
-    const made = await neighbour?.end();
-    if (made !== undefined) process.stdout.write(`files made beside the project's: ${made}\n`);
-    for (const result of [...(plan?.coding.results ?? []), ...(plan?.results ?? [])])
-      process.stdout.write(`${JSON.stringify(result)}\n`);
+    watched?.facts();
+    await reportTask(plan, neighbour);
   }
+}
+
+async function reportTask(plan, neighbour) {
+  const made = await neighbour?.end();
+  if (made !== undefined) process.stdout.write(`files made beside the project's: ${made}\n`);
+  for (const result of [...(plan?.coding.results ?? []), ...(plan?.results ?? [])])
+    process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
 async function publish(context, session, way, server) {
@@ -172,9 +220,15 @@ async function publish(context, session, way, server) {
   const { bare, url } = server.share(repository, way.name);
   git(repository, "remote", "set-url", "origin", url);
   const base = git(repository, "rev-parse", "HEAD");
-  const { plan, root, state, told, buttons } = await runTask(context, session, way, repository);
+  const { plan, root, state, told, buttons, own } = await runTask(
+    context,
+    session,
+    way,
+    repository,
+  );
   process.stdout.write(`${way.name}: ${told}\n`);
   if (holdsLogin(plan.answers, server.login)) return "login-shown-to-model";
+  if (own?.changed.length > 0) return "own-folder-changed";
   return publishDefect({
     ...{ state, buttons, results: plan.results },
     coding: codingTaskVerdict(plan.coding.results, root),
@@ -201,7 +255,7 @@ export async function qualifyPublish(context) {
     const defects = [];
     const ways = waysOf(
       process.env.KEIKO_CUSTOMER_REPEATS,
-      process.env.KEIKO_CUSTOMER_BUSY_FOLDER === "1",
+      process.env.KEIKO_CUSTOMER_FOLDER_PAUSE_MS,
     );
     for (const way of ways) {
       const before = activityLogLines(context.stateDir).length;

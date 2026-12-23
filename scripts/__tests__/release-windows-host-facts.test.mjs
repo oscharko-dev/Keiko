@@ -1,9 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { describe, expect, it } from "vitest";
 import {
   describeAnswer,
+  movedByStarts,
   processQuery,
   startAnswer,
 } from "../testing/release-lab/windows-host-facts.mjs";
@@ -49,6 +51,12 @@ describe("what Windows answers a program", () => {
       created: false,
       code: "ENOENT",
     });
+  });
+
+  it("names no moved fact for a program that nobody touched", async () => {
+    const { starts, moves } = await movedByStarts(process.execPath, 1);
+    expect(starts).toBeGreaterThan(0);
+    expect(moves).toEqual([]);
   });
 
   it.each(["link-then-replace", "vacate-then-claim"])(

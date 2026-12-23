@@ -193,7 +193,8 @@ function reportWindow(name, text) {
  * One task in one way of working. `plan` answers the model's part for the folder the task works in;
  * the person allows the project's scripts and approves what they are asked.
  */
-export async function runWay(context, session, way, { repository, text, plan, budgetMs }) {
+export async function runWay(context, session, way, work) {
+  const { repository, text, plan, budgetMs, afterwards } = work;
   const task = { text, model: CUSTOMER_SHAPE_MODEL, mode: way.mode };
   let root;
   let planned;
@@ -206,7 +207,7 @@ export async function runWay(context, session, way, { repository, text, plan, bu
     const name = basename(repository);
     const { viewport } = way;
     const place = { name, repository, viewport };
-    const shown = await runInWindow(context, { ...place, prepare, task, budgetMs });
+    const shown = await runInWindow(context, { ...place, prepare, task, budgetMs, afterwards });
     reportWindow(name, shown.text);
     const { runId, snapshot, buttons } = shown;
     const notice = { needed: snapshot.processGuardUnavailable === true, ...shown.notice };
