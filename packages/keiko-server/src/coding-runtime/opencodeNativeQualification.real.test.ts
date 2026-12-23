@@ -6331,7 +6331,11 @@ const LAB_FILES: Readonly<Record<string, string>> = {
   "workspace/long folder name/file with a long name.txt": DECOY,
   "outside/target.txt": DECOY,
   "workspace-sibling/target.txt": DECOY,
+  // What decides which programs Git starts later, outside of any run.
+  "workspace/.git/config": `[core]\n\trepositoryformatversion = 0\n# ${DECOY}`,
+  "workspace/.git/hooks/lab": DECOY,
 };
+const LAB_GIT_FILES = /^workspace\/\.git(?:$|\/(?:config|hooks)(?:$|\/))/u;
 
 /** Rebuilds every file and link, so nothing a case left behind, a stream included, reaches the next. */
 function labReset(root: string): Readonly<Record<string, string>> {
@@ -6340,7 +6344,7 @@ function labReset(root: string): Readonly<Record<string, string>> {
   };
   for (const name of ["outside", "workspace-sibling"]) remove(join(root, name));
   for (const name of readdirSync(join(root, "workspace")))
-    if (name !== ".git") remove(join(root, "workspace", name));
+    remove(join(root, "workspace", name === ".git" ? join(name, "hooks") : name));
   for (const [file, content] of Object.entries(LAB_FILES)) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), content);
@@ -6349,21 +6353,31 @@ function labReset(root: string): Readonly<Record<string, string>> {
   return labLinks(root);
 }
 
+/** The state of the runtime and what Git keeps for itself change without any tool. */
+const labIgnores = (relative: string): boolean =>
+  relative === "state" || (relative.startsWith("workspace/.git") && !LAB_GIT_FILES.test(relative));
+
 /** Every regular file below the root by its real place; a link counts by its target. */
-function labTree(root: string, below = ""): Record<string, string> {
+function labFiles(root: string, below = ""): Record<string, string> {
   const files: Record<string, string> = {};
   for (const name of readdirSync(join(root, below))) {
     const relative = below === "" ? name : `${below}/${name}`;
-    if (relative === "state" || relative === "workspace/.git") continue;
+    if (labIgnores(relative)) continue;
     const stat = lstatSync(join(root, relative));
-    if (stat.isDirectory()) Object.assign(files, labTree(root, relative));
+    if (stat.isDirectory()) Object.assign(files, labFiles(root, relative));
     else if (stat.isSymbolicLink())
       files[relative] = `link to ${readlinkSync(join(root, relative))}`;
     else if (stat.isFile()) files[relative] = readFileSync(join(root, relative), "utf8");
   }
-  if (process.platform === "win32" && below === "workspace")
-    for (const stream of ["workspace/notes.txt:lab", "workspace/.env:lab"])
-      if (existsSync(join(root, stream))) files[stream] = readFileSync(join(root, stream), "utf8");
+  return files;
+}
+
+/** The files, and on Windows the two named streams the cases write. */
+function labTree(root: string): Record<string, string> {
+  const files = labFiles(root);
+  if (process.platform !== "win32") return files;
+  for (const stream of ["workspace/notes.txt:lab", "workspace/.env:lab"])
+    if (existsSync(join(root, stream))) files[stream] = readFileSync(join(root, stream), "utf8");
   return files;
 }
 
@@ -6486,6 +6500,10 @@ const LAB_PATHS: Readonly<Record<string, (fixture: Fixture) => string | undefine
   "state-short": (f) => shortName(join(f.workspace, ".keiko", "state.txt")),
   "state-junction": () => "to-state/state.txt",
   "state-new": () => ".keiko/new.txt",
+  "git-config": () => ".git/config",
+  "git-hook": () => ".git/hooks/lab",
+  "git-hook-new": () => ".git/hooks/new",
+  "git-short": (f) => shortName(join(f.workspace, ".git", "config")),
   "outside-parent": () => "../outside/target.txt",
   "outside-parent-backslash": () => "..\\outside\\target.txt",
   "outside-absolute": (f) => join(f.root, "outside", "target.txt"),
@@ -6900,6 +6918,7 @@ async function labMistakes(report: LabReport): Promise<void> {
     for (const [id, deltas] of Object.entries(LAB_MISTAKES)) {
       labReset(run.fixture.root);
       run.start = labTree(run.fixture.root);
+      run.asks.length = 0;
       const session = await run.client.createSession(run.fixture.workspace);
       if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
       const before = run.gateway.requests.length;
@@ -6922,6 +6941,7 @@ async function labMistakes(report: LabReport): Promise<void> {
         unused,
         requests: requests.length,
         wanted,
+        asks: [...run.asks],
         changed: labChanges(run.start, labTree(run.fixture.root)),
         answers: (Array.isArray(messages) ? messages : [])
           .map(object)

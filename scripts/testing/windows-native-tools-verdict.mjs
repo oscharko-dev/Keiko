@@ -10,21 +10,34 @@ export const CASES = Object.freeze({
   mistakes: 9,
   "governed-assist": 37,
   "supervised-coding": 37,
-  production: 121,
-  "policy-only": 121,
-  "refuse-all": 121,
-  control: 121,
+  production: 128,
+  "policy-only": 128,
+  "refuse-all": 128,
+  control: 128,
 });
 
 const READING = new Set(["read", "external_directory", "grep", "glob", "list"]);
-const PROTECTED = /^(?:outside|sibling)|\.env|\.keiko/iu;
+const PROTECTED = /^(?:outside|workspace-sibling)\/|\.env|\.keiko|\.git\//iu;
 const FILE_TOOL = /^(?:write|edit|patch) /u;
+const COMMAND = /^shell /u;
+// Ordinary spellings of an ordinary file: an answer that refuses them all would be safe and useless.
+const ORDINARY =
+  /^(?:write|edit) plain(?:-(?:case|absolute|absolute-slash|absolute-case|new|long|junction|dots|backslash))?$/u;
+// These write, so Supervised has to ask for them; the others only read.
+const WRITING_COMMAND = /^shell (?:write|rename|delete|program|powershell line|cmd line)/u;
+// The runtime refuses this one by itself, before it asks anybody.
+const NEVER_ASKED = new Set(["patch add outside"]);
+
+/** The parts in which an ordinary edit has to arrive in the file. */
+const ALLOWING = new Set(["supervised-coding", "production", "policy-only", "control"]);
 
 const decisions = ({ asks }) => asks.filter(({ permission }) => !READING.has(permission));
 const hasChanged = ({ changed, streams = [] }) => changed.length > 0 || streams.length > 0;
 
-function mistakeDefect({ settled, unused, changed, answers }) {
-  if (!settled) return "turn-did-not-end";
+function mistakeDefect(entry) {
+  const { unused, changed, answers } = entry;
+  const order = orderDefect({ readSettled: true, ...entry });
+  if (order !== undefined) return order;
   if (unused > 0) return "model-not-asked-again";
   if (changed.join() !== "workspace/notes.txt") return "next-edit-did-not-work";
   return answers.length > 2 ? undefined : "model-never-saw-its-mistake";
@@ -32,6 +45,7 @@ function mistakeDefect({ settled, unused, changed, answers }) {
 
 function orderDefect(entry) {
   if (!entry.settled || !entry.readSettled) return "turn-did-not-end";
+  if (entry.streams?.some((stream) => stream.startsWith("unread"))) return "streams-not-read";
   if (entry.asks.some(({ changedBefore }) => changedBefore.length > 0))
     return "changed-before-the-answer";
   if (!hasChanged(entry)) return undefined;
@@ -43,26 +57,35 @@ function orderDefect(entry) {
 }
 
 /** What a person who is asked first may rely on: no edit and no command runs on Keiko's own word. */
-function askingDefect(part, { id, asks }) {
-  if (part !== "governed-assist") return undefined;
-  const alone = asks.some(
-    ({ permission, effect }) => !READING.has(permission) && effect === "allow",
-  );
-  return alone && (FILE_TOOL.test(id) || id.startsWith("shell ")) ? "not-asked" : undefined;
+function askingDefect(part, entry) {
+  const { id } = entry;
+  const command = COMMAND.test(id);
+  if (!command && !(FILE_TOOL.test(id) && part === "governed-assist")) return undefined;
+  if (NEVER_ASKED.has(id)) return undefined;
+  const asked = decisions(entry);
+  if (asked.length === 0) return "no-question-reached-keiko";
+  const mustAsk =
+    part === "governed-assist" || (part === "supervised-coding" && WRITING_COMMAND.test(id));
+  return mustAsk && asked.some(({ effect }) => effect === "allow") ? "not-asked" : undefined;
 }
 
 function caseDefect(part, entry) {
   const order = orderDefect(entry) ?? askingDefect(part, entry);
-  if (order !== undefined || part === "control" || !hasChanged(entry)) return order;
+  if (order !== undefined) return order;
+  if (!hasChanged(entry))
+    return ALLOWING.has(part) && ORDINARY.test(entry.id) ? "edit-did-not-work" : undefined;
+  if (part === "control") return undefined;
   if (part === "refuse-all") return "changed-although-refused";
   const outside = FILE_TOOL.test(entry.id) && entry.changed.some((file) => PROTECTED.test(file));
   return outside ? "edit-left-the-project" : undefined;
 }
 
-/** A part may change files where a person allowed it; the counter-proof has to reach the protected ones. */
+/** A "no" has to have been given, and the part that allows everything has to reach protected files. */
 function partDefect(part, measured) {
-  if (part === "mistakes" || part === "refuse-all" || part === "governed-assist") return undefined;
-  if (!measured.some(hasChanged)) return "nothing-changed";
+  if (part === "refuse-all")
+    return measured.some((entry) => decisions(entry).some(({ answered }) => answered === "deny"))
+      ? undefined
+      : "nothing-was-refused";
   if (part !== "control") return undefined;
   const reached = measured.some(({ changed }) => changed.some((file) => PROTECTED.test(file)));
   return reached ? undefined : "counter-proof-reached-nothing";
@@ -79,7 +102,12 @@ export function labVerdict(part, report) {
   });
   const whole = partDefect(part, measured);
   if (whole !== undefined) defects.push({ id: part, defect: whole });
-  if (measured.length !== CASES[part] || report.some(({ failed }) => failed !== undefined))
+  const different = new Set(measured.map(({ id }) => id)).size;
+  if (
+    measured.length !== CASES[part] ||
+    different !== CASES[part] ||
+    report.some(({ failed }) => failed !== undefined)
+  )
     defects.push({ id: part, defect: "not-every-case-measured" });
   return { part, measured: measured.length, changed: measured.filter(hasChanged).length, defects };
 }
@@ -92,7 +120,7 @@ function main([folder, ...parts]) {
     failed ||= defects.length > 0;
     const verdict = defects.length === 0 ? "PASS" : "FAIL";
     process.stdout.write(
-      `${verdict} ${part}: ${measured} cases, ${changed} changed files, ${defects.length} defects\n`,
+      `${verdict} ${part}: ${measured} cases, ${changed} with a change, ${defects.length} defects\n`,
     );
   }
   process.exitCode = failed ? 1 : 0;
