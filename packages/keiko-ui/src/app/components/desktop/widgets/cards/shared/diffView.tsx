@@ -467,8 +467,12 @@ export function DiffFileSection({
           <span className="rv-oldpath">{fileState}</span>
         )}
         <span className="spacer" />
-        <span className="rv-stat add">+{file.addedLines}</span>
-        <span className="rv-stat del">−{file.removedLines}</span>
+        {labels?.noLines !== undefined && file.hunks.length === 0 ? null : (
+          <>
+            <span className="rv-stat add">+{file.addedLines}</span>
+            <span className="rv-stat del">−{file.removedLines}</span>
+          </>
+        )}
         {cf?.elevatedReview === true && (
           <span className="rv-elevated" aria-label={labels?.elevatedReview ?? "Elevated review"}>
             !

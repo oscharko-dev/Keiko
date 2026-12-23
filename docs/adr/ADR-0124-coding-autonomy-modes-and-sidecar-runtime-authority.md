@@ -522,7 +522,8 @@ applied in Supervised workspace and Full access); vetted verification commands a
 Supervised workspace while other commands and internet use ask below Full access; the
 mode-independent hard denials refuse the action outright. An ask that reaches the human is the
 same typed, content-free permission request of D6, carrying a closed `native-*` label; the action's
-own command, paths or address ride the authenticated approval-review channel only. A denied or
+own command, paths or address, and the change of an edit, ride the authenticated approval-review
+channel only. A denied or
 expired ask answers the native call with the D6 guidance so the native loop continues without it.
 
 ## Amendment — a Jira Pod the human chose for a run (2026-10-30, #3907)

@@ -4675,9 +4675,26 @@ describe("CodingWorkbenchWindow", () => {
     expect(review).toHaveTextContent("src/app.ts");
     expect(review).toHaveTextContent("src/app.test.ts");
     // File names alone are not the change: without it there is nothing to approve.
-    const approve = screen.getByRole("button", { name: "Approve once" });
-    expect(approve).toBeDisabled();
-    expect(approve).toHaveAccessibleDescription(/^This change cannot be shown/u);
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull();
+    const deny = screen.getByRole("button", { name: "Deny" });
+    expect(deny).toBeEnabled();
+    expect(deny).toHaveAccessibleDescription(/^This change cannot be shown/u);
+    expect(review).not.toHaveTextContent(/once/u);
+  });
+
+  it("offers both answers for the removal of a worktree folder, which has no change to show", () => {
+    const loaded = nativeEditReview();
+    approvalReviewHookMock.mockReturnValue({
+      ...loaded,
+      review: {
+        ...loaded.review,
+        nativeAction: { permission: "opencode_worktree_remove", resources: ["../old-task"] },
+      },
+    });
+    renderWorkbench(nativeEditApprovalState());
+    expect(screen.getByRole("heading", { name: "Delete a worktree folder" })).toBeInTheDocument();
+    expect(screen.getByText(/including changes that were never committed/u)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
   });
 

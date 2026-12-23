@@ -3234,18 +3234,26 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   bytes. A refused, revoked, expired, exhausted or aborted action is denied and
   recorded as `authority-refused` or `cancelled`; a wiring without the owner refuses every action.
 - **An edit is approved as the change it is, not as a file name.** Beside the size the plugin
-  forwards the producer's diff itself (`changes`: file, kind of change and text). The policy accepts
-  it only when its bytes are the measured ones, and the approval review shows it file by file,
-  complete, on the authenticated channel; the Activity Log keeps the counts and sizes only. The
-  shown text has the credential floor removed (`masked` says so), writes invisible and reordering
-  characters out as code points and drops the producer's file header, which can hold an absolute
-  path. A digest of the raw change belongs to the ask, so two different changes never share one
-  question. An edit that would have to be asked but cannot be shown as a whole (it does not apply,
-  or it is larger than the governed patch) is refused at once as `nothing-to-review`, with a message
-  that tells the model how to go on. OpenCode computes the new content before it asks and does not
-  read the file again before it writes. The server therefore keeps a digest of every named file while
-  the question is open; when one differs after the approval, the edit is refused as `file-changed`
-  and nothing is written. The mapped profile keeps its governed changeset approval unchanged.
+  forwards the producer's diff itself (`changes`: file, kind of change and text) and the digest of
+  every named file, or its absence, at that moment (`base`). The policy accepts the diff only when
+  its bytes are the measured ones, and the approval review shows it file by file, complete, on the
+  authenticated channel; the Activity Log keeps the counts and sizes only. Every line of the diff
+  stays in its place: a credential is replaced inside its line (`masked` says so), invisible and
+  reordering characters are written out as code points, and only the producer's file header is
+  dropped, which can hold an absolute path. A digest of the raw change belongs to the ask, so two
+  different changes never share one question. An edit that would have to be asked but cannot be
+  shown as a whole (it does not apply, or it is larger than the governed patch, or it names more
+  files than one review holds) is refused at once as `nothing-to-review`, with a message that tells
+  the model how to go on. The one edit asked about without a change is the removal of a worktree:
+  it names a directory, which no file tool can edit, and its card says that a folder is deleted.
+- **The approved change is compared with its files twice.** OpenCode computes the new content before
+  it asks and does not read the file again before it writes. Before the question the server
+  therefore compares the named files with the digests the plugin sent and the old side of every hunk
+  with the file on disk; a file that is to be created, or the target of a move, must not exist yet.
+  A file that changed or cannot be read is refused as `file-changed`; a change that does not fit
+  its file is refused as `nothing-to-review`. After the approval the digests are compared again, and
+  an edit whose file differs is refused as `file-changed` and nothing is written. The mapped profile
+  keeps its governed changeset approval unchanged.
 - **A selected private skill reaches every productive dispatch.** The Markdown skill pinned on a
   Coding conversation (#4025) is bound to the run's task turn when the run begins, through the
   conversation store's existing immutable turn binding. The coding gateway route resolves that

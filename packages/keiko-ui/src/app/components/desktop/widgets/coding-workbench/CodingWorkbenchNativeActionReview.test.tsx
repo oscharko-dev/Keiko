@@ -236,13 +236,11 @@ describe("CodingWorkbenchNativeActionReview", () => {
 
   it.each([
     ["shell", "Runs this command once in the task workspace."],
-    ["edit", "Applies this change to the listed files once."],
-    ["write", "Applies this change to the listed files once."],
-    ["patch", "Applies this change to the listed files once."],
     ["webfetch", "Internet access exists only in Full access."],
     ["websearch", "Internet access exists only in Full access."],
     ["execute", "Runs this Code Mode program once"],
     ["opencode_worktree_create", "Creates a new task workspace on its own branch"],
+    ["opencode_worktree_remove", "Deletes this worktree folder once"],
     ["external_directory", "Allows exactly this action once."],
   ])("states what approving a %s ask does, per permission", (permission, expected) => {
     render(review({ permission, resources: ["x"] }));
@@ -253,6 +251,16 @@ describe("CodingWorkbenchNativeActionReview", () => {
     // is the visible subject of the card.
     expect(screen.queryByText(/remain hidden/u)).toBeNull();
   });
+
+  it.each(["edit", "write", "patch"])(
+    "never says what approving a %s without its change does",
+    (permission) => {
+      render(review({ permission, resources: ["src/a.ts"] }));
+
+      expect(screen.getByRole("listitem")).toHaveTextContent("src/a.ts");
+      expect(screen.queryByText(/once/u)).toBeNull();
+    },
+  );
 
   // #3897 review: a Code Mode program asks before it runs; the human reviews its own text, and the
   // help says what approving it can do (script sandbox, loopback only below Full access).

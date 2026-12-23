@@ -30,22 +30,20 @@ const PERMISSION_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey
   websearch: "codingWorkbench.approval.native.permission.websearch",
   execute: "codingWorkbench.approval.native.permission.execute",
   opencode_worktree_create: "codingWorkbench.approval.native.permission.worktree",
+  opencode_worktree_remove: "codingWorkbench.approval.native.permission.worktreeRemove",
   opencode_schedule: "codingWorkbench.approval.native.permission.schedule",
 };
 
-// What Approve does depends on the permission: a command runs in the task workspace, an edit
-// changes the listed files, web access leaves the machine (Full access only), and a Code Mode
+// What Approve does depends on the permission: a command runs in the task workspace, web access leaves the machine (Full access only), and a Code Mode
 // program (its text is the resource) runs in OpenCode's script sandbox, and a new worktree becomes
 // a managed task workspace of its own (#3903 AC4). Every other permission keeps the generic wording.
 const HELP_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
   shell: "codingWorkbench.approval.native.help.shell",
-  edit: "codingWorkbench.approval.native.help.edit",
-  write: "codingWorkbench.approval.native.help.edit",
-  patch: "codingWorkbench.approval.native.help.edit",
   webfetch: "codingWorkbench.approval.native.help.internet",
   websearch: "codingWorkbench.approval.native.help.internet",
   execute: "codingWorkbench.approval.native.help.execute",
   opencode_worktree_create: "codingWorkbench.approval.native.help.worktree",
+  opencode_worktree_remove: "codingWorkbench.approval.native.help.worktreeRemove",
   opencode_schedule: "codingWorkbench.approval.native.help.schedule",
 };
 
@@ -110,8 +108,13 @@ export function nativeActionLabel(label: string, t: CodingWorkbenchTranslate): s
 const EDIT_PERMISSIONS: ReadonlySet<string> = new Set(["edit", "write", "patch"]);
 
 /** Whether the ask is a native file change, which is reviewed as a diff. */
-export function isNativeEdit(action: CodingWorkbenchNativeActionReview | undefined): boolean {
+function isNativeEdit(action: CodingWorkbenchNativeActionReview | undefined): boolean {
   return action !== undefined && EDIT_PERMISSIONS.has(action.permission);
+}
+
+/** A loaded edit without its change: the answers say so and offer Deny only. */
+export function isUnshownEdit(action: CodingWorkbenchNativeActionReview | undefined): boolean {
+  return isNativeEdit(action) && (action?.changes?.length ?? 0) === 0;
 }
 
 /**
@@ -123,7 +126,7 @@ export function nativeActionNamesResource(
 ): boolean {
   if (action?.githubReview !== undefined) return true;
   // A file name is not a change: an edit is decided on the change itself or not at all.
-  if (isNativeEdit(action)) return (action?.changes?.length ?? 0) > 0;
+  if (isNativeEdit(action)) return !isUnshownEdit(action);
   return action?.resources.some((resource) => resource.trim().length > 0) ?? false;
 }
 
@@ -179,9 +182,11 @@ export function CodingWorkbenchNativeActionReview({
           ))}
         </ul>
       )}
-      <p className={styles.approvalResearchDetail}>
-        {t(help ?? "codingWorkbench.approval.native.help")}
-      </p>
+      {isNativeEdit(action) ? null : (
+        <p className={styles.approvalResearchDetail}>
+          {t(help ?? "codingWorkbench.approval.native.help")}
+        </p>
+      )}
     </fieldset>
   );
 }

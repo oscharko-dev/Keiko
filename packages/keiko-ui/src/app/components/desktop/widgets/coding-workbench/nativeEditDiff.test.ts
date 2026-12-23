@@ -58,6 +58,14 @@ describe("nativeEditDiffFile", () => {
     expect(file).toMatchObject({ addedLines: 0, removedLines: 0 });
   });
 
+  it.each(["added", "deleted"] as const)(
+    "keeps the word for a %s file that also moved",
+    (status) => {
+      const file = nativeEditDiffFile(change("", { previousPath: "src/old.ts", status }));
+      expect(file).toMatchObject({ oldPath: "src/old.ts", status });
+    },
+  );
+
   it("does not shorten a change beyond the shared parser's default size", () => {
     const added = Array.from({ length: 60_000 }, (_, i) => `+line ${String(i)}`).join("\n");
     const file = nativeEditDiffFile(change(`@@ -0,0 +1,60000 @@\n${added}\n`, { status: "added" }));

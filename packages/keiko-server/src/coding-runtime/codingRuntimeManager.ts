@@ -4128,17 +4128,6 @@ function unavailableRuntimeActionEvent(
   return undefined;
 }
 
-/**
- * Projects the reviewable changeset facts of a governed `file-edit` ask (#2802). The admission
- * projection has already fail-closed on every escaping, duplicated or oversized path shape, and the
- * shared public contract re-validates here: a review is retained only when the whole payload is
- * admissible, so an operator surface can never render a path the runtime itself would refuse.
- *
- * Deliberately NOT attached to the runtime event: the paths are model-selected content and ride
- * only the authenticated app-session channel, never a snapshot, the SSE projection, or evidence
- * (#2644). Only the path, the file count and the line counts of a governed edit travel; its patch is
- * reviewed in the changeset card.
- */
 /** The most asks whose review facts a run keeps; the runtime's own pending-ask bound. */
 const MAX_PENDING_APPROVAL_REVIEWS = 64;
 /** The most change text those reviews keep together: asks wait in parallel, but not at full size. */
@@ -4165,6 +4154,17 @@ function rememberApprovalReview(
   }
 }
 
+/**
+ * Projects the reviewable changeset facts of a governed `file-edit` ask (#2802). The admission
+ * projection has already fail-closed on every escaping, duplicated or oversized path shape, and the
+ * shared public contract re-validates here: a review is retained only when the whole payload is
+ * admissible, so an operator surface can never render a path the runtime itself would refuse.
+ *
+ * Deliberately NOT attached to the runtime event: the paths are model-selected content and ride
+ * only the authenticated app-session channel, never a snapshot, the SSE projection, or evidence
+ * (#2644). Only the path, the file count and the line counts of a governed edit travel; its patch is
+ * reviewed in the changeset card.
+ */
 function approvalReviewFacts(
   event: SidecarPermissionEvent,
   shown: CodingVerificationPreviewResult | undefined,

@@ -1694,8 +1694,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.help": "Erlaubt genau diese Aktion einmal.",
   "codingWorkbench.approval.native.help.shell":
     "Führt diesen Befehl einmal im Aufgaben-Workspace aus.",
-  "codingWorkbench.approval.native.help.edit":
-    "Wendet diese Änderung einmal auf die aufgeführten Dateien an.",
+  "codingWorkbench.approval.native.help.worktreeRemove":
+    "Löscht diesen Worktree-Ordner einmal, auch nie committete Änderungen darin.",
   "codingWorkbench.approval.native.help.internet":
     "Erlaubt diese eine Internetanfrage. Internetzugriff gibt es nur im Modus Vollzugriff.",
   "codingWorkbench.approval.native.help.execute":
@@ -1731,7 +1731,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.edit.help":
     "Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes eine der Dateien, schreibt Keiko nichts.",
   "codingWorkbench.approval.native.edit.masked":
-    "Passwörter und Schlüssel in dieser Änderung sind hier verdeckt. Keiko schreibt sie trotzdem.",
+    "Passwörter und Schlüssel sind hier verdeckt. Keiko führt die Änderung unverändert aus, auch an den verdeckten Stellen.",
   "codingWorkbench.approval.native.edit.open": "Groß öffnen",
   "codingWorkbench.approval.native.edit.close": "Änderung schließen",
   "codingWorkbench.approval.native.edit.added": "neue Datei",
@@ -1747,6 +1747,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.permission.websearch": "Websuche",
   "codingWorkbench.approval.native.permission.execute": "Code-Mode-Skript",
   "codingWorkbench.approval.native.permission.worktree": "Neuer Task-Workspace",
+  "codingWorkbench.approval.native.permission.worktreeRemove": "Worktree-Ordner löschen",
   "codingWorkbench.approval.native.permission.jira": "Jira-Änderung",
   "codingWorkbench.approval.native.permission.githubReview": "Review veröffentlichen?",
   "codingWorkbench.approval.native.permission.githubReply": "Antwort veröffentlichen?",

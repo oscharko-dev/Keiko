@@ -7914,6 +7914,34 @@ it("shows a native edit with the change it would write and keeps the change off 
     (requestId) => manager.pendingApprovalReview("run-1991", requestId) !== undefined,
   );
   expect(kept).toEqual(large.slice(1));
+  // More files than the path list holds: the list is cut and says so, the change stays whole.
+  const many = Array.from({ length: 60 }, (_, index) => `src/f${String(index)}.ts`);
+  const small = "@@ -0,0 +1 @@\n+a\n";
+  const edit = {
+    changes: many.map((path) => ({ path, status: "added" as const, patch: small })),
+    digest: "",
+  };
+  const askFiles = (requestId: string, resources: readonly string[], changes = edit.changes) =>
+    ask?.({
+      ...decision.event,
+      requestId,
+      nativeAction: { permission: "edit", resources, edit: { ...edit, changes } },
+    });
+  askFiles("permission-6", [...many, "src/f0.ts"]);
+  const review = manager.pendingApprovalReview("run-1991", "permission-6");
+  expect(review).toMatchObject({ pathsTruncated: true, fileCount: 60, addedLines: 60 });
+  expect(review?.paths).toHaveLength(50);
+  expect(review?.nativeAction?.changes).toHaveLength(60);
+  // A change the contract does not accept is never shown as if it had been checked.
+  askFiles(
+    "permission-7",
+    ["src/a.ts"],
+    [{ path: "src/a.ts", status: "added", patch: "no hunk" }],
+  );
+  expect(manager.pendingApprovalReview("run-1991", "permission-7")).toMatchObject({
+    paths: [],
+    fileCount: 0,
+  });
   const stopping = manager.stop("run-1991");
   harness.children[0]?.exit(0);
   await stopping;

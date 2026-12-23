@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import type {
   CodingWorkbenchNativeActionChange,
   GitEditorDiffFile,
@@ -8,6 +8,7 @@ import type {
 
 import { Icons } from "../../Icons";
 import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import type { DiffViewLabels } from "../cards/shared/diffView";
 import { diffLabels } from "./CodingWorkbenchChanges";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
@@ -43,24 +44,24 @@ export function CodingWorkbenchNativeEditReview({
   const files = useMemo(() => changes.map(nativeEditDiffFile), [changes]);
   const labels = useMemo(() => editLabels(t), [t]);
   const [large, setLarge] = useState(false);
+  const openButton = useRef<HTMLButtonElement>(null);
+  // Several Workbenches can show a decision at once: the headings' ids are this Workbench's own.
+  const idPrefix = useWorkbenchDomId()("coding-workbench-native-edit");
+  const masked = changes.some((change) => change.masked === true);
   const title = t("codingWorkbench.approval.native.edit.region");
   return (
     <fieldset
-      className={styles.approvalResearch}
+      className={styles["cmp-approval-edit"]}
       aria-label={t("codingWorkbench.approval.native.title")}
     >
-      <EditHead
-        masked={changes.some(({ masked }) => masked === true)}
-        open={() => setLarge(true)}
-        t={t}
-      />
+      <EditHead masked={masked} open={() => setLarge(true)} openButton={openButton} t={t} />
       <section
         className={styles["cmp-approval-edit-diff"]}
         aria-label={title}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a long change must be keyboard-scrollable
         tabIndex={0}
       >
-        <EditDiff files={files} labels={labels} idPrefix="coding-workbench-native-edit" />
+        <EditDiff files={files} labels={labels} idPrefix={idPrefix} />
       </section>
       <p className={styles.approvalResearchDetail}>
         {t("codingWorkbench.approval.native.edit.help")}
@@ -70,7 +71,10 @@ export function CodingWorkbenchNativeEditReview({
           title={title}
           files={files}
           labels={labels}
+          idPrefix={`${idPrefix}-large`}
+          masked={masked}
           close={() => setLarge(false)}
+          returnFocus={() => openButton.current}
           t={t}
         />
       ) : null}
@@ -82,16 +86,19 @@ export function CodingWorkbenchNativeEditReview({
 function EditHead({
   masked,
   open,
+  openButton,
   t,
 }: {
   readonly masked: boolean;
   readonly open: () => void;
+  readonly openButton: Ref<HTMLButtonElement>;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
     <div className={styles["cmp-approval-edit-head"]}>
       {masked ? <p>{t("codingWorkbench.approval.native.edit.masked")}</p> : null}
       <button
+        ref={openButton}
         className={styles["cmp-approval-edit-open"]}
         type="button"
         aria-haspopup="dialog"
@@ -108,13 +115,19 @@ function LargeEditView({
   title,
   files,
   labels,
+  idPrefix,
+  masked,
   close,
+  returnFocus,
   t,
 }: {
   readonly title: string;
   readonly files: readonly GitEditorDiffFile[];
   readonly labels: DiffViewLabels;
+  readonly idPrefix: string;
+  readonly masked: boolean;
   readonly close: () => void;
+  readonly returnFocus: () => HTMLElement | null;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
@@ -123,6 +136,7 @@ function LargeEditView({
       icon={<DiffIcon size={16} aria-hidden="true" />}
       closeLabel={t("codingWorkbench.approval.native.edit.close")}
       onClose={close}
+      returnFocusFallback={returnFocus}
       testId="coding-workbench-native-edit-viewer"
     >
       <section
@@ -132,13 +146,19 @@ function LargeEditView({
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the change must be keyboard-scrollable
         tabIndex={0}
       >
-        <EditDiff files={files} labels={labels} idPrefix="coding-workbench-native-edit-large" />
+        {masked ? (
+          <p className={styles["cmp-approval-edit-masked"]}>
+            {t("codingWorkbench.approval.native.edit.masked")}
+          </p>
+        ) : null}
+        <EditDiff files={files} labels={labels} idPrefix={idPrefix} />
       </section>
     </ViewerDialog>
   );
 }
 
-function EditDiff({
+// Opening the large view must not lay out a long change in the card a second time.
+const EditDiff = memo(function EditDiff({
   files,
   labels,
   idPrefix,
@@ -158,4 +178,4 @@ function EditDiff({
       />
     </div>
   );
-}
+});

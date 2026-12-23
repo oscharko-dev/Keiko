@@ -1625,7 +1625,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.title": "What the agent wants to do",
   "codingWorkbench.approval.native.help": "Allows exactly this action once.",
   "codingWorkbench.approval.native.help.shell": "Runs this command once in the task workspace.",
-  "codingWorkbench.approval.native.help.edit": "Applies this change to the listed files once.",
+  "codingWorkbench.approval.native.help.worktreeRemove":
+    "Deletes this worktree folder once, including changes that were never committed.",
   "codingWorkbench.approval.native.help.internet":
     "Allows this one internet request. Internet access exists only in Full access.",
   "codingWorkbench.approval.native.help.execute":
@@ -1659,7 +1660,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.edit.help":
     "Keiko writes exactly this change, once. If somebody else saves one of the files first, Keiko writes nothing.",
   "codingWorkbench.approval.native.edit.masked":
-    "Passwords and keys in this change are hidden here. Keiko still writes them.",
+    "Passwords and keys are hidden here. Keiko makes the change unaltered, also at the hidden places.",
   "codingWorkbench.approval.native.edit.open": "Open large",
   "codingWorkbench.approval.native.edit.close": "Close the change",
   "codingWorkbench.approval.native.edit.added": "new file",
@@ -1675,6 +1676,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.permission.websearch": "Web search",
   "codingWorkbench.approval.native.permission.execute": "Code Mode script",
   "codingWorkbench.approval.native.permission.worktree": "New task workspace",
+  "codingWorkbench.approval.native.permission.worktreeRemove": "Delete a worktree folder",
   "codingWorkbench.approval.native.permission.jira": "Jira change",
   "codingWorkbench.approval.native.permission.githubReview": "Publish this review?",
   "codingWorkbench.approval.native.permission.githubReply": "Publish this reply?",

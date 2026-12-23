@@ -1,3 +1,8 @@
+/* A row without number, sign and text would have no height: an empty line is still a line. */
+.cmpDiffLine {
+  min-block-size: 1lh;
+}
+
 /* The button is the number cell. Only rows with a reference target need the extra height. */
 .cmpDiffLine:has(> .cmp-diff-line-comment) {
   align-items: center;

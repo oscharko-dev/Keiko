@@ -393,7 +393,7 @@ describe("Coding Workbench translations", () => {
   it.each([
     "codingWorkbench.approval.native.help",
     "codingWorkbench.approval.native.help.shell",
-    "codingWorkbench.approval.native.help.edit",
+    "codingWorkbench.approval.native.help.worktreeRemove",
     "codingWorkbench.approval.native.help.execute",
     "codingWorkbench.approval.native.help.worktree",
   ] as const)("keeps the native approval help %s to one short sentence", (key) => {
@@ -806,7 +806,7 @@ describe("Coding Workbench native profile copy", () => {
   const NATIVE_KEYS = [
     "codingWorkbench.approval.native.help",
     "codingWorkbench.approval.native.help.shell",
-    "codingWorkbench.approval.native.help.edit",
+    "codingWorkbench.approval.native.help.worktreeRemove",
     "codingWorkbench.approval.native.help.internet",
     "codingWorkbench.approval.native.noResources",
     "codingWorkbench.approval.native.nothingNamed",

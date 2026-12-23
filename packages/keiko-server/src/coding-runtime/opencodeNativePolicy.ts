@@ -3029,12 +3029,20 @@ function askEvent(
       ? { commandLabel: classification.label }
       : {}),
     nativeAction: {
-      permission: request.permission,
+      permission: removesWorktree(request) ? WORKTREE_REMOVAL : request.permission,
       resources: cardResources(request),
       ...(edit === undefined ? {} : { edit }),
     },
     ...(request.source === undefined ? {} : { callId: request.source.id }),
   };
+}
+
+// The effective tool name of the removal, which the card titles as what it is.
+const WORKTREE_REMOVAL = "opencode_worktree_remove";
+
+/** The one edit that is asked about without a change, see `unshownEdit`. */
+function removesWorktree(request: OpenCodeNativePolicyRequest): boolean {
+  return EDIT_ACTIONS.has(request.permission) && request.changes === undefined;
 }
 
 /** An external directory card names the concrete file or directory, not the directory pattern. */

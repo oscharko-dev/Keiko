@@ -159,6 +159,9 @@ interface LineContentProps {
   readonly wrapping?: boolean;
 }
 
+/** A longer line is shown plain: thousands of coloured pieces in one row stall the window. */
+const HIGHLIGHTED_LINE_MAX = 2_000;
+
 const NO_MARKS: readonly ChangedSpan[] = [];
 
 /** The text of one diff line: syntax colours where the language is known, changed words marked. */
@@ -168,7 +171,11 @@ export function DiffLineContent({
   spans = NO_MARKS,
   wrapping = false,
 }: LineContentProps): ReactNode {
-  const highlighted = line.kind !== "meta" && lang !== undefined && lang !== "code";
+  const highlighted =
+    line.kind !== "meta" &&
+    lang !== undefined &&
+    lang !== "code" &&
+    line.text.length <= HIGHLIGHTED_LINE_MAX;
   if (!highlighted && spans.length === 0) return line.text;
   const tokens: readonly SyntaxToken[] = highlighted
     ? (highlightLines(line.text, langOf(lang))[0] ?? [])

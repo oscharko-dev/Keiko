@@ -148,7 +148,7 @@ import {
 import {
   CodingWorkbenchNativeActionReview,
   nativeActionLabel,
-  isNativeEdit,
+  isUnshownEdit,
   nativeActionNamesResource,
   nativeActionTitle,
 } from "./CodingWorkbenchNativeActionReview";
@@ -5054,7 +5054,7 @@ function unboundNoteKey(
 ): CodingWorkbenchMessageKey {
   const action = approvalReview.review?.nativeAction;
   if (!native || action === undefined) return "codingWorkbench.approval.evidenceRequired";
-  return isNativeEdit(action)
+  return isUnshownEdit(action)
     ? "codingWorkbench.approval.native.edit.notShown"
     : "codingWorkbench.approval.native.nothingNamed";
 }
@@ -5206,6 +5206,7 @@ function PermissionPrompt({
         github={approvalReview.review?.nativeAction?.githubReview}
         busy={state.mutation.status === "pending"}
         evidenceBound={evidenceBound}
+        denyOnly={native && isUnshownEdit(approvalReview.review?.nativeAction)}
         unboundNoteKey={unboundNoteKey(native, approvalReview)}
         onDecision={onDecision}
         t={t}
@@ -5375,6 +5376,7 @@ function ApprovalDecisionControls({
   busy,
   github,
   evidenceBound,
+  denyOnly,
   unboundNoteKey,
   onDecision,
   t,
@@ -5382,6 +5384,8 @@ function ApprovalDecisionControls({
   readonly busy: boolean;
   readonly github: GitHubReviewConfirmation | undefined;
   readonly evidenceBound: boolean;
+  /** The evidence is loaded and shows no change to approve, so no Approve is offered at all. */
+  readonly denyOnly: boolean;
   /** Why Approve is unavailable: the evidence has not loaded, or it names nothing to approve. */
   readonly unboundNoteKey: CodingWorkbenchMessageKey;
   readonly onDecision: (decision: CodingWorkbenchRuntimeApprovalDecision) => void;
@@ -5398,19 +5402,22 @@ function ApprovalDecisionControls({
         </output>
       )}
       <div className={cx(styles.controls, styles.cmpDecisionAnswers)}>
-        <WorkbenchDecisionButton
-          shortcut="1"
-          disabled={busy || !evidenceBound}
-          aria-busy={busy}
-          aria-describedby={evidenceBound ? undefined : noteId}
-          onClick={() => onDecision("approved")}
-        >
-          {approve}
-        </WorkbenchDecisionButton>
+        {denyOnly ? null : (
+          <WorkbenchDecisionButton
+            shortcut="1"
+            disabled={busy || !evidenceBound}
+            aria-busy={busy}
+            aria-describedby={evidenceBound ? undefined : noteId}
+            onClick={() => onDecision("approved")}
+          >
+            {approve}
+          </WorkbenchDecisionButton>
+        )}
         <WorkbenchDecisionButton
           shortcut="2"
           disabled={busy}
           aria-busy={busy}
+          aria-describedby={denyOnly ? noteId : undefined}
           onClick={() => onDecision("denied")}
         >
           {deny}
