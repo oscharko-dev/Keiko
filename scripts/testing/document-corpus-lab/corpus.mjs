@@ -34,17 +34,18 @@ export const REQUIRED_PROPERTIES = Object.freeze([
 ]);
 
 // Further properties an entry may carry next to the required ones.
-export const OPTIONAL_PROPERTIES = Object.freeze(["plain-text-pdf", "large-pdf"]);
+export const OPTIONAL_PROPERTIES = Object.freeze([
+  "plain-text-pdf",
+  "large-pdf",
+  "right-to-left-script",
+  "cjk-script",
+  "indic-script",
+]);
 
 const EXTENSIONS = Object.freeze(["pdf", "docx", "xlsx", "pptx"]);
 
 // `undecided` marks a document whose right outcome is really open: it is reported, never green.
-const EXPECTED_OUTCOMES = Object.freeze([
-  "indexed",
-  "skipped-unsupported",
-  "failed",
-  "undecided",
-]);
+const EXPECTED_OUTCOMES = Object.freeze(["indexed", "skipped-unsupported", "failed", "undecided"]);
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;

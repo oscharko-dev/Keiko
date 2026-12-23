@@ -66,7 +66,9 @@ Required properties (issue #4836): `multilingual-cyrillic`, `mixed-scripts`, `re
 `rotated-pages`, `identity-h-without-tounicode`, `image-only-pages`, `acroform`, `xfa`,
 `encrypted-user-password`, `encrypted-owner-password-only`, `linearized`, `object-streams`,
 `broken-xref`, `large-docx`, `large-xlsx`, `large-pptx`. Further ones: `plain-text-pdf`,
-`large-pdf` (over the 64 MiB large-file threshold, so it takes the progressive path).
+`large-pdf` (over the 64 MiB large-file threshold, so it takes the progressive path),
+`right-to-left-script`, `cjk-script` and `indic-script` (text in Arabic or Hebrew, Chinese,
+Japanese or Korean, and Devanagari scripts).
 
 Sources are addresses that do not change: files in public repositories at a full commit SHA,
 year-pinned public-domain government documents and archive items. A changed checksum is a clear
