@@ -32,6 +32,8 @@ interface WindowProps {
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: "local" | "worktree" | undefined;
+  readonly followedWorktreeRoot?: string | undefined;
+  readonly onFollowWorktree?: (repositoryRoot: string | undefined) => void;
   readonly historySelection?: string | undefined;
   readonly onHistorySelectionHandled?: () => void;
   readonly onOpenHistory?: () => void;
