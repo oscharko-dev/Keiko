@@ -33,6 +33,7 @@ import {
 } from "./customer-window.mjs";
 import { FULL_ACCESS, prepareWorkbench, until } from "./customer-workbench.mjs";
 import { holdOpen } from "./windows-file-identity.mjs";
+import { runStarts, START_WAYS, startsDefect } from "./customer-starts.mjs";
 import { SURROUNDINGS } from "./customer-surroundings.mjs";
 import { alive, endOrphans, processTable, startOrphans } from "./windows-stale-parent.mjs";
 
@@ -213,6 +214,8 @@ export const BREAKS = Object.freeze({
   "first-local": LOCAL_WAYS,
   // Programs of the person that were there before the run, while the numbers of processes come back.
   "other-programs": [{ name: "other-programs", others: true }],
+  // No run at all: a stop and a start, again and again, also beside many programs of the person.
+  "starts-scanned": START_WAYS,
   "held-longer": [
     { name: "held-several", holds: true, several: true },
     // Longer than Keiko tries again to remove the folder of a run.
@@ -810,14 +813,19 @@ async function workBeside(bench, { window, workbench, others }) {
   const met = () => bench.metNumbers(others).length;
   let count = met();
   const answers = [];
+  // A person confirms every recovery that is asked for; only then a locked window is a finding.
+  const send = async () => {
+    const answer = { step: "same-window", ...(await sendNext(window, workbench)) };
+    if (answer.outcome !== "ended") answer.confirmed = await confirmLater(window);
+    answers.push(answer);
+  };
   while (count === 0 && answers.length < BESIDE_RUNS) {
     bench.begin();
-    answers.push({ step: "same-window", ...(await sendNext(window, workbench)) });
+    await send();
     count = met();
   }
   // The first run may already have met one, and the person's next message has to run all the same.
-  if (answers.length === 0)
-    answers.push({ step: "same-window", ...(await sendNext(window, workbench)) });
+  if (answers.length === 0) await send();
   const told = withoutPaths(await window.innerText().catch(() => "")).replaceAll("\n", " | ");
   process.stdout.write(`window beside other programs: ${told.slice(-1_500)}\n`);
   // Keiko ends what is left of a run at the end of it, so the others are counted after that.
@@ -885,6 +893,32 @@ export async function runBrokenWay(bench, session, way) {
   } finally {
     if (others !== undefined) endOthers(others);
   }
+}
+
+async function startAgainAndAgain({ context }, way) {
+  const others = way.others ? await startOrphans() : undefined;
+  try {
+    const facts = await runStarts(context, way, command);
+    return { ...facts, others: others?.size ?? 0 };
+  } finally {
+    if (others !== undefined) endOthers(others);
+  }
+}
+
+/** Runs the way in its own manner and says what is wrong with it. */
+async function measured(bench, way) {
+  if (way.starts !== undefined) {
+    const facts = await startAgainAndAgain(bench, way);
+    return { facts, defect: startsDefect(facts, way) };
+  }
+  bench.context.start();
+  if (way.local !== undefined) {
+    const facts = await runFirstLocal(bench.context, way);
+    return { facts, defect: firstLocalDefect(facts) };
+  }
+  const facts = await runBrokenWay(bench, await prepareWorkbench(bench.context), way);
+  facts.failureCode = failureCodeOf(bench.context, facts);
+  return { facts, defect: recoveryDefect(way, facts) };
 }
 
 /** A lab program that goes on must not cost the result of its way. */
@@ -1011,12 +1045,7 @@ async function measureWay(bench, way) {
   let defect;
   try {
     bench.baseline = bench.table;
-    bench.context.start();
-    facts = await (way.local === undefined
-      ? runBrokenWay(bench, await prepareWorkbench(bench.context), way)
-      : runFirstLocal(bench.context, way));
-    facts.failureCode = failureCodeOf(bench.context, facts);
-    defect = way.local === undefined ? recoveryDefect(way, facts) : firstLocalDefect(facts);
+    ({ facts, defect } = await measured(bench, way));
   } catch (error) {
     facts = { reason: shortly(error) };
     defect = "not-measured";
@@ -1026,7 +1055,13 @@ async function measureWay(bench, way) {
   }
   const seconds = Math.round((Date.now() - from) / 1_000);
   process.stdout.write(`${JSON.stringify({ way: way.name, defect, seconds, ...facts })}\n`);
-  for (const line of recordedLines(bench.context, facts)) process.stdout.write(`  ${line}\n`);
+  const further = (facts.answers ?? []).filter(({ state }) => state !== "succeeded");
+  // A run that goes on keeps its number for every later message.
+  const runs = new Set([facts, ...further].flatMap(({ runId }) => runId ?? []));
+  for (const runId of runs) {
+    process.stdout.write(`recorded of ${runId}\n`);
+    for (const line of recordedLines(bench.context, { runId })) process.stdout.write(`  ${line}\n`);
+  }
   return defect;
 }
 

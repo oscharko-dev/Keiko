@@ -147,7 +147,12 @@ More values of `customer_profile` measure instead of qualifying a release and ar
 - `replaced-programs-held` keeps several files of the run's folder open, for a minute and a half after
   its end, over the next message, over a restart, in two runs one after the other, and over a restart
   before the person confirmed. The finished run has to keep its result and the next message has to run.
-  A third machine runs 300 programs of the person besides Keiko, which all have to go on.
+- `replaced-programs-busy` runs 300 programs of the person beside Keiko, which all have to go on. Tasks
+  have to end as finished, every recovery that is asked for is confirmed as a person does, and Keiko
+  has to stop and start there. A second machine, also alone as `replaced-programs-starts`, stops and
+  starts Keiko five times in a row, with the virus scanner on: alone, beside these programs, and once
+  they have settled. A start that fails is tried again as a person does, then with a longer
+  `--start-timeout`; it stays a finding.
 - `replaced-programs-local` gives a new person's first task in a window without any earlier choice:
   they open the Workbench, choose their project and leave "Local" as it is preselected. The project is
   a Git repository on its main branch, on another branch, with an uncommitted change, known only

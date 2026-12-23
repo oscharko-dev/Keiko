@@ -47,9 +47,9 @@ export function installedProduct({ root, profile, port, pairingSecret }, artifac
     twin,
     port,
     command: cli,
-    start(heard) {
+    start(heard, more) {
       running = true;
-      return cli("start", false, heard);
+      return cli("start", false, heard, more);
     },
     stop(heard) {
       if (!running) return "";

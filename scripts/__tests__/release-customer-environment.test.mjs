@@ -651,6 +651,8 @@ describe("customer environment release workflow", () => {
         "replaced-programs-surroundings",
         "replaced-programs-slow",
         "replaced-programs-stop",
+        "replaced-programs-busy",
+        "replaced-programs-starts",
         "replaced-programs-faults",
         "publish-repeated",
         "publish-busy-folder",

@@ -94,7 +94,8 @@ function run(command, args, options) {
 /** The same, but with everything the command printed: a warning goes to the error output. */
 function runHeard(command, args, options) {
   const { status, stdout, stderr, error } = spawnSync(command, args, {
-    ...{ encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] },
+    // Longer than the longest wait that a person can ask `keiko start` for in the lab.
+    ...{ encoding: "utf8", timeout: 300_000, stdio: ["ignore", "pipe", "pipe"] },
     ...options,
   });
   if (error !== undefined) throw Object.assign(error, { stdout, stderr });
@@ -163,9 +164,9 @@ export function lifecycle(
     // runtime the provisioned, digest-verified executable instead of letting it try to download.
     ...(npmRuntime ? {} : customerShapeRipgrepEnvironment()),
   };
-  return (action, open = false, heard = false) => {
+  return (action, open = false, heard = false, more = []) => {
     const browser = action === "start" ? [open ? "--open" : "--no-open"] : [];
-    return (heard ? runHeard : run)(process.execPath, [bin, action, ...args, ...browser], {
+    return (heard ? runHeard : run)(process.execPath, [bin, action, ...args, ...browser, ...more], {
       cwd: project,
       env,
     });

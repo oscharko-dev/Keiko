@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MODEL_FAULTS } from "../lib/customer-shape-litellm-twin.mjs";
+import { startFacts, startsDefect } from "../testing/release-lab/customer-starts.mjs";
 import { parseProcess, programPurpose } from "../testing/release-lab/customer-processes.mjs";
 import {
   lockedBy,
@@ -217,6 +218,39 @@ describe("a run that breaks in the middle", () => {
       "process-list",
     );
     expect(programPurpose("powershell.exe", "powershell -File C:\\a.ps1")).toBeUndefined();
+  });
+
+  it("judges a start by the first try and names what helped", () => {
+    const ok = { code: 0 };
+    const failed = { code: 1 };
+    const judged = (...rounds) => startsDefect({ rounds });
+    expect(judged({ start: ok, stop: ok })).toBeUndefined();
+    expect(judged()).toBe("not-measured");
+    const alone = { rounds: [{ start: ok, stop: ok }], others: 0 };
+    expect(startsDefect(alone, { others: true })).toBe("not-measured");
+    expect(judged({ start: ok, stop: failed })).toBe("keiko-did-not-stop");
+    expect(judged({ start: failed, again: ok, stop: ok })).toBe("a-start-needed-another-try");
+    expect(judged({ start: failed, again: failed, patient: ok, stop: ok })).toBe(
+      "a-start-needed-another-try",
+    );
+    expect(judged({ start: failed, again: failed, patient: failed, stop: ok })).toBe(
+      "keiko-did-not-start",
+    );
+  });
+
+  it("prints when a start began and how it was judged", () => {
+    const lines = [
+      { op: "process.started", ts: "2026-12-23T12:00:01.250Z", extra: { pid: 7 } },
+      {
+        ...{ op: "cli.lifecycle.health", ts: "2026-12-23T12:00:21.000Z" },
+        extra: { phase: "start", outcome: "health-timeout", lifeSigns: 0, unreadableSigns: 0 },
+      },
+      { op: "gateway.request", ts: "2026-12-23T12:00:22.000Z" },
+    ];
+    expect(startFacts(lines)).toEqual([
+      "12:00:01.250 process.started",
+      "12:00:21.000 cli.lifecycle.health phase=start outcome=health-timeout lifeSigns=0 unreadableSigns=0",
+    ]);
   });
 
   it("names why a window lets nobody send", () => {
