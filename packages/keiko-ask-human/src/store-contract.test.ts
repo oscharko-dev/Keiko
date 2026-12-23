@@ -4,7 +4,12 @@
 
 import { describe, expect, it } from "vitest";
 import { createAskHumanOwner, type AskHumanOwner } from "./owner.js";
-import type { AskHumanCommit, AskHumanRequestRecord, AskHumanStore } from "./ports.js";
+import type {
+  AskHumanCommit,
+  AskHumanRequestRecord,
+  AskHumanRunRecord,
+  AskHumanStore,
+} from "./ports.js";
 import {
   ASK_HUMAN_SCENARIOS,
   ASK_HUMAN_STORE_CHECKS,
@@ -110,6 +115,47 @@ function ignoresUpdateRevisions(store: InMemoryAskHumanStore): AskHumanStore {
         ? store.commit(change)
         : wrapped.commit(change),
   };
+}
+
+/** Writes an update whose expected revision the record has already left: a lost update. */
+function acceptsOlderRevisions(store: InMemoryAskHumanStore): AskHumanStore {
+  const lifted = <T>(
+    expected: number | undefined,
+    stored: number | undefined,
+    next: T,
+  ): { expectedRevision?: number; next: T } => {
+    if (expected === undefined) return { next };
+    return {
+      expectedRevision: stored !== undefined && stored > expected ? stored : expected,
+      next,
+    };
+  };
+  const lift = async (change: AskHumanCommit): Promise<AskHumanCommit> => {
+    const run =
+      change.run === undefined
+        ? undefined
+        : lifted(
+            change.run.expectedRevision,
+            (
+              await store.readRun({
+                surface: change.run.next.surface,
+                runId: change.run.next.runId,
+              })
+            )?.revision,
+            change.run.next,
+          );
+    const requests = await Promise.all(
+      change.requests.map(async (write) =>
+        lifted(
+          write.expectedRevision,
+          (await store.readRequest(write.next.requestId))?.revision,
+          write.next,
+        ),
+      ),
+    );
+    return { ...(run === undefined ? {} : { run }), requests };
+  };
+  return { ...store, commit: async (change) => store.commit(await lift(change)) };
 }
 
 /** Writes the parts of a commit one by one and stops at the first conflict: not atomic. */
@@ -218,6 +264,13 @@ const BROKEN: readonly {
     scenario: false,
   },
   {
+    rule: "an update that accepts an expected revision the record has already left",
+    build: { ...SOUND, wrap: acceptsOlderRevisions },
+    breaks: "a commit with a stale revision",
+    failsAt: "a request write with an older revision",
+    scenario: false,
+  },
+  {
     rule: "a commit that writes its parts until the first conflict",
     build: { ...SOUND, wrap: partWise },
     breaks: "a commit of which one part conflicts",
@@ -295,6 +348,84 @@ function checkNamed(start: string): AskHumanStoreCheck {
   return check;
 }
 
+/** The run write of `change` when it is the run of `write`. */
+function runOfWrite(
+  change: AskHumanCommit,
+  write: AskHumanCommit["requests"][number],
+): AskHumanRunRecord | undefined {
+  const run = change.run?.next;
+  return run?.surface === write.next.surface && run.runId === write.next.runId ? run : undefined;
+}
+
+function brokenCreateRule(
+  change: AskHumanCommit,
+  write: AskHumanCommit["requests"][number],
+): string | undefined {
+  if (write.next.revision !== 1) return "a new request starts at revision 1";
+  return runOfWrite(change, write)?.openRequestId === write.next.requestId
+    ? undefined
+    : "a create writes its run with the request open";
+}
+
+function brokenUpdateRule(
+  change: AskHumanCommit,
+  write: AskHumanCommit["requests"][number],
+  before: AskHumanRequestRecord,
+): string | undefined {
+  if (write.next.revision !== before.revision + 1) return "a request moves by one";
+  if (before.settlement !== undefined || write.next.settlement === undefined) return undefined;
+  const run = runOfWrite(change, write);
+  return run !== undefined && run.openRequestId === undefined
+    ? undefined
+    : "a settle writes its run without the request open";
+}
+
+/** A request write that breaks one of the owner's write rules, named; undefined if it keeps them. */
+function brokenRequestRule(
+  change: AskHumanCommit,
+  write: AskHumanCommit["requests"][number],
+  before: AskHumanRequestRecord | undefined,
+): string | undefined {
+  return before === undefined
+    ? brokenCreateRule(change, write)
+    : brokenUpdateRule(change, write, before);
+}
+
+function brokenRunRule(change: AskHumanCommit): string | undefined {
+  if (change.run === undefined) return undefined;
+  const expected = change.run.expectedRevision ?? 0;
+  return change.run.next.revision === expected + 1 ? undefined : "a run moves by one";
+}
+
+/**
+ * A store that holds the owner's write rules as constraints, as ports.ts allows: after the revision
+ * check, a write that breaks one throws.
+ */
+function enforcesOwnerRules(store: InMemoryAskHumanStore): AskHumanStore {
+  return {
+    ...store,
+    commit: async (change): Promise<"committed" | "conflict"> => {
+      const before = await Promise.all(
+        change.requests.map((write) => store.readRequest(write.next.requestId)),
+      );
+      const result = await store.commit(change);
+      if (result === "conflict") return result;
+      const broken = [
+        brokenRunRule(change),
+        ...change.requests.map((write, index) => brokenRequestRule(change, write, before[index])),
+      ].find((rule) => rule !== undefined);
+      if (broken !== undefined) throw new Error(`Store rule broken: ${broken}.`);
+      const surfaces = new Set(change.requests.map((write) => write.next.surface));
+      for (const surface of surfaces) {
+        const open = (await store.listOpen(surface)).map((record) => record.runId); // NOSONAR typescript:S9382 -- few surfaces, read after the commit
+        if (new Set(open).size !== open.length)
+          throw new Error("Store rule broken: one open request per run.");
+      }
+      return result;
+    },
+  };
+}
+
 async function failingScenarios(build: StoreBuild): Promise<number> {
   let failures = 0;
   for (const scenario of ASK_HUMAN_SCENARIOS) {
@@ -313,6 +444,12 @@ describe("the Ask Human store contract", () => {
       await expect(check.run(subjectOf(SOUND))).resolves.toBeUndefined();
     },
   );
+
+  it("holds for a store that enforces the owner's write rules, and so does the scenario table", async () => {
+    const strict: StoreBuild = { ...SOUND, wrap: enforcesOwnerRules };
+    await expect(runAskHumanStoreContract(subjectOf(strict))).resolves.toBeUndefined();
+    expect(await failingScenarios(strict)).toBe(0);
+  });
 
   it("runs every check through one call", async () => {
     await expect(runAskHumanStoreContract(subjectOf(SOUND))).resolves.toBeUndefined();
@@ -335,7 +472,7 @@ describe("the Ask Human store contract", () => {
     },
   );
 
-  it("refuses a fixture that opens a second request in one run", async () => {
+  it("refuses a fixture that breaks one of the owner's write rules", async () => {
     const writer = ownerWriter(createInMemoryAskHumanStore(), "fixture");
     const open = (requestId: string): AskHumanRequestRecord => ({
       surface: "chat",
@@ -354,6 +491,12 @@ describe("the Ask Human store contract", () => {
     await writer.write([open("fixture-request-1")]);
     await expect(writer.write([open("fixture-request-2")])).rejects.toThrow(
       "Store contract fixture: chat/fixture-run already has an open request.",
+    );
+    await expect(writer.settle({ ...open("fixture-request-9"), revision: 3 })).rejects.toThrow(
+      "Store contract fixture: fixture-request-9 is not the open request of its run.",
+    );
+    await expect(writer.settle({ ...open("fixture-request-1"), revision: 3 })).rejects.toThrow(
+      "Store contract fixture: fixture-request-1 settles with a settlement at 3.",
     );
     expect(writer.runs()).toHaveLength(1);
   });

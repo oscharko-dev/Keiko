@@ -7,7 +7,6 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import type {
   AskHumanCommit,
   AskHumanRequestRecord,
-  AskHumanRequestWrite,
   AskHumanRunKey,
   AskHumanRunRecord,
   AskHumanStore,
@@ -69,8 +68,9 @@ function answeredRecord(
   key: AskHumanRunKey,
   createdAt: number,
 ): AskHumanRequestRecord {
+  // Created at 1, shown at 2, settled at 3, as the owner writes it.
   return requestRecord(requestId, key, {
-    revision: 2,
+    revision: 3,
     createdAt,
     presentation: "shown",
     settlement: {
@@ -133,51 +133,101 @@ function nextRun(
 ): AskHumanRunRecord {
   const key: AskHumanRunKey = { surface: record.surface, runId: record.runId };
   if (current === undefined) return runRecord(key, 1, { openRequestId: record.requestId });
-  const { openRequestId: _open, ...settled } = current;
+  const { openRequestId: _open, ...rest } = current;
+  const next = { ...rest, revision: current.revision + 1 };
   return opens
-    ? {
-        ...current,
-        revision: current.revision + 1,
-        requestCount: current.requestCount + 1,
-        openRequestId: record.requestId,
-      }
-    : { ...settled, revision: current.revision + 1 };
+    ? { ...next, requestCount: current.requestCount + 1, openRequestId: record.requestId }
+    : next;
+}
+
+function fixtureError(what: string): Error {
+  return new Error(`Store contract fixture: ${what}.`);
 }
 
 /**
  * The owner's write rules: a create writes its run with the new open request, a run has at most one
- * unsettled request, a settle writes its run without it, and every record starts at revision 1 and
- * moves by one. A fixture that breaks a rule is a defect of the contract, so it throws. Exported for
- * tests.
+ * unsettled request, a request is shown before it is settled, a settle writes its run without that
+ * request open, and every record starts at revision 1 and moves by one. A fixture that breaks a
+ * rule is a defect of the contract, so it throws. Exported for tests.
  */
 export function ownerWriter(store: AskHumanStore, check: string): OwnerWriter {
-  const runs = new Map<string, AskHumanRunRecord>();
-  async function commit(
-    record: AskHumanRequestRecord,
-    request: AskHumanRequestWrite,
-    what: string,
-  ): Promise<void> {
-    const id = `${record.surface}/${record.runId}`;
-    const current = runs.get(id);
-    const creates = request.expectedRevision === undefined;
-    if (creates && current?.openRequestId !== undefined) {
-      throw new Error(`Store contract fixture: ${id} already has an open request.`);
-    }
-    const next = nextRun(record, current, creates);
-    runs.set(id, next);
-    const run = current === undefined ? { next } : { expectedRevision: current.revision, next };
-    await expectCommit(store, { run, requests: [request] }, "committed", where(check, what));
-  }
-  async function settle(record: AskHumanRequestRecord): Promise<void> {
-    await commit(record, { expectedRevision: 1, next: record }, `settling ${record.requestId}`);
-  }
+  const state: WriterState = { store, check, runs: new Map(), requests: new Map() };
   async function write(records: readonly AskHumanRequestRecord[]): Promise<void> {
     for (const record of records) {
-      await commit(record, { next: createdForm(record) }, `creating ${record.requestId}`); // NOSONAR typescript:S9382 -- creation order is the point
-      if (record.settlement !== undefined) await settle(record); // NOSONAR typescript:S9382 -- creation order is the point
+      await createAsOwner(state, record); // NOSONAR typescript:S9382 -- creation order is the point
+      if (record.settlement !== undefined) await settleAsOwner(state, record); // NOSONAR typescript:S9382 -- creation order is the point
     }
   }
-  return { write, settle, runs: () => [...runs.values()] };
+  return {
+    write,
+    settle: (record) => settleAsOwner(state, record),
+    runs: () => [...state.runs.values()],
+  };
+}
+
+/** What the owner writer has written so far, by run and by request id. */
+interface WriterState {
+  readonly store: AskHumanStore;
+  readonly check: string;
+  readonly runs: Map<string, AskHumanRunRecord>;
+  readonly requests: Map<string, AskHumanRequestRecord>;
+}
+
+function runOf(record: AskHumanRequestRecord): string {
+  return `${record.surface}/${record.runId}`;
+}
+
+function writerCommit(state: WriterState, change: AskHumanCommit, what: string): Promise<void> {
+  return expectCommit(state.store, change, "committed", where(state.check, what));
+}
+
+function runWrite(
+  state: WriterState,
+  record: AskHumanRequestRecord,
+  opens: boolean,
+): NonNullable<AskHumanCommit["run"]> {
+  const current = state.runs.get(runOf(record));
+  const next = nextRun(record, current, opens);
+  state.runs.set(runOf(record), next);
+  return current === undefined ? { next } : { expectedRevision: current.revision, next };
+}
+
+async function createAsOwner(state: WriterState, record: AskHumanRequestRecord): Promise<void> {
+  if (state.runs.get(runOf(record))?.openRequestId !== undefined) {
+    throw fixtureError(`${runOf(record)} already has an open request`);
+  }
+  const created = createdForm(record);
+  const change = { run: runWrite(state, record, true), requests: [{ next: created }] };
+  await writerCommit(state, change, `creating ${record.requestId}`);
+  state.requests.set(record.requestId, created);
+}
+
+/** Marks a created request shown; every request the writer settles was created pending by it. */
+async function shownAsOwner(
+  state: WriterState,
+  stored: AskHumanRequestRecord,
+): Promise<AskHumanRequestRecord> {
+  const next = { ...stored, revision: stored.revision + 1, presentation: "shown" as const };
+  const change = { requests: [{ expectedRevision: stored.revision, next }] };
+  await writerCommit(state, change, `showing ${stored.requestId}`);
+  state.requests.set(stored.requestId, next);
+  return next;
+}
+
+async function settleAsOwner(state: WriterState, record: AskHumanRequestRecord): Promise<void> {
+  const stored = state.requests.get(record.requestId);
+  if (stored === undefined || state.runs.get(runOf(record))?.openRequestId !== record.requestId) {
+    throw fixtureError(`${record.requestId} is not the open request of its run`);
+  }
+  const current = await shownAsOwner(state, stored);
+  const revision = current.revision + 1;
+  if (record.settlement === undefined || record.revision !== revision) {
+    throw fixtureError(`${record.requestId} settles with a settlement at ${String(revision)}`);
+  }
+  const request = { expectedRevision: current.revision, next: record };
+  const change = { run: runWrite(state, record, false), requests: [request] };
+  await writerCommit(state, change, `settling ${record.requestId}`);
+  state.requests.set(record.requestId, record);
 }
 
 /** The run as the owner writes it with its first, still open request. */
@@ -230,7 +280,21 @@ const STALE_COMMIT = "a commit with a stale revision conflicts and writes nothin
 async function staleCommit(subject: AskHumanStoreContractSubject): Promise<void> {
   const store = await subject.emptyStore();
   const record = requestRecord("contract-request-1", CHAT_RUN);
-  await store.commit({ run: { next: openRun(record) }, requests: [{ next: record }] });
+  await expectCommit(
+    store,
+    { run: { next: openRun(record) }, requests: [{ next: record }] },
+    "committed",
+    where(STALE_COMMIT, "the first create"),
+  );
+  await expectAheadConflicts(store, record);
+  await expectBehindConflicts(store, record);
+}
+
+/** A write that expects a revision the record has not reached yet conflicts. */
+async function expectAheadConflicts(
+  store: AskHumanStore,
+  record: AskHumanRequestRecord,
+): Promise<void> {
   const next = { ...record, revision: 2, presentation: "shown" as const };
   await expectCommit(
     store,
@@ -270,17 +334,72 @@ async function staleCommit(subject: AskHumanStoreContractSubject): Promise<void>
   );
 }
 
+/**
+ * A write that expects a revision the record has already left conflicts: the lost update of two
+ * owners that read the same record. The request was shown (revision 2) by the steps before.
+ */
+async function expectBehindConflicts(
+  store: AskHumanStore,
+  record: AskHumanRequestRecord,
+): Promise<void> {
+  const settled = answeredRecord(record.requestId, CHAT_RUN, record.createdAt);
+  const run = runRecord(CHAT_RUN, 2);
+  await expectCommit(
+    store,
+    {
+      run: { expectedRevision: 1, next: run },
+      requests: [{ expectedRevision: 2, next: settled }],
+    },
+    "committed",
+    where(STALE_COMMIT, "settling the request"),
+  );
+  const claimed = { ...record, revision: 3, presentation: "shown" as const, resumeClaimed: true };
+  await expectCommit(
+    store,
+    { requests: [{ expectedRevision: 2, next: claimed }] },
+    "conflict",
+    where(STALE_COMMIT, "a request write with an older revision"),
+  );
+  await expectCommit(
+    store,
+    {
+      run: { expectedRevision: 1, next: runRecord(CHAT_RUN, 2, { state: "stopped_asking" }) },
+      requests: [],
+    },
+    "conflict",
+    where(STALE_COMMIT, "a run write with an older revision"),
+  );
+  deepStrictEqual(
+    await store.readRequest(record.requestId),
+    settled,
+    where(STALE_COMMIT, "the settled request"),
+  );
+  deepStrictEqual(
+    await store.readRun(CHAT_RUN),
+    run,
+    where(STALE_COMMIT, "the run after the settle"),
+  );
+}
+
 const PARTIAL_CONFLICT = "a commit of which one part conflicts writes none of its parts";
 
 async function partialConflict(subject: AskHumanStoreContractSubject): Promise<void> {
   const store = await subject.emptyStore();
   const record = requestRecord("contract-request-1", CHAT_RUN);
-  await store.commit({ run: { next: openRun(record) }, requests: [{ next: record }] });
+  await expectCommit(
+    store,
+    { run: { next: openRun(record) }, requests: [{ next: record }] },
+    "committed",
+    where(PARTIAL_CONFLICT, "the first create"),
+  );
   const fresh = requestRecord("contract-request-2", CHAT_RUN);
   await expectCommit(
     store,
     {
-      run: { expectedRevision: 1, next: runRecord(CHAT_RUN, 2, { requestCount: 2 }) },
+      run: {
+        expectedRevision: 1,
+        next: runRecord(CHAT_RUN, 2, { requestCount: 2, openRequestId: fresh.requestId }),
+      },
       requests: [{ next: fresh }, { expectedRevision: 5, next: { ...record, revision: 6 } }],
     },
     "conflict",
@@ -351,6 +470,7 @@ async function roundTrip(subject: AskHumanStoreContractSubject): Promise<void> {
   await writer.write([answered, open, minimal]);
   const closed = runRecord({ surface: "workbench", runId: "contract-run-b" }, 1, {
     state: "stopped_asking",
+    requestCount: 0,
   });
   await expectCommit(
     store,

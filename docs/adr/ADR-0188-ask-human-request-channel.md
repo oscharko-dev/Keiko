@@ -59,8 +59,10 @@ leaves the open list and becomes the latest settled one. A composition runs thes
 table; the package proves each check against a deliberately broken store. The checks write as the
 owner does, so a store may hold the owner's write rules as constraints: a commit that creates a
 request also writes its run with that request open, a run has at most one unsettled request, a
-commit that settles a request also writes its run, and a new run or request starts at revision 1 and
-every write moves it by one. A write a check expects to conflict is the only exception.
+commit that settles a request also writes its run without that request open, and a new run or
+request starts at revision 1 and every write moves it by one. A store reports a revision conflict
+before it applies these rules: a write a check expects to conflict is the only exception. The checks
+send both kinds of stale revision, one the record has not reached and one it has already left.
 
 ### D2 — Wire contract and closed results
 

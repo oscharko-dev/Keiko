@@ -78,7 +78,9 @@ export interface AskHumanRequestWrite {
  * expected revisions (absent = must not exist yet); otherwise nothing is written. A store may hold
  * the owner's write rules as constraints: a commit that creates a request also writes its run with
  * that request open, a run has at most one unsettled request, a commit that settles a request also
- * writes its run, and a new run or request starts at revision 1 and every write moves it by one.
+ * writes its run without that request open, and a new run or request starts at revision 1 and every
+ * write moves it by one. A store reports a revision conflict before it applies any of these rules,
+ * because a write that conflicts may break them.
  */
 export interface AskHumanCommit {
   readonly run?: { readonly expectedRevision?: number; readonly next: AskHumanRunRecord };
