@@ -1,9 +1,13 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathDenialCause, pathDenialCauseAsync } from "./files-deny.js";
-import { announceKeikoDataFolders, keikoDataFolders } from "./keiko-data-folders.js";
+import {
+  announceKeikoDataFolders,
+  keikoDataFolders,
+  uiDbDataFolder,
+} from "./keiko-data-folders.js";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
 import {
   holdsKeikoDataFolder,
@@ -208,5 +212,17 @@ describe("a place beside Keiko's data (#4847)", () => {
     expect(await insideKeikoDataFolderAsync(project)).toBe(false);
     expect(await insideKeikoDataFolderAsync(state)).toBe(true);
     expect(await insideKeikoDataFolderAsync(join(state, "nested"))).toBe(true);
+  });
+});
+
+describe("the folder of the UI database (#4887)", () => {
+  it("is a data folder wherever a person put the database", () => {
+    const folder = join(sep, "srv", "keiko-db");
+    expect(uiDbDataFolder(join(folder, "keiko-ui.db"), join(sep, "home", "a"))).toBe(folder);
+  });
+
+  it("is not named when it is the home folder itself", () => {
+    const home = join(sep, "home", "a");
+    expect(uiDbDataFolder(join(home, "keiko-ui.db"), home)).toBeUndefined();
   });
 });

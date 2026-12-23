@@ -90,6 +90,7 @@ import {
   TeardownFaults,
   type UiHandlerDeps,
 } from "./deps.js";
+import { keikoDataFolders } from "./keiko-data-folders.js";
 import {
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
   defaultServerDiagnosticSink,
@@ -143,6 +144,21 @@ const tmpDirs: string[] = [];
 describe("redactEvidenceString", () => {
   it("fails closed when the evidence redactor returns a non-string value", () => {
     expect(() => redactEvidenceString(() => ({ raw: true }), "secret-value")).toThrow(TypeError);
+  });
+
+  it("names the folder of an explicit UI database one of Keiko's data folders (#4887)", async () => {
+    const databaseDir = tmp("keiko-ui-db-folder-");
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("keiko-ui-db-evidence-"),
+      env: { KEIKO_STATE_DIR: tmp("keiko-ui-db-state-") },
+      uiDbPath: join(databaseDir, "keiko-ui.db"),
+    });
+    try {
+      expect(keikoDataFolders()).toContain(databaseDir);
+    } finally {
+      await deps.dispose?.();
+    }
   });
 
   it("returns the validated redacted string", () => {

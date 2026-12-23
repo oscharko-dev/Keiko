@@ -9,8 +9,9 @@
 // Files and Git read surface, project registration, the starting-project choice, restore and the
 // Coding Workbench's local binding), so none of them can disagree.
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
+import { containsPath } from "@oscharko-dev/keiko-git";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -24,6 +25,15 @@ export function announceKeikoDataFolders(folders: readonly (string | undefined)[
   announcedFolders = folders.filter(
     (folder): folder is string => folder !== undefined && folder !== "" && isAbsolute(folder),
   );
+}
+
+/**
+ * The folder of the UI database as a data folder, unless it is the home folder itself: a database
+ * placed directly there must not turn everything a person owns into Keiko's data.
+ */
+export function uiDbDataFolder(uiDbPath: string, home: string = homedir()): string | undefined {
+  const folder = dirname(uiDbPath);
+  return containsPath(folder, home) && containsPath(home, folder) ? undefined : folder;
 }
 
 function configuredFolder(value: string | undefined, cwd: string): string | undefined {
