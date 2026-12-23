@@ -268,7 +268,8 @@ export function main(argv, cwd, environment = process.env) {
   if (!argv.includes("--require") || covered.includes(valueOf(argv, "--require"))) return 0;
   console.log(
     "No signed proof from the project's Mac answers this check for this tree. Prove it there " +
-      '(docs/qa/local-ci.md, "Signed proofs"), then re-run the failed jobs.',
+      '(docs/qa/local-ci.md, "Signed proofs"), then re-run the failed jobs. If dev has moved since ' +
+      "a pull request's run started, update the branch instead.",
   );
   return 1;
 }

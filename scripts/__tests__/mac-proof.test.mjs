@@ -903,6 +903,24 @@ posix("a run in the VM", () => {
     },
   );
 
+  it.each([
+    ["the tip of dev", "src/change.txt", false],
+    ["a commit dev has moved past", "src/change.txt", true],
+    ["a merged change to the verification", "scripts/verify-mac-proof.mjs", false],
+  ])("proves %s for the push run of dev", async (_, path, movedOn) => {
+    const pr = touching(path);
+    git(work, "checkout", "-q", "dev");
+    git(work, "merge", "-q", "--squash", pr.head);
+    git(work, "commit", "-qm", "squash");
+    const landed = git(work, "rev-parse", "HEAD");
+    git(work, "push", "-q", "origin", "dev");
+    if (movedOn) moveDev("src/later.txt", "dev moves on");
+    expect((await prove({ head: landed })).code).toBe(0);
+    git(work, "checkout", "-q", "--detach", landed);
+    const push = { base: pr.base, cwd: work, pushed: true, log: () => undefined };
+    expect(coveredChecks(push)).toEqual([CHECK]);
+  });
+
   it.each(["release/1.0", "Hotfix/urgent"])(
     "proves a head that only %s carries",
     async (branch) => {
@@ -1101,6 +1119,11 @@ describe("this repository", () => {
         "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
     );
     expect(job.outputs).toEqual({ ours: "${{ steps.decide.outputs.applies }}" });
+    // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
+    expect(job.steps[0].with["fetch-depth"]).toBe(0);
+    expect(
+      leg().steps.find(({ uses }) => uses?.startsWith("actions/checkout@")).with,
+    ).toMatchObject({ "fetch-depth": "${{ env.OURS == 'true' && '0' || '1' }}" });
     // Nothing of the pull request can run in this job: no setup action that starts tools inside
     // the checkout (a package manager reads its configuration there) and no script of its tree.
     expect(job.steps.map(({ uses, id }) => uses?.split("@")[0] ?? id)).toEqual([

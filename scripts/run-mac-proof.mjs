@@ -106,13 +106,23 @@ function mergeTree(cwd, base, head) {
   }
 }
 
+function isOnDev(cwd, commit, dev) {
+  try {
+    git(cwd, "merge-base", "--is-ancestor", commit, dev);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The key is used only by dev's own code, and only for a proof the verifier would accept. */
-function requireAcceptable(cwd, { dev, merged, tree, workflow }) {
+function requireAcceptable(cwd, { dev, merged, tree, workflow, landed }) {
   if (git(cwd, "rev-parse", "HEAD") !== dev || git(cwd, "status", "--porcelain") !== "") {
     throw new NotCheckedError("sign only from a clean checkout of the current dev");
   }
   const changed = git(cwd, "diff", "--name-only", "--no-renames", "-z", merged, tree);
-  const guarded = guardedChange(changed.split("\0").filter(Boolean));
+  // What dev already holds is what the verification is: the verifier's push run judges it so.
+  const guarded = landed ? undefined : guardedChange(changed.split("\0").filter(Boolean));
   const own = file(cwd, `${dev}:${WORKFLOW_PATH}`);
   if (workflow !== own || guarded !== undefined) {
     throw new NotCheckedError("no proof would be accepted: the change touches the check itself");
@@ -132,13 +142,29 @@ function redControlOf(cwd, registered) {
   return { ...registered.redControl, patch, sha256 };
 }
 
+/**
+ * Fetches dev and the head, and says whether dev already holds it. Any other head must be the tip of
+ * a branch of this repository.
+ */
+function fetchHead(cwd, head) {
+  git(cwd, "fetch", "--quiet", "--no-tags", "origin", `+refs/heads/dev:${DEV}`);
+  const dev = git(cwd, "rev-parse", "--verify", `${DEV}^{commit}`);
+  // A commit dev holds is proven as its own change on the commit before it: that is the tree the push
+  // run of dev asks for, also after dev has moved on.
+  const landed = isOnDev(cwd, head, dev);
+  if (!landed) {
+    requireProvableBranch(cwd, head);
+    git(cwd, "fetch", "--quiet", "--no-tags", "origin", head);
+  }
+  return { dev, landed };
+}
+
 /** Everything about the check that is established on the host, before a VM starts. */
 export function prepare({ cwd, check, head, base, sign, ...options }) {
-  requireProvableBranch(cwd, head);
-  git(cwd, "fetch", "--quiet", "--no-tags", "origin", `+refs/heads/dev:${DEV}`, head);
-  const dev = git(cwd, "rev-parse", "--verify", `${DEV}^{commit}`);
+  const { dev, landed } = fetchHead(cwd, head);
   if (base !== undefined && sign) throw new NotCheckedError("--base needs --no-sign");
-  const merged = base === undefined ? dev : git(cwd, "rev-parse", "--verify", `${base}^{commit}`);
+  const before = landed ? `${head}^` : dev;
+  const merged = git(cwd, "rev-parse", "--verify", `${base ?? before}^{commit}`);
   git(cwd, "merge-base", "--is-ancestor", merged, dev);
   // A proof is for what dev registers. A run that signs nothing may try a check of its checkout.
   const registry = sign ? dev : "HEAD";
@@ -150,7 +176,7 @@ export function prepare({ cwd, check, head, base, sign, ...options }) {
   const tree = mergeTree(cwd, merged, head);
   const workflow = file(cwd, `${tree}:${WORKFLOW_PATH}`);
   const definition = definitionDigest(workflow, registered);
-  if (sign) requireAcceptable(cwd, { dev, merged, tree, workflow });
+  if (sign) requireAcceptable(cwd, { dev, merged, tree, workflow, landed });
   const url = publicAddress(git(cwd, "remote", "get-url", "origin"));
   const lockfile = file(cwd, `${dev}:package-lock.json`);
   const control = options["red-control"] === true ? redControlOf(cwd, registered) : undefined;

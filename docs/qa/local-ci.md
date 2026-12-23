@@ -187,7 +187,8 @@ One required check, `Portable secure-read smoke (macos-arm64)`, is answered by t
 The job's leg keeps its name, runs on a Linux runner and passes only with a signed proof for this exact
 tree. Without one it is red at once; no macOS runner is requested or waited for. Keys, checks and
 calibrations are in [`docs/qa/mac-proof.json`](mac-proof.json). The repository variable
-`KEIKO_MAC_PROOF=off` puts the leg back on a hosted Mac.
+`KEIKO_MAC_PROOF=off` puts the leg back on a hosted Mac, after "Re-run all jobs": a re-run of failed
+jobs keeps who answers.
 
 The leg stays on a hosted Mac where no proof could count: a pull request from a fork or a Dependabot
 branch, whose code must not run on our Mac; one that touches the check or its verification; and the
@@ -206,7 +207,12 @@ refuses any other. It takes nothing from the checkout's installed packages: the 
 downloaded as `dev`'s lockfile pins it and checked against that digest. It starts no VM while one of
 an earlier run is still running, and none for a `dependabot/` head. To have the pull request's run
 green at once, push the commit to a branch of its own first, prove it, and then push it to the pull
-request's branch. A proof made later counts too: re-run the failed job.
+request's branch. A proof made later counts too, as long as `dev` has not moved since the run started:
+re-run the failed job. Once it has, update the branch, which starts a new run.
+
+For the push run of `dev` give the commit of that run as `--head`. A commit `dev` holds is proven as
+its own change on the commit before it, also after `dev` has moved on, as long as `ci.yml` is still
+the one that commit has.
 
 The command clones the base VM, fetches `dev` and the head from the public repository inside it, and
 runs the job's steps one after another over SSH, with the pinned Node.js and only the variables of the

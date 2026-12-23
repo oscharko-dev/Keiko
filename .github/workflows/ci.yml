@@ -1686,17 +1686,16 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # Checks our own Mac has proven for exactly this tree (docs/qa/local-ci.md). Verifier and register
-  # are dev's. Off unless the repository variable says otherwise. Without an answer every job runs
-  # here as before.
+  # Checks our own Mac proves for exactly this tree (docs/qa/local-ci.md). Verifier and register are
+  # dev's.
   mac-proof:
     name: Mac proof
     needs: verified-tree
     # Who answers the Apple Silicon leg of portable-secure-read: the project's own Mac, by a signed
     # proof, or a hosted Mac. Our Mac answers pull requests into dev from branches of this repository
     # and the push run of dev; never a fork or a Dependabot branch, whose code must not run there.
-    # Nightly and dispatched runs use a hosted Mac. The repository variable KEIKO_MAC_PROOF=off is
-    # the way back.
+    # Nightly and dispatched runs use a hosted Mac. The way back is the repository variable
+    # KEIKO_MAC_PROOF=off, then "Re-run all jobs": a re-run of failed jobs keeps this job's answer.
     if: ${{ needs.verified-tree.outputs.tree-verified != 'true' && vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
