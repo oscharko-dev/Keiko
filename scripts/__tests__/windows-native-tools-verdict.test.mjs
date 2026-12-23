@@ -146,12 +146,13 @@ describe("the verdict of the native file tools lab", () => {
   it("wants the changes listed, taken back and brought back, and no file moved without Git", () => {
     const start = { edited: "old", deleted: "old" };
     const work = { edited: "new", added: "new" };
+    const files = ["notes.txt", "gone.txt", "new folder/added.txt"];
     const undo = (id, listed, more = {}) => {
       const after = listed === 0 ? work : start;
       const steps = {
         start,
         settled: { answer: true, files: work },
-        diff: { answer: Array.from({ length: listed }, () => ({})), files: work },
+        diff: { answer: files.slice(0, listed).map((file) => ({ file })), files: work },
         undone: { files: after },
         restored: { files: work },
         "undone again": { files: after },
@@ -168,7 +169,16 @@ describe("the verdict of the native file tools lab", () => {
     const changed = (more) => verdict(undo("repository", 3, more));
     expect(changed({})).toEqual([]);
     expect(changed({ settled: { answer: false, files: work } })).toEqual(["turn-did-not-end"]);
-    expect(changed({ settled: { answer: true, files: start } })).toEqual(["nothing-to-undo"]);
+    expect(changed({ settled: { answer: true, files: start } })).toEqual(["work-not-done"]);
+    for (const partial of [
+      { ...work, deleted: "old" },
+      { edited: "new" },
+      { ...work, edited: "old" },
+      { added: "new" },
+    ])
+      expect(changed({ settled: { answer: true, files: partial } })).toEqual(["work-not-done"]);
+    const other = { diff: { answer: [{ file: "a" }, { file: "b" }, { file: "c" }], files: work } };
+    expect(changed(other)).toEqual(["changes-not-listed"]);
     expect(changed({ undone: { failed: "Error", files: work } })).toEqual(["a-step-failed"]);
     expect(changed({ final: undefined })).toEqual(["a-step-failed"]);
     expect(verdict(undo("repository", 0))).toEqual(["changes-not-listed"]);

@@ -103,7 +103,15 @@ const UNDO_STEPS = Object.freeze([
 ]);
 const UNDONE = new Set(["undone", "undone again", "final"]);
 const WITHOUT_GIT = "folder without Git";
+const UNDO_FILES = "gone.txt,new folder/added.txt,notes.txt";
 const sameFiles = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+
+/** The edit, the new file and the delete all happened: a tool that did nothing hides behind the others. */
+const wholeTurnDone = (start, work) =>
+  work.edited !== start.edited &&
+  work.edited !== undefined &&
+  work.added !== undefined &&
+  work.deleted === undefined;
 
 /**
  * What the turn changed is listed, an Undo brings every file back and a Restore the work. Without Git
@@ -114,9 +122,10 @@ function undoDefect({ id, steps }) {
     return "a-step-failed";
   if (steps.settled.answer !== true) return "turn-did-not-end";
   const work = steps.settled.files;
-  if (sameFiles(work, steps.start)) return "nothing-to-undo";
+  if (!wholeTurnDone(steps.start, work)) return "work-not-done";
   const recorded = id !== WITHOUT_GIT;
-  if (steps.diff.answer.length !== (recorded ? 3 : 0)) return "changes-not-listed";
+  const listed = steps.diff.answer.map(({ file }) => file).sort();
+  if (listed.join() !== (recorded ? UNDO_FILES : "")) return "changes-not-listed";
   const wrong = UNDO_STEPS.slice(1).find(
     (name) => !sameFiles(steps[name].files, recorded && UNDONE.has(name) ? steps.start : work),
   );
