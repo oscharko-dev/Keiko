@@ -18,7 +18,8 @@
 // unchanged) and a fault in the lab's own tracking; a spec it cannot read or a result it cannot write
 // ends it with LAB_IO_EXIT. What
 // the product does once a `runIndexingJob` has started, and every store step after it, is a finding
-// of that job: a throw from its iterator as `escaped`, a later step by name in `afterJobErrors`. Every product event and activity
+// of that job: a throw from its iterator as `escaped`, an event the lab cannot read in
+// `malformedEvents`, a later step by name in `afterJobErrors`. Every product event and activity
 // line is a heartbeat to the parent, which classifies a job that sends none for its stated time as a
 // hang. The result is written to the spec's result file.
 import { createHash } from "node:crypto";
@@ -26,7 +27,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { createDocumentTracker, mergeResumed } from "./outcome.mjs";
+import { createDocumentTracker, eventFlaw, mergeResumed } from "./outcome.mjs";
 
 const CAPSULE_ID = "document-corpus-lab";
 
@@ -186,6 +187,18 @@ export function afterJob(errors, step, fn) {
   }
 }
 
+// Tracks one readable event, remembers the job's end, and sends the cancel once, when enough
+// documents settled.
+function observeEvent(watch, event) {
+  watch.tracker.observe(event);
+  if (event.kind.startsWith("job-") && event.kind !== "job-started") watch.terminal = event.result;
+  if (watch.cancelAfter === undefined || watch.controller.signal.aborted) return;
+  if (watch.tracker.settledCount() >= watch.cancelAfter) {
+    watch.controller.abort();
+    watch.seenAtAbort = watch.tracker.seenCount();
+  }
+}
+
 /**
  * Runs one `runIndexingJob` to its end. A throw that escapes the product's iterator is recorded by
  * its error name only, as a finding; it never stops the lab. `names` seeds the document names a
@@ -201,10 +214,12 @@ export async function runOnce(product, store, options) {
     resume,
     extractionCapabilities,
   });
-  let terminal;
+  const watch = { tracker, controller, cancelAfter, terminal: undefined, seenAtAbort: undefined };
+  const malformed = new Set();
   let escaped = null;
-  // Only the product's own iterator is guarded: a throw from it is the job's `escaped` finding, while
-  // a fault in the lab's own tracking ends the child as a lab failure instead of blaming the product.
+  // Only the product's own iterator is guarded: a throw from it is the job's `escaped` finding, and
+  // an event the lab cannot read is a `malformed-event` finding, while a fault in the lab's own
+  // tracking ends the child as a lab failure instead of blaming the product.
   const iterator = product.lk.runIndexingJob(jobOptions)[Symbol.asyncIterator]();
   for (;;) {
     let step;
@@ -215,11 +230,10 @@ export async function runOnce(product, store, options) {
       break;
     }
     if (step.done === true) break;
-    const event = step.value;
     heartbeat();
-    tracker.observe(event);
-    if (event.kind.startsWith("job-") && event.kind !== "job-started") terminal = event.result;
-    if (cancelAfter !== undefined && tracker.settledCount() >= cancelAfter) controller.abort();
+    const flaw = eventFlaw(step.value);
+    if (flaw === null) observeEvent(watch, step.value);
+    else malformed.add(flaw);
   }
   const notRunning = afterJob(
     errors,
@@ -227,10 +241,14 @@ export async function runOnce(product, store, options) {
     () => product.lk.findResumableJob(store, CAPSULE_ID) === undefined,
   );
   return {
-    job: jobSummary(terminal),
+    job: jobSummary(watch.terminal),
     escaped,
+    malformedEvents: [...malformed].sort(),
     // Whether the lab sent the cancel, so a run that ignored it is told apart from one never asked.
     abortSent: controller.signal.aborted,
+    // Documents the job first reported after the cancel: work it started although asked to stop.
+    startedAfterAbort:
+      watch.seenAtAbort === undefined ? 0 : tracker.seenCount() - watch.seenAtAbort,
     notRunning,
     documents: tracker.snapshot(),
     names: tracker.names(),
@@ -251,7 +269,9 @@ function runSummary(run) {
   return {
     job: run.job,
     escaped: run.escaped,
+    malformedEvents: run.malformedEvents,
     abortSent: run.abortSent,
+    startedAfterAbort: run.startedAfterAbort,
     notRunning: run.notRunning,
   };
 }

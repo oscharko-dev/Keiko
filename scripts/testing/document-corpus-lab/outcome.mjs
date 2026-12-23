@@ -69,6 +69,25 @@ function baseName(relativePath) {
   return String(relativePath).split(/[\\/]/).pop();
 }
 
+const isObject = (value) => typeof value === "object" && value !== null;
+const isCount = (value) => Number.isInteger(value) && value >= 0;
+
+// The fields the tracker reads, per event kind. Product output is untrusted: an event without them
+// is the job's finding, never a fault of the lab's tracking.
+const EVENT_SHAPES = {
+  "document-extracted": (event) => typeof event.relativePath === "string",
+  "document-chunked": (event) => isCount(event.chunkCount),
+  "document-embedded": (event) => isCount(event.vectorCount),
+  "document-failed": (event) => isObject(event.error) && typeof event.error.code === "string",
+};
+
+/** The problem with an event the product yielded, or null when the tracker can read it. */
+export function eventFlaw(event) {
+  if (!isObject(event) || typeof event.kind !== "string") return "malformed-event:no-kind";
+  const shape = EVENT_SHAPES[event.kind];
+  return shape === undefined || shape(event) ? null : `malformed-event:${event.kind}`;
+}
+
 function trackerHandlers({ pathById, stateOf, settled }) {
   return {
     "document-extracted": (event) => {
@@ -125,6 +144,8 @@ export function createDocumentTracker({ names = [] } = {}) {
       handler(event, name);
     },
     settledCount: () => settled.size,
+    // Documents with any event so far; one first seen after the cancel is work the job started late.
+    seenCount: () => states.size,
     names: () => [...pathById],
     snapshot: () => snapshotStates(states),
   };

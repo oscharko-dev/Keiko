@@ -116,6 +116,8 @@ function okSpawn(documents) {
         },
         notRunning: true,
         escaped: null,
+        abortSent: true,
+        startedAfterAbort: 0,
       },
       resumed: { job: { status: "succeeded" }, notRunning: true, escaped: null },
       documents: names,

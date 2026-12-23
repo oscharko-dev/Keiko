@@ -104,6 +104,7 @@ function runProblems(run) {
   const problems = [];
   if (run.notRunning === false) problems.push("job-left-running");
   if (run.escaped !== null) problems.push("escaped-throw");
+  problems.push(...(run.malformedEvents ?? []));
   return problems;
 }
 
@@ -264,14 +265,26 @@ function cancelledMidway(cancelled, corpusSize) {
   return cancelled.job.status === "cancelled" && settled >= 1 && settled < corpusSize;
 }
 
-// A fatal failure wins over a cancel in the product (resolveJobStatus), so a cancelled run that
-// ended failed is named with its cause; one that ended any other way did not honour the cancel.
-function unhonouredCancelProblems(result) {
+/**
+ * How the cancelled run broke the cancel contract, or null when it kept it or the lab could not test.
+ * A fatal failure wins over a cancel in the product (resolveJobStatus), so a run that ended failed
+ * is named with its cause. A run that ended `cancelled` though the lab never sent the cancel, or
+ * that went on to the end, or past every document by starting new ones after the cancel, did not
+ * honour it. A run that settled every document only through work already under way when the cancel
+ * came is one the lab could not test.
+ */
+function cancelBreach(cancelled, corpusSize) {
+  const { status } = cancelled.job;
+  if (status === "failed") return `cancelled-run-failed:${String(cancelled.job.lastErrorCode)}`;
+  if (cancelled.abortSent !== true)
+    return status === "cancelled" ? "cancelled-without-cancel" : null;
+  if (status !== "cancelled") return "cancel-not-honoured";
+  const pastEnd = settledAtCancel(cancelled.job) >= corpusSize;
+  return pastEnd && (cancelled.startedAfterAbort ?? 0) > 0 ? "cancel-not-honoured" : null;
+}
+
+function unhonouredCancelProblems(result, named) {
   const { cancelled, resumed } = result;
-  const named =
-    cancelled.job.status === "failed"
-      ? `cancelled-run-failed:${String(cancelled.job.lastErrorCode)}`
-      : "cancel-not-honoured";
   return [
     named,
     ...runProblems(cancelled),
@@ -285,18 +298,14 @@ function sameCounts(left, right) {
   return ["documentCount", "chunkCount", "vectorCount"].every((key) => left[key] === right[key]);
 }
 
-/**
- * A cancelled run that ended failed (a fatal failure, with or before the cancel) or that ignored a
- * cancel the lab sent is the product's finding. A cancel never sent to a run that ended well, or one
- * that landed before or after every document, means the lab could not test (null here).
- */
+// A broken cancel contract is the product's finding (see cancelBreach); null when there is none.
 function cancelFinding(job, available) {
   const { cancelled } = job.result;
-  const ignored = cancelled.job.status !== "cancelled" && cancelled.abortSent === true;
-  if (cancelled.job.status !== "failed" && !ignored) return null;
+  const named = cancelBreach(cancelled, available.length);
+  if (named === null) return null;
   return {
     status: "not-judged",
-    problems: unhonouredCancelProblems(job.result),
+    problems: unhonouredCancelProblems(job.result, named),
     cancelledAt: { settled: settledAtCancel(cancelled.job), corpus: available.length },
     job,
   };

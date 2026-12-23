@@ -620,7 +620,15 @@ function indexedSingle(entries, extra = {}) {
     });
 }
 
-function cancelResumeStub({ settled, status = "cancelled", resumed, escaped = null, errors = [] }) {
+function cancelResumeStub({
+  settled,
+  status = "cancelled",
+  resumed,
+  escaped = null,
+  errors = [],
+  abortSent = true,
+  startedAfterAbort = 0,
+}) {
   return () =>
     completed({
       cancelled: {
@@ -630,6 +638,8 @@ function cancelResumeStub({ settled, status = "cancelled", resumed, escaped = nu
             : { status, processedDocuments: settled, failedDocuments: 0, skippedDocuments: 0 },
         notRunning: true,
         escaped,
+        abortSent,
+        startedAfterAbort,
       },
       resumed:
         resumed === null ? null : { job: { status: "succeeded" }, notRunning: true, escaped: null },
@@ -683,6 +693,25 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
     );
     expect(run.allDocuments.problems).toContain("after-job-error:pod-summary:Error");
     expect(run.cancelResume.countsEqual).toBe(false);
+  });
+
+  it("names a cancel ignored to the end and a cancel never sent as the product's findings", async () => {
+    const fixture = twoEntryCache("breach");
+    const pastEnd = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 2, startedAfterAbort: 1 }),
+    );
+    expect(pastEnd.cancelResume).toMatchObject({
+      status: "not-judged",
+      problems: ["cancel-not-honoured"],
+      cancelledAt: { settled: 2, corpus: 2 },
+    });
+    const unasked = await runStubbed(fixture, cancelResumeStub({ settled: 1, abortSent: false }));
+    expect(unasked.cancelResume.problems).toEqual(["cancelled-without-cancel"]);
+    // Every document settled, but only through work already under way: the lab could not test.
+    await expect(runStubbed(fixture, cancelResumeStub({ settled: 2 }))).rejects.toThrow(
+      /did not stop in the middle/,
+    );
   });
 
   it("records a cancelled run without an end and a failed reopen as findings, not lab failures", async () => {
@@ -962,7 +991,41 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(run.job.status).toBe("no-terminal-event");
   });
 
+  it("records events the lab cannot read as the job's finding", async () => {
+    const run = await runOnce(
+      fakeProduct([
+        null,
+        { kind: "document-failed", relativePath: "x.pdf" },
+        { kind: "document-embedded", documentId: "d", vectorCount: "many" },
+      ]),
+      {},
+      options,
+    );
+    expect(run.malformedEvents).toEqual([
+      "malformed-event:document-embedded",
+      "malformed-event:document-failed",
+      "malformed-event:no-kind",
+    ]);
+    expect(run.documents).toEqual({});
+  });
+
   it("lets a fault in the lab's own tracking end the child instead of blaming the product", async () => {
-    await expect(runOnce(fakeProduct([null]), {}, options)).rejects.toThrow(TypeError);
+    const failingHeartbeat = () => {
+      throw new TypeError("lab");
+    };
+    const event = { kind: "document-extracted", documentId: "d", relativePath: "a.pdf" };
+    await expect(
+      runOnce(fakeProduct([event]), {}, { ...options, heartbeat: failingHeartbeat }),
+    ).rejects.toThrow(TypeError);
+  });
+
+  it("counts the documents a job first reports after the cancel", async () => {
+    const events = ["a", "b", "c"].flatMap((id) => [
+      { kind: "document-extracted", documentId: id, relativePath: `${id}.pdf` },
+      { kind: "document-embedded", documentId: id, vectorCount: 1 },
+    ]);
+    const run = await runOnce(fakeProduct(events), {}, { ...options, cancelAfter: 1 });
+    expect(run.abortSent).toBe(true);
+    expect(run.startedAfterAbort).toBe(2);
   });
 });
