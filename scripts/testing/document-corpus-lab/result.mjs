@@ -10,7 +10,7 @@
 import { REQUIRED_PROPERTIES, OPTIONAL_PROPERTIES } from "./corpus.mjs";
 import { judge } from "./outcome.mjs";
 
-export const BENCH_VERSION = 1;
+const BENCH_VERSION = 1;
 export const EXIT_OK = 0;
 export const EXIT_FINDINGS = 1;
 export const EXIT_BENCH_FAILURE = 2;
@@ -69,7 +69,7 @@ function batchFindings(allDocuments, cancelResume) {
 }
 
 /** The exit code a finished result asks for. */
-export function exitCodeFor(result) {
+function exitCodeFor(result) {
   if (result.benchFailure !== null) return EXIT_BENCH_FAILURE;
   if (result.summary.finding > 0 || result.batchFindings.length > 0) return EXIT_FINDINGS;
   return EXIT_OK;

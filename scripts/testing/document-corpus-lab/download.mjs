@@ -13,12 +13,12 @@ import { join } from "node:path";
 
 export const MAX_REDIRECTS = 3;
 // A transfer that delivers no byte for this long is given up as not available.
-export const DEFAULT_STALL_MS = 120_000;
+const DEFAULT_STALL_MS = 120_000;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /** A refusal the lab names by a closed status; the message never carries document bytes. */
-export class DownloadRefusal extends Error {
+class DownloadRefusal extends Error {
   constructor(status, detail) {
     super(detail);
     this.name = "DownloadRefusal";

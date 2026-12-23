@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 // finding of its own: the product named no real cause. Sources: `DiscoveryErrorCode`
 // (discovery/types.ts, reported as `DISCOVERY_FAILED:<code>`), `IndexingErrorCode`
 // (indexing/types.ts), the job-closure code of #4834 and `INDEXING_EMBEDDING_STOPPED_ERROR_CODES`.
-export const DISCOVERY_CODES = Object.freeze([
+const DISCOVERY_CODES = Object.freeze([
   "PATH_ESCAPE",
   "READ_FAILED",
   "OVERSIZED_FILE",
@@ -22,7 +22,7 @@ export const DISCOVERY_CODES = Object.freeze([
   "LIMIT_REACHED",
   "INVALID_SCOPE",
 ]);
-export const INDEXING_CODES = Object.freeze([
+const INDEXING_CODES = Object.freeze([
   "INCOMPATIBLE_EMBEDDING_IDENTITY",
   "EMBEDDING_ADAPTER_FAILED",
   "EMBEDDING_GATEWAY_UNAVAILABLE",

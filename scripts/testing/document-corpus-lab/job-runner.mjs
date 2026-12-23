@@ -12,8 +12,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const CHILD_PATH = join(here, "job-child.mjs");
-export const PEAK_RSS_REPORTER_PATH = resolve(here, "..", "..", "lib", "peak-rss-reporter.mjs");
+const CHILD_PATH = join(here, "job-child.mjs");
+const PEAK_RSS_REPORTER_PATH = resolve(here, "..", "..", "lib", "peak-rss-reporter.mjs");
 
 export const MEMORY_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
 export const NO_PROGRESS_LIMIT_MS = 10 * 60 * 1000;

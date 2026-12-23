@@ -7,7 +7,7 @@ import { URL } from "node:url";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export const CORPUS_SCHEMA_VERSION = 1;
+const CORPUS_SCHEMA_VERSION = 1;
 export const MIN_ENTRIES = 40;
 export const MAX_ENTRIES = 80;
 export const PER_FILE_CEILING_BYTES = 256 * 1024 * 1024;
@@ -36,10 +36,10 @@ export const REQUIRED_PROPERTIES = Object.freeze([
 // Further properties an entry may carry next to the required ones.
 export const OPTIONAL_PROPERTIES = Object.freeze(["plain-text-pdf", "large-pdf"]);
 
-export const EXTENSIONS = Object.freeze(["pdf", "docx", "xlsx", "pptx"]);
+const EXTENSIONS = Object.freeze(["pdf", "docx", "xlsx", "pptx"]);
 
 // `undecided` marks a document whose right outcome is really open: it is reported, never green.
-export const EXPECTED_OUTCOMES = Object.freeze([
+const EXPECTED_OUTCOMES = Object.freeze([
   "indexed",
   "skipped-unsupported",
   "failed",

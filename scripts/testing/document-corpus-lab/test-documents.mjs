@@ -62,7 +62,7 @@ function centralHeader(name, data, checksum, offset) {
 }
 
 /** A ZIP container that stores the given files uncompressed. */
-export function buildStoredZip(files) {
+function buildStoredZip(files) {
   const locals = [];
   const centrals = [];
   let offset = 0;
