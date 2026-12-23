@@ -11,13 +11,23 @@ import {
   endDefect,
   hasScriptRules,
   judgeScriptAnswers,
+  printNpmAnswer,
+  runTestsOnce,
   scriptChecks,
 } from "../testing/release-lab/script-answers.mjs";
+import { createProject, runWay } from "../testing/release-lab/customer-replaced-programs.mjs";
+import { addNpmAnswerProject } from "../testing/release-lab/customer-coding-task.mjs";
 import { scriptJudge } from "../testing/release-lab/customer-workbench.mjs";
 
 vi.mock("../lib/customer-shape-evidence.mjs", async (original) => ({
   ...(await original()),
   activityLogLines: vi.fn(),
+}));
+
+vi.mock("../testing/release-lab/customer-replaced-programs.mjs", async (original) => ({
+  ...(await original()),
+  createProject: vi.fn((_context, name) => `/projects/${name}`),
+  runWay: vi.fn(),
 }));
 
 const NOTICE = "Windows did not run a script file (.cmd) this check starts, such as npm";
@@ -192,6 +202,33 @@ describe("where the checks run", () => {
     expect(await judgeScriptAnswers({}, {}, undefined, runOnce)).toEqual(defects);
     const unguarded = await judgeScriptAnswers({}, {}, () => "without-the-guard", runOnce);
     expect(unguarded).toHaveLength(3);
+  });
+});
+
+describe("one task that only runs tests", () => {
+  const verifiers = (plan) => {
+    const asked = [];
+    for (let call = plan.next(); call !== undefined; call = plan.next(PASSED))
+      asked.push(JSON.parse(call.arguments).verifierId);
+    return asked;
+  };
+
+  it("hands the project and every check of it to the window", async () => {
+    const plans = [];
+    vi.mocked(runWay).mockImplementation(async (_context, _session, way, work) => {
+      plans.push([way.name, work.repository, verifiers(work.plan())]);
+      return { told: "over" };
+    });
+    const addProject = () => undefined;
+    await runTestsOnce({}, {}, { name: "alone", addProject });
+    await runTestsOnce({}, {}, { name: "two", addProject, second: "lint" });
+    await printNpmAnswer({}, {});
+    expect(plans).toEqual([
+      ["alone", "/projects/alone", ["test"]],
+      ["two", "/projects/two", ["test", "lint"]],
+      ["npm-answer", "/projects/npm-answer", ["test"]],
+    ]);
+    expect(createProject).toHaveBeenLastCalledWith({}, "npm-answer", addNpmAnswerProject);
   });
 });
 

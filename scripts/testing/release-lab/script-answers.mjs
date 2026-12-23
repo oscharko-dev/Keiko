@@ -11,6 +11,7 @@ import { npmCliCandidates } from "../../standalone/npm/keiko-npm.mjs";
 import {
   addFinishedProject,
   addNestedNpmProject,
+  addNpmAnswerProject,
   commit,
   resultCode,
   setTestScript,
@@ -127,6 +128,13 @@ export function answerDefect(expected, result, lines, { published = false, later
     return expected === "passed" ? "called-refused" : "failure-called-refused";
   if (expected === "passed") return passDefect(result, said);
   return failureDefect(said, { published, asked: expected === "failed" });
+}
+
+/** Prints what Windows answers a launcher, a second npm and a tool of the project. */
+export async function printNpmAnswer(context, session) {
+  const check = { name: "npm-answer", addProject: addNpmAnswerProject };
+  const { told } = await runTestsOnce(context, session, check);
+  process.stdout.write(`npm-answer: ${told}\n`);
 }
 
 /** Whether a second check that passed made the end of the run forget the one that never started. */

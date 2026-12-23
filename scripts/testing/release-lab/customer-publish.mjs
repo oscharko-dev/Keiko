@@ -11,7 +11,6 @@ import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startBusyFolder } from "./busy-folder.mjs";
 import {
   addCodingProject,
-  addNpmAnswerProject,
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
@@ -35,7 +34,7 @@ import {
 import { PlaceQuestion, undoLastTurn } from "./customer-window.mjs";
 import { signInToGit, startGitServer } from "./git-server.mjs";
 import { ownWork } from "./own-folder.mjs";
-import { hasScriptRules, judgeScriptAnswers, runTestsOnce } from "./script-answers.mjs";
+import { hasScriptRules, judgeScriptAnswers, printNpmAnswer } from "./script-answers.mjs";
 
 const TASK = `${CODING_TASK} Then commit the change and push it.`;
 const TASK_MS = 480_000;
@@ -330,9 +329,7 @@ export function npmCopiesIn(folder) {
 async function judgeScripts(context, session, guarded) {
   if (!guarded) return [];
   const defects = await judgeScriptAnswers(context, session, guardDefect);
-  if (!hasScriptRules()) return defects;
-  const { told } = await runTestsOnce(context, session, "npm-answer", addNpmAnswerProject);
-  process.stdout.write(`npm-answer: ${told}\n`);
+  if (hasScriptRules()) await printNpmAnswer(context, session);
   return defects;
 }
 
