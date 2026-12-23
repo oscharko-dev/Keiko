@@ -1,0 +1,181 @@
+// Upgrade lab (#4956): the scenarios of one start version. Every start uses the sandbox's one port
+// and one browser profile, for the old and for the new version alike, so browser-stored settings
+// can survive at all (oscharko's approval, change 1).
+//
+//   clean         old: seed, clean stop -> snapshot -> new: verify, clean stop
+//   second-start  new again on the same data: verify what the first new start left
+//   damage/<kind> restore the snapshot, plant one damage, new: verify (the negative control)
+//   unclean       a second sandbox: old: seed, killed -> new: verify, clean stop
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { inspect } from "node:util";
+import {
+  DAMAGE_KINDS,
+  evaluateCase,
+  plantDamage,
+  restoreSnapshot,
+  takeSnapshot,
+} from "./damage.mjs";
+import { readExpected, seedThroughUi, seededNames, writeFixtures } from "./seed.mjs";
+import { openPairedBrowser } from "./session/browser.mjs";
+import { startKeiko } from "./session/keiko-process.mjs";
+import { BenchError } from "./session/bench-error.mjs";
+import { createSandbox } from "./session/sandbox.mjs";
+import { verifyThroughUi } from "./verify.mjs";
+
+/** One start of `side` (`{ artifact, adapter }`): start, pair, `action(page)`, close, stop. */
+async function withKeiko({ side, sandbox, port, fixtures, stop }, action) {
+  const server = await startKeiko({
+    artifact: side.artifact,
+    sandbox,
+    port,
+    secretChannel: side.adapter.secretChannel,
+  });
+  let browser;
+  let run;
+  try {
+    browser = await openPairedBrowser({
+      origin: server.origin,
+      launcherSecret: sandbox.launcherSecret,
+      profileDir: sandbox.profileDir,
+      pairingRequired: side.adapter.pairingRequired,
+      beforeFirstNavigation: (_page, context) =>
+        side.adapter.ui.installNativeDialog(context, () => fixtures.podFiles),
+    });
+    const value = await action(browser.page);
+    run = { value, pairedVia: browser.pairedVia, blocked: browser.blockedRequests() };
+  } catch (error) {
+    // The page as it was when the step failed, for a person; it stays in the sandbox's log folder.
+    await browser?.page
+      .screenshot({ path: join(sandbox.logDir, "failure.png"), fullPage: true })
+      .catch(() => undefined);
+    await browser?.close().catch(() => undefined);
+    await server.stopUnclean().catch(() => undefined);
+    throw error;
+  }
+  // The profile is closed before the server stops, so the next start finds it unlocked.
+  await browser.close();
+  const exited = stop === "clean" ? await server.stopClean() : await server.stopUnclean();
+  return { ...run, exited: { stop, code: exited.code } };
+}
+
+function startRecord(label, run) {
+  return {
+    start: label,
+    pairedVia: run.pairedVia,
+    stop: run.exited,
+    volatile: { blockedBrowserRequests: run.blocked },
+  };
+}
+
+async function seedOld(context, sandbox, port, stop) {
+  const { from, mock } = context;
+  context.progress(`${from.label}: seed (${stop} stop)`);
+  const fixtures = writeFixtures(sandbox);
+  const run = await withKeiko({ side: from, sandbox, port, fixtures, stop }, async (page) => {
+    try {
+      await seedThroughUi({ page, adapter: from.adapter, mockBaseUrl: mock.baseUrl, fixtures });
+      return await readExpected({ page, adapter: from.adapter });
+    } catch (error) {
+      throw new BenchError("seed", `seeding ${from.label} through its interface failed`, {
+        cause: error,
+      });
+    }
+  });
+  return { fixtures, expected: run.value, record: startRecord(`${from.label}:seed`, run) };
+}
+
+async function verifyNew(context, { sandbox, port, fixtures, expected, label }) {
+  const { to, from, mock } = context;
+  context.progress(`${from.label} -> ${to.label}: ${label}`);
+  const chatRequestsAtStart = mock.chatRequests();
+  const run = await withKeiko({ side: to, sandbox, port, fixtures, stop: "clean" }, (page) =>
+    verifyThroughUi({
+      page,
+      adapter: to.adapter,
+      expected,
+      missing: from.adapter.missing,
+      chatRequests: mock.chatRequests,
+      chatRequestsAtStart,
+      report: async (check, phase, detail) => {
+        appendFileSync(
+          join(sandbox.logDir, `verify-${label}.log`),
+          `${check} ${phase}: ${inspect(detail, { depth: 4 })}\n`,
+        );
+        if (phase !== "lost") return;
+        await page
+          .screenshot({ path: join(sandbox.logDir, `verify-${label}-${check}.png`) })
+          .catch((error) =>
+            appendFileSync(
+              join(sandbox.logDir, `verify-${label}.log`),
+              `screenshot: ${String(error)}\n`,
+            ),
+          );
+      },
+    }),
+  );
+  return { ...run.value, record: startRecord(`${to.label}:${label}`, run) };
+}
+
+async function damageCases(context, clean) {
+  const cases = [];
+  for (const kind of Object.keys(DAMAGE_KINDS)) {
+    restoreSnapshot(clean.sandbox, clean.snapshotDir);
+    const removed = plantDamage({
+      kind,
+      adapter: context.from.adapter,
+      sandbox: clean.sandbox,
+      seeded: clean.seeded,
+    });
+    const damaged = await verifyNew(context, { ...clean, label: `damage-${kind}` }); // NOSONAR typescript:S9382 -- one sandbox, cases run in order
+    const outcome = evaluateCase({ kind, clean: clean.checks, damaged: damaged.checks });
+    cases.push({ kind, outcome, removedRecords: removed, checks: damaged.checks });
+  }
+  return cases;
+}
+
+/** Runs every scenario of one start version and returns its section of the result. */
+export async function runStartVersion(context) {
+  const { from, root, ports, negativeControl } = context;
+  const sandbox = createSandbox({ root, label: `${from.label}-clean`, proxyUrl: context.proxyUrl });
+  const seeded = await seedOld(context, sandbox, ports.clean, "clean");
+  const snapshotDir = join(root, `${from.label}-snapshot`);
+  takeSnapshot(sandbox, snapshotDir);
+  const base = { sandbox, port: ports.clean, fixtures: seeded.fixtures };
+  const clean = await verifyNew(context, { ...base, expected: seeded.expected, label: "clean" });
+  const second = await verifyNew(context, {
+    ...base,
+    expected: clean.nextExpected,
+    label: "second-start",
+  });
+  const cases = negativeControl
+    ? await damageCases(context, {
+        ...base,
+        snapshotDir,
+        checks: clean.checks,
+        expected: seeded.expected,
+        seeded: seededNames(seeded.fixtures),
+      })
+    : [];
+  const uncleanBox = createSandbox({
+    root,
+    label: `${from.label}-unclean`,
+    proxyUrl: context.proxyUrl,
+  });
+  const killed = await seedOld(context, uncleanBox, ports.unclean, "unclean");
+  const unclean = await verifyNew(context, {
+    sandbox: uncleanBox,
+    port: ports.unclean,
+    fixtures: killed.fixtures,
+    expected: killed.expected,
+    label: "unclean",
+  });
+  return {
+    from: from.label,
+    productVersion: from.artifact.productVersion,
+    adapter: from.adapter.id,
+    scenarios: { clean: clean.checks, "second-start": second.checks, unclean: unclean.checks },
+    negativeControl: cases,
+    starts: [seeded.record, clean.record, second.record, killed.record, unclean.record],
+  };
+}

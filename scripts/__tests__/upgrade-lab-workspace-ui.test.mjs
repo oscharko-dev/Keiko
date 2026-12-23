@@ -1,0 +1,575 @@
+// Unit tests for the upgrade lab's workspace driver (scripts/testing/upgrade-lab/adapters/
+// workspace-ui.mjs, #4956). A recording fake stands in for the Playwright page: every locator chain
+// becomes a readable path such as `region:Settings > button:Editor`, and the test answers the
+// counts, texts and values the driver reads. The real driver runs against real Keiko versions in
+// the bench's own runs; these tests pin what it concludes from what a window shows.
+import { describe, expect, it } from "vitest";
+
+import * as localKnowledge from "../testing/upgrade-lab/adapters/local-knowledge-ui.mjs";
+import * as modelCard from "../testing/upgrade-lab/adapters/model-card-ui.mjs";
+import * as ui from "../testing/upgrade-lab/adapters/workspace-ui.mjs";
+
+const label = (value) => (value instanceof RegExp ? value.source : String(value ?? ""));
+
+function describeStep(method, args) {
+  if (method === "getByRole") return `${args[0]}:${label(args[1]?.name)}`;
+  if (method === "getByText") return `text:${label(args[0])}`;
+  if (method === "filter") return `filter:${label(args[0]?.hasText)}`;
+  if (method === "nth") return `nth:${String(args[0])}`;
+  return method;
+}
+
+const TERMINAL = new Set([
+  "click",
+  "fill",
+  "press",
+  "focus",
+  "waitFor",
+  "count",
+  "innerText",
+  "inputValue",
+  "getAttribute",
+  "evaluate",
+  "evaluateAll",
+]);
+
+/** What the fake answers when the test does not: one match, no window to close, the filled value. */
+function defaultAnswer(method, path, args, filled) {
+  if (method === "count") return path.includes("button:^Close .+ window$") ? 0 : 1;
+  if (method === "inputValue") return filled ?? "0";
+  if (method === "getAttribute" && path.endsWith("button:^Branch: ")) return "Branch: main";
+  if (method === "getAttribute" && args[0] === "aria-selected") return "true";
+  return ["innerText", "getAttribute"].includes(method) ? "" : undefined;
+}
+
+/**
+ * A fake page. `answer(method, path)` returns what a terminal call resolves to; `undefined` falls
+ * back to the defaults: one match for `count` (none for window close buttons), empty text.
+ */
+function fakePage(answer = () => undefined) {
+  const log = [];
+  // A field keeps what was filled in, as the product's fields show the accepted value.
+  const values = new Map();
+  const resolveTerminal = (method, path, args) => {
+    log.push(
+      `${method} ${path}${args.length > 0 && typeof args[0] !== "object" ? ` = ${String(args[0])}` : ""}`,
+    );
+    const field = path.split(" > ").at(-1);
+    if (method === "fill") values.set(field, args[0]);
+    const given = answer(method, path, args);
+    if (given instanceof Error) return Promise.reject(given);
+    if (given !== undefined) return Promise.resolve(given);
+    return Promise.resolve(defaultAnswer(method, path, args, values.get(field)));
+  };
+  let waits = 0;
+  const locator = (path) =>
+    new Proxy(
+      {},
+      {
+        get: (_target, method) => {
+          if (method === "then") return undefined;
+          return (...args) => {
+            if (TERMINAL.has(method)) return resolveTerminal(method, path, args);
+            const step = describeStep(method, args);
+            return locator(path === "" ? step : `${path} > ${step}`);
+          };
+        },
+      },
+    );
+  const root = locator("");
+  const chooser = { files: undefined, setFiles: async (files) => (chooser.files = files) };
+  const page = new Proxy(
+    {},
+    {
+      get: (_target, method) => {
+        if (method === "waitForEvent") return async () => chooser;
+        if (method === "keyboard") return { press: async (key) => log.push(`key ${key}`) };
+        if (method === "waitForTimeout") {
+          return async () => {
+            waits += 1;
+            // A poll that never settles fails the test at once instead of spinning for a minute.
+            if (waits > 500) throw new Error("the fake page never settled");
+          };
+        }
+        if (method === "evaluate") return (...args) => resolveTerminal("evaluate", "page", args);
+        return root[method];
+      },
+    },
+  );
+  return { page, log, chooser };
+}
+
+const has = (log, fragment) => log.some((line) => line.includes(fragment));
+
+describe("workspace windows", () => {
+  it("answers the file dialog route with the bench's own files", async () => {
+    const routes = new Map();
+    const context = { route: async (pattern, handler) => routes.set(pattern, handler) };
+    await ui.installNativeDialog(context, () => ["/w/a.md", "/w/b.md"]);
+    const fulfilled = [];
+    const route = { fulfill: (reply) => fulfilled.push(reply) };
+    routes.get("**/api/native-file-dialog/capability")(route);
+    routes.get("**/api/native-file-dialog/open")(route);
+    expect(fulfilled).toEqual([
+      { json: { supported: true } },
+      {
+        json: {
+          cancelled: false,
+          selections: [
+            { path: "/w/a.md", kind: "file" },
+            { path: "/w/b.md", kind: "file" },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("closes windows until none is left, retrying a window that moves", async () => {
+    let open = 3;
+    const { page, log } = fakePage((method, path) => {
+      if (!path.includes("Close")) return undefined;
+      if (method === "count") return open;
+      if (method === "click") {
+        open -= 1;
+        return open === 1 ? new Error("element is not stable") : undefined;
+      }
+      return undefined;
+    });
+    await ui.closeAllWindows(page);
+    expect(log.filter((line) => line.startsWith("click")).length).toBe(3);
+  });
+
+  it("closes the window on top first when a restored window lies below another", async () => {
+    // Two windows restored from the last session: the first in page order is covered by the second.
+    const open = new Set([0, 1]);
+    const { page, log } = fakePage((method, path) => {
+      if (!path.includes("Close")) return undefined;
+      if (method === "count") return open.size;
+      if (method !== "click") return undefined;
+      const index = Number(/nth:(\d+)$/u.exec(path)?.[1]);
+      if (index === 0 && open.has(1)) return new Error("another window intercepts pointer events");
+      open.delete(open.size === 2 ? index : [...open][0]);
+      return undefined;
+    });
+    await ui.closeAllWindows(page);
+    expect(open.size).toBe(0);
+    expect(log.filter((line) => line.startsWith("click")).map((line) => line.slice(-5))).toEqual([
+      "nth:1",
+      "nth:0",
+    ]);
+  });
+
+  it("fills the gateway dialog and waits for the workspace", async () => {
+    const { page, log } = fakePage();
+    await ui.setupGateway(page, { baseUrl: "http://127.0.0.1:9/v1", token: "t" });
+    await ui.waitForWorkspace(page);
+    expect(
+      has(
+        log,
+        "fill dialog:Connect Keiko to your internal LLMs > textbox:Base URL = http://127.0.0.1:9/v1",
+      ),
+    ).toBe(true);
+    expect(has(log, "click dialog:Connect Keiko to your internal LLMs > button:Test & save")).toBe(
+      true,
+    );
+    expect(has(log, "waitFor heading:Keiko workspace")).toBe(true);
+  });
+});
+
+describe("settings", () => {
+  it("seeds, reads and round-trips the server-stored editor settings", async () => {
+    const { page, log } = fakePage();
+    await ui.seedServerSettings(page, { fontSize: "17", tabSize: "4" });
+    expect(has(log, "spinbutton:Font size = 17")).toBe(true);
+    expect(await ui.readServerSettings(page)).toEqual({
+      fontSize: { value: "17", scope: "user" },
+      tabSize: { value: "4", scope: "user" },
+    });
+    expect(await ui.useServerSettings(page, { tabSize: "4" })).toBe(true);
+    expect(has(log, "Tab size = 3")).toBe(true);
+    expect(await ui.useServerSettings(page, { tabSize: "3" })).toBe(true);
+    expect(has(log, "Tab size = 5")).toBe(true);
+  });
+
+  it("finds a store that no longer keeps the changed value", async () => {
+    const { page } = fakePage((method, path) =>
+      method === "inputValue" && path.includes("article:Tab size") ? "9" : undefined,
+    );
+    expect(await ui.useServerSettings(page, { tabSize: "4" })).toBe(false);
+  });
+
+  it("fails when the field never shows the accepted value", async () => {
+    const { page } = fakePage((method, path) =>
+      method === "inputValue" && path.endsWith("spinbutton:Tab size") ? "1" : undefined,
+    );
+    await expect(ui.seedServerSettings(page, { fontSize: "17", tabSize: "4" })).rejects.toThrow();
+  });
+
+  it("reads a default scope when the user source is gone", async () => {
+    const { page } = fakePage((method, path) =>
+      method === "count" && path.includes("text:Source: user") ? 0 : undefined,
+    );
+    expect((await ui.readServerSettings(page)).fontSize.scope).toBe("default");
+  });
+
+  it("seeds and reads the browser-stored theme and grid strength", async () => {
+    let light = false;
+    const { page, log } = fakePage((method, path) => {
+      if (method === "click" && path.endsWith("button:Light mode")) light = true;
+      if (method === "count" && path.endsWith("button:Dark mode")) return light ? 1 : 0;
+      if (method === "inputValue" && path.endsWith("slider:Workspace grid strength")) return "32";
+      if (method === "evaluate") return "theme-light light";
+      return undefined;
+    });
+    await ui.seedBrowserSettings(page, { gridSteps: 2 });
+    expect(
+      log.filter((line) => line.startsWith("press") && line.includes("ArrowRight")),
+    ).toHaveLength(2);
+    expect(await ui.readBrowserSettings(page)).toEqual({ theme: "light", grid: "32" });
+    expect(await ui.useBrowserSettings(page, { theme: "light" })).toBe(true);
+    expect(await ui.useBrowserSettings(page, { theme: "dark" })).toBe(false);
+  });
+
+  it("reads the dark theme when no switch to dark is offered", async () => {
+    const { page } = fakePage((method, path) =>
+      method === "count" && path.endsWith("button:Dark mode") ? 0 : undefined,
+    );
+    expect((await ui.readBrowserSettings(page)).theme).toBe("dark");
+  });
+});
+
+describe("model connection", () => {
+  const row = "listitem: > filter:e2e-chat-model";
+
+  it("reads a connected, active model that uses tools", async () => {
+    const { page } = fakePage((method, path) =>
+      method === "innerText" && path.includes(row)
+        ? "e2e-chat-model\nUses tools  Active"
+        : undefined,
+    );
+    expect(await ui.readModelConnection(page)).toEqual({
+      connected: true,
+      model: "e2e-chat-model",
+      active: true,
+      tools: true,
+    });
+  });
+
+  it("reads an inactive model and a missing one", async () => {
+    const inactive = fakePage((method, path) =>
+      method === "innerText" && path.includes(row) ? "e2e-chat-model Not active" : undefined,
+    );
+    expect(await ui.readModelConnection(inactive.page)).toMatchObject({
+      active: false,
+      tools: false,
+    });
+    const none = fakePage((method, path) => {
+      if (method === "count" && path.includes(row)) return 0;
+      if (method === "count" && path.includes("text:Connected")) return 0;
+      return undefined;
+    });
+    expect(await ui.readModelConnection(none.page)).toEqual({
+      connected: false,
+      model: undefined,
+      active: false,
+      tools: false,
+    });
+  });
+
+  it("activates the model again only when the button is offered", async () => {
+    const offered = fakePage();
+    await ui.activateModel(offered.page);
+    expect(has(offered.log, "click region:^Settings(?: —|$) > first > region:Models")).toBe(true);
+    const active = fakePage((method, path) =>
+      method === "count" && path.includes("button:^(Activate|Check again)") ? 0 : undefined,
+    );
+    await ui.activateModel(active.page);
+    expect(has(active.log, "Activate|Check again) > first")).toBe(false);
+  });
+});
+
+const record = { turns: ["question", "answer", "next", "reply"] };
+
+describe("chat", () => {
+  it("creates a chat, attaches the file and sends every turn", async () => {
+    let articles = 0;
+    const { page, log, chooser } = fakePage((method, path) => {
+      if (method === "count" && path.endsWith("log:Conversation > article:")) return articles;
+      if (method === "click" && path.endsWith("button:Send message")) articles += 2;
+      return undefined;
+    });
+    await ui.seedChat(page, {
+      title: "Lab chat",
+      attachment: "/w/notes.txt",
+      turns: ["one", "two"],
+    });
+    expect(chooser.files).toBe("/w/notes.txt");
+    expect(
+      log
+        .filter((line) => line.startsWith("fill") && line.includes("textbox:Chat message"))
+        .map((line) => line.split(" = ")[1]),
+    ).toEqual(["one", "two"]);
+    expect(
+      has(
+        log,
+        "waitFor region:^Chat — Lab chat(?: —|$) > first > log:Conversation > article: > nth:3 > button:Copy answer",
+      ),
+    ).toBe(true);
+  });
+
+  it("reads a chat from the history and continues it", async () => {
+    const after = { turns: [...record.turns, "continue", "pong"] };
+    let sent = false;
+    const { page } = fakePage((method, path) => {
+      if (method === "evaluate" && path.endsWith("log:Conversation")) return sent ? after : record;
+      if (method === "click" && path.endsWith("button:Send message")) sent = true;
+      return undefined;
+    });
+    expect(await ui.readChat(page, { title: "Lab chat" })).toEqual({
+      title: "Lab chat",
+      ...record,
+    });
+    expect(await ui.useChat(page, { title: "Lab chat", text: "continue" })).toEqual({
+      title: "Lab chat",
+      ...after,
+    });
+  });
+
+  it("reports a chat missing from the history, and a turn without an answer", async () => {
+    const missing = fakePage((method, path) =>
+      method === "count" && path.includes("button:^Lab chat\\b") ? 0 : undefined,
+    );
+    expect(await ui.readChat(missing.page, { title: "Lab chat" })).toBeUndefined();
+    expect(await ui.useChat(missing.page, { title: "Lab chat", text: "x" })).toBeUndefined();
+    const silent = fakePage((method, path) =>
+      method === "evaluate" && path.endsWith("log:Conversation") ? record : undefined,
+    );
+    expect(await ui.useChat(silent.page, { title: "Lab chat", text: "continue" })).toBeUndefined();
+  });
+
+  it("proves the model connection with an answered turn in a fresh chat", async () => {
+    const answered = fakePage((method) =>
+      method === "evaluate" ? { turns: ["probe", "pong"] } : undefined,
+    );
+    expect(await ui.useModelConnection(answered.page, { title: "Probe", text: "probe" })).toBe(
+      true,
+    );
+    const silent = fakePage((method) =>
+      method === "evaluate" ? { turns: ["probe", ""] } : undefined,
+    );
+    expect(await ui.useModelConnection(silent.page, { title: "Probe", text: "probe" })).toBe(false);
+  });
+});
+
+describe("repository", () => {
+  it("adds a repository by its path", async () => {
+    const { page, log } = fakePage();
+    await ui.seedRepository(page, { path: "/w/sample-repo" });
+    expect(has(log, "click option:Add repository")).toBe(true);
+    expect(has(log, "textbox:Local repository path = /w/sample-repo")).toBe(true);
+  });
+
+  it("reads its branch and head commit and opens its file", async () => {
+    const { page } = fakePage((method, path) => {
+      if (method === "getAttribute" && path.endsWith("button:^Branch: ")) return "Branch: main";
+      if (method === "innerText" && path.includes("list:Commit history"))
+        return "init abc1234 Upgrade Lab 2026-01-01";
+      return undefined;
+    });
+    expect(await ui.readRepository(page, { name: "sample-repo" })).toEqual({
+      name: "sample-repo",
+      branch: "main",
+      head: "init abc1234",
+    });
+    expect(
+      await ui.useRepository(page, { name: "sample-repo", file: "src/marker.ts", marker: "MARK" }),
+    ).toBe(true);
+  });
+
+  it("reports a repository missing from the list, and a file without its marker", async () => {
+    const missing = fakePage((method, path) =>
+      method === "count" && path.endsWith("option:^sample-repo,") ? 0 : undefined,
+    );
+    expect(await ui.readRepository(missing.page, { name: "sample-repo" })).toBeUndefined();
+    expect(
+      await ui.useRepository(missing.page, {
+        name: "sample-repo",
+        file: "src/marker.ts",
+        marker: "MARK",
+      }),
+    ).toBe(false);
+    expect(has(missing.log, "key Escape")).toBe(true);
+    const unmarked = fakePage((method, path) =>
+      method === "count" && path.endsWith("text:MARK") ? 0 : undefined,
+    );
+    expect(
+      await ui.useRepository(unmarked.page, {
+        name: "sample-repo",
+        file: "src/marker.ts",
+        marker: "MARK",
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("Knowledge Pod", () => {
+  it("creates a pod and adds its documents through the file dialog", async () => {
+    const { page, log } = fakePage();
+    await ui.seedPod(page, { name: "Lab pod", documents: 3 });
+    expect(has(log, "textbox:Knowledge Pod display name = Lab pod")).toBe(true);
+    expect(has(log, "click menuitem:Files…")).toBe(true);
+    expect(has(log, "text:^Ready · 3 documents")).toBe(true);
+  });
+
+  it("reads how many documents are ready and asks it in a chat", async () => {
+    const { page } = fakePage((method, path) => {
+      if (method === "innerText" && path.includes("text:^(Ready|Empty|Processing|Needs)"))
+        return "Ready · 3 documents · processed today";
+      if (method === "innerText" && path.includes("filter:Knowledge evidence"))
+        return "Knowledge evidence 0 citations · 3 / 16 references";
+      return undefined;
+    });
+    expect(await ui.readPod(page, { name: "Lab pod" })).toEqual({ name: "Lab pod", documents: 3 });
+    expect(await ui.usePod(page, { name: "Lab pod", question: "q" })).toEqual({
+      answered: true,
+      references: 3,
+    });
+  });
+
+  it("counts no documents for a pod that is not ready", async () => {
+    const { page } = fakePage((method, path) =>
+      method === "innerText" && path.includes("text:^(Ready|Empty|Processing|Needs)")
+        ? "Needs attention · 2 failed"
+        : undefined,
+    );
+    expect(await ui.readPod(page, { name: "Lab pod" })).toEqual({ name: "Lab pod", documents: 0 });
+  });
+
+  it("reports a missing pod and an answer without evidence", async () => {
+    const missing = fakePage((method, path) =>
+      method === "waitFor" && path.endsWith("button:Open Knowledge Pod Lab pod")
+        ? new Error("not listed")
+        : undefined,
+    );
+    expect(await ui.readPod(missing.page, { name: "Lab pod" })).toBeUndefined();
+    expect(await ui.usePod(missing.page, { name: "Lab pod", question: "q" })).toEqual({
+      answered: false,
+      references: 0,
+    });
+    const bare = fakePage((method, path) =>
+      method === "count" && path.includes("filter:Knowledge evidence") ? 0 : undefined,
+    );
+    expect(await ui.usePod(bare.page, { name: "Lab pod", question: "q" })).toEqual({
+      answered: true,
+      references: 0,
+    });
+  });
+});
+
+describe("Knowledge Pod in the Local Knowledge window (1.5.15 to 1.6.x)", () => {
+  const INDEX = "region:Index status";
+
+  it("creates a pod, connects its folder and waits until every document is indexed", async () => {
+    let polls = 0;
+    const { page, log } = fakePage((method, path) => {
+      if (method === "count" && path.endsWith("button:Back to Knowledge Pods")) return 1;
+      if (method === "innerText" && path.endsWith(INDEX)) {
+        polls += 1;
+        return polls < 3 ? "Indexed documents 1 / 3" : "Indexed documents 3 / 3";
+      }
+      return undefined;
+    });
+    await localKnowledge.seedPod(page, { name: "Lab pod", documents: 3, folder: "D:\\w\\pods" });
+    expect(
+      has(log, "click region:^Local Knowledge(?: —|$) > first > button:Back to Knowledge Pods"),
+    ).toBe(true);
+    expect(has(log, "textbox:Knowledge Pod display name = Lab pod")).toBe(true);
+    expect(has(log, "textbox:Source path = D:\\w\\pods")).toBe(true);
+    expect(has(log, "first > button:Index this Knowledge Pod now")).toBe(true);
+    expect(polls).toBe(3);
+  });
+
+  it("reads how many documents the pod has indexed from its details", async () => {
+    let shown = false;
+    const { page, log } = fakePage((method, path) => {
+      if (method === "count" && path.endsWith("button:Back to Knowledge Pods")) return 0;
+      if (method === "count" && path.endsWith(INDEX)) {
+        const answer = shown ? 1 : 0;
+        shown = true;
+        return answer;
+      }
+      if (method === "innerText" && path.endsWith(INDEX))
+        return "Latest run Indexed documents 3 / 3";
+      return undefined;
+    });
+    expect(await localKnowledge.readPod(page, { name: "Lab pod" })).toEqual({
+      name: "Lab pod",
+      documents: 3,
+    });
+    expect(has(log, "click menuitem:Open details for Knowledge Pod Lab pod")).toBe(true);
+  });
+
+  it("keeps polling while the index status shows no count, and reports a missing pod", async () => {
+    let reads = 0;
+    const { page } = fakePage((method, path) => {
+      if (method === "count" && path.endsWith("button:Back to Knowledge Pods")) return 0;
+      if (method === "innerText" && path.endsWith(INDEX)) {
+        reads += 1;
+        return reads === 1 ? "No job recorded" : "Indexed documents 2 / 3";
+      }
+      return undefined;
+    });
+    expect(await localKnowledge.readPod(page, { name: "Lab pod" })).toEqual({
+      name: "Lab pod",
+      documents: 2,
+    });
+    const missing = fakePage((method, path) => {
+      if (method === "count" && path.endsWith("button:Back to Knowledge Pods")) return 0;
+      if (method === "waitFor" && path.endsWith("button:Actions for Knowledge Pod Lab pod"))
+        return new Error("not listed");
+      return undefined;
+    });
+    expect(await localKnowledge.readPod(missing.page, { name: "Lab pod" })).toBeUndefined();
+  });
+});
+
+describe("model connection on the gateway card (1.5.15)", () => {
+  it("reads connected, the chat model, its activation and its tools from the card", async () => {
+    const { page, log } = fakePage();
+    expect(await modelCard.readModelConnection(page)).toEqual({
+      connected: true,
+      model: "e2e-chat-model",
+      active: true,
+      tools: true,
+    });
+    expect(has(log, "click region:^Settings(?: —|$) > first > button:Models")).toBe(true);
+    expect(
+      has(log, "count region:^Settings(?: —|$) > first > status:Model eligibility: Activated"),
+    ).toBe(true);
+  });
+
+  it("reads a card without the chat model, and an inactive model without tools", async () => {
+    const without = fakePage((method, path) =>
+      method === "count" && path.endsWith("text:e2e-chat-model") ? 0 : undefined,
+    );
+    expect(await modelCard.readModelConnection(without.page)).toEqual({
+      connected: true,
+      model: undefined,
+      active: false,
+      tools: false,
+    });
+    const inactive = fakePage((method, path) => {
+      if (method !== "count") return undefined;
+      if (path.endsWith("status:Model eligibility: Activated")) return 0;
+      if (path.endsWith("text:^tools yes\\b")) return 0;
+      if (path.endsWith("text:Gateway connected")) return 0;
+      return undefined;
+    });
+    expect(await modelCard.readModelConnection(inactive.page)).toEqual({
+      connected: false,
+      model: "e2e-chat-model",
+      active: false,
+      tools: false,
+    });
+  });
+});

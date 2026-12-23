@@ -1,0 +1,507 @@
+// Upgrade lab (#4956): the Keiko workspace as a person drives it, for the version ranges whose
+// workspace looks like 1.5.15 to 1.7.x. Every function goes through the interface only: windows
+// from the left rail, real buttons, real fields. A read returns a small canonical record of what the
+// window shows (no timestamps), so the same record taken in the old and in the new version can be
+// compared. A version range whose workspace differs overrides single functions in its adapter.
+//
+// The only thing replaced is the operating system's file dialog: a headless browser cannot show
+// one, so `installNativeDialog` answers the dialog route with the bench's own files, as the e2e
+// suites do. Everything after the pick is the product's own path.
+const WINDOW_TIMEOUT_MS = 60_000;
+const ANSWER_TIMEOUT_MS = 120_000;
+const INDEX_TIMEOUT_MS = 180_000;
+const LIST_TIMEOUT_MS = 15_000;
+
+const DEFAULT_LABELS = Object.freeze({
+  rail: "Primary workspace navigation",
+  setupDialog: "Connect Keiko to your internal LLMs",
+  chatModel: "e2e-chat-model",
+});
+
+/** Answers the product's native file dialog route with `picks()` (absolute file paths). */
+export async function installNativeDialog(context, picks) {
+  await context.route("**/api/native-file-dialog/capability", (route) =>
+    route.fulfill({ json: { supported: true } }),
+  );
+  await context.route("**/api/native-file-dialog/open", (route) =>
+    route.fulfill({
+      json: { cancelled: false, selections: picks().map((path) => ({ path, kind: "file" })) },
+    }),
+  );
+}
+
+function rail(page) {
+  return page.getByRole("navigation", { name: DEFAULT_LABELS.rail });
+}
+
+function windowRegion(page, title) {
+  return page.getByRole("region", { name: new RegExp(`^${title}(?: —|$)`, "u") });
+}
+
+async function openWindow(page, railLabel, title = railLabel) {
+  const region = windowRegion(page, title);
+  if ((await region.count()) === 0)
+    await rail(page).getByRole("button", { name: railLabel }).click();
+  await region.first().waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return region.first();
+}
+
+/**
+ * Closes every open workspace window, so each step starts from the same empty workspace. A window
+ * that is still moving or re-rendering is tried again until the deadline.
+ */
+/** Closes the topmost window it can reach: a window restored below another cannot be clicked. */
+async function closeOneWindow(closers, count) {
+  for (let index = count - 1; index >= 0; index -= 1) {
+    const closed = await closers // NOSONAR typescript:S9382 -- one window after another
+      .nth(index)
+      .click({ timeout: 2_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (closed) return true;
+  }
+  return false;
+}
+
+export async function closeAllWindows(page) {
+  const closers = page.getByRole("button", { name: /^Close .+ window$/u });
+  const deadline = Date.now() + WINDOW_TIMEOUT_MS;
+  for (let count = await closers.count(); count > 0; count = await closers.count()) {
+    if (Date.now() > deadline) throw new Error("a workspace window did not close");
+    if (!(await closeOneWindow(closers, count))) await page.waitForTimeout(250); // NOSONAR typescript:S9382 -- windows close one after another
+  }
+}
+
+export async function waitForWorkspace(page) {
+  await page
+    .getByRole("heading", { name: "Keiko workspace" })
+    .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+}
+
+export async function setupGateway(page, { baseUrl, token }) {
+  const dialog = page.getByRole("dialog", { name: DEFAULT_LABELS.setupDialog });
+  await dialog.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  await dialog.getByRole("textbox", { name: "Base URL" }).fill(baseUrl);
+  await dialog.getByRole("textbox", { name: "API token" }).fill(token);
+  await dialog.getByRole("button", { name: "Test & save" }).click();
+  await dialog.waitFor({ state: "hidden", timeout: ANSWER_TIMEOUT_MS });
+}
+
+export async function settingsTab(page, tab) {
+  const settings = await openWindow(page, "Settings");
+  await settings.getByRole("button", { name: tab, exact: true }).click();
+  return settings;
+}
+
+/** Polls `probe` until it answers true; the interface settles asynchronously after a change. */
+export async function settled(page, probe, what, timeoutMs = WINDOW_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    if (await probe()) return; // NOSONAR typescript:S9382 -- a poll is sequential by design
+    await page.waitForTimeout(200); // NOSONAR typescript:S9382 -- a poll is sequential by design
+  }
+  throw new Error(`${what} did not settle`);
+}
+
+// ---------------------------------------------------------------- settings stored by the server
+
+// The field shows the server's value: it changes only once the server accepted the new one.
+async function setSpin(page, settings, name, value) {
+  const field = settings.getByRole("spinbutton", { name });
+  await field.fill(value);
+  await field.press("Enter");
+  await settled(page, async () => (await field.inputValue()) === value, name);
+  await settings
+    .getByRole("article", { name })
+    .getByText("Source: user", { exact: true })
+    .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+}
+
+async function editorSettings(page) {
+  const settings = await settingsTab(page, "Editor");
+  const field = settings.getByRole("spinbutton", { name: "Font size" });
+  await field.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  await settled(page, async () => (await field.inputValue()) !== "", "the editor settings");
+  return settings;
+}
+
+async function spinState(settings, name) {
+  const article = settings.getByRole("article", { name });
+  const value = await article.getByRole("spinbutton", { name }).inputValue();
+  const user = (await article.getByText("Source: user", { exact: true }).count()) > 0;
+  return { value, scope: user ? "user" : "default" };
+}
+
+export async function seedServerSettings(page, { fontSize, tabSize }) {
+  const settings = await editorSettings(page);
+  await setSpin(page, settings, "Font size", fontSize);
+  await setSpin(page, settings, "Tab size", tabSize);
+  await closeAllWindows(page);
+}
+
+export async function readServerSettings(page) {
+  const settings = await editorSettings(page);
+  const record = {
+    fontSize: await spinState(settings, "Font size"),
+    tabSize: await spinState(settings, "Tab size"),
+  };
+  await closeAllWindows(page);
+  return record;
+}
+
+async function storedTabSize(page, value) {
+  const settings = await editorSettings(page);
+  await setSpin(page, settings, "Tab size", value);
+  await closeAllWindows(page);
+  return (await readServerSettings(page)).tabSize.value === value;
+}
+
+/** The store still works: a changed value is read back from a reopened window, then put back. */
+export async function useServerSettings(page, { tabSize }) {
+  const probe = tabSize === "3" ? "5" : "3";
+  const changed = await storedTabSize(page, probe);
+  const restored = await storedTabSize(page, tabSize);
+  return changed && restored;
+}
+
+// ---------------------------------------------------------------- settings stored by the browser
+
+async function gridSlider(page) {
+  const settings = await settingsTab(page, "General");
+  const slider = settings.getByRole("slider", { name: "Workspace grid strength" });
+  await slider.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return slider;
+}
+
+export async function seedBrowserSettings(page, { gridSteps }) {
+  const slider = await gridSlider(page);
+  await slider.focus();
+  for (let step = 0; step < gridSteps; step += 1) await slider.press("ArrowRight"); // NOSONAR typescript:S9382 -- key presses are sequential
+  await closeAllWindows(page);
+  await rail(page).getByRole("button", { name: "Light mode" }).click();
+  await rail(page)
+    .getByRole("button", { name: "Dark mode" })
+    .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+}
+
+export async function readBrowserSettings(page) {
+  const theme =
+    (await rail(page).getByRole("button", { name: "Dark mode" }).count()) > 0 ? "light" : "dark";
+  const slider = await gridSlider(page);
+  const grid = await slider.inputValue();
+  await closeAllWindows(page);
+  return { theme, grid };
+}
+
+/** The stored theme is the one the page applies. */
+export async function useBrowserSettings(page, { theme }) {
+  const applied = await page.evaluate(() => {
+    const root = globalThis.document.documentElement;
+    return `${root.className} ${root.dataset.theme ?? ""}`;
+  });
+  return applied.split(/\s+/u).includes(theme);
+}
+
+// ---------------------------------------------------------------- model connection
+
+function modelRow(settings) {
+  return settings
+    .getByRole("region", { name: "Models" })
+    .getByRole("listitem")
+    .filter({ hasText: DEFAULT_LABELS.chatModel });
+}
+
+export async function readModelConnection(page) {
+  const settings = await settingsTab(page, "Models");
+  const connection = settings.getByRole("region", { name: "Connection" });
+  await connection.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  const connected = (await connection.getByText("Connected", { exact: false }).count()) > 0;
+  const row = modelRow(settings);
+  if ((await row.count()) === 0)
+    return { connected, model: undefined, active: false, tools: false };
+  const text = (await row.first().innerText()).replaceAll(/\s+/gu, " ");
+  return {
+    connected,
+    model: DEFAULT_LABELS.chatModel,
+    active: /\bActive\b/u.test(text) && !/\bNot active\b/u.test(text),
+    tools: /\bUses tools\b/u.test(text),
+  };
+}
+
+/** A person whose model is no longer active activates it again; later checks need a model. */
+export async function activateModel(page) {
+  const settings = await settingsTab(page, "Models");
+  const row = modelRow(settings).first();
+  const activate = row.getByRole("button", { name: /^(Activate|Check again)/u });
+  if ((await activate.count()) > 0) await activate.first().click();
+  await row.getByText(/\bActive\b/u).waitFor({ timeout: ANSWER_TIMEOUT_MS });
+  await closeAllWindows(page);
+}
+
+// ---------------------------------------------------------------- chat
+
+async function newChat(page, title) {
+  await closeAllWindows(page);
+  await rail(page).getByRole("button", { name: "New chat" }).click();
+  const dialog = page.getByRole("dialog", { name: /New Chat window/u });
+  await dialog.getByRole("textbox").fill(title);
+  await dialog.getByRole("button", { name: "Open Chat" }).click();
+  const chat = windowRegion(page, `Chat — ${title}`).first();
+  await chat.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return chat;
+}
+
+async function send(chat, text) {
+  const log = chat.getByRole("log", { name: "Conversation" });
+  const before = await log.getByRole("article").count();
+  await chat.getByRole("textbox", { name: "Chat message" }).fill(text);
+  await chat.getByRole("button", { name: "Send message" }).click();
+  // An answer is complete once it offers "Copy answer". Closing the window before that cancels the
+  // turn, and the product then stores it as cancelled without its answer.
+  await log
+    .getByRole("article")
+    .nth(before + 1)
+    .getByRole("button", { name: "Copy answer" })
+    .waitFor({ timeout: ANSWER_TIMEOUT_MS });
+}
+
+export async function seedChat(page, { title, attachment, turns }) {
+  const chat = await newChat(page, title);
+  const chooser = page.waitForEvent("filechooser");
+  await chat.getByRole("button", { name: "Attach file", exact: true }).click();
+  await (await chooser).setFiles(attachment);
+  await chat
+    .getByText(/upgrade-lab-notes\.txt/u)
+    .first()
+    .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  for (const turn of turns) await send(chat, turn); // NOSONAR typescript:S9382 -- turns are sequential
+  await closeAllWindows(page);
+}
+
+async function openChatFromHistory(page, title) {
+  await closeAllWindows(page);
+  const history = await openWindow(page, "Chat History");
+  const entry = history.getByRole("button", { name: new RegExp(`^${title}\\b`, "u") });
+  await history.getByRole("tabpanel").first().waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  if ((await entry.count()) === 0) return undefined;
+  await entry.first().click();
+  const chat = windowRegion(page, `Chat — ${title}`).first();
+  await chat.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  await chat
+    .getByRole("log", { name: "Conversation" })
+    .getByRole("article")
+    .first()
+    .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return chat;
+}
+
+// One entry per turn: its text, and the turn's own status when it shows one ("Turn cancelled").
+// The time of day is left out; it is not what a person's data is.
+function conversationRecord(log) {
+  return log.evaluate((element) => ({
+    turns: [...element.querySelectorAll("article")].map((article) => {
+      const text = [...article.querySelectorAll("p")]
+        .filter((p) => p.closest("[role=region],[role=alert],[role=group],[role=note]") === null)
+        .map((p) => p.textContent.trim())
+        .join("\n");
+      const status = [...article.querySelectorAll("[role=status], output")]
+        .map((node) => node.textContent.trim())
+        .filter(Boolean);
+      return status.length === 0 ? text : `${text} [${status.join(", ")}]`;
+    }),
+  }));
+}
+
+export async function readChat(page, { title }) {
+  const chat = await openChatFromHistory(page, title);
+  if (chat === undefined) return undefined;
+  const record = await conversationRecord(chat.getByRole("log", { name: "Conversation" }));
+  await closeAllWindows(page);
+  return { title, ...record };
+}
+
+/** Continues the chat; returns the conversation it then shows, or undefined when it did not answer. */
+export async function useChat(page, { title, text }) {
+  const chat = await openChatFromHistory(page, title);
+  if (chat === undefined) return undefined;
+  await send(chat, text);
+  const record = await conversationRecord(chat.getByRole("log", { name: "Conversation" }));
+  await closeAllWindows(page);
+  const answered = record.turns.at(-2) === text && record.turns.at(-1).length > 0;
+  return answered ? { title, ...record } : undefined;
+}
+
+/** A fresh chat that sends one turn: the model connection carries an answer. */
+export async function useModelConnection(page, { title, text }) {
+  const chat = await newChat(page, title);
+  await send(chat, text);
+  const record = await conversationRecord(chat.getByRole("log", { name: "Conversation" }));
+  await closeAllWindows(page);
+  return record.turns.length >= 2 && record.turns.at(-1).length > 0;
+}
+
+// ---------------------------------------------------------------- repository
+
+async function repositoryCombo(page) {
+  const git = await openWindow(page, "Git");
+  const combo = git.getByRole("combobox", { name: "Repository" });
+  await combo.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return { git, combo };
+}
+
+export async function seedRepository(page, { path }) {
+  await closeAllWindows(page);
+  const { combo } = await repositoryCombo(page);
+  await combo.click();
+  await page.getByRole("option", { name: "Add repository" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add repository" });
+  await dialog.getByRole("textbox", { name: "Local repository path" }).fill(path);
+  await dialog.getByRole("button", { name: "Open repository" }).click();
+  await dialog.waitFor({ state: "hidden", timeout: WINDOW_TIMEOUT_MS });
+  await closeAllWindows(page);
+}
+
+async function selectRepository(page, name) {
+  const { git, combo } = await repositoryCombo(page);
+  await combo.click();
+  const option = page.getByRole("option", { name: new RegExp(`^${name},`, "u") });
+  if ((await option.count()) === 0) {
+    await page.keyboard.press("Escape");
+    return undefined;
+  }
+  await option.first().click();
+  await git.getByRole("button", { name: /^Branch: /u }).waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return git;
+}
+
+export async function readRepository(page, { name }) {
+  await closeAllWindows(page);
+  const git = await selectRepository(page, name);
+  if (git === undefined) return undefined;
+  // The panel re-mounts once more after the repository loads and falls back to Changes: select
+  // History again until its commit list is really there.
+  const history = git.getByRole("tab", { name: "History" });
+  const commit = git.getByRole("list", { name: "Commit history" }).getByRole("button").first();
+  await settled(
+    page,
+    async () => {
+      if ((await history.getAttribute("aria-selected")) !== "true")
+        await history.click({ timeout: 5_000 }).catch(() => undefined);
+      return commit.waitFor({ timeout: 2_000 }).then(
+        () => true,
+        () => false,
+      );
+    },
+    "the commit history",
+  );
+  // Once the history is there the branch is loaded too; a branch that never shows stays "No branch".
+  const branch = (
+    (await git.getByRole("button", { name: /^Branch: /u }).getAttribute("aria-label")) ?? ""
+  )
+    .replace(/^Branch: /u, "")
+    .trim();
+  // The commit's subject and short id; the author's initials and the date around them are left out.
+  const head =
+    /(\S+)\s+([0-9a-f]{7,40})\b/u
+      .exec(await commit.innerText())
+      ?.slice(1)
+      .join(" ") ?? "";
+  await closeAllWindows(page);
+  return { name, branch, head };
+}
+
+export async function useRepository(page, { name, file, marker }) {
+  await closeAllWindows(page);
+  const git = await selectRepository(page, name);
+  if (git === undefined) return false;
+  await git.getByRole("button", { name: "Open Files" }).click();
+  const files = windowRegion(page, "Files").first();
+  const [folder, leaf] = file.split("/");
+  await files.getByRole("treeitem", { name: folder, exact: true }).click();
+  await files
+    .getByRole("treeitem", { name: new RegExp(`^${leaf.replace(".", "\\.")}`, "u") })
+    .click();
+  const preview = page.getByRole("dialog", { name: leaf });
+  await preview.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  const shown = (await preview.getByText(marker).count()) > 0;
+  await preview.getByRole("button", { name: "Close preview" }).click();
+  await closeAllWindows(page);
+  return shown;
+}
+
+// ---------------------------------------------------------------- Knowledge Pod
+
+async function podsWindow(page) {
+  await closeAllWindows(page);
+  const pods = await openWindow(page, "Knowledge Pods");
+  await pods
+    .getByRole("status")
+    .filter({ hasText: /Knowledge Pods?$/u })
+    .first()
+    .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return pods;
+}
+
+export async function seedPod(page, { name, documents }) {
+  const pods = await podsWindow(page);
+  await pods.getByRole("button", { name: "Create pod" }).click();
+  await page.getByRole("menuitem", { name: /^Documents/u }).click();
+  const dialog = page.getByRole("dialog", { name: "Create Knowledge Pod" });
+  await dialog.getByRole("textbox", { name: "Knowledge Pod display name" }).fill(name);
+  await dialog.getByRole("button", { name: "Create Knowledge Pod" }).click();
+  await pods.getByRole("button", { name: "Add documents", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Files…", exact: true }).click();
+  await pods
+    .getByText(new RegExp(`^Ready · ${String(documents)} documents`, "u"))
+    .waitFor({ timeout: INDEX_TIMEOUT_MS });
+  await closeAllWindows(page);
+}
+
+async function openPod(page, name) {
+  const pods = await podsWindow(page);
+  const open = pods.getByRole("button", { name: `Open Knowledge Pod ${name}` });
+  // The list loads after the window opens: a Pod that has not appeared by then is missing.
+  const listed = await open.waitFor({ timeout: LIST_TIMEOUT_MS }).then(
+    () => true,
+    () => false,
+  );
+  if (!listed) return undefined;
+  await open.click();
+  await pods.getByRole("heading", { name, level: 1 }).waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return pods;
+}
+
+/**
+ * The Pod's name and how many documents it holds, ready to search. The same record in every version
+ * range, whatever its window looks like; a Pod that is not ready reports no documents.
+ */
+export async function readPod(page, { name }) {
+  const pods = await openPod(page, name);
+  if (pods === undefined) return undefined;
+  const state = pods.getByText(/^(Ready|Empty|Processing|Needs)/u).first();
+  await state.waitFor({ timeout: INDEX_TIMEOUT_MS });
+  const match = /^Ready · (\d+) documents?/u.exec((await state.innerText()).trim());
+  await closeAllWindows(page);
+  return { name, documents: match === null ? 0 : Number(match[1]) };
+}
+
+/** Asks the Pod in a chat; the answer must arrive and name the Pod's documents as references. */
+export async function usePod(page, { name, question }) {
+  const pods = await openPod(page, name);
+  if (pods === undefined) return { answered: false, references: 0 };
+  await pods.getByRole("button", { name: `Use in chat: ${name}` }).click();
+  const chat = windowRegion(page, "Chat").last();
+  await chat.waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  await send(chat, question);
+  const evidence = chat
+    .getByRole("group")
+    .filter({ hasText: /Knowledge evidence/u })
+    .last();
+  await evidence.waitFor({ timeout: 10_000 }).catch(() => undefined);
+  const text = (await evidence.count()) > 0 ? await evidence.innerText() : "";
+  const match = /(\d+)\s*\/\s*\d+\s+references/u.exec(text);
+  await closeAllWindows(page);
+  return { answered: true, references: match === null ? 0 : Number(match[1]) };
+}

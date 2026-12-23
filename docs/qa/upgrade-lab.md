@@ -1,0 +1,157 @@
+# Upgrade lab
+
+Issue [#4956](https://github.com/oscharko-dev/Keiko/issues/4956), epic
+[#4953](https://github.com/oscharko-dev/Keiko/issues/4953). The upgrade lab proves that a person's
+data survives the step from an older published Keiko version to a newer one. It seeds data through
+the old version's interface, stops the old version, starts the new version on the same folder and
+checks every item by reading it and by using it. It runs on Windows, macOS and Linux and touches
+neither the person's own Keiko folder nor the network beyond the npm download of the versions under
+test.
+
+## In one command
+
+```bash
+npm run build                                                  # the checkout's pairing helpers
+npm run lab:upgrade -- --from 1.5.15 --from 1.6.0 --from 1.7.2 --to checkout --out <folder>
+npm run lab:upgrade -- --from 1.6.0 --to 1.7.2 --out <folder>  # two published versions
+npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
+```
+
+- `--from` names a published version or a package file; repeat it for several start versions.
+- `--to` names a published version, a package file or `checkout` (this checkout, packed and
+  installed like a release).
+- `--out` is the output folder, by default `.keiko-lab/upgrade/` (ignored by git). The folder must
+  not lie below a folder Keiko refuses as a repository location (`.claude`, `.keiko`, `.git`,
+  `node_modules` and the other names in `@oscharko-dev/keiko-contracts/sensitive-path-patterns`):
+  the lab's own sample repository lives there, so the lab refuses such a folder before it starts. A
+  git worktree below `.claude/worktrees/` therefore passes `--out` outside it.
+- `--no-negative-control` skips the planted damage; such a run is quicker but cannot prove that the
+  lab sees a loss, and its result says so (`negativeControlRequired: false`).
+
+Versions are installed with `scripts/testing/release-lab/prepare-artifact.mjs` (no install scripts)
+into `<out>/artifacts/<version>`. A published version that is already installed there is used
+again; a package file and the checkout are installed fresh on every run.
+
+## What a run does
+
+For every start version the lab runs these scenarios. Every start of one scenario uses the same
+port and the same browser profile, for the old and for the new version alike.
+
+| Scenario        | Steps                                                                                    |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| `clean`         | old: seed, clean stop, snapshot of data folder and profile; new: verify, clean stop      |
+| `second-start`  | new again on the same data: verify what the first new start left, including its new turn |
+| `damage/<kind>` | restore the snapshot, plant one damage, new: verify (the negative control, below)        |
+| `unclean`       | a second sandbox: old: seed, killed; new: verify, clean stop                             |
+
+The lab starts `keiko ui` itself with `--experimental-sqlite`, so the process it stops is the server.
+A clean stop writes the pid-bound `ui.shutdown` request that `keiko stop` writes; an unclean stop
+kills the process tree. Both stops wait until the process is gone and its port is free, and fail the
+run otherwise.
+
+### The checks
+
+| Check              | Seeded in the old version                                       | Read in the new version                         | Used in the new version                                |
+| ------------------ | --------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------ |
+| `model-connection` | gateway set up and the chat model activated                     | connected, model, active, uses tools            | a fresh chat gets an answer                            |
+| `settings-server`  | editor font size and tab size (stored by the server)            | both values and their source (`user`)           | a changed tab size is read back from a reopened window |
+| `settings-browser` | workspace grid strength and light theme (stored by the browser) | theme and grid strength                         | the page applies the stored theme                      |
+| `chat`             | a chat with an attachment and three answered turns              | every turn's text and status, from Chat History | the chat continues with an answered turn               |
+| `repository`       | a local git repository added in the Git window                  | name, branch and head commit                    | its file opens in Files and shows its content          |
+| `knowledge-pod`    | a Knowledge Pod with three documents, indexed                   | name and the number of documents ready          | a question in its chat cites all three documents       |
+
+A check is `kept` when the new version shows the same record the old one showed and the item still
+works. Otherwise it is `lost`, with the part that failed: `missing` (the item is gone), `changed`
+(the record differs) or `unusable` (the record is the same, the use failed). A function the start
+version does not have is `not-applicable`, with the reason.
+
+The model connection follows owner decision ADR-0171 D2: a restored model is active without any new
+model request. The lab counts the mock's chat requests from the new start to the read; a request in
+between loses the check with the reason `model-asked-again`. A model that is no longer active is
+activated again, as a person would, and the check records `recovery: activated-again`, so the later
+checks still have a model.
+
+### The negative control
+
+For each kind of check the lab restores the clean snapshot, plants one damage with the old
+version's store layout and lets the new version verify:
+
+| Damage             | What is removed                            |
+| ------------------ | ------------------------------------------ |
+| `chat`             | the seeded chat (and with it its messages) |
+| `settings-server`  | the stored editor settings                 |
+| `settings-browser` | the browser profile's local storage        |
+| `model-connection` | the stored model activation                |
+| `repository`       | the seeded repository's project entries    |
+| `knowledge-pod`    | one of the Pod's three documents           |
+
+The snapshot holds the data folder and the browser profile, never the work folder: Keiko binds a
+connected repository to its folder's object identity, and a copied folder is another folder that
+Keiko rightly treats as no longer connected. The snapshot keeps the access lists of Keiko's
+owner-private files: on Windows a plain copy would inherit the folder's list, and the new version
+would refuse its own model activation after a restore (`OwnerPrivateFileRefused`).
+
+A case is `red-at-the-right-place` when exactly its check is lost and every other check has the
+status it had in the clean scenario. `already-lost` (the check was lost in the clean scenario
+already) and `not-applicable` are reported as they are. `wrong` (the damage went unseen, or a
+second check turned red) means the lab is broken: the run does not count (exit 2).
+
+## Reading the result
+
+`<out>/result.json` and `<out>/summary.md` are body-free: versions, adapters, scenarios, check
+statuses and parts, digests of the records (never the records), stop exit codes, how the page was
+paired, the negative control's outcomes, the real-folder guard and the lab's source digest.
+`verdictDigest` covers everything except durations and the `volatile` section (refused outbound
+requests, blocked browser requests), so two runs of the same versions give the same digest.
+
+| Exit | Meaning                                                                                                                                    |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | every item kept                                                                                                                            |
+| 1    | an item was lost: `losses` lists version, scenario, check and part                                                                         |
+| 2    | the lab failed (install, start, pairing, stop, seed, negative control, real folder touched, unknown version range): the run does not count |
+
+For a person, and never in the result: `<out>/bench-error.log` (the error of a failed run),
+`<out>/sandboxes/<scenario>/logs/` (the server log, `verify-<start>.log` with every read or use that
+threw and every lost check, `verify-<start>-<check>.png`, the page when a check was lost, and
+`failure.png`, the page when a step failed) and the sandboxes themselves.
+
+## Isolation
+
+- Every process gets a fresh home, data, temp and browser profile folder inside the sandbox, an
+  environment built from scratch (only system variables such as `PATH` pass through) and
+  `KEIKO_OS_KEYCHAIN=off`.
+- Outbound traffic goes to a closed proxy that refuses and counts every attempt; the browser lets
+  only loopback, `data:` and `blob:` requests through. The model is the e2e model mock behind a small
+  front that adds the model list and the tool-calling probe the gateway setup needs.
+- The operating system's file dialog is answered with the lab's own files, as the e2e suites do;
+  everything after the pick is the product's own path.
+- The lab lists the person's own Keiko folders before and after the run; a change fails the run.
+
+## Version ranges
+
+`scripts/testing/upgrade-lab/adapters/` holds one adapter per range of versions, each a half-open
+range `[from, below)`. A version outside every range fails the run with
+`unknown-version-range`. A prerelease of a range's `below` version belongs to no range (it may
+already have the next range's interface), so it fails the same way instead of being guessed.
+
+| Adapter         | Versions           | Launcher secret | Pairing                                  | Knowledge Pods           |
+| --------------- | ------------------ | --------------- | ---------------------------------------- | ------------------------ |
+| `v1.5-unpaired` | 1.5.15             | environment     | optional (routes did not need it, #4673) | "Local Knowledge" window |
+| `v1.5-paired`   | 1.5.16 up to 1.7.0 | standard input  | required                                 | "Local Knowledge" window |
+| `v1.7`          | 1.7.0 up to 2.0.0  | standard input  | required                                 | "Knowledge Pods" window  |
+
+Every adapter uses the workspace driver `adapters/workspace-ui.mjs` and the store damage
+`adapters/store-damage.mjs`. The two older ranges replace only the Knowledge Pod functions with
+`adapters/local-knowledge-ui.mjs`: there a Pod is connected to its folder by path and indexed on
+request. Both windows give the same record, so a Pod seeded in the older window is read in the
+newer one. A range whose interface or stores differ gets its own adapter that overrides only what
+changed, and names every function it lacks in `missing`, with the reason.
+
+## Known limits
+
+- The chat attachment is sent with the first turn, but these versions show no attachment in a chat
+  reopened from Chat History, so the lab cannot read it back through the interface.
+- The unclean scenario has no second start of the new version; the clean scenario's second start
+  covers that step.
+- The lab covers the items above. Memory, MCP connections, Coding Workbench runs and connector
+  credentials are not seeded yet.

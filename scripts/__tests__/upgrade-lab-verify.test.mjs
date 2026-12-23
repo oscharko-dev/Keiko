@@ -1,0 +1,509 @@
+// Unit tests for the upgrade lab's verification, planted damage and seed fixtures
+// (scripts/testing/upgrade-lab, #4956): a fake adapter stands in for the browser, real SQLite files
+// stand in for the old version's stores, and the fixture repository is a real local git repository.
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { STORE_DAMAGE } from "../testing/upgrade-lab/adapters/store-damage.mjs";
+import {
+  copyProtectedAcls,
+  plantDamage,
+  restoreSnapshot,
+  takeSnapshot,
+} from "../testing/upgrade-lab/damage.mjs";
+import {
+  CHECK_IDS,
+  SEED,
+  readExpected,
+  readItem,
+  seedThroughUi,
+  seededNames,
+  writeFixtures,
+} from "../testing/upgrade-lab/seed.mjs";
+import { createSandbox } from "../testing/upgrade-lab/session/sandbox.mjs";
+import { judge, recordDigest, verifyThroughUi } from "../testing/upgrade-lab/verify.mjs";
+
+const require = createRequire(import.meta.url);
+const roots = [];
+function tempRoot() {
+  const root = mkdtempSync(join(tmpdir(), "upgrade-lab-verify-"));
+  roots.push(root);
+  return root;
+}
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const RECORDS = Object.freeze({
+  "model-connection": { connected: true, model: "e2e-chat-model", active: true, tools: true },
+  "settings-server": {
+    fontSize: { value: "17", scope: "user" },
+    tabSize: { value: "4", scope: "user" },
+  },
+  "settings-browser": { theme: "light", grid: "32" },
+  chat: { title: SEED.chatTitle, turns: ["a", "b"] },
+  repository: { name: "sample-repo", branch: "main", head: "init abc1234" },
+  "knowledge-pod": {
+    name: SEED.podName,
+    state: "Ready · 3 documents",
+    sources: ["ferry.md", "lighthouse.md", "tides.md"],
+  },
+});
+
+/** A fake adapter: reads answer from `records`, uses succeed unless named in `broken`. */
+function fakeAdapter({ records = RECORDS, broken = [], throwing = [], references = 3 } = {}) {
+  const calls = [];
+  const read = (check) => async () => {
+    calls.push(`read:${check}`);
+    if (throwing.includes(check)) throw new Error("window did not open");
+    return structuredClone(records[check]);
+  };
+  const ui = {
+    readModelConnection: read("model-connection"),
+    readServerSettings: read("settings-server"),
+    readBrowserSettings: read("settings-browser"),
+    readChat: read("chat"),
+    readRepository: read("repository"),
+    readPod: read("knowledge-pod"),
+    activateModel: async () => calls.push("activate"),
+    useModelConnection: async () => !broken.includes("model-connection"),
+    useServerSettings: async () => !broken.includes("settings-server"),
+    useBrowserSettings: async () => !broken.includes("settings-browser"),
+    useChat: async (_page, { text }) =>
+      broken.includes("chat")
+        ? undefined
+        : { ...records.chat, turns: [...records.chat.turns, text, "answer"] },
+    useRepository: async () => !broken.includes("repository"),
+    usePod: async () => ({ answered: !broken.includes("knowledge-pod"), references }),
+  };
+  return { adapter: { ui, missing: {} }, calls };
+}
+
+function context(adapter, overrides = {}) {
+  let clock = 0;
+  return {
+    page: {},
+    adapter,
+    expected: structuredClone(RECORDS),
+    chatRequests: () => 5,
+    chatRequestsAtStart: 5,
+    now: () => (clock += 10),
+    ...overrides,
+  };
+}
+
+const statusOf = (checks) =>
+  Object.fromEntries(
+    checks.map((check) => [
+      check.id,
+      check.status === "lost" ? `lost:${check.part}` : check.status,
+    ]),
+  );
+
+describe("judge", () => {
+  it("tells missing, changed, unusable and kept apart", () => {
+    expect(judge({ expected: { a: 1 }, observed: undefined, usable: false })).toEqual({
+      status: "lost",
+      part: "missing",
+    });
+    expect(judge({ expected: { a: 1 }, observed: { a: 2 }, usable: true })).toEqual({
+      status: "lost",
+      part: "changed",
+    });
+    expect(judge({ expected: { a: 1 }, observed: { a: 1 }, usable: false })).toEqual({
+      status: "lost",
+      part: "unusable",
+    });
+    expect(judge({ expected: { a: 1, b: 2 }, observed: { b: 2, a: 1 }, usable: true })).toEqual({
+      status: "kept",
+      part: null,
+    });
+  });
+
+  it("digests records by content, not key order, and an absent record as null", () => {
+    expect(recordDigest({ a: 1, b: 2 })).toBe(recordDigest({ b: 2, a: 1 }));
+    expect(recordDigest(undefined)).toBeNull();
+  });
+});
+
+describe("verifyThroughUi", () => {
+  it("keeps every item that reads the same and still works, in the bench's order", async () => {
+    const { adapter, calls } = fakeAdapter();
+    const { checks, nextExpected } = await verifyThroughUi(context(adapter));
+    expect(checks.map((check) => check.id)).toEqual(CHECK_IDS);
+    expect(Object.values(statusOf(checks))).toEqual(Array(CHECK_IDS.length).fill("kept"));
+    expect(calls[0]).toBe("read:model-connection");
+    expect(nextExpected.chat.turns).toEqual(["a", "b", SEED.continueText, "answer"]);
+    expect(nextExpected.repository).toEqual(RECORDS.repository);
+    expect(
+      checks.every(
+        (check) => check.expectedDigest === check.observedDigest && check.durationMs === 10,
+      ),
+    ).toBe(true);
+  });
+
+  it("names a changed, a missing and an unusable item, and keeps the rest", async () => {
+    const records = {
+      ...RECORDS,
+      "settings-server": {
+        ...RECORDS["settings-server"],
+        tabSize: { value: "2", scope: "default" },
+      },
+      repository: undefined,
+    };
+    const { adapter } = fakeAdapter({ records, broken: ["knowledge-pod"] });
+    const { checks, nextExpected } = await verifyThroughUi(context(adapter));
+    expect(statusOf(checks)).toEqual({
+      "model-connection": "kept",
+      "settings-server": "lost:changed",
+      "settings-browser": "kept",
+      chat: "kept",
+      repository: "lost:missing",
+      "knowledge-pod": "lost:unusable",
+    });
+    expect(checks.find((check) => check.id === "repository").observedDigest).toBeNull();
+    expect(nextExpected["knowledge-pod"]).toEqual(RECORDS["knowledge-pod"]);
+  });
+
+  it("counts a read that throws as missing and a use that throws as unusable", async () => {
+    const { adapter } = fakeAdapter({ throwing: ["chat"] });
+    adapter.ui.useRepository = async () => {
+      throw new Error("preview did not open");
+    };
+    const heard = [];
+    const report = async (check, phase, detail) =>
+      heard.push(`${check} ${phase} ${detail instanceof Error ? "error" : String(detail)}`);
+    const { checks } = await verifyThroughUi(context(adapter, { report }));
+    expect(statusOf(checks)).toMatchObject({ chat: "lost:missing", repository: "lost:unusable" });
+    expect(heard).toEqual([
+      "chat read error",
+      "chat lost missing",
+      "repository use error",
+      "repository lost unusable",
+    ]);
+  });
+
+  it("treats a pod answer without every document as unusable", async () => {
+    const { adapter } = fakeAdapter({ references: 2 });
+    const { checks } = await verifyThroughUi(context(adapter));
+    expect(statusOf(checks)["knowledge-pod"]).toBe("lost:unusable");
+  });
+
+  it("loses the model connection when the new version asked the model again on restore", async () => {
+    let requests = 5;
+    const { adapter } = fakeAdapter();
+    adapter.ui.readModelConnection = async () => {
+      requests += 2;
+      return structuredClone(RECORDS["model-connection"]);
+    };
+    const { checks } = await verifyThroughUi(context(adapter, { chatRequests: () => requests }));
+    const model = checks[0];
+    expect(model).toMatchObject({ status: "lost", part: "changed", reason: "model-asked-again" });
+  });
+
+  it("activates a model that is no longer active again, so the later checks keep a model", async () => {
+    const records = {
+      ...RECORDS,
+      "model-connection": { ...RECORDS["model-connection"], active: false },
+    };
+    const { adapter, calls } = fakeAdapter({ records });
+    const { checks } = await verifyThroughUi(context(adapter));
+    expect(checks[0]).toMatchObject({
+      status: "lost",
+      part: "changed",
+      recovery: "activated-again",
+    });
+    expect(calls).toContain("activate");
+    expect(statusOf(checks).chat).toBe("kept");
+  });
+
+  it("marks a function the start version did not have as not applicable, without reading it", async () => {
+    const { adapter, calls } = fakeAdapter();
+    const { checks, nextExpected } = await verifyThroughUi(
+      context(adapter, { missing: { "knowledge-pod": "no Knowledge Pods before 1.6" } }),
+    );
+    expect(checks.at(-1)).toMatchObject({
+      id: "knowledge-pod",
+      status: "not-applicable",
+      reason: "no Knowledge Pods before 1.6",
+    });
+    expect(calls).not.toContain("read:knowledge-pod");
+    expect(nextExpected["knowledge-pod"]).toBeUndefined();
+  });
+});
+
+describe("seed", () => {
+  it("drives every seeding step in order, and only the applicable ones", async () => {
+    const calls = [];
+    const ui = new Proxy({}, { get: (_target, name) => async () => calls.push(name) });
+    const adapter = { ui, missing: {} };
+    await seedThroughUi({
+      page: {},
+      adapter,
+      mockBaseUrl: "http://127.0.0.1:1/v1",
+      fixtures: { attachment: "a", repositoryPath: "r", podFiles: [] },
+    });
+    expect(calls).toEqual([
+      "setupGateway",
+      "waitForWorkspace",
+      "closeAllWindows",
+      "seedServerSettings",
+      "seedBrowserSettings",
+      "seedChat",
+      "seedRepository",
+      "seedPod",
+    ]);
+    calls.length = 0;
+    await seedThroughUi({
+      page: {},
+      adapter: {
+        ui,
+        missing: {
+          repository: "x",
+          "knowledge-pod": "y",
+          chat: "z",
+          "settings-server": "w",
+          "settings-browser": "v",
+        },
+      },
+      mockBaseUrl: "",
+      fixtures: {},
+    });
+    expect(calls).toEqual(["setupGateway", "waitForWorkspace", "closeAllWindows"]);
+  });
+
+  it("reads the expected record of every applicable item", async () => {
+    const { adapter } = fakeAdapter();
+    adapter.missing = { repository: "x" };
+    const expected = await readExpected({ page: {}, adapter });
+    expect(Object.keys(expected)).toEqual(CHECK_IDS.filter((id) => id !== "repository"));
+    expect(await readItem("chat", adapter, {})).toEqual(RECORDS.chat);
+  });
+
+  it("writes the attachment, a git repository with a fixed commit and the pod documents", () => {
+    const one = writeFixtures(
+      createSandbox({ root: tempRoot(), label: "one", source: process.env }),
+    );
+    const two = writeFixtures(
+      createSandbox({ root: tempRoot(), label: "two", source: process.env }),
+    );
+    expect(readFileSync(one.attachment, "utf8")).toContain("UPGRADE_LAB_ATTACHMENT_7F3A");
+    expect(one.podFiles.map((file) => readFileSync(file, "utf8").length > 0)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    const head = (path) =>
+      execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: path,
+        encoding: "utf8",
+        windowsHide: true,
+      }).trim();
+    expect(head(one.repositoryPath)).toBe(head(two.repositoryPath));
+    expect(readFileSync(join(one.repositoryPath, "src", "marker.ts"), "utf8")).toContain(
+      SEED.repositoryMarker,
+    );
+    expect(seededNames(one)).toEqual({
+      chatTitle: SEED.chatTitle,
+      repositoryPath: one.repositoryPath,
+      podDamagedDocument: "tides.md",
+    });
+  }, 30_000);
+});
+
+function sqlite(file, statements) {
+  const { DatabaseSync } = require("node:sqlite");
+  const database = new DatabaseSync(file);
+  database.exec(statements);
+  database.close();
+}
+
+function count(file, sql) {
+  const { DatabaseSync } = require("node:sqlite");
+  const database = new DatabaseSync(file);
+  const value = database.prepare(sql).get().n;
+  database.close();
+  return value;
+}
+
+/** A stopped data folder with the store layout of 1.5.15 to 1.7.x, reduced to what the damage touches. */
+function stoppedStores() {
+  const sandbox = createSandbox({ root: tempRoot(), label: "stores", source: {} });
+  const ui = join(sandbox.dataDir, "ui");
+  mkdirSync(join(ui, "local-knowledge", "default"), { recursive: true });
+  sqlite(
+    join(ui, "keiko-ui.db"),
+    `CREATE TABLE projects (path TEXT PRIMARY KEY);
+     CREATE TABLE chats (id TEXT PRIMARY KEY, project_path TEXT REFERENCES projects(path) ON DELETE CASCADE, title TEXT);
+     CREATE TABLE chat_messages (id TEXT PRIMARY KEY, chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE);
+     CREATE TABLE workspace_manifest_roots (project_path TEXT REFERENCES projects(path) ON DELETE RESTRICT);
+     INSERT INTO projects VALUES ('/start'), ('/repo');
+     INSERT INTO chats VALUES ('c1', '/start', '${SEED.chatTitle}'), ('c2', '/start', 'Other');
+     INSERT INTO chat_messages VALUES ('m1', 'c1'), ('m2', 'c2');
+     INSERT INTO workspace_manifest_roots VALUES ('/repo');`,
+  );
+  sqlite(
+    join(ui, "local-knowledge", "default", "capsules.db"),
+    `CREATE TABLE documents (id TEXT PRIMARY KEY, safe_display_name TEXT);
+     CREATE TABLE chunks (id TEXT PRIMARY KEY, document_id TEXT REFERENCES documents(id) ON DELETE CASCADE);
+     INSERT INTO documents VALUES ('d1', 'tides.md'), ('d2', 'ferry.md');
+     INSERT INTO chunks VALUES ('k1', 'd1'), ('k2', 'd2');`,
+  );
+  for (const name of ["editor-settings-user.json", "model-activations.json"])
+    writeFileSync(join(ui, name), "{}");
+  mkdirSync(join(sandbox.profileDir, "Default", "Local Storage"), { recursive: true });
+  writeFileSync(join(sandbox.profileDir, "Default", "Local Storage", "000003.log"), "x");
+  return {
+    sandbox,
+    ui,
+    seeded: { chatTitle: SEED.chatTitle, repositoryPath: "/repo", podDamagedDocument: "tides.md" },
+  };
+}
+
+describe("planted damage", () => {
+  const adapter = { damage: STORE_DAMAGE };
+
+  it("removes only the seeded chat, with its messages", () => {
+    const { sandbox, ui, seeded } = stoppedStores();
+    expect(plantDamage({ kind: "chat", adapter, sandbox, seeded })).toBe(1);
+    const db = join(ui, "keiko-ui.db");
+    expect(count(db, "SELECT count(*) AS n FROM chats")).toBe(1);
+    expect(count(db, "SELECT count(*) AS n FROM chat_messages")).toBe(1);
+  });
+
+  it("removes only the seeded repository and the seeded pod document", () => {
+    const { sandbox, ui, seeded } = stoppedStores();
+    expect(plantDamage({ kind: "repository", adapter, sandbox, seeded })).toBe(2);
+    expect(count(join(ui, "keiko-ui.db"), "SELECT count(*) AS n FROM projects")).toBe(1);
+    expect(plantDamage({ kind: "knowledge-pod", adapter, sandbox, seeded })).toBe(1);
+    const pod = join(ui, "local-knowledge", "default", "capsules.db");
+    expect([
+      count(pod, "SELECT count(*) AS n FROM documents"),
+      count(pod, "SELECT count(*) AS n FROM chunks"),
+    ]).toEqual([1, 1]);
+  });
+
+  it("removes the stored settings, activation and browser storage", () => {
+    const { sandbox, ui, seeded } = stoppedStores();
+    for (const kind of ["settings-server", "model-connection", "settings-browser"]) {
+      expect(plantDamage({ kind, adapter, sandbox, seeded })).toBe(1);
+    }
+    expect(existsSync(join(ui, "editor-settings-user.json"))).toBe(false);
+    expect(existsSync(join(ui, "model-activations.json"))).toBe(false);
+    expect(existsSync(join(sandbox.profileDir, "Default", "Local Storage"))).toBe(false);
+  });
+
+  it("refuses a damage that found nothing, and an unknown kind", () => {
+    const { sandbox, seeded } = stoppedStores();
+    expect(() =>
+      plantDamage({ kind: "chat", adapter, sandbox, seeded: { ...seeded, chatTitle: "absent" } }),
+    ).toThrow(expect.objectContaining({ reason: "negative-control" }));
+    expect(() => plantDamage({ kind: "memory", adapter, sandbox, seeded })).toThrow(
+      expect.objectContaining({ reason: "negative-control" }),
+    );
+  });
+
+  it("rolls a failed damage back", () => {
+    const { sandbox, ui, seeded } = stoppedStores();
+    sqlite(join(ui, "keiko-ui.db"), "DROP TABLE workspace_manifest_roots;");
+    expect(() => plantDamage({ kind: "repository", adapter, sandbox, seeded })).toThrow();
+    expect(count(join(ui, "keiko-ui.db"), "SELECT count(*) AS n FROM projects")).toBe(2);
+  });
+});
+
+describe("snapshot", () => {
+  // The access-list copy is pinned on its own below; these cases copy the trees only.
+  const treesOnly = { platform: "linux" };
+
+  it("restores the data folder and browser profile exactly, and leaves the work folder", () => {
+    const { sandbox, ui } = stoppedStores();
+    const snapshot = join(tempRoot(), "snap");
+    mkdirSync(sandbox.workDir, { recursive: true });
+    const kept = join(sandbox.workDir, "repo.txt");
+    writeFileSync(kept, "same object");
+    const identity = statSync(kept).ino;
+    takeSnapshot(sandbox, snapshot, treesOnly);
+    rmSync(join(ui, "model-activations.json"));
+    writeFileSync(join(sandbox.dataDir, "new.txt"), "x");
+    restoreSnapshot(sandbox, snapshot, treesOnly);
+    expect(existsSync(join(ui, "model-activations.json"))).toBe(true);
+    expect(existsSync(join(sandbox.dataDir, "new.txt"))).toBe(false);
+    // A repository is bound to its folder's object identity: the work folder is never copied back.
+    expect(statSync(kept).ino).toBe(identity);
+    expect(existsSync(join(snapshot, "work"))).toBe(false);
+    expect(existsSync(join(sandbox.profileDir, "Default", "Local Storage", "000003.log"))).toBe(
+      true,
+    );
+  });
+
+  it("refuses a link inside the sandbox", () => {
+    const { sandbox } = stoppedStores();
+    const outside = tempRoot();
+    symlinkSync(outside, join(sandbox.dataDir, "escape"), "junction");
+    expect(() => takeSnapshot(sandbox, join(tempRoot(), "snap"), treesOnly)).toThrow(
+      expect.objectContaining({ reason: "negative-control" }),
+    );
+    expect(existsSync(outside)).toBe(true);
+  });
+
+  it("gives every copy on Windows the source's protected access lists, hidden", () => {
+    const calls = [];
+    const spawn = (command, args, options) => {
+      calls.push({ command, args, options });
+      return { status: 0 };
+    };
+    copyProtectedAcls("D:\\from", "D:\\to", { platform: "win32", spawn });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].command).toBe("powershell.exe");
+    expect(calls[0].args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-Command"]);
+    expect(calls[0].options).toMatchObject({
+      windowsHide: true,
+      env: expect.objectContaining({ LAB_ACL_FROM: "D:\\from", LAB_ACL_TO: "D:\\to" }),
+    });
+    copyProtectedAcls("/from", "/to", { platform: "darwin", spawn });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("refuses a snapshot whose access lists could not be copied", () => {
+    const { sandbox } = stoppedStores();
+    const spawn = () => ({ status: 1 });
+    expect(() =>
+      takeSnapshot(sandbox, join(tempRoot(), "snap"), { platform: "win32", spawn }),
+    ).toThrow(expect.objectContaining({ reason: "negative-control" }));
+  });
+
+  // The defect this pins: a plain copy inherits the folder's list, and Keiko refuses its
+  // owner-private files after a restore (OwnerPrivateFileRefused).
+  it.runIf(process.platform === "win32")(
+    "keeps an owner-private file owner-private through snapshot and restore",
+    () => {
+      const { sandbox, ui } = stoppedStores();
+      const file = join(ui, "model-activations.json");
+      const user = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`;
+      const icacls = (...args) =>
+        spawnSync("icacls", args, { windowsHide: true, encoding: "utf8" });
+      expect(icacls(file, "/inheritance:r", "/grant:r", `${user}:(F)`).status).toBe(0);
+      const snapshot = join(tempRoot(), "snap");
+      takeSnapshot(sandbox, snapshot);
+      rmSync(file);
+      restoreSnapshot(sandbox, snapshot);
+      const list = icacls(file).stdout;
+      expect(list).toContain(":(F)");
+      expect(list).not.toContain("(I)");
+    },
+    60_000,
+  );
+});

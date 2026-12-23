@@ -1,0 +1,324 @@
+// Unit tests for the upgrade lab's scenario order and run orchestration (scripts/testing/
+// upgrade-lab/scenario.mjs and run.mjs, #4956). Keiko, the browser, the model mock and the installs
+// are replaced by fakes; the sandboxes, snapshots and result files are real files in a temp folder.
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const fakes = vi.hoisted(() => ({
+  label: "",
+  started: [],
+  stops: [],
+  seedError: undefined,
+  runError: undefined,
+  realDigests: [],
+  sections: [],
+}));
+
+vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
+  startKeiko: async ({ artifact, port }) => {
+    fakes.started.push(`${artifact.productVersion}@${String(port)}`);
+    return {
+      origin: `http://127.0.0.1:${String(port)}`,
+      stopClean: async () => {
+        fakes.stops.push("clean");
+        return { code: 0, signal: null };
+      },
+      stopUnclean: async () => {
+        fakes.stops.push("unclean");
+        return { code: 1, signal: null };
+      },
+    };
+  },
+}));
+
+vi.mock("../testing/upgrade-lab/session/browser.mjs", () => ({
+  openPairedBrowser: async ({ beforeFirstNavigation }) => {
+    await beforeFirstNavigation({}, { route: async () => undefined });
+    return {
+      page: { screenshot: async () => fakes.stops.push("screenshot") },
+      pairedVia: "launcher-attestation",
+      blockedRequests: () => 0,
+      close: async () => undefined,
+    };
+  },
+}));
+
+vi.mock("../testing/upgrade-lab/seed.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  writeFixtures: () => ({ attachment: "a", repositoryPath: "/w/repo", podFiles: [] }),
+  seedThroughUi: async () => {
+    if (fakes.seedError !== undefined) throw fakes.seedError;
+  },
+  readExpected: async () => ({ chat: { turns: ["a"] } }),
+}));
+
+vi.mock("../testing/upgrade-lab/verify.mjs", async (importOriginal) => {
+  const original = await importOriginal();
+  const { CHECK_IDS } = await import("../testing/upgrade-lab/seed.mjs");
+  return {
+    ...original,
+    // The damaged check of a damage start is lost, everything else kept; the label comes from the
+    // scenario's own progress line.
+    verifyThroughUi: async ({ report }) => {
+      report("chat", "read", new Error("seen"));
+      const damaged = /damage-(.+)$/u.exec(fakes.label)?.[1];
+      return {
+        checks: CHECK_IDS.map((id) => ({
+          id,
+          status: id === damaged ? "lost" : "kept",
+          part: id === damaged ? "missing" : null,
+        })),
+        nextExpected: { chat: { turns: ["a", "b"] } },
+      };
+    },
+  };
+});
+
+vi.mock("../testing/upgrade-lab/session/prepare.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  prepareKeiko: ({ target }) => ({
+    from: target.from,
+    productVersion: target.label === "checkout" ? "1.7.2" : target.label,
+    bin: "/k",
+    installDir: "/k",
+  }),
+}));
+
+vi.mock("../testing/upgrade-lab/scenario.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  runStartVersion: async (context) => {
+    if (fakes.runError !== undefined) throw fakes.runError;
+    context.progress(`${context.from.label} ran`);
+    return (
+      fakes.sections.shift() ?? {
+        from: context.from.label,
+        scenarios: { clean: [{ id: "chat", status: "kept", part: null }] },
+        negativeControl: [],
+      }
+    );
+  },
+}));
+
+vi.mock("../testing/upgrade-lab/session/model-mock.mjs", () => ({
+  startModelMock: async () => ({
+    baseUrl: "http://127.0.0.1:1/v1",
+    chatRequests: () => 0,
+    stop: async () => undefined,
+  }),
+}));
+
+vi.mock("../testing/upgrade-lab/session/real-folders.mjs", () => ({
+  realKeikoFolders: () => [],
+  listingDigest: () => ({
+    digest: fakes.realDigests.shift() ?? "same",
+    present: 1,
+    truncated: false,
+  }),
+}));
+
+const { DAMAGE_KINDS } = await import("../testing/upgrade-lab/damage.mjs");
+const { runStartVersion } = await vi.importActual("../testing/upgrade-lab/scenario.mjs");
+const { main } = await import("../testing/upgrade-lab/run.mjs");
+
+const roots = [];
+function tempRoot() {
+  const root = mkdtempSync(join(tmpdir(), "upgrade-lab-orchestration-"));
+  roots.push(root);
+  return root;
+}
+beforeEach(() => {
+  Object.assign(fakes, {
+    label: "",
+    started: [],
+    stops: [],
+    seedError: undefined,
+    runError: undefined,
+    realDigests: [],
+    sections: [],
+  });
+});
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function side(version) {
+  const damage = Object.fromEntries(Object.keys(DAMAGE_KINDS).map((kind) => [kind, () => 1]));
+  return {
+    label: version,
+    artifact: { productVersion: version },
+    adapter: {
+      id: "fake",
+      secretChannel: "stdin",
+      pairingRequired: true,
+      missing: {},
+      ui: { installNativeDialog: async () => undefined },
+      damage,
+    },
+  };
+}
+
+function scenarioContext(negativeControl = true) {
+  const lines = [];
+  return {
+    lines,
+    context: {
+      from: side("1.6.0"),
+      to: side("1.7.2"),
+      root: tempRoot(),
+      mock: { baseUrl: "http://127.0.0.1:1/v1", chatRequests: () => 0 },
+      proxyUrl: "http://127.0.0.1:9",
+      ports: { clean: 4100, unclean: 4200 },
+      negativeControl,
+      progress: (line) => {
+        lines.push(line);
+        fakes.label = line;
+      },
+    },
+  };
+}
+
+describe("runStartVersion", () => {
+  it("runs clean, second start, every damage and the unclean scenario on the right ports", async () => {
+    const { context, lines } = scenarioContext();
+    const section = await runStartVersion(context);
+    expect(lines).toEqual([
+      "1.6.0: seed (clean stop)",
+      "1.6.0 -> 1.7.2: clean",
+      "1.6.0 -> 1.7.2: second-start",
+      ...Object.keys(DAMAGE_KINDS).map((kind) => `1.6.0 -> 1.7.2: damage-${kind}`),
+      "1.6.0: seed (unclean stop)",
+      "1.6.0 -> 1.7.2: unclean",
+    ]);
+    expect(fakes.started.slice(0, 3)).toEqual(["1.6.0@4100", "1.7.2@4100", "1.7.2@4100"]);
+    expect(fakes.started.slice(-2)).toEqual(["1.6.0@4200", "1.7.2@4200"]);
+    expect(fakes.stops.filter((stop) => stop === "unclean")).toHaveLength(1);
+    expect(section.negativeControl.map((entry) => entry.outcome)).toEqual(
+      Array(6).fill("red-at-the-right-place"),
+    );
+    expect(section.starts.map((start) => start.stop)).toEqual([
+      { stop: "clean", code: 0 },
+      { stop: "clean", code: 0 },
+      { stop: "clean", code: 0 },
+      { stop: "unclean", code: 1 },
+      { stop: "clean", code: 0 },
+    ]);
+    expect(existsSync(join(context.root, "1.6.0-snapshot", "data"))).toBe(true);
+    expect(
+      readFileSync(join(context.root, "1.6.0-clean", "logs", "verify-clean.log"), "utf8"),
+    ).toContain("chat read");
+  });
+
+  it("skips the damage starts without the negative control", async () => {
+    const { context, lines } = scenarioContext(false);
+    const section = await runStartVersion(context);
+    expect(section.negativeControl).toEqual([]);
+    expect(lines.some((line) => line.includes("damage-"))).toBe(false);
+  });
+
+  it("turns a failed seed into a seed failure, keeps a screenshot and kills the old version", async () => {
+    fakes.seedError = new Error("button not found");
+    const { context } = scenarioContext();
+    await expect(runStartVersion(context)).rejects.toMatchObject({ reason: "seed" });
+    expect(fakes.stops).toEqual(["screenshot", "unclean"]);
+  });
+});
+
+describe("main", () => {
+  it("writes a body-free result and exits 0 when everything was kept", async () => {
+    const out = join(tempRoot(), "out");
+    const log = [];
+    const code = await main(
+      ["--from", "1.6.0", "--to", "checkout", "--out", out, "--no-negative-control"],
+      { log: (line) => log.push(line) },
+    );
+    expect(code).toBe(0);
+    const result = JSON.parse(readFileSync(join(out, "result.json"), "utf8"));
+    expect(result).toMatchObject({
+      bench: "upgrade-lab",
+      exitCode: 0,
+      to: { label: "checkout", productVersion: "1.7.2", adapter: "v1.7" },
+    });
+    expect(result.isolation).toEqual({
+      keychain: "off",
+      realKeikoFolders: { present: 1, unchanged: true },
+    });
+    expect(log).toContain("[upgrade-lab] 1.6.0 ran");
+    expect(readFileSync(join(out, "summary.md"), "utf8")).toContain("Exit code: 0");
+  });
+
+  it("exits 1 for a lost item and 2 when a real Keiko folder changed", async () => {
+    fakes.sections.push({
+      from: "1.6.0",
+      scenarios: { clean: [{ id: "chat", status: "lost", part: "missing" }] },
+      negativeControl: [],
+    });
+    const lost = await main(
+      [
+        "--from",
+        "1.6.0",
+        "--to",
+        "checkout",
+        "--out",
+        join(tempRoot(), "o1"),
+        "--no-negative-control",
+      ],
+      { log: () => undefined },
+    );
+    expect(lost).toBe(1);
+    fakes.realDigests.push("before", "after");
+    const touched = join(tempRoot(), "o2");
+    expect(
+      await main(
+        ["--from", "1.6.0", "--to", "checkout", "--out", touched, "--no-negative-control"],
+        { log: () => undefined },
+      ),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(touched, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "real-folder-touched",
+    });
+  });
+
+  it("does not count a run whose negative control is required but missing", async () => {
+    const out = join(tempRoot(), "out");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "negative-control",
+    });
+  });
+
+  it("keeps the error for a person and still writes a result when a start version fails", async () => {
+    fakes.runError = new Error("window did not open");
+    const out = join(tempRoot(), "out");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("window did not open");
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "internal",
+    });
+  });
+
+  it("refuses a version no adapter covers before anything starts", async () => {
+    const out = join(tempRoot(), "out");
+    expect(
+      await main(["--from", "1.5.14", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    const result = JSON.parse(readFileSync(join(out, "result.json"), "utf8"));
+    expect(result.benchFailure).toEqual({ reason: "unknown-version-range" });
+    expect(fakes.started).toEqual([]);
+  });
+
+  it("refuses an output folder Keiko would not accept as a repository location", async () => {
+    await expect(
+      main(["--from", "1.6.0", "--to", "checkout", "--out", join(tempRoot(), ".claude", "x")], {
+        log: () => undefined,
+      }),
+    ).rejects.toMatchObject({
+      reason: "output-folder",
+    });
+  });
+});
