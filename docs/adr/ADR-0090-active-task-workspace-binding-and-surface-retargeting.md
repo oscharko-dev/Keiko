@@ -157,7 +157,7 @@ it without provisioning or reconciliation. Execution authority is unchanged: the
 deny lists, Authority Envelope and budgets apply.
 **The person's own folder is bound by choice (#4931).** The window asks instead of falling back to
 Local, and the server checks the same rule once more. It remembers per Workbench slot and repository
-root where the slot last worked (`task_workspace_slot_place`: `own-folder` or `worktree`). A request
+root where the slot last worked (`task_workspace_slot_place`: `local` or `worktree`). A request
 that would point a slot at the person's own folder after it worked there in a worktree must carry
 `placeChosen: true`, which the window sends only for a choice the person made. Without it the server
 answers 409 `PLACE_CHOICE_REQUIRED` before admission, so the pointer, the repository and an open Undo

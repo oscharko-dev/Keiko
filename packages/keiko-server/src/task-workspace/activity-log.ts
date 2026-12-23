@@ -458,6 +458,21 @@ function closedWorkspaceErrorKind(errorKind: string): ActivityLogErrorKind {
   return WORKSPACE_ERROR_KINDS[errorKind] ?? "internal";
 }
 
+type SelectionFacts = Pick<
+  WorkspaceLifecycleLogInput,
+  "headState" | "placeChoice" | "workspaceKind"
+>;
+
+/** What a selection says about itself; a fact nobody stated leaves no field. */
+function selectionFacts(input: WorkspaceLifecycleLogInput): SelectionFacts {
+  const { headState, placeChoice, workspaceKind } = input;
+  return {
+    ...(workspaceKind && { workspaceKind }),
+    ...(headState && { headState }),
+    ...(placeChoice && { placeChoice }),
+  };
+}
+
 // The ONE projection for a settled #445-#448 lifecycle outcome. `recordWorkspaceLifecycle` below owns
 // the paired EvidenceStore append; direct callers exist only for the projection's focused unit tests.
 export function logWorkspaceLifecycle(
@@ -483,9 +498,7 @@ export function logWorkspaceLifecycle(
       ...(input.baseBranch === undefined
         ? {}
         : { baseBranchDigest: baseBranchDigest(input.baseBranch) }),
-      ...(input.workspaceKind === undefined ? {} : { workspaceKind: input.workspaceKind }),
-      ...(input.headState === undefined ? {} : { headState: input.headState }),
-      ...(input.placeChoice === undefined ? {} : { placeChoice: input.placeChoice }),
+      ...selectionFacts(input),
       ...(input.driftCause === undefined ? {} : { driftCause: input.driftCause }),
       ...(input.error === undefined ? {} : errorTrace(input.error)),
     },
