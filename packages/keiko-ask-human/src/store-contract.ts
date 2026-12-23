@@ -7,6 +7,7 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import type {
   AskHumanCommit,
   AskHumanRequestRecord,
+  AskHumanRequestWrite,
   AskHumanRunKey,
   AskHumanRunRecord,
   AskHumanStore,
@@ -114,32 +115,76 @@ function createdForm(record: AskHumanRequestRecord): AskHumanRequestRecord {
   return { ...unsettled, revision: 1, presentation: "pending" };
 }
 
+/** Writes records the way the owner does, so a store may hold the owner's rules as constraints. */
+export interface OwnerWriter {
+  /** Creates each record with its run write; a settled one is then settled by an update. */
+  readonly write: (records: readonly AskHumanRequestRecord[]) => Promise<void>;
+  /** Settles an open request by an update that also clears its run's open request. */
+  readonly settle: (record: AskHumanRequestRecord) => Promise<void>;
+  /** The run records written so far, in the order their runs were first written. */
+  readonly runs: () => readonly AskHumanRunRecord[];
+}
+
+/** The run write that goes with creating (`opens`) or settling `record`. */
+function nextRun(
+  record: AskHumanRequestRecord,
+  current: AskHumanRunRecord | undefined,
+  opens: boolean,
+): AskHumanRunRecord {
+  const key: AskHumanRunKey = { surface: record.surface, runId: record.runId };
+  if (current === undefined) return runRecord(key, 1, { openRequestId: record.requestId });
+  const { openRequestId: _open, ...settled } = current;
+  return opens
+    ? {
+        ...current,
+        revision: current.revision + 1,
+        requestCount: current.requestCount + 1,
+        openRequestId: record.requestId,
+      }
+    : { ...settled, revision: current.revision + 1 };
+}
+
 /**
- * Writes each record as the owner does: the create also writes its run, so the run exists; a
- * request starts at revision 1; a settled one is settled by a later update.
+ * The owner's write rules: a create writes its run with the new open request, a run has at most one
+ * unsettled request, a settle writes its run without it, and every record starts at revision 1 and
+ * moves by one. A fixture that breaks a rule is a defect of the contract, so it throws. Exported for
+ * tests.
  */
-async function writeAsOwner(
-  store: AskHumanStore,
-  records: readonly AskHumanRequestRecord[],
-  check: string,
-): Promise<void> {
-  const runs = new Map<string, number>();
-  for (const record of records) {
-    const key: AskHumanRunKey = { surface: record.surface, runId: record.runId };
-    const current = runs.get(`${key.surface}/${key.runId}`) ?? 0;
-    runs.set(`${key.surface}/${key.runId}`, current + 1);
-    const next = runRecord(key, current + 1, { requestCount: current + 1 });
-    const create: AskHumanCommit = {
-      run: current === 0 ? { next } : { expectedRevision: current, next },
-      requests: [{ next: createdForm(record) }],
-    };
-    const created = where(check, `creating ${record.requestId}`);
-    await expectCommit(store, create, "committed", created); // NOSONAR typescript:S9382 -- creation order is the point
-    if (record.settlement === undefined) continue;
-    const settle: AskHumanCommit = { requests: [{ expectedRevision: 1, next: record }] };
-    const settled = where(check, `settling ${record.requestId}`);
-    await expectCommit(store, settle, "committed", settled); // NOSONAR typescript:S9382 -- creation order is the point
+export function ownerWriter(store: AskHumanStore, check: string): OwnerWriter {
+  const runs = new Map<string, AskHumanRunRecord>();
+  async function commit(
+    record: AskHumanRequestRecord,
+    request: AskHumanRequestWrite,
+    what: string,
+  ): Promise<void> {
+    const id = `${record.surface}/${record.runId}`;
+    const current = runs.get(id);
+    const creates = request.expectedRevision === undefined;
+    if (creates && current?.openRequestId !== undefined) {
+      throw new Error(`Store contract fixture: ${id} already has an open request.`);
+    }
+    const next = nextRun(record, current, creates);
+    runs.set(id, next);
+    const run = current === undefined ? { next } : { expectedRevision: current.revision, next };
+    await expectCommit(store, { run, requests: [request] }, "committed", where(check, what));
   }
+  async function settle(record: AskHumanRequestRecord): Promise<void> {
+    await commit(record, { expectedRevision: 1, next: record }, `settling ${record.requestId}`);
+  }
+  async function write(records: readonly AskHumanRequestRecord[]): Promise<void> {
+    for (const record of records) {
+      await commit(record, { next: createdForm(record) }, `creating ${record.requestId}`); // NOSONAR typescript:S9382 -- creation order is the point
+      if (record.settlement !== undefined) await settle(record); // NOSONAR typescript:S9382 -- creation order is the point
+    }
+  }
+  return { write, settle, runs: () => [...runs.values()] };
+}
+
+/** The run as the owner writes it with its first, still open request. */
+function openRun(record: AskHumanRequestRecord): AskHumanRunRecord {
+  return runRecord({ surface: record.surface, runId: record.runId }, 1, {
+    openRequestId: record.requestId,
+  });
 }
 
 const DUPLICATE_CREATE = "a second create of the same run or request conflicts and writes nothing";
@@ -149,14 +194,20 @@ async function duplicateCreate(subject: AskHumanStoreContractSubject): Promise<v
   const first = requestRecord("contract-request-1", CHAT_RUN);
   await expectCommit(
     store,
-    { run: { next: runRecord(CHAT_RUN, 1) }, requests: [{ next: first }] },
+    { run: { next: openRun(first) }, requests: [{ next: first }] },
     "committed",
     where(DUPLICATE_CREATE, "the first create"),
   );
   const again = requestRecord("contract-request-1", CHAT_RUN, { question: "Changed?" });
   await expectCommit(
     store,
-    { requests: [{ next: again }] },
+    {
+      run: {
+        expectedRevision: 1,
+        next: runRecord(CHAT_RUN, 2, { requestCount: 2, openRequestId: again.requestId }),
+      },
+      requests: [{ next: again }],
+    },
     "conflict",
     where(DUPLICATE_CREATE, "a second create of the request"),
   );
@@ -171,11 +222,7 @@ async function duplicateCreate(subject: AskHumanStoreContractSubject): Promise<v
     first,
     where(DUPLICATE_CREATE, "request"),
   );
-  deepStrictEqual(
-    await store.readRun(CHAT_RUN),
-    runRecord(CHAT_RUN, 1),
-    where(DUPLICATE_CREATE, "run"),
-  );
+  deepStrictEqual(await store.readRun(CHAT_RUN), openRun(first), where(DUPLICATE_CREATE, "run"));
 }
 
 const STALE_COMMIT = "a commit with a stale revision conflicts and writes nothing";
@@ -183,11 +230,11 @@ const STALE_COMMIT = "a commit with a stale revision conflicts and writes nothin
 async function staleCommit(subject: AskHumanStoreContractSubject): Promise<void> {
   const store = await subject.emptyStore();
   const record = requestRecord("contract-request-1", CHAT_RUN);
-  await store.commit({ run: { next: runRecord(CHAT_RUN, 1) }, requests: [{ next: record }] });
+  await store.commit({ run: { next: openRun(record) }, requests: [{ next: record }] });
   const next = { ...record, revision: 2, presentation: "shown" as const };
   await expectCommit(
     store,
-    { requests: [{ expectedRevision: 2, next }] },
+    { requests: [{ expectedRevision: 2, next: { ...next, revision: 3 } }] },
     "conflict",
     where(STALE_COMMIT, "a request write with a wrong revision"),
   );
@@ -202,11 +249,7 @@ async function staleCommit(subject: AskHumanStoreContractSubject): Promise<void>
     record,
     where(STALE_COMMIT, "request"),
   );
-  deepStrictEqual(
-    await store.readRun(CHAT_RUN),
-    runRecord(CHAT_RUN, 1),
-    where(STALE_COMMIT, "run"),
-  );
+  deepStrictEqual(await store.readRun(CHAT_RUN), openRun(record), where(STALE_COMMIT, "run"));
   await expectCommit(
     store,
     { requests: [{ expectedRevision: 1, next }] },
@@ -232,7 +275,7 @@ const PARTIAL_CONFLICT = "a commit of which one part conflicts writes none of it
 async function partialConflict(subject: AskHumanStoreContractSubject): Promise<void> {
   const store = await subject.emptyStore();
   const record = requestRecord("contract-request-1", CHAT_RUN);
-  await store.commit({ run: { next: runRecord(CHAT_RUN, 1) }, requests: [{ next: record }] });
+  await store.commit({ run: { next: openRun(record) }, requests: [{ next: record }] });
   const fresh = requestRecord("contract-request-2", CHAT_RUN);
   await expectCommit(
     store,
@@ -252,11 +295,7 @@ async function partialConflict(subject: AskHumanStoreContractSubject): Promise<v
     "conflict",
     where(PARTIAL_CONFLICT, "a current request with a stale run"),
   );
-  deepStrictEqual(
-    await store.readRun(CHAT_RUN),
-    runRecord(CHAT_RUN, 1),
-    where(PARTIAL_CONFLICT, "run"),
-  );
+  deepStrictEqual(await store.readRun(CHAT_RUN), openRun(record), where(PARTIAL_CONFLICT, "run"));
   deepStrictEqual(
     await store.readRequest(record.requestId),
     record,
@@ -305,29 +344,11 @@ function minimalRequest(): AskHumanRequestRecord {
 
 async function roundTrip(subject: AskHumanStoreContractSubject): Promise<void> {
   const store = await subject.emptyStore();
+  const writer = ownerWriter(store, ROUND_TRIP);
   const open = requestRecord("contract-request-1", CHAT_RUN);
-  const run = runRecord(CHAT_RUN, 1, { requestCount: 2, openRequestId: open.requestId });
   const answered = answeredRecord("contract-request-2", CHAT_RUN, open.createdAt - 1_000);
-  await expectCommit(
-    store,
-    { run: { next: run }, requests: [{ next: open }, { next: createdForm(answered) }] },
-    "committed",
-    where(ROUND_TRIP, "a run with its requests"),
-  );
-  await expectCommit(
-    store,
-    { requests: [{ expectedRevision: 1, next: answered }] },
-    "committed",
-    where(ROUND_TRIP, "settling a request"),
-  );
   const minimal = minimalRequest();
-  const minimalRun = runRecord({ surface: minimal.surface, runId: minimal.runId }, 1);
-  await expectCommit(
-    store,
-    { run: { next: minimalRun }, requests: [{ next: minimal }] },
-    "committed",
-    where(ROUND_TRIP, "a request without optional fields"),
-  );
+  await writer.write([answered, open, minimal]);
   const closed = runRecord({ surface: "workbench", runId: "contract-run-b" }, 1, {
     state: "stopped_asking",
   });
@@ -337,7 +358,7 @@ async function roundTrip(subject: AskHumanStoreContractSubject): Promise<void> {
     "committed",
     where(ROUND_TRIP, "a stopped run"),
   );
-  const written = { runs: [run, minimalRun, closed], requests: [open, answered, minimal] };
+  const written = { runs: [...writer.runs(), closed], requests: [answered, open, minimal] };
   await expectWritten(store, written, "before the restart");
   await expectWritten(await subject.reopen(), written, "after the restart");
 }
@@ -347,21 +368,21 @@ const FIND_SETTLED =
 
 async function findSettled(subject: AskHumanStoreContractSubject): Promise<void> {
   const store = await subject.emptyStore();
+  const writer = ownerWriter(store, FIND_SETTLED);
   const start = Date.UTC(2026, 11, 22, 12, 0, 0);
   const otherRun: AskHumanRunKey = { surface: "chat", runId: "contract-run-b" };
   const otherSurface: AskHumanRunKey = { surface: "workbench", runId: CHAT_RUN.runId };
   const earlier = answeredRecord("contract-request-1", CHAT_RUN, start);
   const latest = answeredRecord("contract-request-2", CHAT_RUN, start + 1_000);
-  const unsettled = requestRecord("contract-request-3", CHAT_RUN, { createdAt: start + 2_000 });
-  const elsewhere = [
-    answeredRecord("contract-request-4", otherRun, start + 3_000),
-    answeredRecord("contract-request-5", otherSurface, start + 4_000),
-    {
-      ...answeredRecord("contract-request-6", CHAT_RUN, start + 5_000),
-      repeatDigest: OTHER_DIGEST,
-    },
-  ];
-  await writeAsOwner(store, [earlier, latest, unsettled, ...elsewhere], FIND_SETTLED);
+  // Settled later than `latest` in the same run, but for another question.
+  const otherQuestion = {
+    ...answeredRecord("contract-request-3", CHAT_RUN, start + 1_500),
+    repeatDigest: OTHER_DIGEST,
+  };
+  const unsettled = requestRecord("contract-request-4", CHAT_RUN, { createdAt: start + 2_000 });
+  const inOtherRun = answeredRecord("contract-request-5", otherRun, start + 3_000);
+  const onOtherSurface = answeredRecord("contract-request-6", otherSurface, start + 4_000);
+  await writer.write([earlier, latest, otherQuestion, unsettled, inOtherRun, onOtherSurface]);
   deepStrictEqual(
     await store.findSettled(CHAT_RUN, DIGEST),
     latest,
@@ -369,12 +390,12 @@ async function findSettled(subject: AskHumanStoreContractSubject): Promise<void>
   );
   deepStrictEqual(
     await store.findSettled(otherRun, DIGEST),
-    elsewhere[0],
+    inOtherRun,
     where(FIND_SETTLED, "another run"),
   );
   deepStrictEqual(
     await store.findSettled(otherSurface, DIGEST),
-    elsewhere[1],
+    onOtherSurface,
     where(FIND_SETTLED, "another surface with the same run id"),
   );
   strictEqual(
@@ -382,22 +403,18 @@ async function findSettled(subject: AskHumanStoreContractSubject): Promise<void>
     undefined,
     where(FIND_SETTLED, "a run without requests"),
   );
-  await expectSettledByUpdate(subject, store, unsettled);
+  await expectSettledByUpdate(subject, store, writer, unsettled);
 }
 
 /** A request settled by an update counts as well: it is then the latest settled one. */
 async function expectSettledByUpdate(
   subject: AskHumanStoreContractSubject,
   store: AskHumanStore,
+  writer: OwnerWriter,
   unsettled: AskHumanRequestRecord,
 ): Promise<void> {
   const settled = answeredRecord(unsettled.requestId, CHAT_RUN, unsettled.createdAt);
-  await expectCommit(
-    store,
-    { requests: [{ expectedRevision: unsettled.revision, next: settled }] },
-    "committed",
-    where(FIND_SETTLED, "settling a request by an update"),
-  );
+  await writer.settle(settled);
   deepStrictEqual(
     await store.findSettled(CHAT_RUN, DIGEST),
     settled,
@@ -414,26 +431,26 @@ const LIST_OPEN = "listOpen returns the unsettled requests of one surface, oldes
 
 async function listOpen(subject: AskHumanStoreContractSubject): Promise<void> {
   const store = await subject.emptyStore();
+  const writer = ownerWriter(store, LIST_OPEN);
   const start = Date.UTC(2026, 11, 22, 12, 0, 0);
-  const otherRun: AskHumanRunKey = { surface: "chat", runId: "contract-run-b" };
+  const chatRun = (runId: string): AskHumanRunKey => ({ surface: "chat", runId });
   const workbench: AskHumanRunKey = { surface: "workbench", runId: CHAT_RUN.runId };
-  // The ids sort against the creation order, so a store that orders by id is noticed.
+  // One open request per run, as the owner keeps it. The ids sort against the creation order, so a
+  // store that orders by id is noticed.
   const first = requestRecord("contract-request-z", CHAT_RUN, { createdAt: start });
-  const settled = answeredRecord("contract-request-y", CHAT_RUN, start + 1_000);
-  const second = requestRecord("contract-request-x", otherRun, { createdAt: start + 2_000 });
-  const third = requestRecord("contract-request-w", CHAT_RUN, { createdAt: start + 3_000 });
+  const settled = answeredRecord("contract-request-y", chatRun("contract-run-d"), start + 1_000);
+  const second = requestRecord("contract-request-x", chatRun("contract-run-b"), {
+    createdAt: start + 2_000,
+  });
+  const third = requestRecord("contract-request-w", chatRun("contract-run-e"), {
+    createdAt: start + 3_000,
+  });
   const other = requestRecord("contract-request-v", workbench, { createdAt: start + 4_000 });
-  await writeAsOwner(store, [first, settled, second, third, other], LIST_OPEN);
+  await writer.write([first, settled, second, third, other]);
   deepStrictEqual(await store.listOpen("chat"), [first, second, third], where(LIST_OPEN, "chat"));
   deepStrictEqual(await store.listOpen("workbench"), [other], where(LIST_OPEN, "workbench"));
   // A request settled by an update leaves the list.
-  const settledFirst = answeredRecord(first.requestId, CHAT_RUN, first.createdAt);
-  await expectCommit(
-    store,
-    { requests: [{ expectedRevision: first.revision, next: settledFirst }] },
-    "committed",
-    where(LIST_OPEN, "settling a request by an update"),
-  );
+  await writer.settle(answeredRecord(first.requestId, CHAT_RUN, first.createdAt));
   deepStrictEqual(
     await store.listOpen("chat"),
     [second, third],

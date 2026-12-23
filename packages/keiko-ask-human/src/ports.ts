@@ -75,9 +75,10 @@ export interface AskHumanRequestWrite {
 
 /**
  * One atomic change. It commits only when the run and every written request still have the
- * expected revisions (absent = must not exist yet); otherwise nothing is written. A store may rely
- * on how the owner writes: a commit that creates a request also writes its run, and a new run or
- * request starts at revision 1.
+ * expected revisions (absent = must not exist yet); otherwise nothing is written. A store may hold
+ * the owner's write rules as constraints: a commit that creates a request also writes its run with
+ * that request open, a run has at most one unsettled request, a commit that settles a request also
+ * writes its run, and a new run or request starts at revision 1 and every write moves it by one.
  */
 export interface AskHumanCommit {
   readonly run?: { readonly expectedRevision?: number; readonly next: AskHumanRunRecord };

@@ -14,6 +14,7 @@ import {
   type AskHumanStoreCheck,
   type AskHumanStoreContractSubject,
 } from "./scenarios.js";
+import { ownerWriter } from "./store-contract.js";
 import { createInMemoryAskHumanStore, type InMemoryAskHumanStore } from "./testing.js";
 
 interface Snapshot {
@@ -333,6 +334,29 @@ describe("the Ask Human store contract", () => {
       );
     },
   );
+
+  it("refuses a fixture that opens a second request in one run", async () => {
+    const writer = ownerWriter(createInMemoryAskHumanStore(), "fixture");
+    const open = (requestId: string): AskHumanRequestRecord => ({
+      surface: "chat",
+      runId: "fixture-run",
+      requestId,
+      revision: 1,
+      kind: "unclear_request",
+      question: "Which one?",
+      why: "Two readings.",
+      repeatDigest: "d".repeat(64),
+      createdAt: 0,
+      correlationId: `corr-${requestId}`,
+      presentation: "pending",
+      resumeClaimed: false,
+    });
+    await writer.write([open("fixture-request-1")]);
+    await expect(writer.write([open("fixture-request-2")])).rejects.toThrow(
+      "Store contract fixture: chat/fixture-run already has an open request.",
+    );
+    expect(writer.runs()).toHaveLength(1);
+  });
 
   it("has a broken store for every store check", () => {
     const broken = new Set(BROKEN.map((entry) => checkNamed(entry.breaks).name));
