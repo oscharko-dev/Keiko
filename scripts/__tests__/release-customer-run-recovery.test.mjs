@@ -17,6 +17,7 @@ const good = {
 };
 const killed = { ends: "outermost" };
 const mistake = { place: "changes", mistake: { times: 1 } };
+const lasting = { place: "changes", mistake: { times: 12 } };
 
 describe("a run that breaks in the middle", () => {
   let root;
@@ -71,7 +72,7 @@ describe("a run that breaks in the middle", () => {
 
   it("accepts a run only after which the same window works on", () => {
     expect(recoveryDefect(killed, good)).toBeUndefined();
-    expect(recoveryDefect(mistake, { ...good, state: "failed", confirmed: undefined })).toBe(
+    expect(recoveryDefect(lasting, { ...good, state: "failed", confirmed: undefined })).toBe(
       undefined,
     );
     const broken = [
@@ -98,6 +99,16 @@ describe("a run that breaks in the middle", () => {
     expect(text(`${lab}/customer-applocker-worker.ps1`)).toContain(
       "$env:KEIKO_CUSTOMER_BREAKS = $config.Breaks",
     );
+  });
+
+  it("counts a run that one bad answer ended, although the person can go on", () => {
+    const ended = { ...good, state: "failed" };
+    const once = (fault) => ({ place: "changes", mistake: { times: 1, fault } });
+    expect(recoveryDefect(once(), ended)).toBe("one-mistake-ended-the-run");
+    expect(recoveryDefect(once(), { ...ended, state: "succeeded" })).toBeUndefined();
+    expect(recoveryDefect(once("context-too-long"), ended)).toBeUndefined();
+    expect(recoveryDefect({ ...once(), holds: true }, ended)).toBeUndefined();
+    expect(recoveryDefect({ ...once(), mistake: { times: 12 } }, ended)).toBeUndefined();
   });
 
   it("judges a way out where the way names it", () => {
@@ -134,7 +145,7 @@ describe("a run that breaks in the middle", () => {
   });
 
   it("does not ask for changes before the model could make them, nor for an open recovery", () => {
-    const first = { ...mistake, place: "first" };
+    const first = { ...lasting, place: "first" };
     const facts = { ...good, state: "failed", confirmed: undefined, changed: false };
     expect(recoveryDefect(first, facts)).toBeUndefined();
     const held = { ...mistake, holds: true };

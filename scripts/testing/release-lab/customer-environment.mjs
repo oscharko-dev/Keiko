@@ -23,6 +23,7 @@ import {
   releaseIdentity,
 } from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
+import { qualifyLittleMemory } from "./customer-low-memory.mjs";
 import { qualifyPublish } from "./customer-publish.mjs";
 import { qualifyReplacedPrograms } from "./customer-replaced-programs.mjs";
 import { qualifyRunRecovery } from "./customer-run-recovery.mjs";
@@ -52,6 +53,7 @@ const SCENARIOS = {
   "macos-daily-start": qualifyDailyStart,
   "workbench-recovery": qualifyRecovery,
   "workbench-memory": qualifySmallMachine,
+  "workbench-little-memory": qualifyLittleMemory,
   "pod-turns": qualifyPodTurns,
 };
 

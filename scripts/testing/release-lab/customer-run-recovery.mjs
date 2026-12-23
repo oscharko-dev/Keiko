@@ -179,6 +179,12 @@ function nextMessageDefect({ judged }, answers) {
   return `next-message-${until.at(-1)?.outcome ?? "not-tried"}`;
 }
 
+/** One bad answer of the model is no reason to end a task; only a text that is too long can be. */
+function oneMistakeEndedTheRun({ mistake, holds }, { state }) {
+  const single = mistake?.times === 1 && mistake.fault !== "context-too-long" && !holds;
+  return single && state !== "succeeded" ? "one-mistake-ended-the-run" : undefined;
+}
+
 /** Why a way did not let the person work on, or `undefined`. */
 export function recoveryDefect(way, facts) {
   if (facts.stoppedAs === "not-stopped") return "run-not-stopped";
@@ -188,7 +194,8 @@ export function recoveryDefect(way, facts) {
   return (
     recoveryAsked(way, facts) ??
     secondBreakDefect(facts.answers) ??
-    nextMessageDefect(way, facts.answers)
+    nextMessageDefect(way, facts.answers) ??
+    oneMistakeEndedTheRun(way, facts)
   );
 }
 
@@ -535,7 +542,17 @@ async function runBrokenWay(bench, session, way) {
 }
 
 const RECORDED = /^(?:runtime\.|coding-runtime\.(?:run|operation|reap|start|turn)|gateway\.)/u;
-const FIELDS = ["outcome", "stage", "reason", "state", "code", "failureCode", "status", "attempt"];
+const FIELDS = [
+  "outcome",
+  "stage",
+  "reason",
+  "state",
+  "code",
+  "failureCode",
+  "recoveryCause",
+  "status",
+  "attempt",
+];
 
 /** What Keiko recorded about one run and about every refused start: names, closed words, numbers. */
 export function recordedFacts(lines, runId) {

@@ -171,6 +171,14 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   second project the first task is stopped while the guard still prepares it: it has to end as
   cancelled without ever starting the runtime. A guard that is done within a second leaves nothing to
   stop, which fails the job as not measured.
+- `workbench-day` works through one day in a single Workbench window of a standard account without
+  another policy: many tasks in a row, a question back, tests, a commit, a new task, one from the
+  history, a second window and a restart of Keiko. It is a measurement and records what the window
+  said at every stop.
+- `little-memory` starts runs on a 16 GiB machine while other memory use leaves about two and then
+  about half a gibibyte, and once takes the memory away only while the run waits for its model. It
+  reports how much was really free, how long Keiko held the start and how the run ended. A start may
+  be held for one minute at most. npm 1.7.2 is the negative control.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured

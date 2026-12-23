@@ -21,6 +21,27 @@ function assertPressure() {
   }
 }
 
+/** Keeps allocating until only `free` bytes are left, and gives memory back when others need it. */
+async function holdLittle(free) {
+  const chunks = [];
+  // Never more than the machine has: filled pages that Windows moved away must not end in a machine
+  // without any memory to give out, which would end the lab itself.
+  const most = Math.floor((totalmem() - free) / CHUNK);
+  for await (const _tick of setInterval(100)) {
+    const available = availableMemory();
+    if (available > free + CHUNK && chunks.length < most) {
+      try {
+        chunks.push(randomFillSync(Buffer.allocUnsafeSlow(CHUNK)));
+      } catch {
+        // Windows gives out no more memory: this is as short as it gets.
+      }
+    } else if (available < free / 2) {
+      chunks.pop();
+      globalThis.gc();
+    }
+  }
+}
+
 async function holdPressure() {
   const chunks = [];
   for await (const _tick of setInterval(250)) {
@@ -45,6 +66,43 @@ async function awaitPressure(health) {
     await sleep(250);
   }
   throw new Error("the standard runner did not reach sustained physical memory pressure");
+}
+
+/**
+ * Runs `exercise` while about `gib` gibibytes are left, and says how much really was free. Windows
+ * moves idle memory to its page file, so the figures are what counts, not the wish.
+ */
+export async function withLittleMemory(gib, exercise) {
+  const target = gib * GIB;
+  const seen = [];
+  const worker = new Worker(new URL(import.meta.url), { workerData: { free: target } });
+  let failure;
+  worker.on("error", (error) => {
+    failure = error;
+  });
+  const watch = schedule(() => seen.push(availableMemory()), 250);
+  try {
+    const deadline = Date.now() + 180_000;
+    while (availableMemory() > target + 2 * CHUNK && Date.now() < deadline) await sleep(250);
+    const reached = availableMemory() <= target + 2 * CHUNK;
+    seen.length = 0;
+    await exercise();
+    if (failure !== undefined) throw failure;
+    return { reached, free: freeFigures(seen) };
+  } finally {
+    clearInterval(watch);
+    await worker.terminate();
+  }
+}
+
+function freeFigures(seen) {
+  const sorted = seen.toSorted((left, right) => left - right);
+  const inMib = (bytes) => Math.round((bytes ?? 0) / 1024 ** 2);
+  return {
+    least: inMib(sorted[0]),
+    median: inMib(sorted[Math.floor(sorted.length / 2)]),
+    most: inMib(sorted.at(-1)),
+  };
 }
 
 export async function withMemoryPressure(exercise) {
@@ -99,4 +157,6 @@ async function observePressure(exercise, health) {
 
 if (!isMainThread && workerData === "release-lab-memory" && parentPort !== null) {
   await holdPressure();
+} else if (!isMainThread && typeof workerData?.free === "number" && parentPort !== null) {
+  await holdLittle(workerData.free);
 }
