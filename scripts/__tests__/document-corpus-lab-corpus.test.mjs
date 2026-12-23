@@ -81,6 +81,34 @@ describe("document corpus lab: corpus list", () => {
     );
   });
 
+  it("accepts a required property declared uncovered with a reason, and nothing looser", () => {
+    const withoutXfa = (list) => {
+      for (const item of list.documents) {
+        if (item.properties.includes("xfa")) item.properties = ["acroform"];
+      }
+    };
+    const declared = (uncovered) =>
+      problemsWith((list) => {
+        withoutXfa(list);
+        list.uncoveredProperties = uncovered;
+      });
+    expect(declared([{ property: "xfa", reason: "no source with clear terms" }])).toEqual([]);
+    expect(declared([{ property: "xfa", reason: " " }])).toEqual([
+      "uncoveredProperties 0: needs a reason",
+    ]);
+    expect(declared([{ property: "shiny", reason: "r" }])).toEqual([
+      "uncoveredProperties 0: names no required property",
+      "no entry covers the property xfa",
+    ]);
+    expect(declared("xfa")).toEqual([
+      "uncoveredProperties must be a list",
+      "no entry covers the property xfa",
+    ]);
+    expect(
+      problemsWith((list) => (list.uncoveredProperties = [{ property: "xfa", reason: "r" }])),
+    ).toEqual(["uncoveredProperties 0: an entry covers xfa, so it is not uncovered"]);
+  });
+
   it("refuses duplicate ids, digests and addresses", () => {
     const problems = problemsWith((list) => {
       list.documents[1] = {

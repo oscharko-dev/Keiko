@@ -186,10 +186,41 @@ function checkUnique(documents, field, problems) {
   }
 }
 
-function checkCoverage(documents, problems) {
-  const covered = new Set(documents.flatMap((entry) => entry?.properties ?? []));
+/**
+ * A required property no source with clear terms of its own could cover is declared in
+ * `uncoveredProperties` with its reason, so the gap stays visible in every result instead of
+ * being filled with a file whose terms are not clear.
+ */
+function checkUncovered(uncovered, covered, problems) {
+  if (!Array.isArray(uncovered)) {
+    problems.push("uncoveredProperties must be a list");
+    return new Set();
+  }
+  const declared = new Set();
+  uncovered.forEach((item, index) => {
+    const where = `uncoveredProperties ${String(index)}`;
+    if (!REQUIRED_PROPERTIES.includes(item?.property)) {
+      problems.push(`${where}: names no required property`);
+      return;
+    }
+    if (typeof item.reason !== "string" || item.reason.trim() === "") {
+      problems.push(`${where}: needs a reason`);
+    }
+    if (covered.has(item.property)) {
+      problems.push(`${where}: an entry covers ${item.property}, so it is not uncovered`);
+    }
+    declared.add(item.property);
+  });
+  return declared;
+}
+
+function checkCoverage(raw, problems) {
+  const covered = new Set(raw.documents.flatMap((entry) => entry?.properties ?? []));
+  const declared = checkUncovered(raw.uncoveredProperties ?? [], covered, problems);
   for (const property of REQUIRED_PROPERTIES) {
-    if (!covered.has(property)) problems.push(`no entry covers the property ${property}`);
+    if (!covered.has(property) && !declared.has(property)) {
+      problems.push(`no entry covers the property ${property}`);
+    }
   }
 }
 
@@ -224,7 +255,7 @@ export function validateCorpus(raw) {
   checkUnique(raw.documents, "id", problems);
   checkUnique(raw.documents, "sha256", problems);
   checkUnique(raw.documents, "url", problems);
-  checkCoverage(raw.documents, problems);
+  checkCoverage(raw, problems);
   checkTotals(raw.documents, problems);
   return problems;
 }
@@ -242,6 +273,7 @@ export function parseCorpus(text) {
   return {
     schemaVersion: raw.schemaVersion,
     documents: raw.documents,
+    uncoveredProperties: raw.uncoveredProperties ?? [],
     // Line endings are normalized so a Windows checkout and a Linux one name the same list.
     digest: createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex"),
   };

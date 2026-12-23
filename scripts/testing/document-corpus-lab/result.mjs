@@ -92,6 +92,7 @@ export function buildResult({ corpus, run, setup, benchFailure = null, runId }) 
     runId,
     corpusDigest: corpus.digest,
     corpusEntries: corpus.documents.length,
+    uncoveredProperties: corpus.uncoveredProperties ?? [],
     setup,
     documents: rows,
     allDocuments: batchSection(run.allDocuments),
@@ -127,9 +128,13 @@ export function failedResult({ corpus, setup, reason, runId, partial }) {
   };
 }
 
-function propertyRows(documents) {
+function propertyRows(documents, uncovered = []) {
+  const reasons = new Map(uncovered.map((item) => [item.property, item.reason]));
   return [...REQUIRED_PROPERTIES, ...OPTIONAL_PROPERTIES].flatMap((property) => {
     const rows = documents.filter((row) => row.properties.includes(property));
+    if (rows.length === 0 && reasons.has(property)) {
+      return [`| ${property} | 0, not covered: ${reasons.get(property)} | - | - | - |`];
+    }
     if (rows.length === 0) return [];
     const counts = countVerdicts(rows);
     return [
@@ -198,7 +203,7 @@ export function toMarkdown(result) {
     "",
     "| Property | Documents | As expected | Findings | Undecided |",
     "| --- | --- | --- | --- | --- |",
-    ...propertyRows(result.documents),
+    ...propertyRows(result.documents, result.uncoveredProperties),
     "",
     "## Documents",
     "",

@@ -1,5 +1,11 @@
 {
   "schemaVersion": 1,
+  "uncoveredProperties": [
+    {
+      "property": "identity-h-without-tounicode",
+      "reason": "no source with clear terms of its own was found: every qpdf test file, the 2020 Census language guides, the IRS, FAA, NASA and govinfo documents of this list and a sampled Internet Archive scan carry ToUnicode maps, and the pdf.js Talos file that lacks one records no origin"
+    }
+  ],
   "documents": [
     {
       "id": "pdfjs-freeculture",
@@ -493,48 +499,6 @@
       },
       "rationale": "a 68 MB handbook with a text layer, above the 64 MiB large-file threshold, so it takes the progressive page-windowed path and indexes",
       "verifiedBy": "pypdf 6.21.4 scan: 371 pages; 160169 text characters in the first 60 pages; 27 image XObjects; object streams; startxref stream-ok; 68,414,993 bytes, above the 64 MiB large-file threshold and under the 1 GiB raw-file limit"
-    },
-    {
-      "id": "pdfjs-talos-identity-h-cff",
-      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/perf_text_cff_embedded_variants.pdf",
-      "sha256": "00ae75fae27cb643f70140ed7c8c2a7eb045c6527844f3adb539b07ea8d951f8",
-      "sizeBytes": 64048,
-      "licence": "Apache-2.0: a synthetic file the pdf.js project made for its Talos performance corpus (commit \"Add PDFs for the Talos rendering corpus\"), so the repository licence covers it",
-      "termsUrl": "https://github.com/mozilla/pdf.js/blob/7204814331937410c6ba1b45f4fdc4c9aace24f9/LICENSE",
-      "properties": ["identity-h-without-tounicode"],
-      "expected": {
-        "outcome": "indexed"
-      },
-      "rationale": "two Identity-H CFF fonts without a ToUnicode map; the page still yields characters (an independent reader decodes them as shifted letters), so the product extracts text and indexes it; whether that text is right is not judged here",
-      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 10265 text characters in the first 60 pages; 2 of 2 Identity-H fonts without ToUnicode; startxref table-ok; the CID text decodes as shifted letters"
-    },
-    {
-      "id": "pdfjs-talos-ccitt-scan",
-      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/perf_codecs_ccitt.pdf",
-      "sha256": "8b262e6df39f1d66151830911b1371ccdb98cedc53b50589a209143293c98221",
-      "sizeBytes": 38113,
-      "licence": "Apache-2.0: a synthetic file the pdf.js project made for its Talos performance corpus (commit \"Add PDFs for the Talos rendering corpus\"), so the repository licence covers it",
-      "termsUrl": "https://github.com/mozilla/pdf.js/blob/7204814331937410c6ba1b45f4fdc4c9aace24f9/LICENSE",
-      "properties": ["image-only-pages"],
-      "expected": {
-        "outcome": "skipped-unsupported"
-      },
-      "rationale": "one page that is a single CCITT fax-coded image and has no text layer; with OCR off the product has no text to index and reports the document as unsupported",
-      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 0 text characters in the first 60 pages; 1 image XObject; startxref table-ok"
-    },
-    {
-      "id": "pdfjs-talos-jbig2-scan",
-      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/perf_codecs_jbig2.pdf",
-      "sha256": "c7cdfb036282939f6a5461d67c34c895910856266c598f118cc41c9b7ca1d82e",
-      "sizeBytes": 9909,
-      "licence": "Apache-2.0: a synthetic file the pdf.js project made for its Talos performance corpus (commit \"Add PDFs for the Talos rendering corpus\"), so the repository licence covers it",
-      "termsUrl": "https://github.com/mozilla/pdf.js/blob/7204814331937410c6ba1b45f4fdc4c9aace24f9/LICENSE",
-      "properties": ["image-only-pages"],
-      "expected": {
-        "outcome": "skipped-unsupported"
-      },
-      "rationale": "one page that is a single JBIG2-coded image and has no text layer; with OCR off the product has no text to index and reports the document as unsupported",
-      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 0 text characters in the first 60 pages; 1 image XObject; startxref table-ok"
     },
     {
       "id": "qpdf-rotated-form-xobjects",
