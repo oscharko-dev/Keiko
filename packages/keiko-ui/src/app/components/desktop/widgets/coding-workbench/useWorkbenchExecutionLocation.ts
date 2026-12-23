@@ -50,28 +50,28 @@ import {
 const OPERATOR = "studio-operator";
 
 /**
- * Records where the window works in the repository it shows, as soon as its workspace says so.
- * Another repository or no active workspace changes nothing about it: coming back must not open the
- * person's own folder.
+ * Records a worktree the window works in, as soon as its workspace says so. Another repository or no
+ * active workspace changes nothing about it: coming back must not open the person's own folder. A
+ * window seen in Local is no such record, because only the person's choice makes Local one.
  */
-export function useRecordedWorkPlace(
+export function useRecordedWorktree(
   instance: WorkspaceInstance | null,
   shownRoot: string | null,
   record: WorkPlaceRecord = UNKNOWN_WORK_PLACES,
   onRecord: ((record: WorkPlaceRecord) => void) | undefined,
 ): void {
   // A workspace of a repository this window does not show is another window's.
-  const root = instance?.repositoryRoot === shownRoot ? instance?.repositoryRoot : undefined;
-  const place = instance?.executionLocation === "local" ? "local" : "worktree";
+  const followed = instance?.executionLocation === "local" ? undefined : instance?.repositoryRoot;
+  const root = followed === shownRoot ? followed : undefined;
   const known = JSON.stringify(record);
   const remember = useEffectEvent((): void => {
     if (root === undefined) return;
-    const next = workPlacesAfter(record, root, place);
+    const next = workPlacesAfter(record, root, "worktree");
     if (next !== record) onRecord?.(next);
   });
   useEffect(() => {
     remember();
-  }, [root, place, known]);
+  }, [root, known]);
 }
 
 function bindingReady(

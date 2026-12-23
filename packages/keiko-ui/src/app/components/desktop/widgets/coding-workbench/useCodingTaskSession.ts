@@ -99,6 +99,8 @@ interface SessionInput {
   readonly workspace: ActiveWorkspaceApi | null;
   readonly root: string | undefined;
   readonly location?: WorkbenchExecutionLocation;
+  /** The window still asks where to work: a new task writes no workspace before the answer. */
+  readonly placeOpen?: boolean;
   readonly selection: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly waitingForDraft?: boolean | undefined;
@@ -1430,7 +1432,7 @@ function useNewTask(
 }
 
 async function provisionNewTask(current: SessionInput): Promise<boolean | undefined> {
-  if (current.location === "local") return true;
+  if (current.location === "local" || current.placeOpen === true) return true;
   const workspace = current.workspace;
   if (workspace === null) return undefined;
   const root = current.root ?? workspace.activeInstance?.repositoryRoot;

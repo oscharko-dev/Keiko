@@ -8,7 +8,7 @@ import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { useState, type ReactNode } from "react";
 
 import {
-  useRecordedWorkPlace,
+  useRecordedWorktree,
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
@@ -113,7 +113,7 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
     offered: undefined,
     record,
   });
-  useRecordedWorkPlace(instance, root, record, setRecord);
+  useRecordedWorktree(instance, root, record, setRecord);
   const state = useWorkbenchExecutionLocation({
     ...heldCheckout,
     root,
@@ -224,7 +224,7 @@ describe("a window whose worktree is gone", () => {
     expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
   });
 
-  it("works in the person's own checkout once they choose it, and forgets the worktree", async () => {
+  it("works in the person's own checkout once they choose it", async () => {
     const props: FollowingWindow = { instance: null, saved: ["/repo"] };
     const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
     await settle();
@@ -236,10 +236,7 @@ describe("a window whose worktree is gone", () => {
     expect(mocks.bindVerifiedTaskWorkspace).not.toHaveBeenCalled();
     rerender({ ...props, selected: "local", instance: heldCheckout.activeInstance });
     await settle();
-    expect(result.current).toMatchObject({
-      ready: true,
-      record: { worktreeRoots: [], localRoots: ["/repo"] },
-    });
+    expect(result.current).toMatchObject({ ready: true, question: undefined });
   });
 
   it("keeps the Local default for a window that never worked in a worktree", async () => {
@@ -272,16 +269,6 @@ describe("a window whose worktree is gone", () => {
     expect(mocks.bindVerifiedTaskWorkspace).not.toHaveBeenCalled();
   });
 
-  it("asks once: the place the person chose is written down for the next time", async () => {
-    const older: FollowingWindow = { instance: null, older: true };
-    const { result, rerender } = renderHook(useFollowingWindow, { initialProps: older });
-    rerender({ ...older, selected: "local", instance: heldCheckout.activeInstance });
-    await settle();
-    rerender(older);
-    await settle();
-    expect(result.current).toMatchObject({ location: "local", question: undefined });
-  });
-
   const many = Array.from({ length: 16 }, (_, index) => `/r${String(index)}`);
   const LOCAL = heldCheckout.activeInstance;
   it.each([
@@ -305,20 +292,25 @@ describe("a window whose worktree is gone", () => {
       worktreeOfTheWindow,
       { worktreeRoots: ["/repo", ...many.slice(0, 15)], complete: false },
     ],
-    [
-      "a checkout in place after a worktree",
-      { worktreeRoots: ["/other", "/repo"] },
-      LOCAL,
-      { worktreeRoots: ["/other"], localRoots: ["/repo"] },
-    ],
-    ["a checkout in place", {}, LOCAL, { localRoots: ["/repo"] }],
-  ] as const)("writes down where it works: %s", (_what, saved, instance, next) => {
+  ] as const)("writes down the worktree it works in: %s", (_what, saved, instance, next) => {
     const onRecord = vi.fn();
     renderHook(() => {
-      useRecordedWorkPlace(instance, "/repo", { ...NEW_WINDOW, ...saved }, onRecord);
+      useRecordedWorktree(instance, "/repo", { ...NEW_WINDOW, ...saved }, onRecord);
     });
     expect(onRecord).toHaveBeenCalledExactlyOnceWith({ ...NEW_WINDOW, ...next });
   });
+
+  // An older Keiko could move a window to Local unasked, so seeing it there is no choice.
+  it.each([[{}], [{ worktreeRoots: ["/other", "/repo"] }]] as const)(
+    "writes nothing down when it only sees the window in Local: %j",
+    (saved) => {
+      const onRecord = vi.fn();
+      renderHook(() => {
+        useRecordedWorktree(LOCAL, "/repo", { ...NEW_WINDOW, ...saved }, onRecord);
+      });
+      expect(onRecord).not.toHaveBeenCalled();
+    },
+  );
 
   // The answer about one repository says nothing about another: coming back opened the person's own
   // folder without a question.
@@ -359,7 +351,7 @@ describe("a window whose worktree is gone", () => {
     const onRecord = vi.fn();
     renderHook(() => {
       const record = { ...NEW_WINDOW, worktreeRoots: ["/other"] };
-      useRecordedWorkPlace(instance, "/other", record, onRecord);
+      useRecordedWorktree(instance, "/other", record, onRecord);
     });
     expect(onRecord).not.toHaveBeenCalled();
   });
@@ -372,7 +364,7 @@ describe("a window whose worktree is gone", () => {
     const onRecord = vi.fn();
     renderHook(() => {
       const record = { ...NEW_WINDOW, worktreeRoots: ["/repo", "/shown"] };
-      useRecordedWorkPlace(instance, "/shown", record, onRecord);
+      useRecordedWorktree(instance, "/shown", record, onRecord);
     });
     expect(onRecord).not.toHaveBeenCalled();
   });

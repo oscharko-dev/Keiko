@@ -804,11 +804,40 @@ describe("CodingWorkbenchWindowHost", () => {
       expect(local.props()?.selectedLocation).toBeUndefined();
     });
 
+    it("does not turn an older Local into a choice when a branch is picked", () => {
+      const view = mounted({ executionLocation: "local" });
+      view.show(instance("/repos/a", "worktree"));
+      view.props()?.onSelectBranch?.("release", "/repos/a");
+      view.show(null);
+      expect(view.props()?.selectedRoot).toBe("/repos/a");
+      expect(view.props()?.selectedLocation).toBeUndefined();
+    });
+
+    it("asks once: a chosen Local is remembered through a visit to another repository", () => {
+      const view = mounted({ repositoryPath: "/repos/a", followedWorktreeRoots: ["/repos/a"] });
+      view.show(null);
+      view.props()?.onSelectLocation?.("local");
+      view.props()?.onSelectRepository?.("/repos/b");
+      view.show(null);
+      view.props()?.onSelectRepository?.("/repos/a");
+      view.show(null);
+      expect(view.props()?.selectedLocation).toBeUndefined();
+      expect(view.props()?.workPlaces).toMatchObject({
+        worktreeRoots: [],
+        localRoots: ["/repos/a"],
+      });
+    });
+
     it("stores a place to work with the repository on screen", () => {
       const view = mounted({});
       view.show(instance("/repos/a", "local"));
       view.props()?.onSelectLocation?.("local");
-      expect(view.cfg()).toEqual({ executionLocation: "local", executionLocationRoot: "/repos/a" });
+      expect(view.cfg()).toEqual({
+        executionLocation: "local",
+        executionLocationRoot: "/repos/a",
+        followedWorktreeRoots: [],
+        localWorkRoots: ["/repos/a"],
+      });
       view.props()?.onPinRepository?.("/repos/a");
       view.show(instance("/repos/a", "local"));
       expect(view.props()?.selectedLocation).toBe("local");

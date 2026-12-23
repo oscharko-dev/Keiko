@@ -28,7 +28,7 @@ import {
   type WorkbenchExecutionLocation,
 } from "./CodingWorkbenchRepositorySelector";
 import {
-  useRecordedWorkPlace,
+  useRecordedWorktree,
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
@@ -1239,22 +1239,23 @@ function welcomeEligible(
   );
 }
 
-function initialHistoryLocation(
+function initialHistoryPlace(
   workspace: UseCodingWorkbenchRuntimeInput["workspace"],
   selectedRoot: string | undefined,
   selectedLocation: WorkbenchExecutionLocation | undefined,
   offered: readonly WorkbenchExecutionLocation[] | undefined,
   record: WorkPlaceRecord | undefined,
-): WorkbenchExecutionLocation {
+): { readonly location: WorkbenchExecutionLocation; readonly placeOpen: boolean } {
   const { activeInstance } = workspace;
   const root = selectedRoot ?? activeInstance?.repositoryRoot ?? null;
-  return startPlaceOf({
+  const { location, question } = startPlaceOf({
     root,
     selected: selectedLocation,
     instance: activeInstance,
     offered,
     record,
-  }).location;
+  });
+  return { location, placeOpen: question !== undefined };
 }
 
 function locationSelectionPending(
@@ -1715,7 +1716,7 @@ export function CodingWorkbenchWindow({
     active: activeRunState(runtimeState.run.value?.state),
     workspace: workspaceContext,
     root: selectedRoot,
-    location: initialHistoryLocation(
+    ...initialHistoryPlace(
       activeWorkspace,
       selectedRoot,
       selectedLocation,
@@ -1826,7 +1827,7 @@ export function CodingWorkbenchWindow({
     offeredExecutionLocations(state),
     workPlaces,
   );
-  useRecordedWorkPlace(
+  useRecordedWorktree(
     activeWorkspace.activeInstance,
     repositoryRoot,
     workPlaces,

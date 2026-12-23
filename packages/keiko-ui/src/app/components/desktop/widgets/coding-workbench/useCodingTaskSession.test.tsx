@@ -1930,6 +1930,27 @@ describe("pending history activation scope", () => {
     expect(workspace.provision).toHaveBeenCalledOnce();
   });
 
+  it("writes no workspace for New task while the window asks where to work", async () => {
+    const workspace = activeWorkspace();
+    const handled = vi.fn();
+    const { result } = renderHook(() =>
+      useCodingTaskSession({
+        snapshot: null,
+        active: false,
+        root: "/other",
+        location: "worktree",
+        placeOpen: true,
+        workspace,
+        selection: "new:1",
+        onSelectionHandled: handled,
+      }),
+    );
+    await waitFor(() => expect(handled).toHaveBeenCalled());
+    expect(result.current.pending).toBe(false);
+    expect(workspace.provision).not.toHaveBeenCalled();
+    expect(workspace.clearActive).not.toHaveBeenCalled();
+  });
+
   it("does not switch the global workspace after the workbench unmounts", async () => {
     const workspace = activeWorkspace();
     const pending = deferred<CodingHistoryDetail>();

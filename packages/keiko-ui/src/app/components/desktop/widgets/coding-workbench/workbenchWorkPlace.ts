@@ -10,6 +10,7 @@ export interface WorkPlaceRecord {
   /** Written when the window was created: whatever the record does not name never happened. */
   readonly complete: boolean;
   readonly worktreeRoots: readonly string[];
+  /** Only what the person chose. */
   readonly localRoots: readonly string[];
 }
 
@@ -109,7 +110,7 @@ function movedTo(
   return { roots: next.slice(0, MAX_RECORDED_ROOTS), dropped: next.length > MAX_RECORDED_ROOTS };
 }
 
-/** The record once the window works in `place`; the same object when it says so already. */
+/** The record with `place` for this repository; the same object when it says so already. */
 export function workPlacesAfter(
   record: WorkPlaceRecord,
   root: string,

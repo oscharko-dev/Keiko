@@ -133,6 +133,7 @@ function resolvedTargetBranch(
 // and `resolvedTargetBranch` dropped it, so the branch control did nothing (#4491). The pick now
 // pins the repository the window shows.
 function branchSelectionPatch(
+  cfg: WindowCfgRecord,
   branch: string,
   root: string | null | undefined,
   shownRoot: string | null,
@@ -144,6 +145,10 @@ function branchSelectionPatch(
     targetBranch: branch,
     targetBranchRoot: shownRoot,
     repositoryPinned: undefined,
+    // An older layout's Local named no repository. Naming one now is no choice of Local for it.
+    ...(cfg.executionLocation === "local" && cfg.executionLocationRoot === undefined
+      ? { executionLocation: undefined }
+      : {}),
   };
 }
 
@@ -382,7 +387,14 @@ function repositoryMemoryProps(
       pinRepository(cfg, context, repositoryPath);
     },
     onSelectLocation: (executionLocation): void => {
-      context.updateCfg({ executionLocation, executionLocationRoot: shownRoot });
+      const chosenLocal = executionLocation === "local" && shownRoot !== undefined;
+      context.updateCfg({
+        executionLocation,
+        executionLocationRoot: shownRoot,
+        ...(chosenLocal
+          ? workPlacesPatch(workPlacesAfter(workPlacesOf(cfg), shownRoot, "local"))
+          : {}),
+      });
     },
     onHistorySelectionHandled: (): void => {
       context.updateCfg(handledHistoryPatch(cfg, restoringHistory));
@@ -452,7 +464,7 @@ function CodingWorkbenchSlotWindow({
           context.updateCfg(codingRepositorySelectionPatch(repositoryPath));
         }}
         onSelectBranch={(branch, shownRoot) => {
-          context.updateCfg(branchSelectionPatch(branch, root, shownRoot));
+          context.updateCfg(branchSelectionPatch(cfg, branch, root, shownRoot));
         }}
         onOpenGit={(target) => openGit(context, target)}
         onOpenEditorFile={context.openEditorFile}
