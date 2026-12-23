@@ -102,6 +102,11 @@ async function launchContext(chromium, profileDir, proxyUrl) {
       timezoneId: "Europe/Berlin",
       viewport: { width: 1440, height: 960 },
       acceptDownloads: false,
+      // The lab's own handlers end an interrupted run with exit 2; Playwright's exit handler still
+      // closes the browser then.
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
     });
   } catch (error) {
     throw new BenchError("browser", "Chromium did not start", { cause: error });

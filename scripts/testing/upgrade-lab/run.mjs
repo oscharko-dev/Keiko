@@ -27,7 +27,7 @@ import {
 import { runStartVersion } from "./scenario.mjs";
 import { BenchError, benchFailureReason } from "./session/bench-error.mjs";
 import { startDenyProxy } from "./session/deny-proxy.mjs";
-import { killLiveServers } from "./session/keiko-process.mjs";
+import { killLiveServers, refuseNewServers } from "./session/keiko-process.mjs";
 import { startModelMock } from "./session/model-mock.mjs";
 import { parseTarget, prepareKeiko } from "./session/prepare.mjs";
 import { listingDigest, realKeikoFolders } from "./session/real-folders.mjs";
@@ -361,19 +361,43 @@ function benchInterrupted(signal) {
   return stopAndExit(`bench failure (interrupted by ${signal})`);
 }
 
-async function stopAndExit(message) {
-  process.stderr.write(`[upgrade-lab] ${message}\n`);
+/**
+ * Ends a crashed or interrupted run with exit 2. New Keiko servers are refused first, every live one
+ * is killed, the model mock and the proxy get a bounded stop, and the servers are killed once more,
+ * so one that was spawning while the services stopped cannot outlive the lab. `deps` replaces the
+ * process-wide parts in tests.
+ */
+export async function stopAndExit(message, deps = {}) {
+  const { refuse, kill, services, exit, write, waitMs } = { ...stopDefaults(), ...deps };
+  write(`[upgrade-lab] ${message}\n`);
+  refuse();
+  killNoted(kill, write);
+  await Promise.race([stopServices(services), delay(waitMs, undefined, { ref: false })]);
+  killNoted(kill, write);
+  exit(2);
+}
+
+function stopDefaults() {
+  return {
+    refuse: refuseNewServers,
+    kill: killLiveServers,
+    services: running.services,
+    exit: (code) => process.exit(code),
+    write: (line) => process.stderr.write(line),
+    waitMs: CRASH_CLEANUP_MS,
+  };
+}
+
+function stopServices(services) {
+  return Promise.allSettled([services?.mock?.stop(), services?.proxy?.close()]);
+}
+
+function killNoted(kill, write) {
   try {
-    killLiveServers();
+    kill();
   } catch (killError) {
-    process.stderr.write(`[upgrade-lab] ${inspect(killError, { depth: 4 })}\n`);
+    write(`[upgrade-lab] ${inspect(killError, { depth: 4 })}\n`);
   }
-  const { services } = running;
-  await Promise.race([
-    Promise.allSettled([services?.mock?.stop(), services?.proxy?.close()]),
-    delay(CRASH_CLEANUP_MS),
-  ]);
-  process.exit(2);
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {

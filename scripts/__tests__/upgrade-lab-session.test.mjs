@@ -27,6 +27,7 @@ import {
   processAlive,
   secretHandoff,
   killLiveServers,
+  refuseNewServers,
   startKeiko,
 } from "../testing/upgrade-lab/session/keiko-process.mjs";
 import {
@@ -520,6 +521,22 @@ describe("startKeiko", () => {
     });
     world.exit(1);
     await server.exited;
+  });
+
+  it("spawns no server once the run is ending", async () => {
+    const world = fakeWorld();
+    refuseNewServers();
+    try {
+      await expect(
+        startKeiko(
+          { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4111 },
+          world.deps,
+        ),
+      ).rejects.toMatchObject({ reason: "start", message: expect.stringContaining("ending") });
+      expect(world.state.started).toBe(false);
+    } finally {
+      refuseNewServers(false);
+    }
   });
 
   it("refuses a port another process holds, before anything is spawned", async () => {

@@ -280,6 +280,12 @@ describe("browser", () => {
     });
     expect(session.pairedVia).toBe("launcher-attestation");
     // A service worker's or a WebSocket's request that leaves loopback meets the closed proxy.
+    // The lab ends an interrupted run itself, with exit 2.
+    expect(state.launch).toMatchObject({
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
     expect(state.launch.proxy).toEqual({
       server: "http://127.0.0.1:9",
       bypass: "127.0.0.1,localhost,[::1]",

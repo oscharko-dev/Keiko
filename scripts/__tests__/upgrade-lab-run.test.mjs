@@ -19,7 +19,7 @@ import {
   realLosses,
   renderSummary,
 } from "../testing/upgrade-lab/result.mjs";
-import { deniedOutputSegment, parseArgs } from "../testing/upgrade-lab/run.mjs";
+import { deniedOutputSegment, parseArgs, stopAndExit } from "../testing/upgrade-lab/run.mjs";
 import { CHECK_IDS } from "../testing/upgrade-lab/seed.mjs";
 import { BenchError } from "../testing/upgrade-lab/session/bench-error.mjs";
 
@@ -327,5 +327,56 @@ describe("result", () => {
     expect(failed).toContain("# Upgrade lab\n");
     expect(failed).toContain("(bench failure: start)");
     expect(failed).toContain("None.");
+  });
+});
+
+describe("stopAndExit", () => {
+  it("refuses new servers, kills again after the services stopped and exits 2", async () => {
+    const events = [];
+    const live = [];
+    const services = {
+      // A server that was spawning while the mock stopped registers itself during the wait.
+      mock: {
+        stop: async () => {
+          live.push("late");
+          events.push("mock stopped");
+        },
+      },
+      proxy: { close: async () => events.push("proxy closed") },
+    };
+    await stopAndExit("bench failure (interrupted by SIGINT)", {
+      refuse: () => events.push("refuse"),
+      kill: () => events.push(`kill ${live.splice(0).join(",") || "none"}`),
+      services,
+      exit: (code) => events.push(`exit ${String(code)}`),
+      write: (line) => events.push(line.trim()),
+      waitMs: 1000,
+    });
+    expect(events).toEqual([
+      "[upgrade-lab] bench failure (interrupted by SIGINT)",
+      "refuse",
+      "kill none",
+      "mock stopped",
+      "proxy closed",
+      "kill late",
+      "exit 2",
+    ]);
+  });
+
+  it("writes a failed kill down and still stops everything, also without services or a stop", async () => {
+    const lines = [];
+    const codes = [];
+    await stopAndExit("bench failure (internal): boom", {
+      refuse: () => undefined,
+      kill: () => {
+        throw new Error("taskkill status 5");
+      },
+      services: { mock: { stop: () => new Promise(() => undefined) } },
+      exit: (code) => codes.push(code),
+      write: (line) => lines.push(line),
+      waitMs: 10,
+    });
+    expect(lines.filter((line) => line.includes("taskkill status 5"))).toHaveLength(2);
+    expect(codes).toEqual([2]);
   });
 });

@@ -106,6 +106,15 @@ export function killTree(pid, platform = process.platform, run = spawnSync) {
 // Every server still running, with the kill its start used: a bench that crashes kills them all,
 // since on Windows a server is not detached and would outlive the lab.
 const LIVE_SERVERS = new Set();
+let serversRefused = false;
+
+/**
+ * Once a run is ending (a crash or an interrupt), no Keiko server starts any more, so none can be
+ * spawned after the last kill and outlive the lab. `refused = false` opens the registry again.
+ */
+export function refuseNewServers(refused = true) {
+  serversRefused = refused;
+}
 
 /**
  * Kills every server this process started and that has not exited; returns how many. Every kill is
@@ -291,6 +300,8 @@ export async function startKeiko(options, overrides = {}) {
   // A port another process holds would answer the health probe for a server that never started.
   if (!(await deps.portFree(port)))
     throw new BenchError("port-left", "the server port is taken before the start");
+  // Nothing awaits between this check and the registration below, so no kill can fall between.
+  if (serversRefused) throw new BenchError("start", "the lab is ending; no server starts any more");
   const child = spawnServer({ execArgv: [], extraEnv: {}, ...options, ipc, secretChannel }, deps);
   if (!Number.isInteger(child.pid))
     throw new BenchError("start", "the server process did not start");
