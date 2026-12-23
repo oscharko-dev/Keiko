@@ -6984,6 +6984,48 @@ describe("CodingRuntimeOrchestrator", () => {
             event.extra?.requestId === "permission-2",
         )?.extra,
       ).toMatchObject({ reason: "expired", replaced: false });
+      // Every ask that ended gave the room of its change back, decided or not.
+      expect(f.manager.releaseApprovalReview.mock.calls).toEqual([
+        ["run-1", "permission-1"],
+        ["run-1", "permission-2"],
+        ["run-1", "permission-3"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives the room of a change back when its ask is withdrawn, wherever it waits", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture(undefined, () => new Date(FIXTURE_NOW_MS));
+      await f.orchestrator.start(start);
+      const asks = ["permission-1", "permission-2", "permission-3"].map((requestId) => {
+        const event = verificationPermission(requestId);
+        const request = new AbortController();
+        bindApprovalRequest(event.permissionRequest, request.signal);
+        return { event, request };
+      });
+      const [shown, queued, unasked] = asks;
+      if (shown === undefined || queued === undefined || unasked === undefined)
+        throw new Error("three asks expected");
+      await f.orchestrator.ingest(shown.event);
+      await f.orchestrator.ingest(queued.event);
+      queued.request.abort();
+      // Closed before it got a card: refused, and nothing is kept for it.
+      unasked.request.abort();
+      expect((await f.orchestrator.ingest(unasked.event)).ok).toBe(false);
+      expect(f.manager.releaseApprovalReview.mock.calls).toEqual([["run-1", "permission-3"]]);
+      // A second event under the id of the card on the screen takes nothing from that card.
+      expect((await f.orchestrator.ingest(verificationPermission("permission-1"))).ok).toBe(false);
+      expect(f.manager.releaseApprovalReview.mock.calls).toEqual([
+        ["run-1", "permission-3"],
+        ["run-1", "permission-2"],
+      ]);
+      shown.request.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.manager.releaseApprovalReview.mock.calls.at(-1)).toEqual(["run-1", "permission-1"]);
+      expect(f.orchestrator.status().state).toBe("running");
     } finally {
       vi.useRealTimers();
     }

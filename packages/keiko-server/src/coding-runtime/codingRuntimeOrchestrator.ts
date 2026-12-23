@@ -3526,7 +3526,7 @@ export class CodingRuntimeOrchestrator {
     this.dropActiveApproval(runId);
     if (approvalRequestIsLive(approval.permission))
       return this.stopExpiredPausedRuntime(admitted.current);
-    this.recordWithdrawnApproval(admitted.current, approval);
+    this.retireApproval(admitted.current, approval);
     const resumed = await this.resumeWhileHeld(admitted, undefined);
     const current = this.current();
     return resumed.ok && current?.state === "running"
@@ -4303,6 +4303,7 @@ export class CodingRuntimeOrchestrator {
       // An ask nobody could decide (no action kind and not a native action, or already expired)
       // used to vanish here while the asking tool waited for its whole decision window (#3897).
       recordRuntimeEventDropped(this.deps.activityLog, event, live, "challenge-invalid");
+      this.releaseUnaskedReview(live.runId, event);
       return this.fail("invalid-intent");
     }
     if (live.state === "awaiting-approval") {
@@ -4350,13 +4351,9 @@ export class CodingRuntimeOrchestrator {
     if (!running.ok || live === undefined) return live ?? current;
     // A live queued ask is promoted first, so a late ask takes the expired one's place only when
     // none is waiting; otherwise it queues behind the promoted one (PR #3625 review).
-    recordRuntimeApprovalRetired(
-      this.deps.activityLog,
-      live.runId,
-      live.revision,
-      active.permission.requestId,
-      replaced && !this.hasLiveQueuedApproval(live.runId),
-    );
+    this.retireApproval(live, active, {
+      replaced: replaced && !this.hasLiveQueuedApproval(live.runId),
+    });
     this.promoteQueuedApproval(live);
     return this.current() ?? live;
   }
@@ -4437,23 +4434,47 @@ export class CodingRuntimeOrchestrator {
     };
   }
 
-  private recordWithdrawnApproval(
+  /**
+   * The one way out for an ask that ends without a person's decision: it is recorded, and the change
+   * kept for its card gives its room back, or later edits would lose theirs.
+   */
+  private retireApproval(
     current: CodingRuntimeSnapshot,
-    approval: ApprovalChallenge,
+    { permission: { requestId } }: ApprovalChallenge,
+    how: { readonly replaced?: boolean; readonly reason?: "queue-full" } = {},
   ): void {
+    const { runId, revision } = current;
     recordRuntimeApprovalRetired(
       this.deps.activityLog,
-      current.runId,
-      current.revision,
-      approval.permission.requestId,
-      false,
+      runId,
+      revision,
+      requestId,
+      how.replaced ?? false,
+      how.reason,
     );
+    this.deps.manager.releaseApprovalReview(runId, requestId);
+  }
+
+  private waitsForDecision(runId: string, requestId: string): boolean {
+    const active = this.approvals.get(runId);
+    const waiting = [
+      ...(active === undefined ? [] : [active]),
+      ...(this.queuedApprovals.get(runId) ?? []),
+    ];
+    return waiting.some(({ permission }) => permission.requestId === requestId);
+  }
+
+  /** An ask that never got a card, for one because its call ended meanwhile, keeps no change either. */
+  private releaseUnaskedReview(runId: string, event: CodingWorkbenchRuntimeEvent): void {
+    const requestId = event.permissionRequest?.requestId;
+    if (requestId !== undefined && !this.waitsForDecision(runId, requestId))
+      this.deps.manager.releaseApprovalReview(runId, requestId);
   }
 
   private liveQueuedApprovals(current: CodingRuntimeSnapshot): ApprovalChallenge[] {
     return (this.queuedApprovals.get(current.runId) ?? []).filter((approval) => {
       if (this.approvalIsLive(approval)) return true;
-      this.recordWithdrawnApproval(current, approval);
+      this.retireApproval(current, approval);
       return false;
     });
   }
@@ -4468,12 +4489,7 @@ export class CodingRuntimeOrchestrator {
     const queued = this.liveQueuedApprovals(current);
     this.queuedApprovals.set(current.runId, queued);
     const requestId = challenge.permission.requestId;
-    if (
-      this.approvals.get(current.runId)?.permission.requestId === requestId ||
-      queued.some((candidate) => candidate.permission.requestId === requestId)
-    ) {
-      return this.fail("invalid-intent");
-    }
+    if (this.waitsForDecision(current.runId, requestId)) return this.fail("invalid-intent");
     if (queued.length >= MAX_QUEUED_APPROVALS_PER_RUN) {
       return await this.refuseOverflowApproval(current, challenge);
     }
@@ -4506,14 +4522,7 @@ export class CodingRuntimeOrchestrator {
     if (live?.runId !== current.runId) return this.fail("invalid-intent");
     if (!settled) return this.stopAfterApprovalFailure(live);
     this.noteApprovalDenied(live.runId, actionKind);
-    recordRuntimeApprovalRetired(
-      this.deps.activityLog,
-      live.runId,
-      live.revision,
-      requestId,
-      false,
-      "queue-full",
-    );
+    this.retireApproval(live, challenge, { reason: "queue-full" });
     return { ok: true, snapshot: this.publicSnapshotWithDescription(live) };
   }
 
@@ -4554,13 +4563,7 @@ export class CodingRuntimeOrchestrator {
   ): ApprovalChallenge | undefined {
     for (let challenge = queued.shift(); challenge !== undefined; challenge = queued.shift()) {
       if (this.approvalIsLive(challenge)) return challenge;
-      recordRuntimeApprovalRetired(
-        this.deps.activityLog,
-        current.runId,
-        current.revision,
-        challenge.permission.requestId,
-        false,
-      );
+      this.retireApproval(current, challenge);
     }
     return undefined;
   }
