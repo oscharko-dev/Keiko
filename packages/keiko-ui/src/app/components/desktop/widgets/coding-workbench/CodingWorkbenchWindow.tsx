@@ -28,7 +28,7 @@ import {
   type WorkbenchExecutionLocation,
 } from "./CodingWorkbenchRepositorySelector";
 import {
-  useRecordedWorktree,
+  useRecordedWorkPlace,
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
@@ -1827,7 +1827,7 @@ export function CodingWorkbenchWindow({
     offeredExecutionLocations(state),
     workPlaces,
   );
-  useRecordedWorktree(
+  useRecordedWorkPlace(
     activeWorkspace.activeInstance,
     repositoryRoot,
     workPlaces,

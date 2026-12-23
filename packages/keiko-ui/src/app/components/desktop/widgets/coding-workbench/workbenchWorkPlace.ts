@@ -10,7 +10,7 @@ export interface WorkPlaceRecord {
   /** Written when the window was created: whatever the record does not name never happened. */
   readonly complete: boolean;
   readonly worktreeRoots: readonly string[];
-  /** Only what the person chose. */
+  /** The person's choice, or a workspace seen in a window whose record is complete. */
   readonly localRoots: readonly string[];
 }
 
@@ -127,5 +127,19 @@ export function workPlacesAfter(
     complete: record.complete && !worktrees.dropped,
     worktreeRoots: worktrees.roots,
     localRoots: locals.roots,
+  };
+}
+
+/**
+ * The record once the person opens a task of this repository from History: the task has its own
+ * place, so what the window did before says nothing about it. Unless its workspace opens with it and
+ * says where, the window asks.
+ */
+export function workPlacesWithTask(record: WorkPlaceRecord, root: string): WorkPlaceRecord {
+  if (record.complete) return workPlacesAfter(record, root, "worktree");
+  return {
+    complete: false,
+    worktreeRoots: record.worktreeRoots.filter((entry) => entry !== root),
+    localRoots: record.localRoots.filter((entry) => entry !== root),
   };
 }

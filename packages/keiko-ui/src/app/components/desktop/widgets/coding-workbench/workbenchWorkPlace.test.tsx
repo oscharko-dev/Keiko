@@ -10,7 +10,13 @@ import { allocatedCodingWindow } from "../../hooks/codingWorkbenchSlots";
 import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
-import { startPlaceOf, type StartPlace, type WorkPlaceRecord } from "./workbenchWorkPlace";
+import {
+  startPlaceOf,
+  workPlacesAfter,
+  workPlacesWithTask,
+  type StartPlace,
+  type WorkPlaceRecord,
+} from "./workbenchWorkPlace";
 
 interface WindowProps {
   readonly selectedRoot?: string | undefined;
@@ -198,5 +204,46 @@ describe("where a window's next run works", () => {
     );
     expect(letters).toHaveLength(combinations);
     expect(combinations).toBe(360);
+  });
+});
+
+// A task from History has its own place. What the window did in the repository before says nothing
+// about it, and a wrong guess would open the person's own folder or a worktree nobody wanted.
+describe("after a task of the repository was opened from History", () => {
+  const RECORDED = {
+    nowhere: {},
+    "in a worktree": { worktreeRoots: ["/a"] },
+    "in place": { localRoots: ["/a"] },
+  } as const;
+  const PLACES = keysOf(RECORDED).flatMap((before) =>
+    [true, false].map((complete) => [before, complete] as const),
+  );
+
+  function recordOf(before: keyof typeof RECORDED, complete: boolean): WorkPlaceRecord {
+    return { complete, worktreeRoots: [], localRoots: [], ...RECORDED[before] };
+  }
+
+  function placeWith(record: WorkPlaceRecord): string {
+    const input = { root: "/a", selected: undefined, instance: null, offered: undefined, record };
+    return letter(startPlaceOf(input));
+  }
+
+  it.each(PLACES)(
+    "asks when its workspace is gone: %s before, complete: %s",
+    (before, complete) => {
+      expect(placeWith(workPlacesWithTask(recordOf(before, complete), "/a"))).toBe("A");
+    },
+  );
+
+  it.each(keysOf(RECORDED))("stays Local once a Local task opened: %s before", (before) => {
+    const opened = workPlacesWithTask(recordOf(before, true), "/a");
+    expect(placeWith(workPlacesAfter(opened, "/a", "local"))).toBe("L");
+  });
+
+  it("asks an older window again instead of making a worktree beside another repository", () => {
+    const opened = workPlacesWithTask(recordOf("in a worktree", false), "/a");
+    const elsewhere = { repositoryRoot: "/b", executionLocation: "local" } as WorkspaceInstance;
+    const input = { root: "/a", selected: undefined, instance: elsewhere, offered: undefined };
+    expect(letter(startPlaceOf({ ...input, record: opened }))).toBe("A");
   });
 });

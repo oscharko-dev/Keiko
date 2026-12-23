@@ -50,28 +50,29 @@ import {
 const OPERATOR = "studio-operator";
 
 /**
- * Records a worktree the window works in, as soon as its workspace says so. Another repository or no
- * active workspace changes nothing about it: coming back must not open the person's own folder. A
- * window seen in Local is no such record, because only the person's choice makes Local one.
+ * Records where the window works, as soon as its workspace says so. Another repository or no active
+ * workspace changes nothing about it: coming back must not open the person's own folder. An older
+ * Keiko could move its window to Local unasked, so without a complete record only the person's
+ * choice makes Local a record.
  */
-export function useRecordedWorktree(
+export function useRecordedWorkPlace(
   instance: WorkspaceInstance | null,
   shownRoot: string | null,
   record: WorkPlaceRecord = UNKNOWN_WORK_PLACES,
   onRecord: ((record: WorkPlaceRecord) => void) | undefined,
 ): void {
   // A workspace of a repository this window does not show is another window's.
-  const followed = instance?.executionLocation === "local" ? undefined : instance?.repositoryRoot;
-  const root = followed === shownRoot ? followed : undefined;
+  const root = instance?.repositoryRoot === shownRoot ? instance?.repositoryRoot : undefined;
+  const place = instance?.executionLocation === "local" ? "local" : "worktree";
   const known = JSON.stringify(record);
   const remember = useEffectEvent((): void => {
-    if (root === undefined) return;
-    const next = workPlacesAfter(record, root, "worktree");
+    if (root === undefined || (place === "local" && !record.complete)) return;
+    const next = workPlacesAfter(record, root, place);
     if (next !== record) onRecord?.(next);
   });
   useEffect(() => {
     remember();
-  }, [root, known]);
+  }, [root, place, known]);
 }
 
 function bindingReady(

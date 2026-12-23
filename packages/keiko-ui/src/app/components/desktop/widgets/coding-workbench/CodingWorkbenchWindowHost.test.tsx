@@ -844,9 +844,14 @@ describe("CodingWorkbenchWindowHost", () => {
     });
   });
 
-  it("clears saved location and branch when consuming a history selection", () => {
+  it.each([
+    ["a new window", true, ["/repos/a"]],
+    ["an older window", undefined, []],
+  ] as const)("clears location and branch for a history selection: %s", (_window, mark, roots) => {
     windowRendered.mockClear();
     const context = renderHost({
+      workPlacesRecorded: mark,
+      followedWorktreeRoots: [],
       repositoryPath: "/repos/a",
       targetBranch: "main",
       targetBranchRoot: "/repos/a",
@@ -860,8 +865,8 @@ describe("CodingWorkbenchWindowHost", () => {
     // The task worked somewhere before: unless its workspace opens with it, the window asks.
     expect(context.updateCfg).toHaveBeenCalledWith({
       historySelection: undefined,
-      workPlacesRecorded: undefined,
-      followedWorktreeRoots: ["/repos/a"],
+      workPlacesRecorded: mark,
+      followedWorktreeRoots: roots,
       localWorkRoots: [],
       executionLocation: undefined,
       targetBranch: undefined,

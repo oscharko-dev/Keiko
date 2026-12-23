@@ -34,7 +34,7 @@ import {
   WORK_PLACES_RECORDED_CFG_KEY,
 } from "../../hooks/codingWorkbenchSlots";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
-import { workPlacesAfter, type WorkPlaceRecord } from "./workbenchWorkPlace";
+import { workPlacesAfter, workPlacesWithTask, type WorkPlaceRecord } from "./workbenchWorkPlace";
 import {
   ConnectorWindowsProvider,
   useWorkspaceConnectorWindows,
@@ -157,7 +157,7 @@ function isHistoryRestore(selection: string | undefined): boolean {
 }
 
 // A task from the history worked somewhere before this window opened it. A workspace that opens with
-// it says where; without one its worktree is gone, and the window asks (#4931).
+// it says where; without one the window asks (#4931).
 function handledHistoryPatch(cfg: WindowCfgRecord, restoringHistory: boolean): WindowCfgRecord {
   const { repositoryPath } = cfg;
   return {
@@ -165,7 +165,7 @@ function handledHistoryPatch(cfg: WindowCfgRecord, restoringHistory: boolean): W
     ...(restoringHistory
       ? {
           ...(typeof repositoryPath === "string"
-            ? workPlacesPatch(workPlacesAfter(workPlacesOf(cfg), repositoryPath, "worktree"))
+            ? workPlacesPatch(workPlacesWithTask(workPlacesOf(cfg), repositoryPath))
             : {}),
           executionLocation: undefined,
           executionLocationRoot: undefined,
