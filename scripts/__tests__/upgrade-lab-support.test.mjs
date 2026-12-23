@@ -1,0 +1,456 @@
+// Unit tests for the upgrade lab's model mock front, browser pairing, result file and real-folder
+// guard (scripts/testing/upgrade-lab/session, #4956). The model mock test starts the e2e mock as a
+// child process on a free loopback port; nothing leaves loopback, and no browser is launched.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  allowedRequestUrl,
+  openPairedBrowser,
+  pairingUrl,
+} from "../testing/upgrade-lab/session/browser.mjs";
+import {
+  CHAT_MODEL_ID,
+  READINESS_TOOL,
+  frontAnswer,
+  startModelMock,
+} from "../testing/upgrade-lab/session/model-mock.mjs";
+import { listingDigest, realKeikoFolders } from "../testing/upgrade-lab/session/real-folders.mjs";
+import {
+  canonicalJson,
+  claimLabOutput,
+  exitCodeFor,
+  labSourceDigest,
+  resetLabFolder,
+  verdictDigest,
+  writeLabResult,
+} from "../testing/upgrade-lab/session/result-file.mjs";
+
+const roots = [];
+function tempRoot() {
+  const root = mkdtempSync(join(tmpdir(), "upgrade-lab-support-"));
+  roots.push(root);
+  return root;
+}
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const probe = (extra = {}) =>
+  JSON.stringify({
+    tools: [{ type: "function", function: { name: READINESS_TOOL } }],
+    messages: [{ role: "user", content: "x" }],
+    ...extra,
+  });
+
+describe("frontAnswer", () => {
+  it("lists the chat and embedding models for discovery", () => {
+    const answer = frontAnswer("GET", "/v1/models", "");
+    expect(answer.kind).toBe("json");
+    expect(answer.body.data.map((model) => model.id)).toContain(CHAT_MODEL_ID);
+  });
+
+  it("answers the tool-calling probe with its tool call, buffered or streamed", () => {
+    expect(frontAnswer("POST", "/v1/chat/completions", probe())).toEqual({
+      kind: "tool-call",
+      stream: false,
+    });
+    expect(frontAnswer("POST", "/v1/chat/completions", probe({ stream: true }))).toEqual({
+      kind: "tool-call",
+      stream: true,
+    });
+  });
+
+  it("leaves the continuation after the tool result, ordinary chat and other routes to the mock", () => {
+    const continuation = probe({
+      messages: [{ role: "user" }, { role: "assistant" }, { role: "tool", content: "ok" }],
+    });
+    expect(frontAnswer("POST", "/v1/chat/completions", continuation)).toBeUndefined();
+    expect(
+      frontAnswer("POST", "/v1/chat/completions", JSON.stringify({ messages: [] })),
+    ).toBeUndefined();
+    expect(frontAnswer("POST", "/v1/embeddings", "{}")).toBeUndefined();
+    expect(frontAnswer("DELETE", "/v1/models", "")).toBeUndefined();
+  });
+
+  it("treats hostile bodies as ordinary chat", () => {
+    for (const body of [
+      "",
+      "not json",
+      "[1,2]",
+      "null",
+      JSON.stringify({ tools: "x" }),
+      JSON.stringify({ tools: [null] }),
+    ]) {
+      expect(frontAnswer("POST", "/v1/chat/completions", body)).toBeUndefined();
+    }
+    expect(
+      frontAnswer(
+        "POST",
+        "/v1/chat/completions",
+        JSON.stringify({ tools: [{ function: { name: READINESS_TOOL } }], messages: "x" }),
+      ),
+    ).toEqual({
+      kind: "tool-call",
+      stream: false,
+    });
+  });
+});
+
+describe("startModelMock", () => {
+  it("serves discovery and the probe itself, forwards chat to the mock and counts chat requests", async () => {
+    const mock = await startModelMock();
+    try {
+      const models = await globalThis
+        .fetch(`${mock.baseUrl}/models`)
+        .then((response) => response.json());
+      expect(models.data[0].id).toBe(CHAT_MODEL_ID);
+      const buffered = await globalThis
+        .fetch(`${mock.baseUrl}/chat/completions`, { method: "POST", body: probe() })
+        .then((response) => response.json());
+      expect(buffered.choices[0].message.tool_calls[0].function).toEqual({
+        name: READINESS_TOOL,
+        arguments: '{"status":"ok"}',
+      });
+      const streamed = await globalThis
+        .fetch(`${mock.baseUrl}/chat/completions`, {
+          method: "POST",
+          body: probe({ stream: true }),
+        })
+        .then((response) => response.text());
+      expect(streamed).toContain('"finish_reason":"tool_calls"');
+      expect(streamed.trimEnd().endsWith("data: [DONE]")).toBe(true);
+      const chat = await globalThis.fetch(`${mock.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: CHAT_MODEL_ID,
+          messages: [{ role: "user", content: "ping" }],
+        }),
+      });
+      expect(chat.status).toBe(200);
+      await chat.text();
+      expect(mock.chatRequests()).toBe(3);
+    } finally {
+      await mock.stop();
+    }
+  }, 60_000);
+
+  it("is a start failure when the mock process dies at once", async () => {
+    const { EventEmitter } = await import("node:events");
+    const spawn = () => {
+      const child = new EventEmitter();
+      child.kill = () => undefined;
+      globalThis.queueMicrotask(() => child.emit("exit", 1));
+      return child;
+    };
+    await expect(
+      startModelMock({
+        spawn,
+        reservePort: async () => 9,
+        fetchImpl: async () => {
+          throw new Error("refused");
+        },
+      }),
+    ).rejects.toMatchObject({ reason: "start" });
+  });
+});
+
+describe("browser", () => {
+  it("lets only loopback, data and blob requests through", () => {
+    for (const url of [
+      "http://127.0.0.1:4000/x",
+      "https://localhost/",
+      "ws://127.0.0.1:1/s",
+      "http://[::1]:3/",
+      "data:text/plain,x",
+      "blob:http://127.0.0.1/1",
+    ]) {
+      expect(allowedRequestUrl(url)).toBe(true);
+    }
+    for (const url of [
+      "https://example.com/",
+      "http://127.0.0.1.example.com/",
+      "file:///etc/passwd",
+      "ftp://127.0.0.1/",
+      "not a url",
+      "http://10.0.0.1/",
+    ]) {
+      expect(allowedRequestUrl(url)).toBe(false);
+    }
+  });
+
+  it("builds the pairing address from the minted attestation", () => {
+    const seen = [];
+    const modules = {
+      mint: (input) => {
+        seen.push(input);
+        return "attestation";
+      },
+      fragment: (attestation) => `#keiko-app-session=${attestation}`,
+    };
+    expect(pairingUrl({ origin: "http://127.0.0.1:5", secret: "s", issuedAtMs: 7, modules })).toBe(
+      "http://127.0.0.1:5/#keiko-app-session=attestation",
+    );
+    expect(seen[0]).toMatchObject({ secret: "s", issuedAtMs: 7 });
+    expect(seen[0].requestId).toMatch(/^upgrade-lab-/u);
+  });
+
+  const fakeModules = {
+    mint: () => "attestation",
+    fragment: (attestation) => `#keiko-app-session=${attestation}`,
+  };
+
+  function fakeChromium({ cookieAfterGoto }) {
+    const state = { routes: [], visited: [], closed: 0, cookie: undefined };
+    const page = {
+      goto: async (url) => {
+        state.visited.push(url);
+        if (cookieAfterGoto) state.cookie = `cookie-${String(state.visited.length)}`;
+      },
+    };
+    const context = {
+      route: async (pattern, handler) => state.routes.push([pattern, handler]),
+      pages: () => [],
+      newPage: async () => page,
+      cookies: async () =>
+        state.cookie === undefined
+          ? []
+          : [{ name: "keiko_coding_app_session", domain: "127.0.0.1", value: state.cookie }],
+      browser: () => "browser",
+      close: async () => {
+        state.closed += 1;
+      },
+    };
+    return {
+      state,
+      chromium: { launchPersistentContext: async () => context },
+      loadModules: async () => fakeModules,
+    };
+  }
+
+  const routeRequest = (url) => {
+    const result = {};
+    return {
+      route: {
+        request: () => ({ url: () => url }),
+        continue: () => (result.action = "continue"),
+        abort: () => (result.action = "abort"),
+      },
+      result,
+    };
+  };
+
+  it("pairs through the launcher attestation, blocks foreign requests and pairs again", async () => {
+    const { state, chromium, loadModules } = fakeChromium({ cookieAfterGoto: true });
+    const before = [];
+    const session = await openPairedBrowser({
+      origin: "http://127.0.0.1:4100",
+      launcherSecret: "x".repeat(64),
+      profileDir: tempRoot(),
+      chromium,
+      loadModules,
+      beforeFirstNavigation: () => before.push(state.visited.length),
+    });
+    expect(session.pairedVia).toBe("launcher-attestation");
+    expect(before).toEqual([0]);
+    expect(state.visited[0]).toMatch(/^http:\/\/127\.0\.0\.1:4100\/#/u);
+    const foreign = routeRequest("https://example.com/x");
+    state.routes[0][1](foreign.route);
+    const local = routeRequest("http://127.0.0.1:4100/api/health");
+    state.routes[0][1](local.route);
+    expect([foreign.result.action, local.result.action, session.blockedRequests()]).toEqual([
+      "abort",
+      "continue",
+      1,
+    ]);
+    expect(await session.pairAgain()).toBe("launcher-attestation");
+    await session.close();
+    expect(state.closed).toBe(1);
+  });
+
+  it("accepts an unpaired page only when pairing is optional, and closes the browser when it fails", async () => {
+    const optional = fakeChromium({ cookieAfterGoto: false });
+    const session = await openPairedBrowser({
+      origin: "http://127.0.0.1:4101",
+      launcherSecret: "y".repeat(64),
+      profileDir: tempRoot(),
+      chromium: optional.chromium,
+      loadModules: optional.loadModules,
+      pairingRequired: false,
+      pairingTimeoutMs: 1,
+    });
+    expect(session.pairedVia).toBe("not-paired");
+    const required = fakeChromium({ cookieAfterGoto: false });
+    await expect(
+      openPairedBrowser({
+        origin: "http://127.0.0.1:4102",
+        launcherSecret: "z".repeat(64),
+        profileDir: tempRoot(),
+        chromium: required.chromium,
+        loadModules: required.loadModules,
+        pairingTimeoutMs: 1,
+      }),
+    ).rejects.toMatchObject({ reason: "pairing" });
+    expect(required.state.closed).toBe(1);
+  });
+
+  it("is a browser failure when Chromium does not start", async () => {
+    const chromium = {
+      launchPersistentContext: async () => {
+        throw new Error("no chromium");
+      },
+    };
+    await expect(
+      openPairedBrowser({
+        origin: "http://127.0.0.1:1",
+        launcherSecret: "s",
+        profileDir: tempRoot(),
+        chromium,
+      }),
+    ).rejects.toMatchObject({ reason: "browser" });
+  });
+});
+
+describe("result file", () => {
+  it("sorts keys and drops durations and the volatile section from the verdict", () => {
+    expect(
+      canonicalJson({ b: 1, a: [{ d: 2, durationMs: 9 }], volatile: { x: 1 }, c: undefined }),
+    ).toBe('{"a":[{"d":2}],"b":1}');
+    const left = { checks: [{ id: "a", status: "kept", durationMs: 1 }], volatile: { refused: 3 } };
+    const right = {
+      volatile: { refused: 0 },
+      checks: [{ durationMs: 999, status: "kept", id: "a" }],
+    };
+    expect(verdictDigest(left)).toBe(verdictDigest(right));
+    expect(verdictDigest({ ...left, verdictDigest: "old" })).toBe(verdictDigest(left));
+    expect(verdictDigest({ checks: [{ id: "a", status: "lost" }] })).not.toBe(verdictDigest(left));
+  });
+
+  it("maps a bench failure to 2, a failing status to 1, everything else to 0", () => {
+    const checks = [{ status: "kept" }, { status: "not-applicable" }];
+    expect(
+      exitCodeFor({ benchFailure: { reason: "start" }, checks, failingStatuses: ["lost"] }),
+    ).toBe(2);
+    expect(
+      exitCodeFor({
+        benchFailure: null,
+        checks: [...checks, { status: "lost" }],
+        failingStatuses: ["lost"],
+      }),
+    ).toBe(1);
+    expect(exitCodeFor({ benchFailure: undefined, checks, failingStatuses: ["lost"] })).toBe(0);
+  });
+
+  it("claims a new or own folder and refuses foreign content, links and the working directory", () => {
+    const root = tempRoot();
+    const out = claimLabOutput(join(root, "out"), "upgrade-lab");
+    expect(claimLabOutput(out, "upgrade-lab")).toBe(out);
+    const foreign = join(root, "foreign");
+    mkdirSync(foreign);
+    writeFileSync(join(foreign, "keep.txt"), "x");
+    expect(() => claimLabOutput(foreign, "upgrade-lab")).toThrow(
+      expect.objectContaining({ reason: "output-folder" }),
+    );
+    expect(() => claimLabOutput(process.cwd(), "upgrade-lab")).toThrow(
+      expect.objectContaining({ reason: "output-folder" }),
+    );
+    expect(() => claimLabOutput(join(root, "x"), "Bad Name")).toThrow(TypeError);
+    const link = join(root, "link");
+    symlinkSync(out, link, "junction");
+    expect(() => claimLabOutput(link, "upgrade-lab")).toThrow(
+      expect.objectContaining({ reason: "output-folder" }),
+    );
+  });
+
+  it("empties only a direct sub-folder of the claimed folder", () => {
+    const out = claimLabOutput(join(tempRoot(), "out"), "upgrade-lab");
+    const sub = resetLabFolder(out, "sandboxes");
+    writeFileSync(join(sub, "old.txt"), "x");
+    resetLabFolder(out, "sandboxes");
+    expect(() => readFileSync(join(sub, "old.txt"))).toThrow();
+    expect(() => resetLabFolder(out, "../escape")).toThrow(
+      expect.objectContaining({ reason: "output-folder" }),
+    );
+    expect(() => resetLabFolder(out, "a/b")).toThrow(
+      expect.objectContaining({ reason: "output-folder" }),
+    );
+  });
+
+  it("writes result.json with its digest and the summary, and refuses undeclared statuses", () => {
+    const out = claimLabOutput(join(tempRoot(), "out"), "upgrade-lab");
+    const base = {
+      outDir: out,
+      bench: "upgrade-lab",
+      labVersion: 1,
+      statuses: ["kept", "lost"],
+      failingStatuses: ["lost"],
+    };
+    const { exitCode, document } = writeLabResult({
+      ...base,
+      checks: [{ id: "a", status: "kept" }],
+      body: { to: "x" },
+      summary: (doc) => `digest ${doc.verdictDigest}`,
+    });
+    expect(exitCode).toBe(0);
+    const written = JSON.parse(readFileSync(join(out, "result.json"), "utf8"));
+    expect(written).toEqual(document);
+    expect(written.verdictDigest).toBe(verdictDigest(written));
+    expect(readFileSync(join(out, "summary.md"), "utf8")).toBe(`digest ${written.verdictDigest}`);
+    writeLabResult({ ...base, checks: [] });
+    expect(readFileSync(join(out, "summary.md"), "utf8")).toBe("");
+    expect(() => writeLabResult({ ...base, checks: [{ id: "a", status: "maybe" }] })).toThrow(
+      expect.objectContaining({ reason: "internal" }),
+    );
+  });
+
+  it("digests the lab source by names and contents, line endings aside", () => {
+    const one = tempRoot();
+    const two = tempRoot();
+    for (const [root, text] of [
+      [one, "a\r\nb"],
+      [two, "a\nb"],
+    ]) {
+      mkdirSync(join(root, "sub"));
+      writeFileSync(join(root, "sub", "f.mjs"), text);
+    }
+    expect(labSourceDigest(one)).toBe(labSourceDigest(two));
+    writeFileSync(join(two, "sub", "g.mjs"), "");
+    expect(labSourceDigest(one)).not.toBe(labSourceDigest(two));
+  });
+});
+
+describe("real Keiko folders", () => {
+  it("names the data and program folders of every platform from the environment", () => {
+    const folders = realKeikoFolders({ USERPROFILE: "/u", LOCALAPPDATA: "/l", APPDATA: "/r" });
+    expect(folders).toEqual(
+      expect.arrayContaining([
+        join("/u", ".keiko"),
+        join("/u", ".keiko-standalone"),
+        join("/l", "Keiko"),
+        join("/l", "Programs", "Keiko"),
+        join("/r", "Keiko"),
+      ]),
+    );
+    expect(realKeikoFolders({ HOME: "/h" })).toContain(join("/h", ".keiko"));
+    expect(realKeikoFolders({})).toEqual([]);
+  });
+
+  it("changes its digest when anything in a folder changes, and ignores absent folders", () => {
+    const root = tempRoot();
+    const folder = join(root, ".keiko");
+    mkdirSync(join(folder, "ui"), { recursive: true });
+    writeFileSync(join(folder, "ui", "a.json"), "1");
+    const before = listingDigest([folder, join(root, "absent")]);
+    expect(before.present).toBe(1);
+    expect(before.truncated).toBe(false);
+    expect(listingDigest([folder]).digest).toBe(before.digest);
+    writeFileSync(join(folder, "ui", "b.json"), "2");
+    expect(listingDigest([folder]).digest).not.toBe(before.digest);
+    const file = join(root, "plain");
+    writeFileSync(file, "x");
+    expect(listingDigest([file]).present).toBe(1);
+  });
+});

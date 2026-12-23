@@ -1,0 +1,508 @@
+// Unit tests for the upgrade lab's shared session helpers (scripts/testing/upgrade-lab/session,
+// #4956): the sandbox environment, the closed proxy, the server start and both stops with fake
+// processes, the artifact record check and the error reasons. No test starts Keiko or a browser.
+import { Buffer } from "node:buffer";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { URL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  BENCH_FAILURE_REASONS,
+  BenchError,
+  benchFailureReason,
+} from "../testing/upgrade-lab/session/bench-error.mjs";
+import { startDenyProxy } from "../testing/upgrade-lab/session/deny-proxy.mjs";
+import {
+  LAUNCHER_SECRET_CHANNEL_ENV,
+  LAUNCHER_SECRET_ENV,
+  SHUTDOWN_REQUEST_FILE,
+  keikoArgs,
+  killTree,
+  portFree,
+  processAlive,
+  secretHandoff,
+  startKeiko,
+} from "../testing/upgrade-lab/session/keiko-process.mjs";
+import {
+  parseTarget,
+  prepareKeiko,
+  validateArtifactRecord,
+} from "../testing/upgrade-lab/session/prepare.mjs";
+import {
+  CLOSED_LOOPBACK_URL,
+  assertLabel,
+  createSandbox,
+  newLauncherSecret,
+  sandboxEnv,
+  sandboxLayout,
+} from "../testing/upgrade-lab/session/sandbox.mjs";
+
+const roots = [];
+function tempRoot() {
+  const root = mkdtempSync(join(tmpdir(), "upgrade-lab-session-"));
+  roots.push(root);
+  return root;
+}
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe("sandbox", () => {
+  it("refuses labels that are not one plain folder name", () => {
+    for (const label of ["", "..", "../x", "A", "a/b", "a\\b", "-a", "x".repeat(65), 7]) {
+      expect(() => assertLabel(label)).toThrow(TypeError);
+    }
+    expect(assertLabel("1.5.15-clean")).toBe("1.5.15-clean");
+  });
+
+  it("keeps every home, data and temp folder inside the sandbox", () => {
+    const layout = sandboxLayout("/lab", "v1");
+    const env = sandboxEnv(layout, {
+      source: {
+        PATH: "/bin",
+        HOME: "/real/home",
+        APPDATA: "/real/appdata",
+        KEIKO_STATE_DIR: "/real/.keiko",
+        SECRET_TOKEN: "x",
+      },
+    });
+    for (const name of [
+      "HOME",
+      "USERPROFILE",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "XDG_CONFIG_HOME",
+      "TEMP",
+      "TMP",
+      "TMPDIR",
+      "KEIKO_STATE_DIR",
+    ]) {
+      expect(env[name].startsWith(layout.root)).toBe(true);
+    }
+    expect(env.KEIKO_STATE_DIR).toBe(join(layout.homeDir, ".keiko"));
+    expect(env.PATH).toBe("/bin");
+    expect(env.SECRET_TOKEN).toBeUndefined();
+  });
+
+  it("switches the keychain off and closes every way out but loopback", () => {
+    const env = sandboxEnv(sandboxLayout("/lab", "v1"), {
+      source: {},
+      proxyUrl: "http://127.0.0.1:4000",
+    });
+    expect(env.KEIKO_OS_KEYCHAIN).toBe("off");
+    expect([env.HTTP_PROXY, env.HTTPS_PROXY, env.KEIKO_HTTP_PROXY, env.KEIKO_HTTPS_PROXY]).toEqual(
+      Array(4).fill("http://127.0.0.1:4000"),
+    );
+    expect(env.NO_PROXY).toContain("127.0.0.1");
+    expect(env["npm_config_@oscharko-dev:registry"]).toBe(`${CLOSED_LOOPBACK_URL}/`);
+    expect(sandboxEnv(sandboxLayout("/lab", "v1"), { source: {} }).HTTP_PROXY).toBe(
+      CLOSED_LOOPBACK_URL,
+    );
+  });
+
+  it("creates the folders, an empty npm configuration and a lab git identity", () => {
+    const sandbox = createSandbox({
+      root: tempRoot(),
+      label: "seed",
+      source: {},
+      launcherSecret: "s".repeat(64),
+    });
+    for (const dir of [
+      sandbox.homeDir,
+      sandbox.dataDir,
+      sandbox.startDir,
+      sandbox.workDir,
+      sandbox.profileDir,
+      sandbox.logDir,
+    ]) {
+      expect(existsSync(dir)).toBe(true);
+    }
+    expect(readFileSync(join(sandbox.homeDir, ".npmrc"), "utf8")).toBe("");
+    expect(readFileSync(join(sandbox.homeDir, ".gitconfig"), "utf8")).toContain(
+      "upgrade-lab@example.invalid",
+    );
+    expect(sandbox.launcherSecret).toBe("s".repeat(64));
+    expect(
+      createSandbox({ root: tempRoot(), label: "x", source: {} }).launcherSecret.length,
+    ).toBeGreaterThanOrEqual(64);
+  });
+
+  it("draws a fresh secret from the random source", () => {
+    expect(newLauncherSecret((size) => Buffer.alloc(size, 1))).toBe(
+      Buffer.alloc(48, 1).toString("base64url"),
+    );
+  });
+});
+
+describe("deny proxy", () => {
+  it("refuses plain requests and tunnels and only counts them", async () => {
+    const proxy = await startDenyProxy();
+    const { port } = new URL(proxy.url);
+    const status = await new Promise((resolveStatus, reject) => {
+      request({ host: "127.0.0.1", port, path: "http://example.invalid/x" }, (response) => {
+        response.resume();
+        resolveStatus(response.statusCode);
+      })
+        .on("error", reject)
+        .end();
+    });
+    expect(status).toBe(403);
+    const reply = await new Promise((resolveReply, reject) => {
+      const socket = connect(Number(port), "127.0.0.1", () =>
+        socket.write("CONNECT example.invalid:443 HTTP/1.1\r\nHost: example.invalid:443\r\n\r\n"),
+      );
+      let text = "";
+      socket.on("data", (chunk) => {
+        text += chunk.toString("latin1");
+      });
+      socket.on("end", () => resolveReply(text));
+      socket.on("error", reject);
+    });
+    expect(reply).toMatch(/^HTTP\/1\.1 403/u);
+    const garbage = connect(Number(port), "127.0.0.1", () =>
+      garbage.end("\u0000\u0001 not http\r\n\r\n"),
+    );
+    await new Promise((resolveClose) => garbage.on("close", resolveClose));
+    expect(proxy.attempts()).toBe(2);
+    await proxy.close();
+  });
+});
+
+describe("server arguments and secret handoff", () => {
+  it("puts preload flags first, then the sqlite flag and the CLI on loopback", () => {
+    expect(keikoArgs({ bin: "/k/cli.js", port: 4100, execArgv: ["--import", "x"] })).toEqual([
+      "--import",
+      "x",
+      "--experimental-sqlite",
+      "/k/cli.js",
+      "ui",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "4100",
+    ]);
+    for (const port of [0, 65_536, 1.5, "4100"])
+      expect(() => keikoArgs({ bin: "/k", port })).toThrow(TypeError);
+  });
+
+  it("hands the secret over on standard input or in the environment, nothing else", () => {
+    expect(secretHandoff("abc", "stdin")).toEqual({
+      env: { [LAUNCHER_SECRET_CHANNEL_ENV]: "stdin" },
+      input: "abc",
+    });
+    expect(secretHandoff("abc", "env")).toEqual({
+      env: { [LAUNCHER_SECRET_ENV]: "abc" },
+      input: "",
+    });
+    expect(() => secretHandoff("abc", "argv")).toThrow(TypeError);
+  });
+
+  it("knows a live, a foreign and a gone process", () => {
+    expect(processAlive(1, () => true)).toBe(true);
+    expect(
+      processAlive(1, () => {
+        throw Object.assign(new Error("x"), { code: "EPERM" });
+      }),
+    ).toBe(true);
+    expect(
+      processAlive(1, () => {
+        throw Object.assign(new Error("x"), { code: "ESRCH" });
+      }),
+    ).toBe(false);
+  });
+
+  it("sees a taken port as not free", async () => {
+    const taken = new EventEmitter();
+    taken.listen = () =>
+      globalThis.queueMicrotask(() => taken.emit("error", new Error("EADDRINUSE")));
+    taken.listening = false;
+    expect(await portFree(1, "127.0.0.1", () => taken)).toBe(false);
+    const open = new EventEmitter();
+    open.listen = () => {
+      open.listening = true;
+      globalThis.queueMicrotask(() => open.emit("listening"));
+    };
+    open.close = (done) => done();
+    expect(await portFree(1, "127.0.0.1", () => open)).toBe(true);
+  });
+
+  it("kills the whole tree with taskkill on Windows", () => {
+    const calls = [];
+    killTree(42, "win32", (...args) => calls.push(args));
+    expect(calls[0][0]).toBe("taskkill");
+    expect(calls[0][1]).toEqual(["/PID", "42", "/T", "/F"]);
+    expect(calls[0][2]).toMatchObject({ windowsHide: true });
+  });
+});
+
+/** A fake server process and clock: health answers after `readyAfter` polls, exit on demand. */
+function fakeWorld({
+  readyAfter = 1,
+  exitsOnShutdown = true,
+  killable = true,
+  portFreeAfterExit = true,
+} = {}) {
+  const child = new EventEmitter();
+  child.pid = 4242;
+  const written = [];
+  child.stdin = Object.assign(new EventEmitter(), {
+    end: (text) => written.push(text),
+    destroy: () => undefined,
+  });
+  const state = { now: 0, polls: 0, alive: true, spawnOptions: undefined };
+  const exit = (code) => {
+    state.alive = false;
+    child.emit("exit", code, null);
+  };
+  const deps = {
+    spawn: (_cmd, _args, options) => {
+      state.spawnOptions = options;
+      return child;
+    },
+    fetch: async () => {
+      state.polls += 1;
+      if (state.polls < readyAfter) throw new Error("ECONNREFUSED");
+      return { ok: true, body: { cancel: async () => undefined } };
+    },
+    sleep: async (ms) => {
+      state.now += ms;
+    },
+    now: () => state.now,
+    alive: () => state.alive,
+    portFree: () => !state.alive && portFreeAfterExit,
+    killTree: () => {
+      if (killable) exit(1);
+    },
+  };
+  return { child, deps, state, written, exit, exitsOnShutdown };
+}
+
+function sandboxFor(root) {
+  return createSandbox({
+    root,
+    label: "proc",
+    source: {},
+    launcherSecret: "secret-value-".repeat(4),
+  });
+}
+
+describe("startKeiko", () => {
+  it("starts on loopback, hands the secret over stdin, and stops cleanly through the shutdown file", async () => {
+    const world = fakeWorld({ readyAfter: 3 });
+    const sandbox = sandboxFor(tempRoot());
+    const server = await startKeiko(
+      { artifact: { bin: "/k/cli.js" }, sandbox, port: 4100 },
+      world.deps,
+    );
+    expect(server.origin).toBe("http://127.0.0.1:4100");
+    expect(world.written).toEqual([sandbox.launcherSecret]);
+    expect(world.state.spawnOptions).toMatchObject({ cwd: sandbox.startDir, windowsHide: true });
+    expect(world.state.spawnOptions.env[LAUNCHER_SECRET_ENV]).toBeUndefined();
+    expect(() => server.send({})).toThrow(TypeError);
+    expect(() => server.onMessage(() => undefined)).toThrow(TypeError);
+    const request = join(sandbox.dataDir, SHUTDOWN_REQUEST_FILE);
+    const stopping = server.stopClean();
+    expect(readFileSync(request, "utf8")).toBe("4242\n");
+    world.exit(0);
+    expect(await stopping).toEqual({ code: 0, signal: null });
+    expect(existsSync(request)).toBe(false);
+  });
+
+  it("passes the secret in the environment for the old channel and relays messages with ipc", async () => {
+    const world = fakeWorld();
+    world.child.send = (message) => world.written.push(message);
+    const sandbox = sandboxFor(tempRoot());
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox, port: 4101, secretChannel: "env", ipc: true },
+      world.deps,
+    );
+    expect(world.state.spawnOptions.env[LAUNCHER_SECRET_ENV]).toBe(sandbox.launcherSecret);
+    expect(world.state.spawnOptions.stdio).toHaveLength(4);
+    server.send({ hello: 1 });
+    const seen = [];
+    const off = server.onMessage((message) => seen.push(message));
+    world.child.emit("message", "m1");
+    off();
+    world.child.emit("message", "m2");
+    expect(seen).toEqual(["m1"]);
+    const stopping = server.stopUnclean();
+    expect(await stopping).toEqual({ code: 1, signal: null });
+  });
+
+  it("is a start failure when the process exits before it is ready", async () => {
+    const world = fakeWorld({ readyAfter: 1_000_000 });
+    const sandbox = sandboxFor(tempRoot());
+    const starting = startKeiko({ artifact: { bin: "/k" }, sandbox, port: 4102 }, world.deps);
+    world.exit(3);
+    await expect(starting).rejects.toMatchObject({ reason: "start" });
+  });
+
+  it("is a readiness failure, and kills the server, when health never answers", async () => {
+    const world = fakeWorld({ readyAfter: 1_000_000 });
+    const sandbox = sandboxFor(tempRoot());
+    const starting = startKeiko(
+      { artifact: { bin: "/k" }, sandbox, port: 4103, readinessTimeoutMs: 1_000 },
+      world.deps,
+    );
+    await expect(starting).rejects.toMatchObject({ reason: "readiness" });
+    expect(world.state.alive).toBe(false);
+  });
+
+  it("is a start failure when no process came up", async () => {
+    const world = fakeWorld();
+    world.child.pid = undefined;
+    await expect(
+      startKeiko(
+        { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4104 },
+        world.deps,
+      ),
+    ).rejects.toMatchObject({ reason: "start" });
+  });
+
+  it("kills a server that ignores the shutdown request and reports the clean stop as failed", async () => {
+    const world = fakeWorld();
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4105 },
+      world.deps,
+    );
+    await expect(server.stopClean(1_000)).rejects.toMatchObject({ reason: "stop-clean" });
+    expect(world.state.alive).toBe(false);
+  });
+
+  it("reports a process that survives the kill, and a port that stays taken", async () => {
+    const stubborn = fakeWorld({ killable: false });
+    const first = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4106 },
+      stubborn.deps,
+    );
+    await expect(first.stopUnclean()).rejects.toMatchObject({ reason: "stop-unclean" });
+    const taken = fakeWorld({ portFreeAfterExit: false });
+    const second = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4107 },
+      taken.deps,
+    );
+    await expect(second.stopUnclean()).rejects.toMatchObject({ reason: "port-left" });
+    const lingering = fakeWorld();
+    const third = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4108 },
+      lingering.deps,
+    );
+    lingering.deps.alive = () => true;
+    const stopping = third.stopClean();
+    lingering.child.emit("exit", 0, null);
+    await expect(stopping).rejects.toMatchObject({ reason: "process-left" });
+  });
+});
+
+describe("prepare", () => {
+  it("reads a version, a package file and the checkout", () => {
+    expect(parseTarget("1.7.2")).toEqual({ from: "npm", source: "1.7.2", label: "1.7.2" });
+    expect(parseTarget("checkout")).toEqual({
+      from: "checkout",
+      source: undefined,
+      label: "checkout",
+    });
+    expect(parseTarget("pkg/Keiko.TGZ")).toEqual({
+      from: "tarball",
+      source: resolve("pkg/Keiko.TGZ"),
+      label: "tarball",
+    });
+    for (const value of ["", "latest", "1.7", "../x", undefined])
+      expect(() => parseTarget(value)).toThrow(BenchError);
+  });
+
+  const bin = resolve("/k/bin/keiko.js");
+  const record = {
+    schemaVersion: 1,
+    from: "npm",
+    productVersion: "1.7.2",
+    bin,
+    installDir: resolve("/k"),
+  };
+  const yes = () => true;
+
+  it("accepts a complete record of the requested version", () => {
+    expect(validateArtifactRecord(record, parseTarget("1.7.2"), yes)).toEqual({
+      from: "npm",
+      productVersion: "1.7.2",
+      bin,
+      installDir: resolve("/k"),
+    });
+  });
+
+  it.each([
+    ["another schema", { ...record, schemaVersion: 2 }],
+    ["no record", null],
+    ["another source", { ...record, from: "checkout" }],
+    ["an unknown source", { ...record, from: "git" }],
+    ["another version", { ...record, productVersion: "1.7.3" }],
+    ["no exact version", { ...record, productVersion: "1.7" }],
+    ["a relative CLI", { ...record, bin: "bin/keiko.js" }],
+    ["no CLI field", { ...record, bin: "" }],
+  ])("refuses %s", (_name, candidate) => {
+    expect(() => validateArtifactRecord(candidate, parseTarget("1.7.2"), yes)).toThrow(
+      expect.objectContaining({ reason: "artifact-record" }),
+    );
+  });
+
+  it("refuses a CLI that is not on disk", () => {
+    expect(() => validateArtifactRecord(record, parseTarget("1.7.2"), () => false)).toThrow(
+      expect.objectContaining({ reason: "artifact-record" }),
+    );
+  });
+
+  it("reuses an installed published version and installs a checkout fresh", () => {
+    const out = tempRoot();
+    writeFileSync(join(out, "artifact.json"), JSON.stringify(record));
+    const calls = [];
+    const spawnSync = (...args) => {
+      calls.push(args);
+      return { status: 0, stdout: "ok", stderr: "" };
+    };
+    const logs = [];
+    const writeLog = (file, text) => logs.push([file, text]);
+    expect(
+      prepareKeiko({ target: parseTarget("1.7.2"), out }, { spawnSync, exists: yes, writeLog })
+        .reused,
+    ).toBe(true);
+    expect(calls).toHaveLength(0);
+    writeFileSync(join(out, "artifact.json"), JSON.stringify({ ...record, from: "checkout" }));
+    const fresh = prepareKeiko(
+      { target: parseTarget("checkout"), out },
+      { spawnSync, exists: yes, writeLog },
+    );
+    expect(fresh.reused).toBe(false);
+    expect(calls[0][1]).toEqual(
+      expect.arrayContaining(["--out", resolve(out), "--from", "checkout"]),
+    );
+    expect(calls[0][2]).toMatchObject({ windowsHide: true });
+    expect(logs[0]).toEqual([`${resolve(out)}.prepare.log`, "ok"]);
+  });
+
+  it("installs a published version again when the record there is broken, and fails on a failed install", () => {
+    const out = tempRoot();
+    writeFileSync(join(out, "artifact.json"), "{}");
+    const failing = () => ({ status: 1, stdout: null, stderr: null });
+    expect(() =>
+      prepareKeiko(
+        { target: parseTarget("1.6.0"), out },
+        { spawnSync: failing, exists: existsSync, writeLog: () => undefined },
+      ),
+    ).toThrow(expect.objectContaining({ reason: "prepare" }));
+  });
+});
+
+describe("bench errors", () => {
+  it("keeps declared reasons and maps everything else to internal", () => {
+    expect(new BenchError("start", "x").reason).toBe("start");
+    expect(new BenchError("made-up", "x").reason).toBe("internal");
+    expect(benchFailureReason(new BenchError("seed", "x"))).toBe("seed");
+    expect(benchFailureReason(new Error("x"))).toBe("internal");
+    expect(BENCH_FAILURE_REASONS).toContain("negative-control");
+  });
+});

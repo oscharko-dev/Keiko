@@ -1,0 +1,238 @@
+// Upgrade lab (#4956), shared session helpers: the deterministic loopback model.
+//
+// Every answer comes from the e2e suites' model mock (tests/e2e/support/model-mock-server.mjs),
+// started unchanged as a child process. A small loopback front in this file adds only what a person's
+// gateway setup and model check need from a real gateway and that mock does not offer: the model list
+// (`GET /v1/models`), and the readiness tool call (`report_readiness` with `{"status":"ok"}`, then a
+// plain answer once the tool result comes back). It also counts the chat requests, so a bench can
+// prove that a restored model was not asked again. It keeps no request bodies.
+//
+// The mock imports the built server's prompt constants, so the checkout must be built.
+import { spawn as nodeSpawn } from "node:child_process";
+import { Buffer } from "node:buffer";
+import { once } from "node:events";
+import { createServer, request as httpRequest } from "node:http";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { URL, fileURLToPath } from "node:url";
+import { reserveLoopbackPort } from "../../../lib/smoke-browser-pairing.mjs";
+import { BenchError } from "./bench-error.mjs";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+const MODEL_MOCK_SCRIPT = join(REPO_ROOT, "tests", "e2e", "support", "model-mock-server.mjs");
+export const CHAT_MODEL_ID = "e2e-chat-model";
+const EMBEDDING_MODEL_ID = "text-embedding-3-small";
+export const READINESS_TOOL = "report_readiness";
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const READY_TIMEOUT_MS = 30_000;
+const POLL_MS = 100;
+
+/** The answer the front gives itself, or undefined when the mock answers. Pure, for the tests. */
+export function frontAnswer(method, pathname, rawBody) {
+  if (method === "GET" && pathname.endsWith("/models")) {
+    return {
+      kind: "json",
+      body: {
+        object: "list",
+        data: [CHAT_MODEL_ID, EMBEDDING_MODEL_ID].map((id) => ({
+          id,
+          object: "model",
+          owned_by: "upgrade-lab",
+        })),
+      },
+    };
+  }
+  if (method !== "POST" || !pathname.endsWith("/chat/completions")) return undefined;
+  const request = parseJson(rawBody);
+  if (!offersReadinessTool(request)) return undefined;
+  const messages = Array.isArray(request.messages) ? request.messages : [];
+  if (messages.at(-1)?.role === "tool") return undefined;
+  return { kind: "tool-call", stream: request.stream === true };
+}
+
+function parseJson(raw) {
+  try {
+    const value = JSON.parse(raw || "{}");
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function offersReadinessTool(request) {
+  return (
+    Array.isArray(request.tools) &&
+    request.tools.some((tool) => tool?.function?.name === READINESS_TOOL)
+  );
+}
+
+const TOOL_CALL = Object.freeze({
+  id: "call_upgrade_lab_readiness",
+  type: "function",
+  function: { name: READINESS_TOOL, arguments: JSON.stringify({ status: "ok" }) },
+});
+
+function completionFrame(delta, finishReason) {
+  const choice = { index: 0, delta, finish_reason: finishReason ?? null };
+  return `data: ${JSON.stringify({ id: "chatcmpl-lab", object: "chat.completion.chunk", created: 0, model: CHAT_MODEL_ID, choices: [choice] })}\n\n`;
+}
+
+function writeToolCall(response, stream) {
+  const usage = { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12 };
+  if (!stream) {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({
+        id: "chatcmpl-lab",
+        object: "chat.completion",
+        created: 0,
+        model: CHAT_MODEL_ID,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: null, tool_calls: [TOOL_CALL] },
+            finish_reason: "tool_calls",
+          },
+        ],
+        usage,
+      }),
+    );
+    return;
+  }
+  response.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache",
+  });
+  response.write(
+    completionFrame({ role: "assistant", content: null, tool_calls: [{ index: 0, ...TOOL_CALL }] }),
+  );
+  response.write(completionFrame({}, "tool_calls"));
+  response.write(
+    `data: ${JSON.stringify({ id: "chatcmpl-lab", object: "chat.completion.chunk", created: 0, model: CHAT_MODEL_ID, choices: [], usage })}\n\n`,
+  );
+  response.end("data: [DONE]\n\n");
+}
+
+async function readBody(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw new Error("request body too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function forward(request, response, body, mockPort) {
+  const upstream = httpRequest(
+    {
+      host: "127.0.0.1",
+      port: mockPort,
+      method: request.method,
+      path: request.url,
+      headers: { ...request.headers, host: `127.0.0.1:${String(mockPort)}` },
+    },
+    (reply) => {
+      response.writeHead(reply.statusCode ?? 502, reply.headers);
+      reply.pipe(response);
+    },
+  );
+  upstream.on("error", () => {
+    if (!response.headersSent) response.writeHead(502);
+    response.end();
+  });
+  upstream.end(body);
+}
+
+function createFront(mockPort, counts) {
+  return createServer((request, response) => {
+    void readBody(request).then(
+      (body) => {
+        const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+        if (pathname.endsWith("/chat/completions")) counts.chat += 1;
+        const answer = frontAnswer(request.method, pathname, body.toString("utf8"));
+        if (answer?.kind === "json") {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify(answer.body));
+        } else if (answer?.kind === "tool-call") {
+          writeToolCall(response, answer.stream);
+        } else {
+          forward(request, response, body, mockPort);
+        }
+      },
+      () => {
+        response.writeHead(413);
+        response.end();
+      },
+    );
+  });
+}
+
+async function healthy(origin, fetchImpl) {
+  try {
+    const response = await fetchImpl(`${origin}/healthz`);
+    await response.body?.cancel();
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function startMockProcess(spawn, port, fetchImpl) {
+  const child = spawn(process.execPath, [MODEL_MOCK_SCRIPT], {
+    env: { PATH: process.env.PATH ?? "", KEIKO_E2E_MODEL_PORT: String(port) },
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  let exited = false;
+  const gone = new Promise((resolveExit) => {
+    child.once("exit", () => {
+      exited = true;
+      resolveExit();
+    });
+    child.once("error", () => {
+      exited = true;
+      resolveExit();
+    });
+  });
+  const origin = `http://127.0.0.1:${String(port)}`;
+  for (let waited = 0; waited < READY_TIMEOUT_MS && !exited; waited += POLL_MS) {
+    if (await healthy(origin, fetchImpl)) return { child, gone }; // NOSONAR typescript:S9382 -- a poll
+    await delay(POLL_MS); // NOSONAR typescript:S9382 -- a poll is sequential
+  }
+  child.kill();
+  throw new BenchError("start", "the model mock did not become ready");
+}
+
+/**
+ * Starts the mock and its front (on `port`, default any free one). Returns `{ baseUrl, origin, port, chatRequests(), stop() }`;
+ * `baseUrl` ends in `/v1` and is what a person enters as the gateway's Base URL.
+ */
+export async function startModelMock({
+  port: frontPort = 0,
+  spawn = nodeSpawn,
+  reservePort = reserveLoopbackPort,
+  fetchImpl = (url) => globalThis.fetch(url),
+} = {}) {
+  const mockPort = await reservePort();
+  const mock = await startMockProcess(spawn, mockPort, fetchImpl);
+  const counts = { chat: 0 };
+  const front = createFront(mockPort, counts);
+  front.listen(frontPort, "127.0.0.1");
+  await once(front, "listening");
+  const { port } = front.address();
+  const origin = `http://127.0.0.1:${String(port)}`;
+  return {
+    origin,
+    port,
+    baseUrl: `${origin}/v1`,
+    chatRequests: () => counts.chat,
+    stop: async () => {
+      front.closeAllConnections();
+      await new Promise((resolveClose) => front.close(() => resolveClose()));
+      mock.child.kill();
+      await mock.gone;
+    },
+  };
+}

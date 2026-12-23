@@ -1,0 +1,172 @@
+// Upgrade lab (#4956), shared session helpers: the bench's output folder and its result files.
+//
+// A bench claims its output folder with an owner record, so only a folder it made itself is ever
+// emptied. `writeLabResult` writes `result.json` (body-free: statuses, digests, versions, durations)
+// and `summary.md`, and returns the exit code: 0 when no check has a failing status, 1 when one has,
+// 2 when the bench itself failed. Each bench names its own statuses and which of them fail. The
+// `verdictDigest` covers everything except durations and the `volatile` section, so two runs with
+// the same outcome have the same digest.
+import { createHash } from "node:crypto";
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { BenchError } from "./bench-error.mjs";
+
+const RESULT_SCHEMA_VERSION = 1;
+const VOLATILE_KEYS = new Set(["durationMs", "volatile"]);
+const BENCH_NAME = /^[a-z][a-z0-9-]{0,31}$/u;
+
+function ownerMarker(bench) {
+  return { name: `.keiko-lab-${bench}-output`, record: `keiko ${bench} lab output folder\n` };
+}
+
+/** JSON with sorted keys and without durations or the volatile section. */
+export function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const keys = Object.keys(value)
+      .filter((key) => !VOLATILE_KEYS.has(key) && value[key] !== undefined)
+      .toSorted((left, right) => left.localeCompare(right, "en"));
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+export function sha256(text) {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** The digest of everything that decides a verdict; `verdictDigest` itself is left out. */
+export function verdictDigest(document) {
+  const { verdictDigest: _ignored, ...rest } = document;
+  return sha256(canonicalJson(rest));
+}
+
+/** 2 when the bench failed, 1 when any check has a failing status, otherwise 0. */
+export function exitCodeFor({ benchFailure, checks, failingStatuses }) {
+  if (benchFailure !== undefined && benchFailure !== null) return 2;
+  return checks.some((check) => failingStatuses.includes(check.status)) ? 1 : 0;
+}
+
+/** The digest of a bench's own source files: names and contents, in a stable order. */
+export function labSourceDigest(root) {
+  const files = [];
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) files.push(path);
+    }
+  };
+  walk(root);
+  const hash = createHash("sha256");
+  for (const file of files.toSorted((left, right) => left.localeCompare(right, "en"))) {
+    hash.update(relative(root, file).split(sep).join("/"));
+    hash.update("\0");
+    hash.update(readFileSync(file).toString("utf8").replaceAll("\r\n", "\n"));
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+}
+
+function containsWorkingDirectory(target) {
+  let directory = realpathSync.native(process.cwd());
+  for (;;) {
+    const current = statSync(directory, { bigint: true });
+    if (target.dev === current.dev && target.ino === current.ino) return true;
+    const parent = dirname(directory);
+    if (parent === directory) return false;
+    directory = parent;
+  }
+}
+
+function claimedBy(out, marker) {
+  try {
+    const path = join(out, marker.name);
+    return lstatSync(path).isFile() && readFileSync(path, "utf8") === marker.record;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Makes `outDir` the bench's own folder: new, empty, or claimed by this bench before. A folder
+ * with anything else in it, a link, a filesystem root and the working directory or one of its
+ * parents are refused, never emptied.
+ */
+export function claimLabOutput(outDir, bench) {
+  if (!BENCH_NAME.test(bench)) throw new TypeError("a bench name is lowercase letters and dashes");
+  const out = resolve(outDir);
+  const marker = ownerMarker(bench);
+  const target = lstatSync(out, { bigint: true, throwIfNoEntry: false });
+  if (dirname(out) === out || (target !== undefined && containsWorkingDirectory(target))) {
+    throw new BenchError("output-folder", "refusing a root, the working directory or its parent");
+  }
+  if (target?.isSymbolicLink())
+    throw new BenchError("output-folder", "the output folder is a link");
+  if (target !== undefined && readdirSync(out).length > 0 && !claimedBy(out, marker)) {
+    throw new BenchError("output-folder", "the output folder holds files this bench did not write");
+  }
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, marker.name), marker.record);
+  return out;
+}
+
+/** Empties one sub-folder of a claimed output folder; refuses anything outside it. */
+export function resetLabFolder(outDir, name) {
+  const out = resolve(outDir);
+  const folder = resolve(out, name);
+  if (dirname(folder) !== out) throw new BenchError("output-folder", "not a direct sub-folder");
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
+function assertStatuses(checks, statuses) {
+  for (const check of checks) {
+    if (!statuses.includes(check.status)) {
+      throw new BenchError("internal", "a check carries a status the bench did not declare");
+    }
+  }
+}
+
+/**
+ * Writes `result.json` and `summary.md` to `outDir` and returns `{ exitCode, document }`. `checks`
+ * is the flat list every status counts from; `body` carries the bench's own sections.
+ */
+export function writeLabResult({
+  outDir,
+  bench,
+  labVersion,
+  checks,
+  statuses,
+  failingStatuses,
+  body = {},
+  benchFailure,
+  summary,
+}) {
+  assertStatuses(checks, statuses);
+  const exitCode = exitCodeFor({ benchFailure, checks, failingStatuses });
+  const document = {
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    bench,
+    labVersion,
+    exitCode,
+    benchFailure: benchFailure ?? null,
+    statuses: { declared: statuses, failing: failingStatuses },
+    ...body,
+    checks,
+  };
+  document.verdictDigest = verdictDigest(document);
+  writeFileSync(join(outDir, "result.json"), `${JSON.stringify(document, null, 2)}\n`);
+  writeFileSync(join(outDir, "summary.md"), summary === undefined ? "" : summary(document));
+  return { exitCode, document };
+}
