@@ -1602,6 +1602,7 @@ export type {
   validateCodingWorkbenchRuntimeQuestionsResponse,
 } from "./coding-workbench-runtime-questions.js";
 export type {
+  CodingWorkbenchNativeActionChange,
   CodingWorkbenchNativeActionReview,
   CodingWorkbenchNativeGitHubThread,
   CodingWorkbenchReviewRename,

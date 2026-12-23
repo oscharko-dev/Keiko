@@ -1166,6 +1166,10 @@ Restore reservation prevented release of the tool call. Known edit targets can p
 disjoint files. An admitted command with unknown targets holds the entire checkout until the
 host proves its process tree has exited. The event carries the requesting run's correlation
 and omits the path and the peer's identity.
+`file-changed` means that a file named by an approved edit had other content after the decision than
+when the question was asked, so the edit was refused and nothing was written. `nothing-to-review`
+also covers an edit whose change could not be shown as a whole; it was never asked. The change itself
+is shown on the approval review only and never reaches the line, which keeps `patchBytes` and counts.
 A read or list of an accepted external reference that the same call's approved
 `external_directory` card already named (exactly that target, still inside the approved directory)
 is recorded with `effect` `ask`, `outcome` `approved`, `approvalCarried` `external-directory` and no

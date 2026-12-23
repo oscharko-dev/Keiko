@@ -39,6 +39,11 @@ import {
   OPENCODE_NATIVE_POLICY_MAX_RESOURCES,
   OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
 } from "./opencodeNativePolicyPlugin.js";
+import {
+  openCodeNativeEditReview,
+  parseNativeEditChanges,
+  type OpenCodeNativeEditChange,
+} from "./opencodeNativeEditReview.js";
 import { physicalWorkspacePath, workspaceRelative } from "./opencodeNativePaths.js";
 import {
   ASSIGNMENT_WORD,
@@ -93,11 +98,15 @@ export interface OpenCodeNativePolicyRequest {
   readonly externalTarget?: string | undefined;
   /**
    * The UTF-8 size of the unified diff the producer computed for a proposed `edit` (its permission
-   * metadata), measured by the plugin so no content leaves the runtime. The run's patch budget is
-   * charged with it before the effect (#3897 review). Absent when the producer attached no diff,
+   * metadata), measured by the plugin. The run's patch budget is charged with it before the effect (#3897 review). Absent when the producer attached no diff,
    * which it does exactly when the edit cannot apply (no match, or an ambiguous one).
    */
   readonly patchBytes?: number | undefined;
+  /**
+   * That diff itself, file by file, for the person who decides about the edit. Absent when the
+   * producer attached none or when it is too large to be shown; such an edit is never asked.
+   */
+  readonly changes?: readonly OpenCodeNativeEditChange[] | undefined;
   /**
    * The session a Code Mode `session_move` names (#3903 AC4); absent when it moves the calling
    * session. Only the calling session may be moved.
@@ -861,7 +870,7 @@ function parseOptionalFields(
 ):
   | Pick<
       OpenCodeNativePolicyRequest,
-      "agent" | "source" | "searchPath" | "patchBytes" | "externalTarget"
+      "agent" | "source" | "searchPath" | "patchBytes" | "changes" | "externalTarget"
     >
   | undefined {
   const agent = parseAgent(record.agent);
@@ -870,11 +879,14 @@ function parseOptionalFields(
   const patchBytes = parsePatchBytes(record.patchBytes);
   if (agent === null || source === null || paths === undefined || patchBytes === null)
     return undefined;
+  const changes = parseNativeEditChanges(record.changes, patchBytes);
+  if (changes === null) return undefined;
   return {
     ...(agent === undefined ? {} : { agent }),
     ...(source === undefined ? {} : { source }),
     ...paths,
     ...(patchBytes === undefined ? {} : { patchBytes }),
+    ...(changes === undefined ? {} : { changes }),
   };
 }
 
@@ -1088,14 +1100,30 @@ function reviewableAsk(
       message: NOTHING_TO_REVIEW_MESSAGE,
       classification,
     };
+  if (EDIT_ACTIONS.has(request.permission) && request.changes === undefined)
+    return {
+      effect: "deny",
+      reason: "nothing-to-review",
+      message: request.patchBytes === undefined ? EDIT_WITHOUT_CHANGE : EDIT_NOT_SHOWABLE,
+      classification,
+    };
   return {
     effect: "ask",
     classification,
-    event: askEvent(request, classification, input.nowMs),
+    event: askEvent(input, classification),
     actionId:
       request.source === undefined ? undefined : `${request.sessionID}:${request.source.id}`,
   };
 }
+
+/**
+ * An edit the person cannot be shown is refused at once, never put to them as a bare file name.
+ * The producer attaches no diff exactly when the edit cannot apply, so nothing is lost by it.
+ */
+const EDIT_WITHOUT_CHANGE =
+  "Keiko refused this action: the edit does not apply to the current file, so there is no change to review. Read the file again, repeat the edit with text that occurs exactly once, or set replaceAll.";
+const EDIT_NOT_SHOWABLE =
+  "Keiko refused this action: the change is too large to be shown to the person who approves it. Split it into several smaller edits and try again.";
 
 const NOTHING_TO_REVIEW_MESSAGE =
   "Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in `code`), or use the shell, read or edit tool.";
@@ -2943,10 +2971,10 @@ function reservedShellCommand(command: string): boolean {
 }
 
 function askEvent(
-  request: OpenCodeNativePolicyRequest,
+  input: OpenCodeNativePolicyInput,
   classification: OpenCodeNativeActionClassification,
-  nowMs: number,
 ): SidecarPermissionEvent {
+  const { request, nowMs } = input;
   const requestId = projectOpenCodePermissionRequestId(`per_${randomBytes(16).toString("hex")}`);
   if (requestId === undefined) throw new Error("native-policy-request-id-invalid");
   return {
@@ -2965,7 +2993,13 @@ function askEvent(
     ...(classification.kind === "command-execution" || classification.label === "native-mcp"
       ? { commandLabel: classification.label }
       : {}),
-    nativeAction: { permission: request.permission, resources: cardResources(request) },
+    nativeAction: {
+      permission: request.permission,
+      resources: cardResources(request),
+      ...(request.changes === undefined
+        ? {}
+        : { edit: openCodeNativeEditReview(request.changes, input.workspaceRoot) }),
+    },
     ...(request.source === undefined ? {} : { callId: request.source.id }),
   };
 }
@@ -3060,6 +3094,7 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
         "authority-refused",
         "template-refused",
         "workspace-busy",
+        "file-changed",
       ],
     },
     // O-13: which native tool the decision was about, so a log tells a bash call from an edit.
@@ -3148,7 +3183,8 @@ export type OpenCodeNativePolicyOutcome =
   | "unavailable"
   | "authority-refused"
   | "template-refused"
-  | "workspace-busy";
+  | "workspace-busy"
+  | "file-changed";
 
 /** The native session that asked: the run's own session or an admitted child session (#3897). */
 export type OpenCodeNativeSessionRelation = "primary" | "child";

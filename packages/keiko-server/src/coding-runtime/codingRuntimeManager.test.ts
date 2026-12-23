@@ -9,6 +9,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { decideOpenCodeNativePolicy } from "./opencodeNativePolicy.js";
 import { mcpToolAction } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -7826,6 +7827,97 @@ function nativeGitHubReviewAsk(
     nativeAction: { ...event.nativeAction, githubReview: REVIEW_PREVIEW },
   };
 }
+
+it("shows a native edit with the change it would write and keeps the change off the event stream", async () => {
+  const fixture = createManagedFixture();
+  const harness = createSpawnHarness();
+  const events: CodingWorkbenchRuntimeEvent[] = [];
+  let ask: ((event: SidecarPermissionEvent) => void) | undefined;
+  const manager = createTestCodingRuntimeManager({
+    supervisor: testSupervisor(harness.spawn),
+    processEnv: {},
+    nowIso: () => "2026-07-07T13:00:00.000Z",
+    onRuntimeEvent: (event) => {
+      events.push(event);
+    },
+    openCodeLifecycleAdapter: {
+      handshake: (input) => {
+        ask = input.onPermission;
+        return Promise.resolve({ ok: true });
+      },
+    },
+  });
+  await manager.start(
+    governedAssistRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+  );
+  if (!ask) throw new Error("Missing native approval channel");
+  const decision = decideOpenCodeNativePolicy({
+    mode: "governed-assist",
+    workspaceRoot: fixture.workspaceRoot,
+    nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
+    request: {
+      runId: "run-1991",
+      sessionID: "ses_fixture",
+      permission: "edit",
+      resources: ["src/a.ts", "src/old.ts", "src/b.ts"],
+      changes: [
+        {
+          file: "src/a.ts",
+          status: "added",
+          patch: "--- src/a.ts\n+++ src/a.ts\n@@ -0,0 +1,2 @@\n+PRIVATE_LINE\n+--- x\n",
+        },
+        {
+          file: "src/b.ts",
+          status: "modified",
+          patch: `--- ${fixture.workspaceRoot}/src/old.ts\n+++ x\n@@ -1,2 +1,1 @@\n-gone\n keep\n`,
+        },
+      ],
+    },
+  });
+  if (decision.effect !== "ask") throw new Error("Expected an edit ask");
+  ask(decision.event);
+  expect(manager.pendingApprovalReview("run-1991", decision.event.requestId)).toEqual({
+    requestId: decision.event.requestId,
+    nativeAction: {
+      permission: "edit",
+      resources: ["src/a.ts", "src/old.ts", "src/b.ts"],
+      changes: [
+        { path: "src/a.ts", status: "added", patch: "@@ -0,0 +1,2 @@\n+PRIVATE_LINE\n+--- x\n" },
+        {
+          path: "src/b.ts",
+          previousPath: "src/old.ts",
+          status: "modified",
+          patch: "@@ -1,2 +1,1 @@\n-gone\n keep\n",
+        },
+      ],
+    },
+    paths: ["src/a.ts", "src/old.ts", "src/b.ts"],
+    pathsTruncated: false,
+    fileCount: 3,
+    addedLines: 2,
+    deletedLines: 1,
+  });
+  expect(events.some(({ kind }) => kind === "permission-requested")).toBe(true);
+  expect(JSON.stringify(events)).not.toContain("PRIVATE_LINE");
+  // Reviews wait in memory: full-size changes push out the oldest, never the one just asked.
+  const patch = `@@ -0,0 +1 @@\n+${"x".repeat(GOVERNED_PATCH_MAX_BYTES - 32)}\n`;
+  const large = ["1", "2", "3", "4", "5"].map((index) => `permission-${index}`);
+  for (const requestId of large) {
+    const edit = { changes: [{ path: "src/a.ts", status: "added" as const, patch }], digest: "" };
+    ask({
+      ...decision.event,
+      requestId,
+      nativeAction: { permission: "edit", resources: ["src/a.ts"], edit },
+    });
+  }
+  const kept = [decision.event.requestId, ...large].filter(
+    (requestId) => manager.pendingApprovalReview("run-1991", requestId) !== undefined,
+  );
+  expect(kept).toEqual(large.slice(1));
+  const stopping = manager.stop("run-1991");
+  harness.children[0]?.exit(0);
+  await stopping;
+});
 
 it.each(REVIEW_MODES)(
   "holds a native GitHub thread resolution for a person in %s",

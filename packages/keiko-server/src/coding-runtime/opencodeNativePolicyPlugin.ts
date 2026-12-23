@@ -1,5 +1,6 @@
 import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import {
+  GOVERNED_PATCH_MAX_BYTES,
   GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS,
   GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/tools";
@@ -334,7 +335,9 @@ function scheduleSource(): readonly string[] {
 function patchBytesSource(): readonly string[] {
   return [
     "const ENCODER = new TextEncoder();",
-    "// The size of the unified diff the producer computed for a proposed edit; only the size leaves.",
+    `const MAX_CHANGE_BYTES = ${String(GOVERNED_PATCH_MAX_BYTES)};`,
+    `const MAX_CHANGE_JSON_CHARS = ${String(2 * GOVERNED_PATCH_MAX_BYTES)};`,
+    "// The size of the unified diff the producer computed for a proposed edit; the run is charged with it.",
     "// No diff means the edit cannot apply; one this plugin cannot measure is reported as -1, which",
     "// the server refuses, so a changed producer is refused rather than left uncharged.",
     "function patchBytes(event) {",
@@ -344,6 +347,16 @@ function patchBytesSource(): readonly string[] {
     '  const parts = Array.isArray(metadata.files) ? metadata.files.map((file) => (file && typeof file === "object" ? file.patch : undefined)) : [metadata.diff].flat();',
     '  if (parts.length === 0 || parts.some((part) => typeof part !== "string")) return -1;',
     "  return parts.reduce((total, part) => total + ENCODER.encode(part).length, 0);",
+    "}",
+    "// The diff itself, for the person who decides; the text is what patchBytes measured. null when",
+    "// it cannot be shown as a whole: the server then refuses to ask instead of asking blindly.",
+    "function changes(event) {",
+    "  const bytes = patchBytes(event);",
+    "  const files = event.metadata?.files;",
+    "  if (bytes === null || bytes < 0 || bytes > MAX_CHANGE_BYTES || !Array.isArray(files)) return null;",
+    '  if (files.some((file) => typeof file.file !== "string" || typeof file.status !== "string")) return null;',
+    "  const list = files.map(({ file, status, patch }) => ({ file, status, patch }));",
+    "  return JSON.stringify(list).length > MAX_CHANGE_JSON_CHARS ? null : list;",
     "}",
   ];
 }
@@ -356,7 +369,7 @@ function policyEvaluationSource(): readonly string[] {
     "  const resources = boundedResources(event.resources);",
     '  if (resources === null) return { effect: "deny", message: OVERSIZED_MESSAGE };',
     "  try {",
-    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
+    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), changes: changes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
     '    const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',

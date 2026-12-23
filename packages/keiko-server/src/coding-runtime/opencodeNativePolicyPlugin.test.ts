@@ -1,5 +1,6 @@
 import { Script } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import {
   CODING_GITHUB_SERVER_NAME,
   GITHUB_NATIVE_CALL_FIELD,
@@ -306,19 +307,55 @@ describe("generated native policy plugin forwarding and precedence (#3897 audit)
     expect(harness.requests[1]).toMatchObject({ externalTarget: "/ext/64.md" });
   });
 
-  it("forwards only the UTF-8 size of the producer's diff of an edit, never the diff", async () => {
-    const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+n\u00e9w\n";
+  // The person who decides must see the change itself, not only its size (ADR-0129 D1).
+  it("forwards the producer's diff of an edit unchanged, with its UTF-8 size", async () => {
+    const patch = "--- src/a.ts\n+++ src/a.ts\n@@ -1 +1 @@\n-old\n+n\u00e9w\n";
     const harness = await pluginHarness();
-    const edit = { ...event(["src/a.ts"]), metadata: { files: [{ file: "src/a.ts", patch }] } };
+    const file = { file: "src/a.ts", status: "modified", patch };
+    const edit = {
+      ...event(["src/a.ts"]),
+      metadata: { files: [{ ...file, additions: 1, deletions: 1 }] },
+    };
     await harness.evaluate(edit);
     expect(harness.requests[0]).toMatchObject({ patchBytes: Buffer.byteLength(patch, "utf8") });
-    expect(JSON.stringify(harness.requests[0])).not.toContain("+n\u00e9w");
+    expect((harness.requests[0] as { readonly changes?: unknown }).changes).toEqual([file]);
     const patched = {
       ...event(["src/a.ts", "src/b.ts"]),
       metadata: { filepath: "src/a.ts, src/b.ts", diff: [patch, patch] },
     };
     await harness.evaluate(patched);
-    expect(harness.requests[1]).toMatchObject({ patchBytes: 2 * Buffer.byteLength(patch, "utf8") });
+    expect(harness.requests[1]).toMatchObject({
+      patchBytes: 2 * Buffer.byteLength(patch, "utf8"),
+      changes: null,
+    });
+  });
+
+  it("forwards no change it cannot forward as a whole", async () => {
+    const harness = await pluginHarness();
+    const edit = (files: readonly unknown[]): PermissionEvent => ({
+      ...event(["src/a.ts"]),
+      metadata: { files },
+    });
+    const whole = { file: "src/a.ts", status: "added", patch: "+a" };
+    await harness.evaluate(edit([whole, { file: "src/b.ts", patch: "+b" }]));
+    await harness.evaluate(edit([whole, { status: "added", patch: "+b" }]));
+    await harness.evaluate(edit([whole, { file: "src/b.ts", status: "added" }]));
+    await harness.evaluate(edit([{ ...whole, patch: "x".repeat(GOVERNED_PATCH_MAX_BYTES + 1) }]));
+    await harness.evaluate(
+      edit([{ ...whole, patch: "\u0001".repeat(GOVERNED_PATCH_MAX_BYTES / 2) }]),
+    );
+    await harness.evaluate({ ...edit([whole]), action: "read" });
+    await harness.evaluate(edit([{ ...whole, patch: "x".repeat(GOVERNED_PATCH_MAX_BYTES) }]));
+    const sent = harness.requests as readonly { readonly changes?: readonly unknown[] | null }[];
+    expect(sent.map(({ changes }) => changes?.length ?? null)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      1,
+    ]);
   });
 
   it("reports an edit without a diff as unmeasured and one it cannot measure as -1", async () => {

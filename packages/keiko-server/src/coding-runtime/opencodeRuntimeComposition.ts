@@ -296,6 +296,11 @@ import {
   type OpenCodeNativeMcpGrants,
 } from "./opencodeNativePolicy.js";
 import {
+  captureNativeEditBase,
+  nativeEditBaseChanged,
+  type OpenCodeNativeEditBase,
+} from "./opencodeNativeEditReview.js";
+import {
   mcpServersNeedingIssuerValidation,
   openCodeNativeMcpAdmission,
   type AdmittedMcpOAuthServer,
@@ -6155,6 +6160,7 @@ export async function humanDecidedOutcome(
   const carried = carriedExternalApproval(run, request, decision);
   if (carried !== undefined) return carriedOutcome(carried, decision, context.recheck);
   let outcome: OpenCodeNativePolicyOutcome = "allowed";
+  let changedMeanwhile: NativePolicySettlement | undefined;
   let githubReviewProof: CodingGitHubReviewProof | undefined;
   if (decision.effect === "ask") {
     const ask = await githubWriteAsk(decision, run, request, deps, signal);
@@ -6164,12 +6170,29 @@ export async function humanDecidedOutcome(
         refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
       };
     githubReviewProof = ask.proof;
+    const base = await captureNativeEditBase(request, run.workspaceRoot);
     outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
+    changedMeanwhile = await fileChangedMeanwhile(outcome, base);
   }
   noteDeniedVerification(run, deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
-  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome, githubReviewProof };
+  return (
+    staleAfterHumanDecision(decision, context.recheck) ??
+    changedMeanwhile ?? { outcome, githubReviewProof }
+  );
 }
+
+/** An approved edit only counts for the file contents its shown change was computed from. */
+async function fileChangedMeanwhile(
+  outcome: OpenCodeNativePolicyOutcome,
+  base: OpenCodeNativeEditBase,
+): Promise<NativePolicySettlement | undefined> {
+  if (outcome !== "approved" || !(await nativeEditBaseChanged(base))) return undefined;
+  return { outcome: "file-changed", refusal: FILE_CHANGED_REFUSAL };
+}
+
+const FILE_CHANGED_REFUSAL =
+  "Keiko refused this action: the file was changed by someone else while the person was reviewing this edit, so nothing was written. Read the file again and repeat the edit on its current content.";
 
 /**
  * A read the person approved on its call's external directory card: the policy runs once more, as

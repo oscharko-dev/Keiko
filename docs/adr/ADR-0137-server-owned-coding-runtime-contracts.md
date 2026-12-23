@@ -3198,7 +3198,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   carry a closed `native-*` command label. The run pauses for the human like any ask, and approve
   or deny settle through the permission port alone, with no Keiko authority minted or declined.
   The Workbench enables Approve only once the authenticated review channel shows the action's own
-  command, paths or address. An ask the orchestrator cannot challenge is recorded as
+  command, address or, for an edit, the exact change of every file. An ask the orchestrator cannot challenge is recorded as
   `coding-runtime.event.dropped` with `challenge-invalid` instead of vanishing.
 - **The policy hook never clips authority input.** A permission request whose resource list
   exceeds the bounds (64 resources, 2,048 characters each) or holds a non-string is denied in the
@@ -3225,7 +3225,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   only spend the budget faster. A proposed edit also reserves patch bytes on the same reservation
   (PR #4064 audit: native writes were charged no patch bytes at all): the producer attaches its own
   unified diff of the edit to the permission check (`files[].patch` for `edit` and `write`, `diff`
-  for `patch`), the plugin forwards only its UTF-8 size (`patchBytes`), and a budget it would exceed
+  for `patch`), the plugin forwards its UTF-8 size (`patchBytes`), and a budget it would exceed
   refuses the edit before the runtime writes. That is the measure the mapped path charges for a
   materialized patch. An edit the producer attached no diff to cannot apply (no match, or an
   ambiguous one) and spends only its call; a diff the plugin cannot measure is a malformed ask and
@@ -3233,6 +3233,19 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   tool-call budget and the command policy, and the files it changes are not counted in patch
   bytes. A refused, revoked, expired, exhausted or aborted action is denied and
   recorded as `authority-refused` or `cancelled`; a wiring without the owner refuses every action.
+- **An edit is approved as the change it is, not as a file name.** Beside the size the plugin
+  forwards the producer's diff itself (`changes`: file, kind of change and text). The policy accepts
+  it only when its bytes are the measured ones, and the approval review shows it file by file,
+  complete, on the authenticated channel; the Activity Log keeps the counts and sizes only. The
+  shown text has the credential floor removed (`masked` says so), writes invisible and reordering
+  characters out as code points and drops the producer's file header, which can hold an absolute
+  path. A digest of the raw change belongs to the ask, so two different changes never share one
+  question. An edit that would have to be asked but cannot be shown as a whole (it does not apply,
+  or it is larger than the governed patch) is refused at once as `nothing-to-review`, with a message
+  that tells the model how to go on. OpenCode computes the new content before it asks and does not
+  read the file again before it writes. The server therefore keeps a digest of every named file while
+  the question is open; when one differs after the approval, the edit is refused as `file-changed`
+  and nothing is written. The mapped profile keeps its governed changeset approval unchanged.
 - **A selected private skill reaches every productive dispatch.** The Markdown skill pinned on a
   Coding conversation (#4025) is bound to the run's task turn when the run begins, through the
   conversation store's existing immutable turn binding. The coding gateway route resolves that

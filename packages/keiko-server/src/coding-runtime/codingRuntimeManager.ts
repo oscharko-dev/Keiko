@@ -11,6 +11,7 @@ import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
 import { isGitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { PortableTreeAttestationError } from "@oscharko-dev/keiko-security/portable-tree-attestation";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   recordReapStage,
@@ -51,6 +52,8 @@ import type {
   CodingWorkbenchActionClass,
   CodingWorkbenchConnectorScope,
   CodingWorkbenchMode,
+  CodingWorkbenchNativeActionChange,
+  CodingWorkbenchNativeActionReview,
   CodingWorkbenchModelSource,
   CodingWorkbenchPermissionRequest,
   CodingWorkbenchPolicyResourceScope,
@@ -97,6 +100,7 @@ import {
 import {
   parseCodingSidecarEventLine,
   type SidecarHealthEvent,
+  type SidecarNativeAction,
   type SidecarPermissionEvent,
 } from "./codingSidecarEventParser.js";
 import {
@@ -4136,6 +4140,12 @@ function unavailableRuntimeActionEvent(
  */
 /** The most asks whose review facts a run keeps; the runtime's own pending-ask bound. */
 const MAX_PENDING_APPROVAL_REVIEWS = 64;
+/** The most change text those reviews keep together: asks wait in parallel, but not at full size. */
+const MAX_PENDING_APPROVAL_REVIEW_CHARS = 4 * GOVERNED_PATCH_MAX_BYTES;
+
+function reviewedChars(review: CodingWorkbenchRuntimePendingApprovalReview): number {
+  return (review.nativeAction?.changes ?? []).reduce((sum, { patch }) => sum + patch.length, 0);
+}
 
 function rememberApprovalReview(
   reviews: Map<string, CodingWorkbenchRuntimePendingApprovalReview>,
@@ -4144,9 +4154,13 @@ function rememberApprovalReview(
   if (review === undefined) return;
   reviews.delete(review.requestId);
   reviews.set(review.requestId, review);
-  for (const oldest of reviews.keys()) {
-    if (reviews.size <= MAX_PENDING_APPROVAL_REVIEWS) break;
-    reviews.delete(oldest);
+  let chars = [...reviews.values()].reduce((sum, kept) => sum + reviewedChars(kept), 0);
+  for (const [requestId, oldest] of reviews) {
+    const fits =
+      reviews.size <= MAX_PENDING_APPROVAL_REVIEWS && chars <= MAX_PENDING_APPROVAL_REVIEW_CHARS;
+    if (fits || oldest === review) break;
+    chars -= reviewedChars(oldest);
+    reviews.delete(requestId);
   }
 }
 
@@ -4232,8 +4246,8 @@ function verificationReviewFacts(
 
 /**
  * The native OpenCode action a policy ask waits on (#3897): the permission and the resources it
- * named, so the human decides about the real command, URL or path. An edit's contained paths are
- * carried in `paths` as well; other actions carry no path list. Like the governed file-edit
+ * named, so the human decides about the real command, URL or path. An edit carries the change it
+ * would write and its contained paths in `paths` as well; other actions carry no path list. Like the governed file-edit
  * facts, this is model-selected text on the authenticated review channel only.
  */
 function nativeActionReviewFacts(
@@ -4241,33 +4255,49 @@ function nativeActionReviewFacts(
 ): CodingWorkbenchRuntimePendingApprovalReview | undefined {
   const action = event.nativeAction;
   if (action === undefined) return undefined;
-  const paths =
-    event.kind === "workspace-write"
-      ? [...new Set(action.resources)].slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS)
-      : [];
+  const files = event.kind === "workspace-write" ? [...new Set(action.resources)] : [];
+  const paths = files.slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS);
   const pending: CodingWorkbenchRuntimePendingApprovalReview = {
     requestId: event.requestId,
-    nativeAction: {
-      permission: action.permission,
-      resources: action.resources,
-      ...(action.jira === undefined ? {} : { jira: action.jira }),
-      ...(action.githubReview === undefined ? {} : { githubReview: action.githubReview }),
-      ...(action.githubThreadDigest === undefined || action.githubThread === undefined
-        ? {}
-        : { githubThread: action.githubThread }),
-    },
+    nativeAction: nativeActionReview(action),
     paths,
-    pathsTruncated: false,
-    fileCount: paths.length,
-    addedLines: 0,
-    deletedLines: 0,
+    pathsTruncated: files.length > paths.length,
+    fileCount: files.length,
+    ...changedLineCounts(action.edit?.changes ?? []),
   };
   return validateCodingWorkbenchRuntimeApprovalReviewChannelPayload({
     session: "active",
     pending,
   }).ok
     ? pending
-    : { ...pending, paths: [], fileCount: 0 };
+    : { ...pending, paths: [], pathsTruncated: false, fileCount: 0 };
+}
+
+function nativeActionReview(action: SidecarNativeAction): CodingWorkbenchNativeActionReview {
+  return {
+    permission: action.permission,
+    resources: action.resources,
+    ...(action.jira === undefined ? {} : { jira: action.jira }),
+    ...(action.githubReview === undefined ? {} : { githubReview: action.githubReview }),
+    ...(action.githubThreadDigest === undefined || action.githubThread === undefined
+      ? {}
+      : { githubThread: action.githubThread }),
+    ...(action.edit === undefined ? {} : { changes: action.edit.changes }),
+  };
+}
+
+/** Counted from the lines the person is shown; the texts carry hunks only, no file header. */
+function changedLineCounts(changes: readonly CodingWorkbenchNativeActionChange[]): {
+  readonly addedLines: number;
+  readonly deletedLines: number;
+} {
+  let addedLines = 0;
+  let deletedLines = 0;
+  for (const { patch } of changes) {
+    addedLines += patch.match(/^\+/gmu)?.length ?? 0;
+    deletedLines += patch.match(/^-/gmu)?.length ?? 0;
+  }
+  return { addedLines, deletedLines };
 }
 
 /**

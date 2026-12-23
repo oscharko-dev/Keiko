@@ -6175,6 +6175,76 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
   });
 
   // #4271 A2: the human may take minutes; a link swapped in meanwhile must not ride the approval.
+  /** An edit ask as OpenCode raises it: its files and one unified diff for each. */
+  const producerEdit = (files: readonly string[]): Readonly<Record<string, unknown>> => {
+    const changes = files.map((file) => ({
+      file,
+      status: "modified",
+      patch: `--- ${file}\n+++ ${file}\n@@ -1,1 +1,1 @@\n-one\n+PRIVATE_CONTENT\n`,
+    }));
+    return {
+      resources: files,
+      changes,
+      patchBytes: changes.reduce((total, { patch }) => total + Buffer.byteLength(patch), 0),
+    };
+  };
+
+  it.each([
+    ["keeps", "approved", "allow"],
+    ["changes", "file-changed", "deny"],
+  ] as const)(
+    "answers an approved edit for a file that %s while the question is open with %s",
+    async (_what, outcome, effect) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const admit = admitWith(CHARGED);
+      const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      const file = join(workspaceRoot, "reviewed.md");
+      writeFileSync(file, "one\n");
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const answer = fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({ ...ask, ...producerEdit(["reviewed.md"]) }),
+        });
+        await vi.waitFor(() => {
+          expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
+        });
+        const permission = runtimeEvents.find(
+          (event) => event.kind === "permission-requested",
+        )?.permissionRequest;
+        if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
+        if (outcome === "file-changed") writeFileSync(file, "edited by the person\n");
+        await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
+        const response = JSON.parse((await answer).body) as Record<string, unknown>;
+        expect(response).toMatchObject({ effect });
+        expect(admit).toHaveBeenCalledTimes(effect === "allow" ? 1 : 0);
+        if (effect === "deny")
+          expect(response.message).toContain("changed by someone else while the person was review");
+        const decided = activityLog.events.find(
+          (event) => event.op === "coding-runtime.native-policy.decided",
+        );
+        expect(decided).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { effect: "ask", outcome, permission: "edit" },
+        });
+        expect(JSON.stringify([runtimeEvents, activityLog.events])).not.toContain(
+          "PRIVATE_CONTENT",
+        );
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   it("re-checks the paths after the human approved, so a link swapped in while waiting is refused", async (testContext) => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
     const activityLog = createBufferedServerLogSink();
@@ -6193,7 +6263,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       const answer = fixture.runtime.toolBridge.handle({
         method: "POST",
         headers: new Headers(authorized),
-        body: JSON.stringify({ ...ask, resources: ["swapped.md"] }),
+        body: JSON.stringify({ ...ask, ...producerEdit(["swapped.md"]) }),
       });
       await vi.waitFor(() => {
         expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);

@@ -17,6 +17,8 @@ import {
 import { CODING_WORKBENCH_RUNTIME_API_ID_MAX_CHARS } from "./coding-workbench-runtime-api.js";
 import { isPortableWorkspaceRelativePath } from "./workspace-contract-primitives.js";
 import { isMcpToolActionName } from "./mcp-servers.js";
+import { GOVERNED_PATCH_MAX_BYTES } from "./patch-limits.js";
+import { stripUnsafeFormatChars } from "./text-safety.js";
 import {
   isGitHubConnectorRepositorySlug,
   isGitHubReviewConfirmation,
@@ -56,8 +58,8 @@ export type CodingWorkbenchRuntimeApprovalReviewSession =
  * The paths are MODEL-SELECTED and therefore untrusted: they travel only over the authenticated
  * app-session channel, never through a general runtime snapshot or the SSE projection (#2644), they
  * are rendered as transient text and never as markup, and they are never written to durable
- * evidence. Patch content and file bodies are not part of this contract. A verified commit also
- * carries its bounded intended message for human review; that message stays on this channel.
+ * evidence. A native edit also carries its exact change (`nativeAction.changes`); file bodies are not
+ * part of this contract. A verified commit also carries its bounded intended message for human review; that message stays on this channel.
  */
 /**
  * The native OpenCode action a pending approval would run (#3897): the permission OpenCode
@@ -77,7 +79,37 @@ export interface CodingWorkbenchNativeActionReview {
   readonly githubReview?: GitHubReviewConfirmation;
   /** A review thread the run would resolve, as Keiko previewed it from the run's Pod. */
   readonly githubThread?: CodingWorkbenchNativeGitHubThread;
+  /**
+   * The exact change an edit ask would write, file by file, in the order it is written. Never cut:
+   * a change that cannot be shown as a whole is refused before it is asked.
+   */
+  readonly changes?: readonly CodingWorkbenchNativeActionChange[];
 }
+
+export const CODING_WORKBENCH_NATIVE_ACTION_CHANGE_STATUSES = [
+  "added",
+  "deleted",
+  "modified",
+] as const;
+
+/** One file of a pending native edit. MODEL-WRITTEN content, rendered as text, never evidence. */
+export interface CodingWorkbenchNativeActionChange {
+  /** The file as it is named after the change. */
+  readonly path: string;
+  /** The name the file has now, when the change also moves it. */
+  readonly previousPath?: string;
+  readonly status: (typeof CODING_WORKBENCH_NATIVE_ACTION_CHANGE_STATUSES)[number];
+  /**
+   * The hunks of the unified diff from the first `@@` on, without a file header; empty when no line
+   * changes (an empty new file, a plain move). Invisible and reordering characters are written out.
+   */
+  readonly patch: string;
+  /** Present when a credential was removed from the shown text; the written text still has it. */
+  readonly masked?: true;
+}
+
+/** All shown texts of one ask: the governed patch bound, with room for written-out characters. */
+export const CODING_WORKBENCH_NATIVE_ACTION_CHANGES_MAX_CHARS = 2 * GOVERNED_PATCH_MAX_BYTES;
 
 /** Where a Coding run would resolve a review thread: the repository, pull request and thread. */
 export interface CodingWorkbenchNativeGitHubThread {
@@ -339,16 +371,22 @@ function validateNativeActionReview(pending: Record<string, unknown>, errors: st
   errors.push(
     ...exactKeys(
       value,
-      ["permission", "resources", "jira", "githubReview", "githubThread"],
+      ["permission", "resources", "jira", "githubReview", "githubThread", "changes"],
       "nativeAction",
     ),
   );
   if (value.jira !== undefined) validateNativeJiraReview(value.jira, errors);
   validateNativeGitHubReview(value, errors);
+  if (!validNativeChanges(value))
+    errors.push("nativeAction.changes must be the bounded change of an edit of its own");
   if (!isMcpToolActionName(value.permission))
     validateSafeId(value.permission, "nativeAction.permission", errors, 64);
   if (!validNativeResources(value.resources))
     errors.push("nativeAction.resources must be a bounded array of display text");
+  validateNativeActionPending(pending, errors);
+}
+
+function validateNativeActionPending(pending: Record<string, unknown>, errors: string[]): void {
   if (pending.draftDelivery !== undefined || pending.verifiedCommit !== undefined)
     errors.push("a native action review cannot carry delivery or commit authority");
   if (!Array.isArray(pending.paths)) {
@@ -512,6 +550,46 @@ function validNativeResources(value: unknown): boolean {
         { minChars: 0 },
       ),
     )
+  );
+}
+
+function validNativeChanges(action: Record<string, unknown>): boolean {
+  const { changes } = action;
+  if (changes === undefined) return true;
+  if (action.jira !== undefined || action.githubReview !== undefined) return false;
+  if (action.githubThread !== undefined || !Array.isArray(changes)) return false;
+  if (changes.length === 0 || changes.length > CODING_WORKBENCH_NATIVE_ACTION_REVIEW_MAX_RESOURCES)
+    return false;
+  if (!changes.every(validNativeChange)) return false;
+  const chars = changes.reduce((total, change) => total + change.patch.length, 0);
+  return chars <= CODING_WORKBENCH_NATIVE_ACTION_CHANGES_MAX_CHARS;
+}
+
+function validNativeChange(value: unknown): value is CodingWorkbenchNativeActionChange {
+  return (
+    isRecord(value) &&
+    exactKeys(value, ["path", "previousPath", "status", "patch", "masked"], "change").length ===
+      0 &&
+    validNativeChangePath(value.path) &&
+    (value.previousPath === undefined || validNativeChangePath(value.previousPath)) &&
+    isOneOf(value.status, CODING_WORKBENCH_NATIVE_ACTION_CHANGE_STATUSES) &&
+    validNativeChangePatch(value.patch) &&
+    (value.masked === undefined || value.masked === true)
+  );
+}
+
+function validNativeChangePatch(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (value === "" || value.startsWith("@@ ")) &&
+    stripUnsafeFormatChars(value) === value
+  );
+}
+
+function validNativeChangePath(value: unknown): boolean {
+  return validateUntrustedDisplayText(
+    value,
+    CODING_WORKBENCH_NATIVE_ACTION_REVIEW_RESOURCE_MAX_CHARS,
   );
 }
 

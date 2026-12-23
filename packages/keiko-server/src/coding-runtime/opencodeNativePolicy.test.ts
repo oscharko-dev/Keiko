@@ -45,6 +45,21 @@ import {
 const WORKSPACE = "/tmp/keiko-native-policy/workspace";
 const NOW = Date.parse("2026-10-23T12:00:00.000Z");
 
+/** What OpenCode attaches to an edit that applies: one unified diff per file. */
+function producerEdit(
+  files: readonly string[],
+): Pick<OpenCodeNativePolicyRequest, "changes" | "patchBytes"> {
+  const changes = files.map((file) => ({
+    file,
+    status: "modified" as const,
+    patch: `Index: ${file}\n--- ${file}\n+++ ${file}\n@@ -1,1 +1,1 @@\n-old\n+new\n`,
+  }));
+  return {
+    changes,
+    patchBytes: changes.reduce((total, { patch }) => total + Buffer.byteLength(patch), 0),
+  };
+}
+
 function request(
   permission: string,
   resources: readonly string[],
@@ -57,6 +72,7 @@ function request(
     permission,
     resources,
     source: { messageID: "msg_1", id: "call_1" },
+    ...(permission === "edit" ? producerEdit(resources) : {}),
     ...overrides,
   };
 }
@@ -147,6 +163,18 @@ describe("native policy request parsing", () => {
     expect(parseOpenCodeNativePolicyRequest({ ...body, patchBytes: 0 })).toMatchObject({
       patchBytes: 0,
     });
+    const change = { file: "src/a.ts", status: "modified", patch: "+ü" };
+    const measured = { ...body, patchBytes: 3 };
+    expect(parseOpenCodeNativePolicyRequest({ ...measured, changes: [change] })).toMatchObject({
+      changes: [change],
+    });
+    expect(parseOpenCodeNativePolicyRequest({ ...measured, changes: null })).not.toHaveProperty(
+      "changes",
+    );
+    // A text other than the one that was measured is no ask at all.
+    expect(
+      parseOpenCodeNativePolicyRequest({ ...body, patchBytes: 4, changes: [change] }),
+    ).toBeUndefined();
     expect(parseOpenCodeNativePolicyRequest({ ...body, patchBytes: null })).not.toHaveProperty(
       "patchBytes",
     );
@@ -423,7 +451,41 @@ describe("native policy asks", () => {
     expect(edit.event.nativeAction?.resources).toEqual(["src/a.ts", "src/b.ts"]);
     const { nativeAction: _n2, type: _t2, ...editProjected } = edit.event;
     expect(validateCodingWorkbenchPermissionRequest(editProjected)).toMatchObject({ ok: true });
+    // The change itself waits with the question, not only the names of its files.
+    const hunk = "@@ -1,1 +1,1 @@\n-old\n+new\n";
+    expect(edit.event.nativeAction?.edit?.changes).toEqual([
+      { path: "src/a.ts", status: "modified", patch: hunk },
+      { path: "src/b.ts", status: "modified", patch: hunk },
+    ]);
   });
+
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "never asks about an edit whose change it cannot show in %s",
+    (mode) => {
+      const allowed = decide(mode, "edit", ["src/a.ts"]).effect === "allow";
+      const blind = (patchBytes: number | undefined): OpenCodeNativePolicyDecision =>
+        decideOpenCodeNativePolicy({
+          mode,
+          workspaceRoot: WORKSPACE,
+          request: request("edit", ["src/a.ts"], { changes: undefined, patchBytes }),
+          nowMs: NOW,
+        });
+      if (allowed) {
+        expect(blind(undefined).effect).toBe("allow");
+        return;
+      }
+      expect(blind(undefined)).toMatchObject({
+        effect: "deny",
+        reason: "nothing-to-review",
+        message: expect.stringContaining("Read the file again") as string,
+      });
+      expect(blind(9 * 1_048_576)).toMatchObject({
+        effect: "deny",
+        reason: "nothing-to-review",
+        message: expect.stringContaining("several smaller edits") as string,
+      });
+    },
+  );
 });
 
 describe("native policy evidence", () => {
