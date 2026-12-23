@@ -353,6 +353,7 @@ function NoRepositoryNotice({ t }: { readonly t: CodingWorkbenchTranslate }): Re
       tone="hint"
       compact
       announce
+      data-own-card
       icon={<InfoIcon size={18} />}
       title={t("codingWorkbench.changes.noRepositoryTitle")}
       body={t("codingWorkbench.changes.noRepositoryBody")}
