@@ -20,6 +20,7 @@ export const BENCH_FAILURE_REASONS = Object.freeze([
   "unreadable",
   "unsupported-target",
   "real-folder-touched",
+  "service-stop",
   "output-folder",
   "internal",
 ]);

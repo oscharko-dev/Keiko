@@ -217,15 +217,26 @@ function writeResult(out, { checks, body, failure }) {
 async function stopEverything(services, out) {
   running.services = undefined;
   const left = killLiveServers();
-  await services.mock?.stop();
-  await services.proxy?.close();
-  if (left === 0) return undefined;
-  const error = new BenchError(
-    "process-left",
-    `${String(left)} Keiko server(s) still ran after the run`,
-  );
-  appendFileSync(join(out, "bench-error.log"), `${error.message}; killed\n`);
-  return error;
+  const problems = [];
+  for (const [what, stop] of [
+    ["model mock", () => services.mock?.stop()],
+    ["proxy", () => services.proxy?.close()],
+  ]) {
+    // Each service is stopped even when the one before failed; a failed stop is written down.
+    await Promise.resolve() // NOSONAR typescript:S9382 -- one service after the other
+      .then(stop)
+      .catch((error) => problems.push(`${what} did not stop: ${inspect(error, { depth: 4 })}`));
+  }
+  if (left > 0) problems.unshift(`${String(left)} Keiko server(s) still ran after the run; killed`);
+  if (problems.length === 0) return undefined;
+  try {
+    appendFileSync(join(out, "bench-error.log"), `${problems.join("\n")}\n`);
+  } catch (error) {
+    process.stderr.write(`[upgrade-lab] ${problems.join("\n")}\n${String(error)}\n`);
+  }
+  return left > 0
+    ? new BenchError("process-left", `${String(left)} Keiko server(s) still ran after the run`)
+    : new BenchError("service-stop", "a lab service did not stop");
 }
 
 /** The whole run; returns the exit code. A person's error text goes to `bench-error.log`, not into the result. */

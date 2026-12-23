@@ -321,8 +321,9 @@ describe("seed", () => {
       "closeAllWindows",
       "seedServerSettings",
       "seedBrowserSettings",
-      "reloadWorkspace",
       "readBrowserSettings",
+      "reloadWorkspace",
+      "settles",
       "seedChat",
       "seedRepository",
       "seedPod",
@@ -346,24 +347,34 @@ describe("seed", () => {
     expect(calls).toEqual(["setupGateway", "waitForWorkspace", "closeAllWindows"]);
   });
 
-  it("fails the seed when the browser settings do not survive a reload in the old version", async () => {
+  it("keeps browser settings that survive a reload, and fails the seed when they do not", async () => {
+    let stored = "40";
+    let reads = 0;
     const calls = [];
     const ui = new Proxy(
       {
-        seedBrowserSettings: async () => ({ theme: "light", grid: "40" }),
-        readBrowserSettings: async () => ({ theme: "light", grid: "24" }),
+        seedBrowserSettings: async () => undefined,
+        // Before the reload the page shows 40; after it, what was stored.
+        readBrowserSettings: async () => {
+          reads += 1;
+          return { theme: "light", grid: reads === 1 ? "40" : stored };
+        },
+        settles: async (_page, probe) => probe(),
       },
       { get: (target, name) => target[name] ?? (async () => calls.push(name)) },
     );
-    await expect(
+    const seed = () =>
       seedThroughUi({
         page: {},
         adapter: { ui, missing: { chat: "x", repository: "x", "knowledge-pod": "x" } },
         mockBaseUrl: "",
         fixtures: {},
-      }),
-    ).rejects.toMatchObject({ reason: "seed" });
+      });
+    await seed();
     expect(calls).toContain("reloadWorkspace");
+    stored = "24";
+    reads = 0;
+    await expect(seed()).rejects.toMatchObject({ reason: "seed" });
   });
 
   it("reads the expected record of every applicable item", async () => {

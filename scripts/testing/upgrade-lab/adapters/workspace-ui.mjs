@@ -201,13 +201,11 @@ export async function seedBrowserSettings(page, { gridSteps }) {
   for (let step = 0; step < gridSteps; step += 1) await slider.press("ArrowRight"); // NOSONAR typescript:S9382 -- key presses are sequential
   // A seed that leaves the default in place could not tell a lost value from a kept one.
   await settled(page, async () => (await slider.inputValue()) !== before, "the grid strength");
-  const grid = await slider.inputValue();
   await closeAllWindows(page);
   await rail(page).getByRole("button", { name: "Light mode" }).click();
   await rail(page)
     .getByRole("button", { name: "Dark mode" })
     .waitFor({ timeout: WINDOW_TIMEOUT_MS });
-  return { theme: "light", grid };
 }
 
 /** Loads the page again on the same profile and session: what survives was stored. */

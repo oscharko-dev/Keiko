@@ -51,10 +51,9 @@ port and the same browser profile, for the old and for the new version alike.
 | `unclean`       | a second sandbox: old: seed, killed; new: verify, clean stop                             |
 
 The lab starts `keiko ui` itself with `--experimental-sqlite`, so the process it stops is the
-server.
-A clean stop writes the pid-bound `ui.shutdown` request that `keiko stop` writes; an unclean stop
-kills the process tree. Both stops wait until the process is gone and its port is free, and fail the
-run otherwise.
+server. A clean stop writes the pid-bound `ui.shutdown` request that `keiko stop` writes; an
+unclean stop kills the process tree. Both stops wait until the process is gone and its port is free,
+and fail the run otherwise.
 
 ### The checks
 
@@ -68,7 +67,9 @@ run otherwise.
 | `knowledge-pod`    | a Knowledge Pod with three documents, indexed                   | name and the number of documents ready          | a question in its chat cites all three documents       |
 
 Right after the seed, the lab reads every item in the old version and checks that it shows what
-was seeded; a record that does not is a failed seed (exit 2), never a later loss.
+was seeded; a record that does not is a failed seed (exit 2), never a later loss. The browser-stored
+settings must also survive a reload of the old version's page first, so a value the old version
+never stored is a failed seed too.
 
 A check is `kept` when the new version shows the same record the old one showed and the item still
 works. Otherwise it is `lost`, with the part that failed: `missing` (the new version does not show
@@ -122,11 +123,11 @@ paired, the negative control's outcomes, the real-folder guard and the lab's sou
 requests, blocked browser requests), so two runs of the same versions give the same digest. A
 package file counts as the same only at the same path: its label holds a digest of that path.
 
-| Exit | Meaning                                                                                                                                                                                             |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | every item kept                                                                                                                                                                                     |
-| 1    | an item was lost: `losses` lists version, scenario, check and part                                                                                                                                  |
-| 2    | the lab failed (install, start, pairing, stop, seed, negative control missing or skipped, unreadable check, real folder touched, unknown version range, unsupported target): the run does not count |
+| Exit | Meaning                                                                                                                                                                                                                                                        |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | every item kept                                                                                                                                                                                                                                                |
+| 1    | an item was lost: `losses` lists version, scenario, check and part                                                                                                                                                                                             |
+| 2    | the lab failed (install, start, pairing, stop, seed, negative control missing or skipped, unreadable check, real folder touched, a Keiko server or lab service still running after the run, unknown version range, unsupported target): the run does not count |
 
 For a person, and never in the result: `<out>/bench-error.log` (the error of a failed run),
 `<out>/sandboxes/<scenario>/logs/` (the server log, `verify-<start>.log` with every read or use that
@@ -138,9 +139,9 @@ threw and every lost check, `verify-<start>-<check>.png`, the page when a check 
 - Every Keiko and git process gets a fresh home, data, temp and browser profile folder inside the
   sandbox, an environment built from scratch (only system variables such as `PATH` pass through)
   and `KEIKO_OS_KEYCHAIN=off`. Chromium (through Playwright) and the PowerShell that copies access
-  lists on Windows inherit the lab process's environment; neither is given a Keiko folder. So does
-  the install step (`prepare-artifact.mjs`): its npm reads your own npm configuration, and it is
-  the only step that reaches the network.
+  lists on Windows inherit the lab process's environment; neither is given a Keiko folder. The
+  install step (`prepare-artifact.mjs`) inherits it too: its npm reads your own npm configuration,
+  and it is the only step that reaches the network.
 - Outbound traffic goes to a closed proxy that refuses and counts every attempt. Chromium uses that
   proxy for everything that leaves loopback, so requests of a service worker or a WebSocket meet it
   too; in addition the page's own requests pass a filter that lets only loopback, `data:` and

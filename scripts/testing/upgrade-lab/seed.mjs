@@ -110,10 +110,16 @@ function applicable(adapter, check) {
  * it never stored is a failed seed, not a loss of the new version.
  */
 async function seedBrowserSettings(ui, page) {
-  const seeded = await ui.seedBrowserSettings(page, { gridSteps: SEED.gridSteps });
+  await ui.seedBrowserSettings(page, { gridSteps: SEED.gridSteps });
+  // What a reopened Settings window shows once every key press has landed, before the reload.
+  const seeded = await ui.readBrowserSettings(page);
   await ui.reloadWorkspace(page);
-  const stored = await ui.readBrowserSettings(page);
-  if (stored?.theme !== seeded?.theme || stored?.grid !== seeded?.grid) {
+  // The page applies a stored theme in an effect after its first paint: wait for it, bounded.
+  const kept = await ui.settles(page, async () => {
+    const stored = await ui.readBrowserSettings(page);
+    return stored?.theme === seeded?.theme && stored?.grid === seeded?.grid;
+  });
+  if (!kept) {
     throw new BenchError("seed", "the old version did not keep its browser settings over a reload");
   }
 }

@@ -119,7 +119,9 @@ vi.mock("../testing/upgrade-lab/session/model-mock.mjs", () => ({
   startModelMock: async () => ({
     baseUrl: "http://127.0.0.1:1/v1",
     readinessRequests: () => 0,
-    stop: async () => undefined,
+    stop: async () => {
+      if (fakes.mockStopError !== undefined) throw fakes.mockStopError;
+    },
   }),
 }));
 
@@ -152,6 +154,7 @@ beforeEach(() => {
     screenshotError: undefined,
     runError: undefined,
     leftServers: 0,
+    mockStopError: undefined,
     beforeSeed: undefined,
     realDigests: [],
     sections: [],
@@ -372,6 +375,18 @@ describe("main", () => {
     expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
       reason: "negative-control",
     });
+  });
+
+  it("still writes the result when a lab service does not stop, and names that", async () => {
+    fakes.mockStopError = new Error("mock hung");
+    const out = join(tempRoot(), "out");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "service-stop",
+    });
+    expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("model mock did not stop");
   });
 
   it("kills a server still running after the run and fails the run with process-left", async () => {

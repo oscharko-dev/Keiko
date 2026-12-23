@@ -20,6 +20,7 @@ function describeStep(method, args) {
 }
 
 const TERMINAL = new Set([
+  "reload",
   "click",
   "fill",
   "press",
@@ -234,6 +235,15 @@ describe("settings", () => {
       method === "count" && path.includes("text:Source: user") ? 0 : undefined,
     );
     expect((await ui.readServerSettings(page)).fontSize.scope).toBe("default");
+  });
+
+  it("reloads the page and waits for the workspace before the next step", async () => {
+    const { page, log } = fakePage();
+    await ui.reloadWorkspace(page);
+    const reload = log.findIndex((line) => line.startsWith("reload"));
+    const ready = log.findIndex((line) => line.includes("heading:Keiko workspace"));
+    expect(reload).toBeGreaterThanOrEqual(0);
+    expect(ready).toBeGreaterThan(reload);
   });
 
   it("seeds and reads the browser-stored theme and grid strength", async () => {
