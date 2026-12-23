@@ -1291,9 +1291,10 @@ and bounded, and it is never authority, because a later run mints, bounds and ap
 Each run's local process supervisor owns its complete spawned runtime process tree from the first spawn until
 it has observed and recorded that every descendant is reaped. Stop, takeover, runtime crash, Keiko
 shutdown, and product update first revoke the run's Authority Envelope and block new delegations,
-then terminate the complete tree. A run reaches a terminal/reusable slot only after the supervisor
-proves tree exit. If complete exit cannot be proven, state becomes `recovery-required`; the active-run
-slot remains occupied and no replacement run may start until reconciliation proves reap.
+then terminate the complete tree. The supervisor keeps looking for the proof that the tree has ended,
+but a missing proof never keeps the slot: the run ends with its own result and the mark
+`processEnd: unconfirmed`, or as `recovery-required` when its own work was cut off, and the next run
+may start (see "An ended run never blocks a later one" below).
 The proof is about processes only. Once the tree's end is proven, the run settles with its real
 result, whatever its clean-up does (#4944): a file another program holds open, or a run directory that
 cannot be removed, is no recovery. The clean-up is repeated in the background and the startup sweep
