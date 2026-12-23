@@ -602,7 +602,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       workflow("npm run check:activity-log\nnpm run format:check"),
     );
     git("add", ".");
-    git("commit", "--quiet", "-m", "stages");
+    commitSigned();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     expect(await main([], root)).toBe(0);
     const stage = printed.indexOf("Stage 1 of 2 finished");
@@ -623,7 +623,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       workflow("npm run check:a\nnpm run check:context-quality"),
     );
     git("add", ".");
-    git("commit", "--quiet", "-m", "stages");
+    commitSigned();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     expect(await main([], root)).toBe(0);
   }, 60_000);
