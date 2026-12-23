@@ -271,15 +271,15 @@ interface StepNodeStartProbe {
   readonly executable: string;
   readonly pin: NpmLaneStepNodeApproval;
   readonly signal: AbortSignal;
+  readonly correlationId?: string | undefined;
 }
 
 async function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchProbeOutcome> {
-  const { installed, executable, pin, signal } = input;
-  const source = await pinnedWindowsProgramSource({
-    path: installed,
-    sha256: pin.sha256,
-    sizeBytes: pin.sizeBytes,
-  });
+  const { installed, executable, pin, signal, correlationId } = input;
+  const source = await pinnedWindowsProgramSource(
+    { path: installed, sha256: pin.sha256, sizeBytes: pin.sizeBytes },
+    correlationId,
+  );
   if (source === undefined) return "probe-failed";
   return probeWindowsProgram(
     {
@@ -298,6 +298,7 @@ async function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchPr
       copyPath: executable,
       closeInput: true,
       isRefusalCode: isWindowsProgramCreationRefusalCode,
+      correlationId,
     },
     signal,
     source,
@@ -363,6 +364,7 @@ export async function privateStepNode(
   installed: WindowsStepNode,
   ports: StepNodeCopyPorts,
   signal = new AbortController().signal,
+  correlationId?: string,
 ): Promise<PrivateStepNode> {
   const pin = ports.pin();
   const none = (outcome: StepNodeRefusal): RefusedStepNode => ({
@@ -389,6 +391,7 @@ export async function privateStepNode(
       executable,
       pin,
       signal,
+      correlationId,
     });
     if (startReason !== undefined)
       return { stepNode: undefined, outcome: "start-unavailable", startReason, dispose };

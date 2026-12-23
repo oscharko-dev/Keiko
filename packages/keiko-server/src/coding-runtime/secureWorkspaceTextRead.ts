@@ -702,7 +702,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     if (verified === undefined) return { ok: false, reason: "artifact-unverified" };
     const refusal = await this.nativePreflight(request, signal, root);
     if (refusal !== undefined) return refusal;
-    const start = await readerStartRefusal(this.deps, verified, signal);
+    const start = await readerStartRefusal(this.deps, verified, signal, request.runId);
     if (signal.aborted || start === "probe-failed")
       return processRunFailure(undefined, signal, request.signal);
     if (start !== undefined)
@@ -852,7 +852,9 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   ): Promise<SecureWorkspaceNativeBytesResult> {
     let response: Uint8Array;
     try {
-      response = await this.deps.processFactory.create(artifact).run({ stdin: frame, signal });
+      response = await this.deps.processFactory
+        .create(artifact)
+        .run({ stdin: frame, signal, correlationId: request.runId });
     } catch (error) {
       return processRunFailure(error, signal, request.signal);
     }
@@ -941,7 +943,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
         unavailable: "missing",
       });
     const read = { signal, snapshot };
-    const refusal = await readerStartRefusal(this.deps, verifiedArtifact, signal);
+    const refusal = await readerStartRefusal(this.deps, verifiedArtifact, signal, request.runId);
     if (signal.aborted || refusal === "probe-failed")
       return processRunFailure(undefined, signal, request.signal);
     if (refusal !== undefined)
@@ -985,7 +987,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
       try {
         response = await this.deps.processFactory
           .create(verifiedArtifact)
-          .run({ stdin: frame, signal });
+          .run({ stdin: frame, signal, correlationId: request.runId });
       } catch (error) {
         return await this.readAfterLoss(request, workspaceRoot, read, error);
       }
@@ -1257,12 +1259,13 @@ async function readerStartRefusal(
   deps: SecureWorkspaceTextReadDeps,
   verified: SecureWorkspaceTextReadArtifact,
   signal: AbortSignal,
+  runId: string | undefined,
 ): Promise<WindowsReaderFallback | "probe-failed" | undefined> {
   const factory = deps.processFactory;
   if (deps.allowContainedReadOnLaunchRefusal !== true || verified.target !== "win32-x64")
     return undefined;
   try {
-    const verdict = await factory.probeWindowsStart?.(verified, signal);
+    const verdict = await factory.probeWindowsStart?.(verified, signal, runId);
     if (verdict === "started") return undefined;
     return verdict === "spawn-refused" ? "launch-refused" : verdict;
   } catch {

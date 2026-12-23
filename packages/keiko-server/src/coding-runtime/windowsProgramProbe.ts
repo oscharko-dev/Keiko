@@ -61,18 +61,38 @@ const verifiedPrograms = new Map<string, string>();
  */
 export async function pinnedWindowsProgramSource(
   program: PinnedWindowsProgram,
+  correlationId?: string,
+): Promise<WindowsProbeSource | undefined> {
+  const probe = { correlationId };
+  try {
+    return await pinnedSource(program, probe);
+  } catch (error) {
+    recordProbe(probe, `PROGRAM_UNREADABLE${errorCodeSuffix(error)}`);
+    throw error;
+  }
+}
+
+async function pinnedSource(
+  program: PinnedWindowsProgram,
+  probe: Pick<WindowsProbe, "correlationId">,
 ): Promise<WindowsProbeSource | undefined> {
   const before = programFileStat(program);
-  if (before === undefined) return undefined;
+  // The callers answer a closed refusal; which proof failed is told apart here.
+  const refuse = (code: string): undefined => {
+    recordProbe(probe, code);
+    return undefined;
+  };
+  if (before === undefined) return refuse("PROGRAM_OTHER_FILE");
   const key = JSON.stringify([program.path, program.sha256]);
   const state = JSON.stringify([before.object, before.times]);
   if (verifiedPrograms.get(key) !== state) {
     const known = verifiedPrograms.has(key);
     verifiedPrograms.delete(key);
-    const matches = (await sha256FileAsync(program.path)) === program.sha256;
-    if (!matches || programFileStat(program)?.object !== before.object) return undefined;
+    if ((await sha256FileAsync(program.path)) !== program.sha256)
+      return refuse("PROGRAM_OTHER_BYTES");
+    if (programFileStat(program)?.object !== before.object) return refuse("PROGRAM_EXCHANGED");
     verifiedPrograms.set(key, state);
-    if (known) recordProbe({ correlationId: undefined }, "SAME_PROGRAM_NEW_TIME");
+    if (known) recordProbe(probe, "SAME_PROGRAM_NEW_TIME");
   }
   return { path: program.path, identity: [program.sha256, before.object].join(":") };
 }
@@ -220,6 +240,11 @@ function recordProbe(probe: Pick<WindowsProbe, "correlationId">, code: string): 
     code,
     diagnosticOutcome: "routine",
   });
+}
+
+/** Another file took the program's place while its start was checked. */
+export function recordWindowsProgramExchanged(correlationId: string | undefined): void {
+  recordProbe({ correlationId }, "PROGRAM_EXCHANGED");
 }
 
 /** `_EBUSY` for a system error, nothing for any other: a closed diagnostic code may name it. */

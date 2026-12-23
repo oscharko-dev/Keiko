@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createNodeSecureWorkspaceReadProcessFactory,
@@ -30,6 +30,7 @@ import {
   SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
 } from "./secureWorkspaceTextReadProtocol.js";
 import type { PortableSecureWorkspaceReadBinding } from "./secureWorkspaceTextReadPortable.js";
+import * as diagnostics from "../diagnostics-log.js";
 
 const artifact = {
   target: "darwin-arm64",
@@ -376,6 +377,20 @@ describe("the start check of the Windows reader", () => {
     encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
   ).toString("base64");
 
+  // What the Activity Log says, always under the run that asked.
+  function recordedCodes() {
+    const emit = vi.spyOn(diagnostics, "emitServerDiagnostic").mockImplementation(() => undefined);
+    return () => {
+      const events = emit.mock.calls.map(([, event]) => event);
+      expect(events.every((event) => event.correlationId === "run-reader-1")).toBe(true);
+      return events.map((event) => event.code);
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   function installedReader(content = BYTES) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-reader-start-")));
     const executable = join(root, "reader.exe");
@@ -405,13 +420,14 @@ describe("the start check of the Windows reader", () => {
           ]);
         },
       });
-      return factory.probeWindowsStart?.(reader, new AbortController().signal);
+      return factory.probeWindowsStart?.(reader, new AbortController().signal, "run-reader-1");
     };
     return { executable, probe, starts, remove: () => rmSync(root, { recursive: true }) };
   }
 
   it("stands when only the program's change time moved, and is asked once", async () => {
     const reader = installedReader();
+    const codes = recordedCodes();
     try {
       const before = statSync(reader.executable, { bigint: true }).ctimeNs;
       const touch = (path: string): void => {
@@ -423,6 +439,7 @@ describe("the start check of the Windows reader", () => {
       touch(reader.executable);
       await expect(reader.probe(touch)).resolves.toBe("started");
       expect(reader.starts).toHaveBeenCalledOnce();
+      expect(codes()).toContain("SAME_PROGRAM_NEW_TIME");
     } finally {
       reader.remove();
     }
@@ -431,24 +448,43 @@ describe("the start check of the Windows reader", () => {
   it.each([
     [
       "other bytes of the same size",
+      "PROGRAM_OTHER_BYTES",
       (path: string): void => {
         writeFileSync(path, "the swapped reader".slice(0, BYTES.length).padEnd(BYTES.length));
       },
     ],
     [
       "another file with the same bytes",
+      "PROGRAM_EXCHANGED",
       (path: string): void => {
         writeFileSync(`${path}.new`, BYTES);
         renameSync(`${path}.new`, path);
       },
     ],
-  ])("is no answer when the program was exchanged for %s", async (_what, exchange) => {
+    [
+      "a file of another size",
+      "PROGRAM_OTHER_FILE",
+      (path: string): void => {
+        writeFileSync(path, "short");
+      },
+    ],
+  ])("is no answer when the program was exchanged for %s", async (_what, code, exchange) => {
     const reader = installedReader();
+    const codes = recordedCodes();
     try {
       await expect(reader.probe(exchange)).resolves.toBe("probe-failed");
+      expect(codes()).toContain(code);
     } finally {
       reader.remove();
     }
+  });
+
+  it("names the system error when the program cannot be read", async () => {
+    const reader = installedReader();
+    const codes = recordedCodes();
+    reader.remove();
+    await expect(reader.probe(() => undefined)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(codes()).toEqual(["PROGRAM_UNREADABLE_ENOENT"]);
   });
 
   it("never starts a file that is not the shipped program", async () => {

@@ -17,6 +17,7 @@ import {
   isWindowsProgramCreationRefusalCode,
   pinnedWindowsProgramSource,
   probeWindowsProgram,
+  recordWindowsProgramExchanged,
   rememberWindowsProgramRefusal,
   type WindowsLaunchProbeOutcome,
   type WindowsProbeSource,
@@ -88,8 +89,11 @@ export function createNodeSecureWorkspaceReadProcessFactory(
   return Object.freeze({
     ...(options.spawn === undefined || options.probeSpawn !== undefined
       ? {
-          probeWindowsStart: (artifact: SecureWorkspaceTextReadArtifact, signal: AbortSignal) =>
-            probeReader(options, artifact, signal),
+          probeWindowsStart: (
+            artifact: SecureWorkspaceTextReadArtifact,
+            signal: AbortSignal,
+            correlationId?: string,
+          ) => probeReader(options, artifact, signal, correlationId),
         }
       : {}),
     missing: (artifact: SecureWorkspaceTextReadArtifact, signal: AbortSignal | undefined) =>
@@ -120,23 +124,28 @@ const EMPTY_REQUEST_REPLY = Buffer.from(
 
 function readerProbeSource(
   binding: PortableSecureWorkspaceReadBinding,
+  correlationId?: string,
 ): Promise<WindowsProbeSource | undefined> {
-  return pinnedWindowsProgramSource({
-    path: binding.executable,
-    sha256: binding.artifact.sha256,
-    sizeBytes: binding.helperSizeBytes,
-  });
+  return pinnedWindowsProgramSource(
+    {
+      path: binding.executable,
+      sha256: binding.artifact.sha256,
+      sizeBytes: binding.helperSizeBytes,
+    },
+    correlationId,
+  );
 }
 
 async function probeReader(
   options: NodeSecureWorkspaceReadProcessFactoryOptions,
   artifact: SecureWorkspaceTextReadArtifact,
   signal: AbortSignal,
+  correlationId: string | undefined,
 ): Promise<WindowsLaunchProbeOutcome> {
   const { binding, safeCwd } = options;
   if (artifact.target !== "win32-x64" || !sameArtifact(binding.artifact, artifact))
     return "probe-failed";
-  const source = await readerProbeSource(binding);
+  const source = await readerProbeSource(binding, correlationId);
   if (source === undefined) return "probe-failed";
   const spawn = options.probeSpawn ?? spawnNodeChild;
   const verdict = await probeWindowsProgram(
@@ -145,13 +154,16 @@ async function probeReader(
       expected: [EMPTY_REQUEST_REPLY],
       closeInput: true,
       isRefusalCode: isWindowsProgramCreationRefusalCode,
+      correlationId,
     },
     signal,
     source,
   );
-  return source.identity === (await readerProbeSource(binding))?.identity
-    ? verdict
-    : "probe-failed";
+  const after = await readerProbeSource(binding, correlationId);
+  if (after === undefined) return "probe-failed";
+  if (source.identity === after.identity) return verdict;
+  recordWindowsProgramExchanged(correlationId);
+  return "probe-failed";
 }
 
 function observeActualReaderStart(
@@ -166,14 +178,15 @@ function observeActualReaderStart(
     return port;
   return {
     run: async (request): Promise<Uint8Array> => {
-      const source = await readerProbeSource(options.binding);
+      const source = await readerProbeSource(options.binding, request.correlationId);
       if (source === undefined) throw new Error("secure-workspace-read-probe-binding-changed");
       const response = await port.run(request);
       // A clean exit carrying no reply is decisive. A pipe fault or cancelled invocation
       // rejects above and cannot change the remembered verdict.
       if (
         response.length === 0 &&
-        source.identity === (await readerProbeSource(options.binding))?.identity
+        source.identity ===
+          (await readerProbeSource(options.binding, request.correlationId))?.identity
       )
         rememberWindowsProgramRefusal(source, "probe-silent-exit");
       return response;

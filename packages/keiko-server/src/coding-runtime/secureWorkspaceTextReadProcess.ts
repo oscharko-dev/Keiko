@@ -18,7 +18,11 @@ export interface SecureWorkspaceReadPlatform {
 
 export interface SecureWorkspaceTextReadProcess {
   /** A one-shot supervised invocation. Implementations must await child reaping before settling. */
-  run(request: { readonly stdin: Uint8Array; readonly signal: AbortSignal }): Promise<Uint8Array>;
+  run(request: {
+    readonly stdin: Uint8Array;
+    readonly signal: AbortSignal;
+    readonly correlationId?: string | undefined;
+  }): Promise<Uint8Array>;
 }
 
 /**
@@ -30,6 +34,7 @@ export interface SecureWorkspaceTextReadProcessFactory {
   probeWindowsStart?(
     artifact: import("./secureWorkspaceTextReadArtifact.js").SecureWorkspaceTextReadArtifact,
     signal: AbortSignal,
+    correlationId?: string,
   ): Promise<WindowsLaunchProbeOutcome>;
   /** Positive proof of a missing executable, independent of byte and signature verification. */
   missing?(

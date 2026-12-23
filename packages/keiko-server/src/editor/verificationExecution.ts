@@ -1057,6 +1057,7 @@ async function privateStepNodeFor(
     installed,
     args.stepNodeCopy ?? nodeStepNodeCopyPorts,
     args.signal,
+    args.correlationId,
   );
   if (args.signal?.aborted === true) {
     await disposeStepNode(args, node);
