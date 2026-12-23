@@ -109,6 +109,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: LAB ONLY note the runner beside the lab
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'runner-notes')
+          $script = Resolve-Path ./scripts/testing/release-lab/note-runner.ps1
+          Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -NonInteractive -File `"$script`" -Folder `"$folder`" -Minutes 42"
       - name: Qualify the installed Windows Workbench as a standard account
         if: startsWith(matrix.profile, 'windows-')
         shell: powershell
@@ -122,6 +129,19 @@ jobs:
             $params.Sha256 = $env:STAGED_SHA256
           }
           ./scripts/testing/release-lab/customer-applocker.ps1 @params
+      - name: LAB ONLY say that the lab step ended
+        if: ${{ always() && runner.os == 'Windows' }}
+        shell: powershell
+        run: |
+          Set-Content (Join-Path $env:RUNNER_TEMP 'runner-notes/step-ended') 'ended'
+          Get-Content (Join-Path $env:RUNNER_TEMP 'runner-notes/notes.log')
+      - name: LAB ONLY keep the notes
+        if: ${{ always() && runner.os == 'Windows' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-notes-${{ github.run_attempt }}-${{ matrix.profile }}
+          path: ${{ runner.temp }}/runner-notes
+          retention-days: 7
       - name: Run installed Pod turns or the small-machine Workbench profile
         if: matrix.profile == 'pod-turns' || matrix.profile == 'workbench-memory'
         shell: pwsh
