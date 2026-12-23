@@ -135,6 +135,7 @@ vi.mock("../testing/upgrade-lab/scenario.mjs", async (importOriginal) => ({
 }));
 
 vi.mock("../testing/upgrade-lab/session/model-mock.mjs", () => ({
+  killMockProcesses: () => 0,
   startModelMock: async () => ({
     baseUrl: "http://127.0.0.1:1/v1",
     readinessRequests: () => 0,

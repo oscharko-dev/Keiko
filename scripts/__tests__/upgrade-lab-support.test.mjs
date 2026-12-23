@@ -15,6 +15,7 @@ import {
   CHAT_MODEL_ID,
   READINESS_TOOL,
   frontAnswer,
+  killMockProcesses,
   startModelMock,
 } from "../testing/upgrade-lab/session/model-mock.mjs";
 import { listingDigest, realKeikoFolders } from "../testing/upgrade-lab/session/real-folders.mjs";
@@ -173,6 +174,34 @@ describe("startModelMock", () => {
         },
       }),
     ).rejects.toMatchObject({ reason: "start" });
+  });
+
+  it("kills a mock process that is still starting when the run is interrupted", async () => {
+    const { EventEmitter } = await import("node:events");
+    const kills = [];
+    let child;
+    const spawn = () => {
+      child = new EventEmitter();
+      child.kill = () => {
+        kills.push("killed");
+        globalThis.queueMicrotask(() => child.emit("exit", null, "SIGTERM"));
+      };
+      return child;
+    };
+    let polls = 0;
+    const starting = startModelMock({
+      spawn,
+      reservePort: async () => 9,
+      fetchImpl: async () => {
+        polls += 1;
+        // The interrupt lands while the mock is still polled for readiness.
+        if (polls === 1) expect(killMockProcesses()).toBe(1);
+        throw new Error("refused");
+      },
+    });
+    await expect(starting).rejects.toMatchObject({ reason: "start" });
+    expect(kills[0]).toBe("killed");
+    expect(killMockProcesses()).toBe(0);
   });
 });
 

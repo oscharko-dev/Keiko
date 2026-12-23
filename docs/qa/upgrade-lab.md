@@ -149,9 +149,9 @@ throws: read the server log before you call it a lab fault, and never retry it a
 process holds before a start is `port-left`, a lab fault. A model mock that stops during any start,
 old or new, is `service-lost`: every model use after it would fail and read as a loss. Once the
 result is written the lab ends its process, at the latest a few seconds later, so a lab service that
-did not stop cannot keep it running. An interrupted run (Ctrl+C, or SIGTERM on macOS and
-Linux) starts no further Keiko server, kills every one it started, stops the model mock and the
-proxy, and ends with exit 2.
+did not stop cannot keep it running. An interrupted run (Ctrl+C, a closed terminal or console, or
+SIGTERM on macOS and Linux) starts no further Keiko server, kills every one it started and every
+model mock process, stops the proxy, and ends with exit 2.
 
 A usage error or an output folder the lab refuses also ends with exit 2, before the lab writes any
 `result.json`: the error goes to the console only.

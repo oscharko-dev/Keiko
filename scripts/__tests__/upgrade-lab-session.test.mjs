@@ -523,9 +523,13 @@ describe("startKeiko", () => {
     await server.exited;
   });
 
-  it("spawns no server once the run is ending", async () => {
+  it("spawns no server once the run is ending, also when it ends during the port check", async () => {
     const world = fakeWorld();
-    refuseNewServers();
+    // The interrupt lands while the start awaits its port check, the last await before the spawn.
+    world.deps.portFree = async () => {
+      refuseNewServers();
+      return true;
+    };
     try {
       await expect(
         startKeiko(

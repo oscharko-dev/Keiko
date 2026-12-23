@@ -180,22 +180,34 @@ async function healthy(origin, fetchImpl) {
   }
 }
 
+// Every mock process that has not exited, from its spawn on: an interrupted run kills them even
+// before the mock's start has returned.
+const LIVE_MOCKS = new Set();
+
+/** Kills every mock process that has not exited; returns how many. */
+export function killMockProcesses() {
+  const live = [...LIVE_MOCKS];
+  LIVE_MOCKS.clear();
+  for (const child of live) child.kill();
+  return live.length;
+}
+
 async function startMockProcess(spawn, port, fetchImpl) {
   const child = spawn(process.execPath, [MODEL_MOCK_SCRIPT], {
     env: { PATH: process.env.PATH ?? "", KEIKO_E2E_MODEL_PORT: String(port) },
     stdio: "ignore",
     windowsHide: true,
   });
+  LIVE_MOCKS.add(child);
   let exited = false;
   const gone = new Promise((resolveExit) => {
-    child.once("exit", () => {
+    const ended = () => {
       exited = true;
+      LIVE_MOCKS.delete(child);
       resolveExit();
-    });
-    child.once("error", () => {
-      exited = true;
-      resolveExit();
-    });
+    };
+    child.once("exit", ended);
+    child.once("error", ended);
   });
   const origin = `http://127.0.0.1:${String(port)}`;
   for (let waited = 0; waited < READY_TIMEOUT_MS && !exited; waited += POLL_MS) {

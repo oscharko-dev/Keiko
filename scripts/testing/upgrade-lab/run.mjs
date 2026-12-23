@@ -28,7 +28,7 @@ import { runStartVersion } from "./scenario.mjs";
 import { BenchError, benchFailureReason } from "./session/bench-error.mjs";
 import { startDenyProxy } from "./session/deny-proxy.mjs";
 import { killLiveServers, refuseNewServers } from "./session/keiko-process.mjs";
-import { startModelMock } from "./session/model-mock.mjs";
+import { killMockProcesses, startModelMock } from "./session/model-mock.mjs";
 import { parseTarget, prepareKeiko } from "./session/prepare.mjs";
 import { listingDigest, realKeikoFolders } from "./session/real-folders.mjs";
 import {
@@ -260,7 +260,6 @@ function killLeftovers(problems, onKillError) {
  * means a stop failed somewhere: it is killed, written to `bench-error.log` and fails the run.
  */
 async function stopEverything(services, out, stopMs) {
-  running.services = undefined;
   const problems = [];
   const note = (what) => (error) =>
     problems.push(`${what} did not stop: ${inspect(error, { depth: 4 })}`);
@@ -273,6 +272,8 @@ async function stopEverything(services, out, stopMs) {
     // hanging stop is written down.
     await bounded(stop, stopMs).catch(note(what)); // NOSONAR typescript:S9382 -- one after the other
   }
+  // Cleared only now, so an interrupt during the stops still stops the services itself.
+  running.services = undefined;
   if (problems.length === 0) return undefined;
   try {
     appendFileSync(join(out, "bench-error.log"), `${problems.join("\n")}\n`);
@@ -368,12 +369,17 @@ function benchInterrupted(signal) {
  * process-wide parts in tests.
  */
 export async function stopAndExit(message, deps = {}) {
-  const { refuse, kill, services, exit, write, waitMs } = { ...stopDefaults(), ...deps };
+  const { refuse, kill, killMocks, services, exit, write, waitMs } = {
+    ...stopDefaults(),
+    ...deps,
+  };
   write(`[upgrade-lab] ${message}\n`);
   refuse();
   killNoted(kill, write);
   await Promise.race([stopServices(services), delay(waitMs, undefined, { ref: false })]);
   killNoted(kill, write);
+  // A mock that was still starting, or whose stop did not finish, is killed too.
+  killNoted(killMocks, write);
   exit(2);
 }
 
@@ -381,6 +387,7 @@ function stopDefaults() {
   return {
     refuse: refuseNewServers,
     kill: killLiveServers,
+    killMocks: killMockProcesses,
     services: running.services,
     exit: (code) => process.exit(code),
     write: (line) => process.stderr.write(line),
@@ -400,11 +407,18 @@ function killNoted(kill, write) {
   }
 }
 
+/** The signals that end a run early: Ctrl+C, a stop request and a closed terminal or console. */
+export const INTERRUPT_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP"]);
+
+/** Every crash and every interrupt of `proc` ends the run through `stopAndExit`. */
+export function installExitHandlers(proc = process) {
+  proc.on("unhandledRejection", benchCrash);
+  proc.on("uncaughtException", benchCrash);
+  for (const signal of INTERRUPT_SIGNALS) proc.once(signal, benchInterrupted);
+}
+
 if (isMainModule(import.meta.url, process.argv[1])) {
-  process.on("unhandledRejection", benchCrash);
-  process.on("uncaughtException", benchCrash);
-  process.once("SIGINT", benchInterrupted);
-  process.once("SIGTERM", benchInterrupted);
+  installExitHandlers();
   main(process.argv.slice(2)).then(
     (code) => endWith(code),
     (error) => {

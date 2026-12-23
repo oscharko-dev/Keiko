@@ -1,6 +1,7 @@
 // Unit tests for the upgrade lab's command line, adapter choice, negative-control evaluation and
 // result rendering (scripts/testing/upgrade-lab, #4956). The real runs against published versions
 // are evidence in the pull request; these tests pin the decisions those runs depend on.
+import { EventEmitter } from "node:events";
 import { resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -19,7 +20,13 @@ import {
   realLosses,
   renderSummary,
 } from "../testing/upgrade-lab/result.mjs";
-import { deniedOutputSegment, parseArgs, stopAndExit } from "../testing/upgrade-lab/run.mjs";
+import {
+  INTERRUPT_SIGNALS,
+  deniedOutputSegment,
+  installExitHandlers,
+  parseArgs,
+  stopAndExit,
+} from "../testing/upgrade-lab/run.mjs";
 import { CHECK_IDS } from "../testing/upgrade-lab/seed.mjs";
 import { BenchError } from "../testing/upgrade-lab/session/bench-error.mjs";
 
@@ -347,6 +354,7 @@ describe("stopAndExit", () => {
     await stopAndExit("bench failure (interrupted by SIGINT)", {
       refuse: () => events.push("refuse"),
       kill: () => events.push(`kill ${live.splice(0).join(",") || "none"}`),
+      killMocks: () => events.push("kill mocks"),
       services,
       exit: (code) => events.push(`exit ${String(code)}`),
       write: (line) => events.push(line.trim()),
@@ -359,6 +367,7 @@ describe("stopAndExit", () => {
       "mock stopped",
       "proxy closed",
       "kill late",
+      "kill mocks",
       "exit 2",
     ]);
   });
@@ -371,6 +380,7 @@ describe("stopAndExit", () => {
       kill: () => {
         throw new Error("taskkill status 5");
       },
+      killMocks: () => 0,
       services: { mock: { stop: () => new Promise(() => undefined) } },
       exit: (code) => codes.push(code),
       write: (line) => lines.push(line),
@@ -378,5 +388,16 @@ describe("stopAndExit", () => {
     });
     expect(lines.filter((line) => line.includes("taskkill status 5"))).toHaveLength(2);
     expect(codes).toEqual([2]);
+  });
+});
+
+describe("installExitHandlers", () => {
+  it("ends the run on a crash and on Ctrl+C, a stop request and a closed terminal", () => {
+    const proc = new EventEmitter();
+    installExitHandlers(proc);
+    expect(INTERRUPT_SIGNALS).toEqual(["SIGINT", "SIGTERM", "SIGHUP"]);
+    for (const event of ["unhandledRejection", "uncaughtException", ...INTERRUPT_SIGNALS]) {
+      expect(proc.listenerCount(event)).toBe(1);
+    }
   });
 });
