@@ -877,11 +877,16 @@ posix("a run in the VM", () => {
   });
 
   it("fails the control when the step prints the reason and then runs out of time", async () => {
-    moveDev(WORKFLOW_PATH, WORKFLOW.replace("timeout-minutes: 10", "timeout-minutes: 0.02"));
+    // Six seconds: the earlier steps answer at once, and `compile` prints its reason before it hangs.
+    moveDev(WORKFLOW_PATH, WORKFLOW.replace("timeout-minutes: 10", "timeout-minutes: 0.1"));
     registerControl("src/result.txt", "red\n");
     const slow = (shell) =>
       `text=$(cat)\ncase "$text" in *TARGET*) echo "result is not green"; exec sleep 30;; esac\nprintf '%s' "$text" | { ${shell}; }`;
-    const { code, report } = await prove(pullRequest(), machine({ ssh: slow }), CONTROL);
+    const { code, report, out } = await prove(pullRequest(), machine({ ssh: slow }), CONTROL);
+    const printed = readdirSync(out).filter((name) => /^step-\d+\.log$/u.test(name));
+    expect(printed.map((name) => readFileSync(join(out, name), "utf8")).join("")).toContain(
+      "result is not green",
+    );
     expect([code, report.result]).toEqual([1, "control-failed"]);
   });
 
