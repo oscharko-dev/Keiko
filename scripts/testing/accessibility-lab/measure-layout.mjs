@@ -115,9 +115,11 @@ function scrollObservations(facts, zoom) {
   const out = [];
   if (facts.pageScrollsX) {
     out.push({
-      outcome: "finding",
+      outcome: facts.twoD ? "review" : "finding",
       element: PAGE_ELEMENT,
-      detail: "The page scrolls horizontally at 320 CSS pixels.",
+      detail: facts.twoD
+        ? "The page scrolls horizontally around two-dimensional content (editor, table, grid or canvas): exemption candidate."
+        : "The page scrolls horizontally at 320 CSS pixels.",
     });
   }
   if (facts.rootScrollsX) {

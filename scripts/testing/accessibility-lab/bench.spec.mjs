@@ -63,7 +63,10 @@ test("Keiko: every reachable surface measured", async ({ browser }) => {
   const errors = [];
   await seedFixtures(browser, lab);
   const byLanguage = {};
-  for (const lang of LANGUAGES) byLanguage[lang] = await discover(browser, lab, lang);
+  for (const lang of LANGUAGES) {
+    byLanguage[lang] = await discover(browser, lab, lang);
+    errors.push(...byLanguage[lang].errors.map((entry) => ({ ...entry, lang })));
+  }
   const { surfaces, oneLanguage } = matchLanguages(byLanguage);
   const coverage = checkCoverage(surfaces);
   const skipped = LANGUAGES.flatMap((lang) =>

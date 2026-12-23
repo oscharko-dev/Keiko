@@ -343,6 +343,12 @@ describe("accessibility lab layout verdicts", () => {
     ]);
     const twoD = layoutObservations(facts({ rootScrollsX: true, twoD: true }), 400, new Set());
     expect(twoD.map((entry) => entry.outcome)).toEqual(["review"]);
+    const pageTwoD = layoutObservations(
+      facts({ pageScrollsX: true, rootScrollsX: true, twoD: true }),
+      400,
+      new Set(),
+    );
+    expect(pageTwoD.map((entry) => entry.outcome)).toEqual(["review", "review"]);
     expect(layoutObservations(facts({}), 400, new Set())).toEqual([]);
   });
 });

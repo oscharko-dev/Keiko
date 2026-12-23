@@ -489,13 +489,19 @@ async function expandParent(ctx, parent) {
       ctx.skipped.push({ parent: parent.key, control: candidate.name, reason: UNPLACED });
       continue;
     }
-    await expandCandidate(ctx, parent, candidate, verdict);
+    try {
+      await expandCandidate(ctx, parent, candidate, verdict);
+    } catch (error) {
+      // A parent that could not be replayed for this probe is a bench error that names the surface;
+      // discovery goes on with the next control.
+      ctx.errors.push({ surface: parent.key, measurement: "discover", message: firstLine(error) });
+    }
   }
 }
 
 /**
  * Discovers the surfaces of one language.
- * @returns {Promise<{ surfaces: object[], skipped: object[] }>}
+ * @returns {Promise<{ surfaces: object[], skipped: object[], errors: object[] }>}
  */
 export async function discover(browser, lab, lang) {
   const surfaces = new Map([SHELL, PALETTE].map((surface) => [surface.key, surface]));
@@ -505,6 +511,7 @@ export async function discover(browser, lab, lang) {
     lab,
     options: { lang, theme: "dark" },
     skipped: [],
+    errors: [],
     surfaces,
     add(surface) {
       if (surfaces.has(surface.key)) return;
@@ -515,9 +522,18 @@ export async function discover(browser, lab, lang) {
   };
   while (queue.length > 0) {
     const parent = queue.shift();
-    if (parent.depth < MAX_DEPTH) await expandParent(ctx, parent);
+    if (parent.depth >= MAX_DEPTH) continue;
+    try {
+      await expandParent(ctx, parent);
+    } catch (error) {
+      ctx.errors.push({ surface: parent.key, measurement: "discover", message: firstLine(error) });
+    }
   }
-  return { surfaces: [...surfaces.values(), UPDATE_NOTICE], skipped: ctx.skipped };
+  return {
+    surfaces: [...surfaces.values(), UPDATE_NOTICE],
+    skipped: ctx.skipped,
+    errors: ctx.errors,
+  };
 }
 
 /** Joins the two languages by surface key; a surface reached in one language only is reported. */

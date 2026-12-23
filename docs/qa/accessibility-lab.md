@@ -30,13 +30,13 @@ proxy, a random pairing secret per run. Nothing leaves the machine.
 
 Output goes to `.keiko-lab/accessibility/<run>/` (ignored by git):
 
-| File                  | What                                                                                                                             |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `report.md`           | The report: coverage, the table by window and criterion, every finding, the review list                                          |
-| `result.json`         | The same as data: ids, roles, control names, statuses, counts, durations, digests                                                |
-| `screenshots/`        | One outlined screenshot per finding, named by the finding key                                                                    |
-| `control/`            | The negative control's screenshots                                                                                               |
-| `raw/`, `playwright/` | What the two specs wrote (redacted like the report), and Playwright's own output (not redacted: page snapshots of a failed test) |
+| File                  | What                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `report.md`           | The report: coverage, the table by window and criterion, every finding, the review list                                                           |
+| `result.json`         | The same as data: ids, roles, control names, statuses, counts, durations, digests                                                                 |
+| `screenshots/`        | One outlined screenshot per finding that has an element box (not for page-wide scrolling or an axe node inside a frame), named by the finding key |
+| `control/`            | The negative control's screenshots                                                                                                                |
+| `raw/`, `playwright/` | What the two specs wrote (redacted like the report), and Playwright's own output (not redacted: page snapshots of a failed test)                  |
 
 Exit codes: **0** no findings; **1** findings; **2** the run does not count
 (the server did not start, the negative control missed a planted defect or found one on the clean
@@ -114,19 +114,19 @@ WCAG 2.2: web content clause 9.x.y.z is WCAG criterion x.y.z (9.2.4.11 is 2.4.11
 cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited version; the report says so.
 2.3.3 is level AAA and has no clause.
 
-| Measurement    | Criterion | Clause   | Method                                                                                                                                                                          |
-| -------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| axe            | per rule  | per rule | axe-core with the WCAG 2.0, 2.1 and 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                                                    |
-| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label                                             |
-| keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                                                              |
-| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                                                                  |
-| focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)                                              |
-| focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                                                              |
-| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus still on the page body or a removed element 1.5 s later is a finding                                                        |
-| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls reachable at 100 % that cannot be scrolled into view or are covered at their centre                                                                          |
-| reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                                                             |
-| target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt                                             |
-| reduced-motion | 2.3.3     | none     | with `prefers-reduced-motion: reduce`, animations of position or transform longer than 50 ms from the opening step until 2.5 s after the surface came up (fades are not motion) |
+| Measurement    | Criterion | Clause   | Method                                                                                                                                                                                        |
+| -------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| axe            | per rule  | per rule | axe-core with the WCAG 2.0, 2.1 and 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                                                                  |
+| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label                                                           |
+| keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                                                                            |
+| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                                                                                |
+| focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)                                                            |
+| focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                                                                            |
+| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus still on the page body or a removed element 1.5 s later is a finding (the palette opens by shortcut: a return to the body is right there) |
+| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls reachable at 100 % that cannot be scrolled into view or are covered at their centre                                                                                        |
+| reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                                                                           |
+| target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt                                                           |
+| reduced-motion | 2.3.3     | none     | with `prefers-reduced-motion: reduce`, animations of position or transform longer than 50 ms from the opening step until 2.5 s after the surface came up (fades are not motion)               |
 
 Each measurement has a written limit in `criteria.mjs` (what a machine cannot judge); the report
 lists them under "What a machine cannot judge". Uncertain results go to the review list, never to
@@ -166,6 +166,8 @@ the finding keys of two runs and exits 2 when they differ or when the earlier ru
 - Entries of a list, such as the command palette's commands, are choices, not openers: discovery
   does not select them and lists them under the skipped controls. A surface reachable only through
   one still has to be in `A11Y_SURFACES`, or the coverage check names it missing.
+- Discovery opens a fixture file's context menu, not the file itself: the editor's text area
+  (Monaco) is not walked. Monaco takes Tab for indentation; its exit (Ctrl+M) is a manual check.
 - Target size is measured for targets inside the 1280 × 1024 viewport; the scrolled-off part of a
   long list is not measured.
 - The Tab walk starts on the surface itself, not where the app put focus: a surface that does not
