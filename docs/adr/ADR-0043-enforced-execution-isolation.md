@@ -1898,7 +1898,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     `&`, `|`), because the check behind it can be the one that failed. Nothing is written. Only when the shell of that probe ran, its script file did not, and both ended with exit code 1 and the same error text or none, is the step named `scripts-refused` (ADR-0137). The
     rule is respected: Keiko starts nothing another way, and the step stays failed for every
     decision. For the run the check stays owed: another check that passes does not stand in for it, and
-    the run ends as one whose check could not start. A script that prints something itself before the refused file stays an ordinary
+    the run ends as one whose check could not be carried
+    out. If another check really failed, the model is still asked once to repair that one. A script that prints something itself before the refused file stays an ordinary
     failure. `editor.verification.windows-script-probe` records the answer.
     This preflight is sufficient for 1.8.0. Confirmation from the Node.js instance inside the step
     is planned for the next runtime version.

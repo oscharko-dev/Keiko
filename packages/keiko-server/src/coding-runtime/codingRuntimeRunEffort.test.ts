@@ -300,6 +300,47 @@ describe("CodingRuntimeRunEffortLedger", () => {
     expect(ledger.needsVerification("run-a")).toBe(true);
   });
 
+  it("lets a check that is still owed not stop the repair of another one that really failed", () => {
+    const ledger = new CodingRuntimeRunEffortLedger();
+    ledger.begin("run-a");
+    const settle = (target: string, passed: boolean): void => {
+      ledger.verificationAdmitted("run-a")?.(target);
+      const failure = passed ? undefined : ({ check: "test", failedCount: 1 } as const);
+      const revision = ledger.verificationRevision("run-a");
+      ledger.verification("run-a", passed, target, revision, failure);
+    };
+    settle("target-test", true);
+    ledger.edit("run-a");
+    ledger.verificationBlocked("run-a", "VERIFICATION_NOT_RUN", "target-lint", "still-owed");
+    expect(ledger.repairBlockedReason("run-a")).toBe("VERIFICATION_NOT_RUN");
+    settle("target-test", false);
+    expect(ledger.repairBlockedReason("run-a")).toBeUndefined();
+    expect(ledger.failedCheckTarget("run-a")).toMatchObject({ provenOwn: true });
+    // A refusal of the failed check itself, or one of the whole run, still stops the repair.
+    ledger.verificationBlocked("run-a", "NO_RUNNABLE_STEPS", "target-test");
+    expect(ledger.repairBlockedReason("run-a")).toBe("NO_RUNNABLE_STEPS");
+    settle("target-test", false);
+    ledger.verificationBlocked("run-a", "VERIFICATION_NOT_RUN", "target-test", "still-owed");
+    expect(ledger.repairBlockedReason("run-a")).toBe("VERIFICATION_NOT_RUN");
+    settle("target-test", false);
+    ledger.verificationBlocked("run-a", "verification-command-denied");
+    expect(ledger.repairBlockedReason("run-a")).toBe("verification-command-denied");
+  });
+
+  it("remembers that an owed check had passed before the run's next edit", () => {
+    const ledger = new CodingRuntimeRunEffortLedger();
+    ledger.begin("run-a");
+    ledger.verification("run-a", true, "target-test");
+    ledger.verificationBlocked("run-a", "VERIFICATION_NOT_RUN", "target-test", "still-owed");
+    ledger.edit("run-a");
+    ledger.verificationAdmitted("run-a")?.("target-test");
+    ledger.verification("run-a", false, "target-test", ledger.verificationRevision("run-a"), {
+      check: "test",
+      failedCount: 1,
+    });
+    expect(ledger.failedCheckTarget("run-a")).toMatchObject({ provenOwn: true });
+  });
+
   it("never admits completion from an earlier record of a reused run id", () => {
     const ledger = new CodingRuntimeRunEffortLedger();
     ledger.begin("run-a");

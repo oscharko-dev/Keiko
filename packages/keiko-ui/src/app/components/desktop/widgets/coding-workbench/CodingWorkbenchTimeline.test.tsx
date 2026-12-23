@@ -486,7 +486,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noScripts.querySelector('[data-state="scripts-refused"]')).toHaveTextContent(
       "Cannot run here",
     );
-    expect(noScripts).toHaveTextContent("Windows did not run a script file it starts");
+    expect(noScripts).toHaveTextContent("Windows did not run a script file it needs");
     expect(noScripts).toHaveTextContent("It is not a failing check, and your changes are saved.");
     expect(noScripts).toHaveTextContent("Run the check where script files are allowed");
 
@@ -3774,7 +3774,7 @@ describe("Timeline — verification gap on a failed run", () => {
   const GAP_SENTENCES = {
     "no-check-run": /no check ran after the last change/iu,
     "check-failed": /A check failed after the last change/iu,
-    "check-not-started": /The check could not start/iu,
+    "check-not-started": /The check could not be carried out/iu,
     "budget-exhausted": /used up its budget of tool calls or changed bytes/iu,
   } as const;
 

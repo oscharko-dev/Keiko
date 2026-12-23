@@ -280,6 +280,8 @@ interface VerificationTargetState {
    */
   readonly passedBeforeEdit?: boolean;
   readonly notRun?: boolean;
+  /** The check was started and Windows kept it from running; `after-pass` when it had passed before. */
+  readonly owed?: "after-pass" | "never-passed";
   readonly blockedReason?: CodingVerificationBlockedReason;
 }
 
@@ -386,7 +388,7 @@ export class CodingRuntimeRunEffortLedger {
       run.verificationTargets.set(target, {
         ...rest,
         passed: false,
-        ...(state.passed || state.passedBeforeEdit === true ? { passedBeforeEdit: true } : {}),
+        ...(passedOnce(state) ? { passedBeforeEdit: true } : {}),
       });
     }
   }
@@ -471,6 +473,27 @@ export class CodingRuntimeRunEffortLedger {
       run?.verificationBlocker ??
       [...(run?.verificationTargets.values() ?? [])].find(
         (state) => state.selected && !state.passed && state.blockedReason !== undefined,
+      )?.blockedReason
+    );
+  }
+
+  /**
+   * Why the model cannot be sent back to repair. A check that is still owed is no reason while
+   * another one really failed: that one can be repaired and run again.
+   */
+  repairBlockedReason(runId: string): CodingVerificationBlockedReason | undefined {
+    const run = this.runs.get(runId);
+    const failed = this.failedCheckTarget(runId)?.target;
+    if (run === undefined || failed === undefined || isOwed(run, failed))
+      return this.verificationBlockedReason(runId);
+    return (
+      run.verificationBlocker ??
+      [...run.verificationTargets.values()].find(
+        (state) =>
+          state.selected &&
+          !state.passed &&
+          state.owed === undefined &&
+          state.blockedReason !== undefined,
       )?.blockedReason
     );
   }
@@ -604,10 +627,23 @@ function verificationAtCurrentRevision(
   );
 }
 
+function isOwed(run: OrchestratorEffortRecord, targetDigest: string): boolean {
+  return run.verificationTargets.get(targetDigest)?.owed !== undefined;
+}
+
 // The started check becomes the run's own, unpassed one, whatever was known about it before.
 function oweVerification(run: OrchestratorEffortRecord, targetDigest: string): void {
   const known = run.verificationTargets.get(targetDigest);
-  run.verificationTargets.set(targetDigest, { ...known, passed: false, selected: true });
+  run.verificationTargets.set(targetDigest, {
+    ...known,
+    passed: false,
+    selected: true,
+    owed: known !== undefined && passedOnce(known) ? "after-pass" : "never-passed",
+  });
+}
+
+function passedOnce(state: VerificationTargetState): boolean {
+  return state.passed || state.passedBeforeEdit === true || state.owed === "after-pass";
 }
 
 function markVerificationNotRun(

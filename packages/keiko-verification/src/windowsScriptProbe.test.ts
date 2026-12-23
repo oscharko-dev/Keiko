@@ -27,6 +27,7 @@ const POLICY = "Dieses Programm wurde durch eine Gruppenrichtlinie geblockt.\r\n
 /** What npm writes for a JavaScript tool of the project, shortened. */
 const LAUNCHER = (tool: string): string =>
   `@ECHO off\r\nSET "_prog=node"\r\n"%_prog%"  "%dp0%\\..\\${tool}\\cli.js" %*\r\n`;
+const BROKEN_NPM = "Error: Cannot find module 'x'\r\n\r\nNode.js v26.13.1\r\n";
 const REFUSED: Answer = { stdout: "KEIKO_SHELL_OK\r\n", exitCode: 1 };
 
 interface Case {
@@ -235,11 +236,6 @@ describe("a check that failed", () => {
       { ...REFUSED, stderr: "'npm' is not recognized as an internal or external command\r\n" },
       "inconclusive",
     ],
-    [
-      "npm itself is broken in the same way",
-      { ...REFUSED, stderr: "Error: Cannot find module 'x'\r\n\r\nNode.js v26.13.1\r\n" },
-      "ran",
-    ],
     ["the question ended in another way", { ...REFUSED, exitCode: 3 }, "inconclusive"],
     ["the shell did not run either", { stdout: "", exitCode: 1 }, "inconclusive"],
     ["npm refused the question", { ...REFUSED, stderr: "npm error code EUSAGE" }, "inconclusive"],
@@ -256,6 +252,13 @@ describe("a check that failed", () => {
     const { report, probed } = await check({ step, probe: { ...REFUSED, stderr: POLICY } });
     expect(report.results[0]?.detail).toBeUndefined();
     expect(probed).toEqual(["inconclusive"]);
+  });
+
+  it("is never called refused when npm itself is broken in the same way", async () => {
+    const step = { ...SILENT, stderr: BROKEN_NPM };
+    const { report, probed } = await check({ step, probe: { ...REFUSED, stderr: BROKEN_NPM } });
+    expect(report.results[0]?.detail).toBeUndefined();
+    expect(probed).toEqual(["ran"]);
   });
 
   it("is never called refused when a test itself ended with 1 and no text", async () => {
@@ -295,7 +298,8 @@ describe("a check that failed", () => {
   it.each([
     ["sets NODE_OPTIONS itself", { launcher: `@SET NODE_OPTIONS=--x\r\n${LAUNCHER("vitest")}` }],
     ["lies behind a program of that name", { files: ["node_modules/.bin/vitest.exe"] }],
-    ["lies behind a file of the project", { files: ["vitest.bat"] }],
+    ["lies behind a script file of the project", { files: ["vitest.bat"] }],
+    ["lies behind a program text of the project", { files: ["vitest.js"] }],
   ] as const)("is not asked about when its launcher %s", async (_name, extra) => {
     const step = { stdout: HEADER("vitest run"), exitCode: 1 };
     const { commands } = await check({ script: "vitest run", step, tools: ["vitest"], ...extra });

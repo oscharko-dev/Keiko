@@ -4971,7 +4971,7 @@ export class CodingRuntimeOrchestrator {
       return "already-continued";
     // A failed check is the gap even when the run was blocked or ran out of budget afterwards, but
     // neither leaves anything the model could still repair, so no continuation runs.
-    if (this.effort.verificationBlockedReason(runId) !== undefined) return "blocked";
+    if (this.effort.repairBlockedReason(runId) !== undefined) return "blocked";
     if (this.deps.toolBudgetExhausted?.(runId) === true) return "budget-exhausted";
     const failed = this.effort.failedCheckTarget(runId);
     if (failed === undefined) return "no-failed-check";

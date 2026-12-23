@@ -2074,10 +2074,19 @@ function notRunScope(
 }
 
 // A step whose script file Windows did not run is red for every delivery decision, but for the run it
-// is a check that could not start: the person reads that, not that Keiko forgot to run one.
+// is a check that could not run: the person reads that, not that Keiko forgot to run one. A step that
+// passed beside it does not finish the check; one that really failed is the result to act on.
 function verificationBegan(report: VerificationReport): boolean {
-  const results = report.results.filter((step) => windowsScriptRefusal(step.detail) === undefined);
-  return verificationRanAStep({ ...report, results });
+  if (scriptRefusedCount(report) > 0) return failedStep(report) !== undefined;
+  return verificationRanAStep(report);
+}
+
+/** The first step that ran and failed, not one whose script file Windows refused. */
+function failedStep(report: VerificationReport): VerificationReport["results"][number] | undefined {
+  const red: readonly string[] = EXECUTED_RED_STATUSES;
+  return report.results.find(
+    (step) => red.includes(step.status) && windowsScriptRefusal(step.detail) === undefined,
+  );
 }
 
 function verificationRanAStep(report: VerificationReport): boolean {
@@ -2640,7 +2649,9 @@ function stepFailure(
   report: VerificationReport,
   failureOutput: readonly VerificationStepOutput[],
 ): CodingToolVerificationFailure | undefined {
-  const failed = report.results.find((result) => result.status === "failed");
+  const steps = report.results.filter((result) => result.status === "failed");
+  // What really failed is what the model can act on; a refused script file only stands in for it.
+  const failed = steps.find((step) => windowsScriptRefusal(step.detail) === undefined) ?? steps[0];
   if (failed === undefined) return undefined;
   const candidates = failed.locations ?? [];
   const locations = candidates

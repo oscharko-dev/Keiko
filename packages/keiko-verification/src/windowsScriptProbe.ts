@@ -110,8 +110,27 @@ function startsNode(launcher: string, source: LauncherSource): boolean {
   }
 }
 
+/** Every kind of file Windows starts under a bare name by default, a script of the project included. */
+const PROGRAM_FILES = [
+  ".com",
+  ".exe",
+  ".bat",
+  ".cmd",
+  ".vbs",
+  ".vbe",
+  ".js",
+  ".jse",
+  ".wsf",
+  ".wsh",
+];
+
 /** What cmd.exe finds under a bare name before, or instead of, the launcher in `node_modules/.bin`. */
-function shadowed(folder: string, name: string, fs: WorkspaceFs, extensions: string[]): boolean {
+function shadowed(
+  folder: string,
+  name: string,
+  fs: WorkspaceFs,
+  extensions: readonly string[],
+): boolean {
   return extensions.some((extension) => fs.exists(join(folder, `${name}${extension}`)));
 }
 
@@ -119,7 +138,7 @@ function shadowed(folder: string, name: string, fs: WorkspaceFs, extensions: str
 function hasToolLauncher(step: VerificationStep, name: string, source: LauncherSource): boolean {
   const { root, fs } = source;
   const folders = (step.cwd ?? "").split(/[\\/]/u).filter((part) => part !== "");
-  if (shadowed(join(root, ...folders), name, fs, [".com", ".exe", ".bat", ".cmd"])) return false;
+  if (shadowed(join(root, ...folders), name, fs, PROGRAM_FILES)) return false;
   for (let depth = folders.length; depth >= 0; depth -= 1) {
     const bin = join(root, ...folders.slice(0, depth), "node_modules", ".bin");
     if (shadowed(bin, name, fs, [".com", ".exe", ".bat"])) return false;

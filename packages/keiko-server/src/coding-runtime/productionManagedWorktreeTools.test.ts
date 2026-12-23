@@ -2787,12 +2787,31 @@ describe("production managed worktree tools", () => {
     verificationBlocked.mockClear();
     const mixed = await run({
       ...report,
-      results: [...refused, ...refused.map((step) => ({ ...step, detail: undefined }))],
+      results: [
+        ...refused,
+        ...refused.map((step) => ({ ...step, kind: "lint" as const, detail: undefined })),
+      ],
       counts: { ...report.counts, failed: 2 },
     });
     expect(verificationBlocked).not.toHaveBeenCalled();
     expect(executed).toHaveBeenCalledOnce();
     expect(mixed).not.toHaveProperty("windowsNotice");
+    expect(mixed).toMatchObject({
+      verificationFailure: { summary: expect.stringContaining("lint failed") as string },
+    });
+    // A step that passed beside the refused one does not finish the check.
+    executed.mockClear();
+    await run({
+      ...report,
+      results: [...passed.results, ...refused],
+      counts: { ...report.counts, passed: 1 },
+    });
+    expect(executed).not.toHaveBeenCalled();
+    expect(verificationBlocked).toHaveBeenLastCalledWith(
+      "VERIFICATION_NOT_RUN",
+      expect.any(String),
+      "still-owed",
+    );
     expect(codingToolVerificationPresentation(mixed)).toEqual({
       verificationOutcome: "failed-check",
     });
