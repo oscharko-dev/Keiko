@@ -31,7 +31,11 @@ export function macAddress(bytes = randomBytes(5)) {
   return ["5a", ...[...bytes].map((byte) => byte.toString(16).padStart(2, "0"))].join(":");
 }
 
-export const quote = (value) => `'${String(value).replaceAll("'", String.raw`'\''`)}'`;
+// Inside single quotes a shell takes every character literally, so a quote closes them, is escaped, and
+// opens them again.
+const ESCAPED_QUOTE = String.raw`'\''`;
+
+export const quote = (value) => `'${String(value).replaceAll("'", ESCAPED_QUOTE)}'`;
 
 // The lease file writes every byte without its leading zero.
 const lease = (address) =>
