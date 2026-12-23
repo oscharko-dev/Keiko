@@ -6,7 +6,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { fileNameFor } from "./corpus.mjs";
+import { DECIDABLE_OUTCOMES, fileNameFor } from "./corpus.mjs";
 import { cachePathFor, sha256OfFile } from "./download.mjs";
 import { MEMORY_LIMIT_BYTES, NO_PROGRESS_LIMIT_MS, spawnJob } from "./job-runner.mjs";
 import { isRedAtRightPlace, selectControlEntries } from "./negative-control.mjs";
@@ -175,6 +175,12 @@ export function jobStatusProblems(summary, expectedStatus) {
   return problems;
 }
 
+// The lab cancels only in the cancel step: a single or all-documents job that ends `cancelled` was
+// never asked to, whatever its documents leave open.
+function uncancelledJobProblems(summary) {
+  return summary.status === "cancelled" ? ["cancelled-without-cancel"] : [];
+}
+
 /** The observed outcome of one document in a single-document job, and every broken invariant. */
 export function observeSingle(job, fileName, expectedStatus) {
   if (job.status !== "completed")
@@ -191,8 +197,14 @@ export function observeSingle(job, fileName, expectedStatus) {
     ...jobProblems(result),
     ...causeProblems(observed),
     ...jobStatusProblems(result.job, expectedStatus),
+    ...uncancelledJobProblems(result.job),
   ];
   if (observed.outcome === "missing") problems.push("no-document-outcome");
+  // No entry can expect this outcome (empty, not embedded, unchanged): a finding even where the
+  // entry is undecided.
+  else if (!DECIDABLE_OUTCOMES.has(observed.outcome)) {
+    problems.push(`outcome-no-entry-expects:${observed.outcome}`);
+  }
   // The job failed but no event named the document: the cause comes from the job, not the document.
   if (unnamed === true) problems.push("failure-not-named-for-document");
   return { observed, problems };
@@ -244,6 +256,7 @@ async function runAllDocuments(ctx, available, records) {
     problems: [
       ...jobProblems(job.result),
       ...jobStatusProblems(job.result.job, expectedJobStatus(available)),
+      ...uncancelledJobProblems(job.result.job),
     ],
     differsFromSingle: differingIds(own, singleKeys(records, available)),
     counts: job.result.counts,
@@ -252,13 +265,19 @@ async function runAllDocuments(ctx, available, records) {
   };
 }
 
-/** Why a cancel-resume job cannot be judged for "in the middle": its own findings, if any. */
-function cancelResumeFindings(result, available) {
+/**
+ * Why a cancel-resume job cannot be judged for "in the middle": its own findings, if any, with how
+ * the cancelled run broke the cancel whenever it reached its end.
+ */
+function cancelResumeFindings(result, available, cancelAfter) {
+  const { cancelled } = result;
+  const ended = cancelled.job.status !== "no-terminal-event";
   let marker = null;
   if (result.resumed === null) marker = "resume-not-reached";
-  else if (result.cancelled.job.status === "no-terminal-event")
-    marker = "cancelled-run-without-end";
-  return marker === null ? [] : [...new Set([...bothRunsProblems(result, available), marker])];
+  else if (!ended) marker = "cancelled-run-without-end";
+  if (marker === null) return [];
+  const breaches = ended ? cancelBreach(cancelled, available.length, cancelAfter) : [];
+  return [...new Set([...breaches, ...bothRunsProblems(result, available), marker])];
 }
 
 // Settled documents of the cancelled run, counted against the whole corpus: the product may not have
@@ -273,24 +292,30 @@ function cancelledMidway(cancelled, corpusSize) {
 }
 
 /**
- * How the cancelled run broke the cancel contract, or null for the only two outcomes that are not
+ * Every way the cancelled run broke the cancel contract, or none for the only two outcomes that are not
  * the product's finding: it ended `cancelled` in the middle (judged further), or it settled every
  * document, by its counters and by the events the lab saw alike, only through work already under
  * way when the cancel came (the lab could not test). Every other outcome is named, fail-closed: a
  * fatal failure, which wins over a cancel in the product (resolveJobStatus); fewer settled documents
  * than the cancel waited for; `cancelled` though the lab never sent the cancel; a cancel ignored to
- * the end or past every document by starting new ones; or counters that contradict the corpus size or
- * the documents the lab saw settle.
+ * the end; work started after the cancel, also next to a fatal failure; or counters that contradict
+ * the corpus size or the documents the lab saw settle.
  */
 function cancelBreach(cancelled, corpusSize, cancelAfter) {
   const { status } = cancelled.job;
-  if (status === "failed") return `cancelled-run-failed:${String(cancelled.job.lastErrorCode)}`;
-  if (cancelled.abortSent !== true) {
-    if (status === "cancelled") return "cancelled-without-cancel";
-    return `cancel-not-reached:${String(cancelAfter)}`;
+  const late = lateWork(cancelled) > 0 ? ["cancel-not-honoured"] : [];
+  if (status === "failed") {
+    return [`cancelled-run-failed:${String(cancelled.job.lastErrorCode)}`, ...late];
   }
-  if (status !== "cancelled") return "cancel-not-honoured";
-  return cancelledRunBreach(cancelled, corpusSize, cancelAfter);
+  if (cancelled.abortSent !== true) {
+    return [
+      status === "cancelled"
+        ? "cancelled-without-cancel"
+        : `cancel-not-reached:${String(cancelAfter)}`,
+    ];
+  }
+  if (status !== "cancelled") return ["cancel-not-honoured"];
+  return [...cancelledRunBreach(cancelled, corpusSize, cancelAfter), ...late];
 }
 
 // A run that ended `cancelled` on the lab's cancel: its counters must fit the corpus and what the lab
@@ -300,8 +325,7 @@ function cancelBreach(cancelled, corpusSize, cancelAfter) {
 function cancelledRunBreach(cancelled, corpusSize, cancelAfter) {
   const settled = settledAtCancel(cancelled.job);
   const fits = settled >= cancelAfter && settled <= corpusSize;
-  if (!fits || countersContradictEvents(cancelled)) return "job-counters-inconsistent";
-  return lateWork(cancelled) > 0 ? "cancel-not-honoured" : null;
+  return !fits || countersContradictEvents(cancelled) ? ["job-counters-inconsistent"] : [];
 }
 
 function lateWork(cancelled) {
@@ -335,11 +359,11 @@ function sameCounts(left, right) {
 function cancelFinding(job, available, cancelAfter) {
   const { cancelled } = job.result;
   const named = cancelBreach(cancelled, available.length, cancelAfter);
-  if (named === null) return null;
+  if (named.length === 0) return null;
   return {
     status: "not-judged",
     // The named breach may also be one of the run problems (a counter contradiction): name it once.
-    problems: [...new Set([named, ...bothRunsProblems(job.result, available)])],
+    problems: [...new Set([...named, ...bothRunsProblems(job.result, available)])],
     cancelledAt: cancelPoint(cancelled, available.length),
     job,
   };
@@ -360,7 +384,7 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const documents = available.map((entry) => ({ entry }));
   const job = await runJob(ctx, "cancel-resume", documents, { mode: "cancel-resume", cancelAfter });
   if (job.status !== "completed") return { status: job.status, problems: [job.status], job };
-  const early = cancelResumeFindings(job.result, available);
+  const early = cancelResumeFindings(job.result, available, cancelAfter);
   if (early.length > 0) return { status: "not-judged", problems: early, job };
   const { cancelled, resumed, counts } = job.result;
   const productFinding = cancelFinding(job, available, cancelAfter);

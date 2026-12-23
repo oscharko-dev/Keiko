@@ -470,6 +470,25 @@ describe("document corpus lab: run edge cases", () => {
     expect(earlyRun.cancelResume.problems).toEqual([
       "cancelled-run-failed:INDEXING_INTERNAL_ERROR",
     ]);
+    // Work started after the cancel is named next to a fatal failure too.
+    const fatalLate = () => {
+      const job = fatal();
+      job.result.cancelled.startedAfterAbort = 1;
+      return job;
+    };
+    const lateRun = await runCorpus(
+      { documents: [pdf, docx] },
+      {
+        cacheDir,
+        runDir: join(cacheDir, "run6"),
+        log: () => undefined,
+        spawn: stubSpawn({ single, all: single, "cancel-resume": fatalLate }),
+      },
+    );
+    expect(lateRun.cancelResume.problems).toEqual([
+      "cancelled-run-failed:INDEXING_INTERNAL_ERROR",
+      "cancel-not-honoured",
+    ]);
     expect(earlyRun.cancelResume.cancelledAt).toEqual({
       settled: 2,
       corpus: 2,
@@ -945,6 +964,15 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       status: "not-judged",
       problems: ["escaped-throw", "job-without-end", "cancelled-run-without-end"],
     });
+    // A cancel ignored to the end is named even when the resume never came.
+    const ignoredNoReopen = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 2, status: "succeeded", resumed: null }),
+    );
+    expect(ignoredNoReopen.cancelResume.problems).toEqual([
+      "cancel-not-honoured",
+      "resume-not-reached",
+    ]);
     const noReopen = await runStubbed(
       fixture,
       cancelResumeStub({ settled: 1, resumed: null, errors: ["store-reopen:SqliteError"] }),
@@ -1136,6 +1164,26 @@ describe("document corpus lab: the job's own end is judged", () => {
     const { observed, problems } = observeSingle(job, "a.pdf", "succeeded");
     expect(observed.outcome).toBe("missing");
     expect(problems).toEqual(["escaped-throw", "job-without-end", "no-document-outcome"]);
+  });
+
+  it("flags an outcome no entry can expect and a job cancelled without a cancel, even undecided", () => {
+    const result = (status, outcome) =>
+      completed({
+        job: { status, processedDocuments: 1, failedDocuments: 0, skippedDocuments: 0 },
+        settledSeen: 1,
+        counts: null,
+        notRunning: true,
+        escaped: null,
+        documents: { "a.pdf": { outcome, chunks: 1, vectors: 0 } },
+        afterJobErrors: [],
+      });
+    expect(observeSingle(result("succeeded", "not-embedded"), "a.pdf", undefined).problems).toEqual(
+      ["outcome-no-entry-expects:not-embedded"],
+    );
+    expect(observeSingle(result("cancelled", "indexed"), "a.pdf", undefined).problems).toEqual([
+      "cancelled-without-cancel",
+    ]);
+    expect(observeSingle(result("succeeded", "indexed"), "a.pdf", undefined).problems).toEqual([]);
   });
 
   it("flags counters that differ from the documents the lab saw settle", () => {

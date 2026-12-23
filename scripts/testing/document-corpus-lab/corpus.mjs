@@ -48,6 +48,8 @@ const EXTENSIONS = Object.freeze(["pdf", "docx", "xlsx", "pptx"]);
 
 // `undecided` marks a document whose right outcome is really open: it is reported, never green.
 const EXPECTED_OUTCOMES = Object.freeze(["indexed", "skipped-unsupported", "failed", "undecided"]);
+/** Outcomes an entry may fix; any other observed outcome is a finding even for an undecided entry. */
+export const DECIDABLE_OUTCOMES = Object.freeze(new Set(EXPECTED_OUTCOMES.slice(0, 3)));
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
